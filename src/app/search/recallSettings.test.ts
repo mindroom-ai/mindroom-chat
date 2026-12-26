@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { getSessionScopedStorageKey } from '../matrix/session/sessions';
 import {
   getRecallSettings,
@@ -32,10 +32,10 @@ it('isolates approval per account, validates reloaded destinations, and resets o
   };
   const session = 'recall-account-one';
   const storageKey = getSessionScopedStorageKey(session, 'history-search-v1');
-  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
   setRecallSettings(session, { mode: 'meaning', approval });
   expect(getRecallSettings(session)).toEqual({ mode: 'meaning', approval });
-  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'off' });
+  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'keywords' });
   localStorage.setItem(
     storageKey,
     JSON.stringify({
@@ -43,7 +43,7 @@ it('isolates approval per account, validates reloaded destinations, and resets o
       approval: { ...approval, destination: 'https://changed.example' },
     })
   );
-  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
+  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
   setRecallSettings(session, { mode: 'keywords', review: true });
   expect(getRecallSettings(session)).toEqual({ mode: 'keywords', review: true });
   expect(localStorage.getItem(storageKey)).not.toContain('embeddings.example');
@@ -165,5 +165,16 @@ it('retires a suspended tab’s approval even when another tab restores identica
     unmount();
     clearRecallSettings(session);
     clearRecallSettings(other);
+  }
+});
+
+it('stays off when settings storage throws', () => {
+  const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('Storage not allowed');
+  });
+  try {
+    expect(getRecallSettings('recall-blocked')).toEqual({ mode: 'off' });
+  } finally {
+    read.mockRestore();
   }
 });

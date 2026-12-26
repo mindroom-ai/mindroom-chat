@@ -21,8 +21,9 @@ export const recallSessionId = (mx: MatrixClient) => {
 };
 
 const parse = (raw: string | null): RecallSettingsValue => {
+  if (raw === null) return KEYWORDS;
   try {
-    const input: unknown = raw ? JSON.parse(raw) : null;
+    const input: unknown = JSON.parse(raw);
     if (!isRecord(input)) return OFF;
     if (input.mode === 'keywords') return input.review === true ? NEEDS_REVIEW : KEYWORDS;
     if (input.mode !== 'meaning' || !isRecord(input.approval)) return OFF;
@@ -46,14 +47,14 @@ const parse = (raw: string | null): RecallSettingsValue => {
       !Array.isArray(tags) ||
       !tags.every((tag): tag is string => typeof tag === 'string')
     )
-      return KEYWORDS;
+      return OFF;
     const info = { signature, dimensions, destination, model, provider, tags };
     if (kind === 'mindroom') {
       if (
         admissionRoomId !== undefined &&
         (typeof admissionRoomId !== 'string' || !admissionRoomId.startsWith('!'))
       )
-        return KEYWORDS;
+        return OFF;
       return { mode: 'meaning', approval: { ...info, kind, admissionRoomId } };
     }
     if (
@@ -65,9 +66,9 @@ const parse = (raw: string | null): RecallSettingsValue => {
       typeof settings.documentPrefix !== 'string' ||
       (settings.dimensions !== undefined && !validDimensions(settings.dimensions))
     )
-      return KEYWORDS;
+      return OFF;
     const { endpoint, queryPrefix, documentPrefix } = settings;
-    if (endpoint !== destination || settings.model !== model) return KEYWORDS;
+    if (endpoint !== destination || settings.model !== model) return OFF;
     return {
       mode: 'meaning',
       approval: {
@@ -91,16 +92,20 @@ const parse = (raw: string | null): RecallSettingsValue => {
 const values = new Map<string, { raw: string | null; value: RecallSettingsValue }>();
 const listeners = new Map<string, Set<() => void>>();
 const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
+const retire = (storageKey: string, removed: boolean) => {
+  // A live reader must distinguish a removed setting from one that never existed.
+  if (removed) values.set(storageKey, { raw: null, value: OFF });
+  else values.delete(storageKey);
+  publish(storageKey);
+};
 const onStorage = (event: StorageEvent) => {
   if (event.storageArea && event.storageArea !== localStorage) return;
-  // The latest raw value may match the old value after a revoke and reapproval.
-  // Retire the old approval identity once, before any subscriber reads the new snapshot.
+  // Even an identical later approval must get a fresh identity.
   if (event.key === null) {
     values.clear();
-    listeners.forEach((_, storageKey) => publish(storageKey));
-  } else {
-    values.delete(event.key);
-    publish(event.key);
+    listeners.forEach((_, storageKey) => retire(storageKey, true));
+  } else if (listeners.has(event.key) || values.has(event.key)) {
+    retire(event.key, event.newValue === null);
   }
 };
 
@@ -123,7 +128,13 @@ const storeRecallSettings = (session: string, value: RecallSettingsValue) => {
 };
 
 setRecallSettingsClearListener((storageKey) => {
-  values.delete(storageKey);
+  try {
+    // Also revoke in memory if storage allows reads but refused the removal.
+    values.set(storageKey, { raw: localStorage.getItem(storageKey), value: OFF });
+  } catch {
+    retire(storageKey, true);
+    return;
+  }
   publish(storageKey);
 });
 

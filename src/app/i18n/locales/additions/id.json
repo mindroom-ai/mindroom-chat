@@ -3781,7 +3781,7 @@
   },
   "recall": {
     "title": "Cari riwayat yang diunduh",
-    "description": "Temukan pesan lama dan judul utas dalam pencarian. Hanya riwayat yang dapat diakses akun ini di perangkat ini yang disertakan.",
+    "description": "Pencarian kata kunci aktif secara bawaan. Temukan pesan lama dan judul utas di Cari apa saja menggunakan riwayat di perangkat ini.",
     "off": "Nonaktif",
     "keywords": "Kata kunci",
     "meaning": "Kata kunci + makna",

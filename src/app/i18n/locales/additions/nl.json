@@ -3907,7 +3907,7 @@
   },
   "recall": {
     "title": "Doorzoek gedownloade geschiedenis",
-    "description": "Vind oude berichten en gesprekstitels in Zoeken. Alleen de geschiedenis die dit account op dit apparaat kan zien, telt mee.",
+    "description": "Zoeken op trefwoorden staat standaard aan. Zoek oude berichten en threadtitels in Alles vinden met de geschiedenis op dit apparaat.",
     "off": "Uit",
     "keywords": "Trefwoorden",
     "meaning": "Trefwoorden + betekenis",

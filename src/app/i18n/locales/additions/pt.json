@@ -4033,7 +4033,7 @@
   },
   "recall": {
     "title": "Pesquisar no histórico baixado",
-    "description": "Encontre mensagens antigas e títulos de conversas na pesquisa. Só é incluído o histórico acessível a esta conta neste dispositivo.",
+    "description": "A pesquisa por palavras-chave está ativada por predefinição. Encontre mensagens antigas e títulos de tópicos em Encontrar qualquer coisa usando o histórico neste dispositivo.",
     "off": "Desativado",
     "keywords": "Palavras-chave",
     "meaning": "Palavras-chave + significado",

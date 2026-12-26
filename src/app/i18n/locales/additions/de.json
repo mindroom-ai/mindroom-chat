@@ -3907,7 +3907,7 @@
   },
   "recall": {
     "title": "Heruntergeladenen Verlauf durchsuchen",
-    "description": "Finde alte Nachrichten und Threadtitel in der Suche. Erfasst wird nur der Verlauf, auf den dieses Konto auf diesem Gerät zugreifen kann.",
+    "description": "Die Stichwortsuche ist standardmäßig aktiviert. Suche in „Alles finden“ nach alten Nachrichten und Thread-Titeln im Verlauf auf diesem Gerät.",
     "off": "Aus",
     "keywords": "Schlüsselwörter",
     "meaning": "Schlüsselwörter + Bedeutung",

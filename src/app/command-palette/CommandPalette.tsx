@@ -113,7 +113,9 @@ const messageNote = (
   if (!query.text) return t('commandPalette.messageSearch.hint');
   if (messages.status === 'error') return t('mindroomUi.message-search.messageSearch.searchFailed');
   if (query.strict && complete && !count) return t('commandPalette.messageSearch.noExact');
-  if (recall?.note && (count < 3 || recall.note !== 'recall.partial')) return t(recall.note);
+  const note = recall?.note;
+  if (note && (count < 3 || (note !== 'recall.partial' && note !== 'recall.limited')))
+    return t(note);
   if (messages.encryptedRooms) return t('commandPalette.messageSearch.encrypted');
   if (complete && !count)
     return t('mindroomUi.message-search.messageSearch.noResultsFor', { term: query.text });

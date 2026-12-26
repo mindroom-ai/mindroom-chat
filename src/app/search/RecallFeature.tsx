@@ -2,6 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
+import { getActiveSession, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
@@ -102,6 +103,7 @@ function RecallMeaningFeature({
       return (
         !signal.aborted &&
         !isClientDeactivated(mx) &&
+        runtimes.get(mx) === runtime &&
         current.mode === 'meaning' &&
         current.approval === approval
       );
@@ -185,7 +187,11 @@ export function RecallFeature() {
   const { runtime } = useRecallRuntime(mx);
   const enabled = settings.mode !== 'off';
   useEffect(() => {
-    if (!session || !enabled || isClientDeactivated(mx)) return;
+    const isActive = () => {
+      const active = getActiveSession();
+      return active?.sessionId === session && active?.deviceId === mx.getDeviceId();
+    };
+    if (!session || !enabled || isClientDeactivated(mx) || !isActive()) return;
     const history = startRecallHistory(
       mx,
       session,
@@ -193,16 +199,22 @@ export function RecallFeature() {
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
       (key) => runtimes.get(mx)?.meaning?.remove(key)
     );
-    runtimes.set(mx, { history });
+    const running = { history };
+    runtimes.set(mx, running);
     notify(mx);
     const clear = () => {
+      if (runtimes.get(mx) !== running) return;
       runtimes.delete(mx);
       approved.delete(mx);
       history.stop();
       notify(mx);
     };
     const unlisten = onClientDeactivate(mx, clear);
+    const unsubscribe = subscribeToSessionStore(() => {
+      if (!isActive()) clear();
+    });
     return () => {
+      unsubscribe();
       unlisten();
       clear();
     };

@@ -10,12 +10,15 @@ import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventReposi
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { readCachedRedactedEventIds } from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import { putSession, removeSession, SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { parseRecallQuery, RecallIndex } from './recallIndex';
 import { setRecallSettings } from './recallSettings';
+import { clearRecallSettings } from './recallSettingsStorage';
 import type { RecallWorkInput } from './recall.worker';
 
 // jsdom does not run workers. Use the real keyword index in process.
@@ -44,7 +47,13 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const userId = '@reader:example.test';
     const roomId = `!unopened-${scenario.replaceAll(' ', '-')}:example.test`;
-    const mx = createClient({ baseUrl: 'https://gap.example.test', userId });
+    const login = {
+      baseUrl: 'https://gap.example.test',
+      userId,
+      deviceId: 'TEST',
+      accessToken: 'fixture',
+    };
+    const mx = createClient({ ...login });
     const room = new Room(roomId, mx, userId);
     mx.store.storeRoom(room);
     room.updateMyMembership(KnownMembership.Join);
@@ -146,7 +155,7 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         reply('$other', 'Original gull revision'),
       ]);
       await act(async () => {
-        setRecallSettings(sessionId, { mode: 'keywords' });
+        putSession(login);
         view.render(
           <MatrixClientProvider value={mx}>
             <RecallFeature />
@@ -212,11 +221,28 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
       expect(await hits('puffin')).toHaveLength(1);
       expect(entry()).toMatchObject({ text: original.content.body, revision: original.event_id });
       expect(displayed()).toBe(original.content.body);
+
+      if (scenario === 'fresh scan') {
+        await act(async () => setRecallSettings(sessionId, { mode: 'off' }));
+        expect(runtime).toBeUndefined();
+      }
+      await act(async () => {
+        if (scenario === 'other tab') {
+          localStorage.removeItem(SESSION_STORE_KEY);
+          window.dispatchEvent(new StorageEvent('storage', { key: SESSION_STORE_KEY }));
+        } else {
+          markClientDeactivated(mx);
+          removeSession(sessionId);
+        }
+        clearRecallSettings(sessionId);
+      });
+      expect(runtime).toBeUndefined();
     } finally {
       commit?.mockRestore();
       otherTab.close();
       await act(async () => view.unmount());
-      setRecallSettings(sessionId, { mode: 'off' });
+      removeSession(sessionId);
+      localStorage.clear();
       engine.stop();
       stopSyncedEdits();
       vi.unstubAllGlobals();

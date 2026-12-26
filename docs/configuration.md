@@ -554,8 +554,8 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 
 ## Search downloaded history
 
-In **Settings > Storage & offline**, **Keywords** adds downloaded messages and thread titles to **Find anything** without sending message text to an embedding provider.
-This setting is off by default; title and server search still work when it is off.
+**Keywords** is on by default and adds downloaded messages and thread titles to **Find anything** without sending them or your query to an embedding provider.
+Choose **Off** in **Settings > Storage & offline** to turn it off; ordinary title and server search still work.
 **Messages** combines server and downloaded hits, keeps one row per message, and ranks a phrase above the same words in a different order.
 Put a phrase in straight or curly double quotes to require the complete phrase in **Find anything** and **Message Search**.
 Meaning-only matches appear below **See all results** in **Related** and are not searched for quoted phrases.
