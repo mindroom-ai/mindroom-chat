@@ -496,10 +496,7 @@ const useThreadJumpTarget = (o: Options) => {
   ]);
   // A virtual jump to the row start is provisional, not a reading place to paint.
   return (
-    !threadUserScrolled &&
-    pending?.threadId === threadId &&
-    pending?.requestId === placingRestore &&
-    placingRestore !== undefined
+    !threadUserScrolled && placingRestore !== undefined && pending?.requestId === placingRestore
   );
 };
 

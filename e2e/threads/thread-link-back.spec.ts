@@ -69,6 +69,7 @@ const seed = async (label: string, { readingRows = false } = {}) => {
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   const roots: string[] = [];
   const replies: string[] = [];
+  const sourceRowIds: string[] = [];
   for (let index = 1; index <= TOPICS; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
@@ -98,15 +99,17 @@ const seed = async (label: string, { readingRows = false } = {}) => {
     replies.push(replyId);
   }
   if (readingRows) {
+    sourceRowIds.push(roots[TOPICS - 1]!, replies[TOPICS - 1]!);
     const relation = threadRelation(roots[TOPICS - 1]!);
     const href = `https://matrix.to/#/${roomId}/${roots[LINKED - 1]}?via=localhost`;
     for (let index = 1; index <= 45; index += 1) {
       // eslint-disable-next-line no-await-in-loop
-      await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      const rowId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Sample note ${index}: ${topic(index)}. ${reply(index)} ${topic(index + 1)}. ${`More sample text for row ${index}. `.repeat(index % 7)}`,
         ...relation,
       });
+      sourceRowIds.push(rowId);
       if (index !== 38) continue;
       // The reader leaves from the end of a long message, far below its start.
       const paragraphs = Array.from({ length: 50 }, (_, line) => `<p>Sample line ${line + 1}.</p>`);
@@ -128,6 +131,7 @@ const seed = async (label: string, { readingRows = false } = {}) => {
     linkedRootId: roots[LINKED - 1] ?? '',
     sourceReplyId: replies[TOPICS - 1] ?? '',
     linkedReplyId: replies[LINKED - 1] ?? '',
+    sourceRowIds,
   };
 };
 
@@ -231,8 +235,16 @@ const followLinkAndBack = async (
   ios: boolean,
   label: string
 ) => {
-  const { reader, roomId, spaceId, sourceRootId, linkedRootId, sourceReplyId, linkedReplyId } =
-    await seed(label, { readingRows: ios });
+  const {
+    reader,
+    roomId,
+    spaceId,
+    sourceRootId,
+    linkedRootId,
+    sourceReplyId,
+    linkedReplyId,
+    sourceRowIds,
+  } = await seed(label, { readingRows: ios });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   if (ios) await enableFakeIOS(context, page);
   await page.goto(`/${encodeURIComponent(spaceId)}/${encodeURIComponent(roomId)}/`);
@@ -314,35 +326,58 @@ const followLinkAndBack = async (
     expect(Math.abs(avatar!.height - 36)).toBeLessThanOrEqual(1);
     expect(Math.abs(avatar!.width - avatar!.height)).toBeLessThanOrEqual(1);
     const sampler = await page.evaluateHandle(
-      ({ sourceRootId, linkedRootId }) => {
-        const frames: (number | 'hidden' | 'link not mounted')[] = [];
+      ({ sourceRootId, linkedRootId, sourceReplyId, sourceRowIds }) => {
+        const frames: (number | 'link not mounted')[] = [];
+        const sourceIds = new Set(sourceRowIds);
+        const target = `[data-message-id="${CSS.escape(sourceReplyId)}"]`;
+        let mounted = false;
+        let startedWithoutTarget = false;
+        const readRows = () => {
+          if (new URLSearchParams(location.search).get('threadId') !== sourceRootId) return;
+          const rows = document.querySelector('[data-testid=thread-column] [data-thread-count]');
+          if (rows?.querySelector(target)) mounted = true;
+          else if (!mounted && !startedWithoutTarget && rows)
+            startedWithoutTarget ||= [
+              ...rows.querySelectorAll<HTMLElement>('[data-message-id]'),
+            ].some((row) => sourceIds.has(row.dataset.messageId ?? ''));
+          return rows;
+        };
+        // The initial window may mount without ever painting.
+        const observer = new MutationObserver(readRows);
+        observer.observe(document, { subtree: true, childList: true });
         const { port1, port2 } = new MessageChannel();
         // Read in a task after paint, not between the frame's callbacks.
         const next = () => requestAnimationFrame(() => port2.postMessage(0));
-        let finish: ((result: typeof frames) => void) | undefined;
+        const result = () => ({ frames, startedWithoutTarget });
+        let finish: ((sample: ReturnType<typeof result>) => void) | undefined;
         port1.onmessage = () => {
-          const atSource = new URLSearchParams(location.search).get('threadId') === sourceRootId;
-          if (atSource && !document.querySelector('[data-thread-swipe-preview]')) {
-            const rows = document.querySelector('[data-testid=thread-column] [data-thread-count]');
-            const row = rows?.querySelector('[data-message-id]');
-            const port = rows?.closest('[data-message-scrollport]');
-            const link = rows?.querySelector(`a[data-mention-event-id="${linkedRootId}"]`);
-            if (!row || getComputedStyle(row).visibility !== 'visible') frames.push('hidden');
-            else if (!link || !port) frames.push('link not mounted');
-            else frames.push(link.getBoundingClientRect().top - port.getBoundingClientRect().top);
+          const rows = readRows();
+          if (mounted && rows && !document.querySelector('[data-thread-swipe-preview]')) {
+            const row = rows.querySelector('[data-message-id]');
+            if (row && getComputedStyle(row).visibility === 'visible') {
+              const port = rows.closest('[data-message-scrollport]');
+              const link = rows.querySelector(`a[data-mention-event-id="${linkedRootId}"]`);
+              frames.push(
+                link && port
+                  ? link.getBoundingClientRect().top - port.getBoundingClientRect().top
+                  : 'link not mounted'
+              );
+            }
           }
           if (!finish) return void next();
+          observer.disconnect();
           port1.close();
           port2.close();
-          finish(frames);
+          finish(result());
         };
         next();
-        return () => new Promise<typeof frames>((resolve) => (finish = resolve));
+        return () => new Promise<ReturnType<typeof result>>((resolve) => (finish = resolve));
       },
-      { sourceRootId, linkedRootId }
+      { sourceRootId, linkedRootId, sourceReplyId, sourceRowIds }
     );
     const cdp = await context.newCDPSession(page);
-    let frames: (number | 'hidden' | 'link not mounted')[];
+    const stopSampling = () => sampler.evaluate((stop) => stop());
+    let sample: Awaited<ReturnType<typeof stopSampling>>;
     try {
       // Make the provisional placement frame observable even on a fast test machine.
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
@@ -369,17 +404,15 @@ const followLinkAndBack = async (
       });
       await expect.poll(async () => Math.abs((await relativeLinkTop()) - oldTop)).toBeLessThan(12);
     } finally {
-      frames = await sampler
-        .evaluate((stop) => stop())
-        .finally(async () => {
-          await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-          await cdp.detach();
-          await sampler.dispose();
-        });
+      sample = await stopSampling().finally(async () => {
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        await cdp.detach();
+        await sampler.dispose();
+      });
     }
-    const visible = frames.filter((top) => top !== 'hidden');
-    expect(visible, 'painted source frames').not.toHaveLength(0);
-    const misplaced = visible.filter(
+    expect(sample.startedWithoutTarget, 'source rows mount before the linking message').toBe(true);
+    expect(sample.frames, 'painted source frames after target mount').not.toHaveLength(0);
+    const misplaced = sample.frames.filter(
       (top) => typeof top !== 'number' || Math.abs(top - oldTop) > 12
     );
     expect(misplaced, `visible frames away from saved top ${oldTop}`).toEqual([]);
