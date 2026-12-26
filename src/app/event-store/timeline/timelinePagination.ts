@@ -160,9 +160,10 @@ export const resolveTimelineWindow = (
 ): TimelineRange => {
   const window = committedTimelineWindow(source);
   const { anchors, pending, beforePendingStart, afterPendingEnd } = window;
-  const latest = () => ({ start: Math.max(rows.length - limit, 0), end: rows.length });
+  const latest = (size = limit) => ({ start: Math.max(rows.length - size, 0), end: rows.length });
   const follows = isRoomTimelineAtLiveEnd(liveLinked, window.followEnd);
-  if (!anchors.length || (follows && classic && !window.classic)) return latest();
+  if (!anchors.length) return latest();
+  if (follows && classic && !window.classic) return latest(Math.max(limit, anchors.length));
   const withRevealedAudits = (start: number) => {
     // Reveal startup audits adjoining the opening edge, not history beyond them.
     while (start > 0 && window.awaitingAudits?.includes(rows[start - 1]!)) start -= 1;

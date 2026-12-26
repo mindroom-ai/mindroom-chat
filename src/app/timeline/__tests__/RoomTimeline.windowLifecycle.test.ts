@@ -166,6 +166,66 @@ it.each(['cached', 'delayed'] as const)(
   }
 );
 
+it.each([
+  { transition: 'Jump to Time', replies: false },
+  { transition: 'Jump to Time', replies: true },
+  { transition: 'a plain view switch', replies: false },
+  { transition: 'a plain view switch', replies: true },
+])(
+  'keeps the widened live extent entering Classic via $transition (replies: $replies)',
+  async ({ transition, replies }) => {
+    const liveRows = makeHistory(300);
+    const liveTimeline = makeTimeline(liveRows);
+    const timelinesByEventId = new Map<string, typeof liveTimeline>();
+    const room = makeRoom({ liveTimeline, timelinesByEventId });
+    if (replies) {
+      const root = liveRows[50]!;
+      Object.assign(room.createThread(root.getId(), root), {
+        liveTimeline: makeTimeline([
+          makeEvent('$reply1', { ts: 213, threadRootId: root.getId() }),
+          makeEvent('$reply2', { ts: 315, threadRootId: root.getId() }),
+        ]),
+      });
+    }
+    const probe = await recordRoom(room);
+    expect(virtualPaginatorState.lastOptions?.range).toEqual({ start: 100, end: 300 });
+    probe.mountWindow(0, 300);
+    expect(getRenderedEventIds(probe.renderer)).toEqual(liveRows.map((row) => row.getId()));
+
+    const eventId = transition === 'Jump to Time' ? '$target' : undefined;
+    const lookup = deferred<typeof liveTimeline>();
+    matrixClientMock.getEventTimeline.mockReturnValue(lookup.promise);
+    await probe.show('enter Classic', { mode: 'classic', eventId });
+
+    expect(probe.commits.length).toBeGreaterThan(0);
+    for (const { range, ids } of probe.commits) {
+      if (replies) {
+        expect(range).toEqual({ start: 2, end: 302 });
+        expect([ids[0], ids.at(-1)]).toEqual(['$e2', '$e299']);
+        expect(ids).toEqual(expect.arrayContaining(['$reply1', '$reply2']));
+      } else {
+        expect(range).toEqual({ start: 0, end: 300 });
+        expect(ids).toEqual(liveRows.map((row) => row.getId()));
+      }
+    }
+    if (eventId) {
+      expect(matrixClientMock.getEventTimeline).toHaveBeenCalledWith(
+        room.getUnfilteredTimelineSet(),
+        eventId
+      );
+      await probe.settle('lookup settled', () => {
+        const detached = makeTimeline([
+          makeEvent(eventId, { ts: 1000 }),
+          ...Array.from({ length: 4 }, (_, i) => makeEvent(`$context${i}`, { ts: 1001 + i })),
+        ]);
+        timelinesByEventId.set(eventId, detached);
+        lookup.resolve(detached);
+      });
+      expect(getRenderedEventIds(probe.renderer)).toContain(eventId);
+    }
+  }
+);
+
 it('drops a Classic reply boundary on return from Compact while a forward page settles', async () => {
   const liveTimeline = makeTimeline([makeEvent('$live')]);
   const rows = makeHistory(260);

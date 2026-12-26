@@ -163,7 +163,7 @@ export const useRoomThreadDeleted = (room: Room, onDeleted: () => void) => {
   }, [room, onDeleted]);
 };
 
-/** Removals during a back page repaint at settlement, after its rows are decrypted. */
+/** A back page can defer a removal repaint until settlement, unless another update repaints sooner. */
 export const useRoomRowRemoval = (
   room: Room,
   timeline: Timeline,
