@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { loadCachedThreadSummaries, saveCachedThreadSummaries } from '../cache/db';
 import {
@@ -334,4 +334,26 @@ export const useThreadSummaryStateMap = ({
   }, [roomId, sessionId]);
 
   return summaryMap;
+};
+
+export type ThreadSummaryStateMaps = ReadonlyMap<string, ReadonlyMap<string, ThreadSummaryInfo>>;
+
+const NO_SUMMARY_MAPS: ThreadSummaryStateMaps = new Map();
+
+/** The thread titles kept for several rooms, by room ID. Keep `roomIds` the same array. */
+export const useThreadSummaryStateMaps = (
+  sessionId: string | undefined,
+  roomIds: readonly string[]
+): ThreadSummaryStateMaps => {
+  const [maps, setMaps] = useState(NO_SUMMARY_MAPS);
+  useEffect(() => {
+    if (!sessionId || !roomIds.length) return undefined;
+    const update = () =>
+      setMaps(new Map(roomIds.map((id) => [id, getThreadSummaryStateSnapshot(sessionId, id)])));
+    const unsubs = roomIds.map((id) => subscribeToThreadSummaryState(sessionId, id, update));
+    update();
+    roomIds.forEach((id) => void ensureThreadSummaryStateLoaded(sessionId, id));
+    return () => unsubs.forEach((stop) => stop());
+  }, [roomIds, sessionId]);
+  return maps;
 };

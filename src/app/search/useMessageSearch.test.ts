@@ -1,10 +1,11 @@
 import { IResultContext, ISearchResult } from 'matrix-js-sdk';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { parseRecallQuery } from './recallIndex';
 import {
   collapseThreadTitleHits,
   deduplicateResults,
-  dropEditedAwayResults,
+  projectMessageSearchPage,
   type MessageSearchPage,
   type ResultItem,
 } from './useMessageSearch';
@@ -202,8 +203,17 @@ describe('deduplicateResults with a bundled latest edit', () => {
   });
 });
 
-describe('dropEditedAwayResults', () => {
+describe('edits in the message search page', () => {
   beforeAll(() => trustAgentsOfViewer('@reader:example.org'));
+
+  const visible = (results: ISearchResult[], term: string) =>
+    collapseThreadTitleHits(
+      [projectMessageSearchPage({ results, count: results.length }, term)],
+      parseRecallQuery(term),
+      new Map()
+    ).flatMap(({ groups }) =>
+      groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
+    );
 
   const placeholder = (eventId: string, latest: string) =>
     withLatestEdit(
@@ -212,6 +222,13 @@ describe('dropEditedAwayResults', () => {
       latest
     );
 
+  it('keeps the server hit for a quoted vowel mark between digits', () => {
+    const results = ['3ー0', '3-0'].map((body, ts) =>
+      makeSearchResult({ eventId: `$hit-${ts}`, ts, content: { body, msgtype: 'm.text' } })
+    );
+    expect(visible(results, '"ー"')).toEqual(['$hit-0']);
+  });
+
   it('drops a hit whose latest edit no longer has the searched word', () => {
     const results = [
       placeholder('$answered', 'Hello from **Helper**. The plan has three steps.'),
@@ -219,7 +236,7 @@ describe('dropEditedAwayResults', () => {
       makeSearchResult({ eventId: '$plain', ts: 300, content: { body: 'Thinking about lunch' } }),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'Thinking'))).toEqual(['$still', '$plain']);
+    expect(visible(results, 'Thinking')).toEqual(['$still', '$plain']);
   });
 
   it('drops a hit whose latest edit has the searched word only inside a longer word', () => {
@@ -231,7 +248,7 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'be'))).toEqual([]);
+    expect(visible(results, 'be')).toEqual([]);
   });
 
   it.each([
@@ -247,9 +264,7 @@ describe('dropEditedAwayResults', () => {
           latest
         );
 
-      expect(
-        getEventIds(dropEditedAwayResults([hit('$drop', dropped), hit('$keep', kept)], term))
-      ).toEqual(['$keep']);
+      expect(visible([hit('$drop', dropped), hit('$keep', kept)], term)).toEqual(['$keep']);
     }
   );
 
@@ -263,7 +278,7 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'Thinking'))).toEqual(['$hit']);
+    expect(visible(results, 'Thinking')).toEqual(['$hit']);
   });
 
   it("keeps an agent's hit whose tool call is on its latest edit, out of its text", () => {
@@ -293,7 +308,7 @@ describe('dropEditedAwayResults', () => {
       working('$person', '@alice:example.org'),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'walrus_count'))).toEqual(['$agent']);
+    expect(visible(results, 'walrus_count')).toEqual(['$agent']);
   });
 
   it('keeps hits it cannot compare: edits, unedited messages and stemmed matches', () => {
@@ -308,12 +323,8 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'think'))).toEqual([
-      '$edit',
-      '$unedited',
-      '$stemmed',
-    ]);
-    expect(getEventIds(dropEditedAwayResults(results, '  '))).toHaveLength(3);
+    expect(visible(results, 'think')).toEqual(['$edit', '$unedited', '$stemmed']);
+    expect(visible(results, '  ')).toHaveLength(3);
   });
 });
 
@@ -321,7 +332,12 @@ describe('collapseThreadTitleHits', () => {
   const inThread = (rootId: string) => ({
     'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
   });
-  const title = (eventId: string, rootId: string, roomId = '!a:example.org'): ResultItem => {
+  const title = (
+    eventId: string,
+    rootId: string,
+    roomId = '!a:example.org',
+    text = 'Roadmap for the beta'
+  ): ResultItem => {
     const { result, rank, context } = makeSearchResult({
       eventId,
       roomId,
@@ -329,8 +345,8 @@ describe('collapseThreadTitleHits', () => {
       sender: '@mindroom_helper:example.org',
       content: {
         msgtype: 'm.notice',
-        body: 'Roadmap for the beta',
-        'io.mindroom.thread_summary': { version: 1, summary: 'Roadmap for the beta' },
+        body: text,
+        'io.mindroom.thread_summary': { version: 1, summary: text },
         ...inThread(rootId),
       },
     });
@@ -357,7 +373,7 @@ describe('collapseThreadTitleHits', () => {
     hidden: 0,
   });
   const collapse = (...pages: MessageSearchPage[]) =>
-    collapseThreadTitleHits({ pages, pageParams: pages.map(() => undefined) }).pages.map(
+    collapseThreadTitleHits(pages, parseRecallQuery('roadmap'), new Map()).map(
       ({ groups, hidden }) => ({
         groups: groups.map((group) => [group.roomId, group.items.map((i) => i.event.event_id)]),
         hidden,
@@ -383,5 +399,25 @@ describe('collapseThreadTitleHits', () => {
         hidden: 0,
       },
     ]);
+  });
+
+  it('checks quotes against the title a thread has now', () => {
+    const room = '!a:example.org';
+    const pages = [
+      page([
+        title('$old', '$root', room, 'Roadmap sketch'),
+        title('$new', '$root', room, 'Launch'),
+      ]),
+    ];
+    const now = new Map([
+      [room, new Map([['$root', { summaryText: 'Launch plan', messageCount: 2 }]])],
+    ]);
+    const shown = (term: string, titles = now) =>
+      collapseThreadTitleHits(pages, parseRecallQuery(term), titles).flatMap(({ groups }) =>
+        groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
+      );
+    expect(shown('"roadmap sketch"')).toEqual([]);
+    expect(shown('"launch plan"')).toEqual(['$old']);
+    expect(shown('"roadmap sketch"', new Map())).toEqual(['$old']);
   });
 });

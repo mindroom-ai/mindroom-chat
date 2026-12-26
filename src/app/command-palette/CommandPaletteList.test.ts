@@ -123,6 +123,44 @@ describe('CommandPaletteList', () => {
     expect(onSelect).toHaveBeenCalledWith(ROOM_SECTION.items[0]);
   });
 
+  it('does not open the row that moved under a stationary mouse, but allows touch and AT', () => {
+    const onSelect = vi.fn();
+    const onHighlight = vi.fn();
+    const first = ROOM_SECTION.items[0]!;
+    const second = { ...first, id: '!replacement:example.org' };
+    const viewport = new EventTarget();
+    const scroll = { scrollRef: { current: viewport as unknown as HTMLDivElement } };
+    const renderer = renderList({
+      ...scroll,
+      selectedItemId: first.id,
+      onSelect,
+      onHighlight,
+      sections: [{ ...ROOM_SECTION, items: [first, second] }],
+    });
+    const [from, to] = renderer.root.findAllByProps({ role: 'option' });
+    const at = { clientX: 100, clientY: 20 };
+    const pointer = { ...at, clientY: 20.6, pointerType: 'mouse' };
+    from!.props.onPointerMove(pointer);
+    to!.props.onPointerMove(pointer);
+    expect(onHighlight.mock.calls).toEqual([[first.id]]);
+    to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'mouse' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'touch' } });
+    to!.props.onClick({ ...at, detail: 0, nativeEvent: {} });
+    expect(onSelect.mock.calls).toEqual([[second], [second]]);
+    viewport.dispatchEvent(new Event('scrollend'));
+    to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'mouse' } });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    viewport.dispatchEvent(new Event('wheel'));
+    const moved = { ...at, clientX: at.clientX + 1 };
+    from!.props.onPointerMove({ ...moved, pointerType: 'mouse' });
+    viewport.dispatchEvent(new Event('scrollend'));
+    to!.props.onPointerMove({ ...moved, pointerType: 'mouse' });
+    to!.props.onClick({ ...moved, detail: 1, nativeEvent: { pointerType: 'mouse' } });
+    expect(onHighlight.mock.calls).toEqual([[first.id], [first.id]]);
+    expect(onSelect.mock.calls).toEqual([[second], [second], [second]]);
+  });
+
   it('shows unread counts on rooms so busy rooms stand out', () => {
     const renderer = renderList({
       selectedItemId: '!ops:example.org',
@@ -219,7 +257,7 @@ describe('CommandPaletteList', () => {
         {
           id: 'messages',
           title: 'Messages',
-          notes: [{ id: 'encrypted', text: "The server can't search encrypted rooms." }],
+          trailingNotes: [{ id: 'encrypted', text: "The server can't search encrypted rooms." }],
           items: [
             {
               id: 'message:!ops:example.org:$hit',
@@ -247,7 +285,7 @@ describe('CommandPaletteList', () => {
     expect(place.props.dir).toBeUndefined();
     expect(hit.findByType('mark').children).toEqual(['walrus']);
     expect(hit.findByType('time').children).toEqual(['compact:1700000000000']);
-    // The note sits under the title; the count leaves out See all results.
+    // The note follows the rows; the count leaves out See all results.
     expect(renderer.root.findByProps({ 'data-note': 'encrypted' }).children).toContain(
       "The server can't search encrypted rooms."
     );

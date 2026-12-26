@@ -1,3 +1,4 @@
+import { parseRecallQuery } from '../search/recallIndex';
 import { describe, expect, it } from 'vitest';
 import { SEARCH_CORPUS, checkCorpusCase, type CorpusCase } from './__fixtures__/searchCorpus';
 import { getCorpusSource } from './__fixtures__/searchCorpusSource';
@@ -27,7 +28,7 @@ const rowsOf = (testCase: CorpusCase): string[] => {
   return getCommandPaletteLocalSections({
     source,
     tab: testCase.tab,
-    searchText: testCase.query,
+    query: parseRecallQuery(testCase.query),
   }).flatMap((section) => section.items.map((item) => item.id));
 };
 
@@ -59,7 +60,7 @@ describe('the search of a large account', () => {
       getUsers: () => users,
     };
     const search = (searchText: string) =>
-      getCommandPaletteLocalSections({ source, tab: 'all', searchText });
+      getCommandPaletteLocalSections({ source, tab: 'all', query: parseRecallQuery(searchText) });
 
     const started = performance.now();
     search('a');
