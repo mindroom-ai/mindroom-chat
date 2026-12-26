@@ -45,7 +45,6 @@ import type { ThreadStep } from '../threads/ThreadBannerChrome';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
-  type PreviousThreadFrame,
   getRoomThreadExitTargetFromHistoryState,
   getRouterHistoryIndex,
   type RoomThreadExitTarget,
@@ -551,12 +550,10 @@ export const useRoomViewThreadState = ({
     const activeSession = getActiveSession()?.sessionId ?? sessionId;
     return resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, activeSession);
   };
-  const returnBySwipe = (frame: PreviousThreadFrame) =>
-    navigatePath(frame.path, { replace: true, state: frame.state });
-  const swipeBack = () => {
+  const swipeBack = (fallback = handleExitThread) => {
     const previous = previousThreadForSwipe();
-    if (previous) returnBySwipe(previous);
-    else handleExitThread();
+    if (previous) navigatePath(previous.path, { replace: true, state: previous.state });
+    else fallback();
   };
 
   const beginThreadBackSwipe = ({ dirSign }: { dirSign: 1 | -1 }) => {
@@ -564,7 +561,7 @@ export const useRoomViewThreadState = ({
     const previous = previousThreadForSwipe();
     return createLiveBackSwipeScene({
       dirSign,
-      onCommit: previous ? () => returnBySwipe(previous) : commitExitThread,
+      onCommit: previous ? () => swipeBack(commitExitThread) : commitExitThread,
       enterLiveUnder: previous ? () => null : resolveBackUnder,
       fillBackdrop: previous
         ? (backdrop) => fillPreviousThreadPreview(backdrop, mx, previous, t)
@@ -763,7 +760,7 @@ export const useRoomViewThreadState = ({
     const historyExitTarget = location
       ? getLocationRoomThreadExitTarget(location)
       : getRoomThreadExitTargetFromHistoryState(historyState);
-    let replacementState: unknown = isNativeIOS() ? locationState : undefined;
+    let replacementState: Record<string, unknown> | undefined;
     const activeSessionId = getActiveSession()?.sessionId ?? sessionId;
     if (
       historyExitTarget?.roomId === roomId &&

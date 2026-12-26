@@ -34,14 +34,14 @@ import {
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
 import { createSessionId } from '../matrix/session/sessions';
 import * as historyStack from '../routes/historyStack';
-import { getHomeRoomPath, getSpaceRoomPath, withSearchParam } from '../routes/pathUtils';
+import { getSpaceRoomPath, withSearchParam } from '../routes/pathUtils';
 import {
   SpaceUnderLayerContext,
   type SpaceUnderLayerContextValue,
 } from '../spaces/spaceUnderLayerContext';
 import {
   ROOM_THREAD_EXIT_TARGET_STATE_KEY,
-  withPreviousThreadFrame,
+  withPreviousThreads,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
 import {
@@ -993,31 +993,55 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     expect(exit).toHaveBeenCalledWith(true);
   });
 
-  it.each(['valid', 'left', 'deleted', 'other account'])(
-    'uses the previous thread for the swipe only when it is %s',
-    async (status) => {
-      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-      vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-      const { page } = mountPhoneStage('Thread B');
-      const previousRoom = roomHolding(ROOM_ID, ['$a']);
-      if (status === 'left') vi.spyOn(previousRoom, 'getMyMembership').mockReturnValue('leave');
-      if (status === 'deleted') {
-        const event = previousRoom.findEventById('$a')!;
-        vi.spyOn(event, 'isRedacted').mockReturnValue(true);
-        vi.spyOn(previousRoom, 'findEventById').mockReturnValue(event);
-      }
-      joinedRooms.list = [previousRoom];
-      const exitPath = '/threads/';
-      const threadBodySwipeWithin = { current: page };
-      const frame = {
-        roomId: ROOM_ID,
-        threadId: '$a',
-        path: '/home/!room%3Aexample.org?threadId=%24a',
-        sessionId:
-          status === 'other account' ? 'other' : createSessionId('https://example.org', USER_ID),
-        state: {},
-      };
-      const locationState = withPreviousThreadFrame(
+  it.each([
+    'valid',
+    'current thread first',
+    'left',
+    'deleted',
+    'other account',
+    'left Space',
+    'not a Space',
+    'not filling',
+    'left mid-swipe',
+  ])('handles a previous thread that is %s', async (status) => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const { page } = mountPhoneStage('Thread B');
+    const previousRoom = roomHolding(ROOM_ID, ['$a']);
+    const membership = vi.spyOn(previousRoom, 'getMyMembership');
+    if (status === 'left') membership.mockReturnValue('leave');
+    if (status === 'deleted') {
+      const event = previousRoom.findEventById('$a')!;
+      vi.spyOn(event, 'isRedacted').mockReturnValue(true);
+      vi.spyOn(previousRoom, 'findEventById').mockReturnValue(event);
+    }
+    const spaceId = '!studio:example.org';
+    const inSpace = status === 'left Space' || status === 'not a Space';
+    joinedRooms.list = [
+      previousRoom,
+      Object.assign(roomHolding(spaceId), {
+        getMyMembership: () => (status === 'left Space' ? 'leave' : 'join'),
+        isSpaceRoom: () => status !== 'not a Space',
+      }),
+    ];
+    const exitPath = '/threads/';
+    const target = {
+      roomId: ROOM_ID,
+      threadId: '$a',
+      sessionId:
+        status === 'other account' ? 'other' : createSessionId('https://example.org', USER_ID),
+      useHistoryBack: false,
+    };
+    const path = withSearchParam(
+      inSpace ? getSpaceRoomPath(spaceId, ROOM_ID) : '/home/!room%3Aexample.org',
+      { threadId: '$a' }
+    );
+    const frame = { ...target, path, state: withRoomThreadExitTargetState(null, target) };
+    const usable = status === 'valid' || status === 'current thread first';
+    const { current, store } = mountThreadState({
+      threadId: '$b',
+      threadBodySwipeWithin: status === 'not filling' ? undefined : { current: page },
+      locationState: withPreviousThreads(
         withRoomThreadExitTargetState(null, {
           roomId: ROOM_ID,
           threadId: '$b',
@@ -1025,92 +1049,36 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
           returnToOrigin: true,
           useHistoryBack: false,
         }),
-        frame
-      );
-      const { current, store } = mountThreadState({
-        threadId: '$b',
-        threadBodySwipeWithin,
-        locationState,
-      });
-      const [fallback, , options] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
-      const scene = options?.begin?.({ dirSign: 1, axisSign: 1 });
-      expect(!!document.querySelector('[data-thread-swipe-preview]')).toBe(status === 'valid');
-      if (status === 'valid')
-        expect(document.querySelector('[data-thread-swipe-preview]')?.textContent).toBe('Root');
-      act(() => scene!.commit());
-      scene!.cleanup(true);
-      completeLiveSlideHandoff();
-      const expected =
-        status === 'valid'
-          ? [
-              frame.path,
-              {
-                replace: true,
-                state: withRoomThreadExitTargetState(frame.state, {
-                  roomId: frame.roomId,
-                  threadId: frame.threadId,
-                  sessionId: frame.sessionId,
-                  exitPath: undefined,
-                  useRecordedExit: true,
-                  useHistoryBack: false,
-                }),
-              },
-            ]
-          : [exitPath, { replace: true }];
-      expect(navigation.navigatePath).toHaveBeenLastCalledWith(...expected);
-      if (status === 'valid') expect(store.get(lastExitedThreadAtom)).toBeNull();
-      act(fallback);
-      expect(navigation.navigatePath).toHaveBeenLastCalledWith(...expected);
-      await act(async () => current().handleExitThread());
-      expect(navigation.navigatePath).toHaveBeenLastCalledWith(exitPath, { replace: true });
-    }
-  );
-
-  it('previews and restores a joined thread through Home after its saved Space was left', () => {
-    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-    const { page } = mountPhoneStage('Thread B');
-    const spaceId = '!studio:example.org';
-    const space = Object.assign(roomHolding(spaceId), { isSpaceRoom: () => true });
-    vi.spyOn(space, 'getMyMembership').mockReturnValue('leave');
-    joinedRooms.list = [roomHolding(ROOM_ID, ['$a']), space];
-    const threadId = '$a';
-    const sessionId = createSessionId('https://example.org', USER_ID);
-    const target = {
-      roomId: ROOM_ID,
-      threadId,
-      sessionId,
-      exitPath: `${getSpaceRoomPath(spaceId, ROOM_ID, '$event')}?focusEvent=1`,
-    };
-    const locationState = withPreviousThreadFrame(null, {
-      roomId: ROOM_ID,
-      threadId,
-      sessionId,
-      path: withSearchParam(getSpaceRoomPath(spaceId, ROOM_ID), { threadId }),
-      state: withRoomThreadExitTargetState(null, target),
+        status === 'current thread first' ? [{ ...frame, threadId: '$b' }, frame] : [frame]
+      ),
     });
-    mountThreadState({ threadId: '$b', threadBodySwipeWithin: { current: page }, locationState });
     const [fallback, , options] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
-    const scene = options?.begin?.({ axisSign: 1, dirSign: 1 });
-    expect(document.querySelector('[data-thread-swipe-preview]')?.textContent).toBe('Root');
+    const scene = options?.begin?.({ dirSign: 1, axisSign: 1 });
+    const preview = document.querySelector('[data-thread-swipe-preview]');
+    expect(preview?.textContent).toBe(usable || status === 'left mid-swipe' ? 'Root' : undefined);
+    if (status === 'left mid-swipe') membership.mockReturnValue('leave');
     act(() => scene!.commit());
     scene!.cleanup(true);
     completeLiveSlideHandoff();
-    const expected = [
-      withSearchParam(getHomeRoomPath(ROOM_ID), { threadId }),
-      {
-        replace: true,
-        state: withRoomThreadExitTargetState(null, {
-          ...target,
-          exitPath: `${getHomeRoomPath(ROOM_ID, '$event')}?focusEvent=1`,
-          useRecordedExit: true,
-          useHistoryBack: false,
-        }),
-      },
-    ];
+    const expected = usable
+      ? [
+          path,
+          {
+            replace: true,
+            state: withRoomThreadExitTargetState(null, {
+              ...target,
+              exitPath: undefined,
+              useRecordedExit: true,
+            }),
+          },
+        ]
+      : [exitPath, { replace: true }];
     expect(navigation.navigatePath).toHaveBeenLastCalledWith(...expected);
+    if (usable) expect(store.get(lastExitedThreadAtom)).toBeNull();
     act(fallback);
     expect(navigation.navigatePath).toHaveBeenLastCalledWith(...expected);
+    await act(async () => current().handleExitThread());
+    expect(navigation.navigatePath).toHaveBeenLastCalledWith(exitPath, { replace: true });
   });
 
   it('exits a swipe-restored thread to its own room entry, not the older thread behind it', async () => {

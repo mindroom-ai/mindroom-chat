@@ -32,11 +32,7 @@ import {
   useDesktopThreadHistory,
   type NavigateRoomThreadOptions,
 } from './threadNavigation';
-import {
-  getRouterHistoryIndex,
-  withPendingThreadOriginState,
-  withPreviousThreadFrame,
-} from '../routes/roomNavigateState';
+import { getRouterHistoryIndex, withPendingThreadOriginState } from '../routes/roomNavigateState';
 import { fetchRoomEventThreadTarget, getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { useRoomRouteParams } from './useRoomRouteParams';
@@ -155,7 +151,7 @@ export const useRoomNavigate = ({
   const navigate = useNavigate();
   const locationRef = useLatestRef(useLocation());
   const desktopThreadHistory = useDesktopThreadHistory();
-  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const nativePhone = useScreenSizeContext() === ScreenSize.Mobile && isNativeIOS();
   const keptOverviewLinks = useContext(KeptOverviewLinksContext);
   const overviewRoute = useCallback(
     () => ({
@@ -164,8 +160,9 @@ export const useRoomNavigate = ({
       directRooms: directChats,
       location: locationRef.current,
       currentThreadId,
+      nativePhone,
     }),
-    [client, currentThreadId, directChats, locationRef, roomToParents]
+    [client, currentThreadId, directChats, locationRef, nativePhone, roomToParents]
   );
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
@@ -263,11 +260,10 @@ export const useRoomNavigate = ({
         opts: startsAtOverview ? { ...opts, returnToOrigin: true } : opts,
         location: currentHistoryLocation(),
         desktopThreadHistory,
-        phone,
         overviewRoute: route,
       });
     },
-    [desktopThreadHistory, keptOverviewLinks, navigateRoomThreadDirect, overviewRoute, phone]
+    [desktopThreadHistory, keptOverviewLinks, navigateRoomThreadDirect, overviewRoute]
   );
 
   /** Opens a room, at `eventId` when given, in the section `roomPath` picks for it. */
@@ -282,11 +278,8 @@ export const useRoomNavigate = ({
       const location = locationRef.current;
       const route = overviewRoute();
       const activeSessionId = getActiveSession()?.sessionId;
-      const previous =
-        phone && !routerOpts.replace && isNativeIOS()
-          ? recordPreviousThread(route, activeSessionId)
-          : undefined;
-      if (previous) routerOpts.state = withPreviousThreadFrame(routerOpts.state, previous);
+      if (route.nativePhone && !routerOpts.replace)
+        routerOpts.state = recordPreviousThread(route, activeSessionId, routerOpts.state);
       const inherited = resolveOverviewOrigin(route, roomId, activeSessionId)?.target;
       const overviewPath =
         !inherited && keptOverviewLinks && !routerOpts.replace
@@ -361,7 +354,6 @@ export const useRoomNavigate = ({
       navigate,
       navigateRoomThread,
       overviewRoute,
-      phone,
       roomPath,
     ]
   );

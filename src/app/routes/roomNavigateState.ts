@@ -3,7 +3,7 @@ import { isRecord } from '../lib/isRecord';
 import { decodeRouteParam } from './pathUtils';
 
 export const ROOM_THREAD_EXIT_TARGET_STATE_KEY = '__roomThreadExitTarget';
-const PREVIOUS_THREAD_STATE_KEY = '__previousThread';
+const PREVIOUS_THREADS_STATE_KEY = '__previousThreads';
 const PENDING_THREAD_ORIGIN_STATE_KEY = '__pendingThreadOrigin';
 const ROOM_THREAD_EXIT_TARGET_STORAGE_PREFIX = 'mindroom.roomThreadExitTarget:';
 
@@ -32,24 +32,22 @@ export type PreviousThreadFrame = {
   state: unknown;
 };
 
-export const getPreviousThreadFrame = (state: unknown): PreviousThreadFrame | undefined => {
-  const frame = isRecord(state) ? state[PREVIOUS_THREAD_STATE_KEY] : undefined;
-  if (!isRecord(frame)) return undefined;
-  const { roomId, threadId, path, sessionId } = frame;
-  if (
-    typeof roomId !== 'string' ||
-    typeof threadId !== 'string' ||
-    typeof sessionId !== 'string' ||
-    typeof path !== 'string' ||
-    !/^\/(?![\\/])/.test(path)
-  )
-    return undefined;
-  return { roomId, threadId, path, sessionId, state: frame.state };
+const isPreviousThreadFrame = (frame: unknown): frame is PreviousThreadFrame =>
+  isRecord(frame) &&
+  typeof frame.roomId === 'string' &&
+  typeof frame.threadId === 'string' &&
+  typeof frame.sessionId === 'string' &&
+  typeof frame.path === 'string' &&
+  /^\/(?![\\/])/.test(frame.path);
+
+export const getPreviousThreads = (state: unknown): PreviousThreadFrame[] => {
+  const frames = isRecord(state) ? state[PREVIOUS_THREADS_STATE_KEY] : undefined;
+  return Array.isArray(frames) ? frames.filter(isPreviousThreadFrame) : [];
 };
 
-export const withPreviousThreadFrame = (state: unknown, frame?: PreviousThreadFrame) => {
-  const { [PREVIOUS_THREAD_STATE_KEY]: _previous, ...rest } = isRecord(state) ? state : {};
-  return frame ? { ...rest, [PREVIOUS_THREAD_STATE_KEY]: frame } : rest;
+export const withPreviousThreads = (state: unknown, frames: PreviousThreadFrame[] = []) => {
+  const { [PREVIOUS_THREADS_STATE_KEY]: _frames, ...rest } = isRecord(state) ? state : {};
+  return frames.length ? { ...rest, [PREVIOUS_THREADS_STATE_KEY]: frames.slice(0, 20) } : rest;
 };
 
 /** Carries the overview only while a room event URL is being resolved. Never cached. */

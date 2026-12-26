@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getLocationRoomThreadExitTarget,
   getPendingThreadOriginFromHistoryState,
+  getPreviousThreads,
   getRoomThreadExitTargetFromHistoryState,
   getRoutedPendingThreadOrigin,
   withPendingThreadOriginState,
+  withPreviousThreads,
   withoutPendingThreadOriginState,
   ROOM_THREAD_EXIT_TARGET_STATE_KEY,
   setRoomThreadExitTargetForHistoryState,
@@ -55,6 +57,20 @@ describe('roomNavigateState', () => {
         useHistoryBack: true,
       },
     });
+  });
+
+  it('keeps the newest twenty visits and does not accept a cross-origin address', () => {
+    const visits = Array.from({ length: 21 }, (_, index) => ({
+      roomId: '!room:example.org',
+      threadId: `$sample-${index}`,
+      sessionId: 'sample',
+      path: '/home/!room%3Aexample.org',
+      state: null,
+    }));
+    expect(getPreviousThreads(withPreviousThreads(null, visits))).toEqual(visits.slice(0, 20));
+    expect(
+      getPreviousThreads(withPreviousThreads(null, [{ ...visits[0]!, path: '//example.org' }]))
+    ).toEqual([]);
   });
 
   it('reads explicit router state before falling back to keyed session storage', () => {

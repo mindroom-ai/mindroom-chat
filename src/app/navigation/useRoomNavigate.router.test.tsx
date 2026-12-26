@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useOpenPin } from '../messages/pins/useOpenPin';
 import {
-  getPreviousThreadFrame,
+  getPreviousThreads,
   getRoutedPendingThreadOrigin,
   getRoomThreadExitTargetFromHistoryState,
 } from '../routes/roomNavigateState';
@@ -271,6 +271,12 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
           ? { returnToOrigin: true, overviewCard: 'first-card' }
           : undefined
       ),
+    'Open B fresh': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD),
+    'Link within B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, internalLink),
+    'Replace with C': () =>
+      navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, { replace: true }),
+    'Open B ID in A room': () => navigateRoomThread(ROOM, OTHER_THREAD, REPLY, { replace: true }),
+    'Resolve B with A ID': () => navigateRoomThread(OTHER_ROOM, THREAD, REPLY, { replace: true }),
     'Link to B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, internalLink),
     'Link to B reply': () => navigateRoom(OTHER_ROOM, REPLY, internalLink),
     'Resolve B reply': () =>
@@ -278,8 +284,8 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
         replace: true,
         ...(getRoutedPendingThreadOrigin(location) && internalLink),
       }),
-    Latest: () =>
-      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true, ...internalLink }),
+    Latest: () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true }),
+    'Link within A': () => navigateRoomThread(ROOM, THREAD, REPLY, internalLink),
     'Link to A': () => navigateRoomThread(ROOM, THREAD, undefined, internalLink),
     'Link to C': () => navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, internalLink),
     'Link to A reply': () => navigateRoom(ROOM, REPLY, internalLink),
@@ -336,7 +342,7 @@ const openHops = (
     </MatrixClientProvider>
   );
   click('Open A');
-  return () => getPreviousThreadFrame((window.history.state as { usr?: unknown }).usr);
+  return () => getPreviousThreads((window.history.state as { usr?: unknown }).usr);
 };
 
 describe('native iOS thread link history', () => {
@@ -346,12 +352,15 @@ describe('native iOS thread link history', () => {
     const previous = openHops('ios');
     click('Link to B reply');
     expect(address()).toBe('room');
-    expect(previous()).toMatchObject({ path: THREAD_ADDRESS });
+    expect(previous()).toMatchObject([{ path: THREAD_ADDRESS }]);
     click('Resolve B reply');
     click('Latest');
-    expect(previous()?.threadId).toBe(THREAD);
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Link within B');
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
     click('Link to B reply');
     click('Resolve B reply');
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
     click('Link to A');
     expect(address()).toBe(THREAD);
     click('Swipe');
@@ -359,15 +368,45 @@ describe('native iOS thread link history', () => {
     expect(location.pathname).toBe(getHomeRoomPath(OTHER_ROOM));
     click('Swipe');
     expect(address()).toBe(THREAD);
-    expect(previous()).toBeUndefined();
+    expect(previous()).toEqual([]);
     expect(getRoomThreadExitTargetFromHistoryState(window.history.state)?.exitPath).toBe(
       getHomeRoomPath(ROOM)
     );
     click('Link to B reply');
     click('Resolve B reply');
-    expect(previous()?.threadId).toBe(THREAD);
-    click('Open A');
-    expect(previous()).toBeUndefined();
+    expect(previous()[0]?.threadId).toBe(THREAD);
+    click('Open B fresh');
+    expect(previous()).toEqual([]);
+  });
+
+  it.each([
+    ['Link to B', 'Replace with C'],
+    ['Link to B', 'Open B ID in A room'],
+    ['Link to B reply', 'Open B ID in A room'],
+    ['Link to B reply', 'Open B fresh'],
+  ])('does not carry a link visit through %s then %s', (link, open) => {
+    const previous = openHops('ios');
+    click(link);
+    click(open);
+    expect(previous()).toEqual([]);
+  });
+
+  it('does not collapse a reply link into its source when only the ID matches', () => {
+    const previous = openHops('ios');
+    click('Link to B reply');
+    click('Resolve B with A ID');
+    expect(previous()).toMatchObject([{ roomId: ROOM, threadId: THREAD }]);
+  });
+
+  it('does not restore a late self-link exit from another account', () => {
+    openHops('ios');
+    click('Link to A reply');
+    vi.mocked(sessions.getActiveSession).mockReturnValue({
+      ...sessions.getActiveSession()!,
+      sessionId: 'other-account',
+    });
+    click('Resolve A reply');
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toBeUndefined();
   });
 
   it('keeps the original room exit after a late self-link on a swipe-restored thread', () => {
@@ -380,12 +419,17 @@ describe('native iOS thread link history', () => {
     expect(address()).toBe(OTHER_THREAD);
     click('Swipe');
     expect(address()).toBe(THREAD);
+    click('Link within A');
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      exitPath: origin,
+      useRecordedExit: true,
+    });
     click('Link to A reply');
     expect(address()).toBe('room');
-    expect(previous()?.threadId).toBe(THREAD);
+    expect(previous()[0]?.threadId).toBe(THREAD);
     click('Resolve A reply');
     expect(address()).toBe(THREAD);
-    expect(previous()).toBeUndefined();
+    expect(previous()).toEqual([]);
     expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
       exitPath: origin,
       useRecordedExit: true,
@@ -394,39 +438,27 @@ describe('native iOS thread link history', () => {
     expect(location.pathname + location.search).toBe(origin);
   });
 
-  it('keeps the overview URL and opening card through cross-room thread visits', () => {
+  it('keeps the overview exit on link resolution and swipe, but does not mark a link reopen as a return', () => {
     const overview = '/threads/?filter=sample';
     openHops('ios', ScreenSize.Mobile, overview);
     click('Link to B reply');
     click('Resolve B reply');
-    const expectOverviewExit = () =>
-      expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+    const expectOverviewExit = (isReturn?: true) => {
+      const target = getRoomThreadExitTargetFromHistoryState(window.history.state);
+      expect(target).toMatchObject({
         exitPath: overview,
         overviewCard: 'first-card',
         returnToOrigin: true,
       });
+      expect(target?.useRecordedExit).toBe(isReturn);
+    };
     expectOverviewExit();
     click('Swipe');
     expect(address()).toBe(THREAD);
-    expectOverviewExit();
-  });
-
-  it('does not mark an ordinary link reopen as a swipe return', () => {
-    const overview = '/threads/?filter=sample';
-    const previous = openHops('ios', ScreenSize.Mobile, overview);
-    click('Link to B');
-    click('Swipe');
-    expect(address()).toBe(THREAD);
-    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)?.useRecordedExit).toBe(
-      true
-    );
+    expectOverviewExit(true);
     click('Link to B');
     expect(address()).toBe(OTHER_THREAD);
-    expect(window.history.state).toMatchObject({ idx: 1 });
-    const reopened = getRoomThreadExitTargetFromHistoryState(window.history.state);
-    expect(reopened).toMatchObject({ exitPath: overview, overviewCard: 'first-card' });
-    expect(reopened?.useRecordedExit).toBeUndefined();
-    expect(previous()?.threadId).toBe(THREAD);
+    expectOverviewExit();
   });
 
   it.each([
@@ -436,9 +468,9 @@ describe('native iOS thread link history', () => {
   ])('records nothing on %s (%s)', (platform, size) => {
     const previous = openHops(platform, size);
     click('Link to B reply');
-    expect(previous()).toBeUndefined();
+    expect(previous()).toEqual([]);
     click('Resolve B reply');
     click('Link to A');
-    expect(previous()).toBeUndefined();
+    expect(previous()).toEqual([]);
   });
 });

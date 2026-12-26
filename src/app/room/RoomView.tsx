@@ -14,7 +14,7 @@ import { flushSync } from 'react-dom';
 import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
 import { KitButton } from '../ui/kit/Button';
 import { useEditor } from '../editor/Editor';
@@ -36,7 +36,7 @@ import { RoomInput, type RoomInputProps } from '../composer/RoomInput';
 import { moveMessageDraft } from '../composer/roomInputDrafts';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { useSyncEngine } from '../event-store/engine/engineContext';
-import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../ui/scrollAnchorMemory';
+import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import type { RoomRowsPlace } from '../timeline/roomTimelineScroll';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
@@ -89,9 +89,6 @@ import { COLUMN_STYLE, THREAD_COLUMN_WIDTH_KEY, useThreadLayout } from './thread
 const BACKGROUND_JOB_CANCEL_EVENT = 'io.mindroom.background_job_cancel';
 const ForegroundThreadView = memo(ThreadView);
 const NOOP = () => undefined;
-// Spaces can remount the room under a thread. Keep only its saved scroll, not the view.
-type RoomScrollPlace = { compact?: ScrollAnchorSnapshot; rows?: RoomRowsPlace };
-const roomScrollAcrossSwipes = new WeakMap<MatrixClient, Map<string, RoomScrollPlace>>();
 /** The thread column opens this wide, and may take what the messages beside it can spare. */
 const THREAD_COLUMN_DEFAULT_WIDTH = 480;
 // The page's own style (Page), and with the thread column beside the room area.
@@ -405,43 +402,14 @@ export function RoomView(props: RoomViewProps) {
   // ConversationLayout stays uncollapsed as the live under-layer during the 280 ms slide.
   const route = useContext(UNSAFE_LocationContext);
   const navigationType = route?.navigationType;
-  const nativePhoneThread = phone && columnFills && isNativeIOS();
   const returnedThread =
-    nativePhoneThread && route?.navigationType === NavigationType.Replace
+    phone && columnFills && isNativeIOS() && navigationType === NavigationType.Replace && route
       ? getRoomThreadExitTargetFromHistoryState({ usr: route.location.state })
       : undefined;
   const swipeReturn =
     returnedThread?.useRecordedExit === true &&
     returnedThread.roomId === roomId &&
     returnedThread.threadId === openThreadId;
-  useLayoutEffect(() => {
-    if (!nativePhoneThread) return undefined;
-    const compactMemory = compactRoomScrollStateRef.current;
-    return () => {
-      const compact = compactMemory.get(roomId);
-      const place = threadReturnPlaceRef.current;
-      const rows = place?.roomId === roomId ? place : undefined;
-      let places = roomScrollAcrossSwipes.get(client);
-      // Latest has no anchor, but still supersedes a saved place from an earlier visit.
-      places?.delete(roomId);
-      if (!compact && !rows) return;
-      places ??= new Map<string, RoomScrollPlace>();
-      places.set(roomId, { compact, rows });
-      if (places.size > 20) places.delete(places.keys().next().value!);
-      roomScrollAcrossSwipes.set(client, places);
-    };
-  }, [client, nativePhoneThread, roomId]);
-  useLayoutEffect(() => {
-    if (!swipeReturn) return;
-    const places = roomScrollAcrossSwipes.get(client);
-    const saved = places?.get(roomId);
-    if (!saved) return;
-    places?.delete(roomId);
-    if (saved.compact && !compactRoomScrollStateRef.current.has(roomId)) {
-      compactRoomScrollStateRef.current.set(roomId, saved.compact);
-    }
-    if (threadReturnPlaceRef.current?.roomId !== roomId) threadReturnPlaceRef.current = saved.rows;
-  }, [client, roomId, swipeReturn]);
   const [prevRoomColumn, setPrevRoomColumn] = useState({ roomId, columnFills });
   if (prevRoomColumn.roomId !== roomId || prevRoomColumn.columnFills !== columnFills) {
     const sameRoom = prevRoomColumn.roomId === roomId;
@@ -491,7 +459,7 @@ export function RoomView(props: RoomViewProps) {
     if (swipeReturn || committedBack || (columnFills && peekingForwardThreadId !== null)) {
       completeLiveSlideHandoff();
     }
-  }, [columnFills, openThreadId, peekingForwardThreadId, room, route?.location.key, swipeReturn]);
+  }, [columnFills, openThreadId, peekingForwardThreadId, room, swipeReturn]);
 
   useLayoutEffect(() => {
     if (!phone || !slidingForward) return undefined;
