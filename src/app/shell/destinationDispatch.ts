@@ -60,6 +60,7 @@ export type DestinationDispatchEnvironment = {
   baseUrl?: string;
   waitingForSync?: boolean;
   capabilitiesPending?: boolean;
+  meetingCapturePending?: boolean;
   /** Isolated renderers can supply a room owner without mounting the routed room. */
   openUnhostedRoom?: (
     roomId: string,
@@ -289,9 +290,24 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
           return true;
         }
         const parsed = parseDestinationHref(href, { baseUrl: environment.baseUrl });
-        if (ingress && environment.capabilitiesPending && parsed) {
+        if (
+          ingress &&
+          parsed &&
+          (environment.capabilitiesPending || environment.meetingCapturePending)
+        ) {
           const target = resolveDestination(parsed.destination, parsed.params);
-          if (target.ok && target.settingPage === 'server-accounts') return false;
+          if (target.ok) {
+            if (environment.capabilitiesPending && target.settingPage === 'server-accounts')
+              return false;
+            if (
+              environment.meetingCapturePending &&
+              platform === 'desktop' &&
+              target.settingPage === 'thisMac' &&
+              (target.params.setting === 'meetingDetection' ||
+                (target.params.setting === undefined && !settings.desktopAccess))
+            )
+              return false;
+          }
         }
         if (
           ingress &&

@@ -110,6 +110,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
       baseUrl,
       waitingForSync: !hasCompletedInitialSync,
       capabilitiesPending,
+      meetingCapturePending: settings.meetingCapturePending,
     }),
     [
       action,

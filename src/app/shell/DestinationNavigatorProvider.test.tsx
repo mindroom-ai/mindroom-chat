@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useLayoutEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, Provider } from 'jotai';
+import { atom, createStore, Provider, useAtomValue } from 'jotai';
 import {
   KnownMembership,
   MatrixClient,
@@ -13,6 +13,7 @@ import {
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import type { CaptureView } from '../calls/transcription/meetingCaptureState';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { ServerConfigsLoader } from '../matrix/ServerConfigsLoader';
 import { CapabilitiesProvider } from '../matrix/hooks/useCapabilities';
@@ -33,13 +34,19 @@ import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 
-vi.mock('../settings/useSettingsContext', async () => {
-  const { useCapabilities } = await import('../matrix/hooks/useCapabilities');
-  const { isServerAdmin } = await import('../server-admin/accounts');
-  return { useSettingsContext: () => ({ serverAdmin: isServerAdmin(useCapabilities()) }) };
-});
-vi.mock('../settings/railButtons', () => ({ useRailButtons: () => ({ help: true }) }));
-vi.mock('../plugins/pluginConfig', () => ({ usePluginClientConfig: () => ({}) }));
+const meetingSnapshot = atom<CaptureView | undefined>(undefined);
+vi.mock(import('../calls/transcription/meetingCaptureState'), async (original) => ({
+  ...(await original()),
+  useMeetingCapture: () => ({ state: useAtomValue(meetingSnapshot) }),
+}));
+vi.mock('../settings/railButtons', () => ({
+  useRailButtons: () => ({ help: true }),
+  useOfferedRailButtons: () => ({}),
+}));
+vi.mock('../plugins/pluginConfig', async (original) => ({
+  ...(await original<typeof import('../plugins/pluginConfig')>()),
+  usePluginClientConfig: () => ({}),
+}));
 const roomId = '!first:example.org';
 const other = '!other:example.org';
 const threadId = '$thread';
@@ -56,6 +63,7 @@ let visit = 0;
 afterEach(() => {
   cleanup();
   openInRoom.mockClear();
+  vi.unstubAllGlobals();
 });
 
 function Journey() {
@@ -215,8 +223,8 @@ function mount(path = start, afterSync = false, loadCapabilities?: () => Promise
   return store;
 }
 
-const link = (name: string) => fireEvent.click(screen.getByRole('link', { name, exact: true }));
-const button = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
+const link = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
+const button = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const path = () => screen.getByRole('status', { name: 'App route' }).textContent;
 const routeState = (): unknown =>
   JSON.parse(screen.getByRole('status', { name: 'Router state' }).textContent ?? 'null');
@@ -451,6 +459,107 @@ it('denies a warm native Server Accounts request while capabilities are pending 
   expect(store.get(destinationNoticeAtom)).toBe('permission');
 
   await act(async () => capabilities.resolve(adminCapabilities));
+  expect(path()).toBe(start);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+});
+
+const meetingIngress = '/ui/settings/thisMac?setting=meetingDetection';
+const captureView = (supported?: boolean): CaptureView => ({
+  pending: false,
+  finishing: false,
+  gap: false,
+  issue: supported === undefined ? 'hostFailed' : undefined,
+  status:
+    supported === undefined
+      ? undefined
+      : {
+          supported,
+          watcherEnabled: false,
+          permissions: { microphone: 'granted', systemAudio: 'granted' },
+        },
+});
+
+it('waits on cold Meeting Detection ingress even when Computer Access already offers This Mac', () => {
+  vi.stubGlobal('mindroomDesktop', { meetingCapture: {}, desktopAccess: {} });
+  const store = mount(meetingIngress, true);
+  expect(path()).toBe(meetingIngress);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+
+  act(() => store.set(meetingSnapshot, { pending: false, finishing: false, gap: false }));
+  expect(path()).toBe(meetingIngress);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  act(() => store.set(meetingSnapshot, captureView(true)));
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)).toMatchObject({
+    initialPage: 'thisMac',
+    initialSetting: 'meetingDetection',
+  });
+  act(() => store.set(settingsModalAtom, undefined));
+  button('Finish sync');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+});
+
+it.each([
+  ['unsupported', false],
+  ['failed', undefined],
+] as const)('denies Meeting Detection ingress after a %s capture status', (_what, supported) => {
+  vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+  const store = mount('/ui/settings?setting=meetingDetection');
+  expect(path()).toBe('/ui/settings?setting=meetingDetection');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+
+  act(() => store.set(meetingSnapshot, captureView(supported)));
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('unavailable');
+});
+
+it('does not re-open abandoned Meeting Detection ingress after support is known', () => {
+  vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+  const store = mount(meetingIngress);
+  expect(path()).toBe(meetingIngress);
+  link('Usage');
+  act(() => store.set(meetingSnapshot, captureView(true)));
+  expect(path()).toBe('/usage/');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+});
+
+it.each([
+  ['/ui/settings/thisMac', { desktopAccess: {}, meetingCapture: {} }, 'thisMac', undefined],
+  ['/settings/thisMac?setting=meetingDetection', { meetingCapture: {} }, 'thisMac', undefined],
+  [meetingIngress, { desktopAccess: {} }, undefined, 'unavailable'],
+  ['/ui/settings/thisMac?setting=thisMacAccess', { meetingCapture: {} }, undefined, 'unavailable'],
+  ['/ui/settings/thisMac?setting=messageSpacing', { meetingCapture: {} }, undefined, 'invalid'],
+] as const)(
+  'handles %s immediately when meeting support cannot change the result',
+  (route, bridge, page, notice) => {
+    vi.stubGlobal('mindroomDesktop', bridge);
+    const store = mount(route);
+    expect(path()).toBe('/home/');
+    expect(store.get(settingsModalAtom)?.initialPage).toBe(page);
+    expect(store.get(settingsModalAtom)?.initialSetting).toBeUndefined();
+    expect(store.get(destinationNoticeAtom)).toBe(notice);
+  }
+);
+
+it('waits for the This Mac page itself on a meeting-capture-only desktop', () => {
+  vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+  const store = mount('/ui/settings/thisMac');
+  expect(path()).toBe('/ui/settings/thisMac');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  act(() => store.set(meetingSnapshot, captureView(true)));
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)?.initialPage).toBe('thisMac');
+});
+
+it('does not queue a warm native Meeting Detection request while the capture host starts', () => {
+  vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+  const store = mount();
+  act(() => openUniversalLinkPath(meetingIngress));
+  expect(path()).toBe(start);
+  expect(store.get(destinationNoticeAtom)).toBe('unavailable');
+  act(() => store.set(meetingSnapshot, captureView(true)));
   expect(path()).toBe(start);
   expect(store.get(settingsModalAtom)).toBeUndefined();
 });
