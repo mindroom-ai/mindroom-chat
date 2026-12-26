@@ -38,7 +38,7 @@ import {
 type HashRouterSettings = { enabled?: boolean; basename?: string };
 
 /** Hash router settings from the client config; `true` means enabled without a basename. */
-type HashRouterOption = HashRouterSettings | boolean | undefined;
+export type HashRouterOption = HashRouterSettings | boolean | undefined;
 
 /** Routing mode and basename used by the mounted router and the paint before it mounts. */
 export const getAppRouterAddressing = (hashRouter?: HashRouterSettings) => {
@@ -228,8 +228,15 @@ export const getActivityRoomPath = (roomIdOrAlias: string, eventId?: string): st
 export const getCanvasesPath = (): string => CANVASES_PATH;
 export const getUsagePath = (): string => USAGE_PATH;
 
-const connectionsViews = ['overview', 'agents', 'models', 'keys', 'contacts', 'apps'] as const;
-export type ConnectionsView = (typeof connectionsViews)[number];
+export const CONNECTIONS_VIEWS = [
+  'overview',
+  'agents',
+  'models',
+  'keys',
+  'contacts',
+  'apps',
+] as const;
+export type ConnectionsView = (typeof CONNECTIONS_VIEWS)[number];
 
 export const getConnectionsPath = (
   view: ConnectionsView = 'overview',
@@ -238,7 +245,7 @@ export const getConnectionsPath = (
 
 export const getConnectionsView = (search: string): ConnectionsView => {
   const view = new URLSearchParams(search).get('view');
-  return connectionsViews.find((candidate) => candidate === view) ?? 'overview';
+  return CONNECTIONS_VIEWS.find((candidate) => candidate === view) ?? 'overview';
 };
 
 export const isConnectionsAliasPath = (pathname: string): boolean =>

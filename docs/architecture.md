@@ -164,6 +164,7 @@ src/
     preferences/         user settings (settings atom, useSetting), the settings catalog, account settings
     routes/              URL schema: paths, path helpers, search params, deep links, route restore, "is selected" hooks
     shortcuts/           shortcut registry, key labels, useShortcut, DOM helpers
+    destinations/        typed UI destination declarations, link parsing, and public catalog generation
     diagnostics/         debug mode, flight recorder, deep trace and its memory samples, trace schema, timeline debug
                          probes, SDK debug logging, export
     native/              Capacitor layer: platform checks, native sign-in, Cloudflare Access, file save, App Store scenes
@@ -304,24 +305,25 @@ A domain imports only domains in a strictly lower layer. Runtime, type-only and 
 | ----- | -------------------------------------------------------------------------------------- |
 | 0     | `lib`, `src/boot`, `src/types`                                                         |
 | 1     | `config`, `i18n`, `preferences`, `routes`, `shortcuts`, `src/sw`                       |
-| 2     | `diagnostics`, `native`, `ui`                                                          |
-| 3     | `desktop-profiles`, `matrix`, `theme`                                                  |
-| 4     | `avatars`, `navigation`, `plugins`, `rich-text`, `server-admin`, `ui-actions`, `usage` |
-| 5     | `computer`, `emoji`, `event-store`, `models`                                           |
-| 6     | `approvals`, `bug-reports`, `calls`, `connections`, `editor`                           |
-| 7     | `members`, `messages`                                                                  |
-| 8     | `canvas`, `composer`, `notifications`, `schedules`, `search`, `subagents`              |
-| 9     | `triggers`                                                                             |
-| 10    | `rooms`, `threads`                                                                     |
-| 11    | `account`, `activity`, `background-jobs`, `quick-capture`, `spaces`, `timeline`        |
-| 12    | `local-mindroom`                                                                       |
-| 13    | `desktop-access`                                                                       |
-| 14    | `invites`, `room`                                                                      |
-| 15    | `settings`, `tour`                                                                     |
-| 16    | `command-palette`                                                                      |
-| 17    | `sidebar`                                                                              |
-| 18    | `shell`                                                                                |
-| 19    | `src/index.tsx`, `src/client-sdk`                                                      |
+| 2     | `destinations`                                                                         |
+| 3     | `diagnostics`, `native`, `ui`                                                          |
+| 4     | `desktop-profiles`, `matrix`, `theme`                                                  |
+| 5     | `avatars`, `navigation`, `plugins`, `rich-text`, `server-admin`, `ui-actions`, `usage` |
+| 6     | `computer`, `emoji`, `event-store`, `models`                                           |
+| 7     | `approvals`, `bug-reports`, `calls`, `connections`, `editor`                           |
+| 8     | `members`, `messages`                                                                  |
+| 9     | `canvas`, `composer`, `notifications`, `schedules`, `search`, `subagents`              |
+| 10    | `triggers`                                                                             |
+| 11    | `rooms`, `threads`                                                                     |
+| 12    | `account`, `activity`, `background-jobs`, `quick-capture`, `spaces`, `timeline`        |
+| 13    | `local-mindroom`                                                                       |
+| 14    | `desktop-access`                                                                       |
+| 15    | `invites`, `room`                                                                      |
+| 16    | `settings`, `tour`                                                                     |
+| 17    | `command-palette`                                                                      |
+| 18    | `sidebar`                                                                              |
+| 19    | `shell`                                                                                |
+| 20    | `src/index.tsx`, `src/client-sdk`                                                      |
 
 `just lint` enforces it: `eslint.config.mjs` builds `import/no-restricted-paths` zones from the `LAYERS` list, and every violation names its domain and layer and points here. The resolver setting beside it lets the rule see extensionless TypeScript imports; without it the rule would skip them silently. `src/test/layering.test.ts` lints probe imports under made-up paths and fails when the zones go silent, when a folder of `src/app` has no layer, or when a zone names a folder that does not exist. A new domain needs a place in `LAYERS`.
 
@@ -335,6 +337,8 @@ Limits:
 A build can add code from outside this repository: `MINDROOM_CLIENT_PLUGINS` names plugin directories, each with its own installed `node_modules` and a `package.json` that declares the plugin ([`configuration.md`](configuration.md#build-time-variables)).
 A plugin imports the app only through the client SDK (`src/client-sdk/`, `@mindroom/client-sdk/<subpath>`), and its entry's default export, a `ClientPlugin`, lists what it adds to the app (`src/app/plugins/`).
 [`client-plugins.md`](client-plugins.md) describes the plugin API.
+
+See [In-app destinations](ui-destinations.md) for the destination registry and export workflow.
 
 ## MindRoom event formats
 

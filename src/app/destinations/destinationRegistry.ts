@@ -1,0 +1,218 @@
+import type { ParseKeys } from 'i18next';
+import {
+  isSettingsPageShown,
+  getSettingDefinition,
+  resolveSettingsPageId,
+  type SettingsContext,
+  type SettingsPageId,
+} from '../preferences/settingsRegistry';
+import { CONNECTIONS_VIEWS, getConnectionsPath, withSearchParam } from '../routes/pathUtils';
+import { areDestinationParams, isDestinationPath, type DestinationParams } from './destinationUrl';
+import {
+  APP_PAGE_DESTINATIONS,
+  DESTINATION_DEFINITIONS,
+  OVERLAY_DESTINATIONS,
+  PLUGIN_DESTINATIONS,
+  PLUGIN_ID_PATTERN,
+  PLUGIN_PAGE_SEGMENT_PATTERN,
+  TOUR_STEP_IDS,
+  destinationParameters,
+  isRoomDestination,
+  type DestinationDefinition,
+  type DestinationPlatform,
+} from './destinationDefinitions';
+
+export type DestinationId =
+  | keyof typeof APP_PAGE_DESTINATIONS
+  | keyof typeof OVERLAY_DESTINATIONS
+  | 'settings'
+  | `settings/${SettingsPageId}`
+  | 'connections'
+  | `connections/${(typeof CONNECTIONS_VIEWS)[number]}`
+  | `room/panel/plugin/${string}/${string}`
+  | `page/plugin/${string}`;
+export type NonNavigableReason =
+  'mutation' | 'sensitive' | 'ephemeral' | 'matrix-route' | 'ingress';
+export type DestinationBinding =
+  { id: DestinationId; params?: DestinationParams } | { excluded: NonNavigableReason };
+export type DestinationSource = { roomId?: string; threadId?: string };
+export type DestinationRequest = {
+  destination: string;
+  params?: DestinationParams;
+  source?: DestinationSource;
+  /** App chrome may update the current page rather than adding a history entry. */
+  replace?: boolean;
+} & ({ initiator?: 'user' } | { initiator: 'agent'; senderAgentUserId: string });
+
+export type ResolvedDestination = {
+  ok: true;
+  id: string;
+  params: DestinationParams;
+  definition: DestinationDefinition;
+  labelKey: ParseKeys;
+  settingPage?: SettingsPageId;
+  plugin?: { id: string; target: string };
+  path?: string;
+};
+export type DestinationError =
+  | 'unknown'
+  | 'invalid'
+  | 'platform'
+  | 'unavailable'
+  | 'roomRequired'
+  | 'roomUnavailable'
+  | 'pluginUnavailable'
+  | 'permission'
+  | 'agentScope'
+  | 'locked';
+export type DestinationResolution = ResolvedDestination | { ok: false; code: DestinationError };
+
+const ALIASES = new Map(
+  Object.entries(DESTINATION_DEFINITIONS).flatMap(([id, definition]) =>
+    (definition.aliases ?? []).map((alias) => [alias, id] as const)
+  )
+);
+const PLUGIN_ID = new RegExp(PLUGIN_ID_PATTERN);
+const PLUGIN_PAGE_SEGMENT = new RegExp(PLUGIN_PAGE_SEGMENT_PATTERN);
+
+function resolvePlugin(parts: readonly string[]) {
+  const [scope, family, category, pluginId, panelId] = parts;
+  if (
+    scope === 'room' &&
+    family === 'panel' &&
+    category === 'plugin' &&
+    parts.length === 5 &&
+    pluginId &&
+    panelId &&
+    PLUGIN_ID.test(pluginId) &&
+    PLUGIN_ID.test(panelId)
+  ) {
+    return {
+      definition: PLUGIN_DESTINATIONS.plugin_panel,
+      plugin: { id: pluginId, target: panelId },
+    };
+  }
+  const tail = parts.slice(3);
+  if (
+    scope === 'page' &&
+    family === 'plugin' &&
+    category &&
+    PLUGIN_ID.test(category) &&
+    tail.length <= 3 &&
+    tail.every((part) => PLUGIN_PAGE_SEGMENT.test(part))
+  ) {
+    return {
+      definition: PLUGIN_DESTINATIONS.plugin_page,
+      plugin: { id: category, target: tail.join('/') },
+    };
+  }
+  return undefined;
+}
+
+export function isConnectionsServerOrigin(value: string): boolean {
+  if (!/^https?:\/\/[^\s/@?#\\]+\/?$/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveDestination(
+  destination: string,
+  params: DestinationParams = {}
+): DestinationResolution {
+  if (!areDestinationParams(params)) return { ok: false, code: 'invalid' };
+  let id = ALIASES.get(destination) ?? destination;
+  if (!isDestinationPath(id)) return { ok: false, code: 'invalid' };
+  const setting = params.setting === undefined ? undefined : getSettingDefinition(params.setting);
+  if (id === 'settings' && setting) id = `settings/${setting.page}`;
+  const pluginTarget = resolvePlugin(id.split('/'));
+  const definition = Object.hasOwn(DESTINATION_DEFINITIONS, id)
+    ? DESTINATION_DEFINITIONS[id]
+    : pluginTarget?.definition;
+  if (!definition) return { ok: false, code: 'unknown' };
+  const accepted = destinationParameters(id, definition);
+  for (const [name, value] of Object.entries(params)) {
+    const param = accepted.find((entry) => entry.name === name);
+    if (
+      !param ||
+      (param.enum && !param.enum.includes(value)) ||
+      (param.pattern && !new RegExp(param.pattern, 'u').test(value))
+    ) {
+      return { ok: false, code: 'invalid' };
+    }
+  }
+  if (params.server !== undefined && !isConnectionsServerOrigin(params.server))
+    return { ok: false, code: 'invalid' };
+  if (
+    id === 'dialog/tour' &&
+    params.level === 'quick' &&
+    TOUR_STEP_IDS.slice(8).some((step) => step === params.step)
+  ) {
+    return { ok: false, code: 'invalid' };
+  }
+  const view =
+    definition.kind === 'connections' &&
+    CONNECTIONS_VIEWS.find((candidate) => id === `connections/${candidate}`);
+  const path = view
+    ? getConnectionsPath(view, { server: params.server, agent: params.agent })
+    : id === 'page/search' && definition.path
+      ? withSearchParam(definition.path, { term: params.term, rooms: params.room })
+      : definition.path
+        ? withSearchParam(definition.path, params)
+        : undefined;
+  return {
+    ok: true,
+    id,
+    params,
+    definition,
+    path,
+    settingPage: resolveSettingsPageId(id.slice('settings/'.length)),
+    plugin: pluginTarget?.plugin,
+    labelKey: setting?.labelKey ?? definition.labelKey,
+  };
+}
+
+export type DestinationAvailabilityContext = {
+  platform: DestinationPlatform;
+  settings: SettingsContext;
+  request: DestinationRequest;
+  controlling?: boolean;
+};
+
+/** Checks that do not require a mounted room or a supplied plugin. */
+export function evaluateDestinationAvailability(
+  target: ResolvedDestination,
+  context: DestinationAvailabilityContext
+): DestinationError | undefined {
+  const { definition, settingPage, params, id } = target;
+  const { request, platform, settings, controlling } = context;
+  if (request.initiator === 'agent') {
+    if (
+      isRoomDestination(id) &&
+      (!request.source?.roomId ||
+        (params.room !== undefined && params.room !== request.source.roomId) ||
+        (params.thread !== undefined && params.thread !== request.source.threadId))
+    )
+      return 'agentScope';
+    if (
+      id === 'room/panel/computer' &&
+      params.agent !== undefined &&
+      params.agent !== request.senderAgentUserId
+    )
+      return 'agentScope';
+    if (controlling) return 'locked';
+  }
+  if (definition.platforms && !definition.platforms.includes(platform)) return 'platform';
+  if (settingPage && !isSettingsPageShown(settingPage, settings))
+    return settingPage === 'server-accounts' ? 'permission' : 'unavailable';
+  if (settingPage && params.setting && getSettingDefinition(params.setting)?.hidden?.(settings))
+    return 'unavailable';
+  if (id === 'dialog/desktop-access' && !settings.desktopAccess) return 'platform';
+  return undefined;
+}
+
+export const destinationReasonKey = (code: DestinationError): ParseKeys =>
+  `featureUi.destinations.${code}`;
