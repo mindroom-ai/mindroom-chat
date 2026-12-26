@@ -539,11 +539,13 @@ export const createCheckpointRoomReader = (
       finish.getTs() > Math.max(savedReplyTs ?? -Infinity, unreadReply?.ts ?? -Infinity) &&
       !isThreadSummaryEvent(detached) &&
       detached.getSender() !== userId;
+    let provenRead = false;
     if (keepPrevious || checkFinish) {
+      const knownEvents = [detached, finish || undefined];
       const state = exactThreadReceiptState(room, userId, id, {
         thread,
         lookup: receipts,
-        knownEvents: [detached, finish || undefined],
+        knownEvents,
       });
       const readTs = state.readUpToTs ?? -Infinity;
       if (keepPrevious) unreadReply = previousUnread.ts > readTs ? previousUnread : undefined;
@@ -553,6 +555,17 @@ export const createCheckpointRoomReader = (
         isAfterThreadReceipt(state, detached, finish)
       )
         unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
+      if (keepPrevious && !unreadReply) {
+        // Display can use a local echo or a receipt's own time. Forgetting the reply needs an
+        // acknowledged receipt whose target is known. Without a thread, no SDK echo is read.
+        const proven = exactThreadReceiptState(room, userId, id, {
+          thread: null,
+          lookup: receipts,
+          knownEvents,
+          includeUnresolvedUnthreaded: false,
+        });
+        provenRead = previousUnread.ts <= (proven.readUpToTs ?? -Infinity);
+      }
     }
     const unread = !!unreadReply || rootUnread;
 
@@ -635,7 +648,7 @@ export const createCheckpointRoomReader = (
       record?.status.hasPendingSend ||
       record?.status.hasFailedSend
     )
-      return fact && keepPrevious && !unreadReply
+      return fact && provenRead
         ? {
             entry,
             local,
