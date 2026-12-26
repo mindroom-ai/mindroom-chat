@@ -1142,8 +1142,61 @@ describe('persisted room catalogs', () => {
     expect(setup().snapshot().models).toEqual(cachedCatalog.models);
   });
 
+  it('replaces a revoked catalog when only the new signed device answers', async () => {
+    const h = setup();
+    const capabilities = ['model_selection', 'thread_model_on_root'];
+    const close = await h.discover({ capabilities });
+    const oldModels = h.snapshot().models;
+    close();
+    h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    const earlyReload = setup();
+    for (const threadId of ['$next', undefined]) {
+      expect(h.controller.getSnapshot(h.room, threadId)).toMatchObject({
+        eligible: true,
+        runtime: undefined,
+        models: oldModels,
+        canMutate: false,
+      });
+      expect.soft(earlyReload.controller.getSnapshot(earlyReload.room, threadId)).toMatchObject({
+        eligible: false,
+        models: [],
+      });
+    }
+
+    const models = [{ key: 'spruce', provider: 'local', id: 'spruce-model' }];
+    h.controller.subscribe(h.room, '$replacement', () => {});
+    await flush();
+    h.response(
+      h.request(),
+      { capabilities, models, selection: { override: null, inherited: [] } },
+      { senderCurve25519KeyBase64: 'curve-next' }
+    );
+    await vi.advanceTimersByTimeAsync(12000);
+    expect
+      .soft(h.controller.getRoomModels(h.room.roomId))
+      .toMatchObject([{ runtime: { deviceId: 'NEXT' } }]);
+
+    const reloaded = setup();
+    for (const threadId of ['$next', undefined]) {
+      const leave = h.controller.subscribe(h.room, threadId, () => {});
+      expect.soft(h.controller.getSnapshot(h.room, threadId)).toMatchObject({
+        eligible: true,
+        models,
+        canMutate: !!threadId,
+      });
+      leave();
+      expect.soft(reloaded.controller.getSnapshot(reloaded.room, threadId)).toMatchObject({
+        eligible: true,
+        runtime: undefined,
+        models,
+        canMutate: false,
+      });
+    }
+  });
+
   it.each(['replaced curve key', 'no signed devices'])(
-    'keeps the disk seed until a completed scan excludes the exact device (%s)',
+    'keeps revoked rows in memory until a completed scan excludes the exact device (%s)',
     async (scan) => {
       const h = setup();
       await h.discover({ capabilities: ['model_selection', 'thread_model_on_root'] });
@@ -1153,7 +1206,7 @@ describe('persisted room catalogs', () => {
       expect(h.snapshot('$new')).toMatchObject({ eligible: true, models, canMutate: false });
       expect(h.snapshot()).toMatchObject({ eligible: true, runtime, models, canMutate: false });
       await flush();
-      expect(setup().snapshot().eligible).toBe(true);
+      expect(setup().snapshot().eligible).toBe(false);
 
       if (scan === 'replaced curve key') {
         // Same account and device ID, but its old curve key is no longer signed.
@@ -1161,7 +1214,7 @@ describe('persisted room catalogs', () => {
       } else h.devices.delete(router);
       h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
       expect(h.snapshot()).toMatchObject({ eligible: true, runtime, models, canMutate: false });
-      expect(setup().snapshot().eligible).toBe(true);
+      expect(setup().snapshot().eligible).toBe(false);
       await flush();
       expect(h.controller.getRoomModels(h.room.roomId)).toEqual([]);
       expect(h.snapshot('$new').eligible).toBe(false);
@@ -1350,7 +1403,10 @@ describe('shared model discovery', () => {
 
         const closeSibling = h.controller.subscribe(h.room, '$sibling', () => {});
         await flush();
-        h.response(h.request(), { capabilities, models: otherModels }, secondDevice);
+        const siblingRequest = h.request();
+        h.response(siblingRequest, { capabilities, models: otherModels }, secondDevice);
+        await flush();
+        h.response(siblingRequest, { capabilities });
         await flush();
         expect(h.controller.getRoomModels(h.room.roomId)).toHaveLength(2);
         closeSibling();

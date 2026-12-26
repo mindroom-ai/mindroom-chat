@@ -52,8 +52,9 @@ export function ModelPickerStatus({
     state.loading &&
     (roomSetting || state.models.length === 0) &&
     (!state.canMutate || waitingForCatalog || Boolean(state.error));
-  const showChecking = !roomSetting && state.loading && state.models.length > 0 && !state.canMutate;
-  const quietStatus = !roomSetting && !showLoading && !state.pending && !state.error;
+  const showChecking =
+    !roomSetting && state.loading && state.models.length > 0 && (!state.canMutate || !!state.error);
+  const quietStatus = !roomSetting && !showLoading && !state.pending;
   const feedbackRef = useRef<HTMLDivElement>(null);
   const showError = !!state.error && !waitingForCatalog;
   useLayoutEffect(() => {
@@ -76,7 +77,7 @@ export function ModelPickerStatus({
         </div>
       )}
 
-      {quietStatus && (showChecking || state.selectionUnknown) && (
+      {quietStatus && (showChecking || (state.selectionUnknown && !state.error)) && (
         <div className={css.StatusRow} role="status">
           {t(
             showChecking

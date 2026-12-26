@@ -765,7 +765,7 @@ describe('composer model picker', () => {
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('revalidates a usable model list without reserving space for loading status', async () => {
+  it('shows quiet checking feedback when retrying over readable models', async () => {
     const state = createState({ loading: true });
     await open(state);
     expect(state.refresh).toHaveBeenCalledOnce();
@@ -773,10 +773,15 @@ describe('composer model picker', () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(optionNamed('Quick helper').getAttribute('aria-disabled')).toBe('false');
 
-    const error = 'Previous discovery failed.';
+    const error = 'Model discovery unavailable.';
+    act(() => root.render(<ModelPicker state={{ ...state, error, loading: false }} />));
+    expect(screen.queryByRole('status')).toBeNull();
+    await click(screen.getByRole('button', { name: 'Retry' }));
+    expect(state.refresh).toHaveBeenCalledTimes(2);
     act(() => root.render(<ModelPicker state={{ ...state, error }} />));
-    expect(container.querySelector('[role="status"]')).toBeNull();
-    expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull();
   });
 
   it('offers an explicit keyboard reset without marking or naming a current model', async () => {

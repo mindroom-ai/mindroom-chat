@@ -217,12 +217,6 @@ const offerScopeKey = ({ runtime, agentUserIds, inherited }: RoomCatalog): strin
   ]);
 const sameOfferScope = (a?: RoomCatalog, b?: RoomCatalog): boolean =>
   !!a && !!b && (a === b || offerScopeKey(a) === offerScopeKey(b));
-const mergeRuntimeCatalogs = <T extends RoomCatalog>(
-  previous: readonly T[],
-  incoming: readonly T[]
-): T[] => [
-  ...new Map([...previous, ...incoming].map((catalog) => [catalog.runtime.id, catalog])).values(),
-];
 const badgeCatalogInputs = (catalogs: readonly RoomCatalog[]) =>
   catalogs.map((catalog) => [
     catalog.runtime.id,
@@ -266,6 +260,8 @@ export class ModelController {
 
   /** Only authenticated composer replies vouch for a room offer; disk never restores that trust. */
   private readonly liveOffers = new WeakSet<RoomCatalog>();
+  /** Display stand-ins until the same account answers; never persisted. */
+  private readonly revokedCatalogs = new WeakSet<RoomCatalog>();
 
   // Seed once from disk; verified replies from any scope update the same runtime entry.
   private badgeCatalogs: Map<string, RoomCatalog[]>;
@@ -288,7 +284,7 @@ export class ModelController {
 
   constructor(private readonly mx: MatrixClient) {
     this.userId = mx.getUserId();
-    this.roomCatalogs = loadRoomCatalogs(this.userId);
+    this.roomCatalogs = loadRoomCatalogs(this.userId, this.revokedCatalogs);
     this.badgeCatalogs = new Map(this.roomCatalogs.rooms);
   }
 
@@ -315,7 +311,7 @@ export class ModelController {
       return;
     const restarting = this.disposed;
     if (restarting) {
-      this.roomCatalogs = loadRoomCatalogs(this.userId);
+      this.roomCatalogs = loadRoomCatalogs(this.userId, this.revokedCatalogs);
       this.badgeCatalogs = new Map(this.roomCatalogs.rooms);
     }
     this.started = true;
@@ -759,12 +755,21 @@ export class ModelController {
     });
   }
 
+  private keepAfterReply(entry: RoomCatalog, userId: string): boolean {
+    return entry.runtime.userId !== userId || !this.revokedCatalogs.has(entry);
+  }
+
+  private mergeRoomReply(previous: readonly RoomCatalog[], reply: RoomCatalog): RoomCatalog[] {
+    const entries = previous.filter((entry) => this.keepAfterReply(entry, reply.runtime.userId));
+    return [...new Map([...entries, reply].map((entry) => [entry.runtime.id, entry])).values()];
+  }
+
   private saveComposerCatalog(source: Scope, catalog: RoomCatalog): void {
     const { roomId } = source.room;
     const { rooms, save } = this.roomCatalogs;
     const oldest = rooms.keys().next().value;
     this.liveOffers.add(catalog);
-    save(roomId, mergeRuntimeCatalogs(rooms.get(roomId) ?? [], [catalog]), false);
+    save(roomId, this.mergeRoomReply(rooms.get(roomId) ?? [], catalog), false);
     this.syncRoomSeeds(roomId, source);
     if (oldest && oldest !== roomId && !rooms.has(oldest)) this.syncRoomSeeds(oldest);
   }
@@ -781,7 +786,7 @@ export class ModelController {
   private updateBadgeCatalog(roomId: string, catalog: RoomCatalog): void {
     const rooms = this.badgeCatalogs;
     const previous = rooms.get(roomId) ?? [];
-    const next = mergeRuntimeCatalogs(previous, [catalog]);
+    const next = this.mergeRoomReply(previous, catalog);
     rooms.delete(roomId);
     rooms.set(roomId, next);
     if (rooms.size > ROOM_STORAGE_LIMIT) {
@@ -862,9 +867,15 @@ export class ModelController {
     const catalog = { runtime, response };
     const rootSupported = !scope.threadId && supportsRootModel(catalog);
     const modelSelection = response.capabilities.includes('model_selection');
-    if (!modelSelection && !scope.catalogOnly) {
-      this.pruneRoomCatalogs(scope.room.roomId, (entry) => entry.runtime.id !== runtime.id);
-      if (scope.threadId) return;
+    const withdraw = !modelSelection && !scope.catalogOnly;
+    if (withdraw || scope.catalogOnly) {
+      this.pruneRoomCatalogs(
+        scope.room.roomId,
+        (entry) =>
+          this.keepAfterReply(entry, runtime.userId) &&
+          (!withdraw || entry.runtime.id !== runtime.id)
+      );
+      if (withdraw && scope.threadId) return;
     }
     if (scope.threadId || rootSupported || modelSelection) {
       const displayCatalog = roomCatalogOf(catalog);
@@ -1434,11 +1445,19 @@ export class ModelController {
 
   private onDevices = (users: string[]): void => {
     if (!this.active()) return;
-    for (const catalogs of this.roomCatalogs.rooms.values()) {
-      for (const catalog of catalogs) {
-        if (users.includes(catalog.runtime.userId)) this.liveOffers.delete(catalog);
+    const { rooms, persist } = this.roomCatalogs;
+    const changed = new Set<string>();
+    for (const cache of [rooms, this.badgeCatalogs]) {
+      for (const [roomId, catalogs] of cache) {
+        for (const catalog of catalogs) {
+          if (!users.includes(catalog.runtime.userId)) continue;
+          this.liveOffers.delete(catalog);
+          this.revokedCatalogs.add(catalog);
+          changed.add(roomId);
+        }
       }
     }
+    persist(changed);
     this.scopes.forEach((scope) => {
       const catalogs = scope.catalogs.size ? scope.catalogs.values() : (scope.kept ?? []);
       const known = [...catalogs]
@@ -1479,14 +1498,13 @@ export class ModelController {
     );
     if (keep) scope.kept = kept;
     // Preserve membership revalidation; a device update only reseeds an empty scope.
-    if (
+    const restoreOffer =
       keepUnshown &&
       scope.threadId &&
       !scope.needsRefresh &&
-      this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId))
-    )
-      this.reseed(scope);
-    else if (!keep && (!keepUnshown || !scope.room.membersLoaded())) this.reseed(scope);
+      this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId));
+    const restoreSeed = !keep && (!keepUnshown || !scope.room.membersLoaded());
+    if (restoreOffer || restoreSeed) this.reseed(scope);
     if (scope.refreshScheduled || !scope.listeners.size) return;
     scope.refreshScheduled = true;
     void Promise.resolve().then(() => {
