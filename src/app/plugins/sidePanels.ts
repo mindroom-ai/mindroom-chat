@@ -1,4 +1,5 @@
-import { resolveDestination, type DestinationBinding } from '../destinations/destinationRegistry';
+import { destinationPathSegments, parsePluginDestination } from '../destinations/destinationPath';
+import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { type ComponentType, createContext, useContext, useMemo } from 'react';
 import type { IconSrc } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -103,11 +104,11 @@ export const getRoomSidePanelBinding = ({
   placement,
   navigable,
 }: Pick<SidePanel, 'id' | 'placement' | 'navigable'>): DestinationBinding => {
-  const [pluginId, panelId, ...extra] = id.split('/');
-  if (!(navigable ?? placement !== 'none') || !pluginId || !panelId || extra.length)
-    return { excluded: 'ephemeral' };
-  const destination = `room/panel/plugin/${pluginId}/${panelId}` as const;
-  return resolveDestination(destination).ok ? { id: destination } : { excluded: 'ephemeral' };
+  if (!(navigable ?? placement !== 'none')) return { excluded: 'ephemeral' };
+  const parsed = parsePluginDestination(destinationPathSegments(`room/panel/plugin/${id}`));
+  return parsed?.kind === 'plugin_panel'
+    ? { id: `room/panel/plugin/${parsed.plugin.id}/${parsed.plugin.target}` }
+    : { excluded: 'ephemeral' };
 };
 
 /** A plugin's side panel in a room: `id` is `<plugin id>/<panel id>`, `tag` names its plugin. */

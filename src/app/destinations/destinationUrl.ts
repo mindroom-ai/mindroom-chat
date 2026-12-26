@@ -1,23 +1,20 @@
 import { getAppPathFromHref, getOriginBaseUrl } from '../routes/pathUtils';
 import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 import { isRecord } from '../lib/isRecord';
+import {
+  hasUnsafeDestinationCharacters,
+  isDestinationPath,
+  isDestinationSegment,
+} from './destinationPath';
+
+export { isDestinationPath } from './destinationPath';
 
 export const DESTINATION_SCHEME = 'mindroom://ui/';
 export const DESTINATION_ROUTE_PREFIX = '/ui/';
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-// Neither URL normalization nor form decoding should silently remove these characters.
-// eslint-disable-next-line no-control-regex
-const unsafe = /[\\\u0000-\u001f\u007f-\u009f\uD800-\uDFFF]/u;
 
 export type DestinationParams = Readonly<Record<string, string>>;
 export type ParsedDestinationHref = { destination: string; params: DestinationParams };
 export type DestinationAddressing = { baseUrl?: string };
-
-export const isDestinationPath = (path: unknown): path is string => {
-  if (typeof path !== 'string' || path.length > 389 || unsafe.test(path)) return false;
-  const segments = path.split('/');
-  return segments.length <= 6 && segments.every((segment) => SEGMENT.test(segment));
-};
 
 export const areDestinationParams = (params: unknown): params is DestinationParams => {
   if (!isRecord(params)) return false;
@@ -26,11 +23,11 @@ export const areDestinationParams = (params: unknown): params is DestinationPara
     entries.length <= 8 &&
     entries.every(
       ([name, value]) =>
-        SEGMENT.test(name) &&
+        isDestinationSegment(name) &&
         typeof value === 'string' &&
         value.length <= 510 &&
         [...value].length <= 255 &&
-        !unsafe.test(value)
+        !hasUnsafeDestinationCharacters(value)
     )
   );
 };
@@ -56,7 +53,8 @@ const parseQuery = (search: string): DestinationParams | undefined => {
 };
 
 const parseTarget = (target: string): ParsedDestinationHref | undefined => {
-  if (target.length > 28000 || unsafe.test(target) || target.includes('#')) return undefined;
+  if (target.length > 28000 || hasUnsafeDestinationCharacters(target) || target.includes('#'))
+    return undefined;
   const index = target.indexOf('?');
   const destination = (index === -1 ? target : target.slice(0, index)).replace(/\/$/, '');
   if (!isDestinationPath(destination)) return undefined;
@@ -81,7 +79,7 @@ export const isMindroomUiHref = (href: string): boolean => !!parseSchemeHref(hre
 
 const appPath = (href: string, options?: DestinationAddressing): string => {
   if (href.startsWith('/') && !href.startsWith('//')) return href;
-  if (!/^https?:\/\//i.test(href) || unsafe.test(href)) return '';
+  if (!/^https?:\/\//i.test(href) || hasUnsafeDestinationCharacters(href)) return '';
   const base = options?.baseUrl ?? getOriginBaseUrl();
   const official = getAppPathFromHref(NATIVE_APP_WEB_ORIGIN, href);
   const local = base && getAppPathFromHref(base, href);
@@ -99,7 +97,7 @@ export function parseDestinationHref(
   const path = appPath(href, options);
   if (path.startsWith(DESTINATION_ROUTE_PREFIX)) return parseUiPath(path);
   const legacy = /^\/settings(?:\/([^/?#]+))?\/?(?:\?([^#]*))?$/.exec(path);
-  if (!legacy || unsafe.test(path)) return undefined;
+  if (!legacy || hasUnsafeDestinationCharacters(path)) return undefined;
   try {
     const page = legacy[1] && decodeURIComponent(legacy[1]);
     if (page && !/^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/.test(page)) return undefined;

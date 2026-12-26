@@ -6,13 +6,15 @@ import {
   DESTINATION_PLATFORMS,
   INDIVIDUAL_SETTINGS,
   PLUGIN_DESTINATIONS,
-  PLUGIN_ID_PATTERN,
-  PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
-  PLUGIN_PAGE_SEGMENT_PATTERN,
   destinationParameters,
   isRoomDestination,
   type DestinationDefinition,
 } from './destinationDefinitions';
+import {
+  PLUGIN_ID_PATTERN,
+  PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
+  PLUGIN_PAGE_SEGMENT_PATTERN,
+} from './destinationPath';
 import {
   DESTINATION_SCHEME,
   formatDestinationUrl,

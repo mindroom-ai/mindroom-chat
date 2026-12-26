@@ -1,4 +1,5 @@
-import { resolveDestination, type DestinationId } from '../destinations/destinationRegistry';
+import { destinationPathSegments, parsePluginDestination } from '../destinations/destinationPath';
+import type { DestinationId } from '../destinations/destinationRegistry';
 import type { ComponentType } from 'react';
 import { generatePath, useHref } from 'react-router-dom';
 import { PLUGIN_PAGE_PATH } from '../routes/paths';
@@ -23,7 +24,9 @@ export function getPluginPageDestination(
 ): DestinationId | undefined {
   if (page.navigable === false) return undefined;
   const id = `page/plugin/${pluginId}${page.path ? `/${page.path}` : ''}` as const;
-  return resolveDestination(id).ok ? id : undefined;
+  return parsePluginDestination(destinationPathSegments(id))?.kind === 'plugin_page'
+    ? id
+    : undefined;
 }
 
 /**

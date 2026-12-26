@@ -15,15 +15,13 @@ import {
   withSearchParam,
   type ConnectionsView,
 } from '../routes/pathUtils';
-import { areDestinationParams, isDestinationPath, type DestinationParams } from './destinationUrl';
+import { destinationPathSegments, parsePluginDestination } from './destinationPath';
+import { areDestinationParams, type DestinationParams } from './destinationUrl';
 import {
   APP_PAGE_DESTINATIONS,
   DESTINATION_DEFINITIONS,
   OVERLAY_DESTINATIONS,
   PLUGIN_DESTINATIONS,
-  PLUGIN_ID_PATTERN,
-  PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
-  PLUGIN_PAGE_SEGMENT_PATTERN,
   destinationParameters,
   isRoomDestination,
   parameterEnum,
@@ -102,43 +100,6 @@ const ALIASES = new Map(
     (definition.aliases ?? []).map((alias) => [alias, id] as const)
   )
 );
-const PLUGIN_ID = new RegExp(PLUGIN_ID_PATTERN);
-const PLUGIN_PAGE_SEGMENT = new RegExp(PLUGIN_PAGE_SEGMENT_PATTERN);
-
-function resolvePlugin(parts: readonly string[]) {
-  const [scope, family, category, pluginId, panelId] = parts;
-  if (
-    scope === 'room' &&
-    family === 'panel' &&
-    category === 'plugin' &&
-    parts.length === 5 &&
-    pluginId &&
-    panelId &&
-    PLUGIN_ID.test(pluginId) &&
-    PLUGIN_ID.test(panelId)
-  ) {
-    return {
-      definition: PLUGIN_DESTINATIONS.plugin_panel,
-      plugin: { id: pluginId, target: panelId },
-    };
-  }
-  const tail = parts.slice(3);
-  if (
-    scope === 'page' &&
-    family === 'plugin' &&
-    category &&
-    PLUGIN_ID.test(category) &&
-    tail.length <= PLUGIN_PAGE_MAX_TAIL_SEGMENTS &&
-    tail.every((part) => PLUGIN_PAGE_SEGMENT.test(part))
-  ) {
-    return {
-      definition: PLUGIN_DESTINATIONS.plugin_page,
-      plugin: { id: category, target: tail.join('/') },
-    };
-  }
-  return undefined;
-}
-
 function connectionsServerOrigin(value: string): string | undefined {
   if (!/^https?:\/\/[^\s/@?#\\]+\/?$/.test(value)) return undefined;
   try {
@@ -157,13 +118,14 @@ export function resolveDestination(
 ): DestinationResolution {
   if (!areDestinationParams(params)) return { ok: false, code: 'invalid' };
   let id = ALIASES.get(destination) ?? destination;
-  if (!isDestinationPath(id)) return { ok: false, code: 'invalid' };
+  const parts = destinationPathSegments(id);
+  if (!parts) return { ok: false, code: 'invalid' };
   const setting = params.setting === undefined ? undefined : getSettingDefinition(params.setting);
   if (id === 'settings' && setting) id = `settings/${setting.page}`;
-  const pluginTarget = resolvePlugin(id.split('/'));
+  const pluginTarget = parsePluginDestination(parts);
   const definition: DestinationDefinition | undefined = Object.hasOwn(DESTINATION_DEFINITIONS, id)
     ? DESTINATION_DEFINITIONS[id]
-    : pluginTarget?.definition;
+    : pluginTarget && PLUGIN_DESTINATIONS[pluginTarget.kind];
   if (!definition) return { ok: false, code: 'unknown' };
   const accepted = destinationParameters(id, definition);
   if (accepted.some((spec) => spec.required && !Object.hasOwn(params, spec.name)))

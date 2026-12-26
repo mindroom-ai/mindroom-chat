@@ -322,9 +322,6 @@ export const CONNECTION_DESTINATIONS = Object.fromEntries(
   ])
 );
 
-export const PLUGIN_ID_PATTERN = '^[a-z0-9][a-z0-9-]{0,63}$';
-export const PLUGIN_PAGE_SEGMENT_PATTERN = '^[a-z0-9][a-z0-9._-]{0,63}$';
-export const PLUGIN_PAGE_MAX_TAIL_SEGMENTS = 3;
 export const PLUGIN_DESTINATIONS = {
   plugin_panel: {
     kind: 'plugin_panel',

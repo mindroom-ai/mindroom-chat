@@ -37,6 +37,13 @@ describe('isSidePanel', () => {
     });
   });
 
+  it.each(['demo/inspector\n', 'demo/inspector/details', 'Demo/inspector', 'demo/inspect.or'])(
+    'excludes an invalid plugin panel destination %j',
+    (id) => {
+      expect(getRoomSidePanelBinding(panel(id, 'Inspector'))).toEqual({ excluded: 'ephemeral' });
+    }
+  );
+
   it('accepts frameControls own and rejects unknown values', () => {
     expect(isSidePanel({ ...panel('pr', 'Pull Requests'), frameControls: undefined })).toBe(true);
     expect(isSidePanel({ ...panel('pr', 'Pull Requests'), frameControls: 'own' })).toBe(true);
