@@ -767,9 +767,9 @@ export class ModelController {
   ): void {
     for (const scope of this.scopes.values()) {
       if (scope === source || scope.room.roomId !== roomId || scope.catalogs.size) continue;
-      // A prune invalidates unshown seeds even if they are awaiting their own reply.
-      const staleSeed =
-        keep && !scope.catalogOnly && !scope.listeners.size && scope.kept?.some((c) => !keep(c));
+      // A prune can refresh an unshown display seed without replacing a retained selection.
+      const unshownSeed = !scope.catalogOnly && !scope.listeners.size && !scope.snapshot.runtime;
+      const staleSeed = keep && unshownSeed && scope.kept?.some((c) => !keep(c));
       // Refresh the available choices even while a mutation blocks using them. Ordinary catalog
       // revalidation still keeps its last selection until this thread answers.
       if (staleSeed || (scope.threadId && scope.needsRefresh !== 'catalog')) this.reseed(scope);

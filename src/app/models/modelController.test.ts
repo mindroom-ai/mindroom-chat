@@ -2156,6 +2156,51 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ override: 'fast', canMutate: true });
   });
+  it.each(['signed-device scan', 'capability withdrawal'])(
+    'keeps an unshown thread selection when a sibling prunes another runtime by %s',
+    async (cause) => {
+      const h = setup();
+      const second = { senderCurve25519KeyBase64: 'curve2' };
+      h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+      const close = h.controller.subscribe(h.room, '$root', () => {});
+      await flush();
+      const request = h.request();
+      const inherited = [{ entity: 'helper', model: 'fast' }];
+      h.response(request, { selection: { override: 'reset', inherited } });
+      h.response(request, {}, second);
+      await flush();
+      expect(h.snapshot().runtimes).toHaveLength(2);
+      const runtime = h.snapshot().runtimes.find(({ deviceId }) => deviceId === 'DEVICE')!;
+      h.controller.chooseRuntime(h.room, '$root', runtime.id);
+      const { models } = h.snapshot();
+      const selection = { eligible: true, runtime, models, override: 'reset', inherited };
+      expect(h.snapshot()).toMatchObject({ ...selection, canMutate: true });
+      close();
+
+      const bystander = '@bystander:test';
+      h.member(bystander);
+      h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(bystander)!);
+      expect(h.snapshot()).toMatchObject({ ...selection, canMutate: false });
+
+      if (cause === 'signed-device scan') h.devices.get(router)!.delete('SECOND');
+      h.controller.subscribe(h.room, '$sibling', () => {});
+      await flush();
+      if (cause === 'capability withdrawal') {
+        h.response(h.request(), { capabilities: [] }, second);
+        await flush();
+      }
+      expect(h.controller.getRoomModels(h.room.roomId).map(({ runtime }) => runtime.id)).toEqual([
+        runtime.id,
+      ]);
+
+      h.controller.subscribe(h.room, '$root', () => {});
+      await flush();
+      expect(h.snapshot()).toMatchObject({ ...selection, canMutate: false });
+      h.response(h.request(), { selection: { override: 'fast', inherited } });
+      await flush();
+      expect(h.snapshot()).toMatchObject({ override: 'fast', canMutate: true });
+    }
+  );
   it('shows choices from the live room catalog before learning this thread’s selection', async () => {
     const h = setup();
     (await h.discover())();
