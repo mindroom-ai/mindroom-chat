@@ -132,14 +132,18 @@ async function openRoom({
   encrypted?: boolean;
 } = {}) {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  const sentMessages: unknown[] = [];
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
     accessToken: 'room-test-access-token',
-    fetchFn: async (input, init) =>
-      init?.method === 'PUT' && String(input).includes('/send/m.room.message/')
-        ? Response.json({ event_id: SENT_FORK })
-        : Response.json({ chunk: [] }),
+    fetchFn: async (input, init) => {
+      if (init?.method === 'PUT' && String(input).includes('/send/m.room.message/')) {
+        sentMessages.push(JSON.parse(String(init.body)));
+        return Response.json({ event_id: SENT_FORK });
+      }
+      return Response.json({ chunk: [] });
+    },
   });
   const room = new MatrixRoom(ROOM, mx, ME);
   room.currentState.setStateEvents([
@@ -246,6 +250,7 @@ async function openRoom({
       </Provider>
     )
   );
+  return { sentMessages };
 }
 
 beforeEach(() => {
@@ -337,18 +342,22 @@ it('asks from the kept thread without moving or replacing it', async () => {
   expect(draft?.querySelector('blockquote')?.textContent).toContain('The fern needs shade.');
   expect(composer(side)).toBe(liveComposer);
   await waitFor(() => expect(document.activeElement).toBe(draft));
-
-  expect(within(side).queryByRole('button', { name: 'Ask on the side' })).toBeNull();
 });
 
-it('does not let the kept thread retarget a fork draft with a staged file', async () => {
-  await openRoom();
+it('asks again from the kept thread without sharing the first fork’s text or staged file', async () => {
+  const { sentMessages } = await openRoom();
   const main = screen.getByTestId('thread-column');
   expect(within(main).getByRole('button', { name: NEXT_ASK })).toBeTruthy();
   await act(async () =>
     fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
   );
   const side = screen.getByTestId('second-thread-panel');
+  const firstNote = 'Should I water after repotting?';
+  const editor = editorFor(composer(main)!);
+  await act(async () => {
+    Transforms.select(editor, Editor.end(editor, []));
+    Editor.insertText(editor, firstNote);
+  });
   const file = new File(['Water after repotting.'], 'fern-notes.txt', { type: 'text/plain' });
   await act(async () =>
     fireEvent.drop(main.querySelector('[data-room-area]')!, {
@@ -357,8 +366,36 @@ it('does not let the kept thread retarget a fork draft with a staged file', asyn
   );
   expect(await within(main).findByTitle(file.name, {}, { timeout: 3000 })).toBeTruthy();
   expect(within(side).getByTestId('live-timeline').textContent).toBe(REF.threadId);
-  expect(within(side).queryByRole('button', { name: NEXT_ASK })).toBeNull();
+  expect(composer(main)?.textContent).toContain(firstNote);
   expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(REF.eventId);
+
+  await act(async () => fireEvent.click(within(side).getByRole('button', { name: NEXT_ASK })));
+  expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(NEXT_REPLY);
+  const second = composer(main)!;
+  expect(second.querySelector('blockquote')?.textContent).toBe('Use clay pots.');
+  expect(second.textContent).not.toContain(firstNote);
+  expect(within(main).queryByTitle(file.name)).toBeNull();
+  await act(async () =>
+    fireEvent.click(within(main).getByRole('button', { name: 'Send message', exact: true }))
+  );
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get('threadId')).toBe(SENT_FORK)
+  );
+  expect(sentMessages).toEqual([
+    expect.objectContaining({
+      msgtype: 'm.text',
+      body: '> Use clay pots.',
+      'io.mindroom.fork': { thread_id: REF.threadId, event_id: NEXT_REPLY },
+    }),
+  ]);
+
+  await act(async () => router!.navigate(-1));
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(REF.eventId)
+  );
+  expect(composer(main)?.querySelector('blockquote')?.textContent).toBe(QUOTE.replace('\n', ''));
+  expect(composer(main)?.textContent).toContain(firstNote);
+  expect(within(main).getByTitle(file.name)).toBeTruthy();
 });
 
 it.each([false, true])(
@@ -418,15 +455,17 @@ async function askInComposer(encrypted: boolean) {
   );
   const input = composer(main)!;
   expect(input.querySelector('blockquote')?.textContent).toBe(QUOTE.replace('\n', ''));
-  const editor = [...editors].findLast((candidate) => {
+  return { input, editor: editorFor(input) };
+}
+
+const editorFor = (input: HTMLElement) =>
+  [...editors].findLast((candidate) => {
     try {
       return ReactEditor.toDOMNode(candidate, candidate) === input;
     } catch {
       return false;
     }
   })!;
-  return { input, editor };
-}
 
 it('keeps the typed unencrypted fork and quote in storage for reload', async () => {
   const { editor } = await askInComposer(false);

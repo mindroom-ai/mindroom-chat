@@ -828,10 +828,7 @@ function RoomContent() {
                   showRoomName={!!overviewOrigin || kept.roomId !== roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
-                  // A second fork point would reuse the open fork's staged attachments.
-                  onAskOnTheSide={
-                    isForkDraft ? undefined : (ref, text) => askOnTheSide(ref, text, secondRoom)
-                  }
+                  onAskOnTheSide={(ref, text) => askOnTheSide(ref, text, secondRoom)}
                   autoFocus={second.focus}
                   verified={second.verified}
                   onClose={closeSecond}
