@@ -1539,7 +1539,9 @@ describe('CommandPalette pages and rows that keep it open', () => {
       expect(selectedId(view)).toBe('page-theme');
       setMessages({ status: 'done' });
       await act(async () => view.update(paletteElement(props)));
-      await act(async () => vi.advanceTimersByTimeAsync(650));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
       expect(optionIds(view)).toContain('search-page');
       expect(optionIds(view)).not.toContain(reply.id);
       ready = true;
