@@ -4143,31 +4143,57 @@ describe('ModelController main-room next-thread draft', () => {
     });
   });
 
-  it('keeps the open root-only catalog read-only until a probe excludes its runtime', async () => {
-    const h = setup();
-    await discoverMainRoom(h, {
-      capabilities: ['thread_model_on_root'],
-      models: [{ key: 'fast', display_name: 'Quick', provider: 'local', id: 'quick-model' }],
-    });
-    const roomSnapshot = () => h.controller.getSnapshot(h.room, undefined);
-    const { models } = roomSnapshot();
-    expect(roomSnapshot().canMutate).toBe(true);
+  it.each(['one runtime', 'two runtimes'])(
+    'keeps the open root-only catalog read-only until a probe excludes its runtime (%s)',
+    async (kind) => {
+      const h = setup();
+      const alpha = '@mindroom_alpha:test';
+      const hasFallback = kind === 'two runtimes';
+      const models = [{ key: 'fast', display_name: 'Quick', provider: 'local', id: 'quick-model' }];
+      const fallback = [{ key: 'oak', display_name: 'Oak', provider: 'local', id: 'oak-model' }];
+      if (hasFallback) {
+        h.member(alpha);
+        h.devices.set(alpha, new Map([['DEV_A', h.device(alpha, 'DEV_A', 'curve-a')]]));
+      }
+      h.controller.subscribe(h.room, undefined, () => {});
+      await flush();
+      const request = h.request();
+      h.response(request, { capabilities: ['thread_model_on_root'], models });
+      if (hasFallback)
+        h.response(
+          request,
+          { capabilities: rootCaps, models: fallback },
+          { senderCurve25519KeyBase64: 'curve-a' },
+          alpha
+        );
+      await flush();
 
-    h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
-    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
-    expect(roomSnapshot()).toMatchObject({ eligible: true, models, canMutate: false });
-    await flush();
-    expect(roomSnapshot()).toMatchObject({ eligible: true, models, canMutate: false });
-    h.controller.selectModel(h.room, undefined, 'fast');
-    expect(h.controller.takeRootModelDraft(h.room)).toBeUndefined();
+      const roomSnapshot = () => h.controller.getSnapshot(h.room, undefined);
+      const runtime = roomSnapshot().runtimes.find((r) => r.userId === router)!;
+      if (hasFallback) h.controller.chooseRuntime(h.room, undefined, runtime.id);
+      const shown = { eligible: true, runtime, models };
+      expect(roomSnapshot()).toMatchObject({ ...shown, canMutate: true });
 
-    h.crypto.getDeviceVerificationStatus.mockImplementation(async (_userId, deviceId) => ({
-      signedByOwner: deviceId !== 'DEVICE',
-    }));
-    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
-    await flush();
-    expect(roomSnapshot()).toMatchObject({ eligible: false, models: [], canMutate: false });
-  });
+      h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
+      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      expect(roomSnapshot()).toMatchObject({ ...shown, canMutate: false });
+      await flush();
+      expect(roomSnapshot()).toMatchObject({ ...shown, canMutate: false });
+      h.controller.selectModel(h.room, undefined, 'fast');
+      expect(h.controller.takeRootModelDraft(h.room)).toBeUndefined();
+
+      h.crypto.getDeviceVerificationStatus.mockImplementation(async (_userId, deviceId) => ({
+        signedByOwner: deviceId !== 'DEVICE',
+      }));
+      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      await flush();
+      expect(roomSnapshot()).toMatchObject(
+        hasFallback
+          ? { eligible: true, runtime: { userId: alpha }, models: fallback, canMutate: true }
+          : { eligible: false, models: [], canMutate: false }
+      );
+    }
+  );
 
   it('does not reset an existing thread chosenRuntimeId when a refresh falls back to another runtime', async () => {
     const h = setup();

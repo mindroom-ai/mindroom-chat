@@ -1499,11 +1499,9 @@ export class ModelController {
       ) {
         const draftUser = scope.draft?.catalog.runtime.userId;
         this.invalidateAndRefresh(scope, false, !!draftUser && !users.includes(draftUser));
-        if (!scope.catalogOnly && !scope.draft) {
-          const seed = this.roomSeed(scope.room, scope.threadId);
-          // Without a replacement, the composer keeps its read-only rows until the device scan.
-          if (seed.eligible || scope.threadId || !scope.snapshot.runtime) this.reseed(scope, seed);
-        }
+        // The root composer keeps its shown rows read-only rather than switching to a room seed.
+        if (!scope.catalogOnly && !scope.draft && (scope.threadId || !scope.snapshot.runtime))
+          this.reseed(scope);
       } else if (
         this.waiting(scope) &&
         joinedModelCandidates(this.mx, scope.room).some((id) => users.includes(id))
