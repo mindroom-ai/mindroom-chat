@@ -26,6 +26,7 @@ import {
 import * as idb from 'idb';
 import { CustomEditor } from '../../editor/Editor';
 import * as editorOutput from '../../editor/output';
+import { withInlineElements } from '../../editor/utils';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
 import { ComposerActionsMenu } from '../ComposerActionsMenu';
@@ -4440,6 +4441,65 @@ describe('RoomInput', () => {
     });
 
     renderer.unmount();
+  });
+
+  it('refuses to append while Send is waiting for paste restoration', async () => {
+    stubDraftStorage();
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    const editor = withInlineElements(createSlateEditor());
+    const draftAppendRef = createRef<(text: string) => boolean>();
+    const { renderer, store } = await renderRoomInput(createStore(), {
+      threadId: '$thread',
+      editor: editor as never,
+      draftAppendRef,
+    });
+    const pasteText = 'Fictional field notes';
+    const pluginText = 'Plugin review note';
+    const { file, raw, item } = createPasteFixture(pasteText);
+    const chip = createRoomInputPasteMarkerElement({
+      ...item.metadata.mindroomPasteAttachment!,
+      raw,
+    });
+    const draft: Descendant[] = [
+      { type: 'paragraph', children: [{ text: 'Survey notes: ' }, chip, { text: '' }] },
+    ];
+    const draftAtom = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, '$thread'));
+    editor.children = structuredClone(draft);
+    editorOutputState.emptyEditor = false;
+    await act(async () => customEditorState.props!.onChange?.());
+    editorMocks.resetEditor.mockImplementation(() => {
+      editor.children = [];
+    });
+
+    const reading = createDeferred<Map<string, string>>();
+    const read = vi.spyOn(keptPastes, 'readKeptPasteTexts').mockReturnValueOnce(reading.promise);
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    onTestFinished(() => {
+      read.mockRestore();
+      serializer.mockRestore();
+      act(() => renderer.unmount());
+    });
+    const send = getPrimarySendButton(renderer);
+    expect(send.props.disabled).toBe(false);
+    let sending: Promise<void> | undefined;
+    try {
+      await act(async () => {
+        sending = send.props.onClick();
+      });
+      expect(read).toHaveBeenCalledOnce();
+      expect(sentBodies()).toEqual([]);
+      await act(async () => expect(draftAppendRef.current?.(pluginText)).toBe(false));
+      expect(editor.children).toEqual(draft);
+      expect(store.get(draftAtom)).toEqual(draft);
+    } finally {
+      await act(async () => {
+        reading.resolve(new Map([[file.name, pasteText]]));
+        await sending;
+      });
+    }
+    await act(async () => expect(draftAppendRef.current?.(pluginText)).toBe(true));
+    expect(store.get(draftAtom)).toEqual([{ type: 'paragraph', children: [{ text: pluginText }] }]);
+    expect(sentBodies()).toEqual([file.name, `Survey notes: ${raw}`]);
   });
 
   it('can append to the next draft while the previous reply is awaiting the server', async () => {

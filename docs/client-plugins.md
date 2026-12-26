@@ -72,11 +72,13 @@ it is undefined while the page shows the room's own timeline, until the room has
 
 `useAppendToShownThread()` (since version 92) returns a function `(text: string) => boolean` for appending to the main thread's draft, leaving the caret at the end and giving focus to its composer.
 It is undefined outside the room page or without a confirmed, writable main thread composer, including when a fork draft shows the parent via `useShownThread()`.
+It is also undefined while a side panel covers the conversation, either by filling the room or by opening over it on a phone.
 It does not target a kept thread or a thread shown inside a plugin.
 Call it in response to a user action.
 It appends the text as paragraphs, preserving newlines and code fences without converting `@room` or user IDs into mentions.
 It never sends the draft; the user can undo the append, edit the draft, and send it through the normal composer.
 A callback for a thread, room, or session that is no longer current returns `false`, as does a call with blank text or while the composer cannot safely accept text (for example, during dictation, an AI edit, or if another tab changed the saved draft).
+If the callback returns `false`, keep the text in your plugin and tell the user it was not added to the draft.
 
 #### Thread titles and resolution
 
