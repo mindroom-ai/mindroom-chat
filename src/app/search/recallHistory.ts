@@ -491,7 +491,7 @@ export function startRecallHistory(
       titles,
       passages: entries.size - titles,
       limited: limited || [...rooms.values()].some((room) => room.retryAt !== undefined),
-      warming: scheduled,
+      warming: [...rooms.values()].some((room) => !room.ready && room.retryAt === undefined),
       partial: [...rooms.values()].some((room) => !room.complete),
       missingKeys: [...rooms.values()].some((room) => room.sources.missingKeys()),
     }),

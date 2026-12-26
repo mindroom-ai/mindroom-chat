@@ -221,12 +221,18 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         expect(entry()).toBeUndefined();
       }
       await act(async () => {
-        await vi.waitFor(async () => expect(await hits('walrus')).toHaveLength(1));
+        await vi.waitFor(async () => {
+          expect(await hits('walrus')).toHaveLength(1);
+          expect(await hits('narwhal')).toEqual([]);
+          expect(await hits('puffin')).toHaveLength(1);
+          const published = entry();
+          expect(published).toMatchObject({
+            text: original.content.body,
+            revision: original.event_id,
+          });
+          expect(runtime?.history.current(published!)).toBe(true);
+        });
       });
-      await settle();
-      expect(await hits('narwhal')).toEqual([]);
-      expect(await hits('puffin')).toHaveLength(1);
-      expect(entry()).toMatchObject({ text: original.content.body, revision: original.event_id });
       expect(displayed()).toBe(original.content.body);
     } finally {
       commit?.mockRestore();

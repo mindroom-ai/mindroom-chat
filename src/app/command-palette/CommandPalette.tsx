@@ -114,7 +114,7 @@ const messageNotes = (
   if (messages.status === 'error')
     return [t('mindroomUi.message-search.messageSearch.searchFailed')];
   const notes = [];
-  if (complete && !count)
+  if (complete && !count && !recall?.busy)
     notes.push(
       query.strict
         ? t('commandPalette.messageSearch.noExact')

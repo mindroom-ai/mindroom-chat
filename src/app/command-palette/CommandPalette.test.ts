@@ -907,16 +907,17 @@ describe('CommandPalette', () => {
   );
 
   it.each([
-    ['done', 0, 'walrus', 'No results found for “walrus”'],
-    ['loading', 0, 'walrus', undefined],
-    ['done', 2, 'walrus', undefined],
-    ['done', 0, '"walrus"', 'No exact match in the first server results.'],
+    ['done', 0, 'walrus', false, 'No results found for “walrus”'],
+    ['done', 0, 'walrus', true, undefined],
+    ['loading', 0, 'walrus', false, undefined],
+    ['done', 2, 'walrus', false, undefined],
+    ['done', 0, '"walrus"', false, 'No exact match in the first server results.'],
   ] as const)(
-    'orders notes with status %s, %s hits and query %s',
-    async (status, count, query, empty) => {
+    'orders notes with status %s, %s hits, query %s and Recall busy=%s',
+    async (status, count, query, busy, empty) => {
       const renderer = renderPalette({
         initialTab: 'messages',
-        useRecall: () => ({ items: [], note: 'recall.partial' }),
+        useRecall: () => ({ items: [], note: 'recall.partial', busy }),
       });
       setMessages({ status, items: Array.from({ length: count }, (_, i) => messageHit(i)) });
       await type(renderer, query);

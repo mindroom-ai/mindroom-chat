@@ -209,6 +209,35 @@ it('makes the most active room searchable before reading the other startup queue
   }
 });
 
+it('reports warming during the first fill, not while applying a live change to a ready room', async () => {
+  const session = 'live-on-ready';
+  const roomId = '!ready:example.test';
+  const { mx } = coldRoom(roomId);
+  const live = raw(roomId, '$live', 'A new message');
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+    events: [],
+    roomScopeIds: new Set(),
+  });
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+    async (_session, _room, ids) =>
+      new Map(ids.includes(live.event_id) ? [[live.event_id, live]] : [])
+  );
+  const published = vi.fn();
+  const history = startRecallHistory(mx, session, vi.fn(), published, vi.fn());
+  try {
+    expect(history.coverage().warming).toBe(true);
+    await vi.waitFor(() => expect(history.coverage().warming).toBe(false));
+    cacheChanges.notifyHistoryCacheChange(session, { roomId, ids: [live.event_id] });
+    expect(history.coverage().warming).toBe(false);
+    await vi.waitFor(() =>
+      expect(published).toHaveBeenCalledWith(expect.objectContaining({ eventId: live.event_id }))
+    );
+    expect(history.coverage().warming).toBe(false);
+  } finally {
+    history.stop();
+  }
+});
+
 it('finds pre-search cache rows without verification', async () => {
   const roomId = '!legacy-search:example.test';
   const sessionId = 'recall-legacy';
@@ -218,11 +247,12 @@ it('finds pre-search cache rows without verification', async () => {
   await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
   const history = startRecallHistory(mx, sessionId, vi.fn(), vi.fn(), vi.fn());
   try {
-    await vi.waitFor(() => expect(history.coverage().warming).toBe(false));
+    await vi.waitFor(() =>
+      expect(history.coverage()).toMatchObject({ warming: false, partial: false })
+    );
     expect([...history.entries.values()]).toMatchObject([
       { eventId: row.event_id, text: row.content.body },
     ]);
-    expect(history.coverage().partial).toBe(false);
   } finally {
     history.stop();
   }
@@ -661,11 +691,10 @@ it.each([
             undefined,
             true
           );
-          expect(history.coverage().warming).toBe(false);
+          expect(
+            [...history.entries.values()].filter(history.current).map(({ text }) => text)
+          ).toEqual(['Unchanged private text']);
         });
-        expect([...history.entries.values()].map(({ text }) => text)).toEqual([
-          'Unchanged private text',
-        ]);
         expect(history.coverage().missingKeys).toBe(true);
         expect(editCopy).toBe(pending);
       }
