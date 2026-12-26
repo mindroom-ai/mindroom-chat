@@ -1,3 +1,4 @@
+import { useStore } from 'jotai';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -10,6 +11,10 @@ import { recallMatchRanges, recallTextTier, type RecallQuery } from '../search/r
 import type { RecallRank, RecallWordRank } from '../search/recallIndex';
 import { recallTargetKey, splitRecallText } from '../search/recallSources';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from '../threads/cross-room/crossRoomThreadIndex';
 import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
 import { safeSnippetOffset, snippetLeadStart, touchesUnspacedScript } from './snippetLead';
 
@@ -52,6 +57,7 @@ const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled, titlesOnly) => {
   const mx = useMatrixClient();
+  const indexedThreads = useStore().get(crossRoomThreadIndexAtom).entries;
   const { runtime, revision } = useRecallRuntime(mx);
   const history = runtime?.history;
   const meaning = titlesOnly || parsed.strict ? undefined : runtime?.meaning;
@@ -180,28 +186,31 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (byMeaning ? tier : !tier) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
+      let threadRootId = entry.threadRootId;
       let threadName: string | undefined;
-      if (entry.kind === 'message' && entry.threadRootId) {
-        const title = history.entries.get(
-          recallTargetKey('title', entry.roomId, entry.threadRootId)
-        );
+      if (entry.kind === 'message') {
+        const rootId = threadRootId ?? entry.eventId;
+        const title = history.entries.get(recallTargetKey('title', entry.roomId, rootId));
         if (title && history.current(title)) threadName = title.text;
-        else {
-          const root = history.entries.get(
-            recallTargetKey('message', entry.roomId, entry.threadRootId)
-          );
+        else if (rootId !== entry.eventId) {
+          const root = history.entries.get(recallTargetKey('message', entry.roomId, rootId));
           threadName =
             root && history.current(root)
               ? getSearchResultBodySnippet(root.text, [], SNIPPET_CHARS)
               : '';
+        } else {
+          const indexKey = getCrossRoomThreadIndexKey(entry.roomId, rootId);
+          if (threadRootId || room.getThread(rootId) || indexedThreads.has(indexKey))
+            threadName = '';
         }
+        if (threadName !== undefined) threadRootId = rootId;
       }
       const select = async () => {
         const opened = await open(
           entry.roomId,
           {
             mainEventId: entry.eventId,
-            threadRootId: entry.threadRootId,
+            threadRootId,
             ...(entry.kind === 'title' ? { threadTitle: true } : {}),
           },
           { knownTarget: true, authorize: () => history.current(entry) }

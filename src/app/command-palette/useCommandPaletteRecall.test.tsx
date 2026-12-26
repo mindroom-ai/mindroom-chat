@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { useMemo, type ReactNode } from 'react';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
-import { createClient, Room } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -11,6 +12,12 @@ import { getHomeRoomPath } from '../routes/pathUtils';
 import { parseRecallQuery, RecallIndex } from '../search/recallIndex';
 import type { RecallMeaning } from '../search/recallMeaning';
 import { documentKey } from '../search/recallSources';
+import {
+  crossRoomThreadIndexAtom,
+  emptyCrossRoomThreadIndexSnapshot,
+  getCrossRoomThreadIndexKey,
+  type CrossRoomThreadIndexEntry,
+} from '../threads/cross-room/crossRoomThreadIndex';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 
@@ -55,12 +62,40 @@ const renderRecall = (
     hit = reply,
     warming = false,
     meaning,
-  }: { query?: string; hit?: RecallEntry; warming?: boolean; meaning?: RecallMeaning } = {}
+    knownThread,
+  }: {
+    query?: string;
+    hit?: RecallEntry;
+    warming?: boolean;
+    meaning?: RecallMeaning;
+    knownThread?: 'sdk' | 'index';
+  } = {}
 ) => {
   const mx = createClient({ baseUrl: 'https://example.test', userId: READER });
   const room = new Room(ROOM, mx, READER);
   room.name = 'Field notes';
   mx.store.storeRoom(room);
+  const store = createStore();
+  if (knownThread === 'index') {
+    const key = getCrossRoomThreadIndexKey(ROOM, hit.eventId);
+    store.set(crossRoomThreadIndexAtom, {
+      ...emptyCrossRoomThreadIndexSnapshot(),
+      entries: new Map([[key, { key, threadRootId: hit.eventId } as CrossRoomThreadIndexEntry]]),
+    });
+  }
+  if (knownThread === 'sdk')
+    room.createThread(
+      hit.eventId,
+      new MatrixEvent({
+        event_id: hit.eventId,
+        room_id: ROOM,
+        sender: hit.sender,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: hit.text },
+      }),
+      [],
+      false
+    );
   const index = new RecallIndex();
   index.update([{ key: hit.key, text: hit.text, starts: [0], ts: 0 }]);
   const entries = new Map([hit, ...candidates].map((entry) => [entry.key, entry]));
@@ -90,7 +125,9 @@ const renderRecall = (
   vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision: 0 });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <MemoryRouter>
-      <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+      </Provider>
     </MemoryRouter>
   );
   const { result, rerender } = renderHook(
@@ -104,16 +141,16 @@ const renderRecall = (
     }),
     { wrapper, initialProps: query }
   );
-  const expectLabel = (threadName: string) =>
+  const expectLabel = (threadName: string | undefined) =>
     expect(result.current.recall?.items).toMatchObject([
       { kind: 'message', snippet: hit.text, threadName },
     ]);
-  const openReply = async () => {
+  const openReply = async (threadId: string | null = ROOT) => {
     const item = result.current.recall?.items[0];
     expect(item?.openRecall).toBeDefined();
     await act(async () => expect(await item?.openRecall?.()).toBe(true));
     expect(result.current.location.pathname).toBe(getHomeRoomPath(ROOM, hit.eventId));
-    expect(new URLSearchParams(result.current.location.search).get('threadId')).toBe(ROOT);
+    expect(new URLSearchParams(result.current.location.search).get('threadId')).toBe(threadId);
   };
   return {
     index,
@@ -454,6 +491,29 @@ it('prefers a current title over the admitted root', async () => {
   const { expectLabel } = renderRecall([title, root]);
   await waitFor(() => expectLabel(title.text));
 });
+
+it.each([
+  ['a titled root', [title], undefined, false, title.text, ROOT],
+  ['an untitled SDK root', [], 'sdk', false, '', ROOT],
+  ['an untitled indexed root', [], 'index', false, '', ROOT],
+  ['an ordinary message', [], undefined, false, undefined, null],
+  ['a message with only a stale title', [title], undefined, true, undefined, null],
+] as const)(
+  'uses the right label and open target for %s',
+  async (_case, candidates, knownThread, staleTitle, label, target) => {
+    const { expectLabel, openReply } = renderRecall(
+      [...candidates],
+      new Set(staleTitle ? [title] : []),
+      {
+        hit: { ...root, threadRootId: undefined },
+        query: 'harbor',
+        knownThread,
+      }
+    );
+    await waitFor(() => expectLabel(label));
+    await openReply(target);
+  }
+);
 
 it('routes the reply when its root was not downloaded', async () => {
   const { expectLabel, openReply } = renderRecall([]);
