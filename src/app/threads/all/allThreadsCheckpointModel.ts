@@ -626,7 +626,8 @@ export const createCheckpointRoomReader = (
       // Signals also serve live-only consumers; don't alias a live generation.
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
-    // Without live evidence the snapshot advances only the edited preview, not the row.
+    // Without live evidence the snapshot advances only the edited preview, not the row. The
+    // exception is a reply proven read: that proof may leave with the detached copy.
     if (
       !live ||
       !entry ||
@@ -634,7 +635,17 @@ export const createCheckpointRoomReader = (
       record?.status.hasPendingSend ||
       record?.status.hasFailedSend
     )
-      return { entry, local };
+      return fact && keepPrevious && !unreadReply
+        ? {
+            entry,
+            local,
+            next: {
+              fact: { ...fact, unreadReply: undefined },
+              local: restored,
+              replies: evidence.observation,
+            },
+          }
+        : { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =

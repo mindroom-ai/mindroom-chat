@@ -4495,6 +4495,53 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
   return { room, space, multi, compact, store, wrapper };
 };
 
+it.each(['all', 'space'] as const)(
+  'keeps a card in %s read after its cached reply leaves the viewport',
+  async (scope) => {
+    await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+    await saveThreadEventsToCache(SESSION, ORCHARD, '$root', [
+      reply('$reply', 200, 'Use compost').event,
+    ]);
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...fact('$root', 'Orchard bench'),
+        indexed: true,
+        replyCount: 1,
+        unreadReply: { eventId: '$reply', ts: 200 },
+        replyTs: 200,
+        replyId: '$reply',
+      },
+    ]);
+    const { room, multi } = coldVisit();
+    onTestFinished(keepUnthreadedReceiptEvents(room.client));
+    // Read on another device: this one has the receipt, but not the reply it names.
+    const receipt = new MatrixEvent({
+      type: 'm.receipt',
+      content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+    });
+    room.client.emit(RoomEvent.Receipt, receipt, room);
+    const view = multi(scope);
+    const checkpoint = () => view.result.current.checkpoint;
+    const show = (id: string) =>
+      act(() =>
+        checkpoint().onViewport?.({
+          scrollTop: 0,
+          anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, id), offset: 0 }],
+        })
+      );
+    await waitFor(() => expect(checkpoint().restored).toBe(true));
+    expect(checkpoint().entries[0]?.isUnread).toBe(true);
+    show('$root');
+    await waitFor(() => expect(checkpoint().entries[0]?.isUnread).toBe(false));
+    // Reading can fold the card into Quiet. The next thread list page must not bring it back.
+    show('$other');
+    act(() => checkpoint().refresh?.());
+    expect(checkpoint().roots?.size).toBe(0);
+    expect(checkpoint().entries[0]?.isUnread).toBe(false);
+    await waitFor(async () => expect((await savedRow())?.unreadReply).toBeUndefined());
+  }
+);
+
 it('keeps the mounted All checkpoint when Space links change without changing its rooms', async () => {
   const { room, multi, store, space } = coldVisit();
   await save(ORCHARD, 'Orchard bench');
