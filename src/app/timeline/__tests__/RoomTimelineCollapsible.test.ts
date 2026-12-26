@@ -116,6 +116,29 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 
+const { deriveRoomRows, renderRoomRows, onRoomRangeChange } = vi.hoisted(() => ({
+  deriveRoomRows: vi.fn(),
+  renderRoomRows: vi.fn(),
+  onRoomRangeChange: vi.fn<(range: { start: number; end: number }) => void>(),
+}));
+
+vi.mock('../../event-store/timeline/roomTimelineEvents', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../event-store/timeline/roomTimelineEvents')>();
+  return {
+    ...actual,
+    getRenderableEventEntries: deriveRoomRows.mockImplementation(actual.getRenderableEventEntries),
+  };
+});
+
+vi.mock('../roomTimelineRows', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../roomTimelineRows')>();
+  return {
+    ...actual,
+    useRoomRowEntries: renderRoomRows.mockImplementation(actual.useRoomRowEntries),
+  };
+});
+
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => matrixClientMock,
 }));
@@ -162,9 +185,10 @@ vi.mock('../../matrix/hooks/useRoom', () => ({
   useIsDirectRoom: () => false,
 }));
 
-vi.mock('../../matrix/hooks/useIgnoredUsers', () => ({
-  useIgnoredUsers: () => [],
-}));
+vi.mock('../../matrix/hooks/useIgnoredUsers', () => {
+  const ignoredUsers: string[] = [];
+  return { useIgnoredUsers: () => ignoredUsers };
+});
 
 vi.mock('jotai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('jotai')>();
@@ -234,18 +258,24 @@ vi.mock('../../messages/useMemberEventParser', () => ({
 }));
 
 vi.mock('../useVirtualPaginator', () => ({
-  useVirtualPaginator: (options: { range: { start: number; end: number } }) => ({
-    getItems: () =>
-      Array.from(
-        { length: Math.max(options.range.end - options.range.start, 0) },
-        (_, index) => options.range.start + index
-      ),
-    scrollToItem: vi.fn(() => false),
-    scrollToElement: vi.fn(() => false),
-    cancelScroll: vi.fn(),
-    observeBackAnchor: vi.fn(),
-    observeFrontAnchor: vi.fn(),
-  }),
+  useVirtualPaginator: (options: {
+    range: { start: number; end: number };
+    onRangeChange: typeof onRoomRangeChange;
+  }) => {
+    onRoomRangeChange.mockImplementation(options.onRangeChange);
+    return {
+      getItems: () =>
+        Array.from(
+          { length: Math.max(options.range.end - options.range.start, 0) },
+          (_, index) => options.range.start + index
+        ),
+      scrollToItem: vi.fn(() => false),
+      scrollToElement: vi.fn(() => false),
+      cancelScroll: vi.fn(),
+      observeBackAnchor: vi.fn(),
+      observeFrontAnchor: vi.fn(),
+    };
+  },
 }));
 
 vi.mock('../../ui/VirtualTile', () => ({
@@ -486,8 +516,6 @@ vi.mock('../../messages/content/RenderMessageContent', () => ({
   RenderMessageContent: passthrough,
 }));
 
-const initialExpansionConsumed = vi.hoisted(() => vi.fn());
-
 vi.mock('../CollapsibleMessage', async () => {
   const ReactImport = await import('react');
 
@@ -517,11 +545,10 @@ vi.mock('../CollapsibleMessage', async () => {
           collapseMode === 'initially-expanded' &&
           previousCollapseModeRef.current !== 'initially-expanded'
         ) {
-          initialExpansionConsumed(expansionKey);
           onInitialExpandConsumed?.();
         }
         previousCollapseModeRef.current = collapseMode;
-      }, [collapseMode, expansionKey, onInitialExpandConsumed]);
+      }, [collapseMode, onInitialExpandConsumed]);
 
       return ReactImport.createElement(
         collapsibleType,
@@ -1287,6 +1314,47 @@ describe('RoomTimeline collapsible wiring', () => {
     expect(findCollapsibleForEvent(renderer, '$long-plain-text').props.forceOverflowing).toBe(true);
   });
 
+  it('derives the Natural room rows once for one arrival at the live end', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const liveEvents = [makeEvent('$historical')];
+    const room = makeRoom({ liveEvents });
+    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+    await act(async () => {
+      createTrackedRenderer(React.createElement(ControlledRoomTimeline, { room }));
+      await flushAsyncWork(2);
+    });
+
+    deriveRoomRows.mockClear();
+    renderRoomRows.mockClear();
+    const arrival = makeEvent('$arrival', { sender: OTHER_PERSON_ID });
+    liveEvents.push(arrival);
+    await emitLiveTimelineEvent(room, arrival);
+
+    expect({
+      derivations: deriveRoomRows.mock.calls.length,
+      renders: renderRoomRows.mock.calls.length,
+    }).toEqual({ derivations: 1, renders: 1 });
+  });
+
+  it('reuses the derived room rows for a jump and window widening in the same chain', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const room = makeRoom({ liveEvents: [makeEvent('$first'), makeEvent('$latest')] });
+    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = createTrackedRenderer(React.createElement(ControlledRoomTimeline, { room }));
+      await flushAsyncWork(2);
+    });
+
+    deriveRoomRows.mockClear();
+    act(() => onRoomRangeChange({ start: 0, end: 1 }));
+    expect(findCollapseModeForEvent(renderer, '$first')).toBe('default');
+    expect(() => findCollapseModeForEvent(renderer, '$latest')).toThrow();
+    act(() => onRoomRangeChange({ start: 0, end: 2 }));
+    expect(findCollapseModeForEvent(renderer, '$latest')).toBe('default');
+    expect(deriveRoomRows).not.toHaveBeenCalled();
+  });
+
   it('uses initially-expanded mode for visible live messages and consumes it after mount', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const historicalEvent = makeEvent('$historical');
@@ -1311,12 +1379,10 @@ describe('RoomTimeline collapsible wiring', () => {
       await flushAsyncWork(2);
     });
 
-    initialExpansionConsumed.mockClear();
     liveEvents.push(liveEvent);
     await emitLiveTimelineEvent(room, liveEvent);
 
-    // A normalization render can already show default after the first mount consumes expansion.
-    expect(initialExpansionConsumed).toHaveBeenCalledExactlyOnceWith('$live');
+    expect(findCollapseModeForEvent(renderer, '$live')).toBe('initially-expanded');
 
     await act(async () => {
       renderer.update(

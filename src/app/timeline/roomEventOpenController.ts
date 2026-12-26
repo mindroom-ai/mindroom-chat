@@ -34,6 +34,7 @@ import {
   getEmptyTimeline,
   anchorTimelineWindow,
   getInitialTimeline,
+  repaintTimelineRows,
   getLiveTimeline,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -454,7 +455,7 @@ export const useRoomEventOpenController = (opts: {
           return;
         }
         optsRef.current.threadTargets?.queue({ threadId, eventId: evtId, highlight, onScroll });
-        setTimeline((currentTimeline) => ({ ...currentTimeline }));
+        setTimeline(repaintTimelineRows);
         optsRef.current.notifyThreadEventsChanged?.();
         return;
       }

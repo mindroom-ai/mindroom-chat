@@ -19,7 +19,11 @@ import { useRoomRowEntries } from '../../timeline/roomTimelineRows';
 import { buildCompactZeroReplyRootData } from '../threads/compactThreadRootData';
 import { createDefaultThreadFilterState } from '../threads/roomThreadOverviewModel';
 import { loadRoomThreads } from '../threads/roomThreadList';
-import type { RecalibrateFilterOpts, Timeline } from './timelinePagination';
+import {
+  getInitialTimeline,
+  resolveTimelineWindow,
+  type RecalibrateFilterOpts,
+} from './timelinePagination';
 
 const ROOM = '!lists:example.org';
 const ME = '@me:example.org';
@@ -183,7 +187,15 @@ describe('live arrivals and the SDK thread lists', () => {
   });
 
   const renderRoomView = (client: MatrixClient, room: Room, threadId?: string) => {
-    const setTimeline = vi.fn();
+    const filters = {
+      room,
+      threadId: undefined,
+      ignoredUsersSet: new Set<string>(),
+      showHiddenEvents: false,
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+    };
+    let shown: (string | undefined)[];
     const scrollToBottomRef = { current: { count: 0, smooth: false } };
     const observeLiveTail = vi.fn();
     const notifyThreadEventsChanged = vi.fn();
@@ -195,6 +207,10 @@ describe('live arrivals and the SDK thread lists', () => {
       scrollTop: 600,
     } as HTMLDivElement;
     const RoomView = () => {
+      const [timeline, setTimeline] = useState(() => getInitialTimeline(room));
+      const { renderableEvents } = useRoomRowEntries(filters, timeline);
+      const { start, end } = resolveTimelineWindow(timeline.window, renderableEvents, true, 10);
+      shown = renderableEvents.slice(start, end).map((event) => event.getId());
       useRoomLiveRenderController({
         atBottomRef: { current: false },
         atLiveEndRef: { current: true },
@@ -226,13 +242,12 @@ describe('live arrivals and the SDK thread lists', () => {
     act(() => {
       renderer = create(<RoomView />);
     });
-    const repaintCount = () => setTimeline.mock.calls.length;
     return {
       scrollToBottomRef,
       observeLiveTail,
       notifyThreadEventsChanged,
       setUnreadInfo,
-      repaintCount,
+      shown: () => shown,
     };
   };
 
@@ -249,10 +264,7 @@ describe('live arrivals and the SDK thread lists', () => {
       showThreadRepliesInRoom: false,
     };
     function Starters() {
-      const [timeline, setTimeline] = useState<Timeline>(() => ({
-        linkedTimelines: [room.getLiveTimeline()],
-        window: { anchors: [], followEnd: true },
-      }));
+      const [timeline, setTimeline] = useState(() => getInitialTimeline(room));
       const { renderableEventEntries } = useRoomRowEntries(filters, timeline);
       useRoomLiveRenderController({
         ...filters,
@@ -295,20 +307,22 @@ describe('live arrivals and the SDK thread lists', () => {
 
   it('does not grow the room view window or follow the bottom when a thread list loads', async () => {
     const { client, room, mapper } = roomWithThreadList();
+    await receive(room, mapper(listedRoot(1)));
     const view = renderRoomView(client, room);
+    expect(view.shown()).toEqual(['$root-1']);
 
     await act(async () => {
       await loadRoomThreads(room);
       await settle();
     });
 
-    const repaintsBeforeMessage = view.repaintCount();
+    expect(view.shown()).toEqual(['$root-1']);
     expect(view.scrollToBottomRef.current.count).toBe(0);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
 
     // A message the sync appends still grows the window by its row and follows it.
     await receive(room, mapper(roomEvent('$news', 5000)));
-    expect(view.repaintCount()).toBe(repaintsBeforeMessage + 1);
+    expect(view.shown()).toEqual(['$root-1', '$news']);
     expect(view.scrollToBottomRef.current.count).toBe(1);
   });
 

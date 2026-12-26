@@ -6,7 +6,11 @@ import {
   useRoomTimelineNavigationController,
   type RoomTimelineNavigationControllerOptions,
 } from './roomTimelineNavigationController';
-import { resolveTimelineWindow, type Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  anchorTimelineWindow,
+  resolveTimelineWindow,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 
 type Controller = ReturnType<typeof useRoomTimelineNavigationController>;
 
@@ -54,18 +58,24 @@ describe('useRoomTimelineNavigationController', () => {
       ...events,
       ...['$reply1', '$newest'].map((eventId) => new MatrixEvent({ event_id: eventId })),
     ];
-    let jumped: Timeline | undefined;
+    const previous: Timeline = {
+      linkedTimelines: [room.getLiveTimeline()],
+      rowsRevision: 2,
+      window: anchorTimelineWindow(rows, { start: 0, end: 2 }, true, true),
+    };
+    let jumped = previous;
     const { controller } = renderController({
       room,
       threadId: undefined,
       setTimeline: (next) => {
-        if (typeof next !== 'function') jumped = next;
+        jumped = typeof next === 'function' ? next(jumped) : next;
       },
     });
 
     controller.handleJumpToLatest();
 
-    if (!jumped) throw new Error('Jump did not set a room window');
+    expect(jumped.linkedTimelines).toBe(previous.linkedTimelines);
+    expect(jumped.rowsRevision).toBe(previous.rowsRevision);
     const placed = resolveTimelineWindow(jumped.window, rows, true, 3, true);
     expect(rows.slice(placed.start, placed.end).map((event) => event.getId())).toEqual([
       '$root',

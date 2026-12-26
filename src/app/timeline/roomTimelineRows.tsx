@@ -89,10 +89,12 @@ const NEVER_HIDDEN = () => false;
  */
 export const useRoomRowEntries = (filterOpts: RecalibrateFilterOpts, timeline: Timeline) => {
   const trustVersion = useAgentTrustVersion(filterOpts.room.roomId);
+  const { linkedTimelines, rowsRevision } = timeline;
   const { roomEntryCount, renderableEventEntries } = useMemo(() => {
+    void rowsRevision; // An explicit repaint rereads rows mutated by the SDK in place.
     void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
-    return getRoomRowEntries(timeline.linkedTimelines, filterOpts);
-  }, [filterOpts, timeline, trustVersion]);
+    return getRoomRowEntries(linkedTimelines, filterOpts);
+  }, [filterOpts, linkedTimelines, rowsRevision, trustVersion]);
   const renderableEvents = useMemo(
     () => renderableEventEntries.map(({ event }) => event),
     [renderableEventEntries]

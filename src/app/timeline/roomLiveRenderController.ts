@@ -35,6 +35,7 @@ import {
   getLiveTimeline,
   getRoomUnreadInfo,
   roomWindowFollowsEnd,
+  repaintTimelineRows,
   type RoomUnreadInfo,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -193,7 +194,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   useLayoutEffect(() => {
     if (threadId) return;
     // SDK rows can change while Activity has disconnected the live listeners.
-    if (connectedRoom.current === room) setTimeline((current) => ({ ...current }));
+    if (connectedRoom.current === room) setTimeline(repaintTimelineRows);
     connectedRoom.current = room;
   }, [room, setTimeline, threadId]);
 
@@ -221,13 +222,13 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       dirtyRepaintRef.current = true;
       return;
     }
-    setTimeline((current) => ({ ...current }));
+    setTimeline(repaintTimelineRows);
   };
 
   useLayoutEffect(() => {
     if (paused || !dirtyRepaintRef.current) return;
     dirtyRepaintRef.current = false;
-    setTimeline((current) => ({ ...current }));
+    setTimeline(repaintTimelineRows);
   }, [paused, setTimeline]);
 
   const followsLatest = (area: HTMLElement | null) =>

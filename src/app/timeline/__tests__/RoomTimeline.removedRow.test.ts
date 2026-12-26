@@ -391,6 +391,34 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     }
   );
 
+  it('keeps a newly appended survivor when the only older anchor moves to the right', async () => {
+    const events = makeEvents(40);
+    const pending = Object.assign(makeEvent('~sending', { isSending: true, txnId: 'local-1' }), {
+      status: EventStatus.SENDING,
+    });
+    events.push(pending);
+    const live = makeTimeline(events);
+    const { renderer, room, emit } = await renderRoom(live);
+    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 41 }));
+    expect(getRenderedEventIds(renderer)).toEqual(['~sending']);
+
+    const arrival = makeEvent('$arrival');
+    act(() => {
+      events.push(arrival);
+      emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(getRenderedEventIds(renderer)).toEqual(['~sending', '$arrival']);
+
+    act(() => {
+      removeFromTimeline(emit, room, live, pending);
+      Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
+      events.push(pending);
+      emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(getRenderedEventIds(renderer)).toEqual(['$arrival', '$echo']);
+    act(() => renderer.unmount());
+  });
+
   it('keeps a historical window when its pending last row moves to the live tail', async () => {
     const events = makeEvents(260);
     const pending = Object.assign(

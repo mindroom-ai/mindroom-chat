@@ -9,7 +9,7 @@ import {
 import type { Room } from 'matrix-js-sdk';
 import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import type { NavigateOptions } from 'react-router-dom';
-import { getInitialTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
+import { resetTimelineWindow, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 type OpenEventHandler = (
@@ -47,7 +47,7 @@ export const useRoomTimelineNavigationController = (o: RoomTimelineNavigationCon
     const leavePermalink = Boolean(cur.eventId);
     if (!cur.threadId) {
       if (leavePermalink) cur.navigateRoom?.(cur.room.roomId, undefined, { replace: true });
-      cur.setTimeline?.(getInitialTimeline(cur.room));
+      cur.setTimeline?.(resetTimelineWindow(cur.room));
     } else if (leavePermalink) {
       cur.navigateRoomThread(cur.room.roomId, cur.threadId, undefined, {
         replace: true,

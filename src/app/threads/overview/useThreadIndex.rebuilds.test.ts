@@ -18,9 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
-import type {
-  RecalibrateFilterOpts,
-  Timeline,
+import {
+  repaintTimelineRows,
+  type RecalibrateFilterOpts,
+  type Timeline,
 } from '../../event-store/timeline/timelinePagination';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
@@ -145,7 +146,7 @@ const options = (): UseThreadIndexOptions => ({
 });
 
 describe('useThreadIndex record builds', () => {
-  it('recounts retained Classic replies when the timeline wrapper repaints without a new chain', () => {
+  it('recounts retained Classic replies after an explicit repaint of the same chain', () => {
     const key = 'org.example.source_id';
     state.attachmentKeys = [key];
     const timelinePart = room.getLiveTimeline();
@@ -195,7 +196,7 @@ describe('useThreadIndex record builds', () => {
     expect(record()).toMatchObject({ presentation: { latestReplyPreviewText: 'Photo' } });
 
     expect(keepHistoryReplies(room, timelinePart, [text, file])).toEqual([text, file]);
-    rerender({ ...timeline });
+    rerender(repaintTimelineRows(timeline));
     expect(record()).toMatchObject({
       foldedAttachmentReplies: 1,
       presentation: { latestReplyPreviewText: 'Text reply', messageCount: 2 },

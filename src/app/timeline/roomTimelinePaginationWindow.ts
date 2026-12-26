@@ -27,6 +27,8 @@ import { getHistoryReplyCount } from '../event-store/timeline/classicHistoryRepl
 import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive';
 import {
   anchorTimelineWindow,
+  committedTimelineWindow,
+  repaintTimelineRows,
   resolveTimelineWindow,
   sameTimelines,
   sameTimelineWindow,
@@ -77,16 +79,30 @@ export const useCommitRoomWindow = (
   useLayoutEffect(() => {
     if (!range) return;
     const window = anchorTimelineWindow(rows, range, liveLinked, classic);
-    // Reserve only audits already present when this live window first opens. Backfilled rows
-    // never take its first anchor, even when they decrypt after it opens.
+    const previous = committedTimelineWindow(shown.window);
+    // Like the old live window, reveal audits waiting for keys at open, not backfilled audits.
+    // A page chooses a new boundary, so it does not inherit the opening exception.
     const awaiting =
-      shown.window.awaitingAudits ??
-      (!shown.window.anchors.length && window.followEnd
+      previous.awaitingAudits ??
+      (!previous.anchors.length && window.followEnd
         ? shown.linkedTimelines.flatMap((part) => part.getEvents())
         : []);
     const awaitingAudits = awaiting.filter(needsRoomAuditKey);
     if (awaitingAudits.length) window.awaitingAudits = awaitingAudits;
     if (sameTimelineWindow(shown.window, window)) return;
+    const { liveAppend } = shown.window;
+    if (
+      liveAppend &&
+      window.followEnd &&
+      previous.classic === window.classic &&
+      previous.anchors.length > 0 &&
+      previous.anchors.length < window.anchors.length &&
+      previous.anchors.every((row, index) => row === window.anchors[index])
+    ) {
+      // These rows already rendered. Save survivors for the next resolution without a repaint.
+      liveAppend.current = window;
+      return;
+    }
     setTimeline((current) =>
       current.window === shown.window &&
       sameTimelines(current.linkedTimelines, shown.linkedTimelines)
@@ -258,7 +274,7 @@ export const useRoomWindowPaginator = (o: {
           return { ...current, window };
       }
       // Still commit a render so the rejected step releases the paginator's latch.
-      return { ...current };
+      return repaintTimelineRows(current);
     });
   };
   const getRoomRowElement = useCallback(

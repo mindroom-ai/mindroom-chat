@@ -8,7 +8,7 @@ import {
 } from './eventRepository';
 import { getHistoryReplies, keepHistoryReplies } from '../timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
-import type { Timeline } from '../timeline/timelinePagination';
+import { repaintTimelineRows, type Timeline } from '../timeline/timelinePagination';
 
 type CursorAnchor = Parameters<typeof loadCachedThreadEventsInSpan>[2];
 
@@ -116,6 +116,6 @@ export const keepCachedRepliesAboveServerPage = async ({
   const [first] = getLinkedTimelines(edge);
   if (!first || events.length === 0 || !isCurrent()) return;
   if (keepHistoryReplies(span.room, first, events).length > 0) {
-    setTimeline((current) => ({ ...current }));
+    setTimeline(repaintTimelineRows);
   }
 };

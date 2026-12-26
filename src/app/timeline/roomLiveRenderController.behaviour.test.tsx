@@ -1,8 +1,9 @@
-import type { SetStateAction } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import {
   EventStatus,
   MatrixEvent,
   RoomEvent,
+  type EventTimeline,
   type IEvent,
   type MatrixClient,
   type Room,
@@ -11,7 +12,12 @@ import { getDefaultStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
-import type { RoomUnreadInfo, Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  resolveTimelineWindow,
+  type RoomUnreadInfo,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
+import { useRoomRowEntries } from './roomTimelineRows';
 import {
   markMainTimelineAsRead,
   markShownThreadRepliesAsRead,
@@ -117,6 +123,20 @@ type Listener = (...args: unknown[]) => void;
 /** The window every `setTimeline` updater is applied to: an open live room. */
 const BASE_WINDOW: Timeline = { linkedTimelines: [], window: { anchors: [], followEnd: true } };
 
+const roomFilters = (room: Room) => ({
+  room,
+  threadId: undefined,
+  ignoredUsersSet: new Set<string>(),
+  showHiddenEvents: false,
+  hideMembershipEvents: false,
+  hideNickAvatarEvents: false,
+});
+
+const visibleIds = (timeline: Timeline, rows: MatrixEvent[]) => {
+  const { start, end } = resolveTimelineWindow(timeline.window, rows, true, 10);
+  return rows.slice(start, end).map((event) => event.getId());
+};
+
 const renderers: ReactTestRenderer[] = [];
 
 afterEach(() => {
@@ -132,7 +152,8 @@ const renderController = (scenario: Scenario = {}) => {
   const listeners = new Map<string, Set<Listener>>();
   const readEvent = makeEvent(READ_UP_TO, { sender: ME });
   const liveEvents = [readEvent];
-  const unfilteredSet = { getLiveTimeline: () => ({ getEvents: () => liveEvents }) };
+  const live = { getEvents: () => liveEvents } as EventTimeline;
+  const unfilteredSet = { getLiveTimeline: () => live };
   const room = {
     roomId: ROOM_ID,
     myUserId: ME,
@@ -172,7 +193,8 @@ const renderController = (scenario: Scenario = {}) => {
     scrollTop: 600 - (scenario.fromBottom ?? 0),
   } as HTMLDivElement;
   const scrollToBottomRef = { current: { count: 0, smooth: false } };
-  const setTimeline = vi.fn<(update: SetStateAction<Timeline>) => void>();
+  let updateTimeline!: Dispatch<SetStateAction<Timeline>>;
+  const setTimeline = vi.fn((update: SetStateAction<Timeline>) => updateTimeline(update));
   const setUnreadInfo = vi.fn<(update: SetStateAction<RoomUnreadInfo | undefined>) => void>();
   const onStoreThreadSummary = vi.fn();
   const setSupplementalThreadEvents = vi.fn();
@@ -180,7 +202,13 @@ const renderController = (scenario: Scenario = {}) => {
   const notifyThreadEventsChanged = vi.fn();
   const markLiveExpansionCandidate = vi.fn();
 
+  const filters = roomFilters(room);
+  let shown: ReturnType<typeof visibleIds>;
   const Harness = () => {
+    const [timeline, setState] = useState(() => ({ ...BASE_WINDOW, linkedTimelines: [live] }));
+    updateTimeline = setState;
+    const { renderableEvents } = useRoomRowEntries(filters, timeline);
+    shown = visibleIds(timeline, renderableEvents);
     useRoomLiveRenderController({
       bottomFollow: scenario.bottomFollow,
       atBottomRef: { current: scenario.atBottom ?? true },
@@ -221,6 +249,7 @@ const renderController = (scenario: Scenario = {}) => {
   return {
     mx,
     liveEvents,
+    shown: () => shown,
     observeLiveTail,
     notifyThreadEventsChanged,
     onStoreThreadSummary,
@@ -507,7 +536,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arriveOn(root, 'room');
     view.arriveOn(root, 'thread');
 
-    expect(view.repaints()).toHaveLength(2);
+    expect(view.shown()).toEqual([READ_UP_TO, '$root']);
   });
 
   it('grows the window but leaves a reader 100 px above the bottom in place', () => {
@@ -857,13 +886,15 @@ describe('useRoomLiveRenderController, thread open', () => {
 describe('useRoomLiveRenderController, a paused timeline', () => {
   it('defers room repaints while collapsed and flushes once when uncollapsed', () => {
     const listeners = new Map<string, Set<Listener>>();
+    const liveEvents: MatrixEvent[] = [];
+    const live = { getEvents: () => liveEvents } as EventTimeline;
     const room = {
       roomId: ROOM_ID,
       myUserId: ME,
       findEventById: () => undefined,
       getThread: () => null,
       getEventReadUpTo: () => READ_UP_TO,
-      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({ getEvents: () => [] }) }),
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => live }),
       on: (name: string, listener: Listener) => {
         const named = listeners.get(name) ?? new Set<Listener>();
         named.add(listener);
@@ -878,10 +909,17 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
       on: vi.fn(),
       removeListener: vi.fn(),
     } as unknown as MatrixClient;
-    let state = BASE_WINDOW;
-    const setTimeline = vi.fn<(update: SetStateAction<Timeline>) => void>((update) => {
-      state = typeof update === 'function' ? update(state) : update;
-    });
+    const filters = roomFilters(room);
+    let shown: ReturnType<typeof visibleIds>;
+    let updateTimeline!: Dispatch<SetStateAction<Timeline>>;
+    const setTimeline = vi.fn((update: SetStateAction<Timeline>) => updateTimeline(update));
+    const arrive = (id: string) => {
+      const event = makeEvent(id);
+      liveEvents.push(event);
+      listeners
+        .get(RoomEvent.Timeline)
+        ?.forEach((fn) => fn(event, room, false, false, { liveEvent: true }));
+    };
     const scrollArea = { clientHeight: 400, scrollHeight: 1_000, scrollTop: 600 } as HTMLDivElement;
 
     const Harness = ({
@@ -898,6 +936,10 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
       </PaneCollapsedContext.Provider>
     );
     const Inner = () => {
+      const [timeline, setState] = useState(() => ({ ...BASE_WINDOW, linkedTimelines: [live] }));
+      updateTimeline = setState;
+      const { renderableEvents } = useRoomRowEntries(filters, timeline);
+      shown = visibleIds(timeline, renderableEvents);
       useRoomLiveRenderController({
         atBottomRef: { current: true },
         atLiveEndRef: { current: true },
@@ -926,34 +968,29 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
       renderers.push(renderer);
     });
     act(() => {
-      listeners
-        .get(RoomEvent.Timeline)
-        ?.forEach((fn) => fn(threadReply('$r1'), room, false, false, { liveEvent: true }));
-      listeners
-        .get(RoomEvent.Timeline)
-        ?.forEach((fn) => fn(threadReply('$r2'), room, false, false, { liveEvent: true }));
+      arrive('$collapsed-1');
+      arrive('$collapsed-2');
     });
     expect(setTimeline).not.toHaveBeenCalled();
+    expect(shown).toEqual([]);
 
     act(() => {
       renderer.update(<Harness collapsed={false} />);
     });
     expect(setTimeline).toHaveBeenCalledTimes(1);
+    expect(shown).toEqual(['$collapsed-1', '$collapsed-2']);
 
     // Passive peek also coalesces new-message repaints until commit.
     setTimeline.mockClear();
     act(() => renderer.update(<Harness passive />));
     act(() => {
-      listeners
-        .get(RoomEvent.Timeline)
-        ?.forEach((fn) => fn(makeEvent('$m1'), room, false, false, { liveEvent: true }));
-      listeners
-        .get(RoomEvent.Timeline)
-        ?.forEach((fn) => fn(makeEvent('$m2'), room, false, false, { liveEvent: true }));
+      arrive('$m1');
+      arrive('$m2');
     });
     expect(setTimeline).not.toHaveBeenCalled();
+    expect(shown).toEqual(['$collapsed-1', '$collapsed-2']);
     act(() => renderer.update(<Harness passive={false} />));
     expect(setTimeline).toHaveBeenCalledTimes(1);
-    expect(state.window).toBe(BASE_WINDOW.window);
+    expect(shown).toEqual(['$collapsed-1', '$collapsed-2', '$m1', '$m2']);
   });
 });

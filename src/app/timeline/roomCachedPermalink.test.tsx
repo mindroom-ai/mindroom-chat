@@ -38,6 +38,7 @@ import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetE
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import {
   getEmptyTimeline,
+  repaintTimelineRows,
   type RecalibrateFilterOpts,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -187,7 +188,7 @@ describe('opening a saved room permalink', () => {
         markLiveExpansionCandidate: () => undefined,
         onStoreThreadSummary: () => undefined,
       });
-      const repaint = useCallback(() => setTimeline((current) => ({ ...current })), []);
+      const repaint = useCallback(() => setTimeline(repaintTimelineRows), []);
       useCachedRoomPermalinkRecovery(
         room,
         routeEventId,
