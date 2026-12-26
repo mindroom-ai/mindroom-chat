@@ -8,6 +8,7 @@ import {
   type ClientConfig,
 } from '../config/useClientConfig';
 import { abortDeadline } from '../lib/combineAbortSignals';
+import type { MatrixDevicePin } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import {
@@ -20,7 +21,6 @@ import {
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { decodeUnpaddedBase64, hasControls, onlyKeys } from '../matrix/matrixHttpEncoding';
-import type { MatrixDevicePin } from '../matrix/runtimeDeviceTrust';
 import {
   matrixDevicePinsStorageKey,
   matrixDevicePinsStoragePrefix,

@@ -49,7 +49,8 @@ import {
   requestError,
   type HttpRequest,
 } from './matrixHttpProtocol';
-import { isMatrixHttpRoute, requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
+import { requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
+import { isMatrixHttpRoute, isPinnedSecretRequestRoute } from './isMatrixHttpRoute';
 
 const invalidRequest = () => new MindroomServerError('Invalid MindRoom Matrix HTTP request.', 400);
 const timedOut = () => noAnswer('MindRoom Matrix HTTP request timed out.');
@@ -173,10 +174,14 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       if (agent !== this) return agent.send(input, init, authorize);
     }
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
-    if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
+    const { pinned } = this.target;
+    const eligible = pinned
+      ? isPinnedSecretRequestRoute(input, method)
+      : isMatrixHttpRoute(path, method);
+    if (!eligible) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
     const read = isMindroomReadRequest(init);
-    const mutation = !isMindroomReplayable(init);
+    const mutation = !!pinned || !isMindroomReplayable(init);
     const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
     const remaining = () => {
       // Reads get a fresh exchange timeout after discovery, which may be paced.
@@ -245,6 +250,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
+    const { pinned } = this.target;
     const timeout = Math.min(
       caps.max_timeout_ms,
       Math.max(MIN_TIMEOUT_MS, exchangeMs ?? DEFAULT_TIMEOUT_MS)
@@ -264,7 +270,9 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
     try {
-      return await withHttpPeerSlot(this.mx, runtime.id, signal, async () => {
+      // Ordinary traffic uses four of six backend slots per user, so it need not delay a pinned answer.
+      const queueId = pinned ? `pinned:${runtime.id}` : runtime.id;
+      return await withHttpPeerSlot(this.mx, queueId, signal, async () => {
         await checkPeer();
         const { bytes, contentType } = await normalizeRequestBody(
           init.body,
@@ -290,7 +298,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           if (bytes.length <= caps.max_inline_bytes) envelope.body_b64 = encodeBase64(bytes);
           if (!envelope.body_b64 || envelopeBytes(envelope) > caps.max_envelope_json_bytes) {
             delete envelope.body_b64;
-            if (!caps.mxc) throw bodyTooLarge();
+            if (pinned || !caps.mxc) throw bodyTooLarge();
             assertDispatchAuthorized(authorize);
             envelope.body_mxc = await uploadEncryptedHttpBody(
               this.mx,
@@ -310,7 +318,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           checkPeer,
           (sent) => {
             ambiguous = sent;
-          }
+          },
+          pinned
         );
         replied = true;
         // Match the authenticated reply to the peer as it is now, not just its old Olm session.
@@ -323,6 +332,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
             outcomeUnknown: mutation && handlerMayHaveRun(code),
           });
         }
+        if (pinned && response.media) throw cannotReachPeer();
         const body = response.media
           ? await downloadEncryptedHttpBody(this.mx, response.media, caps.max_mxc_bytes, signal)
           : response.bytes;

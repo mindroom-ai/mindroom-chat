@@ -7,7 +7,12 @@ import { readSecretRequestPins } from '../computer/secretRequestPins';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
-import { HTTP_HELLO_REQUEST_TYPE, HTTP_REQUEST_TYPE } from '../matrix/matrixHttpProtocol';
+import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
+import {
+  HTTP_HELLO_RESPONSE_TYPE,
+  HTTP_HELLO_REQUEST_TYPE,
+  HTTP_REQUEST_TYPE,
+} from '../matrix/matrixHttpProtocol';
 import {
   VIEWER,
   ORIGIN,
@@ -37,6 +42,139 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it.each(['route', 'size', 'epoch', 'revoked trust'] as const)(
+  'enforces the pinned carrier policy for %s',
+  async (failure) => {
+    const t = setup();
+    let pins = [pin];
+    const carrier = new MatrixHttpCarrier(t.mx, {
+      scope: 'agent',
+      roomId: ROOM,
+      agentUserId: AGENT,
+      pinned: { pins: () => pins, beforeDispatch: () => undefined },
+    });
+    t.replies.post = { error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } };
+    try {
+      const init = {
+        method: 'POST',
+        body: 'x'.repeat(failure === 'size' ? 24_577 : 1),
+        idempotent: failure === 'epoch',
+      };
+      if (failure === 'route') {
+        for (const path of [
+          '/api/reminders',
+          `${PATH}?extra=1`,
+          PATH.replace('/secret-requests/', '?/secret-requests/'),
+        ])
+          expect((await carrier.send(path, init)).status).toBe(404);
+      } else if (failure === 'revoked trust') {
+        pins = [pin, other];
+        t.encryption.mockImplementation(async (...args) => {
+          const encrypted = await t.encrypt(...args);
+          pins = [other];
+          return encrypted;
+        });
+        await expect(carrier.send(PATH, init)).rejects.toMatchObject({ status: 0 });
+        expect(t.encryption).toHaveBeenCalledOnce();
+      } else
+        await expect(carrier.send(PATH, init)).rejects.toMatchObject({
+          status: failure === 'size' ? 413 : 409,
+        });
+      expect(t.sdkSend).not.toHaveBeenCalled();
+      expect(t.put).toHaveBeenCalledTimes(failure === 'epoch' ? 2 : failure === 'size' ? 1 : 0);
+      expect(t.upload).not.toHaveBeenCalled();
+    } finally {
+      carrier.dispose();
+    }
+  }
+);
+
+it('dispatches a pinned answer while four ordinary exchanges are unanswered', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.devices.records = [pin];
+  t.sdkSend.mockImplementation(async () => {
+    t.deliver(HTTP_HELLO_RESPONSE_TYPE, {
+      ...P2_RESPONSE,
+      request_id: t.outbound[0]?.envelope.request_id,
+    });
+    return {};
+  });
+  const target = { scope: 'agent', roomId: ROOM, agentUserId: AGENT } as const;
+  const ordinary = new MatrixHttpCarrier(t.mx, target);
+  const pinned = new MatrixHttpCarrier(t.mx, {
+    ...target,
+    pinned: { pins: () => [pin], beforeDispatch: () => undefined },
+  });
+  const pending = Array.from({ length: 4 }, () => {
+    t.put.mockResolvedValueOnce(Response.json({}));
+    return ordinary.send('/api/plugins');
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.put).toHaveBeenCalledTimes(4);
+    const answer = pinned.send(PATH, { method: 'POST', body: JSON.stringify({ secret: SAMPLE }) });
+    pending.push(answer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.put).toHaveBeenCalledTimes(6);
+    expect((await answer).status).toBe(204);
+  } finally {
+    ordinary.dispose();
+    pinned.dispose();
+    await Promise.allSettled(pending);
+  }
+});
+
+it('rediscovers a replacement pin before sending the answer once', async () => {
+  let selected = pin;
+  const t = setup(() => selected);
+  const beforeDispatch = vi.fn();
+  const carrier = new MatrixHttpCarrier(t.mx, {
+    scope: 'agent',
+    roomId: ROOM,
+    agentUserId: AGENT,
+    pinned: { pins: () => [selected], beforeDispatch },
+  });
+  t.encryption.mockImplementation(async (...args) => {
+    const encrypted = await t.encrypt(...args);
+    if (args[0] === HTTP_REQUEST_TYPE) {
+      selected = other;
+      t.devices.records = [other];
+    }
+    return encrypted;
+  });
+  try {
+    expect((await carrier.send(PATH, { method: 'POST', body: SAMPLE })).status).toBe(204);
+    expect(t.outbound.map(({ type }) => type)).toEqual([
+      HTTP_HELLO_REQUEST_TYPE,
+      HTTP_REQUEST_TYPE,
+      HTTP_HELLO_REQUEST_TYPE,
+      HTTP_REQUEST_TYPE,
+    ]);
+    expect(t.put).toHaveBeenCalledTimes(3);
+    expect(beforeDispatch).toHaveBeenCalledOnce();
+    expect(t.sdkSend).not.toHaveBeenCalled();
+  } finally {
+    carrier.dispose();
+  }
+});
+
+it('answers on the pinned device even if the agent has over 256 signed devices', async () => {
+  const net = network();
+  const t = setup();
+  t.devices.records = [
+    ...Array.from({ length: 256 }, (_, i) => ({ ...other, device_id: `OTHER-${i}` })),
+    pin,
+  ];
+  render(view(t, keyRequest()));
+  await warmed();
+  net.link.offline = true;
+  await answerCard('Save');
+  await screen.findByText('Saved, waiting for the agent');
+  expect(t.put).toHaveBeenCalledTimes(2);
+  expect(t.sdkSend).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -127,13 +265,17 @@ it.each([{}, 'unavailable', () => undefined] as const)(
   }
 );
 
-it.each(['timeout', 521] as const)(
-  'uses the pin when the safe probe fails with %s even with a cached session',
-  async (failure) => {
+it.each([
+  ['timeout', ORIGIN],
+  [521, ORIGIN],
+  [521, 'https://localhost:8765'],
+] as const)(
+  'uses the pin when the safe probe fails with %s at %s even with a cached session',
+  async (failure, origin) => {
     const net = network();
     const t = setup();
-    render(view(t, keyRequest()));
-    await warmed();
+    render(view(t, keyRequest(), { apiUrl: origin }));
+    await warmed(origin);
     if (failure === 'timeout') {
       const decline = screen.getByRole('button', { name: 'Decline' });
       await waitFor(() => expect(decline).toHaveProperty('disabled', false));
