@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
 import { addRoomToSpace, matrixFetch } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
@@ -334,6 +335,13 @@ test('typing shows rooms, people and actions at once while delayed message hits 
   page,
 }) => {
   await login(page);
+  const { activeSessionId } = await readSessionStore(page);
+  expect(activeSessionId).toBeTruthy();
+  await page.addInitScript(
+    (key) => localStorage.setItem(key, JSON.stringify({ mode: 'off' })),
+    `history-search-v1::${activeSessionId}`
+  );
+  await page.reload();
   let answered = 0;
   page.on('response', (response) => {
     if (isServerSearch(response.url())) answered += 1;

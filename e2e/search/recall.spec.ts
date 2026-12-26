@@ -44,7 +44,6 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
       .getByRole('group', { name: 'Search downloaded history' })
       .getByRole('button', { name: 'Keywords', exact: true });
     await expect(keywords).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 });
-    await keywords.click();
     await closeSettings(page);
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
     const palette = await findInHistory(page, 'solstice-retry');

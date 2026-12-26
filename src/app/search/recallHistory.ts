@@ -292,7 +292,7 @@ export function startRecallHistory(
   };
 
   let retry: number | undefined;
-  const schedule = () => {
+  const schedule = (yielded?: RoomScan) => {
     if (scheduled || signal.aborted) return;
     window.clearTimeout(retry);
     const now = Date.now();
@@ -305,9 +305,11 @@ export function startRecallHistory(
       if (Number.isFinite(next)) retry = window.setTimeout(schedule, next - now);
       return;
     }
-    const pending = ready.find((scan) => scan.pending.size);
-    if (!pending && (!scanning || !ready.includes(scanning))) {
-      scanning = ready.reduce((latest, next) =>
+    const pending = ready.find((scan) => scan.ready && scan.pending.size);
+    if (yielded || (!pending && (!scanning || !ready.includes(scanning)))) {
+      const choices =
+        yielded && ready.length > 1 ? ready.filter((scan) => scan !== yielded) : ready;
+      scanning = choices.reduce((latest, next) =>
         next.room.getLastActiveTimestamp() > latest.room.getLastActiveTimestamp() ? next : latest
       );
     }
@@ -315,6 +317,7 @@ export function startRecallHistory(
     scheduled = true;
     const run = async () => {
       const ids = [...scan.pending].slice(0, PAGE);
+      let yielded = false;
       try {
         if (!roomCurrent(scan)) {
           if (rooms.get(scan.room.roomId) === scan) refreshRooms();
@@ -327,6 +330,7 @@ export function startRecallHistory(
         } else if (scan.cursor !== null) {
           if (!scan.cursor) await ensureThreadSummaryStateLoaded(sessionId, scan.room.roomId);
           const after = scan.cursor;
+          const epoch = scan.epoch;
           const page = await enqueueRecallHistoryScan(sessionId, () =>
             roomCurrent(scan)
               ? loadRoomOfflineEventBatch(sessionId, scan.room.roomId, after, PAGE, true)
@@ -336,13 +340,14 @@ export function startRecallHistory(
           if (
             page &&
             roomCurrent(scan) &&
+            epoch === scan.epoch &&
             (await process(
               scan,
               page.events.flatMap(({ event_id }) => (event_id ? [event_id] : []))
             ))
           ) {
             scan.cursor = page.nextEventId ?? null;
-          }
+          } else yielded = true;
         }
         // A standalone edit can sort after its original. Publish once the local
         // cursor and queued changes drain, independently of server coverage.
@@ -368,7 +373,7 @@ export function startRecallHistory(
         scheduled = false;
         if (!signal.aborted) {
           changed();
-          schedule();
+          schedule(yielded ? scan : undefined);
         }
       }
     };

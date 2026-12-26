@@ -171,8 +171,12 @@ test('the palette lists the thread once per tab', async ({ page }) => {
     .getByRole('tablist')
     .getByRole('tab', { name: 'Messages', exact: true })
     .click();
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText('Launch roadmap: beta in June, launch in July');
+  const hits = rows.or(threads);
+  const currentTitle = 'Launch roadmap: beta in June, launch in July';
+  await expect(hits).toHaveCount(3);
+  await expect(hits.first()).toContainText(currentTitle);
+  await expect(hits.filter({ hasText: currentTitle })).toHaveCount(1);
+  await expect(hits.filter({ hasText: 'Beta roadmap' })).toHaveCount(0);
 });
 
 test('a title the word has left still lists the thread once, by the title it has now', async ({

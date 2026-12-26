@@ -116,6 +116,79 @@ it('finishes the most active room first and skips a room waiting for retry', asy
   }
 });
 
+it.each(['cursor', 'projection'] as const)(
+  'makes a quieter room searchable even when a busier room changes on every %s read',
+  async (phase) => {
+    const session = `busy-scan-${phase}`;
+    const busy = '!busy:example.test';
+    const quiet = '!quiet:example.test';
+    const { mx, rooms } = setup(quiet, busy);
+    rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
+    const rows = new Map([busy, quiet].map((id) => [id, raw(id, '$saved', 'Saved history')]));
+    const changeBusy = () =>
+      cacheChanges.notifyHistoryCacheChange(session, { roomId: busy, ids: ['$live'] });
+    const cursor = vi
+      .spyOn(repository, 'loadRoomOfflineEventBatch')
+      .mockImplementation(async (_session, roomId) => {
+        if (roomId === busy && phase === 'cursor') changeBusy();
+        return { events: [rows.get(roomId)!], roomScopeIds: new Set() };
+      });
+    vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (_session, roomId, ids) => {
+        if (!ids.includes('$saved')) return new Map();
+        if (roomId === busy && phase === 'projection') changeBusy();
+        return new Map([['$saved', rows.get(roomId)!]]);
+      }
+    );
+    const history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn());
+    try {
+      const searchable = () =>
+        [...history.entries.values()].filter(history.current).map(({ roomId }) => roomId);
+      await vi.waitFor(() => expect(searchable()).toEqual([quiet]));
+      await vi.waitFor(() =>
+        expect(cursor.mock.calls.map(([, roomId]) => roomId).slice(0, 3)).toEqual([
+          busy,
+          quiet,
+          busy,
+        ])
+      );
+    } finally {
+      history.stop();
+    }
+  }
+);
+
+it('makes the most active room searchable before reading the other startup queues', async () => {
+  const session = 'startup-queues';
+  const roomsByAge = ['!older:example.test', '!old:example.test', '!recent:example.test'];
+  const { mx, rooms } = setup(...roomsByAge);
+  const reads: string[] = [];
+  for (const [i, room] of rooms.entries()) {
+    vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i);
+    await room.addLiveEvents([new MatrixEvent(raw(room.roomId, '$live', 'Live history'))], {
+      addToState: false,
+    });
+  }
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+    events: [],
+    roomScopeIds: new Set(),
+  });
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+    async (_session, roomId, ids) => {
+      if (ids.includes('$live')) reads.push(roomId);
+      return new Map();
+    }
+  );
+  const first = vi.fn((entry: { roomId: string }) => ({ roomId: entry.roomId, reads: [...reads] }));
+  const history = startRecallHistory(mx, session, vi.fn(), first, vi.fn());
+  try {
+    await vi.waitFor(() => expect(first).toHaveBeenCalled());
+    expect(first.mock.results[0]?.value).toEqual({ roomId: roomsByAge[2], reads: [roomsByAge[2]] });
+  } finally {
+    history.stop();
+  }
+});
+
 it('finds pre-search cache rows without verification', async () => {
   const roomId = '!legacy-search:example.test';
   const sessionId = 'recall-legacy';

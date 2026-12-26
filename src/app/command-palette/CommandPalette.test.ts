@@ -906,6 +906,31 @@ describe('CommandPalette', () => {
     }
   );
 
+  it.each([
+    ['done', 0, 'walrus', 'No results found for “walrus”'],
+    ['loading', 0, 'walrus', undefined],
+    ['done', 2, 'walrus', undefined],
+    ['done', 0, '"walrus"', 'No exact match in the first server results.'],
+  ] as const)(
+    'orders notes with status %s, %s hits and query %s',
+    async (status, count, query, empty) => {
+      const renderer = renderPalette({
+        initialTab: 'messages',
+        useRecall: () => ({ items: [], note: 'recall.partial' }),
+      });
+      setMessages({ status, items: Array.from({ length: count }, (_, i) => messageHit(i)) });
+      await type(renderer, query);
+      const reason = 'Some older messages are searchable only after a room download.';
+      const notes = renderer.root.findAll(
+        (node) => typeof node.type === 'string' && node.props['data-note']?.startsWith('messages-')
+      );
+      expect(notes.map(textOf)).toEqual(empty ? [empty, reason] : [reason]);
+      expect(notes.map((node) => node.props['data-note'])).toEqual(
+        empty ? ['messages-note', 'messages-reason'] : ['messages-note']
+      );
+    }
+  );
+
   it('says that encrypted rooms are not searched only when the user is in some', async () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(renderer.root.findAllByProps({ 'data-note': 'encrypted' })).toHaveLength(0);
