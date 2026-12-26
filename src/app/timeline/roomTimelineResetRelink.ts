@@ -17,6 +17,7 @@ export const useRoomTimelineResetRelink = (opts: {
   applyLoadedEventTimeline: ApplyLoadedEventTimeline;
   rebuildTimeline: () => Timeline;
   setRelinkedTimeline: (timeline: Timeline) => void;
+  onLiveRoleChange?: () => void;
   isViewportAtBottomNow: () => boolean | undefined;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
 }): void => {
@@ -116,7 +117,9 @@ export const useRoomTimelineResetRelink = (opts: {
       eventRoom,
       resetTimelineSet
     ) => {
-      if (eventRoom?.roomId === room.roomId && resetTimelineSet === timelineSet) relink();
+      if (eventRoom?.roomId !== room.roomId || resetTimelineSet !== timelineSet) return;
+      if (followsLive && optsRef.current.eventId) optsRef.current.onLiveRoleChange?.();
+      relink();
     };
     if (!followsLive) room.on(RoomEvent.Timeline, onTimeline);
     room.on(RoomEvent.TimelineReset, onTimelineReset);

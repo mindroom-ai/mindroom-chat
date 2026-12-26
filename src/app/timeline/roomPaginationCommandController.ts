@@ -16,7 +16,7 @@ import {
   keepCachedRepliesAboveServerPage,
 } from '../event-store/cache/cachedHistoryReplies';
 import {
-  recalibrateTimelinePagination,
+  adoptLinkedTimelines,
   sameTimelines,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -30,7 +30,6 @@ import {
 import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE } from '../event-store/cache/preloadSettings';
 import { compareCachedPaginationAnchors } from '../event-store/cache/eventCacheTokenUtils';
 import type { PersistRoomEventCache } from '../event-store/engine/enginePersistFacade';
-import { recordPageStart } from './timelinePaginationController';
 
 type RoomTimelineState = Timeline;
 
@@ -43,6 +42,7 @@ export const useRoomPaginationCommandController = ({
   room,
   roomIdRef,
   roomPaginatingBackRef,
+  removedDuringBackRef,
   prefetchDepthRef,
   sessionId,
   setRoomHasMoreCachedBack,
@@ -59,6 +59,7 @@ export const useRoomPaginationCommandController = ({
   room: Room;
   roomIdRef: MutableRefObject<string>;
   roomPaginatingBackRef: MutableRefObject<boolean>;
+  removedDuringBackRef?: MutableRefObject<boolean>;
   prefetchDepthRef: MutableRefObject<number>;
   sessionId: string;
   setRoomHasMoreCachedBack: Dispatch<SetStateAction<boolean>>;
@@ -150,9 +151,6 @@ export const useRoomPaginationCommandController = ({
           );
         })
       ) {
-        // Count just before the prepend so a live tail append during the read does not shift
-        // the window as if it were older history.
-        const start = recordPageStart(currentLinkedTimelines, rFilterOpts);
         await prependCachedRoomTimeline({
           mx,
           room,
@@ -177,14 +175,7 @@ export const useRoomPaginationCommandController = ({
         }
 
         if (stillViewingChain()) {
-          recalibrateTimelinePagination(
-            setTimeline,
-            start.chain,
-            start.eventCounts,
-            true,
-            recalibrateFilterOptsRef.current ?? undefined,
-            start.rowCounts
-          );
+          adoptLinkedTimelines(setTimeline, currentLinkedTimelines, firstTimeline);
           setRoomHasMoreCachedBack(cachedPaginationSnapshot.hasMoreCachedBack);
         }
         return;
@@ -239,6 +230,12 @@ export const useRoomPaginationCommandController = ({
       }
     } finally {
       roomPaginatingBackRef.current = false;
+      // Even a failed or empty page can have deferred a removal.
+      if (removedDuringBackRef?.current) {
+        removedDuringBackRef.current = false;
+        if (alive() && roomIdRef.current === room.roomId)
+          setTimeline((current) => ({ ...current }));
+      }
     }
   }, [
     alive,
@@ -249,6 +246,7 @@ export const useRoomPaginationCommandController = ({
     room,
     roomIdRef,
     roomPaginatingBackRef,
+    removedDuringBackRef,
     prefetchDepthRef,
     sessionId,
     setRoomHasMoreCachedBack,

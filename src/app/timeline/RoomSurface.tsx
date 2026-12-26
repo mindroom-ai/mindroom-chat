@@ -1,3 +1,4 @@
+import { isRoomTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { useThreadListFind } from '../threads/overview/useThreadListFind';
 import {
   useCallback,
@@ -86,7 +87,6 @@ import { collectThreadWriterIds, recordThreadWriters } from '../event-store/thre
 import { useEncryptedThreadTitles } from '../threads/overview/useEncryptedThreadTitles';
 import { useThreadWritersBackfill } from '../threads/overview/useThreadWritersBackfill';
 import type { FetchedRelationOverviewUpdateOptions } from '../threads/overview/threadOverviewCacheHydration';
-import { countsRoomRows } from './roomTimelineClassicRows';
 import { roomViewStyleUnder } from './RoomTimelineOverlays';
 import { useTimelineEnvironment, useTrustedRoomAccounts } from './TimelineViewport';
 import { useTimelineExpansionState } from './message-rendering/useTimelineMessageFeature';
@@ -140,6 +140,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const windowLimit = Math.min(settings.prefetchDepth, ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE);
   const windowLimitRef = useLatestRef(windowLimit);
   const roomPaginatingBackRef = useRef(false);
+  const removedDuringBackRef = useRef(false);
   const roomDebugTraceId = useRoomTimelineDebugTraceId(room.roomId, eventId);
 
   const filterOpts = useMemo<RecalibrateFilterOpts>(
@@ -147,10 +148,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     [room, filters, showThreadRepliesInRoom]
   );
   const filterOptsRef = useLatestRef(filterOpts);
-  const buildInitialTimeline = useCallback((): Timeline => {
-    const { room: filterRoom, ...opts } = filterOptsRef.current;
-    return countsRoomRows(getInitialTimeline(filterRoom, windowLimitRef.current, opts));
-  }, [filterOptsRef, windowLimitRef]);
+  const buildInitialTimeline = useCallback(() => getInitialTimeline(room), [room]);
 
   const [timeline, setTimeline] = useViewScopedState<Timeline>(room.roomId, buildInitialTimeline);
   const [roomHasMoreCachedBack, setRoomHasMoreCachedBack] = useState(false);
@@ -168,7 +166,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
 
   const { overviewRefreshCounter, setOverviewRefreshCounter, overviewChanges } =
     useThreadOverviewRefreshCounter(room, undefined, listenedOverview);
-  const rederiveRoomRows = useCallback(() => setTimeline((c) => ({ ...c })), [setTimeline]);
+  const rederiveRoomRows = useCallback(
+    () => setTimeline((current) => ({ ...current })),
+    [setTimeline]
+  );
   useRoomThreadDeleted(room, rederiveRoomRows);
   useCachedRoomPermalinkRecovery(
     room,
@@ -181,13 +182,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     setFocusItem
   );
 
-  const { renderableEventEntries, renderableEvents, windowTimeline } = useRoomRowEntries({
-    ...filters,
-    room,
-    timeline,
-    setTimeline,
-    showThreadRepliesInRoom,
-  });
+  const liveTimelineLinked = timeline.linkedTimelines.includes(getLiveTimeline(room));
+  const { renderableEventEntries, renderableEvents, roomEntryCount, anchorRows } =
+    useRoomRowEntries(filterOpts, timeline);
   const threadResolutionMap = useRoomThreadResolutionMap(room);
   const threadIndex = useThreadIndex({
     ...filters,
@@ -259,13 +256,13 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     prefetchDepth: windowLimit,
     threadReplyCountMap: threadIndex.threadReplyCountMap,
     threadResolutionMap,
-    timeline: windowTimeline,
+    timeline,
+    roomEntryCount,
+    liveTimelineLinked,
+    classic: showThreadRepliesInRoom,
     unreadInfo,
   });
   const { threadFilteredEvents: loadedRoomRows, activeTimelineRange: stateRange } = windowState;
-  const loadedRoomRowsRef = useLatestRef(loadedRoomRows);
-  const timelineRef = useLatestRef(timeline);
-  const windowFollowsRowsRef = useLatestRef(!threadIndex.roomThreadFilterActive);
   const loadedWindowRows = useMemo(
     () => loadedRoomRows.slice(stateRange.start, stateRange.end),
     [loadedRoomRows, stateRange.end, stateRange.start]
@@ -275,8 +272,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     () => (showThreadRepliesInRoom ? () => loadedWindowRowsRef.current : undefined),
     [loadedWindowRowsRef, showThreadRepliesInRoom]
   );
-
-  const liveTimelineLinked = timeline.linkedTimelines.includes(getLiveTimeline(room));
 
   useThreadSeedPrewarmController({
     room,
@@ -311,6 +306,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     room,
     roomIdRef,
     roomPaginatingBackRef,
+    removedDuringBackRef,
     prefetchDepthRef,
     sessionId,
     setRoomHasMoreCachedBack,
@@ -347,7 +343,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       setFocusItem(undefined);
       if (threadReturnPlace) returnedRef.current = true;
       // Keep an already-live window intact, including any expanded folds that extend its range.
-      if (rowsTimelineMounted && (!liveTimelineLinked || stateRange.end < loadedRoomRows.length)) {
+      if (
+        rowsTimelineMounted &&
+        !isRoomTimelineAtLiveEnd(liveTimelineLinked, stateRange.end >= loadedRoomRows.length)
+      ) {
         setTimeline(buildInitialTimeline());
       }
     }
@@ -372,13 +371,14 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const expansionState = useTimelineExpansionState();
   const membershipOpenState = useState<ReadonlySet<string>>(() => new Set());
   const atLiveEndRef = useRef(false);
-  const loadedRangeRef = useRef(stateRange);
   const roomRowsRef = useRef(loadedRoomRows);
   const foldedRowsRef = useRef<ReadonlyMap<string, number> | undefined>(undefined);
   const viewportApiRef = useRef<RoomRowsViewportApi | null>(null);
   if (!viewportApiRef.current) {
-    atLiveEndRef.current = liveTimelineLinked && stateRange.end >= loadedRoomRows.length;
-    loadedRangeRef.current = stateRange;
+    atLiveEndRef.current = isRoomTimelineAtLiveEnd(
+      liveTimelineLinked,
+      stateRange.end >= loadedRoomRows.length
+    );
     roomRowsRef.current = loadedRoomRows;
     foldedRowsRef.current = undefined;
   }
@@ -426,7 +426,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     room,
     roomOverviewOrderActive: threadIndex.roomOverviewOrderActive,
     roomThreadListThreads: threadIndex.roomThreadListThreads,
-    prefetchDepth: windowLimit,
     prefetchDepthRef: windowLimitRef,
     scheduledStatusMap: threadIndex.scheduledStatusMap,
     scrollRef,
@@ -508,6 +507,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     applyLoadedEventTimeline: eventOpen.applyLoadedEventTimeline,
     rebuildTimeline: buildInitialTimeline,
     setRelinkedTimeline,
+    onLiveRoleChange: rederiveRoomRows,
     isViewportAtBottomNow: readViewportFollowing,
     scrollToBottomRef,
   });
@@ -609,15 +609,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadResolutionMap,
   });
 
-  useRoomRowRemoval({
-    room,
-    timelineRef,
-    roomRowsRef: loadedRoomRowsRef,
-    activeRangeRef: loadedRangeRef,
-    windowFollowsRowsRef,
-    paginatingBackRef: roomPaginatingBackRef,
-    setTimeline,
-  });
+  useRoomRowRemoval(room, timeline, roomPaginatingBackRef, removedDuringBackRef, rederiveRoomRows);
 
   // Live rows. Registered LAST so its timeline listener runs after every other one.
   useRoomLiveRenderController({
@@ -637,14 +629,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     paginatingBackRef: roomPaginatingBackRef,
     room,
     roomTimelines: timeline.linkedTimelines,
-    roomThreadFilterActive: threadIndex.roomThreadFilterActive,
     scrollRef,
     scrollToBottomRef,
     setTimeline,
     setUnreadInfo,
     classicRows,
     threadResolutionMap,
-    timelineAtLiveEnd: atLiveEndRef.current,
     unreadInfo,
   });
 
@@ -802,6 +792,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadIndex,
     windowState,
     renderableEvents,
+    anchorRows,
     loadedWindowRows,
     classicRows,
     compactCards,
@@ -840,7 +831,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     scrollRef,
     atLiveEndRef,
     opensAtLatestRef,
-    loadedRangeRef,
     roomRowsRef,
     foldedRowsRef,
     viewportApiRef,

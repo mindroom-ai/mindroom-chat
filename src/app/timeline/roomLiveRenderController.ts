@@ -95,9 +95,8 @@ type LiveRenderOptions = {
   onStoreThreadSummary: ThreadSummaryWriter;
   paginatingBackRef?: RefObject<boolean>;
   room: Room;
-  /** The displayed room chain, including a detached historical window. */
-  roomTimelines?: readonly EventTimeline[];
-  roomThreadFilterActive?: boolean;
+  /** The displayed SDK chain, including a detached context. */
+  roomTimelines?: EventTimeline[];
   scrollRef: RefObject<HTMLDivElement | null>;
   /** The shared bottom-pin request, applied by the scroll controller at its next commit. */
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
@@ -117,11 +116,6 @@ type LiveRenderOptions = {
   /** The open thread's root, or `undefined` in the room view. */
   threadId?: string;
   threadResolutionMap?: Map<string, { isResolved: boolean }>;
-  /**
-   * This render's value of `atLiveEndRef`. The handlers below always run as of the newest render,
-   * so the two never differ there; they read the ref.
-   */
-  timelineAtLiveEnd: boolean;
   unreadInfo?: RoomUnreadInfo;
 };
 
@@ -159,7 +153,7 @@ const touchesOpenThread = (
 /**
  * Paints what arrives while a room or one of its threads is open: local echoes of the reader's
  * sends, synced messages, edits, reactions, redactions, thread replies and thread summaries.
- * Each arrival may repaint the room window or grow it by the new row, add a pending reply to
+ * Each arrival may repaint the room window, add a pending reply to
  * the open thread, ask for a bottom pin when the reader follows the live end, open a long
  * message expanded once, store a thread summary, and send a read receipt or record where the
  * unread part starts. Storing events is the sync engine's job; nothing here writes them.
@@ -191,7 +185,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const dirtyRepaintRef = useRef(false);
-  const dirtyGrowRef = useRef(0);
   const { setTimeline } = o;
   const connectedRoom = useRef<Room>(undefined);
   useLayoutEffect(() => {
@@ -219,8 +212,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     [latest, room]
   );
 
-  // Same rows, same range, new object: whatever derives from the window computes again. A
-  // repaint never touches the range, which another hook may have just changed (a removed row).
+  // Re-read SDK rows without changing the window.
   const repaint = () => {
     if (pausedRef.current) {
       dirtyRepaintRef.current = true;
@@ -230,32 +222,19 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   };
 
   useLayoutEffect(() => {
-    if (paused || (!dirtyRepaintRef.current && dirtyGrowRef.current === 0)) return;
-    const growth = dirtyGrowRef.current;
+    if (paused || !dirtyRepaintRef.current) return;
     dirtyRepaintRef.current = false;
-    dirtyGrowRef.current = 0;
-    setTimeline((current) =>
-      growth > 0
-        ? { ...current, range: { start: current.range.start, end: current.range.end + growth } }
-        : { ...current }
-    );
+    setTimeline((current) => ({ ...current }));
   }, [paused, setTimeline]);
-
-  // The window takes in rows that arrived at its end.
-  const grow = (count = 1) => {
-    if (pausedRef.current) {
-      dirtyGrowRef.current += count;
-      return;
-    }
-    o.setTimeline((current) => ({
-      ...current,
-      range: { start: current.range.start, end: current.range.end + count },
-    }));
-  };
 
   const followsLatest = (area: HTMLElement | null) =>
     o.bottomFollow?.isFollowing(area, o.latestAtTopRef?.current) ??
     (!!area && isAtLatestEdge(area, o.latestAtTopRef?.current));
+
+  const followsRoomLiveEnd = (requireAtBottom = false) =>
+    atLiveEndRef.current &&
+    (!requireAtBottom || atBottomRef.current) &&
+    followsLatest(scrollRef.current);
 
   const isThreadActivity = (event: MatrixEvent, openThreadId: string): boolean =>
     touchesOpenThread(event, openThreadId, o.threadEventIndexMapRef?.current ?? EMPTY_MAP);
@@ -410,25 +389,16 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
   const paintRoomArrival = (event: MatrixEvent, timeline: EventTimeline | undefined) => {
     if (isThreadOnlyRoomActivity(room, event)) {
-      // A thread's card changes, but no room row comes in (the classic view's thread reply rows
-      // enter the window through the hook that keeps the newest row).
+      // A thread's card changes, and Classic may show its reply as a room row.
       storeThreadSummary(event);
       repaint();
-      if (
-        !(isEdit(event) && event.status) &&
-        atBottomRef.current &&
-        atLiveEndRef.current &&
-        followsLatest(scrollRef.current)
-      )
+      if (!(isEdit(event) && event.status) && followsRoomLiveEnd(true))
         requestBottomPin(scrollToBottomRef, !isEdit(event), { followGrowth: true });
       if (!isEdit(event)) readClassicReply(event);
       return;
     }
 
-    const atLiveEnd = atLiveEndRef.current;
-    // A thread's own timeline takes its root too, when a thread list or a sync gap's catch-up
-    // loads the thread: the root's row came with the room's timeline, if at all, and must not
-    // count twice, or the window would end past the rows and fall back to the newest ones.
+    // A root arriving on its thread's timeline is not a new room message.
     const onThreadTimeline =
       !!timeline && timeline.getTimelineSet() !== room.getUnfilteredTimelineSet();
     const isRoomRow =
@@ -444,8 +414,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       );
     // Measured at this moment, so that a streamed edit cannot hold a reader at the bottom who
     // has just scrolled away.
-    const area = scrollRef.current;
-    const followsLiveEnd = atLiveEnd && followsLatest(area);
+    const followsLiveEnd = followsRoomLiveEnd();
     if (followsLiveEnd && atBottomRef.current && readerSees()) {
       if (o.readsMainTimeline !== false) void markMainTimelineAsRead(mx, room.roomId, hideActivity);
     } else if (isRoomRow) {
@@ -455,23 +424,18 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       }
     }
 
-    if (!atLiveEnd || !isRoomRow) {
-      repaint();
-      if (
-        !onThreadTimeline &&
-        isEdit(event) &&
-        !event.status &&
-        !o.ignoredUsersSet.has(event.getSender() ?? '') &&
-        followsLiveEnd
-      ) {
-        requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
-      }
-      return;
+    repaint();
+    if (!followsLiveEnd) return;
+    if (isRoomRow) {
+      requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
+    } else if (
+      !onThreadTimeline &&
+      isEdit(event) &&
+      !event.status &&
+      !o.ignoredUsersSet.has(event.getSender() ?? '')
+    ) {
+      requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     }
-    // A filtered overview already holds every matching row, so its range stays.
-    if (o.roomThreadFilterActive) repaint();
-    else grow();
-    if (followsLiveEnd) requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
   };
 
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
@@ -534,24 +498,21 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
   });
 
-  const pendingAuditRows = useRef(new WeakMap<MatrixEvent, 'tail' | 'backfill' | 'initial'>());
-  const initialAuditScan = useRef<Room>(undefined);
-  const requestAuditDecryption = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
+  const pendingAuditRows = useRef(new WeakMap<MatrixEvent, 'backfill' | 'initial'>());
+  const requestAuditDecryption = useLatestRef((event: MatrixEvent) => {
     if (!needsAuditDecryption(event, room) || pendingAuditRows.current.get(event) === 'initial')
       return;
-    if (takeInAtTail) pendingAuditRows.current.set(event, 'tail');
     void mx.decryptEventIfNeeded(event).catch(() => undefined);
   });
-  const paintAudits = useLatestRef((events: MatrixEvent[], takeInAtTail: boolean) => {
-    const count = events.filter(
-      (event) =>
-        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
-        isRenderableEvent(event, room, undefined, o.ignoredUsersSet, false, false, false)
-    ).length;
-    if (!count) return;
-    // Take in the new row without following it or changing the unread marker.
-    if (takeInAtTail && atLiveEndRef.current && !o.roomThreadFilterActive) grow(count);
-    else repaint();
+  const paintAudits = useLatestRef((events: MatrixEvent[]) => {
+    if (
+      events.some(
+        (event) =>
+          event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+          isRenderableEvent(event, room, undefined, o.ignoredUsersSet, false, false, false)
+      )
+    )
+      repaint();
   });
   useEffect(() => {
     if (threadId) return undefined;
@@ -564,10 +525,9 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         const placement = pendingAuditRows.current.get(event);
         if (placement === 'initial') return;
         pendingAuditRows.current.delete(event);
-        // The pager will paint these rows when the entire page finishes decrypting. Painting
-        // sooner can grow the window before the pager shifts it by the prepended rows.
+        // The pager paints backfill after the entire page has decrypted.
         if (placement === 'backfill' && o.paginatingBackRef?.current) return;
-        paintAudits.current([event], placement === 'tail');
+        paintAudits.current([event]);
       }
     };
     mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
@@ -579,8 +539,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   useEffect(() => {
     // These ciphertext events never reach a row that would ask for their decryption.
     if (threadId || !roomTimelines?.length) return undefined;
-    const initial = initialAuditScan.current !== room && atLiveEndRef.current;
-    initialAuditScan.current = room;
     const placements = pendingAuditRows.current;
     const batch = roomTimelines
       .flatMap((part) => part.getEvents())
@@ -591,21 +549,18 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     const releaseBatch = () =>
       batch.forEach((event) => {
         if (placements.get(event) !== 'initial') return;
-        // A failed attempt has m.bad.encrypted clear content but still needs a later key.
-        if (initial && (!event.getClearContent() || event.isDecryptionFailure())) {
-          placements.set(event, 'tail');
-        } else placements.delete(event);
+        placements.delete(event);
       });
     void Promise.allSettled(batch.map((event) => mx.decryptEventIfNeeded(event))).then(() => {
       if (cancelled) return;
       releaseBatch();
-      paintAudits.current(batch, initial);
+      paintAudits.current(batch);
     });
     return () => {
       cancelled = true;
       releaseBatch();
     };
-  }, [atLiveEndRef, mx, paintAudits, room, roomTimelines, threadId]);
+  }, [mx, paintAudits, room, roomTimelines, threadId]);
 
   useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
     if (isThreadLinkMarker(event)) return;
@@ -619,8 +574,8 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         const atTail = inRoom && liveEvent && !toStartOfTimeline;
         if (inRoom && toStartOfTimeline && o.paginatingBackRef?.current)
           pendingAuditRows.current.set(event, 'backfill');
-        if (atTail) paintAudits.current([event], true);
-        requestAuditDecryption.current(event, atTail);
+        if (atTail) paintAudits.current([event]);
+        requestAuditDecryption.current(event);
       }
       return;
     }

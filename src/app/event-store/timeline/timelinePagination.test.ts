@@ -1,20 +1,17 @@
-import { Direction, type EventTimeline } from 'matrix-js-sdk';
+import { Direction, EventStatus, MatrixEvent, type EventTimeline } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
-  getActiveTimelineRange,
+  anchorTimelineWindow,
+  captureTimelineRows,
+  resolveTimelineWindow,
   getEmptyTimeline,
   getFocusedRoomEventIndex,
-  getLatestTimelineRange,
-  getVisibleTimelineRange,
-  recalibrateTimelinePagination,
+  adoptLinkedTimelines,
   type Timeline,
 } from './timelinePagination';
 import { getFirstLinkedTimeline, getLinkedTimelines } from './linkedTimelines';
 
-const makeEvent = (eventId: string) =>
-  ({
-    getId: () => eventId,
-  }) as never;
+const makeEvent = (eventId: string) => new MatrixEvent({ event_id: eventId });
 
 const makeTimeline = () =>
   ({
@@ -38,39 +35,96 @@ const makeLinkedTimeline = () => {
 };
 
 describe('timeline pagination helpers', () => {
-  it('selects the latest range for fresh room timelines', () => {
-    expect(getLatestTimelineRange(120, 50)).toEqual({ start: 70, end: 120 });
-    expect(getLatestTimelineRange(20, 50)).toEqual({ start: 0, end: 20 });
+  const rows = ['$old', '$first', '$middle', '$last', '$new'].map(makeEvent);
+  const shown = (
+    next: typeof rows,
+    window = getEmptyTimeline().window,
+    live = true,
+    classic = false
+  ) => {
+    const { start, end } = resolveTimelineWindow(window, next, live, 2, classic);
+    return next.slice(start, end).map((row) => row.getId());
+  };
+
+  it('opens at the bounded newest rows when no anchors survive', () => {
+    expect(shown(rows)).toEqual(['$last', '$new']);
+    expect(shown(rows.slice(0, 1))).toEqual(['$old']);
+    const window = anchorTimelineWindow(captureTimelineRows(rows), { start: 1, end: 3 }, false);
+    expect(shown([rows[0]!, ...rows.slice(3)], window)).toEqual(['$last', '$new']);
+    expect(shown([], window)).toEqual([]);
   });
 
-  it('keeps a valid visible range and repairs out-of-bounds ranges', () => {
-    expect(getVisibleTimelineRange({ start: 10, end: 20 }, 100, 50)).toEqual({
-      start: 10,
-      end: 20,
-    });
-    expect(getVisibleTimelineRange({ start: 120, end: 140 }, 100, 50)).toEqual({
-      start: 50,
-      end: 100,
-    });
-    expect(getVisibleTimelineRange({ start: 10, end: 10 }, 100, 50)).toEqual({
-      start: 50,
-      end: 100,
-    });
-    expect(getVisibleTimelineRange({ start: 0, end: 10 }, 0, 50)).toEqual({
-      start: 0,
-      end: 0,
-    });
+  it.each([false, true])(
+    'keeps the opposite edge and takes the nearest survivors in chain order (Classic: %s)',
+    (classic) => {
+      const window = anchorTimelineWindow(captureTimelineRows(rows), { start: 1, end: 4 }, false);
+      expect(
+        shown(
+          rows.filter((row) => row !== rows[1]),
+          window,
+          true,
+          classic
+        )
+      ).toEqual(['$middle', '$last']);
+      expect(
+        shown(
+          rows.filter((row) => row !== rows[3]),
+          window,
+          true,
+          classic
+        )
+      ).toEqual(['$first', '$middle']);
+    }
+  );
+
+  it.each([false, true])(
+    'keeps a stationary own-send anchor when an intervening row becomes visible (echo in batch: %s)',
+    (echoInBatch) => {
+      const old = makeEvent('$old');
+      const own = makeEvent(echoInBatch ? '~send' : '$own');
+      own.setTxnId('local-1');
+      if (echoInBatch) own.setStatus(EventStatus.SENDING);
+      const latest = makeEvent('$latest');
+      const window = anchorTimelineWindow(
+        captureTimelineRows([old, own, latest]),
+        { start: 1, end: 3 },
+        true
+      );
+
+      if (echoInBatch) own.handleRemoteEcho({ event_id: '$own' });
+      const membership = new MatrixEvent({ type: 'm.room.member', event_id: '$membership' });
+      expect(shown([old, own, membership, latest], window)).toEqual([
+        '$own',
+        '$membership',
+        '$latest',
+      ]);
+    }
+  );
+
+  it('keeps a pending edge when an outside pending row crosses it', () => {
+    const outside = makeEvent('~outside');
+    const first = makeEvent('~first');
+    outside.setStatus(EventStatus.SENDING);
+    first.setStatus(EventStatus.SENDING);
+    const latest = makeEvent('$latest');
+    const window = anchorTimelineWindow(
+      captureTimelineRows([outside, first, latest]),
+      { start: 1, end: 3 },
+      true
+    );
+
+    outside.handleRemoteEcho({ event_id: '$echo' });
+    expect(shown([first, latest, outside], window)).toEqual(['~first', '$latest', '$echo']);
   });
 
-  it('uses full filtered range for room overviews and no virtual range inside threads', () => {
-    expect(getActiveTimelineRange(undefined, true, { start: 10, end: 20 }, 80, 50)).toEqual({
-      start: 0,
-      end: 80,
-    });
-    expect(getActiveTimelineRange('$thread', true, { start: 10, end: 20 }, 80, 50)).toEqual({
-      start: 0,
-      end: 0,
-    });
+  it('does not import a detached context tail until the reader pages into it', () => {
+    const window = anchorTimelineWindow(
+      captureTimelineRows(rows.slice(0, -1)),
+      { start: 1, end: 4 },
+      false
+    );
+    expect(shown(rows, window, false)).toEqual(['$first', '$middle', '$last']);
+    expect(shown(rows, window)).toEqual(['$first', '$middle', '$last']);
   });
 
   it('resolves focused events against the filtered room order', () => {
@@ -82,7 +136,7 @@ describe('timeline pagination helpers', () => {
   it('builds an empty timeline placeholder', () => {
     expect(getEmptyTimeline()).toEqual({
       linkedTimelines: [],
-      range: { start: 0, end: 0 },
+      window: { anchors: [], followEnd: false },
     });
   });
 
@@ -133,17 +187,16 @@ describe('timeline pagination helpers', () => {
     const focusedTimeline = makeTimeline();
     const focusedState: Timeline = {
       linkedTimelines: [focusedTimeline],
-      range: { start: 4, end: 8 },
+      window: { anchors: [makeEvent('$focus')], followEnd: false },
     };
     let currentState = focusedState;
 
-    recalibrateTimelinePagination(
+    adoptLinkedTimelines(
       (update) => {
         currentState = typeof update === 'function' ? update(currentState) : update;
       },
       [staleTimeline],
-      [0],
-      true
+      staleTimeline
     );
 
     expect(currentState).toBe(focusedState);

@@ -45,11 +45,11 @@ const setup = () => {
   const { room, setLiveTimeline, timelineSet } = makeRoom(oldLiveTimeline);
   const timeline: Timeline = {
     linkedTimelines: [oldLiveTimeline],
-    range: { start: 0, end: 1 },
+    window: { anchors: [], followEnd: true },
   };
   const rebuiltTimeline: Timeline = {
     linkedTimelines: [newLiveTimeline],
-    range: { start: 0, end: 1 },
+    window: { anchors: [], followEnd: true },
   };
   const rebuildTimeline = vi.fn(() => rebuiltTimeline);
   const setRelinkedTimeline = vi.fn();
@@ -173,13 +173,13 @@ const detached = ({ targetFirst = true } = {}) => {
   set.addLiveEvent(makeEvent('$old', 0), { addToState: false });
   const live = set.getLiveTimeline();
   const ctx = set.addTimeline();
-  const range = { start: 0, end: 2 };
+  const window = { anchors: [], followEnd: false };
   set.addEventsToTimeline(targetFirst ? [first, target] : [target, first], true, false, ctx, null);
   ctx.setPaginationToken('forward', Direction.Forward);
   const sync = (batch = [target, first]) => room.addLiveEvents(batch, { addToState: false });
   const rebuildTimeline = vi.fn(() => ({
     linkedTimelines: getLinkedTimelines(set.getLiveTimeline()),
-    range,
+    window,
   }));
   const setRelinkedTimeline = vi.fn();
   const applyLoadedEventTimeline = vi.fn<HarnessProps['applyLoadedEventTimeline']>();
@@ -190,7 +190,7 @@ const detached = ({ targetFirst = true } = {}) => {
           room,
           eventId: '$target',
           liveTimelineLinked: false,
-          timeline: { linkedTimelines: [ctx], range },
+          timeline: { linkedTimelines: [ctx], window },
           focusItemRef: { current: undefined },
           applyLoadedEventTimeline,
           rebuildTimeline,
@@ -230,7 +230,7 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
       timeline: {
         cachedPermalinkEventId: '$target',
         linkedTimelines: [savedRow],
-        range: { start: 0, end: 1 },
+        window: { anchors: [], followEnd: true },
       },
     });
     expect(state.setRelinkedTimeline).not.toHaveBeenCalled();

@@ -18,7 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
-import type { Timeline } from '../../event-store/timeline/timelinePagination';
+import {
+  type RecalibrateFilterOpts,
+  type Timeline,
+} from '../../event-store/timeline/timelinePagination';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { useRoomRowEntries } from '../../timeline/roomTimelineRows';
@@ -142,7 +145,7 @@ const options = (): UseThreadIndexOptions => ({
 });
 
 describe('useThreadIndex record builds', () => {
-  it('recounts retained Classic replies when the timeline wrapper repaints without a new chain', () => {
+  it('recounts retained Classic replies after an explicit repaint of the same chain', () => {
     const key = 'org.example.source_id';
     state.attachmentKeys = [key];
     const timelinePart = room.getLiveTimeline();
@@ -174,20 +177,16 @@ describe('useThreadIndex record builds', () => {
         },
       })
     );
-    const timeline = { linkedTimelines: [timelinePart], range: { start: 0, end: 1 } };
+    const timeline = { linkedTimelines: [timelinePart], window: { anchors: [], followEnd: true } };
     const fixed = {
       ...options(),
       compactViewRequested: false,
       effectiveViewMode: 'classic' as const,
     };
+    const filterOpts: RecalibrateFilterOpts = { ...fixed, showThreadRepliesInRoom: true };
     const { result, rerender } = renderHook(
       (snapshot: Timeline) => {
-        const { renderableEventEntries } = useRoomRowEntries({
-          ...fixed,
-          timeline: snapshot,
-          setTimeline: () => undefined,
-          showThreadRepliesInRoom: true,
-        });
+        const { renderableEventEntries } = useRoomRowEntries(filterOpts, snapshot);
         return useThreadIndex({ ...fixed, ...snapshot, renderableEventEntries });
       },
       { initialProps: timeline }

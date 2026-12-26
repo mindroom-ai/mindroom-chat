@@ -20,6 +20,10 @@ const repliesByTimeline = new WeakMap<EventTimeline, MatrixEvent[]>();
 
 const isThreadReply = (event: MatrixEvent): boolean => event.isRelation(THREAD_RELATION_TYPE.name);
 
+/** Retained replies only grow on a given timeline, independently of the SDK's room rows. */
+export const getHistoryReplyCount = (timeline: EventTimeline): number =>
+  repliesByTimeline.get(timeline)?.length ?? 0;
+
 /** The replies kept with `timelines`, in the order they came. */
 export const getHistoryReplies = (timelines: EventTimeline[]): MatrixEvent[] =>
   timelines.flatMap((timeline) => repliesByTimeline.get(timeline) ?? []);

@@ -1541,7 +1541,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     newestRenderedThreadTs: ownReplies.at(-1)?.getTs(),
     bottomFollow,
     threadId,
-    timelineAtLiveEnd,
   });
 
   const loadingOlderHistory = threadPagination.isPending() || initialBackwardLoading;

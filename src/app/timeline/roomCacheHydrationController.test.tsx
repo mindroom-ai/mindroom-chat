@@ -11,7 +11,11 @@ import {
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useRoomCacheHydrationController } from './roomCacheHydrationController';
-import { getInitialTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  getInitialTimeline,
+  type RecalibrateFilterOpts,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
@@ -79,7 +83,7 @@ describe('room cache hydration with a restored SDK tail', () => {
     }
     const props: Parameters<typeof useRoomCacheHydrationController>[0] = {
       alive: () => true,
-      buildInitialTimeline: () => getInitialTimeline(room, 200),
+      buildInitialTimeline: () => getInitialTimeline(room),
       focusItemRef: view.focusItemRef,
       mx,
       recalibrateFilterOptsRef: { current: undefined },
@@ -170,7 +174,7 @@ describe('room cache hydration with a restored SDK tail', () => {
       thread.liveTimeline
     );
     await saveThreadEventsToCache(SESSION_ID, ROOM_ID, '$a', [reply('$n', 200)], serverOrder[1]);
-    const filters = {
+    const filters: RecalibrateFilterOpts = {
       room,
       threadId: undefined,
       ignoredUsersSet: new Set<string>(),
@@ -180,11 +184,7 @@ describe('room cache hydration with a restored SDK tail', () => {
       showThreadRepliesInRoom: true,
     };
     function ClassicRows() {
-      const { renderableEventEntries } = useRoomRowEntries({
-        ...filters,
-        timeline: getInitialTimeline(room, 200),
-        setTimeline: () => {},
-      });
+      const { renderableEventEntries } = useRoomRowEntries(filters, getInitialTimeline(room));
       return <output>{renderableEventEntries.map(({ event }) => event.getId()).join(' ')}</output>;
     }
     const rows = () => renderer?.root.findByType('output').children;
