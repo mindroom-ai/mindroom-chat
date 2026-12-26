@@ -273,12 +273,12 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       // Ordinary traffic uses four of six backend slots per user, so it need not delay a pinned answer.
       const queueId = pinned ? `pinned:${runtime.id}` : runtime.id;
       return await withHttpPeerSlot(this.mx, queueId, signal, async () => {
+        await checkPeer();
         const { bytes, contentType } = await normalizeRequestBody(
           init.body,
           Math.max(caps.max_mxc_bytes, caps.max_inline_bytes),
           signal
         );
-        await checkPeer();
         const headers = requestHeaders(init.headers, contentType);
         if (!headers) throw invalidRequest();
         if (init.body instanceof FormData && contentType) headers['content-type'] = contentType;

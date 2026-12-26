@@ -175,13 +175,12 @@ export const checkProbe = async (
       [401, 403, 511].includes(status)
     )
       return 'refused';
-    if (status >= 500 || deadline.signal.aborted) return 'unreachable';
+    if (status >= 500) return 'unreachable';
     const contentType = response.headers.get('content-type')?.split(';', 1)[0];
     if (status === 200 && contentType?.trim().toLowerCase() === 'application/json') {
       const json: unknown = await untilAborted(response.json(), deadline.signal).catch(
         () => undefined
       );
-      if (deadline.signal.aborted) return 'unreachable';
       if (isRecord(json) && json.status === 'ok' && json.service === 'mindroom') return 'healthy';
     }
     // Older deployments may not have the health route.
