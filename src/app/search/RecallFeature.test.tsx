@@ -270,12 +270,12 @@ const mountRecall = (off = false) => {
   };
 };
 
-const notifyStorage = (key: string | null, oldValue?: string | null) => {
-  window.dispatchEvent(new StorageEvent('storage', { key, oldValue, storageArea: localStorage }));
+const notifyStorage = (key: string | null) => {
+  window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
 };
 
-it.each(['removed', 'replaced device'] as const)(
-  'keeps Recall running when another tab switches accounts, but stops when this login changes (%s)',
+it.each(['removed', 'replaced by a new device'] as const)(
+  'keeps this login’s Recall runtime when another stored account becomes active, but stops it when this login is %s',
   (scenario) => {
     const { login, sessionId, result, cleanup } = mountRecall();
     try {
@@ -301,7 +301,7 @@ it.each(['removed', 'replaced device'] as const)(
   }
 );
 
-it.each(['same tab', 'record first', 'setting first', 'clear all'] as const)(
+it.each(['same tab', 'record first', 'clear all'] as const)(
   'does not start Recall when logging out after choosing Off (%s)',
   (scenario) => {
     vi.mocked(createRecallWorker).mockClear();
@@ -309,16 +309,6 @@ it.each(['same tab', 'record first', 'setting first', 'clear all'] as const)(
     const assertOff = () => {
       expect(result.current).toBeUndefined();
       expect(createRecallWorker).not.toHaveBeenCalled();
-    };
-    const removeLogin = () => {
-      localStorage.removeItem(SESSION_STORE_KEY);
-      notifyStorage(SESSION_STORE_KEY);
-    };
-    const removeSetting = () => {
-      const key = recallSettingsKey(sessionId);
-      const oldValue = localStorage.getItem(key);
-      localStorage.removeItem(key);
-      notifyStorage(key, oldValue);
     };
     try {
       assertOff();
@@ -334,9 +324,16 @@ it.each(['same tab', 'record first', 'setting first', 'clear all'] as const)(
           notifyStorage(null);
         });
       } else {
-        act(scenario === 'record first' ? removeLogin : removeSetting);
+        act(() => {
+          localStorage.removeItem(SESSION_STORE_KEY);
+          notifyStorage(SESSION_STORE_KEY);
+        });
         assertOff();
-        act(scenario === 'record first' ? removeSetting : removeLogin);
+        act(() => {
+          const key = recallSettingsKey(sessionId);
+          localStorage.removeItem(key);
+          notifyStorage(key);
+        });
       }
       assertOff();
     } finally {

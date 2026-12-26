@@ -100,10 +100,7 @@ const onStorage = (event: StorageEvent) => {
     values.clear();
     listeners.forEach((_, storageKey) => publish(storageKey));
   } else {
-    // Another tab's logout can remove an Off setting before removing the login.
-    if (event.newValue === null && listeners.has(event.key) && parse(event.oldValue) === OFF)
-      values.set(event.key, { raw: null, value: OFF });
-    else values.delete(event.key);
+    values.delete(event.key);
     publish(event.key);
   }
 };

@@ -92,6 +92,7 @@ export function startRecallHistory(
   let limited = false;
   let ignored = new Set(mx.getIgnoredUsers());
   let scheduled = false;
+  let scanning: RoomScan | undefined;
   const removes = new Set<string>();
   const roomCurrent = (scan: RoomScan) =>
     !signal.aborted &&
@@ -138,6 +139,7 @@ export function startRecallHistory(
     removes.clear();
   };
   const dropRoom = (scan: RoomScan) => {
+    if (scanning === scan) scanning = undefined;
     rooms.delete(scan.room.roomId);
     scan.stopTitles();
     scan.sources.stop();
@@ -289,7 +291,6 @@ export function startRecallHistory(
     return true;
   };
 
-  let scanning: RoomScan | undefined;
   let retry: number | undefined;
   const schedule = () => {
     if (scheduled || signal.aborted) return;

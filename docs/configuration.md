@@ -561,6 +561,7 @@ Put a phrase in straight or curly double quotes to require the complete phrase i
 Meaning-only matches appear below **See all results** in **Related** and are not searched for quoted phrases.
 Use the room's offline download to include older events that are not on the device yet.
 Messages already saved in the device's cache are searchable while you are joined to the room.
+When a saved encrypted message has no key on this device, indexing asks the homeserver's key backup for it, as Chat's background download already does.
 
 **Keywords + meaning** requires approval for a specific provider, destination and model for your account on this device.
 The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.
