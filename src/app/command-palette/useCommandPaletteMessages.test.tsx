@@ -307,6 +307,23 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items[0]?.snippet).toBe('…then the plain walrus here.');
   });
 
+  it.each(['blue spark', '"blue spark"'])(
+    'shows the server phrase for %s instead of an earlier single term',
+    async (query) => {
+      const { result } = renderMessages(query);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      const response = responseWith('$phrase', `blue car ${'garden '.repeat(48)}blue spark`);
+      response.search_categories.room_events.highlights = ['blue', 'spark'];
+      await act(async () => pending[0]?.resolve(response));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+
+      const snippet = result.current.items[0]?.snippet ?? '';
+      expect(snippet).toContain('blue spark');
+      expect(snippet.indexOf('blue spark')).toBeLessThanOrEqual(21);
+      expect(result.current.items[0]?.highlights).toEqual(['blue', 'spark']);
+    }
+  );
+
   // The first pass keeps 2,000 characters from 599 before the real match, which falls inside
   // "subwalrus" (or inside the two halves of "𝐀" in "sub𝐀walrus"); the cut-off tail must not
   // become the match the second pass centers on.

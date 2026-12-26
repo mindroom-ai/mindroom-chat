@@ -3,6 +3,7 @@ import type { TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
 import { useRecallRuntime } from '../search/RecallFeature';
+import { makeHighlightRegex } from '../search/highlightRegex';
 import type { RecallEntry } from '../search/recallHistory';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { recallMatchRanges, recallTextTier, type RecallQuery } from '../search/recallIndex';
@@ -25,10 +26,10 @@ export type UseCommandPaletteRecall = (
 ) => CommandPaletteRecall | undefined;
 
 const SNIPPET_CHARS = 240;
-const excerpt = (text: string, ranges: TextRange[]) => {
+const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
   const [first, last] = ranges[0] ?? [0, 0];
   if (!last) return { snippet: getSearchResultBodySnippet(text, [], SNIPPET_CHARS), ranges };
-  const start = snippetLeadStart(text, first);
+  const start = snippetLeadStart(text, makeHighlightRegex(phrase)?.exec(text)?.index ?? first);
   const shift = start ? 1 - start : 0;
   const limit = SNIPPET_CHARS - shift - 1;
   const edge = safeSnippetOffset(text, limit);
@@ -36,7 +37,9 @@ const excerpt = (text: string, ranges: TextRange[]) => {
   const end = text.length <= limit + 1 ? text.length : Math.max(last, cut);
   return {
     snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
-    ranges: ranges.filter(([, b]) => b <= end).map(([a, b]): TextRange => [a + shift, b + shift]),
+    ranges: ranges.flatMap(([a, b]): TextRange[] =>
+      a >= start && b <= end ? [[a + shift, b + shift]] : []
+    ),
   };
 };
 
@@ -65,6 +68,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
+    const phrase = [parsed.required[0] ?? parsed.whole ?? ''];
     const terms = new Set(parsed.terms.map(({ exact }) => exact.trim()));
     const cache = new WeakMap<
       RecallEntry,
@@ -80,7 +84,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
         if (last?.start === start) return last.value;
         const part = splitRecallText(entry.text).find((part) => part.start === start);
         const text = entry.text.slice(start, part?.end);
-        const value = excerpt(text, tier ? recallMatchRanges(text, terms, title) : []);
+        const value = excerpt(text, tier ? recallMatchRanges(text, terms, title) : [], phrase);
         last = { start, value };
         return value;
       };

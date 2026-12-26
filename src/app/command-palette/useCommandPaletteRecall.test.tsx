@@ -165,6 +165,32 @@ it('centers the excerpt on the accented match and highlights it as written', asy
 });
 
 it.each([
+  { query: 'blue spark', body: `blue car ${filler}blue spark`, phrase: 'blue spark', lead: 21 },
+  { query: '"blue spark"', body: `blue car ${filler}blue spark`, phrase: 'blue spark', lead: 21 },
+  {
+    query: '京都旅行',
+    body: `京都で${'春の景色を眺めた。'.repeat(40)}京都旅行`,
+    phrase: '京都旅行',
+    lead: 9,
+  },
+])(
+  'shows the downloaded phrase for $query instead of an earlier single term',
+  async ({ query, body, phrase, lead }) => {
+    const hit = makeEntry('message', '$reply', body);
+    const { result } = renderRecall([], undefined, { query, hit });
+    await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+    const row = result.current.recall?.items[0];
+    expect(row?.kind).toBe('message');
+    if (row?.kind !== 'message') return;
+    expect(row.snippet).toContain(phrase);
+    expect(row.snippet.indexOf(phrase)).toBeLessThanOrEqual(lead);
+    expect(row.ranges?.map(([start, end]) => row.snippet.slice(start, end))).toEqual(
+      phrase.split(' ')
+    );
+  }
+);
+
+it.each([
   {
     query: '数据库',
     word: '数据库',
