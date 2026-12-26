@@ -66,6 +66,23 @@ export const navigationFallbackExcludePathPattern = (path: string): RegExp => {
   return new RegExp(`^${escapedPath}(?:/|\\?|$)`);
 };
 
+// Vite emits an external module entry in both the current and legacy shells.
+const moduleEntry = (html: string): string | undefined => {
+  const scripts =
+    /<!--[\s\S]*?-->|<script(?=[\s>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi;
+  const attrs = /\s+([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+)))?/g;
+  for (const [, attributes = ''] of html.matchAll(scripts)) {
+    const { type, src } = Object.fromEntries(
+      Array.from(attributes.matchAll(attrs), ([, name, double, single, bare]) => [
+        name?.toLowerCase() ?? '',
+        double ?? single ?? bare,
+      ])
+    );
+    if (type?.toLowerCase() === 'module' && src) return src;
+  }
+  return undefined;
+};
+
 type LoadShell = () => Promise<Response | undefined>;
 
 const fetchNewVersionNavigation = async (
@@ -88,10 +105,15 @@ const fetchNewVersionNavigation = async (
     // Buffer a clone within the deadline, leaving the original response intact for the browser.
     const body = response.body ? await response.clone().text() : '';
     clearTimeout(timeout);
-    if (response.ok && forgetCachedShell) {
+    const entry =
+      response.ok && /^text\/html(?:\s*;|$)/i.test(response.headers.get('Content-Type') ?? '')
+        ? moduleEntry(body)
+        : undefined;
+    if (entry && forgetCachedShell) {
       await cachedShell
         .then(async (shell) => {
-          if (shell?.ok && body !== (await shell.text())) await forgetCachedShell();
+          const previous = shell?.ok ? moduleEntry(await shell.text()) : undefined;
+          if (previous && previous !== entry) await forgetCachedShell();
         })
         .catch(() => undefined); // Unavailable cache storage must not block a successful reload.
     }

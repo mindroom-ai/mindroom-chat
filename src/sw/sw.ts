@@ -3,8 +3,8 @@
 // language catalogs and overlays the pages use, and adds the access token to authenticated media
 // requests, which an <img> cannot send itself. Ordinary navigations use the cached shell if
 // present. A reload for a new version goes to the server, with the shell as a fallback on timeout,
-// transport failure or a 5xx. A different, successful shell retires only this worker's own shell,
-// so later navigations also reach the server even if a replacement worker never takes over.
+// transport failure or a 5xx. A successful HTML response with a different module entry retires
+// only this worker's own shell, so later navigations reach the server even without a replacement.
 //
 // Session handshake with the page (src/sw/swSession.ts): the page posts
 // `{ type: 'setSession', accessToken, baseUrl, userId }` (an empty token signs the tab out). When a media

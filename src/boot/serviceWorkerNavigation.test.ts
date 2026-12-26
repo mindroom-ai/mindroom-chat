@@ -223,6 +223,10 @@ describe('service worker navigation responses', () => {
 describe('new-version navigations', () => {
   const url = 'https://chat.example.com/home/room';
   const markedRequest = new Request(`${url}?${NEW_VERSION_NAVIGATION_PARAM}=1`);
+  const oldEntry = '<script type="module" crossorigin src="/assets/index-old.js"></script>';
+  const newEntry = `<script src='/assets/index-new.js' type="module" crossorigin></script>`;
+  const html = (body: string) =>
+    new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   let shell: Response | undefined;
   const loadCachedShell = async () => shell;
   const forgetCachedShell = vi.fn(async () => {
@@ -230,7 +234,7 @@ describe('new-version navigations', () => {
   });
 
   beforeEach(() => {
-    shell = new Response('old shell');
+    shell = html(oldEntry);
     forgetCachedShell.mockClear();
   });
 
@@ -239,8 +243,8 @@ describe('new-version navigations', () => {
     vi.unstubAllGlobals();
   });
 
-  it('returns a different shell and evicts only the stale shell before a later plain navigation', async () => {
-    const updated = new Response('new shell', { headers: { 'Content-Type': 'text/html' } });
+  it('returns the new module entry and evicts the stale shell before a later plain navigation', async () => {
+    const updated = html(newEntry);
     const fetchMock = vi.fn().mockResolvedValue(updated);
     vi.stubGlobal('fetch', fetchMock);
 
@@ -250,7 +254,7 @@ describe('new-version navigations', () => {
       forgetCachedShell
     );
     expect(result).toBe(updated);
-    expect(await result.text()).toBe('new shell');
+    expect(await result.text()).toBe(newEntry);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(markedRequest, {
       cache: 'no-store',
       signal: expect.any(AbortSignal),
@@ -260,21 +264,25 @@ describe('new-version navigations', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the offline shell when the server sends the same build', async () => {
-    const updated = new Response('old shell');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(updated));
-    const result = await fetchNavigationWithShellFallback(
-      markedRequest,
-      loadCachedShell,
-      forgetCachedShell
-    );
-    expect(result).toBe(updated);
+  it.each([
+    ['the old module entry in changed HTML', () => html(`<title>New title</title>${oldEntry}`)],
+    [
+      'no module entry',
+      () =>
+        html(`<!--${newEntry}--><script data-note=" type='module' " src="/signin.js"></script>`),
+    ],
+    ['JSON', () => Response.json({ html: newEntry })],
+  ])('keeps the offline shell when the server sends %s', async (_label, respond) => {
+    const response = respond();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+    await expect(
+      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
+    ).resolves.toBe(response);
     expect(forgetCachedShell).not.toHaveBeenCalled();
-    expect(shell).toBeDefined();
   });
 
   it('does not turn a successful response into an error when cache storage refuses deletion', async () => {
-    const updated = new Response('new shell');
+    const updated = html(newEntry);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(updated));
     forgetCachedShell.mockRejectedValueOnce(new Error('Cache storage unavailable'));
     await expect(
@@ -346,7 +354,7 @@ describe('new-version navigations', () => {
 
   it('passes through the result or failure when there is no shell', async () => {
     shell = undefined;
-    const ok = new Response('new shell');
+    const ok = html(newEntry);
     const unavailable = new Response('Bad gateway', { status: 502 });
     const offline = new TypeError('Failed to fetch');
     vi.stubGlobal(
