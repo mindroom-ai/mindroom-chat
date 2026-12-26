@@ -1408,56 +1408,70 @@ it.each([false, true])(
   }
 );
 
-it('hands the original room scroll back across remounts only on a swipe return', () => {
-  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-  const source = new Room('!paper:example.org', mx, mx.getSafeUserId());
-  const other = new Room('!clay:example.org', mx, mx.getSafeUserId());
-  const phoneTree = (activeRoom: Room, returned = false) => (
-    <UNSAFE_LocationContext
-      value={{
-        location: {
-          pathname: `/home/${encodeURIComponent(activeRoom.roomId)}`,
-          search: state.thread ? `?threadId=${encodeURIComponent(state.thread)}` : '',
-          hash: '',
-          key: `${activeRoom.roomId}-${state.thread ?? 'room'}-${returned}`,
-          state: returned
-            ? withRoomThreadExitTargetState(null, {
-                roomId: activeRoom.roomId,
-                threadId: '$a',
-                useRecordedExit: true,
-              })
-            : null,
-        },
-        navigationType: NavigationType.Replace,
-      }}
-    >
-      {tree({ room: activeRoom }, ScreenSize.Mobile)}
-    </UNSAFE_LocationContext>
-  );
-  state.thread = undefined;
-  const { rerender } = render(phoneTree(source));
-  const compact = { scrollTop: 300, anchors: [{ key: '$paper', offset: 16 }] };
-  const rows = { roomId: source.roomId, eventId: '$paper', offset: 16 };
-  state.main!.compactRoomScrollStateRef!.current.set(source.roomId, compact);
-  state.main!.threadReturnPlaceRef!.current = rows;
-  state.thread = '$a';
-  rerender(phoneTree(source));
-  state.thread = '$b';
-  rerender(phoneTree(other));
-  state.thread = undefined;
-  rerender(phoneTree(source));
-  expect(state.main!.compactRoomScrollStateRef!.current.has(source.roomId)).toBe(false);
-  expect(state.main!.threadReturnPlaceRef!.current).toBeUndefined();
-  state.thread = '$b';
-  rerender(phoneTree(other));
-  state.thread = '$a';
-  rerender(phoneTree(source, true));
-  state.thread = undefined;
-  rerender(phoneTree(source));
-  expect(state.main!.compactRoomScrollStateRef!.current.get(source.roomId)).toEqual(compact);
-  expect(state.main!.threadReturnPlaceRef!.current).toEqual(rows);
-});
+it.each(['compact', 'threaded'] as const)(
+  'hands room scroll back across remounts without reviving an older visit (%s)',
+  (viewMode) => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const source = new Room(`!paper-${viewMode}:example.org`, mx, mx.getSafeUserId());
+    state.viewMode = viewMode;
+    const other = new Room('!clay:example.org', mx, mx.getSafeUserId());
+    const phoneTree = (activeRoom: Room, returned = false) => (
+      <UNSAFE_LocationContext
+        value={{
+          location: {
+            pathname: `/home/${encodeURIComponent(activeRoom.roomId)}`,
+            search: state.thread ? `?threadId=${encodeURIComponent(state.thread)}` : '',
+            hash: '',
+            key: `${activeRoom.roomId}-${state.thread ?? 'room'}-${returned}`,
+            state: returned
+              ? withRoomThreadExitTargetState(null, {
+                  roomId: activeRoom.roomId,
+                  threadId: '$a',
+                  useRecordedExit: true,
+                })
+              : null,
+          },
+          navigationType: NavigationType.Replace,
+        }}
+      >
+        {tree({ room: activeRoom }, ScreenSize.Mobile)}
+      </UNSAFE_LocationContext>
+    );
+    state.thread = undefined;
+    const { rerender } = render(phoneTree(source));
+    const compact = { scrollTop: 300, anchors: [{ key: '$paper', offset: 16 }] };
+    const rows = { roomId: source.roomId, eventId: '$paper', offset: 16 };
+    if (viewMode === 'compact')
+      state.main!.compactRoomScrollStateRef!.current.set(source.roomId, compact);
+    state.main!.threadReturnPlaceRef!.current = rows;
+    state.thread = '$a';
+    rerender(phoneTree(source));
+    state.thread = '$b';
+    rerender(phoneTree(other));
+    state.thread = undefined;
+    rerender(phoneTree(source));
+    expect(state.main!.compactRoomScrollStateRef!.current.has(source.roomId)).toBe(false);
+    expect(state.main!.threadReturnPlaceRef!.current).toBeUndefined();
+    if (viewMode === 'threaded') {
+      // The second visit opens A from Latest. The room timeline has no return anchor.
+      state.thread = '$a';
+      rerender(phoneTree(source));
+    }
+    state.thread = '$b';
+    rerender(phoneTree(other));
+    state.thread = '$a';
+    rerender(phoneTree(source, true));
+    state.thread = undefined;
+    rerender(phoneTree(source));
+    expect(state.main!.compactRoomScrollStateRef!.current.get(source.roomId)).toEqual(
+      viewMode === 'compact' ? compact : undefined
+    );
+    expect(state.main!.threadReturnPlaceRef!.current).toEqual(
+      viewMode === 'compact' ? rows : undefined
+    );
+  }
+);
 
 it('keeps a thread read in the overview after closing its full-page view without a close mark', () => {
   const id = '$thread';

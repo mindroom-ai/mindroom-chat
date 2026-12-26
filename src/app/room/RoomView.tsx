@@ -419,11 +419,14 @@ export function RoomView(props: RoomViewProps) {
     const compactMemory = compactRoomScrollStateRef.current;
     return () => {
       const compact = compactMemory.get(roomId);
-      const rows = threadReturnPlaceRef.current;
-      if (!compact && rows?.roomId !== roomId) return;
-      const places = roomScrollAcrossSwipes.get(client) ?? new Map<string, RoomScrollPlace>();
-      places.delete(roomId);
-      places.set(roomId, { compact, rows: rows?.roomId === roomId ? rows : undefined });
+      const place = threadReturnPlaceRef.current;
+      const rows = place?.roomId === roomId ? place : undefined;
+      let places = roomScrollAcrossSwipes.get(client);
+      // Latest has no anchor, but still supersedes a saved place from an earlier visit.
+      places?.delete(roomId);
+      if (!compact && !rows) return;
+      places ??= new Map<string, RoomScrollPlace>();
+      places.set(roomId, { compact, rows });
       if (places.size > 20) places.delete(places.keys().next().value!);
       roomScrollAcrossSwipes.set(client, places);
     };
