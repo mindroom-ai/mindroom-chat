@@ -241,7 +241,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   );
   const items = (() => {
     const highlights = page?.highlights ?? [];
-    const phrase = (query.required[0] ?? query.whole)?.trim();
     const rootHits = new Map<string, IEventWithRoomId>();
     syncHits.forEach(({ roomId, event }) => {
       if (hasBundledThread(event.unsigned)) {
@@ -306,7 +305,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const text = (isTitle && title) || body;
       const tier = recallTextTier(query, text, isTitle);
       if (query.strict && !tier) continue;
-      const anchors = phrase && findFirstHighlight(body, [phrase]) >= 0 ? [phrase] : highlights;
+      const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',

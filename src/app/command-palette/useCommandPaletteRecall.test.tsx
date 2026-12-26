@@ -164,10 +164,11 @@ it('centers the excerpt on the accented match and highlights it as written', asy
   expect(await expectExcerpt(result, 'Zévrulik')).toMatch(/^…/);
 });
 
-it('keeps the phrase when a long link leaves no nearby place to cut the excerpt', async () => {
-  const phrase = '京都旅行';
-  const body = `京都 春 ${'春の景色'.repeat(75)}${phrase}https://example.org/${'a'.repeat(300)}`;
-  const hit = makeEntry('message', '$reply', body);
+it.each([
+  ['京都旅行', `京都 春 ${'春の景色'.repeat(75)}京都旅行`],
+  ['blue spark', `blue car ${filler}blue spark\u2014`],
+])('keeps the whole %s phrase when a long link follows it', async (phrase, beforeLink) => {
+  const hit = makeEntry('message', '$reply', `${beforeLink}https://example.org/${'a'.repeat(300)}`);
   const { result } = renderRecall([], undefined, { query: phrase, hit });
   await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
   expect(result.current.recall?.items[0]).toMatchObject({
@@ -177,17 +178,44 @@ it('keeps the phrase when a long link leaves no nearby place to cut the excerpt'
 });
 
 it.each([
-  { query: 'blue spark', body: `blue car ${filler}blue spark`, phrase: 'blue spark', lead: 21 },
-  { query: '"blue spark"', body: `blue car ${filler}blue spark`, phrase: 'blue spark', lead: 21 },
+  {
+    query: 'blue spark',
+    body: `blue car ${filler}blue spark`,
+    phrase: 'blue spark',
+    lead: 21,
+    marks: ['blue', 'spark'],
+  },
+  {
+    query: '"blue spark"',
+    body: `blue car ${filler}blue spark`,
+    phrase: 'blue spark',
+    lead: 21,
+    marks: ['blue', 'spark'],
+  },
+  {
+    query: 'wait, what',
+    body: `wait a moment ${filler}wait, what`,
+    phrase: 'wait, what',
+    lead: 21,
+    marks: ['wait', 'what'],
+  },
+  {
+    query: 'AI研究',
+    body: `AI notes ${filler}AI研究`,
+    phrase: 'AI研究',
+    lead: 21,
+    marks: ['AI研究'],
+  },
   {
     query: '京都旅行',
     body: `京都で${'春の景色を眺めた。'.repeat(40)}京都旅行`,
     phrase: '京都旅行',
     lead: 9,
+    marks: ['京都旅行'],
   },
 ])(
   'shows the downloaded phrase for $query instead of an earlier single term',
-  async ({ query, body, phrase, lead }) => {
+  async ({ query, body, phrase, lead, marks }) => {
     const hit = makeEntry('message', '$reply', body);
     const { result } = renderRecall([], undefined, { query, hit });
     await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
@@ -196,11 +224,18 @@ it.each([
     if (row?.kind !== 'message') return;
     expect(row.snippet).toContain(phrase);
     expect(row.snippet.indexOf(phrase)).toBeLessThanOrEqual(lead);
-    expect(row.ranges?.map(([start, end]) => row.snippet.slice(start, end))).toEqual(
-      phrase.split(' ')
-    );
+    expect(row.ranges?.map(([start, end]) => row.snippet.slice(start, end))).toEqual(marks);
   }
 );
+
+it('keeps the first word as the preview anchor when the phrase has punctuation not typed', async () => {
+  const hit = makeEntry('message', '$reply', `blue car ${filler}blue, spark`);
+  const { result } = renderRecall([], undefined, { query: 'blue spark', hit });
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  expect(result.current.recall?.items[0]).toMatchObject({
+    snippet: expect.stringMatching(/^blue car /),
+  });
+});
 
 it.each([
   {

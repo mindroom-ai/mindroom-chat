@@ -95,7 +95,9 @@ export const parseRecallQuery = (query: string) => {
     return { needle: ` ${term}`, exact: ` ${term} `, reverse };
   });
   const whole = words.length > 1 ? phraseNeedle(runs) : undefined;
-  return { text, terms, strict: required.length > 0, required, whole, prefix: whole?.trimEnd() };
+  const anchor = required[0] ?? whole;
+  const phrase = anchor ? [text.replace(/["“”]/gu, '').trim(), anchor.trim()] : [];
+  return { text, terms, strict: !!required[0], required, whole, prefix: whole?.trimEnd(), phrase };
 };
 export type RecallQuery = ReturnType<typeof parseRecallQuery>;
 const folded = (text: string) => ` ${recallTerms(text).join(' ')} `;

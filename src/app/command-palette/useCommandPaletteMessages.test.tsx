@@ -307,20 +307,35 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items[0]?.snippet).toBe('…then the plain walrus here.');
   });
 
-  it.each(['blue spark', '"blue spark"'])(
-    'shows the server phrase for %s instead of an earlier single term',
-    async (query) => {
+  it.each([
+    { query: 'blue spark', early: 'blue car', phrase: 'blue spark', highlights: ['blue', 'spark'] },
+    {
+      query: '"blue spark"',
+      early: 'blue car',
+      phrase: 'blue spark',
+      highlights: ['blue', 'spark'],
+    },
+    {
+      query: 'wait, what',
+      early: 'wait a moment',
+      phrase: 'wait, what',
+      highlights: ['wait', 'what'],
+    },
+    { query: 'AI研究', early: 'AI notes', phrase: 'AI研究', highlights: ['AI', '研究'] },
+  ])(
+    'shows the server phrase for $query instead of an earlier single term',
+    async ({ query, early, phrase, highlights }) => {
       const { result } = renderMessages(query);
       await waitFor(() => expect(pending).toHaveLength(1));
-      const response = responseWith('$phrase', `blue car ${'garden '.repeat(48)}blue spark`);
-      response.search_categories.room_events.highlights = ['blue', 'spark'];
+      const response = responseWith('$phrase', `${early} ${'garden '.repeat(48)}${phrase}`);
+      response.search_categories.room_events.highlights = highlights;
       await act(async () => pending[0]?.resolve(response));
       await waitFor(() => expect(result.current.status).toBe('done'));
 
       const snippet = result.current.items[0]?.snippet ?? '';
-      expect(snippet).toContain('blue spark');
-      expect(snippet.indexOf('blue spark')).toBeLessThanOrEqual(21);
-      expect(result.current.items[0]?.highlights).toEqual(['blue', 'spark']);
+      expect(snippet).toContain(phrase);
+      expect(snippet.indexOf(phrase)).toBeLessThanOrEqual(21);
+      expect(result.current.items[0]?.highlights).toEqual(highlights);
     }
   );
 

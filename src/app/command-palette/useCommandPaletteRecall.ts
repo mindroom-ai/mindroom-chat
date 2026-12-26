@@ -27,15 +27,15 @@ export type UseCommandPaletteRecall = (
 
 const SNIPPET_CHARS = 240;
 const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
-  const [first, last] = ranges[0] ?? [0, 0];
+  const hit = makeHighlightRegex(phrase)?.exec(text);
+  const [first, last] = hit ? [hit.index, hit.index + hit[0].length] : (ranges[0] ?? [0, 0]);
   if (!last) return { snippet: getSearchResultBodySnippet(text, [], SNIPPET_CHARS), ranges };
-  const start = snippetLeadStart(text, makeHighlightRegex(phrase)?.exec(text)?.index ?? first);
+  const start = snippetLeadStart(text, first);
   const shift = start ? 1 - start : 0;
   const limit = SNIPPET_CHARS - shift - 1;
   const edge = safeSnippetOffset(text, limit);
   const cut = touchesUnspacedScript(text, edge) ? edge : text.lastIndexOf(' ', edge);
-  const matchEnd = ranges.find(([, b]) => b > start)?.[1] ?? start;
-  const end = text.length <= limit + 1 ? text.length : Math.max(matchEnd, cut);
+  const end = text.length <= limit + 1 ? text.length : Math.max(last, cut);
   return {
     snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
     ranges: ranges.flatMap(([a, b]): TextRange[] =>
@@ -69,7 +69,6 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
-    const phrase = [parsed.required[0] ?? parsed.whole ?? ''];
     const terms = new Set(parsed.terms.map(({ exact }) => exact.trim()));
     const cache = new WeakMap<
       RecallEntry,
@@ -85,9 +84,9 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
         if (last?.start === start) return last.value;
         const part = splitRecallText(entry.text).find((part) => part.start === start);
         const text = entry.text.slice(start, part?.end);
-        const value = excerpt(text, tier ? recallMatchRanges(text, terms, title) : [], phrase);
-        last = { start, value };
-        return value;
+        const row = excerpt(text, tier ? recallMatchRanges(text, terms, title) : [], parsed.phrase);
+        last = { start, value: row };
+        return row;
       };
       const result = { tier, preview };
       cache.set(entry, result);
