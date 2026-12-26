@@ -6675,6 +6675,41 @@ index 926ae75..ecc9cfd 100644
  }
  //# sourceMappingURL=thread-utils.js.map
 \ No newline at end of file
+diff --git a/node_modules/matrix-js-sdk/lib/utils.js b/node_modules/matrix-js-sdk/lib/utils.js
+index fc8c83e2e3..caa51c273a 100644
+--- a/node_modules/matrix-js-sdk/lib/utils.js
++++ b/node_modules/matrix-js-sdk/lib/utils.js
+@@ -299,6 +299,10 @@ export function isNumber(value) {
+   return typeof value === "number" && isFinite(value);
+ }
+
++// Room-state copies fold the same names repeatedly, but room and member names can be long.
++const maxMemoizedNameLength = 256;
++const foldedNames = new Map();
++
+ /**
+  * Removes zero width chars, diacritics and whitespace from the string
+  * Also applies an unhomoglyph on the string, to prevent similar looking chars
+@@ -306,10 +310,16 @@ export function isNumber(value) {
+  * @returns a string with the hidden characters removed
+  */
+ export function removeHiddenChars(str) {
+-  if (typeof str === "string") {
+-    return unhomoglyph(str.normalize("NFD").replace(removeHiddenCharsRegex, ""));
++  if (typeof str !== "string") return "";
++  const cacheable = str.length <= maxMemoizedNameLength;
++  const cached = cacheable ? foldedNames.get(str) : undefined;
++  if (cached !== undefined) return cached;
++  const result = unhomoglyph(str.normalize("NFD").replace(removeHiddenCharsRegex, ""));
++  if (cacheable && result.length <= maxMemoizedNameLength) {
++    if (foldedNames.size >= 1024) foldedNames.clear();
++    foldedNames.set(str, result);
+   }
+-  return "";
++  return result;
+ }
+
+ /**
 diff --git a/node_modules/matrix-js-sdk/src/@types/requests.ts b/node_modules/matrix-js-sdk/src/@types/requests.ts
 index aa04137..f403bb1 100644
 --- a/node_modules/matrix-js-sdk/src/@types/requests.ts
@@ -12884,3 +12919,38 @@ index 7422fb4..d7550b1 100644
 +        return relation.event_id !== threadId || relation.rel_type === THREAD_RELATION_TYPE.name;
 +    };
  }
+diff --git a/node_modules/matrix-js-sdk/src/utils.ts b/node_modules/matrix-js-sdk/src/utils.ts
+index b27bafbca5..83a184022c 100644
+--- a/node_modules/matrix-js-sdk/src/utils.ts
++++ b/node_modules/matrix-js-sdk/src/utils.ts
+@@ -315,6 +315,10 @@ export function isNumber(value: any): value is number {
+     return typeof value === "number" && isFinite(value);
+ }
+
++// Room-state copies fold the same names repeatedly, but room and member names can be long.
++const maxMemoizedNameLength = 256;
++const foldedNames = new Map<string, string>();
++
+ /**
+  * Removes zero width chars, diacritics and whitespace from the string
+  * Also applies an unhomoglyph on the string, to prevent similar looking chars
+@@ -322,10 +326,16 @@ export function isNumber(value: any): value is number {
+  * @returns a string with the hidden characters removed
+  */
+ export function removeHiddenChars(str: string): string {
+-    if (typeof str === "string") {
+-        return unhomoglyph(str.normalize("NFD").replace(removeHiddenCharsRegex, ""));
++    if (typeof str !== "string") return "";
++    const cacheable = str.length <= maxMemoizedNameLength;
++    const cached = cacheable ? foldedNames.get(str) : undefined;
++    if (cached !== undefined) return cached;
++    const result = unhomoglyph(str.normalize("NFD").replace(removeHiddenCharsRegex, ""));
++    if (cacheable && result.length <= maxMemoizedNameLength) {
++        if (foldedNames.size >= 1024) foldedNames.clear();
++        foldedNames.set(str, result);
+     }
+-    return "";
++    return result;
+ }
+
+ /**
