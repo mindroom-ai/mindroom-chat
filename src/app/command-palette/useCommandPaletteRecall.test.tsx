@@ -125,6 +125,20 @@ const renderRecall = (
   };
 };
 
+it('prioritizes partial history, then missing keys, then limited history', async () => {
+  const { history, result, rerender } = renderRecall([]);
+  const coverage = { ...history.coverage(), partial: true, missingKeys: true, limited: true };
+  vi.spyOn(history, 'coverage').mockReturnValue(coverage);
+  await act(async () => rerender());
+  expect(result.current.recall?.note).toBe('recall.partial');
+  coverage.partial = false;
+  await act(async () => rerender());
+  expect(result.current.recall?.note).toBe('recall.missingKeys');
+  coverage.missingKeys = false;
+  await act(async () => rerender());
+  expect(result.current.recall?.note).toBe('recall.limited');
+});
+
 const filler = 'plonvek '.repeat(48);
 
 describe('Related refresh', () => {

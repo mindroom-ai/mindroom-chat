@@ -47,14 +47,14 @@ const parse = (raw: string | null): RecallSettingsValue => {
       !Array.isArray(tags) ||
       !tags.every((tag): tag is string => typeof tag === 'string')
     )
-      return OFF;
+      return KEYWORDS;
     const info = { signature, dimensions, destination, model, provider, tags };
     if (kind === 'mindroom') {
       if (
         admissionRoomId !== undefined &&
         (typeof admissionRoomId !== 'string' || !admissionRoomId.startsWith('!'))
       )
-        return OFF;
+        return KEYWORDS;
       return { mode: 'meaning', approval: { ...info, kind, admissionRoomId } };
     }
     if (
@@ -66,9 +66,9 @@ const parse = (raw: string | null): RecallSettingsValue => {
       typeof settings.documentPrefix !== 'string' ||
       (settings.dimensions !== undefined && !validDimensions(settings.dimensions))
     )
-      return OFF;
+      return KEYWORDS;
     const { endpoint, queryPrefix, documentPrefix } = settings;
-    if (endpoint !== destination || settings.model !== model) return OFF;
+    if (endpoint !== destination || settings.model !== model) return KEYWORDS;
     return {
       mode: 'meaning',
       approval: {
@@ -92,20 +92,19 @@ const parse = (raw: string | null): RecallSettingsValue => {
 const values = new Map<string, { raw: string | null; value: RecallSettingsValue }>();
 const listeners = new Map<string, Set<() => void>>();
 const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
-const retire = (storageKey: string, removed: boolean) => {
-  // A live reader must distinguish a removed setting from one that never existed.
-  if (removed) values.set(storageKey, { raw: null, value: OFF });
-  else values.delete(storageKey);
-  publish(storageKey);
-};
 const onStorage = (event: StorageEvent) => {
   if (event.storageArea && event.storageArea !== localStorage) return;
-  // Even an identical later approval must get a fresh identity.
+  // The latest raw value may match the old value after a revoke and reapproval.
+  // Retire the old approval identity once, before any subscriber reads the new snapshot.
   if (event.key === null) {
     values.clear();
-    listeners.forEach((_, storageKey) => retire(storageKey, true));
-  } else if (listeners.has(event.key) || values.has(event.key)) {
-    retire(event.key, event.newValue === null);
+    listeners.forEach((_, storageKey) => publish(storageKey));
+  } else {
+    // Another tab's logout can remove an Off setting before removing the login.
+    if (event.newValue === null && listeners.has(event.key) && parse(event.oldValue) === OFF)
+      values.set(event.key, { raw: null, value: OFF });
+    else values.delete(event.key);
+    publish(event.key);
   }
 };
 
@@ -128,13 +127,7 @@ const storeRecallSettings = (session: string, value: RecallSettingsValue) => {
 };
 
 setRecallSettingsClearListener((storageKey) => {
-  try {
-    // Also revoke in memory if storage allows reads but refused the removal.
-    values.set(storageKey, { raw: localStorage.getItem(storageKey), value: OFF });
-  } catch {
-    retire(storageKey, true);
-    return;
-  }
+  values.delete(storageKey);
   publish(storageKey);
 });
 

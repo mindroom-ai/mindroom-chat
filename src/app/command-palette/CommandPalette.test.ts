@@ -884,6 +884,28 @@ describe('CommandPalette', () => {
     expect(optionIds(renderer)[0]).toBe('!general:example.org');
   });
 
+  it.each([
+    ['recall.partial', 'Some older messages are searchable only after a room download.', false],
+    ['recall.missingKeys', 'Some messages are waiting for encryption keys.', false],
+    ['recall.limited', 'History search limited on this device.', false],
+    ['recall.offline', 'Showing downloaded history', true],
+    ['recall.messageUnavailable', 'Message unavailable.', true],
+  ] as const)(
+    'shows %s with two hits and checks whether it stays with three',
+    async (note, text, stays) => {
+      const props = { initialTab: 'messages' as const, useRecall: () => ({ items: [], note }) };
+      const renderer = renderPalette(props);
+      setMessages({ status: 'done', items: [messageHit(1), messageHit(2)] });
+      await type(renderer, 'walrus');
+      const notes = () =>
+        renderer.root.findAllByProps({ 'data-note': 'messages-note' }).map(textOf);
+      expect(notes()).toEqual([text]);
+      setMessages({ items: [messageHit(1), messageHit(2), messageHit(3)] });
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(notes()).toEqual(stays ? [text] : []);
+    }
+  );
+
   it('says that encrypted rooms are not searched only when the user is in some', async () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(renderer.root.findAllByProps({ 'data-note': 'encrypted' })).toHaveLength(0);

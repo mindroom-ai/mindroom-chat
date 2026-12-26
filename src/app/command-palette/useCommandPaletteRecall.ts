@@ -21,8 +21,8 @@ export type CommandPaletteRecall = {
     | 'recall.messageUnavailable'
     | 'recall.offline'
     | 'recall.partial'
-    | 'recall.limited'
-    | 'recall.missingKeys';
+    | 'recall.missingKeys'
+    | 'recall.limited';
 };
 export type UseCommandPaletteRecall = (
   parsed: RecallQuery,
@@ -243,10 +243,10 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       ? 'recall.messageUnavailable'
       : !navigator.onLine
         ? 'recall.offline'
-        : coverage.missingKeys
-          ? 'recall.missingKeys'
-          : coverage.partial
-            ? 'recall.partial'
+        : coverage.partial
+          ? 'recall.partial'
+          : coverage.missingKeys
+            ? 'recall.missingKeys'
             : coverage.limited
               ? 'recall.limited'
               : undefined;

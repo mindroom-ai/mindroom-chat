@@ -114,7 +114,7 @@ const messageNote = (
   if (messages.status === 'error') return t('mindroomUi.message-search.messageSearch.searchFailed');
   if (query.strict && complete && !count) return t('commandPalette.messageSearch.noExact');
   const note = recall?.note;
-  if (note && (count < 3 || (note !== 'recall.partial' && note !== 'recall.limited')))
+  if (note && (count < 3 || note === 'recall.offline' || note === 'recall.messageUnavailable'))
     return t(note);
   if (messages.encryptedRooms) return t('commandPalette.messageSearch.encrypted');
   if (complete && !count)

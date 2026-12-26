@@ -166,15 +166,17 @@ Track coverage and misses alongside recall@3 in All and recall@5 in Messages, se
 Use the [palette typing spec](../e2e/perf/palette-typing.spec.ts) for key-to-paint timing only, and measure p50 and p95 from the last key to the correct painted row and from selection to visible focus.
 Also record index fill time, throughput, peak worker memory, IndexedDB bytes, and cold-block reads.
 
-For ranking evaluations, require at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+The ranking targets are at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+The ranking benchmark has not been run.
+Keywords is on by default based on the timing results below and deterministic exact-match tests, not on meeting those ranking targets.
 Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
 
-A Chromium benchmark on a shared Linux runner compared five alternating Off and Keywords pairs per viewport on the same instrumented production build with about 25,000 synthetic events in 66 rooms.
-With Keywords, key-to-paint p50 was 22 ms on desktop and 34 ms at phone size with 4× CPU throttling, compared with 21 ms and 32 ms with search off.
-After the index filled, p95 from the last key to either correct hit was at most 42 ms on desktop and 45 ms at phone size.
-While the index filled, p95 for a recent message in an active room was 140 ms on desktop and 1.54 s at phone size, missing the 600 ms target at phone size.
-Median fill time was 15.5 s on desktop and 45.3 s at phone size.
-Starting the index only when Find anything opened also missed the recent-message target at phone size.
+A shared Linux Chromium benchmark ran five alternating Off/Keywords pairs per viewport with about 25,000 synthetic events in 66 rooms on the same production build.
+Key-to-paint p50 was 21/22 ms on desktop and 32/34 ms at phone size with 4× CPU throttling.
+After fill, last-key-to-correct-hit p95 was at most 42 ms on desktop and 45 ms at phone size.
+During fill, recent-message p95 was 140 ms on desktop and 1.54 s at phone size, missing the 600 ms target on the phone.
+Median fill took 15.5 s on desktop and 45.3 s at phone size.
+Starting the index when Find anything opened also missed the phone target, so indexing still starts at launch on both.
 This timing recipe is not an automated performance gate.
 
 ## Testing and verification scripts (`scripts/`)
