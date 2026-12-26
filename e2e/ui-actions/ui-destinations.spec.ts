@@ -182,14 +182,18 @@ test('iOS WebKit returns from a destination to the exact thread and keeps the dr
       await message.getByRole('link', { name: 'Read Activity' }).tap();
       await expect(page).toHaveURL(/\/activity\/$/);
       await expect(drawer).not.toHaveAttribute('data-open');
-      await page.getByRole('tab', { name: 'Saved', exact: true }).tap();
+      const saved = page.getByRole('tab', { name: 'Saved', exact: true });
+      await expect(saved).toBeVisible();
+      await saved.tap();
       await expect(page).toHaveURL(/\/activity\/\?tab=saved$/);
+      await expect(saved).toHaveAttribute('aria-selected', 'true');
       await expect(drawer).not.toHaveAttribute('data-open');
       await swipeBack(page);
       await expectSource();
 
       await page.goForward();
       await expect(page).toHaveURL(/\/activity\/\?tab=saved$/);
+      await expect(saved).toHaveAttribute('aria-selected', 'true');
       await expect(drawer).not.toHaveAttribute('data-open');
       await expect(back).toHaveCount(1);
       await back.tap();

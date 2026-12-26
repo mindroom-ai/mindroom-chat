@@ -76,7 +76,7 @@ function AskForText({ action, request }: { action: CanvasAction; request: TextRe
 }
 
 /**
- * The button under an agent's UI request notice ("View computer", "Open canvas", ...). It is
+ * The button under an agent's UI request notice ("Show Computer", "Open canvas", ...). It is
  * shown only to the user the request is for, a canvas's to every joined member, and says why when
  * the action cannot run now.
  */

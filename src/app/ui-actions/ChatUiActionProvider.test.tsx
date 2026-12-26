@@ -110,7 +110,9 @@ describe('Chat UI request buttons', () => {
   it('renders history passively, then opens it on an explicit click', async () => {
     const { perform } = setup();
     expect(perform).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('View computer');
+    expect(container.querySelector('button')?.textContent).toBe(
+      'mindroomUi.threads.mindroomRoomViewHeader.showComputer'
+    );
     await act(async () => container.querySelector('button')!.click());
     expect(perform).toHaveBeenCalledWith(expect.objectContaining({ action: 'show_computer' }));
   });
@@ -237,7 +239,9 @@ describe('Chat UI request buttons', () => {
         });
       });
       expect(attemptedReplacement).toBe(true);
-      expect(container.textContent).toContain('View computer');
+      expect(container.querySelector('button')?.textContent).toBe(
+        'mindroomUi.threads.mindroomRoomViewHeader.showComputer'
+      );
       event.event.origin_server_ts = Date.now();
       await act(() => mx.emit(ClientEvent.Event, event));
       expect(perform).toHaveBeenCalledTimes(1);

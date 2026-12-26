@@ -72,7 +72,7 @@ test('agent requests open the active conversation and leave passive history butt
         ...action,
       },
     });
-  const sessions: Record<string, unknown>[] = [];
+  const sessions: { agent_user_id: unknown; room_id: unknown; hasProof: boolean }[] = [];
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await context.route(`${computerApi}/**`, (route) => {
@@ -81,7 +81,11 @@ test('agent requests open the active conversation and leave passive history butt
       request.method() === 'POST' &&
       new URL(request.url()).pathname === '/api/computers/sessions'
     ) {
-      sessions.push(request.postDataJSON());
+      const { agent_user_id, room_id, openid_token } = request.postDataJSON() as Record<
+        string,
+        unknown
+      >;
+      sessions.push({ agent_user_id, room_id, hasProof: Boolean(openid_token) });
     }
     // Exercise real authenticated viewer creation without depending on a running worker/VNC.
     // A nonretryable error settles immediately instead of exercising the startup retry window.
@@ -131,13 +135,17 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(panel.getByText('Local fixture computer unavailable')).toBeVisible();
   expect(sessions).toHaveLength(1);
   expect(sessions[0]).toMatchObject({ agent_user_id: agent.user_id, room_id: fixture.roomId });
-  expect(sessions[0]!.openid_token).toBeTruthy();
+  expect(sessions[0]!.hasProof).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('desktop-agent-computer.png') });
   await panel.getByRole('button', { name: 'Close computer', exact: true }).click();
   await expect(panel).toHaveCount(0);
 
   // A request in a different thread cannot steal this conversation's UI.
-  await sendAction(otherRoot, { action: 'show_computer' }, 'Watch the other conversation');
+  const passive = await sendAction(
+    otherRoot,
+    { action: 'show_computer' },
+    'Watch the other conversation'
+  );
   await sendRoomMessage(HOMESERVER, agent.access_token, fixture.roomId, {
     msgtype: 'm.text',
     body: 'Sync reached the passive request',
@@ -146,7 +154,11 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(page.getByText('Sync reached the passive request', { exact: true })).toBeVisible();
   await expect(panel).toHaveCount(0);
   await page.goto(threadPath(otherRoot));
-  const viewComputer = page.getByRole('button', { name: 'View computer', exact: true });
+  const computerAction = (eventId: string) =>
+    page
+      .locator(`[data-message-id="${eventId}"]`)
+      .getByRole('button', { name: 'Show Computer', exact: true });
+  const viewComputer = computerAction(passive);
   await expect(viewComputer).toBeVisible();
   await expect(panel).toHaveCount(0);
   await viewComputer.click();
@@ -227,11 +239,11 @@ test('agent requests open the active conversation and leave passive history butt
   await page.reload();
   await untrustedSync;
   await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
-  await sendAction(otherRoot, { action: 'show_computer' }, 'Unlisted server request');
+  const unlisted = await sendAction(otherRoot, { action: 'show_computer' }, 'Unlisted server request');
   await expect(page.getByText('Unlisted server request', { exact: true })).toBeVisible();
   await expect(panel).toHaveCount(0);
   expect(sessions).toHaveLength(3);
-  await page.getByRole('button', { name: 'View computer', exact: true }).last().click();
+  await computerAction(unlisted).click();
   await expect(panel).toBeVisible();
   await expect(panel.getByText('Local fixture computer unavailable')).toBeVisible();
   expect(sessions).toHaveLength(4);
