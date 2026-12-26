@@ -460,10 +460,11 @@ export function CommandPalette({
   const visibleItems = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   const rowIds = visibleItems.map((item) => item.id);
-  const selectedIndex =
-    pin && cursor.id
+  const selectedIndex = !pin
+    ? getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index)
+    : cursor.id
       ? rowIds.indexOf(cursor.id)
-      : getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index);
+      : visibleItems.findIndex(({ kind }) => kind !== 'search-page' || visibleItems.length === 1);
   const selectedItem = visibleItems[selectedIndex];
   const target = cursor.id ?? (selectedItem?.kind === 'search-page' ? undefined : selectedItem?.id);
   const index = selectedIndex < 0 ? cursor.index : selectedIndex;
@@ -532,9 +533,9 @@ export function CommandPalette({
   };
 
   /** Opens a page with its choice in effect highlighted, keeping the text and `row` for Back. */
-  const openPage = (id: CommandPalettePageId, row: Cursor) => {
+  const openPage = (id: CommandPalettePageId, row: string) => {
     const current = source.pages[id].items.find((choice) => choice.current === true);
-    setPage({ id, query, cursor: row });
+    setPage({ id, query, cursor: { id: row, index: rowIds.indexOf(row) } });
     setQuery('');
     // Without a choice in effect, the index puts the highlight on the first one.
     setSnapshot({ ...emptySnapshot, cursor: { id: current?.id, index: 0 } });
@@ -564,7 +565,7 @@ export function CommandPalette({
       return;
     }
     if (item.kind === 'action' && item.page) {
-      openPage(item.page, { id: item.id, index: visibleItems.indexOf(item), interacted: true });
+      openPage(item.page, item.id);
       return;
     }
     if (item.kind === 'action' && (item.keepOpen || (page && item.current !== undefined))) {

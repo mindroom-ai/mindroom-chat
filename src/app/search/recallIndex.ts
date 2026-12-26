@@ -1,4 +1,5 @@
 import { mergeRanges, originalRanges, type TextRange } from '../lib/fuzzyMatch';
+import { CJK_CHAR_PATTERN } from './searchWords';
 
 export type RecallRank = { key: string; start: number };
 export type RecallWordRank = RecallRank & { ts: number; tier: number; score: number };
@@ -6,25 +7,24 @@ export type QuantizedRecallVector = { vector: Int8Array; scale: number };
 export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: string };
 
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const cjk = new RegExp(`^${CJK_CHAR_PATTERN}`, 'u');
 const cjkWords =
   typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
     : undefined;
-const wordPattern = /[\p{L}\p{M}\p{N}]+/gu;
+const wordPattern = new RegExp(
+  `${CJK_CHAR_PATTERN}+|(?:(?!${CJK_CHAR_PATTERN})[\\p{L}\\p{M}\\p{N}])+`,
+  'gu'
+);
 const matchStrength = (word: string, term: string, title: boolean) => {
   if (word === term) return 3;
-  if (cjk.test(term)) return 0;
   if (word.startsWith(term)) return 2;
   return title && word.length >= 3 && term.startsWith(word) ? 1 : 0;
 };
 const tokenize = (text: string, emit: (word: string, start: number, end: number) => void) => {
   for (const { 0: word, index } of text.matchAll(wordPattern)) {
-    if (cjkWords && cjk.test(word)) {
-      for (const { segment, index: i, isWordLike } of cjkWords.segment(word)) {
-        if (isWordLike) emit(segment.toLowerCase(), index + i, index + i + segment.length);
-      }
-    } else emit(fold(word), index, index + word.length);
+    const term = cjk.test(word) ? word : fold(word);
+    if (term) emit(term, index, index + word.length);
   }
 };
 export const recallTerms = (text: string) => {
@@ -34,9 +34,16 @@ export const recallTerms = (text: string) => {
 };
 export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) => {
   const text = passage.normalize('NFKC');
+  const substrings: TextRange[] = [];
   const matches = new Map<string, { strength: number; ranges: TextRange[] }>();
   tokenize(text, (word, start, end) => {
+    const unspaced = cjk.test(word);
     for (const term of terms) {
+      if (unspaced) {
+        for (let at = word.indexOf(term); term && at >= 0; at = word.indexOf(term, at + 1))
+          substrings.push([start + at, start + at + term.length]);
+        continue;
+      }
       const strength = matchStrength(word, term, title);
       if (!strength) continue;
       const prior = matches.get(term);
@@ -45,7 +52,8 @@ export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, t
         matches.set(term, { strength, ranges: [[start, end]] });
     }
   });
-  const ranges = [...matches.values()].flatMap((match) => match.ranges).sort(([a], [b]) => a - b);
+  const ranges = substrings.concat(...[...matches.values()].map(({ ranges }) => ranges));
+  ranges.sort(([a], [b]) => a - b);
   if (!ranges.length || text === passage) return mergeRanges(ranges);
   // Decomposed lengths align even when compatibility normalization joins two characters.
   const length = (value: string) => value.normalize('NFKD').length;
@@ -64,18 +72,8 @@ export type RecallPut = { key: string; text: string; starts: number[]; ts: numbe
 type Document = { text: string; offsets: number[]; starts: number[]; size: number; ts: number };
 
 export const PHRASE_TIER = 4;
-const phraseFinder = (words: string[], whole: boolean) => {
-  const phrase = words.join(' ');
-  if (!cjk.test(phrase)) return ` ${phrase}${whole ? ' ' : ''}`;
-  // Allow different word boundaries within runs of unspaced script, not within Latin words.
-  const pattern = phrase.replace(
-    /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) ?(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu,
-    ' ?'
-  );
-  const start = cjk.test([...phrase][0] ?? '') ? '' : ' ';
-  const end = whole && !cjk.test([...phrase].at(-1) ?? '') ? ' ' : '';
-  return new RegExp(start + pattern + end, 'u');
-};
+const phraseNeedle = (runs: string[]) =>
+  `${cjk.test(runs[0]!) ? '' : ' '}${runs.join(' ')}${cjk.test(runs.at(-1)!) ? '' : ' '}`;
 
 export const parseRecallQuery = (query: string) => {
   const text = query.trim();
@@ -83,32 +81,28 @@ export const parseRecallQuery = (query: string) => {
   const required = [...sample.matchAll(/"([^"“”]*)"|“([^"“”]*)”/gu)]
     .map((m) => recallTerms(m[1] ?? m[2] ?? ''))
     .filter((phrase) => phrase.length)
-    .map((phrase) => phraseFinder(phrase, true));
-  const words = recallTerms(sample);
-  const terms = [...new Set(words)].slice(0, 40).map((term) => ({
-    needle: cjk.test(term) ? ` ${term} ` : ` ${term}`,
-    exact: ` ${term} `,
-    reverse: cjk.test(term)
-      ? []
-      : Array.from({ length: Math.max(0, term.length - 3) }, (_, i) => ` ${term.slice(0, i + 3)} `),
-  }));
-  return {
-    text,
-    terms,
-    strict: required.length > 0,
-    required,
-    whole: words.length > 1 ? phraseFinder(words, true) : undefined,
-    prefix: words.length > 1 ? phraseFinder(words, false) : undefined,
-  };
+    .map(phraseNeedle);
+  const runs = recallTerms(sample);
+  const words = runs.flatMap((run) =>
+    cjkWords && cjk.test(run) ? Array.from(cjkWords.segment(run), ({ segment }) => segment) : [run]
+  );
+  const terms = [...new Set(words)].slice(0, 40).map((term) => {
+    if (cjk.test(term)) return { needle: term, exact: term, reverse: [] };
+    const reverse = Array.from(
+      { length: Math.max(0, term.length - 3) },
+      (_, i) => ` ${term.slice(0, i + 3)} `
+    );
+    return { needle: ` ${term}`, exact: ` ${term} `, reverse };
+  });
+  const whole = words.length > 1 ? phraseNeedle(runs) : undefined;
+  return { text, terms, strict: required.length > 0, required, whole, prefix: whole?.trimEnd() };
 };
 export type RecallQuery = ReturnType<typeof parseRecallQuery>;
 const folded = (text: string) => ` ${recallTerms(text).join(' ')} `;
 const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uint8Array) => {
-  const find = (pattern: string | RegExp | undefined) =>
-    typeof pattern === 'string' ? text.indexOf(pattern) : pattern ? text.search(pattern) : -1;
+  const find = (needle: string | undefined) => (needle ? text.indexOf(needle) : -1);
+  if (query.required.some((needle) => !text.includes(needle))) return { tier: 0, at: 0 };
   const whole = find(query.required[0] ?? query.whole);
-  if (query.strict && (whole < 0 || query.required.some((pattern) => find(pattern) < 0)))
-    return { tier: 0, at: 0 };
   if (whole >= 0) return { tier: PHRASE_TIER + 1, at: whole };
   const prefix = find(query.prefix);
   if (prefix >= 0) return { tier: PHRASE_TIER, at: prefix };
@@ -118,8 +112,7 @@ const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uin
   let at = 0;
   query.terms.forEach(({ needle, exact, reverse }, i) => {
     const found = text.indexOf(needle);
-    const tail = needle === exact || text[found + needle.length] === ' ';
-    const exactAt = found < 0 || tail ? found : text.indexOf(exact, found + 1);
+    const exactAt = found < 0 || needle === exact ? found : text.indexOf(exact, found);
     const short = found < 0 && title ? reverse.find((word) => text.includes(word)) : undefined;
     const strength = exactAt >= 0 ? 3 : found >= 0 ? 2 : short ? 1 : 0;
     if (strengths) strengths[i] = strength;
@@ -160,9 +153,12 @@ export class RecallIndex {
       this.remove(key);
       const offsets: number[] = [];
       let text = ' ';
-      tokenize(raw.normalize('NFKC'), (term, at) => {
-        while (starts[offsets.length] !== undefined && starts[offsets.length]! <= at)
-          offsets.push(text.length - 1);
+      tokenize(raw.normalize('NFKC'), (term, at, end) => {
+        const edge = cjk.test(term) ? end - 1 : at;
+        while ((starts[offsets.length] ?? Infinity) <= edge) {
+          const start = starts[offsets.length]!;
+          offsets.push(start <= at ? text.length - 1 : text.length + start - at);
+        }
         text += `${term} `;
       });
       const size = 64 + 2 * (key.length + text.length) + 16 * starts.length;

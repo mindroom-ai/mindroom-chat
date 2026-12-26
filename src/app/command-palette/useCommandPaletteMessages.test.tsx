@@ -48,7 +48,7 @@ const { accountData, client, navigate, openResult, pending, roomEvents, rooms } 
     currentState: { getStateEvents: () => null },
     findEventById: (id: string) => {
       const event = loaded.get(`${roomId}:${id}`);
-      return event ? { isRedacted: () => false, ...(event as object) } : undefined;
+      return event ? { isRedacted: () => false, ...event } : undefined;
     },
     getThread: () => undefined,
   });
@@ -579,6 +579,18 @@ it('sends quotes unchanged and keeps literal candidates from effective visible t
       recallTargetKey('message', ROOM, '$literal'),
     ])
   );
+});
+
+it('keeps the server hit for a quoted vowel mark between digits', async () => {
+  const { result } = renderMessages('"ー"');
+  await waitFor(() => expect(pending[0]?.term).toBe('"ー"'));
+  await act(async () =>
+    pending.shift()?.resolve(responseOf(hitOf('$match', '3ー0'), hitOf('$other', '3-0')))
+  );
+  await waitFor(() => expect(result.current.status).toBe('done'));
+  expect(result.current.items.map((row) => row.id)).toEqual([
+    recallTargetKey('message', ROOM, '$match'),
+  ]);
 });
 
 const recordRedaction = (id: string) =>

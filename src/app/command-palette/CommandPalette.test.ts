@@ -820,6 +820,29 @@ describe('CommandPalette', () => {
     else expect(reply.openRecall).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])(
+    'gives Related Enter unless See all results was chosen (%s)',
+    async (chosen) => {
+      const reply = { ...messageHit(1), related: true };
+      let items: (typeof reply)[] = [];
+      const props = { initialTab: 'messages' as const, useRecall: () => ({ items, ready: true }) };
+      setMessages({ status: 'done' });
+      const renderer = renderPalette(props);
+      await type(renderer, 'walrus');
+      expect(optionIds(renderer)).toEqual(['search-page']);
+      expect(selectedId(renderer)).toBe('search-page');
+      if (chosen) await press(renderer, 'ArrowDown');
+
+      items = [reply];
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(optionIds(renderer)).toEqual(['search-page', reply.id]);
+      expect(selectedId(renderer)).toBe(chosen ? 'search-page' : reply.id);
+      await press(renderer, 'Enter');
+      if (chosen) expect(messageState.current.openSearchPage).toHaveBeenCalledOnce();
+      else expect(reply.openRecall).toHaveBeenCalledOnce();
+    }
+  );
+
   it('does not open full message search from an empty Threads query result', async () => {
     setMessages({ status: 'done' });
     const renderer = renderPalette({ initialTab: 'threads' });
@@ -1442,26 +1465,39 @@ describe('CommandPalette pages and rows that keep it open', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
-  it('shows downloaded hits again when going back from an action page', async () => {
-    const reply = messageHit(1);
-    let ready = true;
-    const props = {
-      useRecall: ({ text }: RecallQuery, enabled: boolean) =>
-        text && enabled ? { items: ready ? [reply] : [], ready } : undefined,
-    };
-    setMessages({ status: 'done' });
-    const view = renderPalette(props);
-    await type(view, 'theme');
-    expect(optionIds(view)).toContain(reply.id);
-    await openThemePage(view);
-    ready = false;
-    await press(view, 'Escape');
-    expect(selectedId(view)).toBe('page-theme');
-    expect(optionIds(view)).not.toContain(reply.id);
-    ready = true;
-    await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toContain(reply.id);
-    expect(selectedId(view)).toBe('page-theme');
+  it('shows slow downloaded hits after going back, without stealing Enter from the action', async () => {
+    vi.useFakeTimers();
+    try {
+      const reply = { ...messageHit(1), snippet: 'new theme for the release' };
+      let ready = true;
+      const props = {
+        useRecall: ({ text }: RecallQuery, enabled: boolean) =>
+          text && enabled ? { items: ready ? [reply] : [], ready } : undefined,
+      };
+      setMessages({ status: 'done' });
+      const view = renderPalette(props);
+      await type(view, 'theme');
+      expect(optionIds(view)).toContain(reply.id);
+      await openThemePage(view);
+      ready = false;
+      setMessages({ status: 'loading' });
+      await press(view, 'Escape');
+      expect(selectedId(view)).toBe('page-theme');
+      setMessages({ status: 'done' });
+      await act(async () => view.update(paletteElement(props)));
+      await act(async () => vi.advanceTimersByTimeAsync(650));
+      expect(optionIds(view)).toContain('search-page');
+      expect(optionIds(view)).not.toContain(reply.id);
+      ready = true;
+      await act(async () => view.update(paletteElement(props)));
+      expect(optionIds(view)).toContain(reply.id);
+      expect(selectedId(view)).toBe('page-theme');
+      await press(view, 'Enter');
+      expect(findChips(view)).toHaveLength(1);
+      expect(reply.openRecall).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('Backspace in the empty field goes back', async () => {

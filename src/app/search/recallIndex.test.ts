@@ -79,13 +79,57 @@ it('matches joined words separately, and ranks their full phrase above scattered
   expect(index.search('mindroom-chat').map(({ key }) => key)).toEqual(['joined', 'scattered']);
 });
 
-it('requires repeated words in order and ignores segmentation boundaries in CJK phrases', () => {
+it('requires repeated words in order', () => {
   const index = fixtureIndex();
   index.put('repeat', 'Go go north');
   index.put('single', 'Go north');
-  index.put('japanese', '東京都に到着した');
   expect(index.search('"go go north"').map(({ key }) => key)).toEqual(['repeat']);
-  expect(index.search('"東京"').map(({ key }) => key)).toEqual(['japanese']);
+});
+
+it.each([
+  ['ー', '3ー0'],
+  ['京都', '東京都'],
+])('finds the quoted substring %s in downloaded text', (term, text) => {
+  const index = fixtureIndex();
+  index.put('reply', text);
+  expect(index.search(`"${term}"`).map(({ key }) => key)).toEqual(['reply']);
+});
+
+it('finds the excerpt passage for a late match in an unbroken CJK run', () => {
+  const index = fixtureIndex();
+  index.put('reply', `${'山'.repeat(866)}紅葉`, 0, [0, 700]);
+  expect(index.search('"紅葉"')[0]).toMatchObject({ key: 'reply', start: 700 });
+});
+
+it('ranks a contiguous CJK phrase above its dictionary terms apart', () => {
+  const index = fixtureIndex();
+  index.put('contiguous', '京都旅行');
+  index.put('apart', '京都 旅行', 100);
+  expect(index.search('京都旅行').map(({ key }) => key)).toEqual(['contiguous', 'apart']);
+  expect(index.search('"京都 旅行"').map(({ key }) => key)).toEqual(['apart']);
+});
+
+it('requires a whole spaced word next to a CJK substring in a mixed quoted phrase', () => {
+  const index = fixtureIndex();
+  index.put('mixed', 'AI研究室');
+  index.put('longer', 'XAI研究');
+  expect(index.search('"AI研究"').map(({ key }) => key)).toEqual(['mixed']);
+});
+
+it('highlights each CJK substring inside its run', () => {
+  expect(recallMatchRanges('東京都と東京都', new Set(['京都']))).toEqual([
+    [1, 3],
+    [5, 7],
+  ]);
+  expect(recallMatchRanges('3ー0', new Set(['ー']))).toEqual([[1, 2]]);
+});
+
+it('keeps a Hindi word with a virama together and skips standalone marks', () => {
+  const index = fixtureIndex();
+  index.put('reply', 'शक्ति');
+  expect(index.search('"शक्ति"').map(({ key }) => key)).toEqual(['reply']);
+  expect(index.search('"ति"')).toEqual([]);
+  expect(recallTerms('\u0301 शक्ति')).toEqual(['शकत']);
 });
 
 it('puts the newest equal message first even beyond the result limit', () => {

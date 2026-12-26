@@ -1,6 +1,7 @@
 import { IResultContext, ISearchResult } from 'matrix-js-sdk';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { parseRecallQuery } from './recallIndex';
 import {
   collapseThreadTitleHits,
   deduplicateResults,
@@ -206,10 +207,13 @@ describe('edits in the message search page', () => {
   beforeAll(() => trustAgentsOfViewer('@reader:example.org'));
 
   const visible = (results: ISearchResult[], term: string) =>
-    collapseThreadTitleHits({
-      pages: [projectMessageSearchPage({ results, count: results.length }, term)],
-      pageParams: [undefined],
-    }).pages.flatMap(({ groups }) =>
+    collapseThreadTitleHits(
+      {
+        pages: [projectMessageSearchPage({ results, count: results.length }, term)],
+        pageParams: [undefined],
+      },
+      parseRecallQuery(term)
+    ).pages.flatMap(({ groups }) =>
       groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
     );
 
@@ -219,6 +223,13 @@ describe('edits in the message search page', () => {
       `${eventId}-edit`,
       latest
     );
+
+  it('keeps the server hit for a quoted vowel mark between digits', () => {
+    const results = ['3ー0', '3-0'].map((body, ts) =>
+      makeSearchResult({ eventId: `$hit-${ts}`, ts, content: { body, msgtype: 'm.text' } })
+    );
+    expect(visible(results, '"ー"')).toEqual(['$hit-0']);
+  });
 
   it('drops a hit whose latest edit no longer has the searched word', () => {
     const results = [
