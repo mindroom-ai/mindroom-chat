@@ -289,7 +289,7 @@ export function startRecallHistory(
     return true;
   };
 
-  let roomNumber = 0;
+  let scanning: RoomScan | undefined;
   let retry: number | undefined;
   const schedule = () => {
     if (scheduled || signal.aborted) return;
@@ -305,7 +305,12 @@ export function startRecallHistory(
       return;
     }
     const pending = ready.find((scan) => scan.pending.size);
-    const scan = pending ?? ready[roomNumber++ % ready.length]!;
+    if (!pending && (!scanning || !ready.includes(scanning))) {
+      scanning = ready.reduce((latest, next) =>
+        next.room.getLastActiveTimestamp() > latest.room.getLastActiveTimestamp() ? next : latest
+      );
+    }
+    const scan = pending ?? scanning!;
     scheduled = true;
     const run = async () => {
       const ids = [...scan.pending].slice(0, PAGE);

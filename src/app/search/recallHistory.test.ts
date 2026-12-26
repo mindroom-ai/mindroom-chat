@@ -94,6 +94,28 @@ const coldRoom = (roomId: string) => {
   return { mx, room: room! };
 };
 
+it('finishes the most active room first and skips a room waiting for retry', async () => {
+  const older = '!older:example.test';
+  const recent = '!recent:example.test';
+  const retrying = '!retrying:example.test';
+  const { mx, rooms } = setup(older, recent, retrying);
+  rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
+  const scanned: string[] = [];
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(
+    async (_session, room, after) => {
+      scanned.push(room);
+      if (room === retrying) throw Error('Cache unavailable');
+      return { events: [], roomScopeIds: new Set(), nextEventId: after ? undefined : '$next' };
+    }
+  );
+  const history = startRecallHistory(mx, 'scan-order', vi.fn(), vi.fn(), vi.fn());
+  try {
+    await vi.waitFor(() => expect(scanned).toEqual([retrying, recent, recent, older, older]));
+  } finally {
+    history.stop();
+  }
+});
+
 it('finds pre-search cache rows without verification', async () => {
   const roomId = '!legacy-search:example.test';
   const sessionId = 'recall-legacy';
