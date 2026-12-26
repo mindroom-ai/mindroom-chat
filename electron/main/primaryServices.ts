@@ -313,8 +313,8 @@ function createUpdates({
       if (!closed) {
         await warn(
           profiles
-            ? 'Close the other MindRoom apps, then restart to install the update.'
-            : 'Restore the MindRoom separate apps list before installing the update.'
+            ? 'Close the separate MindRoom apps, then restart to install the update.'
+            : 'Restore the list of separate MindRoom apps before installing the update.'
         );
         return { ok: false, code: 'PROFILES_OPEN' };
       }
@@ -326,7 +326,7 @@ function createUpdates({
     } catch (error) {
       console.error('[updater] Could not coordinate profile shutdown:', error);
       await warn(
-        'Could not check for other MindRoom apps. Close them before installing the update.'
+        'Could not check for separate MindRoom apps. Close them before installing the update.'
       );
       return { ok: false, code: 'PROFILES_OPEN' };
     } finally {

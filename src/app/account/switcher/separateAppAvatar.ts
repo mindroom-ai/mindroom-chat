@@ -26,14 +26,14 @@ async function squarePng(response: Response): Promise<Uint8Array | undefined> {
 export async function separateAppAvatar(session: StoredSession): Promise<Uint8Array | undefined> {
   if (session.lastKnownAvatarUrl)
     try {
-      const mx = createSessionRequestClient(session, 4_000);
+      const mx = createSessionRequestClient(session, 2_000);
       const url = mxcUrlToHttp(mx, session.lastKnownAvatarUrl, true, SIZE, SIZE, 'crop');
       const request = url && authenticatedAvatarRequest(mx, url);
       if (request) {
         const png = await squarePng(
           await createMatrixFetchFn()(request.url, {
             ...request.init,
-            signal: AbortSignal.timeout(4_000),
+            signal: AbortSignal.timeout(2_000),
           })
         );
         if (png) return png;

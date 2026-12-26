@@ -112,19 +112,15 @@ The iOS, iPadOS and Android apps wrap the same build with [Capacitor](https://ca
 Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindroom-chat/releases), or install via package manager:
 
 - **macOS (Apple Silicon and Intel):**
-
   ```bash
   brew install --cask mindroom-ai/tap/mindroom-chat
   ```
-
   Or download `MindRoom-Chat.dmg` from Releases. The macOS app updates itself automatically.
 
 - **Linux `.deb` (Debian / Ubuntu, `amd64` and `arm64`, recommended on Ubuntu 24.04+):**
-
   ```bash
   sudo apt install ./MindRoom-Chat-amd64.deb   # or MindRoom-Chat-arm64.deb
   ```
-
   Includes an AppArmor profile for Chromium's sandbox. Update by installing a newer `.deb`.
 
 - **Linux `AppImage` (`x86_64` and `arm64`):**

@@ -634,7 +634,7 @@
       "invalidImage": "Elige un PNG o JPEG de hasta 10 MB y de entre 64 y 8192 píxeles por lado.",
       "error": "No se pudo completar la acción en la aplicación separada. Inténtalo de nuevo.",
       "openAccountAria": "Abrir {{name}} como aplicación separada",
-      "manage": "Aplicaciones independientes…",
+      "manage": "Aplicaciones separadas…",
       "accountCopy": "Esta cuenta tiene su propia aplicación. Verifica esa aplicación y comprueba sus mensajes cifrados antes de eliminar esta copia.",
       "presets": {
         "teal": "Verde azulado",

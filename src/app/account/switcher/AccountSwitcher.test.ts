@@ -109,6 +109,31 @@ describe('AccountSwitcher', () => {
     expect(onRemoveAccount).toHaveBeenCalledWith(inactiveSession);
   });
 
+  it('scrolls a failed switch into view when the error appears', () => {
+    const scrollIntoView = vi.fn();
+    const props = {
+      accounts: [{ session: inactiveSession, active: false }],
+      onOpenSettings: () => undefined,
+      onSwitchAccount: () => undefined,
+      onRemoveAccount: () => undefined,
+      onClose: () => undefined,
+    };
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(React.createElement(AccountSwitcher, props), {
+        createNodeMock: ({ props: nodeProps }) =>
+          nodeProps.role === 'alert' ? { scrollIntoView } : null,
+      });
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    act(() => {
+      renderer.update(
+        React.createElement(AccountSwitcher, { ...props, error: 'Could not switch' })
+      );
+    });
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+  });
+
   it('omits Add Account when no add callback is provided', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {

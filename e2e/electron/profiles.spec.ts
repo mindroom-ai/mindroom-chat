@@ -605,8 +605,8 @@ for (const existing of [false, true]) {
         await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
         await secondary.evaluate(() => {
           window.mindroomDesktop?.onShellEvent((event) => {
-            if (event.type === 'window-focus' && event.focused)
-              document.documentElement.dataset.testRefocused = 'yes';
+            if (event.type === 'window-focus')
+              document.documentElement.dataset.testRefocused = event.focused ? 'yes' : 'no';
           });
         });
         await chooseFromAccountMenu(page, switchToOpal);
@@ -643,6 +643,12 @@ for (const existing of [false, true]) {
         await expect(page.locator('input[name="serverInput"]')).toBeVisible();
         expect((await readSessionStore(page)).activeSessionId).toBeUndefined();
         expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
+        await expect(secondary.locator('html')).toHaveAttribute('data-test-refocused', 'no');
+        await page.getByRole('button', { name: switchToOpal }).click();
+        await expect(secondary.locator('html')).toHaveAttribute('data-test-refocused', 'yes');
+        await expect(page.locator('input[name="serverInput"]')).toBeVisible();
+        expect((await readSessionStore(page)).activeSessionId).toBeUndefined();
         await logoutAndReload(secondary);
         await expect.poll(() => separate()?.account).toBeUndefined();
         // Recovery can leave the sign-in page in Add account mode even with no active session.

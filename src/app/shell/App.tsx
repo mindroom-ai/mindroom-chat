@@ -66,21 +66,20 @@ function DesktopProfilesGate({
   const { userId, baseUrl } = session ?? {};
   useEffect(() => {
     let needsReport = true;
-    const report = () => {
-      if (!needsReport) return;
+    const report = async () => {
+      if (!needsReport || !profiles.reportAccount) return;
       needsReport = false;
-      void profiles.reportAccount(userId && baseUrl ? { userId, baseUrl } : null).then(
-        (result) => {
-          needsReport = !result.ok;
-        },
-        () => {
-          needsReport = true;
-        }
-      );
+      try {
+        const result = await profiles.reportAccount(userId && baseUrl ? { userId, baseUrl } : null);
+        needsReport = !result.ok;
+      } catch {
+        needsReport = true;
+      }
     };
-    report();
-    window.addEventListener('focus', report);
-    return () => window.removeEventListener('focus', report);
+    const onFocus = () => void report();
+    onFocus();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [profiles, userId, baseUrl]);
   // Subscribe before the desktop-only modal chunk loads. An early native menu action waits in the atom.
   useLayoutEffect(
@@ -95,9 +94,11 @@ function DesktopProfilesGate({
     [bridge]
   );
   return (
-    <Suspense fallback={null}>
-      <ProfilesHost bridge={bridge} profiles={profiles} />
-    </Suspense>
+    <ErrorBoundary fallback={null}>
+      <Suspense fallback={null}>
+        <ProfilesHost bridge={bridge} profiles={profiles} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -227,11 +228,7 @@ function App() {
     <JotaiProvider store={appJotaiStore}>
       {hasCustomTitlebar() && <div data-titlebar-drag="" aria-hidden="true" />}
       <AppTheme router={router}>
-        {bridge?.profiles && (
-          <ErrorBoundary fallback={null}>
-            <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />
-          </ErrorBoundary>
-        )}
+        {bridge?.profiles && <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />}
         <QueryClientProvider client={queryClient}>
           {/* One particle renderer for the sign-in pages and every splash in turn: a new one per
               screen would start black each time and restart its animation. */}

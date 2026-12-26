@@ -634,7 +634,7 @@
       "invalidImage": "Choisissez un fichier PNG ou JPEG de 10 Mo maximum, de 64 à 8192 pixels par côté.",
       "error": "L’action sur l’application distincte n’a pas abouti. Réessayez.",
       "openAccountAria": "Ouvrir {{name}} dans une application distincte",
-      "manage": "Applications séparées…",
+      "manage": "Applications distinctes…",
       "accountCopy": "Ce compte a sa propre application. Vérifiez cette application et ses messages chiffrés avant de supprimer cette copie.",
       "presets": {
         "teal": "Bleu-vert",

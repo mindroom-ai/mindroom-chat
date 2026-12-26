@@ -35,6 +35,10 @@ const buttonLabel = (label: string) => (
   </Text>
 );
 
+function revealSwitchError(node: HTMLElement | null) {
+  node?.scrollIntoView?.({ block: 'nearest' });
+}
+
 function AccountRow({
   account,
   accountNote,
@@ -128,7 +132,7 @@ export function AccountSwitcher({
             {t('accountSwitcher.description')}
           </Text>
           {error && (
-            <Text size="T200" role="alert">
+            <Text ref={revealSwitchError} size="T200" role="alert">
               {error}
             </Text>
           )}
