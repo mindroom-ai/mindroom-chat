@@ -49,7 +49,9 @@ export function ModelPickerStatus({
 }) {
   const { t } = useTranslation();
   const showLoading =
-    state.loading && (waitingForCatalog || (roomSetting && (!state.canMutate || !!state.error)));
+    state.loading &&
+    (roomSetting || state.models.length === 0) &&
+    (!state.canMutate || waitingForCatalog || Boolean(state.error));
   const showChecking = !roomSetting && state.loading && state.models.length > 0 && !state.canMutate;
   const quietStatus = !roomSetting && !showLoading && !state.pending && !state.error;
   const feedbackRef = useRef<HTMLDivElement>(null);
