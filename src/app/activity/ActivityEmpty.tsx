@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isDestinationReturnActive } from '../routes/historyStack';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
-import { ActivityList } from './ActivityList';
+import { ActivityNav } from './ActivityNav';
 
 /** The Activity section with no thread open: where the thread a row opens will show. */
 export function ActivityEmpty() {
@@ -15,7 +15,7 @@ export function ActivityEmpty() {
   if (phone && isDestinationReturnActive(location)) {
     return (
       <Page>
-        <ActivityList variant="page" />
+        <ActivityNav />
       </Page>
     );
   }
