@@ -41,7 +41,6 @@ import {
   type PluginThreadDraftView,
 } from '../navigation/conversationView';
 import {
-  composerReplyDraftAtom,
   forgetConversationComposerDraft,
   forgetConversationReply,
 } from '../composer/roomInputDrafts';
@@ -279,12 +278,10 @@ export function ThreadView({
   const { navigateRoomThread } = useRoomNavigate();
   const openFork = useCallback(
     (forkRootId: string) => {
-      // Clear the pane's reply before it shows the new thread.
-      store.set(composerReplyDraftAtom(roomId, view), undefined);
       navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
       return true;
     },
-    [navigateRoomThread, roomId, store, view]
+    [navigateRoomThread, roomId]
   );
 
   const focusConversation = useCallback(() => ReactEditor.focus(editor), [editor]);

@@ -249,6 +249,15 @@ test('a staged file stays in its fork draft when another fork is sent', async ({
   await expect(chip).toHaveCount(0);
   await composer(page).fill(BRANCH);
   await footer.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect
+    .poll(
+      () => {
+        const threadId = params(page).get('threadId');
+        return threadId?.startsWith('$') && threadId !== rootId ? threadId : undefined;
+      },
+      { timeout: TIMEOUT }
+    )
+    .toBeDefined();
   await expect(rowWith(page, BRANCH)).toBeVisible({ timeout: TIMEOUT });
   await expect.poll(() => params(page).get('forkAt'), { timeout: TIMEOUT }).toBeNull();
 
