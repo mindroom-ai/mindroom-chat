@@ -1,5 +1,11 @@
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, Menu, screen } from 'electron';
+import {
+  DESKTOP_ACCOUNT_LOGIN_PARAM,
+  type DesktopProfileRecord,
+} from '../../src/app/lib/desktopBridge';
+import { getMxIdLocalPart } from '../../src/app/lib/matrixIds';
+import { LOGIN_PATH } from '../../src/app/routes/paths';
 import { APP_ORIGIN } from './bundleProtocol';
 import { triggerPlainPaste } from './clipboardSource';
 import { macosTitlebarGeometry } from './macosTitlebar';
@@ -27,7 +33,10 @@ let meetingCaptureEnabled = false;
 let onMainContents: ((contents: Electron.WebContents) => void) | undefined;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
-type WindowProfile = { id: string; name: string; count: number; image: Electron.NativeImage };
+type WindowProfile = Pick<DesktopProfileRecord, 'id' | 'name' | 'account' | 'openedFor'> & {
+  count: number;
+  image: Electron.NativeImage;
+};
 let profile: (() => WindowProfile) | undefined;
 let baseTitle = '';
 let quitting = false;
@@ -98,6 +107,15 @@ export const updateWindowTitle = (): void => {
     active && (active.id !== 'default' || active.count > 1) ? `${title} — ${active.name}` : title
   );
 };
+
+export function initialWindowPath(profile?: Pick<DesktopProfileRecord, 'account' | 'openedFor'>) {
+  const launch = !profile?.account && profile?.openedFor;
+  if (!launch) return '/';
+  const query = new URLSearchParams({
+    [DESKTOP_ACCOUNT_LOGIN_PARAM]: getMxIdLocalPart(launch.userId) ?? '',
+  });
+  return `${LOGIN_PATH.replace(':server?/', encodeURIComponent(launch.server))}?${query}`;
+}
 
 export const showMainWindow = (): BrowserWindow => {
   const existing = getMainWindow();
@@ -312,6 +330,6 @@ export const showMainWindow = (): BrowserWindow => {
     if (process.platform !== 'darwin' && !quitting) app.quit();
   });
 
-  void win.loadURL(`${APP_ORIGIN}/`);
+  void win.loadURL(`${APP_ORIGIN}${initialWindowPath(active)}`);
   return win;
 };

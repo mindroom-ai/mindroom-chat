@@ -460,14 +460,20 @@ export const setActiveSession = (
  * Forgets an account. Removing the active one makes the most recently used remaining account
  * active. Returns the registry after the change.
  */
-export const removeSession = (sessionId: string, storage?: SessionStorage): SessionStore => {
+export const removeSession = (
+  sessionId: string,
+  storage?: SessionStorage,
+  isElsewhere: (session: StoredSession) => boolean = () => false
+): SessionStore => {
   const current = getSessionStore(storage);
   if (!current.sessions.some((session) => session.sessionId === sessionId)) return current;
 
   const sessions = current.sessions.filter((session) => session.sessionId !== sessionId);
   let { activeSessionId } = current;
   if (activeSessionId === sessionId) {
-    activeSessionId = [...sessions].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]?.sessionId;
+    activeSessionId = sessions
+      .filter((session) => !isElsewhere(session))
+      .sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]?.sessionId;
   }
   const next: SessionStore = {
     version: SESSION_STORE_VERSION,
