@@ -879,28 +879,63 @@ describe('sending after a thread model pick', () => {
     expect(store.get(modelDraftAtom(room))).toEqual([]);
   });
 
-  it.each(['unrelated join', 'agent leaves', 'viewer leaves'])(
-    'releases the message only if the switch is still valid after %s',
-    async (membership) => {
+  it.each(['stays in the room timeline', 'moves to another thread'])(
+    'restores the text and reply on a member change when the composer %s',
+    async (where) => {
       const { room, controller, send, ack, member } = await setupModelChange();
       const store = createStore();
-      controller.selectModel(room, modelThread, 'new', 'high');
-      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
-      await pressEnter();
-      leaveComposer();
-      const stillJoined = membership === 'unrelated join';
-      await act(async () => {
-        if (stillJoined) member('@jules:example.org', 'join');
-        else
-          member(membership === 'agent leaves' ? modelRouter : state.client!.getUserId()!, 'leave');
-      });
-      expect(store.get(pendingUploadSendsAtom).size).toBe(stillJoined ? 1 : 0);
-      await act(async () => ack());
-      expect(send).toHaveBeenCalledTimes(stillJoined ? 2 : 1);
-      expect(store.get(modelDraftAtom(room))).toEqual(stillJoined ? [] : followUpDraft);
-      expect(store.get(detachedDictationErrorAtom)?.kind).toBe(
-        stillJoined ? undefined : 'modelChangeNotConfirmed'
+      const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
+      const reply = {
+        userId: '@ren:example.org',
+        eventId: '$sketch',
+        body: 'Review the first sketch',
+        relation: { rel_type: RelationType.Thread, event_id: modelThread },
+      };
+      store.set(replyAtom, reply);
+      const draft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey(state.client!.getUserId()!, room.roomId)
       );
+      const editor = createDraftEditor(followUpDraft);
+      await mountComposer(undefined, { editor, room, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      const change = controller.pendingThreadChange(room.roomId, modelThread);
+      expect(change).toBeDefined();
+      await pressEnter();
+      expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+      expect(Editor.string(editor, [])).toBe('');
+      expect(send).toHaveBeenCalledTimes(1);
+
+      const moved = where === 'moves to another thread';
+      const otherThread = '$other';
+      const otherDraft = modelDraftAtom(room, otherThread);
+      const otherDocument = [
+        { type: 'paragraph', children: [{ text: 'Next sketch' }] },
+      ] satisfies Descendant[];
+      if (moved) {
+        store.set(otherDraft, otherDocument);
+        await mountComposer(otherDocument, { room, store, threadId: otherThread, view: VIEW });
+      }
+
+      await act(async () => member('@jules:example.org', 'join'));
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      await act(async () => ack());
+      expect(change?.isApplied()).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(store.get(draft)).toEqual(followUpDraft);
+      expect(store.get(replyAtom)).toEqual(reply);
+      if (moved) {
+        expect(store.get(otherDraft)).toEqual(otherDocument);
+        expect(store.get(detachedDictationErrorAtom)).toMatchObject({
+          kind: 'modelChangeNotConfirmed',
+          target: { kind: 'room', roomId: room.roomId },
+        });
+      } else {
+        expect(Editor.string(editor, [])).toBe(modelFollowUp);
+        expect(renderer!.root.findByType(RoomInputReplyPreview).props.replyDraft).toEqual(reply);
+        expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+          'wasn’t confirmed'
+        );
+      }
     }
   );
 

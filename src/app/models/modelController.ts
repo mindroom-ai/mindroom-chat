@@ -1311,9 +1311,7 @@ export class ModelController {
         error: undefined,
       });
       if (!catalog && scope.listeners.size) this.refreshScope(scope);
-      this.revalidateAfterCommand(scope);
     } else {
-      this.revalidateAfterCommand(scope);
       this.publish(scope, {
         pending: !!scope.send,
         error: result.error ?? 'Model selection rejected. Retry or use !model.',
@@ -1332,7 +1330,6 @@ export class ModelController {
     if (mayHaveSent) scope.needsRefresh = 'mutation';
     const forgetOfferChoice = mayHaveSent && !scope.catalogs.size;
     if (forgetOfferChoice) this.updateThreadOverrides(scope, [[command.runtime.id, null]], false);
-    this.revalidateAfterCommand(scope);
     this.publish(scope, {
       ...(forgetOfferChoice && { override: null, reasoning: null, selectionUnknown: true }),
       pending: !!scope.send,
@@ -1341,24 +1338,8 @@ export class ModelController {
     this.refresh(scope.room, scope.threadId);
   }
 
-  private revalidateAfterCommand(scope: Scope): void {
-    if (
-      [...scope.catalogs.values()].some(
-        (catalog) => !everyAgentJoined(this.mx, scope.room, roomCatalogOf(catalog))
-      )
-    ) {
-      // Membership revalidation must not revoke the confirmation a queued send is about to use.
-      this.invalidateAndRefresh(scope, true, true, scope.mutation);
-    }
-  }
-
   /** Drops what the scope verified; `shown` keeps an old button up, unable to mutate, meanwhile. */
-  private invalidate(
-    scope: Scope,
-    shown?: ModelPickerSnapshot,
-    keepDraft = false,
-    confirmedMutation?: symbol
-  ): void {
+  private invalidate(scope: Scope, shown?: ModelPickerSnapshot, keepDraft = false): void {
     this.cancelQuery(scope);
     clearTimeout(scope.retry);
     scope.generation += 1;
@@ -1366,7 +1347,7 @@ export class ModelController {
     // or revalidate a thread selection we previously learned from discovery.
     if (scope.send || scope.command?.eventId) scope.needsRefresh = 'mutation';
     else if (scope.catalogs.size) scope.needsRefresh ??= 'catalog';
-    scope.mutation = confirmedMutation;
+    scope.mutation = undefined;
     if (scope.command) {
       clearTimeout(scope.command.timer);
       scope.command.settleConfirmation();
@@ -1417,22 +1398,8 @@ export class ModelController {
     // Missing roster entries during lazy hydration are not evidence that an agent left.
     const { roomId, userId, membership } = member;
     if (membership !== 'join') {
-      // An offer that authorized an in-flight pick is still valid while its participants are.
-      const commandOffers = new Set<RoomCatalog>();
-      this.scopes.forEach((scope) => {
-        const command = scope.command;
-        if (
-          scope.room.roomId === roomId &&
-          command?.offer &&
-          hasJoinedModelAgent(this.mx, scope.room, command.runtime, command.agentUserIds)
-        )
-          commandOffers.add(command.offer);
-      });
-      const keep = (catalog: RoomCatalog) =>
-        commandOffers.has(catalog) ||
-        (userId !== this.userId &&
-          userId !== catalog.runtime.userId &&
-          !catalog.agentUserIds.includes(userId));
+      const keep = ({ runtime, agentUserIds }: RoomCatalog) =>
+        userId !== this.userId && userId !== runtime.userId && !agentUserIds.includes(userId);
       this.pruneRoomCatalogs(roomId, keep, false);
     }
     this.scopes.forEach((scope) => {
@@ -1468,19 +1435,7 @@ export class ModelController {
   };
 
   /** `keepUnshown`: a membership change, after which a thread no composer shows keeps its button. */
-  private invalidateAndRefresh(
-    scope: Scope,
-    keepUnshown = false,
-    keepDraft = keepUnshown,
-    confirmedMutation?: symbol
-  ): void {
-    const command = scope.command;
-    if (
-      keepUnshown &&
-      command &&
-      hasJoinedModelAgent(this.mx, scope.room, command.runtime, command.agentUserIds)
-    )
-      return;
+  private invalidateAndRefresh(scope: Scope, keepUnshown = false, keepDraft = keepUnshown): void {
     // Revalidate behind a shown button while its runtime and one of its agents stay joined, and
     // behind a button no composer shows while each of its runtimes and all their agents do.
     const shown = scope.listeners.size > 0;
@@ -1495,8 +1450,7 @@ export class ModelController {
     this.invalidate(
       scope,
       keep ? { ...scope.snapshot, ...(!intact && { inherited: [] }) } : undefined,
-      keepDraft,
-      confirmedMutation
+      keepDraft
     );
     if (keep) scope.kept = kept;
     if (
