@@ -139,8 +139,9 @@ describe('CommandPaletteList', () => {
     });
     const [from, to] = renderer.root.findAllByProps({ role: 'option' });
     const at = { clientX: 100, clientY: 20 };
-    from!.props.onPointerMove({ ...at, pointerType: 'mouse' });
-    to!.props.onPointerMove({ ...at, pointerType: 'mouse' });
+    const pointer = { ...at, clientY: 20.6, pointerType: 'mouse' };
+    from!.props.onPointerMove(pointer);
+    to!.props.onPointerMove(pointer);
     expect(onHighlight.mock.calls).toEqual([[first.id]]);
     to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'mouse' } });
     expect(onSelect).not.toHaveBeenCalled();

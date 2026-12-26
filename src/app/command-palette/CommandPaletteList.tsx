@@ -518,8 +518,9 @@ export function CommandPaletteList({
                       (!pointer || pointer === 'mouse') &&
                       at?.id &&
                       at.id !== item.id &&
-                      at.x === event.clientX &&
-                      at.y === event.clientY
+                      // Click coordinates can lose the fractional part of pointer coordinates.
+                      Math.floor(at.x) === Math.floor(event.clientX) &&
+                      Math.floor(at.y) === Math.floor(event.clientY)
                     )
                       return;
                     onSelect(item);
