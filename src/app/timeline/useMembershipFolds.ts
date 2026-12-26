@@ -128,10 +128,9 @@ export const useMembershipFolds = ({
 };
 
 /**
- * The window in the room's rows (`rowRange`) for the window the timeline's state counts in loaded
- * rows, and the loaded rows that window stands for (`loadedRange`): the state's window, or wider
- * by the closed folds it starts or ends inside. The row window stays the same object while it
- * names the same rows, as the state's window does.
+ * Map the range resolved from timeline anchors (`stateRange`) to the room's rows (`rowRange`).
+ * `loadedRange` is the loaded range those rows cover, widened if either edge cuts through a
+ * closed fold. The row range keeps its identity while its bounds are unchanged.
  */
 export const useRoomRowWindow = (
   projection: RoomRowProjection,

@@ -35,8 +35,13 @@ const makeLinkedTimeline = () => {
 
 describe('timeline pagination helpers', () => {
   const rows = ['$old', '$first', '$middle', '$last', '$new'].map(makeEvent);
-  const shown = (next: typeof rows, window = getEmptyTimeline().window, live = true) => {
-    const { start, end } = resolveTimelineWindow(window, next, live, 2);
+  const shown = (
+    next: typeof rows,
+    window = getEmptyTimeline().window,
+    live = true,
+    classic = false
+  ) => {
+    const { start, end } = resolveTimelineWindow(window, next, live, 2, classic);
     return next.slice(start, end).map((row) => row.getId());
   };
 
@@ -48,21 +53,28 @@ describe('timeline pagination helpers', () => {
     expect(shown([], window)).toEqual([]);
   });
 
-  it('keeps the opposite edge and takes the nearest survivors in chain order', () => {
-    const window = anchorTimelineWindow(rows, { start: 1, end: 4 }, false);
-    expect(
-      shown(
-        rows.filter((row) => row !== rows[1]),
-        window
-      )
-    ).toEqual(['$middle', '$last']);
-    expect(
-      shown(
-        rows.filter((row) => row !== rows[3]),
-        window
-      )
-    ).toEqual(['$first', '$middle']);
-  });
+  it.each([false, true])(
+    'keeps the opposite edge and takes the nearest survivors in chain order (Classic: %s)',
+    (classic) => {
+      const window = anchorTimelineWindow(rows, { start: 1, end: 4 }, false);
+      expect(
+        shown(
+          rows.filter((row) => row !== rows[1]),
+          window,
+          true,
+          classic
+        )
+      ).toEqual(['$middle', '$last']);
+      expect(
+        shown(
+          rows.filter((row) => row !== rows[3]),
+          window,
+          true,
+          classic
+        )
+      ).toEqual(['$first', '$middle']);
+    }
+  );
 
   it.each([false, true])(
     'keeps a stationary own-send anchor when an intervening row becomes visible (echo in batch: %s)',

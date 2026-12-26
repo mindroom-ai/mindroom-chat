@@ -134,8 +134,8 @@ export const resolveTimelineWindow = (
   const window = committedTimelineWindow(source);
   const { anchors, pending, beforePendingStart, afterPendingEnd } = window;
   const latest = () => ({ start: Math.max(rows.length - limit, 0), end: rows.length });
-  if (!anchors.length || (classic && !window.classic)) return latest();
   const follows = isRoomTimelineAtLiveEnd(liveLinked, window.followEnd);
+  if (!anchors.length || (follows && classic && !window.classic)) return latest();
   const withRevealedAudits = (start: number) => {
     // Reveal startup audits adjoining the opening edge, not history beyond them.
     while (start > 0 && window.awaitingAudits?.includes(rows[start - 1]!)) start -= 1;
