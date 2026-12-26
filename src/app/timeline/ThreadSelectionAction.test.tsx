@@ -463,7 +463,33 @@ it('replaces the quote when a new selection settles', async () => {
   );
 });
 
-it('replaces the quote after a mouse press when WebKit reuses the Range', async () => {
+it('stays dismissed after an inside click that keeps the selection and a streamed edit', async () => {
+  const scroll = scroller(row('$owner', '$reply', 'Selected text'));
+  render(<ThreadSelectionAction scroller={scroll} room={room} onAsk={vi.fn()} />);
+  const text = bodies(scroll)[0]!.firstChild as Text;
+  const timestamp = scroll.querySelector('header')!;
+  select(text, text);
+  const selection = document.getSelection()!;
+  const range = selection.getRangeAt(0);
+  selectionChanged();
+  await askButton();
+
+  fireEvent.pointerDown(timestamp, { pointerType: 'mouse', button: 0 });
+  expect(screen.queryByRole('button', askName)).toBeNull();
+  fireEvent.pointerUp(timestamp, { pointerType: 'mouse', button: 0 });
+  await nextFrame();
+  const actionAfterRelease = screen.queryByRole('button', askName);
+
+  text.appendData(' keeps streaming');
+  expect(selection.getRangeAt(0)).toBe(range);
+  expect(selection.toString()).toBe('Selected text');
+  selectionChanged();
+  await nextFrame();
+  expect(actionAfterRelease).toBeNull();
+  expect(screen.queryByRole('button', askName)).toBeNull();
+});
+
+it('replaces the quote after a new mouse selection when WebKit reuses the Range', async () => {
   const scroll = scroller(
     row('$owner', '$before', 'Old text'),
     row('$owner', '$after', 'New text')
@@ -478,6 +504,7 @@ it('replaces the quote after a mouse press when WebKit reuses the Range', async 
   await askButton();
 
   fireEvent.pointerDown(after!.parentElement!, { pointerType: 'mouse', button: 0 });
+  fireEvent(after!.parentElement!, new Event('selectstart', { bubbles: true, cancelable: true }));
   range.setStart(after!, 0);
   range.setEnd(after!, 'New text'.length);
   expect(selection.getRangeAt(0)).toBe(range);

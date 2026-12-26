@@ -111,6 +111,25 @@ async function selectBody(locator: Locator) {
   });
 }
 
+async function dragToSelectReply(page: Page, reply: Locator) {
+  await reply.scrollIntoViewIfNeeded();
+  const [start, end] = await reply.evaluate((element) => {
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    const point = (offset: number, trailing: boolean) => {
+      range.setStart(text, offset);
+      range.setEnd(text, offset + 1);
+      const rect = range.getBoundingClientRect();
+      return { x: trailing ? rect.right - 0.5 : rect.left + 0.5, y: rect.y + rect.height / 2 };
+    };
+    return [point(0, false), point(text.textContent!.length - 1, true)] as const;
+  });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await page.mouse.up();
+}
+
 test('asks in the main column while the parent stays live beside it', async ({ page }) => {
   test.setTimeout(240_000);
   const { rootId, replyId, agentMessage } = await setup(page);
@@ -128,9 +147,30 @@ test('asks in the main column while the parent stays live beside it', async ({ p
     await shot(page, 'desktop-dark-action');
     await page.emulateMedia({ colorScheme: 'light' });
   }
+  const selectedText = () => page.evaluate(() => window.getSelection()?.toString());
+  expect(await selectedText()).toBe(streamText);
+  await row(parent(page), replyId).locator('time').click();
+  expect(await selectedText()).toBe(streamText);
+  await expect(askAction).toHaveCount(0);
+
   const growing = 'The fern needs shade. It also likes humidity.';
   await agentMessage(edit(replyId, growing));
   await expect(streaming).toHaveText(growing);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
+  await expect(askAction).toHaveCount(0);
+
+  await row(parent(page), replyId).focus();
+  await dragToSelectReply(page, streaming);
+  expect(await selectedText()).toBe(growing);
+  await expect(askAction).toBeVisible();
+  const later = `${growing} Check the soil.`;
+  await agentMessage(edit(replyId, later));
+  await expect(streaming).toHaveText(later);
   await expect(askAction).toBeVisible();
   for (let tab = 0; tab < 12; tab += 1) {
     await page.keyboard.press('Tab');
@@ -142,14 +182,14 @@ test('asks in the main column while the parent stays live beside it', async ({ p
 
   await expect.poll(() => new URL(page.url()).searchParams.get('forkAt')).toBe(replyId);
   const ask = composer(parent(page));
-  await expect(ask.locator('blockquote')).toHaveText(streamText);
+  await expect(ask.locator('blockquote')).toHaveText(growing);
   await expect(ask).toBeFocused();
   await expect(composer(side(page))).toHaveText('Keep this parent draft');
-  await expect(body(side(page), replyId)).toHaveText(growing);
-  const finished = `${growing} Keep it away from the heater.`;
+  await expect(body(side(page), replyId)).toHaveText(later);
+  const finished = `${later} Keep it away from the heater.`;
   await agentMessage(edit(replyId, finished, 'completed'));
   await expect(body(side(page), replyId)).toHaveText(finished);
-  await expect(ask.locator('blockquote')).toHaveText(streamText);
+  await expect(ask.locator('blockquote')).toHaveText(growing);
   await shot(page, 'desktop-after-ask');
 
   const sent = page.waitForResponse(

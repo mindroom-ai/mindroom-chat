@@ -195,7 +195,6 @@ export function ThreadSelectionAction({
       if (!(event.target instanceof Node) || button.current?.contains(event.target)) return;
       dismiss();
       if (!scroller.contains(event.target)) return;
-      previous = undefined; // Older WebKit reuses the Range for a new drag.
       dragging = event.pointerType === 'mouse' && event.button === 0;
     };
     const release = () => {
@@ -209,7 +208,12 @@ export function ThreadSelectionAction({
         if (keyboardMove) schedule();
       }
     };
+    // Older WebKit reuses the Range for a new drag.
+    const startSelection = () => {
+      previous = undefined;
+    };
     doc.addEventListener('selectionchange', schedule, { signal });
+    doc.addEventListener('selectstart', startSelection, capture);
     doc.addEventListener('pointerdown', begin, capture);
     for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, release, capture);
     doc.addEventListener('keydown', keyDown, capture);
