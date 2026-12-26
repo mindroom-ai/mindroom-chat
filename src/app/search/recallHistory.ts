@@ -93,6 +93,7 @@ export function startRecallHistory(
   let ignored = new Set(mx.getIgnoredUsers());
   let scheduled = false;
   let scanning: RoomScan | undefined;
+  const discardedRooms = new Set<RoomScan>();
   const removes = new Set<string>();
   const roomCurrent = (scan: RoomScan) =>
     !signal.aborted &&
@@ -140,6 +141,7 @@ export function startRecallHistory(
   };
   const dropRoom = (scan: RoomScan) => {
     if (scanning === scan) scanning = undefined;
+    discardedRooms.delete(scan);
     rooms.delete(scan.room.roomId);
     scan.stopTitles();
     scan.sources.stop();
@@ -292,7 +294,7 @@ export function startRecallHistory(
   };
 
   let retry: number | undefined;
-  const schedule = (yielded?: RoomScan) => {
+  const schedule = () => {
     if (scheduled || signal.aborted) return;
     window.clearTimeout(retry);
     const now = Date.now();
@@ -305,19 +307,19 @@ export function startRecallHistory(
       if (Number.isFinite(next)) retry = window.setTimeout(schedule, next - now);
       return;
     }
-    const pending = ready.find((scan) => scan.ready && scan.pending.size);
-    if (yielded || (!pending && (!scanning || !ready.includes(scanning)))) {
-      const choices =
-        yielded && ready.length > 1 ? ready.filter((scan) => scan !== yielded) : ready;
+    const others = discardedRooms.size ? ready.filter((scan) => !discardedRooms.has(scan)) : ready;
+    if (!others.length) discardedRooms.clear();
+    const choices = others.length ? others : ready;
+    const pending = choices.find((scan) => scan.ready && scan.pending.size);
+    if (!pending && (!scanning || !choices.includes(scanning)))
       scanning = choices.reduce((latest, next) =>
         next.room.getLastActiveTimestamp() > latest.room.getLastActiveTimestamp() ? next : latest
       );
-    }
     const scan = pending ?? scanning!;
     scheduled = true;
     const run = async () => {
       const ids = [...scan.pending].slice(0, PAGE);
-      let yielded = false;
+      let discarded: boolean | undefined;
       try {
         if (!roomCurrent(scan)) {
           if (rooms.get(scan.room.roomId) === scan) refreshRooms();
@@ -325,29 +327,24 @@ export function startRecallHistory(
         }
         if (ids.length) {
           ids.forEach((id) => scan.pending.delete(id));
-          if (!(await process(scan, ids)) && roomCurrent(scan))
-            ids.forEach((id) => scan.pending.add(id));
+          discarded = !(await process(scan, ids));
+          if (discarded && roomCurrent(scan)) ids.forEach((id) => scan.pending.add(id));
         } else if (scan.cursor !== null) {
           if (!scan.cursor) await ensureThreadSummaryStateLoaded(sessionId, scan.room.roomId);
           const after = scan.cursor;
-          const epoch = scan.epoch;
           const page = await enqueueRecallHistoryScan(sessionId, () =>
             roomCurrent(scan)
               ? loadRoomOfflineEventBatch(sessionId, scan.room.roomId, after, PAGE, true)
               : Promise.resolve(undefined)
           );
           // The cursor enumerates IDs; only the cross-scope reader resolves their revisions.
-          if (
-            page &&
-            roomCurrent(scan) &&
-            epoch === scan.epoch &&
-            (await process(
+          if (page && roomCurrent(scan)) {
+            discarded = !(await process(
               scan,
               page.events.flatMap(({ event_id }) => (event_id ? [event_id] : []))
-            ))
-          ) {
-            scan.cursor = page.nextEventId ?? null;
-          } else yielded = true;
+            ));
+            if (!discarded) scan.cursor = page.nextEventId ?? null;
+          }
         }
         // A standalone edit can sort after its original. Publish once the local
         // cursor and queued changes drain, independently of server coverage.
@@ -370,10 +367,12 @@ export function startRecallHistory(
           scan.retryAt = Date.now() + (scan.retryAt === undefined ? 1000 : 15000);
         }
       } finally {
+        if (discarded === false) discardedRooms.clear();
+        else if (discarded && roomCurrent(scan)) discardedRooms.add(scan);
         scheduled = false;
         if (!signal.aborted) {
           changed();
-          schedule(yielded ? scan : undefined);
+          schedule();
         }
       }
     };

@@ -94,7 +94,7 @@ const coldRoom = (roomId: string) => {
   return { mx, room: room! };
 };
 
-it('finishes the most active room first and skips a room waiting for retry', async () => {
+it('uses the active room’s cursor page after a live change and skips a room waiting for retry', async () => {
   const older = '!older:example.test';
   const recent = '!recent:example.test';
   const retrying = '!retrying:example.test';
@@ -102,7 +102,9 @@ it('finishes the most active room first and skips a room waiting for retry', asy
   rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
   const scanned: string[] = [];
   vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(
-    async (_session, room, after) => {
+    async (session, room, after) => {
+      if (room === recent && !scanned.includes(room))
+        cacheChanges.notifyHistoryCacheChange(session, { roomId: room, ids: ['$live'] });
       scanned.push(room);
       if (room === retrying) throw Error('Cache unavailable');
       return { events: [], roomScopeIds: new Set(), nextEventId: after ? undefined : '$next' };
@@ -116,42 +118,60 @@ it('finishes the most active room first and skips a room waiting for retry', asy
   }
 });
 
-it.each(['cursor', 'projection'] as const)(
-  'makes a quieter room searchable even when a busier room changes on every %s read',
-  async (phase) => {
-    const session = `busy-scan-${phase}`;
+it.each(['one unfinished', 'one ready', 'two unfinished'] as const)(
+  'makes a quiet room searchable despite repeated batch invalidations (%s)',
+  async (scenario) => {
+    const session = `busy-scan-${scenario}`;
     const busy = '!busy:example.test';
     const quiet = '!quiet:example.test';
-    const { mx, rooms } = setup(quiet, busy);
+    const busyRooms = scenario === 'two unfinished' ? [busy, '!also-busy:example.test'] : [busy];
+    const { mx, rooms } = setup(quiet, ...busyRooms);
     rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
-    const rows = new Map([busy, quiet].map((id) => [id, raw(id, '$saved', 'Saved history')]));
-    const changeBusy = () =>
-      cacheChanges.notifyHistoryCacheChange(session, { roomId: busy, ids: ['$live'] });
-    const cursor = vi
-      .spyOn(repository, 'loadRoomOfflineEventBatch')
-      .mockImplementation(async (_session, roomId) => {
-        if (roomId === busy && phase === 'cursor') changeBusy();
-        return { events: [rows.get(roomId)!], roomScopeIds: new Set() };
+    if (scenario === 'one unfinished')
+      await rooms[1]!.addLiveEvents([new MatrixEvent(raw(busy, '$live', 'Live history'))], {
+        addToState: false,
       });
+    const saved = (roomId: string) => raw(roomId, '$saved', 'Saved history');
+    const change = (roomId: string) =>
+      cacheChanges.notifyHistoryCacheChange(session, { roomId, ids: ['$live'] });
+    const interrupted = new Set<string>();
+    let streaming = scenario !== 'one ready';
+    vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(
+      async (_session, roomId) => ({
+        events: [saved(roomId)],
+        roomScopeIds: new Set(),
+      })
+    );
     vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
       async (_session, roomId, ids) => {
-        if (!ids.includes('$saved')) return new Map();
-        if (roomId === busy && phase === 'projection') changeBusy();
-        return new Map([['$saved', rows.get(roomId)!]]);
+        if (streaming && busyRooms.includes(roomId)) {
+          interrupted.add(roomId);
+          change(roomId);
+        }
+        return ids.includes('$saved') ? new Map([['$saved', saved(roomId)]]) : new Map();
       }
     );
-    const history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn());
+    const beforeQuiet = vi.fn();
+    const history = startRecallHistory(
+      mx,
+      session,
+      vi.fn(),
+      ({ roomId }) => {
+        if (roomId === busy && !streaming) {
+          streaming = true;
+          change(busy);
+        }
+        if (roomId === quiet) beforeQuiet([...interrupted]);
+      },
+      vi.fn()
+    );
     try {
-      const searchable = () =>
-        [...history.entries.values()].filter(history.current).map(({ roomId }) => roomId);
-      await vi.waitFor(() => expect(searchable()).toEqual([quiet]));
       await vi.waitFor(() =>
-        expect(cursor.mock.calls.map(([, roomId]) => roomId).slice(0, 3)).toEqual([
-          busy,
-          quiet,
-          busy,
-        ])
+        expect(
+          [...history.entries.values()].filter(history.current).map(({ roomId }) => roomId)
+        ).toContain(quiet)
       );
+      expect(beforeQuiet).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining(busyRooms));
     } finally {
       history.stop();
     }
