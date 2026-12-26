@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { createThreadFixture, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import { openMessageMenu } from '../helpers/messageMenu';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -198,3 +199,75 @@ test(
     await expect(rowById(page, forkId)).toContainText(BRANCH);
   }
 );
+
+test('a staged file stays in its fork draft when another fork is sent', async ({ page }) => {
+  test.skip(
+    !(await disposableHomeserverIsUp()),
+    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
+  );
+  test.setTimeout(240_000);
+  const { username, accessToken } = await registerDisposableUser(
+    `fork_files_${Date.now().toString(36)}_${test.info().project.name}`,
+    PASSWORD
+  );
+  const {
+    roomId,
+    rootId,
+    replyId: firstId,
+  } = await createThreadFixture(HOMESERVER, accessToken, {
+    name: 'Fork draft files',
+    rootBody: ROOT,
+    replyBody: FIRST,
+  });
+  const secondId = await sendRoomMessage(HOMESERVER, accessToken, roomId, replyTo(rootId, SECOND));
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+
+  const forkAt = async (eventId: string, word: string) => {
+    const row = rowById(page, eventId);
+    await expect(row).toBeVisible({ timeout: TIMEOUT });
+    await openMessageMenu(page, row, word, false);
+    await page.getByRole('menuitem', { name: 'Fork from here', exact: true }).click();
+    await expect.poll(() => params(page).get('forkAt'), { timeout: TIMEOUT }).toBe(eventId);
+  };
+  const footer = column(page).locator('[data-footer-of="thread"]');
+  const filename = 'trip-notes.txt';
+  const chip = footer.getByTitle(filename, { exact: true });
+  await forkAt(firstId, 'cheapest');
+  await setComposerFiles(
+    page,
+    { name: filename, mimeType: 'text/plain', buffer: Buffer.from('Notes') },
+    footer
+  );
+  await expect(chip).toBeVisible({ timeout: TIMEOUT });
+
+  await page.goBack();
+  await expect.poll(() => params(page).get('threadId'), { timeout: TIMEOUT }).toBe(rootId);
+  await expect.poll(() => params(page).get('forkAt'), { timeout: TIMEOUT }).toBeNull();
+  await expect(chip).toHaveCount(0);
+  await forkAt(secondId, 'hotel');
+  await expect(chip).toHaveCount(0);
+  await composer(page).fill(BRANCH);
+  await footer.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(rowWith(page, BRANCH)).toBeVisible({ timeout: TIMEOUT });
+  await expect.poll(() => params(page).get('forkAt'), { timeout: TIMEOUT }).toBeNull();
+
+  const { chunk } = await matrixFetch<{ chunk: { content: Record<string, unknown> }[] }>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/messages?dir=b&limit=30`,
+    { accessToken }
+  );
+  expect(chunk.map(({ content }) => content)).toContainEqual(
+    expect.objectContaining({
+      body: BRANCH,
+      msgtype: 'm.text',
+      'io.mindroom.fork': { thread_id: rootId, event_id: secondId },
+    })
+  );
+  expect(chunk.some(({ content }) => content.msgtype === 'm.file')).toBe(false);
+
+  await page.goBack();
+  await expect.poll(() => params(page).get('threadId'), { timeout: TIMEOUT }).toBe(rootId);
+  await forkAt(firstId, 'cheapest');
+  await expect(chip).toBeVisible({ timeout: TIMEOUT });
+});
