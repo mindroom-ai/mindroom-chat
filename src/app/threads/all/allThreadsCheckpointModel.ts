@@ -649,14 +649,15 @@ export const createCheckpointRoomReader = (
       record?.status.hasPendingSend ||
       record?.status.hasFailedSend
     )
-      return fact && provenRead
+      return retainedFact && provenRead
         ? {
             entry,
             local,
+            // The saved count stays paired with the listing it already accounts for.
             next: {
-              fact: { ...fact, unreadReply: undefined },
-              local: restored,
-              replies: evidence.observation,
+              fact: { ...retainedFact, unreadReply: undefined },
+              local: detachedEvents,
+              replies: previous,
             },
           }
         : { entry, local };

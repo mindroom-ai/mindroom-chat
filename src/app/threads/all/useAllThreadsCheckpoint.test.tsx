@@ -4539,7 +4539,11 @@ it.each(['all', 'space'] as const)(
     act(() => checkpoint().refresh?.());
     expect(checkpoint().roots?.size).toBe(0);
     expect(checkpoint().entries[0]?.isUnread).toBe(false);
-    await waitFor(async () => expect((await savedRow())?.unreadReply).toBeUndefined());
+    await waitFor(async () => {
+      const row = await savedRow();
+      expect(row?.indexed).toBe(true);
+      expect(row?.unreadReply).toBeUndefined();
+    });
   }
 );
 
@@ -4646,6 +4650,62 @@ it.each([true, false])(
     setThreadReceiptFailed(mx, room, '$answer', true);
     act(() => result.current.refresh?.());
     expect(result.current.entries[0]?.isUnread).toBe(true);
+  }
+);
+
+it.each([true, false])(
+  'keeps the listed reply count after saving that a reply was read (all: %s)',
+  async (global) => {
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...fact('$root', 'Orchard bench'),
+        indexed: true,
+        replyCount: 1,
+        confirmedCount: { eventId: '$first', ts: 150 },
+        unreadReply: { eventId: '$first', ts: 150 },
+        replyTs: 150,
+        replyId: '$first',
+      },
+    ]);
+    const { mx, roomById, scrollMemory } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const answer = reply('$answer', 200, 'Use compost');
+    listRoot(room, root(), answer, 5);
+    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+    await loadRoomThreads(room);
+    // Another device read all five replies before this one listed the thread.
+    onTestFinished(keepUnthreadedReceiptEvents(room.client));
+    const receipt = new MatrixEvent({
+      type: 'm.receipt',
+      content: { $answer: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+    });
+    room.client.emit(RoomEvent.Receipt, receipt, room);
+    const { result } = renderHook(() =>
+      useAllThreadsCheckpoint({
+        mx,
+        roomById,
+        live: [],
+        paused: false,
+        global,
+        scrollMemory,
+        scopeKey: String(global),
+        roomsVersion: { metadata: 0 },
+      })
+    );
+    const card = () => {
+      const entry = result.current.entries[0];
+      return { count: entry?.threadRecord.presentation.messageCount, isUnread: entry?.isUnread };
+    };
+    await waitFor(() => expect(result.current.restored).toBe(true));
+    act(() => result.current.refresh?.());
+    expect(card()).toEqual({ count: 5, isUnread: false });
+    await waitFor(async () => {
+      const row = await savedRow();
+      expect(row?.indexed).toBe(true);
+      expect(row?.unreadReply).toBeUndefined();
+    });
+    act(() => result.current.onListed?.(room));
+    expect(card()).toEqual({ count: 5, isUnread: false });
   }
 );
 
