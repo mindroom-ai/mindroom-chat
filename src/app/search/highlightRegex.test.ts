@@ -27,6 +27,32 @@ describe('makeHighlightRegex', () => {
     expect(marked('alpha_be be-gamma `al`.', ['al', 'be'])).toEqual(['6:be', '9:be', '19:al']);
   });
 
+  it('marks CJK substrings, including single characters and Katakana vowel marks', () => {
+    const body = '你的测试 我给你驳回了 需要补充材料';
+    expect(marked(body, [' 我给你驳回 ', '了'])).toEqual(['5:我给你驳回', '10:了']);
+    expect(marked('新しいサーバー設定です', ['サーバー'])).toEqual(['3:サーバー']);
+  });
+
+  it.each([
+    ['bug', '2:bug'],
+    ['修复', '0:修复'],
+    ['修复bug', '0:修复bug'],
+  ])('finds %s in mixed-script text', (word, match) => {
+    expect(marked('修复bug了', [word])).toEqual([match]);
+  });
+
+  it('still requires whole words at spaced-script edges of a highlight', () => {
+    expect(marked('修复debug了 修复bugs', ['bug', '修复bug'])).toEqual([]);
+    expect(marked('debug修复 bug修复了', ['bug修复'])).toEqual(['8:bug修复']);
+    expect(marked('한글을 한글', ['한글'])).toEqual(['4:한글']);
+  });
+
+  it('does not require boundaries at supplementary CJK endpoints', () => {
+    expect(marked('a\u{20000}\u{2EBF0}b', ['\u{20000}\u{2EBF0}'])).toEqual([
+      '1:\u{20000}\u{2EBF0}',
+    ]);
+  });
+
   it('matches regardless of case', () => {
     expect(marked('Gamma GAMMA gAmMa', ['gamma'])).toEqual(['0:Gamma', '6:GAMMA', '12:gAmMa']);
   });
@@ -63,6 +89,10 @@ describe('makeHighlightRegex', () => {
 });
 
 describe('findFirstHighlight', () => {
+  it('finds the first CJK substring in continuous text', () => {
+    expect(findFirstHighlight('先测试再修复最后发布', ['修复', '测试'])).toBe(1);
+  });
+
   it('finds the first whole-word match of any highlight, or -1', () => {
     expect(findFirstHighlight('alpha_beta gamma be al', ['al', 'be'])).toBe(17);
     expect(findFirstHighlight('alpha_beta', ['al', 'be'])).toBe(-1);

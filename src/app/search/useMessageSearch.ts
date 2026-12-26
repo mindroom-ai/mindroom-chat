@@ -13,6 +13,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
+import { splitSearchTerms } from './searchWords';
 
 /** One server search hit with the messages around it. */
 export type ResultItem = {
@@ -97,19 +98,15 @@ const bodyOf = (content: unknown): string => {
   return typeof body === 'string' ? body : '';
 };
 
-/** The words of a search term, as the server splits them: at anything but a letter or digit. */
-const searchTermWords = (term: string): string[] =>
-  term.split(/[^\p{Alphabetic}\p{N}]+/u).filter(Boolean);
-
 /**
  * Drops hits the server found in a message's first text that its latest edit no longer has.
  * Servers index each event as it was sent, so an agent's reply that began as "Thinking..." stays a
- * hit for "Thinking" after it was edited to its answer. Both texts are read as the server reads
- * them, by whole words. A hit whose own text does not have any of the term's words (the server
- * may stem words) is kept, since there is nothing to compare.
+ * hit for "Thinking" after it was edited to its answer. Compare both texts by whole words and
+ * CJK substrings. A hit whose original text does not match any term (the server may stem words)
+ * is kept, since there is nothing to compare.
  */
 export const dropEditedAwayResults = (results: ISearchResult[], term: string): ISearchResult[] => {
-  const words = searchTermWords(term);
+  const words = splitSearchTerms(term);
   if (words.length === 0) return results;
   const has = (text: string) => findFirstHighlight(text, words) >= 0;
   return results.filter((result) => {

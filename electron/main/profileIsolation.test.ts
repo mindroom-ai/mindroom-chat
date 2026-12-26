@@ -16,7 +16,7 @@ const spies = vi.hoisted(() => ({
   accessHandlers: vi.fn(),
   quickCapture: vi.fn(() => ({ toggle: vi.fn(), flushState: vi.fn() })),
   helper: vi.fn(),
-  updater: vi.fn(() => ({
+  updater: vi.fn((..._args: Parameters<typeof import('./updater').startUpdater>) => ({
     readyVersion: spies.readyVersion,
     check: vi.fn(),
     install: spies.install,
@@ -78,6 +78,7 @@ vi.mock('./ipc', () => ({
   registerDebugModeHandler: vi.fn(),
 }));
 vi.mock('./profiles', (importOriginal) => importOriginal());
+vi.mock('./updateHud', () => ({ launchUpdateHud: vi.fn() }));
 vi.mock('./profileIcons', () => ({
   createProfileIcons: () => ({ get: () => ({}), refresh: () => false }),
 }));
@@ -171,7 +172,7 @@ function fixture(
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
-    screen: { getAllDisplays: () => [] },
+    screen: { getAllDisplays: () => [], getDisplayMatching: () => ({ id: 1 }) },
     dialog: { showMessageBox },
     autoUpdater: { on: spies.nativeUpdateEvent },
     powerMonitor: { on: spies.power },
@@ -583,6 +584,7 @@ it.each(['malformed JSON', '{"version":2}', null])(
       fs.mkdirSync(registry.dir);
       if (contents === null) fs.mkdirSync(registry.file);
       else fs.writeFileSync(registry.file, contents);
+      fs.writeFileSync(path.join(registry.dir, '.reopen-after-update.json'), '["work"]');
       vi.stubEnv('MINDROOM_DESKTOP_AUTO_LAUNCH_PROFILES', '1');
       await import('./index');
 
@@ -693,66 +695,201 @@ it('blocks an explicit update with an unlisted secondary without waiting for the
   }
 });
 
-it('checks meeting work before secondary shutdown and rechecks update readiness after it', async () => {
-  const { showMessageBox, close } = fixture(true);
-  try {
-    let finishShutdown!: (closed: boolean) => void;
-    const shutdown = new Promise<boolean>((resolve) => {
-      finishShutdown = resolve;
-    });
-    const closeSecondaries = vi.fn(async () => true);
-    const capturePending = vi.fn(async () => false).mockResolvedValueOnce(true);
-    const { createPrimaryServices } = await import('./primaryServices');
-    const services = createPrimaryServices({
-      isTest: false,
-      systemVersion: '',
-      mainOwners: () => [],
-      openUrl: async () => undefined,
-      focusMainWindow: vi.fn(),
-      openDesktopAccessSettings: vi.fn(),
-      prepareForQuit: vi.fn(),
-      capturePending,
-      releaseIdleMeeting: vi.fn(async () => true),
-      closeSecondaries,
-      hasRunningSecondaries: () => true,
-      onUpdateStatusChange: vi.fn(),
-    });
-    try {
-      spies.readyVersion.mockReturnValue('2026.12.12');
-      const install = spies.ipc.mock.calls.find(
-        ([channel]) => channel === 'desktop:update-install'
-      )![3];
-      showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
-      await expect(
-        Promise.race([install(), setImmediate('warning still open')])
-      ).resolves.toMatchObject({
-        ok: false,
-        code: 'MEETING_IN_PROGRESS',
-      });
-      expect(closeSecondaries).not.toHaveBeenCalled();
-      expect(spies.install).not.toHaveBeenCalled();
-      expect(showMessageBox).toHaveBeenCalledOnce();
-      showMessageBox.mockClear();
+function registerWork(registry: ReturnType<typeof createProfileRegistry>) {
+  const work = {
+    id: 'work',
+    name: 'Work',
+    icon: { kind: 'preset', preset: 'teal' },
+    openOnLaunch: false,
+  } as const;
+  registry.locked(() => {
+    const latest = registry.read();
+    registry.write({ ...latest, profiles: [...latest.profiles, work] });
+  });
+  const stopWork = () =>
+    fs.writeFileSync(
+      registry.runningFile(work.id),
+      JSON.stringify({ pid: 2_147_483_647, startId: 'old' })
+    );
+  return { stopWork, pending: path.join(registry.dir, '.reopen-after-update.json') };
+}
 
-      capturePending.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-      await expect(install()).resolves.toMatchObject({ ok: false, code: 'MEETING_IN_PROGRESS' });
-      expect(closeSecondaries).toHaveBeenCalledOnce();
-      expect(spies.install).not.toHaveBeenCalled();
-      closeSecondaries.mockClear();
-      showMessageBox.mockClear();
-      closeSecondaries.mockReturnValueOnce(shutdown);
-      const result = install();
-      await setImmediate();
-      expect(closeSecondaries).toHaveBeenCalledOnce();
-      spies.readyVersion.mockReturnValue(undefined);
-      finishShutdown(true);
-      await expect(result).resolves.toEqual({ ok: false, code: 'NOT_READY' });
-      expect(spies.install).not.toHaveBeenCalled();
-      expect(showMessageBox).not.toHaveBeenCalled();
+it.each([true, false])(
+  'only the primary lock holder consumes a restart record (locked=%s)',
+  async (locked) => {
+    const { registry, lock, close } = fixture(true);
+    const launch = vi
+      .spyOn(await import('./profiles'), 'spawnProfile')
+      .mockResolvedValue(undefined);
+    try {
+      vi.stubEnv('MINDROOM_DESKTOP_AUTO_LAUNCH_PROFILES', '1');
+      vi.stubEnv('MINDROOM_DESKTOP_LAUNCH_PROFILES', '1');
+      if (!locked) lock.mockReturnValueOnce(false);
+      const { pending } = registerWork(registry);
+      fs.writeFileSync(pending, '["work","work"]');
+      await import('./index');
+      if (locked) {
+        expect(launch).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'work', false);
+        expect(fs.existsSync(pending)).toBe(false);
+      } else {
+        expect(launch).not.toHaveBeenCalled();
+        expect(fs.readFileSync(pending, 'utf8')).toBe('["work","work"]');
+      }
     } finally {
-      services.close();
+      launch.mockRestore();
+      close();
     }
+  }
+);
+
+async function runningWorkProfile() {
+  const test = fixture(true, { realMainWindow: true });
+  const { registry } = test;
+  const { stopWork, pending } = registerWork(registry);
+  registry.markRunning('work');
+  spies.readyVersion.mockReturnValue('2026.12.12');
+  const launch = vi.spyOn(await import('./profiles'), 'spawnProfile').mockResolvedValue(undefined);
+  await import('./index');
+  const install = spies.ipc.mock.calls.find(
+    ([channel]) => channel === 'desktop:update-install'
+  )![3];
+  const hooks = spies.updater.mock.calls[0]![2]!;
+  return { ...test, launch, pending, stopWork, install, hooks };
+}
+
+it.each(['none', 'late', 'early'] as const)('defers to ordinary quit (veto=%s)', async (veto) => {
+  const { app, contents, close, launch, pending, stopWork, install, hooks } =
+    await runningWorkProfile();
+  try {
+    const result = install();
+    await setImmediate();
+    expect(launch).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'work', true);
+    app.emit('before-quit', { preventDefault: vi.fn() });
+    if (veto === 'none') {
+      spies.available.mockReturnValueOnce(false);
+      app.emit('will-quit', { preventDefault: vi.fn() });
+    }
+    // Exiting here would skip the asynchronous coordinator's cleanup.
+    expect(fs.existsSync(pending)).toBe(false);
+    stopWork();
+    if (veto === 'early') {
+      contents.emit('will-prevent-unload');
+      expect(launch).toHaveBeenCalledTimes(1);
+      spies.install.mockImplementationOnce(() => {
+        expect(fs.existsSync(pending)).toBe(false);
+        hooks.onBeforeInstall!();
+        expect(fs.readFileSync(pending, 'utf8')).toBe('["work"]');
+        hooks.onInstallFailed!();
+      });
+      await expect(result).resolves.toMatchObject({ ok: true });
+      expect(spies.install).toHaveBeenCalledOnce();
+    } else {
+      await expect(result).resolves.toMatchObject({ code: 'NOT_READY' });
+      expect(spies.install).not.toHaveBeenCalled();
+      expect(launch).toHaveBeenCalledTimes(1);
+      if (veto === 'late') contents.emit('will-prevent-unload');
+    }
+    expect(launch.mock.calls.map(([, id, quit]) => [id, quit])).toEqual(
+      veto === 'none'
+        ? [['work', true]]
+        : [
+            ['work', true],
+            ['work', false],
+          ]
+    );
+    expect(fs.existsSync(pending)).toBe(false);
   } finally {
+    launch.mockRestore();
+    close();
+  }
+});
+
+it('restores profiles after installer failure even when the handoff write failed', async () => {
+  const { close, launch, pending, stopWork, install, hooks } = await runningWorkProfile();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    fs.mkdirSync(pending);
+    launch.mockImplementationOnce(async () => stopWork());
+    spies.install.mockImplementationOnce(() => hooks.onBeforeInstall!());
+    await expect(install()).resolves.toMatchObject({ ok: true });
+    expect(spies.install).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not save'), expect.anything());
+    hooks.onInstallFailed!();
+    expect(launch.mock.calls.map(([, id, quit]) => [id, quit])).toEqual([
+      ['work', true],
+      ['work', false],
+    ]);
+  } finally {
+    launch.mockRestore();
+    warn.mockRestore();
+    close();
+  }
+});
+
+it('checks meeting work before shutdown and restores stopped profiles if a meeting or readiness changes', async () => {
+  const { registry, showMessageBox, close } = fixture(true);
+  const { stopWork, pending } = registerWork(registry);
+  const launch = vi.fn(async (_id: string, quit: boolean) => {
+    if (quit) stopWork();
+  });
+  const { createDesktopProfiles } = await import('./desktopProfiles');
+  const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
+  const capturePending = vi.fn(async () => false).mockResolvedValueOnce(true);
+  const { createPrimaryServices } = await import('./primaryServices');
+  const services = createPrimaryServices({
+    isTest: false,
+    systemVersion: '',
+    mainOwners: () => [],
+    openUrl: async () => undefined,
+    focusMainWindow: vi.fn(),
+    openDesktopAccessSettings: vi.fn(),
+    prepareForQuit: vi.fn(),
+    capturePending,
+    releaseIdleMeeting: vi.fn(async () => true),
+    profiles,
+    hasRunningSecondaries: () => true,
+    onUpdateStatusChange: vi.fn(),
+  });
+  try {
+    registry.markRunning('work');
+    spies.readyVersion.mockReturnValue('2026.12.12');
+    const install = spies.ipc.mock.calls.find(
+      ([channel]) => channel === 'desktop:update-install'
+    )![3];
+    showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
+    await expect(
+      Promise.race([install(), setImmediate('warning still open')])
+    ).resolves.toMatchObject({
+      ok: false,
+      code: 'MEETING_IN_PROGRESS',
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(showMessageBox).toHaveBeenCalledOnce();
+
+    capturePending.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(install()).resolves.toMatchObject({ ok: false, code: 'MEETING_IN_PROGRESS' });
+    expect(launch.mock.calls).toEqual([
+      ['work', true],
+      ['work', false],
+    ]);
+    launch.mockClear();
+    showMessageBox.mockClear();
+    registry.markRunning('work');
+    launch.mockImplementationOnce(async () => {
+      stopWork();
+      spies.readyVersion.mockReturnValue(undefined);
+    });
+    await expect(install()).resolves.toEqual({ ok: false, code: 'NOT_READY' });
+    expect(launch.mock.calls).toEqual([
+      ['work', true],
+      ['work', false],
+    ]);
+    expect(fs.existsSync(pending)).toBe(false);
+    expect(spies.install).not.toHaveBeenCalled();
+    expect(showMessageBox).not.toHaveBeenCalled();
+  } finally {
+    services.close();
+    profiles.close();
     close();
   }
 });

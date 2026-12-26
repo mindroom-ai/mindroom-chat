@@ -1,5 +1,6 @@
 import { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
+import type { MatrixDevicePin } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { isMindroomAgentUserIdForViewer } from './protocol/agentIdentity';
 import { deviceSignedByOwner } from './matrix-crypto';
@@ -96,13 +97,6 @@ export const signedModelDevices = async (
     }
   }
   return devices;
-};
-
-export type MatrixDevicePin = {
-  user_id: string;
-  device_id: string;
-  ed25519: string;
-  curve25519: string;
 };
 
 /** Only consider HTTPS-pinned devices, not a user's other signed devices. */

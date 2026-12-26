@@ -22,6 +22,7 @@ import {
   type DesktopAccessHandle,
 } from './desktopAccess';
 import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
+import type { createDesktopProfiles } from './desktopProfiles';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
 import { handle, sendDesktopStatusEvent, type Result } from './ipc';
 import { getMainWindow, isQuitting, setQuitting } from './mainWindow';
@@ -49,7 +50,10 @@ type Options = {
   prepareForQuit: () => void;
   capturePending: () => Promise<boolean>;
   releaseIdleMeeting: () => Promise<boolean>;
-  closeSecondaries?: () => Promise<boolean>;
+  profiles?: Pick<
+    ReturnType<typeof createDesktopProfiles>,
+    'closeSecondaries' | 'saveReopenAfterUpdate' | 'reopenSecondaries'
+  >;
   hasRunningSecondaries: () => boolean;
   onUpdateStatusChange: () => void;
 };
@@ -225,7 +229,7 @@ function createUpdates({
   mainOwners,
   prepareForQuit,
   capturePending,
-  closeSecondaries,
+  profiles,
   hasRunningSecondaries,
   onUpdateStatusChange,
 }: Options) {
@@ -262,6 +266,7 @@ function createUpdates({
   const updater = startUpdater(autoUpdater, onUpdateStatusChange, {
     nativeUpdater: process.platform === 'darwin' ? nativeAutoUpdater : undefined,
     onBeforeInstall: () => {
+      profiles?.saveReopenAfterUpdate();
       prepareForQuit();
       if (process.platform !== 'darwin') return;
       const win = getMainWindow();
@@ -273,6 +278,7 @@ function createUpdates({
     onInstallFailed: () => {
       setQuitting(false);
       cancelUpdateHud();
+      void profiles?.reopenSecondaries();
     },
   });
   if (typeof nativeAutoUpdater?.on === 'function') {
@@ -287,7 +293,7 @@ function createUpdates({
 
   let coordinatingUpdate = false;
   const installUpdate = async ({ waitForDialog = true } = {}): Promise<Result<void>> => {
-    if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
+    if (isQuitting() || !updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
     if (coordinatingUpdate) return { ok: false, code: 'PROFILES_OPEN' };
     coordinatingUpdate = true;
     const warn = async (message: string): Promise<void> => {
@@ -301,18 +307,20 @@ function createUpdates({
     };
     try {
       if (await capturePending()) return finishFirst();
-      if (!(await closeSecondaries?.())) {
+      if (isQuitting()) return { ok: false, code: 'NOT_READY' };
+      const closed = await profiles?.closeSecondaries();
+      if (isQuitting() || !updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
+      if (!closed) {
         await warn(
-          closeSecondaries
+          profiles
             ? 'Close the other MindRoom profiles, then restart to install the update.'
             : 'Restore the MindRoom profile registry before installing the update.'
         );
         return { ok: false, code: 'PROFILES_OPEN' };
       }
-      if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
       // A meeting may have started while secondary profiles were closing.
       if (await capturePending()) return finishFirst();
-      if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
+      if (isQuitting() || !updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
       updater.install();
       return { ok: true, value: undefined };
     } catch (error) {
@@ -322,6 +330,7 @@ function createUpdates({
       );
       return { ok: false, code: 'PROFILES_OPEN' };
     } finally {
+      if (!isQuitting()) await profiles?.reopenSecondaries();
       coordinatingUpdate = false;
     }
   };
@@ -367,8 +376,8 @@ function createUpdates({
     checkFromMenu,
     install: installUpdate,
     cancelInstall() {
-      cancelUpdateHud();
       updater.cancelInstallAttempt();
+      if (!coordinatingUpdate) void profiles?.reopenSecondaries();
     },
     stop() {
       clearTimeout(resumeCheckTimer);

@@ -133,6 +133,7 @@ const waitCell = new Int32Array(new SharedArrayBuffer(4));
 export function createProfileRegistry(primaryDir: string) {
   const dir = path.join(primaryDir, 'profiles');
   const file = path.join(dir, 'profiles.json');
+  const reopenFile = path.join(dir, '.reopen-after-update.json');
   // Keep the single PID/start-ID marker per profile outside the replaceable profiles tree.
   const ownersDir = path.join(primaryDir, 'profile-owners');
   const runningFile = (id: string): string => {
@@ -237,6 +238,31 @@ export function createProfileRegistry(primaryDir: string) {
   const write = (registry: Registry): void => {
     atomicWrite(file, JSON.stringify({ ...registry, revision: registry.revision + 1 }));
   };
+  const takeReopenAfterUpdate = (): Set<unknown> => {
+    try {
+      checkDirectory(dir);
+      let value: unknown;
+      try {
+        if (fs.lstatSync(reopenFile).isFile()) value = readJson(reopenFile);
+      } finally {
+        fs.unlinkSync(reopenFile);
+      }
+      return new Set<unknown>(Array.isArray(value) ? value : []);
+    } catch (error) {
+      if (!missing(error) && !(error instanceof SyntaxError))
+        console.warn('[desktop profiles] Could not consume update restart record:', error);
+      return new Set();
+    }
+  };
+  const saveReopenAfterUpdate = (ids: string[]): void => {
+    if (!ids.length) return;
+    try {
+      checkDirectory(dir);
+      atomicWrite(reopenFile, JSON.stringify(ids));
+    } catch (error) {
+      console.warn('[desktop profiles] Could not save update restart record:', error);
+    }
+  };
   const remove = (
     id: string,
     activeId: string,
@@ -287,6 +313,8 @@ export function createProfileRegistry(primaryDir: string) {
     runningProfilePid,
     isProfileRunning,
     runningSecondaries,
+    saveReopenAfterUpdate,
+    takeReopenAfterUpdate,
   };
 }
 
@@ -341,13 +369,15 @@ export async function autoLaunchProfiles(options: {
   testOrHeadless: boolean;
   optIn: boolean;
   registry: ProfileRegistry;
+  reopenAfterUpdate?: ReadonlySet<unknown>;
   open: (id: string) => Promise<boolean>;
   isQuitting: () => boolean;
 }): Promise<void> {
   if (!options.isPrimary || (options.testOrHeadless && !options.optIn)) return;
   for (const { id, openOnLaunch } of options.registry.read().profiles) {
     if (options.isQuitting()) return;
-    if (id === PRIMARY_PROFILE || !openOnLaunch || options.registry.isProfileRunning(id)) continue;
+    const shouldOpen = openOnLaunch || options.reopenAfterUpdate?.has(id);
+    if (id === PRIMARY_PROFILE || !shouldOpen || options.registry.isProfileRunning(id)) continue;
     try {
       await options.open(id);
     } catch (error) {

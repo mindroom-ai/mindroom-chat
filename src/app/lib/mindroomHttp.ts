@@ -147,9 +147,28 @@ export const readMindroomResponse = async <T>(
   }
 };
 
+export type MatrixDevicePin = {
+  user_id: string;
+  device_id: string;
+  ed25519: string;
+  curve25519: string;
+};
+
 export type MatrixHttpTargetSpec = { advertised?: boolean } & (
-  | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string> }
-  | { scope: 'agent'; roomId: string; agentUserId: string; hintedDeviceId?: string }
+  | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string>; pinned?: never }
+  | {
+      scope: 'agent';
+      roomId: string;
+      agentUserId: string;
+      hintedDeviceId?: string;
+      /** Only these verified devices may answer, and each request leaves once, inline. */
+      pinned?: {
+        /** Read the current pins again at every check. */
+        pins: () => readonly MatrixDevicePin[];
+        /** Runs just before the one send, after the last check. Throwing stops it. */
+        beforeDispatch: () => void;
+      };
+    }
 );
 
 export const matrixPeerKey = (roomId: string, agentUserId?: string) =>
