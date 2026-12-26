@@ -678,7 +678,7 @@ it('blocks an explicit update with an unlisted secondary without waiting for the
     expect(spies.install).not.toHaveBeenCalled();
     expect(showMessageBox).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Close the other MindRoom apps, then restart to install the update.',
+        message: 'Close the separate MindRoom apps, then restart to install the update.',
       })
     );
 
