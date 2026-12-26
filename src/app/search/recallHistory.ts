@@ -92,7 +92,6 @@ export function startRecallHistory(
   let limited = false;
   let ignored = new Set(mx.getIgnoredUsers());
   let scheduled = false;
-  let scanning: RoomScan | undefined;
   const discardedRooms = new Set<RoomScan>();
   const removes = new Set<string>();
   const roomCurrent = (scan: RoomScan) =>
@@ -140,7 +139,6 @@ export function startRecallHistory(
     removes.clear();
   };
   const dropRoom = (scan: RoomScan) => {
-    if (scanning === scan) scanning = undefined;
     discardedRooms.delete(scan);
     rooms.delete(scan.room.roomId);
     scan.stopTitles();
@@ -310,16 +308,15 @@ export function startRecallHistory(
     const others = discardedRooms.size ? ready.filter((scan) => !discardedRooms.has(scan)) : ready;
     if (!others.length) discardedRooms.clear();
     const choices = others.length ? others : ready;
-    const pending = choices.find((scan) => scan.ready && scan.pending.size);
-    if (!pending && (!scanning || !choices.includes(scanning)))
-      scanning = choices.reduce((latest, next) =>
+    const scan =
+      choices.find((scan) => scan.ready && scan.pending.size) ??
+      choices.reduce((latest, next) =>
         next.room.getLastActiveTimestamp() > latest.room.getLastActiveTimestamp() ? next : latest
       );
-    const scan = pending ?? scanning!;
     scheduled = true;
     const run = async () => {
       const ids = [...scan.pending].slice(0, PAGE);
-      let discarded: boolean | undefined;
+      let discarded = false;
       try {
         if (!roomCurrent(scan)) {
           if (rooms.get(scan.room.roomId) === scan) refreshRooms();
@@ -343,7 +340,10 @@ export function startRecallHistory(
               scan,
               page.events.flatMap(({ event_id }) => (event_id ? [event_id] : []))
             ));
-            if (!discarded) scan.cursor = page.nextEventId ?? null;
+            if (!discarded) {
+              scan.cursor = page.nextEventId ?? null;
+              discardedRooms.clear();
+            }
           }
         }
         // A standalone edit can sort after its original. Publish once the local
@@ -367,8 +367,7 @@ export function startRecallHistory(
           scan.retryAt = Date.now() + (scan.retryAt === undefined ? 1000 : 15000);
         }
       } finally {
-        if (discarded === false) discardedRooms.clear();
-        else if (discarded && roomCurrent(scan)) discardedRooms.add(scan);
+        if (discarded && roomCurrent(scan)) discardedRooms.add(scan);
         scheduled = false;
         if (!signal.aborted) {
           changed();

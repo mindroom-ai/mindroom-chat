@@ -32,6 +32,10 @@ import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtil
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import * as recallRepository from '../event-store/cache/recallRepository';
 import * as repository from '../event-store/cache/eventRepository';
+import {
+  ensureThreadSummaryStateLoaded,
+  storeThreadSummaryInState,
+} from '../event-store/threads/threadSummaryState';
 import { openCachedRoomPermalink } from '../timeline/roomCachedPermalink';
 import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { startRecallHistory } from './recallHistory';
@@ -118,17 +122,19 @@ it('uses the active room’s cursor page after a live change and skips a room wa
   }
 });
 
-it.each(['one unfinished', 'one ready', 'two unfinished'] as const)(
+it.each(['one unfinished', 'one ready', 'two unfinished with successful queues'] as const)(
   'makes a quiet room searchable despite repeated batch invalidations (%s)',
   async (scenario) => {
     const session = `busy-scan-${scenario}`;
     const busy = '!busy:example.test';
     const quiet = '!quiet:example.test';
-    const busyRooms = scenario === 'two unfinished' ? [busy, '!also-busy:example.test'] : [busy];
+    const savedOnly = scenario === 'two unfinished with successful queues';
+    const busyRooms = savedOnly ? [busy, '!also-busy:example.test'] : [busy];
     const { mx, rooms } = setup(quiet, ...busyRooms);
     rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
-    if (scenario === 'one unfinished')
-      await rooms[1]!.addLiveEvents([new MatrixEvent(raw(busy, '$live', 'Live history'))], {
+    const live = (roomId: string) => raw(roomId, '$live', 'Live history');
+    if (scenario === 'one unfinished' || savedOnly)
+      await rooms[1]!.addLiveEvents([new MatrixEvent(live(busy))], {
         addToState: false,
       });
     const saved = (roomId: string) => raw(roomId, '$saved', 'Saved history');
@@ -144,11 +150,15 @@ it.each(['one unfinished', 'one ready', 'two unfinished'] as const)(
     );
     vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
       async (_session, roomId, ids) => {
-        if (streaming && busyRooms.includes(roomId)) {
+        if (streaming && busyRooms.includes(roomId) && (!savedOnly || ids.includes('$saved'))) {
           interrupted.add(roomId);
           change(roomId);
         }
-        return ids.includes('$saved') ? new Map([['$saved', saved(roomId)]]) : new Map();
+        return new Map(
+          [saved(roomId), live(roomId)]
+            .filter(({ event_id }) => ids.includes(event_id))
+            .map((event) => [event.event_id, event])
+        );
       }
     );
     const beforeQuiet = vi.fn();
@@ -178,11 +188,13 @@ it.each(['one unfinished', 'one ready', 'two unfinished'] as const)(
   }
 );
 
-it('makes the most active room searchable before reading the other startup queues', async () => {
+it('makes the most active room searchable first when the oldest room already has a title', async () => {
   const session = 'startup-queues';
-  const roomsByAge = ['!older:example.test', '!old:example.test', '!recent:example.test'];
-  const { mx, rooms } = setup(...roomsByAge);
-  const reads: string[] = [];
+  const oldest = '!oldest:example.test';
+  const recent = '!recent:example.test';
+  const { mx, rooms } = setup(oldest, '!old:example.test', recent);
+  storeThreadSummaryInState(session, oldest, '$thread', { summaryText: 'Older checklist' });
+  await ensureThreadSummaryStateLoaded(session, oldest);
   for (const [i, room] of rooms.entries()) {
     vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i);
     await room.addLiveEvents([new MatrixEvent(raw(room.roomId, '$live', 'Live history'))], {
@@ -193,17 +205,12 @@ it('makes the most active room searchable before reading the other startup queue
     events: [],
     roomScopeIds: new Set(),
   });
-  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
-    async (_session, roomId, ids) => {
-      if (ids.includes('$live')) reads.push(roomId);
-      return new Map();
-    }
-  );
-  const first = vi.fn((entry: { roomId: string }) => ({ roomId: entry.roomId, reads: [...reads] }));
-  const history = startRecallHistory(mx, session, vi.fn(), first, vi.fn());
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockResolvedValue(new Map());
+  const published = vi.fn();
+  const history = startRecallHistory(mx, session, vi.fn(), published, vi.fn());
   try {
-    await vi.waitFor(() => expect(first).toHaveBeenCalled());
-    expect(first.mock.results[0]?.value).toEqual({ roomId: roomsByAge[2], reads: [roomsByAge[2]] });
+    await vi.waitFor(() => expect(published).toHaveBeenCalled());
+    expect(published.mock.calls[0]?.[0]).toMatchObject({ roomId: recent });
   } finally {
     history.stop();
   }

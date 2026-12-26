@@ -725,7 +725,13 @@ describe('CommandPalette', () => {
       'Harbor checklist',
     ],
     ['uses an untitled server thread for a local room hit', undefined, '', 'Thread'],
-    ['keeps the local thread when both rows know it', '', 'Harbor checklist', 'Thread'],
+    [
+      'uses the server title for an untitled local thread',
+      '',
+      'Harbor checklist',
+      'Harbor checklist',
+    ],
+    ['keeps a titled local thread', 'Local checklist', 'Harbor checklist', 'Local checklist'],
   ])('%s without moving the highlighted row', async (_case, localName, serverName, label) => {
     const local = {
       ...downloadedHit(1),
@@ -762,8 +768,8 @@ describe('CommandPalette', () => {
         .map(({ children }) => children)
     ).toContainEqual([label]);
     await press(view, 'Enter');
-    expect(server.onSelect).toHaveBeenCalledTimes(localName === undefined ? 1 : 0);
-    expect(local.openRecall).toHaveBeenCalledTimes(localName === undefined ? 0 : 1);
+    expect(server.onSelect).toHaveBeenCalledTimes(localName ? 0 : 1);
+    expect(local.openRecall).toHaveBeenCalledTimes(localName ? 1 : 0);
   });
 
   it('counts the matching reply once across history and server', async () => {

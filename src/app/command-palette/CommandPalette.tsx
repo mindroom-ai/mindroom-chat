@@ -407,7 +407,7 @@ export function CommandPalette({
         previous
           ? previous.kind === 'message' &&
             row.kind === 'message' &&
-            previous.threadName === undefined &&
+            !previous.threadName &&
             row.threadName !== undefined
           : ready || phraseTier(row)
       )
