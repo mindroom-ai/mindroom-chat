@@ -3230,6 +3230,7 @@
     "keepOnSide": "পাশে রাখুন",
     "swapSides": "পাশ বদলান",
     "expandSide": "প্রসারিত করুন",
+    "askOnTheSide": "পাশের চ্যাটে জিজ্ঞাসা করুন",
     "restoreSide": "পাশের থ্রেড খুলুন: {{name}}",
     "dropSecond": "দ্বিতীয় কলামে খুলতে ছেড়ে দিন",
     "newUnknown": "নতুন",

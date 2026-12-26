@@ -13,6 +13,7 @@ import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
   getReaderScrollWait?: GetReaderScrollWait;
+  selectionScroller?: HTMLElement | null;
   /** The resolved replacement behind getContent, if any. */
   editedEvent?: MatrixEvent;
 };
@@ -39,6 +40,13 @@ const samePresentation = (before: LiveReplyContent, latest: LiveReplyContent): b
   );
 };
 
+const selectedReply = (scroller: HTMLElement, replyId: string): boolean => {
+  const selection = scroller.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return false;
+  const row = scroller.querySelector(`[data-selection-event="${CSS.escape(replyId)}"]`);
+  return !!row && selection.getRangeAt(0).intersectsNode(row);
+};
+
 /**
  * Message content of an agent reply with its live reply frames (MSC2477 ephemeral events) laid
  * over the durable edit while the reply streams. URL previews wait for the final edit: a live
@@ -46,6 +54,7 @@ const samePresentation = (before: LiveReplyContent, latest: LiveReplyContent): b
  */
 export function LiveReplyMessageContent({
   getReaderScrollWait,
+  selectionScroller,
   editedEvent,
   ...props
 }: LiveReplyMessageContentProps) {
@@ -58,7 +67,7 @@ export function LiveReplyMessageContent({
   const roomId = mEvent?.getRoomId();
   const replyId = mEvent?.getId();
   const identity =
-    getReaderScrollWait && roomId && replyId && !mEvent?.isRedacted()
+    (getReaderScrollWait || selectionScroller) && roomId && replyId && !mEvent?.isRedacted()
       ? `${roomId}\0${replyId}`
       : undefined;
   const before = committed.current;
@@ -73,7 +82,17 @@ export function LiveReplyMessageContent({
     !isEditRedacted(mx, roomId, before.edit)
       ? rest
       : undefined;
-  const held = hold ? before : undefined;
+  // Replacing streamed text can collapse a native range even if its row stays mounted.
+  const holdSelection =
+    selectionScroller &&
+    replyId &&
+    identity &&
+    before?.identity === identity &&
+    readReplyPhase(before.content) === 'live' &&
+    !samePresentation(before, latest) &&
+    !isEditRedacted(mx, roomId, before.edit) &&
+    selectedReply(selectionScroller, replyId);
+  const held = hold || holdSelection ? before : undefined;
   const { content, live } = held ?? latest;
   const edit = held ? held.edit : editedEvent;
   const deferred = !!held && !samePresentation(held, latest);
@@ -92,6 +111,15 @@ export function LiveReplyMessageContent({
       current = false;
     };
   }, [identity, content, live, edit, hold, deferred]);
+  useLayoutEffect(() => {
+    if (!holdSelection || !selectionScroller || !replyId) return undefined;
+    const doc = selectionScroller.ownerDocument;
+    const resume = () => {
+      if (!selectedReply(selectionScroller, replyId)) repaint();
+    };
+    doc.addEventListener('selectionchange', resume);
+    return () => doc.removeEventListener('selectionchange', resume);
+  }, [holdSelection, replyId, selectionScroller]);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (

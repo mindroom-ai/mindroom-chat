@@ -3230,6 +3230,7 @@
     "keepOnSide": "Keep on the side",
     "swapSides": "Swap sides",
     "expandSide": "Expand",
+    "askOnTheSide": "Ask on the side",
     "restoreSide": "Open side thread: {{name}}",
     "dropSecond": "Drop to open in second column",
     "newUnknown": "New",

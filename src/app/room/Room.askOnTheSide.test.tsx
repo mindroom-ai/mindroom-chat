@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createClient, MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getRoomInputDraftKey, restoreTextToDraft } from '../composer/roomInputDrafts';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { createParagraphElement } from '../editor/utils';
+import { threadForkDraftId } from '../event-store/threads/threadFork';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { RoomProvider } from '../matrix/hooks/useRoom';
+import {
+  overviewSecondThreadStorageKey,
+  secondThreadStorageKey,
+} from '../preferences/accountStorageKeys';
+import { settingsAtom } from '../preferences/settings';
+import { useHistoryStackRecorder } from '../routes/historyStack';
+import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
+import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
+import type { RoomTimelineProps } from '../timeline/RoomTimeline';
+import { Room } from './Room';
+
+const ME = '@gardener:example.org';
+const ROOM = '!greenhouse:example.org';
+const REF = { threadId: '$greenhouse', eventId: '$reply' };
+const OTHER = '$orchard';
+const QUOTE = 'The fern needs shade.\nMist the leaves.';
+
+vi.mock('../event-store/engine/engineContext', () => ({
+  useSyncEngine: () => ({ noteRoomFocused: () => undefined, clearRoomFocus: () => undefined }),
+}));
+vi.mock('../approvals/ThreadApprovalProvider', async (original) => ({
+  ...(await original<typeof import('../approvals/ThreadApprovalProvider')>()),
+  ThreadApprovalProvider: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('../matrix/createRoom', () => ({ ensureActiveRunsPowerLevel: async () => undefined }));
+vi.mock('../navigation/useRoomViewMode', () => ({
+  useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
+}));
+vi.mock('./RoomViewHeader', () => ({ RoomViewHeader: () => null }));
+vi.mock('../timeline/RoomMessageAnnouncer', () => ({ RoomMessageAnnouncer: () => null }));
+vi.mock('../timeline/RoomTimeline', () => ({
+  RoomTimeline: ({ threadId, forkAt, threadHeader, onAskOnTheSide }: RoomTimelineProps) => (
+    <>
+      {threadHeader}
+      {threadId && <p data-testid={forkAt ? 'fork-timeline' : 'live-timeline'}>{threadId}</p>}
+      {threadId && onAskOnTheSide && (
+        <button
+          type="button"
+          onClick={() =>
+            onAskOnTheSide(
+              { threadId, eventId: threadId === REF.threadId ? REF.eventId : threadId },
+              QUOTE
+            )
+          }
+        >
+          Ask on the side
+        </button>
+      )}
+    </>
+  ),
+}));
+
+function Page() {
+  useHistoryStackRecorder(undefined);
+  return <Room />;
+}
+
+const composer = (pane: HTMLElement) =>
+  pane.querySelector<HTMLElement>('[data-editable-name="RoomInput"]');
+
+let router: ReturnType<typeof createBrowserRouter> | undefined;
+async function openRoom({
+  pick,
+  width = 1280,
+  phone = false,
+  overview = false,
+}: { pick?: string; width?: number; phone?: boolean; overview?: boolean } = {}) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: ME,
+    fetchFn: async () => Response.json({ chunk: [] }),
+  });
+  const room = new MatrixRoom(ROOM, mx, ME);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ROOM,
+      event_id: '$create',
+      sender: ME,
+      type: 'm.room.create',
+      state_key: '',
+      content: { creator: ME, room_version: '10' },
+    }),
+  ]);
+  room.updateMyMembership('join');
+  mx.store.storeRoom(room);
+  for (const [id, body] of [
+    [REF.threadId, 'Greenhouse plan'],
+    [OTHER, 'Orchard plan'],
+    [REF.eventId, QUOTE],
+  ] as const) {
+    room.addKnownEvent(
+      new MatrixEvent({
+        room_id: ROOM,
+        event_id: id,
+        sender: ME,
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.text',
+          body,
+          ...(id === REF.eventId && {
+            'm.relates_to': { rel_type: 'm.thread', event_id: REF.threadId },
+          }),
+        },
+      })
+    );
+  }
+  if (pick) localStorage.setItem(secondThreadStorageKey(ME), JSON.stringify({ [ROOM]: pick }));
+  window.history.replaceState(
+    overview
+      ? {
+          usr: withRoomThreadExitTargetState(undefined, {
+            roomId: ROOM,
+            threadId: REF.threadId,
+            exitPath: '/threads/',
+            returnToOrigin: true,
+          }),
+        }
+      : null,
+    '',
+    withSearchParam(getHomeRoomPath(ROOM), { threadId: REF.threadId })
+  );
+  const store = createStore();
+  store.set(settingsAtom, { ...store.get(settingsAtom), isPeopleDrawer: false });
+  restoreTextToDraft(store, getRoomInputDraftKey(ME, ROOM, REF.threadId), [
+    createParagraphElement('Keep the original plan'),
+  ]);
+  restoreTextToDraft(store, getRoomInputDraftKey(ME, ROOM, threadForkDraftId(REF)), [
+    createParagraphElement('Keep the unsent question'),
+  ]);
+  const nextRouter = createBrowserRouter([
+    { path: '/home/:roomIdOrAlias/:eventId?', element: <Page /> },
+  ]);
+  router = nextRouter;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () =>
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={phone ? ScreenSize.Mobile : ScreenSize.Desktop}>
+          <MatrixClientProvider value={mx}>
+            <RoomProvider value={room}>
+              <ClientConfigProvider value={{}}>
+                <AutoDiscoveryInfoProvider
+                  value={{ 'm.homeserver': { base_url: 'https://example.org' } }}
+                >
+                  <QueryClientProvider client={queryClient}>
+                    <RouterProvider router={nextRouter} />
+                  </QueryClientProvider>
+                </AutoDiscoveryInfoProvider>
+              </ClientConfigProvider>
+            </RoomProvider>
+          </MatrixClientProvider>
+        </ScreenSizeProvider>
+      </Provider>
+    )
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+});
+afterEach(() => {
+  cleanup();
+  router?.dispose();
+  window.history.replaceState(null, '', '/');
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  { name: 'empty', kept: REF.threadId },
+  { name: 'occupied', pick: OTHER, kept: OTHER },
+  { name: 'narrow', width: 480 },
+  { name: 'phone', phone: true, width: 390 },
+  { name: 'empty in an overview scope', overview: true, kept: REF.threadId },
+])('quotes in the focused main fork draft with the pane $name', async ({ kept, ...options }) => {
+  await openRoom(options);
+  const main = screen.getByTestId('thread-column');
+  expect(composer(main)?.textContent).toContain('Keep the original plan');
+  if ('pick' in options) expect(screen.getByTestId('second-thread-panel')).toBeTruthy();
+  await act(async () =>
+    fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+  );
+  expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(REF.eventId);
+  expect(within(main).getByTestId('fork-timeline').textContent).toBe(REF.threadId);
+  const draft = composer(main);
+  expect(
+    Array.from(draft?.querySelectorAll('blockquote > p') ?? [], (line) => line.textContent)
+  ).toEqual(QUOTE.split('\n'));
+  expect(draft?.lastElementChild?.tagName).toBe('P');
+  expect(draft?.lastElementChild?.querySelector('[data-slate-zero-width]')).toBeTruthy();
+  expect(draft?.textContent).toContain('Keep the unsent question');
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+
+  const pane = screen.queryByTestId('second-thread-panel');
+  if (kept) {
+    expect(within(pane!).getByTestId('live-timeline').textContent).toBe(kept);
+    expect(composer(pane!)?.querySelector('blockquote')).toBeNull();
+    if (kept === REF.threadId)
+      expect(composer(pane!)?.textContent).toContain('Keep the original plan');
+  } else {
+    expect(pane).toBeNull();
+    expect(screen.queryByTestId('second-thread-recovery')).toBeNull();
+    expect(localStorage.getItem(secondThreadStorageKey(ME))).toBeNull();
+  }
+  if ('overview' in options) {
+    expect(JSON.parse(localStorage.getItem(overviewSecondThreadStorageKey(ME)) ?? '{}')).toEqual({
+      global: { roomId: ROOM, rootId: kept },
+    });
+  }
+});
+
+it('asks from the kept thread without moving or replacing it', async () => {
+  await openRoom({ pick: OTHER });
+  const side = screen.getByTestId('second-thread-panel');
+  const liveComposer = composer(side);
+  const ask = within(side).getByRole('button', { name: 'Ask on the side' });
+  await act(async () => fireEvent.click(ask));
+  expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(OTHER);
+  const draft = composer(screen.getByTestId('thread-column'));
+  expect(draft?.querySelector('blockquote')?.textContent).toContain('The fern needs shade.');
+  expect(composer(side)).toBe(liveComposer);
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+
+  ask.focus();
+  const url = window.location.href;
+  await act(async () => fireEvent.click(ask));
+  expect(window.location.href).toBe(url);
+  expect(draft?.querySelectorAll('blockquote')).toHaveLength(2);
+  expect(document.activeElement).toBe(draft);
+});
+
+it.each([false, true])(
+  'leaves the draft through ordinary Back (overview: %s)',
+  async (overview) => {
+    await openRoom({ overview });
+    const main = screen.getByTestId('thread-column');
+    await act(async () =>
+      fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+    );
+    await act(async () =>
+      fireEvent.click(within(main).getByRole('button', { name: 'Back', exact: true }))
+    );
+    const search = new URLSearchParams(window.location.search);
+    expect(search.has('forkAt')).toBe(false);
+    expect(search.get('focusEvent')).toBe('1');
+  }
+);

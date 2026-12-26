@@ -27,6 +27,9 @@ import { useInert } from '../lib/hooks/useInert';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { resolveRecordedOverviewOrigin } from '../navigation/threadNavigation';
+import { getActiveSession } from '../matrix/session/sessions';
+import { useStartThreadFork } from '../threads/fork/useStartThreadFork';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { settingsModalAtom } from '../navigation/settingsModal';
@@ -113,7 +116,12 @@ import {
   isConfirmedMatrixEventId,
   isThreadRouteReady,
 } from '../event-store/threads/threadRouteUtils';
-import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
+import {
+  getSameRoomForkAt,
+  parseCrossRoomForkParams,
+  threadForkDraftId,
+  type ThreadForkRef,
+} from '../event-store/threads/threadFork';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -174,10 +182,15 @@ import {
 } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
-import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import {
+  getRoomInputDraftKey,
+  restoreTextToDraft,
+  roomIdToMsgDraftAtomFamily,
+} from '../composer/roomInputDrafts';
 import { composerOfferAtom } from '../composer/uploadDraftOffers';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
 import { createParagraphElement } from '../editor/utils';
+import { BlockType } from '../editor/types';
 import { confirmedVoiceThreadId as confirmed } from '../composer/RoomInputExtensions';
 import * as swipeCss from './RoomSidePanelSwipe.css';
 
@@ -421,7 +434,9 @@ function RoomContent() {
     setDesktopAccessModal({ roomId });
   }, [roomId, setDesktopAccessModal]);
 
+  const location = useLocation();
   const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
+  const startFork = useStartThreadFork(room);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
   const second = useSecondThread({
@@ -815,6 +830,7 @@ function RoomContent() {
                   showRoomName={!!overviewOrigin || kept.roomId !== roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
+                  onAskOnTheSide={(ref, text) => askOnTheSide(ref, text, secondRoom.roomId)}
                   autoFocus={second.focus}
                   verified={second.verified}
                   onClose={closeSecond}
@@ -861,6 +877,35 @@ function RoomContent() {
           });
         }
       : undefined;
+  const askOnTheSide = (target: ThreadForkRef, text: string, sideRoomId?: string) => {
+    const destination = sideRoomId ?? roomId;
+    const ref = { threadId: target.threadId, eventId: target.eventId };
+    const key = getRoomInputDraftKey(ownUserId, destination, threadForkDraftId(ref));
+    restoreTextToDraft(store, key, [
+      {
+        type: BlockType.BlockQuote,
+        children: text.split(/\r?\n/).map((line) => ({
+          type: BlockType.QuoteLine,
+          children: [{ text: line }],
+        })),
+      },
+      createParagraphElement(),
+    ]);
+    if (destination === roomId && ref.threadId === threadId && ref.eventId === sameRoomForkAt) {
+      conversationRef.current?.querySelector<HTMLElement>(THREAD_COLUMN_COMPOSER)?.focus();
+      return;
+    }
+    // An overview's existing origin keeps its pane scope through the fork and first send.
+    const origin = overviewOrigin
+      ? resolveRecordedOverviewOrigin(
+          { mx: client, location, currentThreadId: threadId },
+          getActiveSession()?.sessionId
+        )?.target
+      : undefined;
+    const openFork = () => startFork({ ...ref, roomId: destination }, destination, origin);
+    if (!sideRoomId && secondFits && keepMain) keepMain(openFork);
+    else openFork();
+  };
   const secondSurface = shown?.id === 'thread';
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
@@ -1595,6 +1640,7 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    onAskOnTheSide={panePaused ? undefined : askOnTheSide}
                     hasKeptThread={!!kept}
                     hasPluginPanel={!!pluginPanel}
                     keepThreadOverview={overviewOrigin}

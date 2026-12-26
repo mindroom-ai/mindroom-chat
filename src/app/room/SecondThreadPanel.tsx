@@ -19,6 +19,7 @@ import {
   SIDE_PANEL_MAX_WIDTH,
 } from '../ui/panels/ResizablePanel';
 import { ThreadView } from './ThreadView';
+import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import { COLUMN_STYLE, SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
 
@@ -83,6 +84,7 @@ export function SecondThreadPanel({
   onExpand,
   onGone,
   widthKey,
+  onAskOnTheSide,
 }: {
   room: Room;
   threadId: string;
@@ -95,6 +97,7 @@ export function SecondThreadPanel({
   /** As B's view goes (closed, or no longer the room's second thread): whether it held the focus. */
   onGone: (hadFocus: boolean) => void;
   widthKey: string;
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
@@ -172,6 +175,7 @@ export function SecondThreadPanel({
                     />
                   }
                   autoFocus={autoFocus}
+                  onAskOnTheSide={onAskOnTheSide}
                   focusRef={focusComposer}
                   loadingRoot={!verified}
                   onThreadHistoryUnavailable={onClose}

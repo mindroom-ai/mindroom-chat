@@ -150,6 +150,7 @@ describe('LiveReplyMessageContent', () => {
         <LiveReplyMessageContent
           editedEvent={editedEvent}
           getReaderScrollWait={classic ? getReaderScrollWait : undefined}
+          selectionScroller={classic ? undefined : scroller}
           mEvent={event}
           displayName="Agent"
           msgType={content.msgtype ?? 'm.text'}
@@ -224,6 +225,27 @@ describe('LiveReplyMessageContent', () => {
     render(sidecarCheckpoint);
     expect(shown().msgType).toBe('m.text');
     expect(shown().getContent().msgtype).toBe('m.text');
+  });
+
+  it('keeps a selected live reply readable and resumes from the latest frame on deselection', () => {
+    const row = scroller.appendChild(document.createElement('article'));
+    row.dataset.selectionEvent = REPLY;
+    row.textContent = 'First line';
+    ingest(1, 'First line');
+    render(durable('streaming', 'First line'));
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(row);
+    ingest(2, 'Second line');
+    expect(selection.toString()).toBe('First line');
+    expect(shown().getContent().body).toBe('First line');
+    // The final durable edit can also rewrite the selected text node.
+    render(durable('completed', 'Final line'));
+    expect(shown().getContent().body).toBe('First line');
+    act(() => {
+      selection.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(shown().getContent().body).toBe('Final line');
   });
 
   it('coalesces durable-only edits arriving mid-wheel-scroll, then shows the latest at rest', async () => {

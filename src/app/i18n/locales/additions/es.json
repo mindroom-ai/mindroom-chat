@@ -3328,6 +3328,7 @@
     "keepOnSide": "Mantener al lado",
     "swapSides": "Intercambiar lados",
     "expandSide": "Expandir",
+    "askOnTheSide": "Preguntar en un chat lateral",
     "restoreSide": "Abrir hilo lateral: {{name}}",
     "dropSecond": "Suelta para abrir en la segunda columna",
     "newUnknown": "Nuevo",

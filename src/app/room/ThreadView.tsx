@@ -106,6 +106,7 @@ export function ThreadView({
   roomHeader,
   summaryMap = NO_SUMMARIES,
   onStoreThreadSummary = ignore,
+  onAskOnTheSide,
 }: {
   room: Room;
   /** In a cross-room fork draft, the room whose thread is previewed (read scope); sends go to `room`. */
@@ -144,6 +145,7 @@ export function ThreadView({
   /** The room page's thread summaries, which the thread's own events bring up to date. */
   summaryMap?: ReadonlyMap<string, ThreadSummaryInfo>;
   onStoreThreadSummary?: RoomTimelineProps['onStoreThreadSummary'];
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
 }) {
   const client = useMatrixClient();
   const editor = useEditor();
@@ -266,7 +268,10 @@ export function ThreadView({
       // A reply chosen in the thread before the draft would take the fork's next message back
       // into the thread: the fork starts without it.
       store.set(composerReplyDraftAtom(roomId, view), undefined);
-      navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
+      navigateRoomThread(roomId, forkRootId, undefined, {
+        replace: true,
+        preserveOverviewOrigin: true,
+      });
       return true;
     },
     [navigateRoomThread, roomId, store, view]
@@ -334,6 +339,9 @@ export function ThreadView({
                       forkAt={draftForkAt}
                       forkTargetRoom={isCrossRoomDraft ? room : undefined}
                       canCompose={composerShown}
+                      onAskOnTheSide={
+                        composerShown && paneAvailable && !forkFrom ? onAskOnTheSide : undefined
+                      }
                       threadHeader={header}
                       threadHeaderGapAbove={!roomHeader}
                       onThreadLoadError={onThreadLoadError}

@@ -3132,6 +3132,7 @@
     "keepOnSide": "옆에 유지",
     "swapSides": "위치 바꾸기",
     "expandSide": "확대",
+    "askOnTheSide": "사이드 채팅에서 질문하기",
     "restoreSide": "옆 스레드 열기: {{name}}",
     "dropSecond": "놓아서 두 번째 열에서 열기",
     "newUnknown": "새 항목",

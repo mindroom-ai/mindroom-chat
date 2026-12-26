@@ -118,6 +118,7 @@ export type RoomViewProps = Omit<
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void) => void;
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
   hasKeptThread?: boolean;
   hasPluginPanel?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
@@ -151,6 +152,7 @@ export function RoomView(props: RoomViewProps) {
     isAgentDm = false,
     onThreadLoadError,
     onKeepThread,
+    onAskOnTheSide,
     hasKeptThread,
     hasPluginPanel,
     keepThreadOverview,
@@ -887,6 +889,7 @@ export function RoomView(props: RoomViewProps) {
                   crossRoomFork ? crossRoomFork.forkAt : peekingForwardOnly ? undefined : forkAt
                 }
                 header={threadBanner}
+                onAskOnTheSide={onAskOnTheSide}
                 // The banner's title follows the summaries the thread's own events bring.
                 summaryMap={crossRoomFork ? undefined : timelineProps.summaryMap}
                 onStoreThreadSummary={

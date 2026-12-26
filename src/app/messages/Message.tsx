@@ -331,6 +331,9 @@ type MessageAppearance = {
   dateFormatString?: string;
 };
 
+/** The original event represented by a selectable message body (not its edit or display group). */
+export type MessageSelectionSource = { roomId: string; threadId: string; eventId: string };
+
 export type MessageProps = MessageSubject &
   MessageAbilities &
   MessageAppearance & {
@@ -357,6 +360,7 @@ export type MessageProps = MessageSubject &
     imagePackRooms?: Room[];
     onReactionToggle?: ReactionHandler;
     children?: ReactNode;
+    selectionSource?: MessageSelectionSource;
     /** The quoted message this one replies to, shown above the body. */
     reply?: ReactNode;
     /** The reaction chips, shown under the body. */
@@ -791,6 +795,7 @@ export function Message({
   onReactionToggle,
   resolvedMessageContent,
   replyTiming,
+  selectionSource,
   children,
   onKeyDown,
   ...props
@@ -1603,6 +1608,9 @@ export function Message({
         onClick={grouped ? undefined : handleRowTap}
         {...hoverProps}
         {...focusWithinProps}
+        data-selection-room={selectionSource?.roomId}
+        data-selection-thread={selectionSource?.threadId}
+        data-selection-event={selectionSource?.eventId}
         {...props}
       >
         {floatingToolbar && options}

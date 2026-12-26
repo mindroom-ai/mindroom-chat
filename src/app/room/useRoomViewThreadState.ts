@@ -285,7 +285,12 @@ export const useRoomViewThreadState = ({
               rendering ? navigationType : undefined
             )
           : undefined;
-      const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : recovered?.target;
+      // A fork draft can carry its parent's overview pane scope without changing draft Back.
+      const overviewTarget = forkAt
+        ? undefined
+        : currentTarget?.returnToOrigin
+          ? currentTarget
+          : recovered?.target;
       const overviewPath = overviewTarget?.exitPath;
       const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
       const overview =
@@ -327,7 +332,7 @@ export const useRoomViewThreadState = ({
         returnsToSpaceThreads,
       };
     },
-    [effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
+    [effectiveThreadId, forkAt, location, mx, navigationType, roomId, sessionId, threadId]
   );
 
   const leaveThread = useCallback(

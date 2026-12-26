@@ -3230,6 +3230,7 @@
     "keepOnSide": "Yanda tut",
     "swapSides": "Yer değiştir",
     "expandSide": "Genişlet",
+    "askOnTheSide": "Yan sohbette sor",
     "restoreSide": "Yandaki konuyu aç: {{name}}",
     "dropSecond": "İkinci sütunda açmak için bırakın",
     "newUnknown": "Yeni",

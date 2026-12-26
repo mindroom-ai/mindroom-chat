@@ -8,6 +8,7 @@ import {
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import type { MessageSelectionSource } from '../../messages/Message';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { readFileName } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
@@ -30,6 +31,7 @@ import * as css from './attachmentSendContent.css';
 /** The caption and attachment blocks of an existing complete send, in slot order. */
 export const renderAttachmentSendContent = ({
   group,
+  captionSelection,
   room,
   timelineSet,
   openThreadId,
@@ -43,6 +45,7 @@ export const renderAttachmentSendContent = ({
   isAgentReply,
 }: {
   group: CompleteAttachmentSend;
+  captionSelection?: MessageSelectionSource;
   room: Room;
   timelineSet: EventTimelineSet;
   openThreadId?: string;
@@ -140,7 +143,11 @@ export const renderAttachmentSendContent = ({
   const node = (
     <div className={css.content}>
       {caption && (
-        <div>
+        <div
+          data-selection-room={captionSelection?.roomId}
+          data-selection-thread={captionSelection?.threadId}
+          data-selection-event={captionSelection?.eventId}
+        >
           <PasteAttachmentsContext
             value={
               pastes &&
