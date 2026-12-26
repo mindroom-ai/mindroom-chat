@@ -19,8 +19,8 @@ export const validProfileName = (name: unknown): name is string =>
   typeof name === 'string' && !!name.trim() && name.length <= 80;
 export const validPreset = (preset: unknown): preset is (typeof DESKTOP_PROFILE_PRESETS)[number] =>
   DESKTOP_PROFILE_PRESETS.some((value) => value === preset);
-const bounded = (value: unknown, max: number): value is string =>
-  typeof value === 'string' && value.length <= max && !!value.trim() && !/[\p{Cc}]/u.test(value);
+const bounded = (s: unknown, max: number): s is string =>
+  typeof s === 'string' && s.length <= max && !!s.trim() && s.isWellFormed() && !/\p{Cc}/u.test(s);
 export function validAccountIdentity(value: unknown): value is DesktopAccountIdentity {
   const { userId, baseUrl } = (value ?? {}) as Partial<DesktopAccountIdentity>;
   if (

@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountSwitcher } from './AccountSwitcher';
 
 vi.mock('react-i18next', async () => {
@@ -109,7 +109,10 @@ describe('AccountSwitcher', () => {
     expect(onRemoveAccount).toHaveBeenCalledWith(inactiveSession);
   });
 
-  it('scrolls a failed switch into view when the error appears', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([true, false])('reveals a failed switch only on desktop (desktop: %s)', (desktop) => {
+    if (desktop) vi.stubGlobal('window', { mindroomDesktop: {} });
     const scrollIntoView = vi.fn();
     const props = {
       accounts: [{ session: inactiveSession, active: false }],
@@ -131,7 +134,8 @@ describe('AccountSwitcher', () => {
         React.createElement(AccountSwitcher, { ...props, error: 'Could not switch' })
       );
     });
-    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    if (desktop) expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    else expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('omits Add Account when no add callback is provided', () => {

@@ -421,3 +421,11 @@ it.each(['EXAMPLE.ORG', 'HTTPS://DELEGATE.EXAMPLE:8448/MATRIX/', 'delegate.examp
     );
   }
 );
+
+it('prefers an exact configured URL to a hostname match', () => {
+  const account = { userId: '@opal:team.example', baseUrl: 'https://chat.example/team' };
+  expect(separateAppServer(account, ['chat.example', account.baseUrl])).toBe(account.baseUrl);
+  expect(separateAppServer(account, ['chat.example', account.baseUrl, 'team.example'])).toBe(
+    'team.example'
+  );
+});

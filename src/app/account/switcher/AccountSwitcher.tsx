@@ -132,7 +132,7 @@ export function AccountSwitcher({
             {t('accountSwitcher.description')}
           </Text>
           {error && (
-            <Text ref={revealSwitchError} size="T200" role="alert">
+            <Text ref={desktop ? revealSwitchError : undefined} size="T200" role="alert">
               {error}
             </Text>
           )}
@@ -153,7 +153,7 @@ export function AccountSwitcher({
       <Box gap="200" wrap={profiles ? 'Wrap' : undefined} justifyContent="End" shrink="No">
         {profiles && (
           <KitButton onClick={({ currentTarget }) => openDesktopProfiles(currentTarget)}>
-            {t('featureUi.desktopProfiles.manage')}
+            {buttonLabel(t('featureUi.desktopProfiles.manage'))}
           </KitButton>
         )}
         {onAddAccount && (

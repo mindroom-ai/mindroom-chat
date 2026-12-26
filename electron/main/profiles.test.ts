@@ -364,6 +364,13 @@ it.each([
   { account: { userId: 'opal', baseUrl: 'https://matrix.example' } },
   { openedFor: null },
   {
+    openedFor: {
+      userId: '@opal:matrix.example',
+      baseUrl: 'https://matrix.example',
+      server: 'matrix.example\ud800',
+    },
+  },
+  {
     openedFor: { userId: '@opal:matrix.example', baseUrl: 'https://matrix.example', server: '' },
   },
 ])('rejects malformed account metadata %j', (patch) => {

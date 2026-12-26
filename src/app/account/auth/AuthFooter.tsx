@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, ReactNode } from 'react';
 import { Box, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
+import { ErrorBoundary } from 'react-error-boundary';
 import { useDeploymentBranding } from '../../ui/branding/deploymentBranding';
 import { ParticleTextBackdrop } from '../../ui/particle-background/ParticleTextBackdrop.css';
 import { desktopBridge } from '../../lib/nativeShell';
@@ -94,9 +95,11 @@ export function AuthFooter() {
   return (
     <Box as="footer" className={css.AuthFooter} justifyContent="Center" gap="400" wrap="Wrap">
       {desktop && (
-        <Suspense fallback={null}>
-          <DesktopStoredLogins profiles={desktop.profiles} />
-        </Suspense>
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <DesktopStoredLogins profiles={desktop.profiles} />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {branding.footerText !== undefined && (
         // Shown as written, in its own direction, never as markup; its links open in a new tab.

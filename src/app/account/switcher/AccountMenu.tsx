@@ -89,7 +89,8 @@ export function separateAppServer(
   const host = baseUrl.match(/^https?:\/\/([^/]+)/i)?.[1]?.toLowerCase();
   return (
     homeservers.find((name) => normalize(name) === domain) ??
-    homeservers.find((name) => [normalize(baseUrl), host].includes(normalize(name))) ??
+    homeservers.find((name) => normalize(name) === normalize(baseUrl)) ??
+    homeservers.find((name) => normalize(name) === host) ??
     baseUrl
   );
 }

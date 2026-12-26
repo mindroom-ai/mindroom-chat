@@ -288,6 +288,14 @@ const ok = { ok: true, value: undefined };
 const openedFor = { ...studio, server: 'matrix.example' };
 const input = { ...openedFor, name: 'Opal' };
 
+it('rejects open-account with malformed Unicode before launching', async () => {
+  const work = register('work');
+  await expect(
+    work.invoke('open-account', { ...input, server: 'matrix.example\ud800' })
+  ).resolves.toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
+  expect(work.launch).not.toHaveBeenCalled();
+});
+
 it('reuses the app reporting the account before a signed-out app intended for it', async () => {
   const work = register('work');
   const primary = register('default');
