@@ -82,7 +82,7 @@ const expectedCases = new Map<string, ExpectedAction>();
   if (supportsDestinations) {
     expectedCases.set(`${scope}/open_settings/privacy`, {
       action: 'open_settings',
-      section: 'privacy',
+      section: 'devices',
     });
     Object.entries(destinationCases).forEach(([destination, params]) => {
       expectedCases.set(`${scope}/open_ui/${destination}`, {

@@ -201,7 +201,14 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/mindroom-backend
         run: |
           unset VIRTUAL_ENV
-          uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture --output /tmp/chat-ui-contract.json
+          variant=()
+          # The reusable workflow can select an older checkout on either side.
+          if [[ -f src/app/destinations/__fixtures__/ui-destinations-catalog-v1.json &&
+                -f mindroom-backend/src/mindroom/custom_tools/ui_destinations_catalog_v1.json ]] &&
+             grep -Fq -- --include-destinations mindroom-backend/tests/chat_ui_contract_fixture.py; then
+            variant+=(--include-destinations)
+          fi
+          uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture "${variant[@]}" --output /tmp/chat-ui-contract.json
 
       - name: Export live Matrix HTTP routes contract
         if: matrix.shard == 4

@@ -4,6 +4,7 @@ import {
   INDIVIDUAL_SETTINGS,
   PLUGIN_DESTINATIONS,
   PLUGIN_ID_PATTERN,
+  PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
   PLUGIN_PAGE_SEGMENT_PATTERN,
   destinationParameters,
   isRoomDestination,
@@ -34,7 +35,7 @@ const lookup = (key: string | undefined): string => {
 
 const words = (value: string) => value.toLowerCase().match(/[a-z\d]+/g) ?? [];
 const scope = (id: string) => (isRoomDestination(id) ? 'room' : 'global');
-const metadata = (id: string, def: DestinationDefinition) => {
+const metadata = (id: string, def: DestinationDefinition, fixed?: DestinationParams) => {
   const title = lookup(def.labelKey);
   return {
     kind: def.kind,
@@ -43,7 +44,10 @@ const metadata = (id: string, def: DestinationDefinition) => {
     description: lookup(def.descriptionKey),
     keywords: [...new Set(words(`${title} ${id} ${lookup(def.keywordsKey)}`))].sort(compare),
     auto_openable: true,
-    params: destinationParameters(id, def),
+    params: destinationParameters(id, def).map((spec) => {
+      const value = fixed?.[spec.name];
+      return value === undefined ? spec : { ...spec, enum: [value] };
+    }),
     availability: { platforms: def.platforms ?? PLATFORMS, requires: def.requires ?? [] },
   };
 };
@@ -56,7 +60,7 @@ const entry = (
 ) => {
   const url = formatDestinationUrl(id, fixed);
   return {
-    ...metadata(id, def),
+    ...metadata(id, def, fixed),
     id: url.slice(DESTINATION_SCHEME.length),
     target_destination: id,
     aliases: fixed ? [] : (def.aliases ?? []).filter(isDestinationPath),
@@ -105,7 +109,10 @@ export function buildDestinationsCatalog() {
         { pluginId: PLUGIN_ID_PATTERN },
         'Open a static page contributed by an enabled client plugin.'
       ),
-      optional_tail_segments: { max: 3, pattern: PLUGIN_PAGE_SEGMENT_PATTERN },
+      optional_tail_segments: {
+        max: PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
+        pattern: PLUGIN_PAGE_SEGMENT_PATTERN,
+      },
     },
     pattern(
       'room/panel/plugin/{pluginId}/{panelId}',

@@ -16,10 +16,11 @@ import {
   OVERLAY_DESTINATIONS,
   PLUGIN_DESTINATIONS,
   PLUGIN_ID_PATTERN,
+  PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
   PLUGIN_PAGE_SEGMENT_PATTERN,
-  TOUR_STEP_IDS,
   destinationParameters,
   isRoomDestination,
+  parameterEnum,
   type DestinationDefinition,
   type DestinationPlatform,
 } from './destinationDefinitions';
@@ -120,7 +121,7 @@ function resolvePlugin(parts: readonly string[]) {
     family === 'plugin' &&
     category &&
     PLUGIN_ID.test(category) &&
-    tail.length <= 3 &&
+    tail.length <= PLUGIN_PAGE_MAX_TAIL_SEGMENTS &&
     tail.every((part) => PLUGIN_PAGE_SEGMENT.test(part))
   ) {
     return {
@@ -156,11 +157,14 @@ export function resolveDestination(
     : pluginTarget?.definition;
   if (!definition) return { ok: false, code: 'unknown' };
   const accepted = destinationParameters(id, definition);
+  if (accepted.some((spec) => spec.required && !Object.hasOwn(params, spec.name)))
+    return { ok: false, code: 'invalid' };
   for (const [name, value] of Object.entries(params)) {
     const param = accepted.find((entry) => entry.name === name);
+    const allowed = param && parameterEnum(param, params);
     if (
       !param ||
-      (param.enum && !param.enum.includes(value)) ||
+      (allowed && !allowed.includes(value)) ||
       (param.pattern && !new RegExp(param.pattern, 'u').test(value))
     ) {
       return { ok: false, code: 'invalid' };
@@ -168,13 +172,6 @@ export function resolveDestination(
   }
   if (params.server !== undefined && !isConnectionsServerOrigin(params.server))
     return { ok: false, code: 'invalid' };
-  if (
-    id === 'dialog/tour' &&
-    params.level === 'quick' &&
-    TOUR_STEP_IDS.slice(8).some((step) => step === params.step)
-  ) {
-    return { ok: false, code: 'invalid' };
-  }
   const view =
     definition.kind === 'connections' &&
     CONNECTIONS_VIEWS.find((candidate) => id === `connections/${candidate}`);

@@ -32,3 +32,31 @@ it('publishes a fresh, unique catalog that roundtrips through the live client', 
     readFileSync(new URL('./__fixtures__/ui-destinations-catalog-v1.json', import.meta.url), 'utf8')
   );
 });
+
+it('projects fixed settings as only that tile while retaining room and thread parameters', () => {
+  const { destinations } = buildDestinationsCatalog();
+  for (const entry of destinations.filter(({ fixed_params }) => fixed_params)) {
+    const parent = destinations.find(({ id }) => id === entry.target_destination);
+    expect(parent, entry.id).toBeDefined();
+    expect(entry.params, entry.id).toEqual(
+      parent?.params.map((spec) =>
+        spec.name === 'setting' ? { ...spec, enum: [entry.fixed_params?.setting] } : spec
+      )
+    );
+  }
+});
+
+it('only offers downgrades understood by the original Settings wire reader', () => {
+  const wires = buildDestinationsCatalog().destinations.flatMap(({ target_destination, wire }) =>
+    wire?.legacy_action === 'open_settings' ? [[target_destination, wire.legacy_value]] : []
+  );
+  expect(Object.fromEntries(wires)).toEqual({
+    'settings/account': 'account',
+    'settings/about': 'about',
+    'settings/appearance': 'general',
+    'settings/chats': 'emojis-stickers',
+    'settings/developer-tools': 'developer',
+    'settings/notifications': 'notifications',
+    'settings/privacy': 'devices',
+  });
+});

@@ -3,13 +3,16 @@ import { ROOM_SETTING_SECTIONS, RoomSettingsPage } from '../preferences/roomSett
 import { SETTINGS, SETTINGS_PAGES, type SettingDefinition } from '../preferences/settingsRegistry';
 import { CONNECTIONS_VIEWS, type ConnectionsView } from '../routes/pathUtils';
 import * as paths from '../routes/paths';
+import type { DestinationParams } from './destinationUrl';
 
 export type DestinationPlatform = 'web' | 'desktop' | 'ios' | 'android';
 export type DestinationParameter = {
   name: string;
-  required: false;
+  required: boolean;
   description: string;
   enum?: readonly string[];
+  /** Narrow this enum for selected values of one sibling enum parameter. */
+  enum_by?: { param: string; values: Readonly<Record<string, readonly string[]>> };
   pattern?: string;
 };
 export type DestinationWire = {
@@ -49,7 +52,7 @@ export type DestinationDefinition = {
 const optional = (
   name: string,
   description: string,
-  validation?: Pick<DestinationParameter, 'enum' | 'pattern'>
+  validation?: Pick<DestinationParameter, 'enum' | 'enum_by' | 'pattern'>
 ): DestinationParameter => ({ name, required: false, description, ...validation });
 
 export const ROOM_PARAMS = [
@@ -67,7 +70,7 @@ const connectionsServer = optional('server', 'Optional HTTP or HTTPS server orig
   pattern: '^https?://[^\\s/@?#]+/?$',
 });
 const ROOM_MINDROOM_SETTINGS = ROOM_SETTING_SECTIONS.flatMap(({ settings }) => settings);
-export const TOUR_STEP_IDS = [
+export const QUICK_TOUR_STEP_IDS = [
   'conversation',
   'start',
   'reply',
@@ -76,6 +79,9 @@ export const TOUR_STEP_IDS = [
   'states',
   'resolve',
   'filters',
+] as const;
+export const TOUR_STEP_IDS = [
+  ...QUICK_TOUR_STEP_IDS,
   'snooze',
   'pinAndTag',
   'views',
@@ -206,7 +212,10 @@ export const OVERLAY_DESTINATIONS = {
   'dialog/shortcuts': dialog('featureUi.destinations.shortcuts'),
   'dialog/tour': dialog('tour.help.fullTour', [
     optional('level', 'Choose the tour length.', { enum: ['quick', 'full'] }),
-    optional('step', 'Start at this step.', { enum: TOUR_STEP_IDS }),
+    optional('step', 'Start at this step.', {
+      enum: TOUR_STEP_IDS,
+      enum_by: { param: 'level', values: { quick: QUICK_TOUR_STEP_IDS } },
+    }),
   ]),
   'dialog/create-room': dialog('commandPalette.actions.createRoom'),
   'dialog/create-space': dialog('nav.createSpace'),
@@ -229,6 +238,18 @@ const settingsAvailability: Partial<
   'server-accounts': { requires: ['server_admin'] },
 };
 
+// The original Chat notice reader (before Settings was regrouped in 6ea8e44a51) accepted
+// exactly these sections. Later page IDs are not a promise of a legacy downgrade.
+const LEGACY_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
+  'general',
+  'account',
+  'notifications',
+  'devices',
+  'emojis-stickers',
+  'developer',
+  'about',
+]);
+
 export const SETTINGS_DESTINATIONS = {
   settings: {
     kind: 'settings_root',
@@ -236,23 +257,33 @@ export const SETTINGS_DESTINATIONS = {
     params: [settingParam(SETTINGS.map(({ id }) => id))],
   } satisfies DestinationDefinition,
   ...Object.fromEntries(
-    SETTINGS_PAGES.map((page) => [
-      `settings/${page.id}`,
-      {
-        kind: 'settings_page',
-        labelKey: page.labelKey,
-        aliases: 'aliases' in page ? page.aliases.map((alias) => `settings/${alias}`) : [],
-        params: [
-          settingParam(
-            (SETTINGS as readonly SettingDefinition[])
-              .filter(({ page: owner }) => owner === page.id)
-              .map(({ id }) => id)
-          ),
-        ],
-        wire: { legacy_action: 'open_settings', legacy_field: 'section', legacy_value: page.id },
-        ...settingsAvailability[page.id],
-      } satisfies DestinationDefinition,
-    ])
+    SETTINGS_PAGES.map((page) => {
+      const aliases = 'aliases' in page ? page.aliases : [];
+      const legacySection = [page.id, ...aliases].find((id) => LEGACY_SETTINGS_SECTIONS.has(id));
+      return [
+        `settings/${page.id}`,
+        {
+          kind: 'settings_page',
+          labelKey: page.labelKey,
+          aliases: aliases.map((alias) => `settings/${alias}`),
+          params: [
+            settingParam(
+              (SETTINGS as readonly SettingDefinition[])
+                .filter(({ page: owner }) => owner === page.id)
+                .map(({ id }) => id)
+            ),
+          ],
+          ...(legacySection && {
+            wire: {
+              legacy_action: 'open_settings',
+              legacy_field: 'section',
+              legacy_value: legacySection,
+            },
+          }),
+          ...settingsAvailability[page.id],
+        } satisfies DestinationDefinition,
+      ] as const;
+    })
   ),
 };
 
@@ -282,6 +313,7 @@ export const CONNECTION_DESTINATIONS = Object.fromEntries(
 
 export const PLUGIN_ID_PATTERN = '^[a-z0-9][a-z0-9-]{0,63}$';
 export const PLUGIN_PAGE_SEGMENT_PATTERN = '^[a-z0-9][a-z0-9._-]{0,63}$';
+export const PLUGIN_PAGE_MAX_TAIL_SEGMENTS = 3;
 export const PLUGIN_DESTINATIONS = {
   plugin_panel: {
     kind: 'plugin_panel',
@@ -311,6 +343,14 @@ export const destinationParameters = (
   ...(def.params ?? []),
   ...(isRoomDestination(id) ? ROOM_PARAMS : []),
 ];
+
+export const parameterEnum = (spec: DestinationParameter, params: DestinationParams) => {
+  const constraint = spec.enum_by;
+  const key = constraint && params[constraint.param];
+  return constraint && key !== undefined && Object.hasOwn(constraint.values, key)
+    ? constraint.values[key]
+    : spec.enum;
+};
 
 export const INDIVIDUAL_SETTINGS = [
   ...(SETTINGS as readonly SettingDefinition[]).map((setting) => ({

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SETTINGS, SETTINGS_PAGES } from '../preferences/settingsRegistry';
 import { ROOM_SETTING_SECTIONS } from '../preferences/roomSettingDefinitions';
 import { CONNECTIONS_VIEWS, isConnectionsHandoff } from '../routes/pathUtils';
+import { stepsOf } from '../tour/tourSteps';
 import { resolveDestination } from './destinationRegistry';
 
 describe('shared UI destinations', () => {
@@ -38,6 +39,17 @@ describe('shared UI destinations', () => {
     });
   });
 
+  it('accepts exactly the live steps for the requested tour length', () => {
+    for (const { id: step } of stepsOf('full')) {
+      expect(resolveDestination('dialog/tour', { step }).ok).toBe(true);
+      expect(resolveDestination('dialog/tour', { level: 'full', step }).ok).toBe(true);
+      expect(resolveDestination('dialog/tour', { level: 'quick', step }).ok).toBe(
+        stepsOf('quick').some(({ id }) => id === step)
+      );
+    }
+    expect(resolveDestination('dialog/tour', { level: 'quick' }).ok).toBe(true);
+  });
+
   it('every Connections view stays in the app, and origin syntax cannot smuggle a handoff', () => {
     CONNECTIONS_VIEWS.forEach((view) => {
       const result = resolveDestination(`connections/${view}`, {
@@ -54,6 +66,9 @@ describe('shared UI destinations', () => {
       'https://a@example.test',
       'https://example.test?',
       'https://example.test#',
+      'https://999.999.999.999',
+      'https://server.123',
+      'https://xn--a.test',
       'https://a\\b',
     ].forEach((server) => {
       expect(resolveDestination('connections/agents', { server })).toMatchObject({
