@@ -107,6 +107,7 @@ import { DockAttachmentButton, ViewerOverlay } from '../messages/content/FileCon
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
 import { RoomView } from './RoomView';
+import { useShownThreadComposer } from './useShownThreadComposer';
 import { removeRecentThread } from '../event-store/threads/recentThreads';
 import {
   isConfirmedMatrixEventId,
@@ -1061,16 +1062,22 @@ function RoomContent() {
   // Known once the room has the event the address names, which may be a reply, and the server has
   // confirmed the root, which a new thread's first message waits for.
   const shownThread = routeReady && isConfirmedMatrixEventId(threadId) ? threadId : undefined;
+  const { appendToShownThread, mainThreadDraftRef } = useShownThreadComposer(
+    room,
+    isForkDraft ? undefined : shownThread
+  );
   const pluginPanelControls = useMemo<PluginPanelControls>(
     () => ({
       shown: shownId,
       thread: shownThread,
+      appendToShownThread,
       open: openPluginPanel,
       openBesideThread: openPluginPanelBesideThread,
       close: closeShownPluginPanel,
       showsRequest: showsPluginRequest,
     }),
     [
+      appendToShownThread,
       closeShownPluginPanel,
       openPluginPanel,
       openPluginPanelBesideThread,
@@ -1576,6 +1583,7 @@ function RoomContent() {
                     eventId={eventId}
                     threadId={routedThreadId}
                     forkAt={sameRoomForkAt}
+                    mainThreadDraftRef={mainThreadDraftRef}
                     crossRoomFork={crossRoomFork}
                     onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
                     focusEventInRoom={focusEventInRoom}

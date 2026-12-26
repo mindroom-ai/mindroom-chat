@@ -30,7 +30,7 @@ import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
 import { PendingSubmissionPane, usePendingThread } from '../composer/PendingSubmissionPane';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
-import { RoomInput } from '../composer/RoomInput';
+import { RoomInput, type RoomInputProps } from '../composer/RoomInput';
 import { moveMessageDraft } from '../composer/roomInputDrafts';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { useSyncEngine } from '../event-store/engine/engineContext';
@@ -101,6 +101,7 @@ export type RoomViewProps = Omit<
   isAgentDm?: boolean;
   eventId?: string;
   threadId?: string;
+  mainThreadDraftRef?: RoomInputProps['draftAppendRef'];
   /** The open thread is a fork draft from this message of it (`ThreadView`). */
   forkAt?: string;
   /** Validated cross-room fork draft to show in the thread column (`ThreadView`). */
@@ -140,6 +141,7 @@ export function RoomView(props: RoomViewProps) {
     threadId,
     forkAt,
     crossRoomFork,
+    mainThreadDraftRef,
     onExitCrossRoomFork,
     focusEventInRoom,
     entryKey,
@@ -871,6 +873,7 @@ export function RoomView(props: RoomViewProps) {
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
                 appOwned={!peekingForwardOnly && !isForkDraft}
+                draftAppendRef={peekingForwardOnly || isForkDraft ? undefined : mainThreadDraftRef}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
                 threadId={crossRoomFork ? crossRoomFork.threadId : renderedThreadId!}
                 eventId={

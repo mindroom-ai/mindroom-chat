@@ -70,6 +70,14 @@ And `useRoomHref(roomId, threadId?)` is the `href` of the room or the thread at 
 `useShownThread()` is the root event ID of the thread the room's page shows, the one `openBesideThread` of `useRoomSidePanel` takes, also when the page's address names a reply in that thread, for a component in the room's page (in the room header slot, a message renderer or a side panel), rendered again when the room shows another thread;
 it is undefined while the page shows the room's own timeline, until the room has the event the address names (so never a reply's ID), while the server has not confirmed the root (a new thread's first message, still sending, has no ID a plugin could use), and outside a room's page (the search page, and a plugin's test, where `renderPluginComponent` renders none).
 
+`useAppendToShownThread()` (since version 92) returns a function `(text: string) => boolean` for appending to the main thread's draft, leaving the caret at the end and giving focus to its composer.
+It is undefined outside the room page or without a confirmed, writable main thread composer, including when a fork draft shows the parent via `useShownThread()`.
+It does not target a kept thread or a thread shown inside a plugin.
+Call it in response to a user action.
+It appends the text as paragraphs, preserving newlines and code fences without converting `@room` or user IDs into mentions.
+It never sends the draft; the user can edit it and send it through the normal composer.
+A callback for a thread, room, or session that is no longer current returns `false`, as does a call with blank text or while the composer cannot safely accept text (for example, during dictation, an AI edit, or a send in progress).
+
 #### Thread titles and resolution
 
 `useThreadTitle(room, threadId)` (since version 72) names a thread by its AI summary, then its root message preview (including from the event cache), then the app's fallback. It replaces Matrix user IDs in the title with display names the room knows.
@@ -299,7 +307,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 91), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 92), naming the plugin.
 The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
 Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
 Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
@@ -396,6 +404,7 @@ Set `type="submit"` explicitly wherever an existing shared action is meant to su
 - version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 - Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
 - Version 91 `ui` extends `Button` with larger sizes, warning and success tones, and `pill` and `fullWidth` props.
+- Version 92 `room` adds `useAppendToShownThread()` for appending plain text to the main thread draft without sending.
 
 ## Page zoom
 

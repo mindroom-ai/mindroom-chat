@@ -8,7 +8,7 @@ import {
   resetEditorHistory,
   withInlineElements,
 } from '../editor/utils';
-import { roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
+import { restoreTextToDraft, roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
 
 // The drafts mounted composers show, each counted once per composer.
 const shownDrafts = new Map<string, number>();
@@ -57,7 +57,7 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
       if (savingRef.current) return;
       const draft = store.get(draftAtom);
       resetEditor(editor);
-      if (draft.length > 0) Transforms.insertFragment(editor, JSON.parse(JSON.stringify(draft)));
+      if (draft.length > 0) Transforms.insertFragment(editor, structuredClone(draft));
       resetEditorHistory(editor);
     };
     // Slate has already rendered these nodes on mount. Replacing them here can leave focus
@@ -81,5 +81,18 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
     };
   }, [draftAtom, draftKey, editor, initialDraft, initialValue, saveDraft, store]);
 
-  return { initialValue, saveDraft };
+  const appendDraft = useCallback(
+    (text: string) => {
+      if (activeRef.current?.editor !== editor || activeRef.current.atom !== draftAtom)
+        return false;
+      // Slate's change notification can still be queued for the latest typing.
+      saveDraft();
+      restoreTextToDraft(store, draftKey, text.split(/\r\n?|\n/).map(createParagraphElement));
+      Transforms.select(editor, Editor.end(editor, []));
+      return true;
+    },
+    [draftAtom, draftKey, editor, saveDraft, store]
+  );
+
+  return { initialValue, saveDraft, appendDraft };
 };

@@ -5,6 +5,7 @@ import React, {
   RefObject,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -165,6 +166,8 @@ export type RoomInputProps = {
   pendingThread?: ReturnType<typeof usePendingThread>;
   compact?: boolean;
   onPollOpenerChange?: (open: (() => void) | undefined) => void;
+  /** Publishes draft append only for the room page's main thread. */
+  draftAppendRef?: Ref<(text: string) => boolean>;
   editor: Editor;
   /** The area that accepts dropped files, usually the whole room view. */
   fileDropContainerRef: RefObject<HTMLElement | null>;
@@ -328,6 +331,7 @@ export function RoomInput({
   pendingThread,
   compact = false,
   onPollOpenerChange,
+  draftAppendRef,
   forkFrom,
   stagedDraftKey,
   passive = false,
@@ -484,7 +488,7 @@ export function RoomInput({
   // Whether the editor holds no text to send, blank lines at most, for the Send button's menu.
   // It changes only as it flips, so typing renders nothing more.
   const parseCommands = !ask;
-  const { initialValue, saveDraft } = useRoomInputDraft(editor, textKey);
+  const { initialValue, saveDraft, appendDraft } = useRoomInputDraft(editor, textKey);
   const [noText, setNoText] = useState(() =>
     holdsNoText({ children: initialValue }, parseCommands)
   );
@@ -1381,18 +1385,54 @@ export function RoomInput({
   // rejects for a caller that awaits it. Without a mode picked from the Send button's menu, the
   // message takes the one the Chats settings name. `waited`: held for its thread's root till now.
   const askBlocked = !!ask && !ask.canSend();
+  // A press may await paste preparation or delegation before the pending Send UI appears.
+  const sendsInFlight = useRef(new Set<{ draft: string }>());
   const handleSend = useCallback(
     (explicitMode?: MidTurnMode, waited = false, options?: SubmitOptions) => {
       if (ask && !ask.canSend()) return Promise.resolve();
       clearAiEdit();
-      const sending = submit(explicitMode, waited, options);
+      const send = { draft: textKey };
+      sendsInFlight.current.add(send);
+      const sending = submit(explicitMode, waited, options).finally(() => {
+        sendsInFlight.current.delete(send);
+      });
       sending.catch((error: unknown) => {
         // eslint-disable-next-line no-console
         console.warn('[room-input] could not send the message', error);
       });
       return sending;
     },
-    [ask, clearAiEdit, submit]
+    [ask, clearAiEdit, submit, textKey]
+  );
+
+  const canAppendNow = useLatestRef(
+    () =>
+      !conversationHidden &&
+      !passive &&
+      !dictation.blocksSubmit &&
+      dictation.getLiveStatus() === 'idle' &&
+      !aiEdit.isActive() &&
+      !submitPending &&
+      !sessions.joinedSendPending &&
+      !sessions.hasInFlightSend() &&
+      !store.get(pendingUploadSendsAtom).has(textKey) &&
+      ![...sendsInFlight.current].some((send) => send.draft === textKey)
+  );
+  useImperativeHandle(
+    draftAppendRef,
+    () => (text) => {
+      if (
+        !canAppendNow.current() ||
+        !ReactEditor.isMounted(editor) ||
+        ReactEditor.isComposing(editor) ||
+        !appendDraft(text)
+      )
+        return false;
+      closeAutocomplete();
+      ReactEditor.focus(editor);
+      return true;
+    },
+    [appendDraft, canAppendNow, closeAutocomplete, editor]
   );
 
   const handleKeyDown = useCallback(

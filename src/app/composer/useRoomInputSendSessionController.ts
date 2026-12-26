@@ -212,6 +212,7 @@ const createSendSlot = (detached?: true): SendSlot => ({
 // Sends are client-scoped even when their boards use different Jotai stores.
 type ClientSends = {
   slots: Set<SendSlot>;
+  textInFlight: Set<ComposerContext>;
   listeners: Set<(finished?: SendSlot) => void>;
 };
 // Fast Refresh replaces this module while mounted slots and in-flight sends stay alive.
@@ -220,7 +221,11 @@ const sendsByClient = hotData?.sends ?? new WeakMap<MatrixClient, ClientSends>()
 if (hotData) hotData.sends = sendsByClient;
 const sendsOf = (mx: MatrixClient): ClientSends => {
   let sends = sendsByClient.get(mx);
-  if (!sends) sendsByClient.set(mx, (sends = { slots: new Set(), listeners: new Set() }));
+  if (!sends)
+    sendsByClient.set(
+      mx,
+      (sends = { slots: new Set(), textInFlight: new Set(), listeners: new Set() })
+    );
   return sends;
 };
 
@@ -688,6 +693,7 @@ export const useRoomInputSendSessionController = ({
   stagedDraftKey,
 }: UseRoomInputSendSessionControllerOptions): {
   hasActiveSendSession: (file?: TUploadContent) => boolean;
+  hasInFlightSend: () => boolean;
   /** A send this composer took over from one that unmounted is still going out. */
   joinedSendPending: boolean;
   processSendSession: () => Promise<void>;
@@ -821,7 +827,14 @@ export const useRoomInputSendSessionController = ({
         throw new BeforeSendRefusedError();
       }
       if (processing) processing.phase = 'sending';
-      const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
+      // The local echo can leave its send slot before the Matrix request itself completes.
+      const sending = { ...session.composerContext };
+      sends.textInFlight.add(sending);
+      const sendPromise = mx
+        .sendMessage(session.roomId, eventContent as never, txnId)
+        .finally(() => {
+          sends.textInFlight.delete(sending);
+        });
       const localEvent = session.room.getEventForTxnId(txnId);
       const localEventId = localEvent?.getId();
       let roomMessageSentNotified = false;
@@ -869,7 +882,7 @@ export const useRoomInputSendSessionController = ({
       if (canSendSession(session)) clearReplyDraftForSession(session);
       if (!sendSlot) session.batch?.settle();
     },
-    [mx]
+    [mx, sends]
   );
 
   const sendSessionUpload = useCallback(
@@ -1642,6 +1655,11 @@ export const useRoomInputSendSessionController = ({
 
   return {
     hasActiveSendSession,
+    hasInFlightSend: () =>
+      slotRef.current.processing !== undefined ||
+      [...sends.textInFlight].some((target) =>
+        sameComposerContext(target, composerContextRef.current)
+      ),
     joinedSendPending: handoff === 'adopted',
     processSendSession,
     startSendSession,

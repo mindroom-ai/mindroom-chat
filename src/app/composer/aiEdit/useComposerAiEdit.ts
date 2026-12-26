@@ -291,6 +291,7 @@ export const useComposerAiEdit = ({
   };
   return {
     panel: visiblePanel,
+    isActive: () => active.current !== undefined,
     selection: usable && !autocomplete && !panel ? selection : null,
     showButton: usable && hasDraft,
     showVoice: !!transcriber,
