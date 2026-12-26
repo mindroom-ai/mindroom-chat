@@ -1,6 +1,8 @@
 import { isRecord } from '../lib/isRecord';
 import { hasControls, utf8Bytes } from './matrixHttpEncoding';
 
+export { isMatrixHttpRoute } from './isMatrixHttpRoute';
+
 const REQUEST_HEADER_ALLOWLIST = [
   'accept',
   'accept-language',

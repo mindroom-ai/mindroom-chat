@@ -1,5 +1,3 @@
-import { validHttpPath } from './matrixHttpFields';
-
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const isHttpMethod = (method: string) => METHODS.includes(method);
 
@@ -26,6 +24,4 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
 };
 
 export const isPinnedSecretRequestRoute = (route: string, method: string) =>
-  method === 'POST' &&
-  validHttpPath(route) &&
-  /^\/api\/rooms\/[^/]+\/secret-requests\/[\w-]{1,128}$/.test(route);
+  method === 'POST' && /^\/api\/rooms\/[^/?]+\/secret-requests\/[\w-]{1,128}$/.test(route);

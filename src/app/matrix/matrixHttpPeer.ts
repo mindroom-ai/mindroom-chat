@@ -6,7 +6,7 @@ import {
   MindroomServerError,
   untilAborted,
 } from '../lib/mindroomRequestError';
-import type { MatrixDevicePin, MatrixHttpTargetSpec } from '../lib/mindroomHttp';
+import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { refreshStaleMembers } from './client/roomMemberGaps';
@@ -39,15 +39,20 @@ import {
   type HelloResponse,
 } from './matrixHttpProtocol';
 
-type HttpRuntime = ModelRuntime & { pin?: MatrixDevicePin };
-export type HttpPeer = { runtime: HttpRuntime; hello: HelloResponse; clockOffset: number };
+export type HttpPeer = { runtime: ModelRuntime; hello: HelloResponse; clockOffset: number };
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
 
 const candidates = (mx: MatrixClient, target: MatrixHttpTargetSpec) => {
   const room = mx.getRoom(target.roomId);
   const joined = room ? joinedModelCandidates(mx, room) : [];
-  return target.scope === 'agent' ? joined.filter((id) => id === target.agentUserId) : joined;
+  const { pinned } = target;
+  return target.scope === 'agent'
+    ? joined.filter(
+        (id) =>
+          id === target.agentUserId && (!pinned || pinned.pins().some((pin) => pin.user_id === id))
+      )
+    : joined;
 };
 
 export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string) =>
@@ -56,39 +61,42 @@ export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string)
 export const currentHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
-  runtime: HttpRuntime
+  runtime: ModelRuntime
 ) => {
   const joined = () => candidates(mx, target).includes(runtime.userId);
   if (!joined()) return false;
   const { pinned } = target;
   if (!pinned) return (await isCurrentModelRuntime(mx, runtime)) && joined();
-  const { pin } = runtime;
-  if (!pin) return false;
-  const current = () =>
+  const currentPin = () =>
     pinned
       .pins()
-      .some(
-        (p) =>
-          p.user_id === pin.user_id &&
-          p.device_id === pin.device_id &&
-          p.curve25519 === pin.curve25519 &&
-          p.ed25519 === pin.ed25519
+      .find(
+        (pin) =>
+          pin.user_id === runtime.userId &&
+          pin.device_id === runtime.deviceId &&
+          pin.curve25519 === runtime.curveKey
       );
-  return current() && (await matchesLiveDevicePin(mx, pin)) && current() && joined();
+  const pin = currentPin();
+  return (
+    !!pin &&
+    (await matchesLiveDevicePin(mx, pin)) &&
+    currentPin()?.ed25519 === pin.ed25519 &&
+    joined()
+  );
 };
 
 const waitForHttpReply = <T>(
   mx: MatrixClient,
   eventType: string,
   parse: (value: unknown) => T | undefined,
-  devices: HttpRuntime[],
+  devices: ModelRuntime[],
   signal: AbortSignal,
   match: (response: T) => boolean,
   send: () => Promise<unknown>
 ) => {
   signal.throwIfAborted();
   let onMessage: (message: ReceivedToDeviceMessage) => void;
-  const result = new Promise<{ response: T; runtime: HttpRuntime }>((resolve, reject) => {
+  const result = new Promise<{ response: T; runtime: ModelRuntime }>((resolve, reject) => {
     onMessage = (message) => {
       const decoded = parseOlmToDeviceResponse(message, eventType, parse, {
         requireSenderDevice: true,
@@ -171,7 +179,7 @@ export const discoverHttpPeer = async (
     if (target.scope === 'agent' && target.pinned) {
       for (const pin of target.pinned.pins()) {
         if (pin.user_id !== target.agentUserId) continue;
-        const runtime = { ...modelRuntime(pin.user_id, pin.device_id, pin.curve25519), pin };
+        const runtime = modelRuntime(pin.user_id, pin.device_id, pin.curve25519);
         if (await untilAborted(currentHttpPeer(mx, target, runtime), signal))
           return { first: [runtime], remaining: [] };
       }
@@ -185,7 +193,7 @@ export const discoverHttpPeer = async (
     return { first: active.filter(hinted), remaining: active.filter((device) => !hinted(device)) };
   };
 
-  const probe = async (first: HttpRuntime[], remaining: HttpRuntime[], signal: AbortSignal) => {
+  const probe = async (first: ModelRuntime[], remaining: ModelRuntime[], signal: AbortSignal) => {
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
@@ -201,7 +209,6 @@ export const discoverHttpPeer = async (
         undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
-          recheck: target.pinned ? () => currentHttpPeer(mx, target, active[0]!) : undefined,
           admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
         }
       );
@@ -269,8 +276,7 @@ const encryptHttpToDevice = async (
   eventType: string,
   runtime: ModelRuntime,
   envelope: Record<string, unknown>,
-  signal: AbortSignal,
-  exactCurve = false
+  signal: AbortSignal
 ) => {
   const crypto = mx.getCrypto();
   if (!crypto) throw cannotReachPeer();
@@ -288,7 +294,7 @@ const encryptHttpToDevice = async (
     chunk.payload.algorithm !== 'm.olm.v1.curve25519-aes-sha2' ||
     !isRecord(chunk.payload.ciphertext) ||
     !Object.hasOwn(chunk.payload.ciphertext, runtime.curveKey) ||
-    (exactCurve && Object.keys(chunk.payload.ciphertext).length !== 1)
+    Object.keys(chunk.payload.ciphertext).length !== 1
   )
     throw cannotReachPeer();
   return chunk;
@@ -310,10 +316,9 @@ export const dispatchHttpRequest = async (
   signal: AbortSignal,
   checkPeer: () => Promise<void>,
   markAmbiguous: (sent: boolean) => void,
-  once = false,
-  beforeDispatch?: () => void
+  pinned?: { beforeDispatch: () => void }
 ) => {
-  const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal, once);
+  const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal);
   const txnId = mx.makeTxnId();
   const { response } = await waitForHttpReply(
     mx,
@@ -327,14 +332,14 @@ export const dispatchHttpRequest = async (
     async () => {
       for (let attempt = 1; ; attempt += 1) {
         await checkPeer();
-        beforeDispatch?.();
+        pinned?.beforeDispatch();
         try {
           const sending = sendEncryptedToDeviceOnce(mx, chunk, txnId, signal);
           markAmbiguous(true);
           await sending;
           return;
         } catch (error) {
-          if (once) {
+          if (pinned) {
             const limited = pinnedRateLimitError(error);
             if (limited) markAmbiguous(false);
             throw limited ?? error;

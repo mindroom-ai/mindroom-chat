@@ -103,7 +103,6 @@ export const toDeviceRateLimitDelay = (error: unknown, attempt = 1): number | un
 
 type SendPolicy = {
   isEligible?: (userId: string) => boolean;
-  recheck?: () => Promise<boolean>;
   admitRecipients?: (count: number) => number;
 };
 
@@ -115,7 +114,7 @@ const encryptAndSendDevices = async (
   content: Record<string, unknown>,
   signal: AbortSignal,
   onDelivered: () => void,
-  { isEligible, recheck, admitRecipients }: SendPolicy
+  { isEligible, admitRecipients }: SendPolicy
 ): Promise<Set<string>> => {
   const ready: ToDeviceMessage[] = [];
   const sent = new Set<string>();
@@ -132,8 +131,7 @@ const encryptAndSendDevices = async (
       const chunk = admitRecipients
         ? eligible.slice(0, admitRecipients(eligible.length))
         : eligible;
-      // Pins may change during encryption or while a rate-limit retry waits.
-      if (!chunk.length || (recheck && (!(await recheck()) || signal.aborted))) continue;
+      if (!chunk.length) continue;
       try {
         await sendEncryptedToDeviceChunk(mx, chunk);
         rateLimitAttempt = 0;
@@ -160,7 +158,6 @@ const encryptAndSendDevices = async (
     // Encrypt separately: the SDK rejects a whole encryption batch if one device has no session.
     const encrypting = Promise.allSettled(
       devices.map(async (device) => {
-        if (recheck && (!(await recheck()) || signal.aborted)) return;
         const encrypted = await crypto.encryptToDeviceMessages(eventType, [device], content);
         if (signal.aborted || encrypted.eventType !== 'm.room.encrypted') return;
         const recipient = encrypted.batch.find(
@@ -199,9 +196,7 @@ const sendBatch = async (
     if (delay) await abortableDelay(delay, roundSignal);
     if (roundSignal.aborted) return;
     try {
-      const current = policy.recheck
-        ? remaining
-        : await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
+      const current = await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
       if (roundSignal.aborted) return;
       remaining = remaining.filter(
         (d) =>

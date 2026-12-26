@@ -49,8 +49,8 @@ import {
   requestError,
   type HttpRequest,
 } from './matrixHttpProtocol';
-import { requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
-import { isMatrixHttpRoute, isPinnedSecretRequestRoute } from './isMatrixHttpRoute';
+import { isMatrixHttpRoute, requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
+import { isPinnedSecretRequestRoute } from './isMatrixHttpRoute';
 
 const invalidRequest = () => new MindroomServerError('Invalid MindRoom Matrix HTTP request.', 400);
 const timedOut = () => noAnswer('MindRoom Matrix HTTP request timed out.');
@@ -173,19 +173,15 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       const agent = this.pinnedAgent(init.targetKey);
       if (agent !== this) return agent.send(input, init, authorize);
     }
-    const target = this.target;
-    const { pinned } = target;
-    if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query))
-      throw pinned ? cannotReachPeer() : invalidRequest();
+    if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
+    const { pinned } = this.target;
     const eligible = pinned
-      ? !query &&
-        path.startsWith(`/api/rooms/${encodeURIComponent(target.roomId)}/`) &&
-        isPinnedSecretRequestRoute(path, method)
+      ? isPinnedSecretRequestRoute(input, method)
       : isMatrixHttpRoute(path, method);
     if (!eligible) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
-    const read = !pinned && isMindroomReadRequest(init);
-    const mutation = !!pinned || !isMindroomReplayable(init);
+    const read = isMindroomReadRequest(init);
+    const mutation = !isMindroomReplayable(init);
     const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
     const remaining = () => {
       // Reads get a fresh exchange timeout after discovery, which may be paced.
@@ -201,9 +197,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         const helloDeadline = helloMs === undefined ? undefined : abortDeadline(helloMs, signal);
         let peer: HttpPeer;
         try {
-          peer = pinned
-            ? await discoverHttpPeer(this.mx, target, helloDeadline?.signal ?? signal)
-            : await this.hello(helloDeadline?.signal ?? signal, init.background);
+          peer = await this.hello(helloDeadline?.signal ?? signal, init.background);
           helloDeadline?.signal.throwIfAborted();
         } catch (error) {
           if (helloDeadline && signal.aborted) throw cancelled();
@@ -223,11 +217,9 @@ export class MatrixHttpCarrier implements MindroomCarrier {
             signal,
             mutation,
             exchangeMs,
-            target,
             authorize
           );
         } catch (error) {
-          if (pinned) throw error;
           // A stale peer was forgotten before the request could reach it.
           if (!attempt && error instanceof MatrixHttpDiscoveryError) continue;
           if (
@@ -254,12 +246,11 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     caller: AbortSignal,
     mutation: boolean,
     exchangeMs: number | undefined,
-    target: MatrixHttpTargetSpec,
     authorize?: DispatchAuthority
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
-    const { pinned } = target;
+    const { pinned } = this.target;
     const timeout = Math.min(
       caps.max_timeout_ms,
       Math.max(MIN_TIMEOUT_MS, exchangeMs ?? DEFAULT_TIMEOUT_MS)
@@ -274,18 +265,18 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       assertDispatchAuthorized(authorize);
       const current = await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal);
       assertDispatchAuthorized(authorize);
-      if (current && (pinned ? this.target === target : !this.target.pinned)) return;
+      if (current) return;
       this.forget(peer);
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
     try {
       return await withHttpPeerSlot(this.mx, runtime.id, signal, async () => {
-        if (!pinned) await checkPeer();
         const { bytes, contentType } = await normalizeRequestBody(
           init.body,
-          pinned ? caps.max_inline_bytes : Math.max(caps.max_mxc_bytes, caps.max_inline_bytes),
+          Math.max(caps.max_mxc_bytes, caps.max_inline_bytes),
           signal
         );
+        await checkPeer();
         const headers = requestHeaders(init.headers, contentType);
         if (!headers) throw invalidRequest();
         if (init.body instanceof FormData && contentType) headers['content-type'] = contentType;
@@ -294,14 +285,13 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           ...correlation(),
           method,
           path,
-          ...(!pinned && { query }),
+          query,
           headers,
           epoch: hello.epoch,
           expires_at_ms: now + timeout,
           timeout_ms: timeout,
         };
-        if (pinned && envelopeBytes(envelope) > caps.max_envelope_json_bytes) throw bodyTooLarge();
-        if (requestError(envelope, caps, now)) throw pinned ? cannotReachPeer() : invalidRequest();
+        if (requestError(envelope, caps, now)) throw invalidRequest();
         if (bytes.length) {
           if (bytes.length <= caps.max_inline_bytes) envelope.body_b64 = encodeBase64(bytes);
           if (!envelope.body_b64 || envelopeBytes(envelope) > caps.max_envelope_json_bytes) {
@@ -318,8 +308,6 @@ export class MatrixHttpCarrier implements MindroomCarrier {
             if (envelopeBytes(envelope) > caps.max_envelope_json_bytes) throw bodyTooLarge();
           }
         }
-        // Normalizing the body may have yielded while the pin or membership changed.
-        if (pinned) await checkPeer();
         const response = await dispatchHttpRequest(
           this.mx,
           peer,
@@ -329,8 +317,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           (sent) => {
             ambiguous = sent;
           },
-          !!pinned,
-          pinned?.beforeDispatch
+          pinned
         );
         replied = true;
         // Match the authenticated reply to the peer as it is now, not just its old Olm session.

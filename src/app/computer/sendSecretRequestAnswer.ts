@@ -188,7 +188,7 @@ export const sendSecretRequestAnswer = async (
     clearMarker = false;
     return undefined;
   } catch (error) {
-    const unconfirmedDirect = deadline && clearMarker;
+    const unconfirmedDirect = !matrix && clearMarker;
     if (unconfirmedDirect || (error instanceof MindroomServerError && error.outcomeUnknown))
       clearMarker = false;
     throw unconfirmedDirect ? unknownAnswer() : error;

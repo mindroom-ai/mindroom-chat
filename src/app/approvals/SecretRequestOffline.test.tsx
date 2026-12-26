@@ -8,7 +8,11 @@ import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
 import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
-import { HTTP_HELLO_REQUEST_TYPE, HTTP_REQUEST_TYPE } from '../matrix/matrixHttpProtocol';
+import {
+  HELLO_TIMEOUT_MS,
+  HTTP_HELLO_REQUEST_TYPE,
+  HTTP_REQUEST_TYPE,
+} from '../matrix/matrixHttpProtocol';
 import {
   VIEWER,
   ORIGIN,
@@ -40,30 +44,46 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each(['route', 'size', 'epoch'] as const)(
+it.each(['route', 'size', 'epoch', 'revoked trust'] as const)(
   'enforces the pinned carrier policy for %s',
   async (failure) => {
     const t = setup();
+    let pins = [pin];
     const carrier = new MatrixHttpCarrier(t.mx, {
       scope: 'agent',
       roomId: ROOM,
       agentUserId: AGENT,
-      pinned: { pins: () => [pin], beforeDispatch: () => undefined },
+      pinned: { pins: () => pins, beforeDispatch: () => undefined },
     });
     t.replies.post = { error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } };
     try {
       const init = {
         method: 'POST',
         body: 'x'.repeat(failure === 'size' ? 24_577 : 1),
-        idempotent: true,
       };
-      if (failure === 'route')
-        expect((await carrier.send('/api/reminders', init)).status).toBe(404);
-      else
+      if (failure === 'route') {
+        for (const path of [
+          '/api/reminders',
+          `${PATH}?extra=1`,
+          PATH.replace('/secret-requests/', '?/secret-requests/'),
+        ])
+          expect((await carrier.send(path, init)).status).toBe(404);
+      } else if (failure === 'revoked trust') {
+        vi.useFakeTimers();
+        t.encryption.mockImplementation(async (...args) => {
+          const encrypted = await t.encrypt(...args);
+          pins = [];
+          return encrypted;
+        });
+        const denied = expect(carrier.send(PATH, init)).rejects.toMatchObject({ status: 0 });
+        await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS);
+        await denied;
+        expect(t.encryption).toHaveBeenCalledOnce();
+      } else
         await expect(carrier.send(PATH, init)).rejects.toMatchObject({
           status: failure === 'size' ? 413 : 409,
         });
-      expect(t.sdkSend).toHaveBeenCalledTimes(failure === 'route' ? 0 : 1);
+      expect(t.sdkSend).toHaveBeenCalledTimes(failure === 'size' || failure === 'epoch' ? 1 : 0);
       expect(t.put).toHaveBeenCalledTimes(failure === 'epoch' ? 1 : 0);
       expect(t.upload).not.toHaveBeenCalled();
     } finally {
