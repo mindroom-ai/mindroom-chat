@@ -417,9 +417,11 @@ export function CommandPaletteList({
   useEffect(() => {
     const viewport = scrollRef?.current;
     if (!viewport) return undefined;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, passive: true };
     let wheel: ReturnType<typeof setTimeout> | undefined;
     const forgetRow = () => {
-      // Keep the coordinates so a scroll cannot make the resting mouse move the highlight.
+      // Keep the coordinates so a scroll cannot move the resting mouse highlight.
       if (mouse.current) mouse.current.id = undefined;
     };
     const end = () => {
@@ -432,21 +434,31 @@ export function CommandPaletteList({
       clearTimeout(wheel);
       wheel = setTimeout(end, 150);
     };
-    const onWheel = () => {
+    const userScroll = () => {
       forgetRow();
       waitForEnd();
     };
-    const onScroll = () => {
-      if (wheel !== undefined) waitForEnd();
-    };
-    viewport.addEventListener('wheel', onWheel, { passive: true });
-    viewport.addEventListener('scroll', onScroll, { passive: true });
-    viewport.addEventListener('scrollend', end);
+    viewport.addEventListener('wheel', userScroll, options);
+    viewport.addEventListener('touchmove', userScroll, options);
+    viewport.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event.target instanceof Element && event.target.closest('[role=scrollbar]'))
+          userScroll();
+      },
+      options
+    );
+    viewport.addEventListener(
+      'scroll',
+      () => {
+        if (wheel !== undefined) waitForEnd();
+      },
+      options
+    );
+    viewport.addEventListener('scrollend', end, options);
     return () => {
       clearTimeout(wheel);
-      viewport.removeEventListener('wheel', onWheel);
-      viewport.removeEventListener('scroll', onScroll);
-      viewport.removeEventListener('scrollend', end);
+      controller.abort();
     };
   }, [scrollRef]);
 

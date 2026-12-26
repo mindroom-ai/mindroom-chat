@@ -387,10 +387,11 @@ export function createRecallMeaning(
       try {
         if (!cacheLimited) {
           const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
-          for (const roomId of rooms) {
+          rooms: for (const roomId of rooms) {
             let after: string | undefined;
             do {
-              if (!allowed() || cacheLimited) return;
+              if (!allowed()) return;
+              if (cacheLimited) break rooms;
               // eslint-disable-next-line no-await-in-loop
               const page = await readRecallVectorBlock(session, roomId, after);
               // eslint-disable-next-line no-await-in-loop

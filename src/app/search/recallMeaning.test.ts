@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
-import { createElement } from 'react';
+import { createElement, useMemo } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import { parseRecallQuery } from './recallIndex';
 import { useCommandPaletteRecall } from '../command-palette/useCommandPaletteRecall';
 import {
   reportCacheWriteError,
@@ -68,7 +69,12 @@ it('sends only the latest offline question on reconnect, not on indexing revisio
   const meaning = createRuntime(() => true);
   const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
   const Probe = ({ query }: { query: string }) => {
-    useCommandPaletteRecall(query, true, false);
+    useCommandPaletteRecall(
+      query,
+      true,
+      false,
+      useMemo(() => parseRecallQuery(query), [query])
+    );
     return null;
   };
   const view = (query: string, revision: number) => {

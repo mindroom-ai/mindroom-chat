@@ -367,8 +367,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   historyFirst = false,
 }: MatchCommandPaletteSectionOptions<T>): CommandPaletteMatch<T>[] => {
   const literal = typeof query === 'string' ? parseRecallQuery(query) : query;
-  const { text } = literal;
-  const words = typedWords(literal.strict ? text.replace(/["“”]/gu, '') : text, config.word);
+  const words = typedWords(literal.text.replace(/["“”]/gu, ''), config.word);
   const unmarked = (item: T): CommandPaletteMatch<T> => ({ item, score: 0, marks: {} });
 
   if (words.length === 0) {

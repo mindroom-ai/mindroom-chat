@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import {
+  getAllThreadsRevision,
   isAllThreadsEventRemoved,
   subscribeAllThreadsInvalidation,
 } from '../event-store/cache/eventRepository';
@@ -81,10 +82,27 @@ const leadToFirstMatch = (snippet: string, highlights: string[]): string => {
   return `…${snippet.slice(space >= 0 && space < first ? space + 1 : first)}`;
 };
 
-const plainText = (body: string, highlights: string[]) =>
-  stripPreviewMarkdown(getSearchResultBodySnippet(body, highlights, PLAIN_SOURCE_CHARS))
-    .replace(/\s+/g, ' ')
-    .trim();
+const getPlainSnippet = (
+  event: IEventWithRoomId,
+  content: IEventWithRoomId['content'],
+  body: string,
+  highlights: string[],
+  t: TFunction
+) => {
+  const plain = PLAIN_TEXT_TYPES.includes(content?.msgtype)
+    ? stripPreviewMarkdown(getSearchResultBodySnippet(body, highlights, PLAIN_SOURCE_CHARS))
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+  return leadToFirstMatch(
+    getSearchResultBodySnippet(
+      plain || getSearchResultPreviewText(event, highlights, t, content),
+      highlights,
+      SNIPPET_CHARS
+    ),
+    highlights
+  );
+};
 
 export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
 
@@ -195,7 +213,16 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
             seen.set(editKey, fetchIdx);
           }
         }
-        return { roomId, room, summaries, event, target, sync, fetchIdx };
+        return {
+          roomId,
+          room,
+          summaries,
+          event,
+          target,
+          sync,
+          fetchIdx,
+          ...getSearchResultRevision(event),
+        };
       });
     });
     return { syncHits: hits, editFetches: fetches };
@@ -212,40 +239,14 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
     combine: collectQueryData,
   });
 
-  const sources = useMemo(
-    () =>
-      syncHits.map(({ event, target }) => {
-        const { edit, content } = getSearchResultRevision(event);
-        return {
-          content,
-          ids: [event.event_id, target.mainEventId, edit?.event_id],
-          redacted: !!(event.unsigned?.redacted_because || edit?.unsigned?.redacted_because),
-        };
-      }),
-    [syncHits]
-  );
-  const withdrawn = (i: number) => {
-    const { room, roomId } = syncHits[i]!;
-    const { ids, redacted } = sources[i]!;
-    return (
-      !room ||
-      redacted ||
-      ids.some(
-        (id) =>
-          id &&
-          (isKnownRedactedEventId(room, id) ||
-            (sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)))
-      )
-    );
-  };
-  const removed = useSyncExternalStore(
+  useSyncExternalStore(
     useCallback(
       (notify) => (sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {}),
       [sessionId]
     ),
-    () => syncHits.map((_, i) => (withdrawn(i) ? '1' : '0')).join('')
+    () => sessionId && getAllThreadsRevision(sessionId, pageRoomIds)
   );
-  const items: CommandPaletteMessages['items'] = (() => {
+  const items = (() => {
     const highlights = page?.highlights ?? [];
     const rootHits = new Map<string, IEventWithRoomId>();
     syncHits.forEach(({ roomId, event }) => {
@@ -254,19 +255,33 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
       }
     });
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    syncHits.forEach(({ roomId, room, summaries, event, target, sync, fetchIdx }, i) => {
-      if (
-        !room ||
-        !roomIds.includes(roomId) ||
-        ignored.includes(event.sender) ||
-        removed[i] === '1' ||
-        !recallRoomVisible(client, room)
-      )
-        return;
-      const { content } = sources[i]!;
-      const edit = fetchIdx !== undefined ? editData[fetchIdx] : undefined;
-      const rootId = sync.threadRootId ?? edit?.threadRootId;
-      const isTitle = Boolean(sync.isThreadTitle || edit?.threadTitle);
+    for (const {
+      roomId,
+      room,
+      summaries,
+      event,
+      target,
+      sync,
+      fetchIdx,
+      content,
+      edit,
+    } of syncHits) {
+      if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) continue;
+      const authorize = () =>
+        recallRoomVisible(client, room) &&
+        !client.isUserIgnored(event.sender) &&
+        !event.unsigned?.redacted_because &&
+        !edit?.unsigned?.redacted_because &&
+        ![event.event_id, target.mainEventId, edit?.event_id].some(
+          (id) =>
+            id &&
+            (isKnownRedactedEventId(room, id) ||
+              (sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)))
+        );
+      if (!authorize()) continue;
+      const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
+      const rootId = sync.threadRootId ?? placement?.threadRootId;
+      const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
       const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
       const entry = key ? threadIndex.entries.get(key) : undefined;
       const info = entry?.threadRecord.presentation.summaryInfo;
@@ -283,55 +298,34 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
         roomId,
         isTitle && rootId ? rootId : id
       );
-      if (candidates.has(rowId)) return;
+      if (candidates.has(rowId)) continue;
       const body = typeof content?.body === 'string' ? trimReplyFromBody(content.body) : '';
       const text = (isTitle && title) || body;
       const tier = recallTextTier(query, text, isTitle);
-      if (query.strict && !tier) return;
-      const openHit = () =>
-        open(roomId, openTarget, {
-          authorize: () =>
-            recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !withdrawn(i),
-        });
+      if (query.strict && !tier) continue;
+      const openHit = () => open(roomId, openTarget, { authorize });
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',
-        recallRank: {
-          key: rowId,
-          start: 0,
-          ts: event.origin_server_ts,
-          tier,
-          score: 0,
-        },
+        recallRank: { key: rowId, start: 0, ts: event.origin_server_ts, tier, score: 0 },
         openRecall: openHit,
         senderName:
-          (room && getMemberDisplayName(room, event.sender)) ??
+          getMemberDisplayName(room, event.sender) ??
           getMxIdLocalPart(event.sender) ??
           event.sender,
-        roomName: room?.name ?? roomId,
+        roomName: room.name,
         threadName:
           rootId && !isTitle
             ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
             : undefined,
-        snippet:
-          isTitle && title
-            ? title
-            : leadToFirstMatch(
-                getSearchResultBodySnippet(
-                  (PLAIN_TEXT_TYPES.includes(content?.msgtype) && plainText(text, highlights)) ||
-                    getSearchResultPreviewText(event, highlights, t, content),
-                  highlights,
-                  SNIPPET_CHARS
-                ),
-                highlights
-              ),
+        snippet: (isTitle && title) || getPlainSnippet(event, content, body, highlights, t),
         highlights,
         timestamp: event.origin_server_ts,
         onSelect: () => {
           void openHit();
         },
       });
-    });
+    }
     return [...candidates.values()];
   })();
 

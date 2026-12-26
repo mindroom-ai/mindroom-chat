@@ -14,7 +14,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
-import { parseRecallQuery, recallTextTier } from './recallIndex';
+import { parseRecallQuery, recallTextTier, type RecallQuery } from './recallIndex';
 import { trimReplyFromBody } from '../matrix/room';
 
 /** One server search hit with the messages around it. */
@@ -149,10 +149,12 @@ const groupByRoom = (items: readonly ResultItem[]): ResultGroup[] => {
  * count as hidden. What people and agents wrote stays one hit per message.
  */
 export const collapseThreadTitleHits = (
-  data: InfiniteData<MessageSearchPage, string | undefined>
+  data: InfiniteData<MessageSearchPage, string | undefined>,
+  query?: RecallQuery
 ): InfiniteData<MessageSearchPage, string | undefined> => {
   const listed = new Set<string>();
-  const isFirstOfThread = ({ event }: ResultItem) => {
+  const keep = ({ event }: ResultItem) => {
+    if (query?.strict && !recallTextTier(query, searchHitText(event))) return false;
     const { threadTitle, threadRootId } = getSearchResultOpenTarget(event);
     const key = `${event.room_id}\u0000${threadRootId}`;
     if (!threadTitle) return true;
@@ -162,7 +164,7 @@ export const collapseThreadTitleHits = (
   };
   const pages = data.pages.map((page) => {
     const items = page.groups.flatMap((group) => group.items);
-    const kept = items.filter(isFirstOfThread);
+    const kept = items.filter(keep);
     const dropped = items.length - kept.length;
     return dropped ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped } : page;
   });
@@ -183,25 +185,10 @@ export const useMessageSearch = ({
     () => (palette ? undefined : parseRecallQuery(searchTerm)),
     [palette, searchTerm]
   );
+  // The palette filters titles after resolving what they say now.
   const select = useCallback(
-    (data: InfiniteData<MessageSearchPage, string | undefined>) => {
-      // The palette filters titles after resolving what they say now.
-      if (!query) return data;
-      const pages = query.strict
-        ? data.pages.map((page) => {
-            const hits = page.groups.flatMap((group) => group.items);
-            const kept = hits.filter(
-              ({ event }) => recallTextTier(query, searchHitText(event)) > 0
-            );
-            return {
-              ...page,
-              groups: groupByRoom(kept),
-              hidden: page.hidden + hits.length - kept.length,
-            };
-          })
-        : data.pages;
-      return collapseThreadTitleHits({ ...data, pages });
-    },
+    (data: InfiniteData<MessageSearchPage, string | undefined>) =>
+      query ? collapseThreadTitleHits(data, query) : data,
     [query]
   );
 

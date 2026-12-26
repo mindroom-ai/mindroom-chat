@@ -119,7 +119,7 @@ const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uin
   const prefix = find(query.prefix);
   if (prefix >= 0) return { tier: PHRASE_TIER, at: prefix };
   let coverage = 0;
-  let exact = 0;
+  let wholeWords = 0;
   let best = 0;
   let at = 0;
   query.terms.forEach(({ needle, exact, reverse }, i) => {
@@ -130,14 +130,14 @@ const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uin
     const strength = exactAt >= 0 ? 3 : found >= 0 ? 2 : short ? 1 : 0;
     if (strengths) strengths[i] = strength;
     coverage += Number(strength > 0);
-    exact += Number(strength === 3);
+    wholeWords += Number(strength === 3);
     if (strength > best) {
       best = strength;
       at = exactAt >= 0 ? exactAt : found >= 0 ? found : text.indexOf(short!);
     }
   });
   const all = coverage === query.terms.length;
-  return { tier: !coverage ? 0 : all ? 2 + Number(exact === coverage) : 1, at };
+  return { tier: !coverage ? 0 : all ? 2 + Number(wholeWords === coverage) : 1, at };
 };
 export const recallTextTier = (query: RecallQuery, text: string, title = false) =>
   match(query, folded(text), title).tier;

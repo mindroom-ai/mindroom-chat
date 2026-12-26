@@ -152,8 +152,7 @@ it('keeps title-only matches and rejects a single oversized document', () => {
 
 it('retains titles and new messages under pressure, independent of scan order', () => {
   const index = fixtureIndex(560);
-  const put = (key: string, text: string, timestamp: number) =>
-    index.put(key, [{ start: 0, text }], timestamp);
+  const { put } = index;
   const title = '["title","room","alpha"]';
   put('current', 'sector current', 2);
   put('old', `sector old ${'sample '.repeat(10)}`, 1);
@@ -164,6 +163,18 @@ it('retains titles and new messages under pressure, independent of scan order', 
   expect(put('lateold', `sector old ${'sample '.repeat(10)}`, 0)).toBe(false);
   index.remove('new');
   expect(index.search('new')).toEqual([]);
+});
+
+it('makes enough space for another document at the eviction watermark', () => {
+  const index = new RecallIndex(3000);
+  const docs = Array.from({ length: 32 }, (_, i) => ({
+    key: String(i).padStart(2, '0'),
+    text: 'word',
+    starts: [0],
+    ts: i,
+  }));
+  expect(index.update(docs).evicted).toEqual(['00', '01', '02']);
+  expect(index.update([{ ...docs[31]!, key: '32', ts: 32 }]).evicted).toEqual([]);
 });
 
 it('matches typed prefixes in titles and messages, with whole words first', () => {

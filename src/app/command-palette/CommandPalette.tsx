@@ -14,7 +14,6 @@ import {
   type RefObject,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useMemo,
   useState,
@@ -327,9 +326,12 @@ export function CommandPalette({
   const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
   const settled = messages.status === 'done' || messages.status === 'error';
+  const ready = waited || (settled && recall?.ready !== false);
+  const complete = settled && ready;
+  const frozen = snapshot.settled || complete;
   const localSections = useMemo(
-    () => getCommandPaletteLocalSections({ source, tab, searchText }, parsed),
-    [source, tab, searchText, parsed]
+    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, searchText }, parsed)),
+    [pageId, source, tab, searchText, parsed]
   );
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
@@ -337,7 +339,6 @@ export function CommandPalette({
     id: keyof Snapshot['orders'],
     ranked: ExecutableCommandPaletteItem[],
     limit: number,
-    lead = true,
     grow = true
   ) => {
     const shown = snapshot.orders[id] ?? [];
@@ -345,7 +346,7 @@ export function CommandPalette({
       shown,
       ranked,
       limit,
-      (row) => lead && !cursor.interacted && isPhrase(row),
+      (row) => !cursor.interacted && isPhrase(row),
       grow
     );
     const ids = rows.map((row) => row.id);
@@ -400,7 +401,6 @@ export function CommandPalette({
       return [{ ...threads, items: [...threads.items, ...rows] }];
     }
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
-    const ready = waited || (settled && recall?.ready !== false);
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...extra, ...messages.items]) {
       if (!listed.has(row.id) && !isRelated(row) && !ranked.has(row.id) && (ready || isPhrase(row)))
@@ -410,10 +410,9 @@ export function CommandPalette({
       'messages',
       [...ranked.values()].sort(compareHits),
       getCommandPaletteSectionLimit('messages', tab),
-      true,
       !cursor.interacted || !snapshot.settled
     );
-    const note = messageNote(messages, parsed, recall, items.length, settled && ready, t);
+    const note = messageNote(messages, parsed, recall, items.length, complete, t);
     if (
       !messagesFirst &&
       tab === 'all' &&
@@ -430,7 +429,7 @@ export function CommandPalette({
       );
       messagesFirst = !localPhrase;
     }
-    if (searchText && settled && ready)
+    if (searchText && complete)
       items.push({
         id: 'search-page',
         kind: 'search-page',
@@ -448,11 +447,10 @@ export function CommandPalette({
     else sections.push(messageSection);
     const related = hold(
       'related',
-      settled && ready
+      complete
         ? extra.filter((item) => isRelated(item) && !items.some((row) => row.id === item.id))
         : [],
-      tab === 'all' ? 3 : 20,
-      false
+      tab === 'all' ? 3 : 20
     );
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
@@ -470,17 +468,20 @@ export function CommandPalette({
   const selectedItem = visibleItems[selectedIndex];
   const target = cursor.id ?? selectedItem?.id;
   const index = selectedIndex < 0 ? cursor.index : selectedIndex;
-  useLayoutEffect(() => {
-    if (
-      pin &&
-      (ordersChanged ||
-        target !== cursor.id ||
-        index !== cursor.index ||
-        settled !== snapshot.settled ||
-        messagesFirst !== snapshot.messagesFirst)
-    )
-      setSnapshot({ cursor: { ...cursor, id: target, index }, orders, settled, messagesFirst });
-  });
+  if (
+    pin &&
+    (ordersChanged ||
+      target !== cursor.id ||
+      index !== cursor.index ||
+      frozen !== snapshot.settled ||
+      messagesFirst !== snapshot.messagesFirst)
+  )
+    setSnapshot({
+      cursor: { ...cursor, id: target, index },
+      orders,
+      settled: frozen,
+      messagesFirst,
+    });
   const chooseRow = (id: string | undefined, at: number) =>
     setSnapshot({ ...snapshot, cursor: { id, index: at, interacted: true } });
 
