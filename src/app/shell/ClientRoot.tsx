@@ -59,6 +59,7 @@ import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 import { ReloadWouldLoseWorkContext } from '../ui/PartUnavailable';
 import type { TFunction } from 'i18next';
 import { describeKnownError } from '../lib/describeError';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { claimClientStartup, clientStartupMarks } from '../lib/startupTimeline';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import {
@@ -81,16 +82,6 @@ type StartupState =
 
 const isWasmTrap = (error: unknown): boolean =>
   typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError;
-
-const wouldWarnBeforeUnload = (store: ReturnType<typeof useStore>): boolean =>
-  hasPendingUploadWork(store) ||
-  [...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload);
-
-// The SDK caches the WASM instance for the page, so retrying a trapped instance can fail again.
-const reloadAfterWasmTrap = (store: ReturnType<typeof useStore>, mx?: MatrixClient): boolean =>
-  !wouldWarnBeforeUnload(store) &&
-  !reloadWouldLoseWork(store, mx) &&
-  tryRecoveryReload('mindroom.cryptoWasmTrap.reloadAt.v1');
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -484,10 +475,20 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const [engine, setEngine] = useState<SyncEngine>();
   const [sync, setSync] = useState<SyncProgress>(NO_SYNC_YET);
   const [cancelling, setCancelling] = useState(false);
+  const cancellingRef = useLatestRef(cancelling);
   const [queryClient] = useState(() => new QueryClient());
   const getPrefetchConfig = useLivePrefetchConfig();
   const subscribePrefetchConfig = usePrefetchConfigSubscription();
   const { mx } = startup;
+
+  // The SDK caches the WASM instance for the page, but cancellation must finish removing the account.
+  const reloadAfterWasmTrap = useCallback(
+    (client?: MatrixClient) =>
+      !cancellingRef.current &&
+      !reloadWouldLoseWork(store, client) &&
+      tryRecoveryReload('mindroom.cryptoWasmTrap.reloadAt.v1'),
+    [cancellingRef, store]
+  );
 
   useEffect(() => {
     latestSession.current = session;
@@ -540,7 +541,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (abandoned) return;
         const wasmTrap = isWasmTrap(error);
-        if (wasmTrap && reloadAfterWasmTrap(store)) return;
+        if (wasmTrap && reloadAfterWasmTrap()) return;
         if (
           !wasmTrap &&
           hiddenDuringAttempt &&
@@ -565,7 +566,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       page?.removeEventListener('visibilitychange', retryWhenVisible);
       if (opened) closeSessionClient(session.sessionId, opened);
     };
-  }, [session.sessionId, attempt, store]);
+  }, [session.sessionId, attempt, reloadAfterWasmTrap]);
 
   // The effects below are declared in the order they must subscribe: the engine
   // first, then the startup listeners, and only then the sync loop starts.
@@ -632,14 +633,14 @@ function ClientSession({ session, children }: ClientSessionProps) {
         setStartup({ status: 'started', mx });
       },
       (error: unknown) => {
-        if (abandoned || (isWasmTrap(error) && reloadAfterWasmTrap(store, mx))) return;
+        if (abandoned || (isWasmTrap(error) && reloadAfterWasmTrap(mx))) return;
         setStartup({ status: 'error', mx, error });
       }
     );
     return () => {
       abandoned = true;
     };
-  }, [mx, store]);
+  }, [mx, reloadAfterWasmTrap]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
@@ -691,7 +692,11 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   const store = useStore();
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!wouldWarnBeforeUnload(store)) return;
+      if (
+        !hasPendingUploadWork(store) &&
+        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
+      )
+        return;
       event.preventDefault();
       event.returnValue = true;
     };

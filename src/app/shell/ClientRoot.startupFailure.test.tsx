@@ -99,6 +99,14 @@ const SESSION: StoredSession = {
   lastUsedAt: 1,
 };
 
+const stubReloadStorage = () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+};
+
 describe('ClientRoot when an account cannot start', () => {
   let renderer: ReactTestRenderer | undefined;
 
@@ -155,13 +163,7 @@ describe('ClientRoot when an account cannot start', () => {
     const trap = () => new WebAssembly.RuntimeError('Out of bounds memory access');
     const page = () => Object.assign(new EventTarget(), { visibilityState: 'hidden' });
 
-    beforeEach(() => {
-      const storage = new Map<string, string>();
-      vi.stubGlobal('localStorage', {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-      });
-    });
+    beforeEach(stubReloadStorage);
 
     it.each(['initClient', 'startClient'])(
       'reloads after a trap in %s, but a second trap waits for Retry even when hidden',
@@ -278,13 +280,21 @@ describe('ClientRoot when an account cannot start', () => {
     expect(detail).toBe('IndexedDB open failed');
   });
 
-  it('keeps SpecVersions mounted when initClient fails while cancel is in flight', async () => {
-    let rejectInit: ((error: Error) => void) | undefined;
-    vi.mocked(initClient).mockReturnValue(
-      new Promise((_resolve, reject) => {
-        rejectInit = reject;
-      })
-    );
+  it.each([
+    { phase: 'initClient', error: new DeviceIdentityVerificationError(SESSION.userId) },
+    { phase: 'initClient', error: new WebAssembly.RuntimeError('Out of bounds memory access') },
+    { phase: 'startClient', error: new WebAssembly.RuntimeError('Out of bounds memory access') },
+  ])('defers $phase failure ($error.name) while cancel is in flight', async ({ phase, error }) => {
+    stubReloadStorage();
+    let rejectStartup: ((failure: Error) => void) | undefined;
+    const promise = new Promise<never>((_resolve, reject) => {
+      rejectStartup = reject;
+    });
+    if (phase === 'initClient') vi.mocked(initClient).mockReturnValue(promise);
+    else {
+      vi.mocked(initClient).mockResolvedValue(createClient({ baseUrl: SESSION.baseUrl }));
+      vi.mocked(startClient).mockReturnValueOnce(promise);
+    }
 
     await mount();
 
@@ -295,11 +305,12 @@ describe('ClientRoot when an account cannot start', () => {
     });
 
     await act(async () => {
-      rejectInit?.(new DeviceIdentityVerificationError(SESSION.userId));
-      await Promise.resolve();
-      await Promise.resolve();
+      rejectStartup?.(error);
     });
 
+    expect(leavePage).not.toHaveBeenCalled();
+    expect(initClient).toHaveBeenCalledTimes(1);
+    expect(startClient).toHaveBeenCalledTimes(phase === 'startClient' ? 1 : 0);
     expect(mounted.root.findAllByType(SpecVersions)).toHaveLength(1);
     expect(mounted.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
     expect(mounted.root.findAllByType('button').map(textOf)).not.toContain('Retry');
