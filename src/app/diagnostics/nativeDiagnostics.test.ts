@@ -1,6 +1,11 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ACTIVITY_GAUGES,
+  LEGACY_RESOURCE_GAUGES,
+  RESOURCE_GAUGES,
+} from './nativeDiagnosticsBridge';
 
 const nativePlugin = vi.hoisted(() => ({
   read: vi.fn(),
@@ -315,6 +320,83 @@ describe('native diagnostics reader', () => {
   ])('rejects untrusted memory readings %o', (reading) => {
     mockTerminationDetails({ webContentMemory: { readings: [reading], omittedCount: 0 } });
     return expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
+  it('keeps all three crash pairs with full debug breakdowns', async () => {
+    enableNativeDiagnostics();
+    const samples = (names: readonly string[], length: number) =>
+      Array.from({ length }, () => ({
+        ageMs: 600_000,
+        reason: 'plugin_panel_close',
+        gauges: Object.fromEntries(names.map((name) => [name, 1_234] as const)),
+      }));
+    const preExitResources = {
+      samples: samples(LEGACY_RESOURCE_GAUGES, 20),
+      hostPressure: Array.from({ length: 16 }, () => ({ ageMs: 600_000, level: 'critical' })),
+    };
+    const preExitActivity = {
+      samples: samples(ACTIVITY_GAUGES, 18),
+      checkpoints: samples(RESOURCE_GAUGES, 5),
+      milestones: Array.from({ length: 20 }, () => ({
+        ageMs: 600_000,
+        phase: 'thread.reconcile.settled',
+        open: 50,
+        count: 1_234,
+      })),
+    };
+    const metrics = {
+      phys_footprint_mb: 1_600,
+      javascript_gc_heap_size_mb: 510,
+      javascript_gc_heap_capacity_mb: 680,
+      javascript_gc_object_count: 1_200_000,
+      javascript_gc_protected_object_count: 700,
+      javascript_gc_protected_global_object_count: 5,
+      document_count: 12,
+      compressed_mb: 30,
+      dirty_bmalloc_mb: 800,
+      dirty_gigacage_mb: 50,
+      dirty_isoheap_mb: 18,
+      dirty_jsc_jit_mb: 2,
+    };
+    const readings = [
+      ...Array.from({ length: 13 }, (_, i) => ({
+        ageMs: 600_000 - i * 40_000,
+        source: i < 3 ? 'warning' : 'current',
+        metrics: i < 3 ? metrics : { phys_footprint_mb: 1_600 },
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        ageMs: 590_000 - i * 60_000,
+        source: 'debug',
+        metrics,
+      })),
+    ].sort((a, b) => b.ageMs - a.ageMs);
+    const events = Array.from({ length: 3 }, (_, crash) => {
+      const stamp = { at: 90_000 + crash, monotonicMs: 80_000 + crash, sessionId };
+      return [
+        {
+          ...stamp,
+          sequence: crash * 2 + 1,
+          name: 'webview.termination_reason',
+          data: { osLogStatus: 'available', webContentMemory: { readings, omittedCount: 0 } },
+        },
+        {
+          ...stamp,
+          sequence: crash * 2 + 2,
+          name: 'webview.terminated',
+          data: { preExitResources, preExitActivity },
+        },
+      ];
+    }).flat();
+    nativePlugin.read.mockResolvedValue({
+      schemaVersion: 1,
+      status: 'available',
+      currentSessionId: sessionId,
+      droppedEventCount: 0,
+      events,
+    });
+    const snapshot = await readDiagnostics();
+    expect(snapshot.droppedEventCount).toBe(0);
+    expect(snapshot.events).toEqual(events);
   });
 
   it('round-trips a frozen pre-exit trail into the Attach app logs JSON', async () => {

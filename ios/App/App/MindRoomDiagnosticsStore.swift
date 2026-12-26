@@ -184,7 +184,7 @@ final class MindRoomDiagnosticsStore {
     typealias AtomicWrite = (Data, URL) throws -> Void
 
     static let maximumEventCount = 128
-    static let maximumHistoryBytes = 64 * 1_024
+    static let maximumHistoryBytes = 96 * 1_024
     static let maximumSafeInteger = 9_007_199_254_740_991
     static let defaultAtomicWrite: AtomicWrite = { data, url in
         try data.write(to: url, options: .atomic)

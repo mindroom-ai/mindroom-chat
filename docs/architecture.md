@@ -49,7 +49,7 @@ Recent samples in both fields use the same native timestamp and reason, but a ro
 This keeps the original journal readable by older shells, which ignore the new activity field.
 **Clear trace** removes the live and archived JavaScript samples, checkpoints and milestones across journal sessions, waits for the journal write, and leaves exit metadata, host pressure and OSLog observations intact.
 With tracing still enabled, the next sample becomes the new checkpoint baseline.
-Previous exits remain subject to the same 128-event and 64 KiB journal limits.
+Previous exits remain subject to the 128-event and 96 KiB journal limits.
 Nothing is uploaded by the recorder, and browser-only sessions keep their existing export behavior.
 
 The trail also holds up to 16 host memory pressure transitions observed since app launch or the previous WebContent exit, even without Deep trace.
