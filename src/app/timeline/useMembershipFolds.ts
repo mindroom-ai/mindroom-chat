@@ -13,7 +13,7 @@ import { MatrixEventEvent, type MatrixClient, type MatrixEvent } from 'matrix-js
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
-import type { TimelineRange } from '../event-store/timeline/timelinePagination';
+import { sameRange, type TimelineRange } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
@@ -126,9 +126,6 @@ export const useMembershipFolds = ({
 
   return { view, rows, toggle };
 };
-
-const sameRange = (a: TimelineRange, b: TimelineRange): boolean =>
-  a.start === b.start && a.end === b.end;
 
 /**
  * The window in the room's rows (`rowRange`) for the window the timeline's state counts in loaded

@@ -29,6 +29,7 @@ import {
   anchorTimelineWindow,
   committedTimelineWindow,
   resolveTimelineWindow,
+  sameRange,
   sameTimelines,
   shownTimelineWindows,
   type RecalibrateFilterOpts,
@@ -53,7 +54,6 @@ import { isSilentRunAuditCandidate } from '../matrix/protocol/silentScheduleRun'
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
 type SettledRoomPage = { rowsBefore: number; forceRetry?: Direction };
-const sameRange = (a: ItemRange, b: ItemRange) => a.start === b.start && a.end === b.end;
 
 const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
   edge?.getPaginationToken(direction) ?? edge?.getNeighbouringTimeline(direction);
@@ -67,7 +67,7 @@ const needsRoomAuditKey = (row: MatrixEvent): boolean =>
   row.isEncrypted() &&
   (!row.getClearContent() || row.isDecryptionFailure());
 
-/** Commit the shown window once: initial pin, surviving edges, and fold widening. */
+/** Remember the rows shown; update state only if a fold widened the window. */
 export const useCommitRoomWindow = (
   shown: Timeline,
   rows: MatrixEvent[],
@@ -77,8 +77,18 @@ export const useCommitRoomWindow = (
   classic: boolean,
   setTimeline: SetTimeline
 ) => {
+  const captured = useRef<{ window: Timeline['window']; rows: MatrixEvent[]; range: ItemRange }>(
+    undefined
+  );
   useLayoutEffect(() => {
-    if (!range) return;
+    const last = captured.current;
+    // Activity can reconnect this effect before rows are reread from the mutable SDK.
+    if (
+      !range ||
+      (last?.window === shown.window && last.rows === rows && sameRange(last.range, range))
+    )
+      return;
+    captured.current = { window: shown.window, rows, range };
     const window = anchorTimelineWindow(rows, range, liveLinked, classic);
     const previous = committedTimelineWindow(shown.window);
     // Like the old live window, reveal audits waiting for keys at open, not backfilled audits.
@@ -242,7 +252,7 @@ export const useRoomWindowPaginator = (o: {
   } = o;
   const handleRoomRangeChange = (next: ItemRange, pagedFrom?: ItemRange) => {
     const loadedRangeOf = loadedRangeOfRef.current;
-    const measured = pagedFrom && next.end > pagedFrom.end ? loadedRangeOf(pagedFrom) : undefined;
+    const forward = !!pagedFrom && next.end > pagedFrom.end;
     const window = anchorTimelineWindow(
       loadedRows,
       loadedRangeOf(next),
@@ -250,15 +260,14 @@ export const useRoomWindowPaginator = (o: {
       classic
     );
     setTimeline((current) => {
-      if (!measured) return { ...current, window };
-      if (sameTimelines(current.linkedTimelines, timeline.linkedTimelines)) {
-        if (current.window === timeline.window) return { ...current, window };
-        const resolve = (source: Timeline['window']) =>
-          resolveTimelineWindow(source, loadedRows, liveTimelineLinked, windowLimit, classic);
-        const range = resolve(current.window);
-        if (sameRange(range, measured) || sameRange(range, resolve(timeline.window)))
-          return { ...current, window };
-      }
+      const resolve = (source: Timeline['window']) =>
+        resolveTimelineWindow(source, loadedRows, liveTimelineLinked, windowLimit, classic);
+      if (
+        !forward ||
+        (sameTimelines(current.linkedTimelines, timeline.linkedTimelines) &&
+          sameRange(resolve(current.window), resolve(timeline.window)))
+      )
+        return { ...current, window };
       // Still commit a render so the rejected step releases the paginator's latch.
       return { ...current };
     });

@@ -1,7 +1,7 @@
-import { createElement, useLayoutEffect, useRef, useState } from 'react';
+import { StrictMode, createElement, useLayoutEffect, useRef, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
-import { Direction, type EventTimeline, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, EventStatus, MatrixEvent, type EventTimeline } from 'matrix-js-sdk';
 import type { ItemRange } from './useVirtualPaginator';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
@@ -11,6 +11,7 @@ import {
 } from './roomTimelinePaginationWindow';
 import {
   anchorTimelineWindow,
+  committedTimelineWindow,
   resolveTimelineWindow,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -202,7 +203,27 @@ const mountRoomWindow = (
   return { commits, handles, renderWith, rowTop };
 };
 
-it('does not commit boundaries measured against a different source chain', () => {
+it('does not recapture a pending boundary when StrictMode replays its layout effect', () => {
+  const pending = new MatrixEvent({ event_id: '~sending' });
+  pending.setStatus(EventStatus.SENDING);
+  const rows = [pending];
+  const range = { start: 0, end: 1 };
+  const shown: Timeline = { linkedTimelines: [], window: { anchors: [], followEnd: true } };
+  function Host() {
+    useLayoutEffect(() => () => pending.setStatus(null), []);
+    useCommitRoomWindow(shown, rows, range, range, true, false, () => undefined);
+    return null;
+  }
+  let renderer: ReactTestRenderer | undefined;
+  act(() => {
+    renderer = create(createElement(StrictMode, null, createElement(Host)));
+  });
+  expect(pending.status).toBeNull();
+  expect(committedTimelineWindow(shown.window).pending).toEqual([pending]);
+  act(() => renderer?.unmount());
+});
+
+it('rejects a fold state update to a different chain but still records what was shown', () => {
   const first = fakeTimeline('before') as unknown as EventTimeline;
   const other = fakeTimeline('other') as unknown as EventTimeline;
   const rows = makeRows(3);
@@ -227,6 +248,8 @@ it('does not commit boundaries measured against a different source chain', () =>
     create(createElement(Host));
   });
   expect(committed).toBe(replacement);
+  // A chain adoption can deliberately keep the window identity and its last shown rows.
+  expect(committedTimelineWindow(replacement.window).anchors).toEqual(rows);
 });
 
 describe('the room window paginator', () => {

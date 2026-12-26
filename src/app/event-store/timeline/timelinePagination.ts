@@ -11,7 +11,10 @@ export type TimelineRange = {
   end: number;
 };
 
-export type TimelineWindow = {
+export const sameRange = (a: TimelineRange, b: TimelineRange): boolean =>
+  a.start === b.start && a.end === b.end;
+
+type TimelineWindow = {
   /** First and last rows, with intervening rows retained as ordered fallback anchors. */
   anchors: readonly MatrixEvent[];
   followEnd: boolean;

@@ -419,29 +419,54 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     act(() => renderer.unmount());
   });
 
-  it('keeps a historical window when its pending last row moves to the live tail', async () => {
-    const events = makeEvents(260);
-    const pending = Object.assign(
-      makeEvent('~sending', { ts: 80, isSending: true, txnId: 'local-1' }),
-      { status: EventStatus.SENDING }
-    );
-    events.splice(80, 0, pending);
-    const live = makeTimeline(events);
-    const { renderer, room, emit } = await renderRoom(live);
-    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 81 }));
-    const shown = getRenderedEventIds(renderer);
-    expect(shown[0]).toBe('$e40');
-    expect(shown.at(-1)).toBe('~sending');
+  it.each(['visible', 'hidden'] as const)(
+    'keeps a historical window when its pending last row moves to live while %s',
+    async (mode) => {
+      const events = makeEvents(260);
+      const pending = Object.assign(
+        makeEvent('~sending', { ts: 80, isSending: true, txnId: 'local-1' }),
+        { status: EventStatus.SENDING }
+      );
+      events.splice(80, 0, pending);
+      const live = makeTimeline(events);
+      const room = makeRoom({ liveTimeline: live });
+      const emit = keepEveryListener(room);
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const Controlled = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const tree = (activityMode: 'visible' | 'hidden') =>
+        React.createElement(
+          React.Activity,
+          { mode: activityMode },
+          React.createElement(Controlled, { room })
+        );
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(tree('visible'));
+        await flushAsyncWork();
+      });
+      const show = async (activityMode: 'visible' | 'hidden') => {
+        await act(async () => {
+          renderer.update(tree(activityMode));
+          await flushAsyncWork();
+        });
+      };
+      act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 81 }));
+      const shown = getRenderedEventIds(renderer);
+      expect(shown[0]).toBe('$e40');
+      expect(shown.at(-1)).toBe('~sending');
+      if (mode === 'hidden') await show('hidden');
 
-    act(() => {
-      removeFromTimeline(emit, room, live, pending);
-      Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
-      events.push(pending);
-      emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
-    });
-    expect(getRenderedEventIds(renderer)).toEqual(shown.slice(0, -1));
-    act(() => renderer.unmount());
-  });
+      act(() => {
+        removeFromTimeline(emit, room, live, pending);
+        Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
+        events.push(pending);
+        emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
+      });
+      if (mode === 'hidden') await show('visible');
+      expect(getRenderedEventIds(renderer)).toEqual(shown.slice(0, -1));
+      act(() => renderer.unmount());
+    }
+  );
 
   it.each(['Jump to Latest', 'widening the window'])(
     'shows a backfilled Classic thread reply after %s',
