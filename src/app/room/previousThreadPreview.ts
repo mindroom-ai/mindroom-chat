@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { config } from 'folds';
 import { resolveThreadPrimaryPresentation } from '../event-store/threads/threadPresentation';
 import type { PreviousThreadFrame } from '../routes/roomNavigateState';
 import * as bannerCss from '../threads/ThreadContextBanner.css';
@@ -7,24 +8,17 @@ import { getThreadRootTitle } from '../threads/ThreadRootTitle';
 import { revealDirectionControls } from '../ui/directional';
 import * as css from './previousThreadPreview.css';
 
-// Clone only the chrome we can reuse, not arbitrary controls or plugin contents.
-const cloneChrome = <T extends Element>(node: T, ...keep: (Element | null)[]): T => {
-  const copy = node.cloneNode(keep.includes(node)) as T;
-  if (!keep.includes(node)) {
-    for (const child of node.children) {
-      if (keep.some((leaf) => child.contains(leaf))) copy.append(cloneChrome(child, ...keep));
-    }
+// Keep the title's layout ancestors and the generic back button, not plugin or thread state.
+const cloneChrome = (node: Element, label: Element, text: string, back?: Element | null) => {
+  const copy = node.cloneNode(node === back) as HTMLElement;
+  if (node === label) copy.textContent = text;
+  copy.classList.remove(bannerCss.SummaryTextChanged, bannerCss.StackedPhoneTitleRow);
+  for (const child of node.children) {
+    if (child.contains(label) || child.contains(back ?? null)) {
+      copy.append(cloneChrome(child, label, text, back));
+    } else if (child.classList.contains(bannerCss.EyebrowRow)) copy.append(child.cloneNode(false));
   }
   return copy;
-};
-
-const markPart = (node: HTMLElement, part: string) => {
-  for (const child of [node, ...node.querySelectorAll('*')]) {
-    for (const name of child.getAttributeNames()) {
-      if (/^(id$|title$|data-(?!directional$))/.test(name)) child.removeAttribute(name);
-    }
-  }
-  node.setAttribute('data-preview-part', part);
 };
 
 export const fillPreviousThreadPreview = (
@@ -39,68 +33,70 @@ export const fillPreviousThreadPreview = (
   const rootEvent = thread?.rootEvent ?? room?.findEventById(threadId);
   const presentation =
     room && resolveThreadPrimaryPresentation({ room, thread, threadRootId: threadId, rootEvent });
-  const primary =
-    presentation?.summaryText ||
-    (room && presentation && getThreadRootTitle(room, presentation, t));
-  const title = primary
-    ? revealDirectionControls(primary)
-    : t('mindroomUi.recent-threads.summary.thread');
+  const rootTitle = room && presentation && getThreadRootTitle(room, presentation, t);
+  const title = revealDirectionControls(
+    presentation?.summaryText || rootTitle || t('mindroomUi.recent-threads.summary.thread')
+  );
   backdrop.setAttribute('data-thread-swipe-preview', '');
   backdrop.inert = true;
   backdrop.classList.add(css.Preview);
-  const make = (className: string) => {
-    const node = backdrop.ownerDocument.createElement('div');
-    node.className = className;
-    return node;
-  };
-  const shell = outgoing?.querySelector<HTMLElement>('[data-room-header]');
+  const shell = outgoing?.querySelector('[data-room-header]');
   const heading = shell?.querySelector('h1');
-  const banner = outgoing?.querySelector<HTMLElement>('[data-thread-context-banner]');
-  const row = banner?.querySelector(`.${bannerCss.TitleRow}`);
-  const labelHook = '[data-thread-context-summary], [data-thread-context-root-title]';
-  const label = row?.querySelector(labelHook);
+  const banner = outgoing?.querySelector('[data-thread-context-banner]');
+  const label = banner?.querySelector(
+    '[data-thread-context-summary], [data-thread-context-root-title]'
+  );
   const bannerRect = banner?.getBoundingClientRect();
-  const fallback = make(css.Header);
-  fallback.dir = 'auto';
-  fallback.textContent = title;
-  const messages = make(css.Messages);
-  backdrop.append(fallback, messages);
-  if (room?.name && shell && heading && banner && row && label && bannerRect?.height) {
-    const bounds = backdrop.getBoundingClientRect();
-    const rtl = getComputedStyle(backdrop).direction === 'rtl';
-    const align = (node: HTMLElement, rect: DOMRect) => {
-      node.style.inlineSize = `${rect.width}px`;
-      node.style.marginInlineStart = `${rtl ? bounds.right - rect.right : rect.left - bounds.left}px`;
-    };
-    const header = cloneChrome(shell, heading);
-    const name = header.querySelector('h1');
-    if (name) name.textContent = revealDirectionControls(room.name);
-    markPart(header, 'room');
-    header.style.insetBlockStart = `${Math.max(0, shell.getBoundingClientRect().top - bounds.top)}px`;
-    backdrop.append(header);
-    const bar = cloneChrome(banner, label, row.querySelector(':scope > button'));
-    bar.className = bannerCss.Banner;
-    bar.querySelector(`.${bannerCss.TitleRow}`)?.classList.remove(bannerCss.StackedPhoneTitleRow);
-    const copiedTitle = bar.querySelector(labelHook);
-    if (copiedTitle) {
-      copiedTitle.classList.remove(bannerCss.SummaryTextChanged);
-      copiedTitle.textContent = title;
-      copiedTitle.parentElement?.style.setProperty('margin-block-start', '0');
-    }
-    markPart(bar, 'thread');
-    bar.style.margin = '0';
-    align(bar, bannerRect);
-    bar.style.marginBlockStart = `${Math.max(0, bannerRect.top - bounds.top)}px`;
-    fallback.replaceWith(bar);
-    const editorGrid = outgoing?.querySelector('[data-room-footer] [data-editor-layout]');
-    const rect = editorGrid?.parentElement?.getBoundingClientRect();
-    if (rect?.height) {
-      const outline = make(css.Composer);
-      align(outline, rect);
-      outline.style.blockSize = `${rect.height}px`;
-      outline.style.marginBlockEnd = `${Math.max(0, bounds.bottom - rect.bottom)}px`;
-      backdrop.append(outline);
-    }
+  if (!room || !shell || !heading || !banner || !label || !bannerRect?.height) {
+    backdrop.textContent = title;
+    backdrop.dir = 'auto';
+    return;
   }
-  for (let i = 0; i < 20; i += 1) messages.append(make(css.Message));
+
+  const editor = outgoing?.querySelector('[data-room-footer] [data-editor-layout]')?.parentElement;
+  const bounds = backdrop.getBoundingClientRect();
+  const headerRect = shell.getBoundingClientRect();
+  const editorRect = editor?.getBoundingClientRect();
+  const { direction, fontSize } = getComputedStyle(backdrop);
+  const place = (copy: HTMLElement, rect: DOMRect, part: 'room' | 'thread' | 'composer') => {
+    for (const el of [copy, ...copy.querySelectorAll('*')]) {
+      for (const name of el.getAttributeNames()) {
+        if (/^(id$|title$|data-(?!directional$))/.test(name)) el.removeAttribute(name);
+      }
+    }
+    copy.setAttribute('data-preview-part', part);
+    copy.style.margin = '0';
+    copy.style.inlineSize = `${rect.width}px`;
+    copy.style.flexShrink = '0';
+    copy.style.marginInlineStart = `${direction === 'rtl' ? bounds.right - rect.right : rect.left - bounds.left}px`;
+    if (part === 'composer') {
+      copy.style.marginBlockEnd = `${Math.max(0, bounds.bottom - rect.bottom)}px`;
+      copy.style.blockSize = `min(${rect.height}px, max(48px, 1.625rem + ${config.lineHeight.T400}))`;
+    } else copy.style.marginBlockStart = `${Math.max(0, rect.top - bounds.top)}px`;
+    backdrop.append(copy);
+  };
+  place(cloneChrome(shell, heading, revealDirectionControls(room.name)), headerRect, 'room');
+  const back = banner.querySelector(`.${bannerCss.TitleRow} > button`);
+  const bar = cloneChrome(banner, label, title, back);
+  bar.className = bannerCss.Banner;
+  place(bar, bannerRect, 'thread');
+
+  const make = (className: string) =>
+    Object.assign(backdrop.ownerDocument.createElement('div'), { className });
+  const messages = make(css.Messages);
+  // A message group is at least about 5.5rem tall. Only render enough to cover the phone.
+  const groups = Math.ceil(bounds.height / ((Number.parseFloat(fontSize) || 16) * 5.5));
+  for (let group = 0; group < groups; group += 1) {
+    const widths = group % 2 ? [100, 22, 86, 61] : [100, 28, 94, 84, 48];
+    const message = make(css.Message);
+    for (const width of widths) {
+      const mark = make(css.Mark);
+      mark.style.inlineSize = `${width}%`;
+      message.append(mark);
+    }
+    messages.append(message);
+  }
+  backdrop.append(messages);
+  if (editor && editorRect?.height)
+    place(editor.cloneNode(false) as HTMLElement, editorRect, 'composer');
 };
