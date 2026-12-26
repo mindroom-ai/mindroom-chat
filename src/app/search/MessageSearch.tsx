@@ -463,7 +463,7 @@ export function MessageSearch({
         </Text>
       )}
       {search.status === 'error' && !pageFailed && searchFailed}
-      {term && search.status === 'success' && groups.length === 0 && (
+      {term && search.status === 'success' && groups.length === 0 && !hasNextPage && (
         <Text size="T300" priority="300">
           {t('mindroomUi.message-search.messageSearch.noResultsFor', { term })}
         </Text>
@@ -504,16 +504,22 @@ export function MessageSearch({
             .map((row, index) => <React.Fragment key={row.key}>{renderRow(index)}</React.Fragment>)}
       </div>
 
-      {pageFailed && (
+      {(pageFailed || (hasNextPage && !groups.length && !isFetchingNextPage && !isError)) && (
         <Box gap="300" alignItems="Center">
-          {searchFailed}
+          {pageFailed && searchFailed}
           <Chip
             variant="Secondary"
             radii="400"
             disabled={search.isFetching}
             onClick={() => void loadNext()}
           >
-            <Text size="B300">{t('mindroomUi.message-search.messageSearch.retry')}</Text>
+            <Text size="B300">
+              {t(
+                pageFailed
+                  ? 'mindroomUi.message-search.messageSearch.retry'
+                  : 'featureUi.agentAudit.loadMore'
+              )}
+            </Text>
           </Chip>
         </Box>
       )}

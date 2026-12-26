@@ -123,6 +123,29 @@ describe('CommandPaletteList', () => {
     expect(onSelect).toHaveBeenCalledWith(ROOM_SECTION.items[0]);
   });
 
+  it('does not open the row that moved under a stationary mouse, but allows touch and AT', () => {
+    const onSelect = vi.fn();
+    const onHighlight = vi.fn();
+    const first = ROOM_SECTION.items[0]!;
+    const second = { ...first, id: '!replacement:example.org' };
+    const renderer = renderList({
+      selectedItemId: first.id,
+      onSelect,
+      onHighlight,
+      sections: [{ ...ROOM_SECTION, items: [first, second] }],
+    });
+    const [from, to] = renderer.root.findAllByProps({ role: 'option' });
+    const at = { clientX: 100, clientY: 20 };
+    from!.props.onPointerMove({ ...at, pointerType: 'mouse' });
+    to!.props.onPointerMove({ ...at, pointerType: 'mouse' });
+    expect(onHighlight.mock.calls).toEqual([[first.id]]);
+    to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'mouse' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'touch' } });
+    to!.props.onClick({ ...at, detail: 0, nativeEvent: {} });
+    expect(onSelect.mock.calls).toEqual([[second], [second]]);
+  });
+
   it('shows unread counts on rooms so busy rooms stand out', () => {
     const renderer = renderList({
       selectedItemId: '!ops:example.org',

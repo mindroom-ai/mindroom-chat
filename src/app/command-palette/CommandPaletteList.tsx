@@ -411,6 +411,7 @@ export function CommandPaletteList({
   onHighlight,
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
+  const mouse = useRef<{ id: string; x: number; y: number }>(undefined);
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedItemId]);
@@ -477,11 +478,26 @@ export function CommandPaletteList({
                   data-thread-root={item.kind === 'thread' ? item.threadId : undefined}
                   data-selected={isSelected}
                   data-resolved={item.kind === 'thread' && item.isResolved ? 'true' : undefined}
-                  onPointerMove={(event) => {
-                    if (event.pointerType === 'mouse' && !isSelected) onHighlight(item.id);
+                  onPointerMove={({ pointerType, clientX: x, clientY: y }) => {
+                    const at = mouse.current;
+                    if (pointerType !== 'mouse' || (at && at.x === x && at.y === y)) return;
+                    mouse.current = { id: item.id, x, y };
+                    onHighlight(item.id);
                   }}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onSelect(item)}
+                  onClick={(event) => {
+                    const at = mouse.current;
+                    const pointer = (event?.nativeEvent as PointerEvent | undefined)?.pointerType;
+                    if (
+                      event?.detail &&
+                      (!pointer || pointer === 'mouse') &&
+                      at?.x === event.clientX &&
+                      at?.y === event.clientY &&
+                      at?.id !== item.id
+                    )
+                      return;
+                    onSelect(item);
+                  }}
                 >
                   {isPerson(item) ? (
                     <span className={css.RowAvatar} aria-hidden="true">

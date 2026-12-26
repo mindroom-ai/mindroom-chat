@@ -207,7 +207,6 @@ for (const tab of ['All', 'Messages'] as const) {
   test(`resting mouse and Enter stay on their message through index and vector blocks on ${tab}`, async ({
     page,
   }) => {
-    test.fixme(true, 'Result pinning and the stationary-click guard are not in this milestone.');
     test.setTimeout(120_000);
     await page.addInitScript(() => {
       window.Worker = class extends Worker {
@@ -282,6 +281,7 @@ for (const tab of ['All', 'Messages'] as const) {
           point
         );
       expect(await underMouse()).toBe(before[0]);
+      expect(selected).toBe(before[0]);
       const readCount = async (name: string) =>
         Number(await page.locator('html').getAttribute(name));
       const batches = await readCount('data-recall-batches');
@@ -307,6 +307,7 @@ for (const tab of ['All', 'Messages'] as const) {
       });
       await expect(rows).toHaveCount(1);
       await expect(input).not.toHaveAttribute('aria-activedescendant');
+      expect(await underMouse()).toBe((await ids())[0]);
       await page.mouse.down();
       await page.mouse.up();
       await expect(palette).toBeVisible();

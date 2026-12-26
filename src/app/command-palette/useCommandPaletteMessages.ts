@@ -1,12 +1,19 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
 import { parseRecallQuery, recallTextTier } from '../search/recallIndex';
-import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  type IEventWithRoomId,
+  type MatrixEvent,
+  MsgType,
+  RoomEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import type { TFunction } from 'i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
@@ -223,7 +230,29 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
     combine: collectQueryData,
   });
 
+  const removed = useMemo(() => {
+    void client;
+    return new Set<string>();
+  }, [client]);
+  const [authority, changed] = useState(0);
+  useEffect(() => {
+    const invalidate = () => changed((n) => n + 1);
+    const onEvent = (event: MatrixEvent) => {
+      if (!event.isRedaction()) return;
+      collectExplicitRedactedEventIds([event.event]).forEach((id) => removed.add(id));
+      invalidate();
+    };
+    const events = [RoomEvent.Redaction, RoomEvent.MyMembership, ClientEvent.AccountData] as const;
+    events.forEach((type) => client.on(type, invalidate));
+    client.on(ClientEvent.Event, onEvent);
+    return () => {
+      events.forEach((type) => client.off(type, invalidate));
+      client.off(ClientEvent.Event, onEvent);
+    };
+  }, [client, removed]);
   const items = useMemo<CommandPaletteMessages['items']>(() => {
+    void authority;
+    void roomIds;
     void membersLoaded;
     const query = parseRecallQuery(term);
     const highlights = page?.highlights ?? [];
@@ -233,62 +262,82 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
         rootHits.set(getCrossRoomThreadIndexKey(roomId, event.event_id), event);
       }
     });
-    return syncHits.map(({ roomId, room, summaries, event, target, sync, fetchIdx }) => {
-      const edit = fetchIdx !== undefined ? editData[fetchIdx] : undefined;
-      const rootId = sync.threadRootId ?? edit?.threadRootId;
-      const isTitle = Boolean(sync.isThreadTitle || edit?.threadTitle);
-      const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
-      const entry = key ? threadIndex.entries.get(key) : undefined;
-      const info = entry?.threadRecord.presentation.summaryInfo;
-      const title =
-        rootId && key
-          ? resolveSearchThreadTitle(room, rootHits.get(key), rootId, summaries, info)
-          : '';
-      const { mainEventId: id } = target;
-      const openTarget: SearchResultOpenTarget = rootId
-        ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
-        : target;
-      const recallKey = recallTargetKey(
-        isTitle && rootId ? 'title' : 'message',
-        roomId,
-        isTitle && rootId ? rootId : id
-      );
-      const authorize = () =>
-        !!room &&
-        recallRoomVisible(client, room) &&
-        !client.isUserIgnored(event.sender) &&
-        ![event.event_id, id].some((eventId) => isKnownRedactedEventId(room, eventId));
-      const openHit = () => open(roomId, openTarget, { authorize });
-      return {
-        id: `message:${roomId}:${event.event_id}`,
-        kind: 'message',
-        recallKey,
-        recallRank: {
-          key: recallKey,
-          start: 0,
-          ts: event.origin_server_ts,
-          tier: recallTextTier(query, searchHitText(event), isTitle),
-          score: 0,
-        },
-        openRecall: openHit,
-        senderName:
-          (room && getMemberDisplayName(room, event.sender)) ??
-          getMxIdLocalPart(event.sender) ??
-          event.sender,
-        roomName: room?.name ?? roomId,
-        threadName:
-          rootId && !isTitle
-            ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
-            : undefined,
-        snippet: (isTitle && title) || getPlainSnippet(event, highlights, t),
-        highlights,
-        timestamp: event.origin_server_ts,
-        onSelect: () => {
-          void openHit();
-        },
-      };
-    });
-  }, [client, editData, membersLoaded, open, page, syncHits, t, term, threadIndex.entries]);
+    const candidates = syncHits.map(
+      ({ roomId, room, summaries, event, target, sync, fetchIdx }) => {
+        const edit = fetchIdx !== undefined ? editData[fetchIdx] : undefined;
+        const rootId = sync.threadRootId ?? edit?.threadRootId;
+        const isTitle = Boolean(sync.isThreadTitle || edit?.threadTitle);
+        const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
+        const entry = key ? threadIndex.entries.get(key) : undefined;
+        const info = entry?.threadRecord.presentation.summaryInfo;
+        const title =
+          rootId && key
+            ? resolveSearchThreadTitle(room, rootHits.get(key), rootId, summaries, info)
+            : '';
+        const { mainEventId: id } = target;
+        const openTarget: SearchResultOpenTarget = rootId
+          ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
+          : target;
+        const recallKey = recallTargetKey(
+          isTitle && rootId ? 'title' : 'message',
+          roomId,
+          isTitle && rootId ? rootId : id
+        );
+        const authorize = () =>
+          !!room &&
+          recallRoomVisible(client, room) &&
+          !client.isUserIgnored(event.sender) &&
+          !event.unsigned?.redacted_because &&
+          ![event.event_id, id].some(
+            (eventId) => removed.has(eventId) || isKnownRedactedEventId(room, eventId)
+          );
+        if (!authorize()) return undefined;
+        const openHit = () => open(roomId, openTarget, { authorize });
+        return {
+          id: recallKey,
+          kind: 'message',
+          recallKey,
+          recallRank: {
+            key: recallKey,
+            start: 0,
+            ts: event.origin_server_ts,
+            tier: recallTextTier(query, searchHitText(event), isTitle),
+            score: 0,
+          },
+          openRecall: openHit,
+          senderName:
+            (room && getMemberDisplayName(room, event.sender)) ??
+            getMxIdLocalPart(event.sender) ??
+            event.sender,
+          roomName: room?.name ?? roomId,
+          threadName:
+            rootId && !isTitle
+              ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
+              : undefined,
+          snippet: (isTitle && title) || getPlainSnippet(event, highlights, t),
+          highlights,
+          timestamp: event.origin_server_ts,
+          onSelect: () => {
+            void openHit();
+          },
+        } satisfies CommandPaletteMessages['items'][number];
+      }
+    );
+    return candidates.filter((item) => item !== undefined);
+  }, [
+    authority,
+    client,
+    editData,
+    membersLoaded,
+    open,
+    page,
+    removed,
+    roomIds,
+    syncHits,
+    t,
+    term,
+    threadIndex.entries,
+  ]);
 
   const encryptedRooms = useMemo(
     () => hasEncryptedRooms(roomIds.map((roomId) => client.getRoom(roomId))),

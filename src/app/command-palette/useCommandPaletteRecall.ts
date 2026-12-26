@@ -12,6 +12,7 @@ import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
 
 export type CommandPaletteRecall = {
   items: ExecutableCommandPaletteItem[];
+  ready?: boolean;
   busy?: boolean;
   note?: 'recall.messageUnavailable' | 'recall.offline' | 'recall.partial' | 'recall.missingKeys';
 };
@@ -74,12 +75,23 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
     if (!history || !text) return;
     let current = true;
     void history.worker.send({ action: 'search', query: text, titlesOnly }).then((result) => {
-      if (current) setLexical({ key, ranks: result?.ranks ?? [] });
+      if (current)
+        setLexical((previous) => {
+          const ranks = new Map(result?.ranks?.map((hit) => [hit.key, hit]));
+          for (const hit of previous?.key === key ? previous.ranks : []) {
+            const entry = history.entries.get(hit.key);
+            if (entry && history.current(entry) && !ranks.has(hit.key)) {
+              const tier = recallTextTier(parsed, entry.text, entry.kind === 'title');
+              if (tier) ranks.set(hit.key, { ...hit, tier });
+            }
+          }
+          return { key, ranks: [...ranks.values()] };
+        });
     });
     return () => {
       current = false;
     };
-  }, [history, key, revision, text, titlesOnly]);
+  }, [history, key, parsed, revision, text, titlesOnly]);
   useEffect(() => {
     if (!meaning || !text) return;
     const timer = window.setTimeout(meaning.requestConnection, 250);
@@ -117,7 +129,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       const byMeaning = !('tier' in rank);
       const entry = history.entries.get(id);
       if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
-      if (byMeaning && recallTextTier(parsed, entry.text, entry.kind === 'title')) return [];
+      const tier = recallTextTier(parsed, entry.text, entry.kind === 'title');
+      if (byMeaning ? tier : !tier) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
       let threadName: string | undefined;
@@ -153,11 +166,11 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         return opened;
       };
       const row = {
-        id: `history:${id}`,
+        id,
         roomName: room.name,
         recallKey: id,
         openRecall: select,
-        recallRank: byMeaning ? undefined : { key: id, start, ...rank },
+        recallRank: byMeaning ? undefined : { key: id, start, ...rank, tier },
       };
       return entry.kind === 'title'
         ? [
@@ -195,6 +208,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
             : undefined;
   return {
     items,
+    ready: lexical?.key === key,
     busy: coverage.warming || lexical?.key !== key,
     note,
   };

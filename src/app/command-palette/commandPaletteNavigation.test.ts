@@ -4,6 +4,7 @@ import {
   getCommandPaletteHighlightIndex,
   getCommandPaletteTabStep,
   getNextCommandPaletteTab,
+  holdPaletteOrder,
 } from './commandPaletteNavigation';
 
 const press = (key: string, change: Partial<CommandPaletteTabKey> = {}) => {
@@ -111,4 +112,11 @@ describe('getCommandPaletteHighlightIndex', () => {
     expect(getCommandPaletteHighlightIndex(['a'], 'gone', 4)).toBe(0);
     expect(getCommandPaletteHighlightIndex([], 'gone', 2)).toBe(-1);
   });
+});
+
+it('holds shown rows, promotes only a new phrase, and can freeze growth', () => {
+  const ranked = [{ id: 'p', lead: true }, { id: 'b' }, { id: 'c' }, { id: 'a' }];
+  expect(holdPaletteOrder(['a', 'gone', 'b'], ranked, true, true)).toEqual(['p', 'a', 'b', 'c']);
+  expect(holdPaletteOrder(['a', 'b'], ranked, false, true)).toEqual(['a', 'b', 'p', 'c']);
+  expect(holdPaletteOrder(['gone', 'a', 'b'], ranked, false, false)).toEqual(['a', 'b']);
 });

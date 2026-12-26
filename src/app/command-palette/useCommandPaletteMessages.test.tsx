@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import type { ISearchResponse } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, RoomEvent, type ISearchResponse } from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -27,25 +27,41 @@ type PendingSearch = {
   reject: (error: Error) => void;
 };
 
-const { client, navigate, openResult, pending, roomEvents } = vi.hoisted(() => {
+const { client, navigate, openResult, pending, roomEvents, rooms } = vi.hoisted(() => {
   const searches: PendingSearch[] = [];
   const loaded = new Map<string, unknown>();
+  const makeRoom = (roomId: string) => ({
+    roomId,
+    name: `Room ${roomId.slice(1, roomId.indexOf(':'))}`,
+    getMember: () => null,
+    hasEncryptionStateEvent: () => false,
+    membersLoaded: () => true,
+    getMyMembership: vi.fn(() => 'join'),
+    isSpaceRoom: () => false,
+    getAccountData: () => undefined,
+    currentState: { getStateEvents: () => null },
+    findEventById: (id: string) => {
+      const event = loaded.get(`${roomId}:${id}`);
+      return event ? { isRedacted: () => false, ...(event as object) } : undefined;
+    },
+    getThread: () => undefined,
+  });
+  const rooms = new Map<string, ReturnType<typeof makeRoom>>();
   return {
+    rooms,
     pending: searches,
     roomEvents: loaded,
     navigate: vi.fn(),
     openResult: vi.fn(),
     client: {
       getUserId: () => '@me:example.org',
-      getRoom: (roomId: string) => ({
-        roomId,
-        name: `Room ${roomId.slice(1, roomId.indexOf(':'))}`,
-        getMember: () => null,
-        hasEncryptionStateEvent: () => false,
-        membersLoaded: () => true,
-        findEventById: (id: string) => loaded.get(`${roomId}:${id}`),
-        getThread: () => undefined,
-      }),
+      getRoom: (roomId: string) => {
+        if (!rooms.has(roomId)) rooms.set(roomId, makeRoom(roomId));
+        return rooms.get(roomId)!;
+      },
+      isUserIgnored: vi.fn(() => false),
+      on: vi.fn<(type: string, listener: (event?: MatrixEvent) => void) => void>(),
+      off: vi.fn(),
       fetchRoomEvent: vi.fn(),
       search: vi.fn(
         (
@@ -147,6 +163,9 @@ afterEach(() => {
   cleanup();
   pending.length = 0;
   roomEvents.clear();
+  rooms.clear();
+  client.isUserIgnored.mockReset();
+  client.on.mockClear();
   clearThreadSummarySharedState();
   store.set(crossRoomThreadIndexAtom, emptyCrossRoomThreadIndexSnapshot());
   client.search.mockClear();
@@ -179,7 +198,9 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.status).toBe('done'));
     await act(async () => older?.resolve(responseWith('$old', 'a wallaby')));
 
-    expect(result.current.items.map((item) => item.id)).toEqual(['message:!ops:example.org:$new']);
+    expect(result.current.items.map((item) => item.id)).toEqual([
+      recallTargetKey('message', ROOM, '$new'),
+    ]);
     expect(result.current.items[0]).toMatchObject({
       senderName: 'alice',
       roomName: 'Room ops',
@@ -307,8 +328,12 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.status).toBe('done'));
 
     expect(result.current.items).toMatchObject([
-      { id: 'message:!ops:example.org:$new', snippet: 'Walrus launch plan', threadName: undefined },
-      { id: 'message:!ops:example.org:$said', threadName: 'Walrus launch plan' },
+      {
+        id: recallTargetKey('title', ROOM, '$root'),
+        snippet: 'Walrus launch plan',
+        threadName: undefined,
+      },
+      { id: recallTargetKey('message', ROOM, '$said'), threadName: 'Walrus launch plan' },
     ]);
     expect(result.current.items.map((item) => item.recallKey)).toEqual([
       recallTargetKey('title', ROOM, '$root'),
@@ -487,6 +512,43 @@ it('sends quotes unchanged and keeps literal candidates from effective visible t
     )
   );
   await waitFor(() =>
-    expect(result.current.items.map((row) => row.id)).toEqual([`message:${ROOM}:$literal`])
+    expect(result.current.items.map((row) => row.id)).toEqual([
+      recallTargetKey('message', ROOM, '$literal'),
+    ])
   );
+});
+
+const emit = (type: string, event?: MatrixEvent) => {
+  for (const [name, listener] of client.on.mock.calls) if (name === type) listener(event);
+};
+
+it('filters a cached server copy when a redaction arrives for an unloaded event', async () => {
+  const view = await searchHits(responseWith('$vanished', 'walrus search hit'));
+  await waitFor(() => expect(view.result.current.items).toHaveLength(1));
+  act(() =>
+    emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        type: 'm.room.redaction',
+        room_id: ROOM,
+        content: { redacts: '$vanished' },
+      })
+    )
+  );
+  expect(view.result.current.items).toHaveLength(0);
+});
+
+it.each(['ignored', 'left'])('filters cached search rows when the sender is %s', async (reason) => {
+  const view = await searchHits(responseWith('$hit', 'walrus search hit'));
+  await waitFor(() => expect(view.result.current.items).toHaveLength(1));
+  act(() => {
+    if (reason === 'ignored') {
+      client.isUserIgnored.mockReturnValue(true);
+      emit(ClientEvent.AccountData);
+    } else {
+      client.getRoom(ROOM).getMyMembership.mockReturnValue('leave');
+      emit(RoomEvent.MyMembership);
+    }
+  });
+  expect(view.result.current.items).toHaveLength(0);
 });

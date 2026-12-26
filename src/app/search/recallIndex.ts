@@ -90,9 +90,10 @@ const phraseFinder = (words: string[], whole: boolean) => {
 
 export const parseRecallQuery = (query: string) => {
   const text = query.slice(0, 2000);
-  const required = [...text.matchAll(/"([^"“”]*)"|“([^"“”]*)”/gu)].map((m) =>
-    phraseFinder(recallTerms(m[1] ?? m[2] ?? ''), true)
-  );
+  const required = [...text.matchAll(/"([^"“”]*)"|“([^"“”]*)”/gu)]
+    .map((m) => recallTerms(m[1] ?? m[2] ?? ''))
+    .filter((phrase) => phrase.length)
+    .map((phrase) => phraseFinder(phrase, true));
   const words = recallTerms(text);
   const terms = [...new Set(words)].slice(0, 40).map((term) => ({
     needle: cjk.test(term) ? ` ${term} ` : ` ${term}`,

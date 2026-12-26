@@ -668,16 +668,12 @@ describe('CommandPalette', () => {
     setMessages({ status: 'done', items: [title, said] });
     const all = renderPalette();
     await type(all, 'login incident');
-    expect(
-      optionIds(all).filter((id) => id.includes('incident') || id.startsWith('message'))
-    ).toEqual(['$thread-incident', 'message:!general:example.org:$hit2']);
+    expect(optionIds(all).filter((id) => id.includes('incident') || id === said.recallKey)).toEqual(
+      ['$thread-incident', said.recallKey]
+    );
     const messages = renderPalette({ initialTab: 'messages' });
     await type(messages, 'login incident');
-    expect(optionIds(messages)).toEqual([
-      'message:!general:example.org:$hit1',
-      'message:!general:example.org:$hit2',
-      'search-page',
-    ]);
+    expect(optionIds(messages)).toEqual([title.recallKey, said.recallKey, 'search-page']);
   });
 
   it('keeps independent local replies and only removes displayed server duplicates', async () => {
@@ -697,11 +693,11 @@ describe('CommandPalette', () => {
           : undefined,
     });
     await type(renderer, 'walrus');
-    expect(optionIds(renderer)).toEqual(['history:reply-1', other.id, 'search-page']);
+    expect(optionIds(renderer)).toEqual([reply.recallKey, other.recallKey, 'search-page']);
     await press(renderer, 'Enter');
     expect(openRecall).toHaveBeenCalledOnce();
     expect(requestClose).not.toHaveBeenCalled();
-    expect(selectedId(renderer)).toBe('history:reply-1');
+    expect(selectedId(renderer)).toBe(reply.recallKey);
     await press(renderer, 'ArrowDown');
     await press(renderer, 'Enter');
     expect(other.onSelect).toHaveBeenCalledOnce();
@@ -721,7 +717,7 @@ describe('CommandPalette', () => {
           : undefined,
     });
     await type(renderer, 'walrus');
-    expect(optionIds(renderer)).toEqual(['history:reply-1', 'search-page']);
+    expect(optionIds(renderer)).toEqual([reply.recallKey, 'search-page']);
     expect(renderer.root.findByProps({ role: 'status' }).children).toEqual(['1 result']);
     const row = getOptions(renderer)[0]!;
     expect(row.findAllByType('bdi').map(({ children }) => children)).toContainEqual([
@@ -748,7 +744,7 @@ describe('CommandPalette', () => {
         useRecall: (query) => (query ? { items } : undefined),
       });
       await type(renderer, 'blue spark');
-      expect(optionIds(renderer)[0]).toBe(phrase.id);
+      expect(optionIds(renderer)[0]).toBe(phrase.recallKey);
       await press(renderer, 'Enter');
       expect(phrase.onSelect).toHaveBeenCalledOnce();
     }
@@ -1675,4 +1671,49 @@ describe('CommandPalette recent visit sub-headers', () => {
     await type(renderer, '');
     expect(sectionSubgroups(renderer, 'rooms')).toHaveLength(2);
   });
+});
+
+it('settles weak rows, accepts a late phrase without stealing Enter, and clears a removed target', async () => {
+  const rank = (n: number, tier: number) => {
+    const hit = messageHit(n);
+    return {
+      ...hit,
+      recallKey: `target-${n}`,
+      recallRank: { key: `target-${n}`, ts: n, tier, score: 0, start: 0 },
+    };
+  };
+  const first = rank(1, 2),
+    other = rank(2, 2),
+    phrase = rank(3, 4);
+  let local: typeof first | undefined;
+  let ready = false;
+  const props = {
+    initialTab: 'messages' as const,
+    useRecall: () => ({ items: local ? [local] : [], ready }),
+  };
+  setMessages({ status: 'done', items: [first] });
+  const view = renderPalette(props);
+  await type(view, 'blue spark');
+  expect(optionIds(view)).not.toContain(first.recallKey);
+  ready = true;
+  await act(async () => view.update(paletteElement(props)));
+  expect(selectedId(view)).toBe(first.recallKey);
+  local = { ...first, id: 'history:one' };
+  setMessages({ items: [other, phrase, first] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual([
+    phrase.recallKey,
+    first.recallKey,
+    other.recallKey,
+    'search-page',
+  ]);
+  expect(selectedId(view)).toBe(first.recallKey);
+  local = undefined;
+  setMessages({ items: [other, phrase] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(selectedId(view)).toBeUndefined();
+  await press(view, 'Enter');
+  expect(other.onSelect).not.toHaveBeenCalled();
+  await press(view, 'ArrowDown');
+  expect(selectedId(view)).toBe(other.recallKey);
 });

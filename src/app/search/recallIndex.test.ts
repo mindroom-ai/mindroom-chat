@@ -202,3 +202,10 @@ it('maps the indexed terms back to their original spelling in mixed text', () =>
   ]);
   expect(words.flatMap(recallTerms)).toEqual(terms);
 });
+
+it('treats empty quotes as ordinary punctuation and keeps nonempty quotes strict', () => {
+  const index = new RecallIndex();
+  index.put('hit', [{ start: 0, text: 'A blue spark' }]);
+  expect(index.search('"" spark').map(({ key }) => key)).toEqual(['hit']);
+  expect(index.search('“ ” "blue spark"').map(({ key }) => key)).toEqual(['hit']);
+});

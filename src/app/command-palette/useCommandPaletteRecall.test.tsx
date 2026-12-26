@@ -104,7 +104,14 @@ const renderRecall = (
     expect(result.current.location.pathname).toBe(getHomeRoomPath(ROOM, hit.eventId));
     expect(new URLSearchParams(result.current.location.search).get('threadId')).toBe(ROOT);
   };
-  return { expectLabel, rerender: (text = query) => rerender(text), openReply, result };
+  return {
+    index,
+    history,
+    expectLabel,
+    rerender: (text = query) => rerender(text),
+    openReply,
+    result,
+  };
 };
 
 const filler = 'plonvek '.repeat(48);
@@ -269,4 +276,17 @@ it('drops stale context immediately without falling back to another room', async
   rerender();
   expectLabel('');
   await openReply();
+});
+
+it('retains an earlier rank until its current text stops matching', async () => {
+  const { result, rerender, index, history } = renderRecall([]);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  index.remove(reply.key);
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 1 });
+  await act(async () => rerender());
+  expect(result.current.recall?.items[0]?.recallKey).toBe(reply.key);
+  history.entries.set(reply.key, { ...reply, stamp: 'edit', text: 'A different message.' });
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 2 });
+  rerender();
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(0));
 });

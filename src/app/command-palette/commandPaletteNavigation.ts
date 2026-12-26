@@ -74,3 +74,21 @@ export const getCommandPaletteHighlightIndex = (
   if (index >= 0) return index;
   return Math.min(Math.max(previousIndex, 0), rowIds.length - 1);
 };
+
+/** Keep the order of surviving rows; only a new phrase can go above a weaker row. */
+export const holdPaletteOrder = (
+  shownIds: readonly string[],
+  ranked: readonly { id: string; lead?: boolean }[],
+  canLead: boolean,
+  canGrow: boolean
+): string[] => {
+  const current = new Map(ranked.map(({ id, lead }) => [id, lead]));
+  const kept = shownIds.filter((id) => current.has(id));
+  if (!canGrow) return kept;
+  const shown = new Set(kept);
+  const fresh = ranked.filter(({ id }) => !shown.has(id));
+  const at = kept.findIndex((id) => !current.get(id));
+  if (canLead && at >= 0)
+    kept.splice(at, 0, ...fresh.filter(({ lead }) => lead).map(({ id }) => id));
+  return [...kept, ...fresh.filter(({ lead }) => !canLead || at < 0 || !lead).map(({ id }) => id)];
+};
