@@ -172,6 +172,21 @@ const card = (page: Page, rootId: string) =>
 const messageRow = (page: Page, eventId: string) =>
   page.locator(`[data-message-id="${eventId}"]${LIVE}`);
 
+const expectOpenedThread = async (
+  page: Page,
+  rootId: string,
+  what: string,
+  replyInPath?: string
+) => {
+  await expect(page, `${what}: the address`).toHaveURL(
+    (url) =>
+      url.searchParams.get('threadId') === rootId &&
+      (!replyInPath || decodeURIComponent(url.pathname).endsWith(`/${replyInPath}`)),
+    { timeout: 30_000 }
+  );
+  await expect(banner(page), what).toBeVisible({ timeout: 30_000 });
+};
+
 /** Waits until the open thread is the one of `rootId`, its reply shown. */
 const expectThread = async (
   page: Page,
@@ -180,13 +195,7 @@ const expectThread = async (
   what: string,
   { replyInPath = false } = {}
 ) => {
-  await expect(page, `${what}: the address`).toHaveURL(
-    (url) =>
-      url.searchParams.get('threadId') === rootId &&
-      (!replyInPath || decodeURIComponent(url.pathname).endsWith(`/${replyId}`)),
-    { timeout: 30_000 }
-  );
-  await expect(banner(page), what).toBeVisible({ timeout: 30_000 });
+  await expectOpenedThread(page, rootId, what, replyInPath ? replyId : undefined);
   await expect(messageRow(page, replyId), what).toBeVisible({ timeout: 30_000 });
 };
 
@@ -219,12 +228,34 @@ const followLinkAndBack = async (
   );
   expect(platform, 'the platform the app runs on').toBe(ios ? 'ios' : 'web');
   await expect(card(page, sourceRootId)).toBeVisible({ timeout: 60_000 });
-  await press(touch, card(page, sourceRootId));
-  await expectThread(page, sourceRootId, sourceReplyId, 'the card opens its thread');
-
   const link = page.locator(`a[data-mention-event-id="${linkedRootId}"]${LIVE}`).first();
-  await expect(link).toBeVisible({ timeout: 30_000 });
   const scrollport = page.getByTestId('thread-column').locator('[data-message-scrollport]');
+  const openSource = async () => {
+    await press(touch, card(page, sourceRootId));
+    const what = 'the card opens its thread';
+    if (!ios) {
+      await expectThread(page, sourceRootId, sourceReplyId, what);
+      await expect(link).toBeVisible({ timeout: 30_000 });
+      return;
+    }
+    await expectOpenedThread(page, sourceRootId, what);
+    // A fresh open starts at Latest, so the first reply may not be rendered yet.
+    await expect
+      .poll(
+        async () => {
+          if (await link.count()) return true;
+          await scrollport.evaluate((node) => {
+            node.scrollTop = 0;
+            node.dispatchEvent(new Event('scroll', { bubbles: true }));
+          });
+          return (await link.count()) > 0;
+        },
+        { timeout: 30_000 }
+      )
+      .toBe(true);
+    await link.scrollIntoViewIfNeeded();
+  };
+  await openSource();
   const relativeLinkTop = () =>
     link.evaluate(
       (node) =>
@@ -233,7 +264,6 @@ const followLinkAndBack = async (
     );
   let oldTop = 0;
   if (ios) {
-    await link.scrollIntoViewIfNeeded();
     await expect(page.getByRole('button', { name: 'Jump to Latest' })).toBeVisible();
     oldTop = await relativeLinkTop();
   }
@@ -260,7 +290,7 @@ const followLinkAndBack = async (
     await expect.poll(async () => Math.abs((await relativeLinkTop()) - oldTop)).toBeLessThan(12);
     await swipeBack(page);
     await expectRoom(page, 'the second swipe returns to the room');
-    await press(touch, card(page, sourceRootId));
+    await openSource();
     await press(touch, link);
     await expectThread(page, linkedRootId, linkedReplyId, 'reopen the linked thread');
   }

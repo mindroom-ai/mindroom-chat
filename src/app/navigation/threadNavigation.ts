@@ -263,10 +263,12 @@ export const recordPreviousThread = (
           (page) => !showsRoom(page, addresses, [routedId, threadId])
         );
   const visit = { roomId, threadId, sessionId };
+  const { homeRoomReveal, threadListVisit } = isRecord(location.state) ? location.state : {};
+  const visitState = { homeRoomReveal, threadListVisit };
   const frame = {
     ...visit,
     path: withSearchParam(location.pathname.split('/').slice(0, 3).join('/'), { threadId }),
-    state: withRoomThreadExitTargetState(withPreviousThreads(location.state), {
+    state: withRoomThreadExitTargetState(visitState, {
       ...exit,
       ...visit,
       useHistoryBack: false,

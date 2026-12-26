@@ -45,7 +45,7 @@ export const getPreviousThreads = (state: unknown): PreviousThreadFrame[] => {
   return Array.isArray(frames) ? frames.filter(isPreviousThreadFrame) : [];
 };
 
-export const withPreviousThreads = (state: unknown, frames: PreviousThreadFrame[] = []) => {
+export const withPreviousThreads = (state: unknown, frames: PreviousThreadFrame[]) => {
   const { [PREVIOUS_THREADS_STATE_KEY]: _frames, ...rest } = isRecord(state) ? state : {};
   return frames.length ? { ...rest, [PREVIOUS_THREADS_STATE_KEY]: frames.slice(0, 20) } : rest;
 };

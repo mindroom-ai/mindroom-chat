@@ -183,9 +183,9 @@ export const useAppThreadDraft = (
       : createDraft(mx, store, room, rootId, `${viewId}:${key}`);
   }, [enabled, key, mx, room, rootId, store, viewId]);
   const place = restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
+  useLayoutEffect(() => draft?.mount(), [draft]);
   useLayoutEffect(() => {
     if (draft && place) recentReadings.get(mx)?.delete(key);
-    return draft?.mount();
   }, [draft, key, mx, place]);
   if (!draft) return undefined;
   const reading = readings.get(draft) ?? { place };

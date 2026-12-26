@@ -129,6 +129,23 @@ it('restores a dropped reading place only on a swipe return to that client and r
   expect(views[0]?.reading.place).toBeUndefined();
 });
 
+it('does not remount an unsent draft when a recalled reading place is consumed', async () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  const { store, client, room, views, show } = setup();
+  await show([rootId]);
+  const [draft] = store.get(appThreadDraftsAtom).values();
+  const mount = vi.spyOn(draft!, 'mount');
+  store.set(composerReplyDraftAtom(roomId, draft!.view), exactReply);
+  const place = { eventId: exactReply.eventId, offset: -8 };
+  views[0]!.reading.place = place;
+  await show([]);
+  await show([rootId], undefined, room, client, true);
+  expect(views[0]?.reading.place).toEqual(place);
+  await show([rootId], undefined, room, client, true);
+  expect(mount).toHaveBeenCalledOnce();
+});
+
 it('hands reading and draft state across a swap and kept side, then expires only reading on exit', async () => {
   const { store, client, views, show, other } = setup();
   await show([rootId, '$side']);
