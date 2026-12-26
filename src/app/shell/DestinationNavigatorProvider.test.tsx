@@ -37,7 +37,7 @@ import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 const meetingSnapshot = atom<CaptureView | undefined>(undefined);
 vi.mock(import('../calls/transcription/meetingCaptureState'), async (original) => ({
   ...(await original()),
-  useMeetingCapture: () => ({ state: useAtomValue(meetingSnapshot) }),
+  useMeetingCapture: () => ({ state: useAtomValue(meetingSnapshot), controller: undefined }),
 }));
 vi.mock('../settings/railButtons', () => ({
   useRailButtons: () => ({ help: true }),
