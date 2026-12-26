@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useOptionalClientConfig } from '../config/useClientConfig';
+import { onClientDeactivate } from '../matrix/client/closeClient';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
@@ -32,40 +34,41 @@ export function useRecallNotice(visible: boolean) {
   const { runtime } = useRecallRuntime(mx);
   const roomId = useSelectedRoom();
   const [saved] = useComputerServicePreference();
-  const key = session && recallNoticeKey(session);
+  const key = session ? recallNoticeKey(session) : '';
   const storage = getSafeLocalStorage();
   const [hidden, setHidden] = useState(() => !!key && getStorageItemSafe(storage, key) !== null);
   const [failed, setFailed] = useState(false);
   const [checking, setChecking] = useState<string>();
-  const probe = useRef<AbortController>(undefined);
   const status = runtime?.meaning?.status();
-  const automatic = status?.ready && runtime?.automatic;
+  const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
   const offer =
     visible &&
-    runtime?.automatic === undefined &&
     !!runtime &&
+    runtime.automatic === undefined &&
     !hidden &&
     !failed &&
     recallUnchosen(session) &&
     !firstSiteRecallOrigin();
-  useRoomRoutingRevision(mx, offer);
-  useEffect(() => () => probe.current?.abort(), [mx]);
-  useEffect(() => {
-    if (visible && automatic && key && !hidden) setStorageItemSafe(storage, key, '1');
-  }, [automatic, key, hidden, storage, visible]);
+  const revision = useRoomRoutingRevision(mx, !!offer);
+  const config = useOptionalClientConfig();
+  const candidate = useMemo(() => {
+    void revision;
+    if (!offer) return undefined;
+    const origins = hintedRecallOrigins(mx, undefined, config);
+    if (saved && origins.includes(saved)) return saved;
+    const selected = roomId ? hintedRecallOrigins(mx, roomId, config).sort()[0] : undefined;
+    return selected ?? origins.sort()[0];
+  }, [config, mx, offer, revision, roomId, saved]);
   if (!visible) return undefined;
-  if (failed || (status?.state && (settings.mode === 'meaning' || runtime?.worked)))
+  if (
+    navigator.onLine &&
+    (failed || (status?.state && (settings.mode === 'meaning' || runtime?.worked)))
+  )
     return t('recall.unavailable');
-  if (!session || !key || hidden) return undefined;
-  const origins = offer ? hintedRecallOrigins(mx) : [];
-  const selected = offer && roomId ? hintedRecallOrigins(mx, roomId).sort()[0] : undefined;
-  const origin =
-    automatic ||
-    checking ||
-    (saved && origins.includes(saved) ? saved : (selected ?? origins.sort()[0]));
-  if (!origin) return undefined;
+  const origin = automatic || checking || candidate;
+  if (!session || hidden || !origin) return undefined;
   const change = async () => {
-    if (!hasRecallLogin(mx, session) || !recallUnchosen(session) || probe.current) return;
+    if (!hasRecallLogin(mx, session) || !recallUnchosen(session) || checking) return;
     if (automatic) {
       try {
         setRecallSettings(session, { mode: 'keywords' });
@@ -77,7 +80,7 @@ export function useRecallNotice(visible: boolean) {
     }
     if (firstSiteRecallOrigin() || !hintedRecallOrigins(mx).includes(origin)) return;
     const controller = new AbortController();
-    probe.current = controller;
+    const unlisten = onClientDeactivate(mx, () => controller.abort());
     setChecking(origin);
     const { signal } = controller;
     const authorize = () =>
@@ -91,13 +94,9 @@ export function useRecallNotice(visible: boolean) {
     } catch {
       if (authorize()) setFailed(true);
     } finally {
-      probe.current = undefined;
-      if (!signal.aborted) setChecking(undefined);
+      unlisten();
+      setChecking(undefined);
     }
-  };
-  const dismiss = () => {
-    setHidden(true);
-    setStorageItemSafe(storage, key, '1');
   };
   return (
     <div>
@@ -110,11 +109,17 @@ export function useRecallNotice(visible: boolean) {
       <KitButton size="sm" disabled={!!checking} onClick={() => void change()}>
         {t(automatic ? 'recall.turnMeaningOff' : 'recall.turnMeaningOn')}
       </KitButton>
-      {!automatic && (
-        <KitButton size="sm" fill="None" disabled={!!checking} onClick={dismiss}>
-          {t('recall.dismissMeaning')}
-        </KitButton>
-      )}
+      <KitButton
+        size="sm"
+        fill="None"
+        disabled={!!checking}
+        onClick={() => {
+          setHidden(true);
+          setStorageItemSafe(storage, key, '1');
+        }}
+      >
+        {t('recall.dismissMeaning')}
+      </KitButton>
     </div>
   );
 }

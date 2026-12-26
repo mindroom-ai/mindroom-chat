@@ -575,12 +575,13 @@ When you have not chosen a search mode, **Keywords + meaning** turns on automati
 Native apps use their bundled config.
 Without fresh site config, Chat does not turn meaning search on automatically.
 The site config is loaded at startup, so an open tab learns of a server withdrawn from the file on its next start.
-**Find anything** shows which server is in use and lets you turn off meaning search, which keeps **Keywords** selected across reloads.
-You can also change the search mode in **Settings > Storage & offline**.
+**Find anything** shows which server is in use until you dismiss the notice and lets you turn off meaning search, which keeps **Keywords** selected across reloads and removes the stored meaning-search vectors.
+You can also see the automatic server and change the search mode in **Settings > Storage & offline**.
 
-On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint.
+On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint and the site allows discovery of that server.
 The hint is not trusted and does not cause a request to the server.
-One tap tests and approves that host, and dismissing the offer hides it for this account on this device.
+One tap tests and approves that host even if you close **Find anything** while the test is running.
+Dismissing either notice hides it for this account on this device.
 The connection test sends fixed sample text only.
 When meaning search is on, Chat sends eligible downloaded and future message and title text, including unencrypted direct messages, and search queries to the provider.
 Encrypted room content is never sent, and a provider can charge for processing.

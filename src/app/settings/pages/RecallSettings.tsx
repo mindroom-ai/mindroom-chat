@@ -41,6 +41,7 @@ export function RecallSettings() {
   const [failed, setFailed] = useState(false);
   const coverage = runtime?.history.coverage();
   const status = runtime?.meaning?.status();
+  const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
   const providerState =
     settings.mode === 'keywords' && settings.review
       ? 'changed'
@@ -94,6 +95,11 @@ export function RecallSettings() {
         </Box>
       </SettingTile>
       {setup && settings.mode !== 'meaning' && <Text size="T200">{t('recall.setupHint')}</Text>}
+      {automatic && (
+        <Text size="T200" dir="auto">
+          {t('recall.automaticNotice', { host: new URL(automatic).host })}
+        </Text>
+      )}
       {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
       {status && <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>}
       {providerState && (

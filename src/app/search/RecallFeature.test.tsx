@@ -3,17 +3,28 @@ import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
 import { BroadcastChannel } from 'node:worker_threads';
 import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
-import { act, type PropsWithChildren } from 'react';
+import { act, useState, type PropsWithChildren } from 'react';
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { ClientConfigProvider, type ClientConfigAuthority } from '../config/useClientConfig';
+import {
+  ClientConfigProvider,
+  type ClientConfig,
+  type ClientConfigAuthority,
+} from '../config/useClientConfig';
 import { useRecallNotice } from '../command-palette/RecallNotice';
 import '../ui/__tests__/kitSetup';
 import { afterEach, expect, it, vi, type MockInstance } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
-import { readCachedRedactedEventIds } from '../event-store/cache/recallRepository';
+import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
+import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
+import {
+  readRecallVectorBlock,
+  recallRawEvidence,
+  writeRecallVectors,
+  readCachedRedactedEventIds,
+} from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import {
@@ -258,6 +269,7 @@ const mountRecall = (
   options?: {
     prepare?: (mx: ReturnType<typeof createClient>, session: string) => void;
     authority: () => ClientConfigAuthority;
+    displayed?: ClientConfig;
     notice?: boolean;
   }
 ) => {
@@ -272,26 +284,35 @@ const mountRecall = (
   if (off) setRecallSettings(sessionId, { mode: 'off' });
   options?.prepare?.(mx, sessionId);
   const Notice = () => useRecallNotice(true);
-  const wrapper = ({ children }: PropsWithChildren) => (
-    <MatrixClientProvider value={mx}>
-      <ClientConfigProvider value={siteConfig} authority={options?.authority()}>
-        <RecallFeature />
-        {options?.notice && (
-          <MemoryRouter>
-            <Notice />
-          </MemoryRouter>
-        )}
-        {children}
-      </ClientConfigProvider>
-    </MatrixClientProvider>
-  );
-  const view = renderHook(() => useRecallRuntime(mx).runtime, { wrapper });
+  let setOpen!: (open: boolean) => void;
+  const Wrapper = ({ children }: PropsWithChildren) => {
+    const [open, toggle] = useState(options?.notice);
+    setOpen = toggle;
+    return (
+      <MatrixClientProvider value={mx}>
+        <ClientConfigProvider
+          value={options?.displayed ?? siteConfig}
+          authority={options?.authority()}
+        >
+          <RecallFeature />
+          {open && (
+            <MemoryRouter>
+              <Notice />
+            </MemoryRouter>
+          )}
+          {children}
+        </ClientConfigProvider>
+      </MatrixClientProvider>
+    );
+  };
+  const view = renderHook(() => useRecallRuntime(mx).runtime, { wrapper: Wrapper });
   return {
     mx,
     login,
     sessionId,
     result: view.result,
     rerender: view.rerender,
+    setOpen: (open: boolean) => act(() => setOpen(open)),
     cleanup: (clear = true) => {
       view.unmount();
       if (clear) localStorage.clear();
@@ -377,6 +398,8 @@ const siteConfig = { mindroom: { computers: { apiUrl: origin, trustedApiUrls: [o
 
 const meaningFixture = (scenario?: {
   authority?: ClientConfigAuthority;
+  displayed?: ClientConfig;
+  lazyMember?: boolean;
   stored?: string;
   notice?: boolean;
   denyInstance?: boolean;
@@ -430,6 +453,9 @@ const meaningFixture = (scenario?: {
   const mount = () =>
     mountRecall(false, {
       authority: () => authority,
+      displayed:
+        scenario?.displayed ??
+        (scenario?.authority === 'unavailable' && scenario.notice ? {} : siteConfig),
       notice: scenario?.notice,
       prepare: (mx, session) => {
         vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ access_token: 'fixture' });
@@ -448,13 +474,17 @@ const meaningFixture = (scenario?: {
               sender: mx.getSafeUserId(),
               content: {},
             }),
-            new MatrixEvent({
-              type: 'm.room.member',
-              room_id: room.roomId,
-              state_key: agent,
-              sender: agent,
-              content: { membership: 'join' },
-            }),
+            ...(scenario?.lazyMember
+              ? []
+              : [
+                  new MatrixEvent({
+                    type: 'm.room.member',
+                    room_id: room.roomId,
+                    state_key: agent,
+                    sender: agent,
+                    content: { membership: 'join' },
+                  }),
+                ]),
             new MatrixEvent({
               type: 'io.mindroom.server',
               room_id: room.roomId,
@@ -604,7 +634,7 @@ it.each(['choice in another tab', 'logout'] as const)(
   }
 );
 
-it.each(['tap', 'dismiss', 'no hint', 'logout during tap'] as const)(
+it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] as const)(
   'handles the hint offer: %s',
   async (action) => {
     let finish!: () => void;
@@ -639,6 +669,7 @@ it.each(['tap', 'dismiss', 'no hint', 'logout during tap'] as const)(
       expect(fixture.requests.find(({ url }) => url.pathname.endsWith('/status'))).toBeDefined()
     );
     fixture.rerender();
+    if (action === 'close during tap') fixture.setOpen(false);
     if (action === 'logout during tap') act(() => markClientDeactivated(fixture.mx));
     await act(async () => finish());
     if (action === 'logout during tap') {
@@ -651,6 +682,115 @@ it.each(['tap', 'dismiss', 'no hint', 'logout during tap'] as const)(
           approval: { destination: otherOrigin },
         })
       );
+  }
+);
+
+it.each([[[]], [['http://localhost:8000']], [[origin]]])(
+  'does not offer an unlisted origin with site trust %j',
+  (urls) => {
+    const fixture = meaningFixture({
+      authority: 'unavailable',
+      notice: true,
+      hint: true,
+      displayed: { mindroom: { computers: { trustedApiUrls: urls } } },
+    });
+    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
+    expect(fixture.requests).toEqual([]);
+  }
+);
+
+it('offers a hinted origin before the agent membership is loaded', () => {
+  const fixture = meaningFixture({
+    authority: 'unavailable',
+    notice: true,
+    hint: true,
+    lazyMember: true,
+  });
+  expect(screen.getByRole('button', { name: 'Turn on' })).toBeDefined();
+  expect(fixture.requests).toEqual([]);
+});
+
+it('shows the automatic notice every time Find anything opens until dismissed', async () => {
+  const fixture = meaningFixture({ notice: true });
+  const notice = () => screen.getByRole('button', { name: 'Turn off meaning search' });
+  await fixture.ready();
+  expect(notice()).toBeDefined();
+  expect(localStorage.getItem(recallNoticeKey(fixture.sessionId))).toBeNull();
+  fixture.setOpen(false);
+  fixture.setOpen(true);
+  expect(notice()).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  fixture.setOpen(false);
+  fixture.setOpen(true);
+  expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+  expect(fixture.result.current?.meaning?.status().ready).toBe(true);
+});
+
+it.each(['keywords', 'matching approval'] as const)(
+  'handles existing automatic vectors when switching to %s',
+  async (choice) => {
+    const fixture = meaningFixture();
+    await fixture.ready();
+    const session = fixture.sessionId;
+    const roomId = '!vectors:example.test';
+    const raw = {
+      event_id: '$sample',
+      room_id: roomId,
+      sender: '@writer:example.test',
+      origin_server_ts: 1,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'A synthetic document' },
+    };
+    const lease = captureCacheStoreWriteLease(session, roomId);
+    await act(async () => {
+      expect(await saveRoomEventsToCacheCommitted(session, roomId, [raw])).toBe(true);
+    });
+    const record = {
+      roomId,
+      key: 'chunk',
+      signature: 'sample-v1',
+      revision: 'sample',
+      sourceIds: [raw.event_id],
+      vector: Int8Array.of(127, 0),
+      scale: 1 / 127,
+    };
+    expect(
+      await writeRecallVectors(
+        session,
+        roomId,
+        lease,
+        new Map([[raw.event_id, recallRawEvidence(raw)!]]),
+        [record],
+        () => true
+      )
+    ).toBe(true);
+    expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual([
+      record.key,
+    ]);
+    await act(async () =>
+      setRecallSettings(
+        session,
+        choice === 'keywords'
+          ? { mode: 'keywords' }
+          : {
+              mode: 'meaning',
+              approval: {
+                kind: 'mindroom',
+                signature: 'sample-v1',
+                destination: origin,
+                dimensions: 2,
+                tags: [],
+                model: 'sample-v1',
+                provider: 'sample',
+              },
+            }
+      )
+    );
+    await waitFor(async () =>
+      expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual(
+        choice === 'keywords' ? [] : [record.key]
+      )
+    );
   }
 );
 

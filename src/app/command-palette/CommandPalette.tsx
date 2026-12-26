@@ -326,7 +326,7 @@ export function CommandPalette({
     tab === 'threads'
   );
   const recallNotice = useRecallNotice(
-    !page && !chatStart && (tab === 'all' || tab === 'messages')
+    !page && !chatStart && (tab === 'messages' || (tab === 'all' && !!searchText))
   );
   const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
@@ -405,8 +405,7 @@ export function CommandPalette({
       const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
       return [{ ...threads, items: [...threads.items, ...rows] }];
     }
-    if (!getCommandPaletteSectionOrder(tab, !!searchText || !!recallNotice).includes('messages'))
-      return sections;
+    if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...extra, ...messages.items]) {
       if (listed.has(row.id) || isRelated(row)) continue;
@@ -641,7 +640,7 @@ export function CommandPalette({
     }
 
     const plainTab = event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey;
-    if (plainTab && !event.shiftKey) {
+    if (tab === 'messages' && plainTab && !event.shiftKey) {
       const setup = resultsRef.current?.querySelector<HTMLButtonElement>(
         '[data-note="meaning-setup"] button:not(:disabled)'
       );

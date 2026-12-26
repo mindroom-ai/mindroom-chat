@@ -50,14 +50,14 @@ export const recallRoomAdmission = (mx: MatrixClient, origin: string, roomId: st
 });
 
 export async function inspectRecallServer(
-  route: MindroomFetch,
+  route: MindroomFetch | undefined,
   origin: string,
   signal: AbortSignal,
   authorize: DispatchAuthority,
   admission?: ReturnType<typeof recallRoomAdmission>
 ): Promise<RecallCandidate> {
   const url = new URL(origin);
-  if (url.protocol !== 'https:' || url.origin !== origin) throw new RecallProviderError();
+  if (!route || url.protocol !== 'https:' || url.origin !== origin) throw new RecallProviderError();
 
   const query = admission ? `?room_id=${encodeURIComponent(admission.roomId)}` : '';
   const send = async (

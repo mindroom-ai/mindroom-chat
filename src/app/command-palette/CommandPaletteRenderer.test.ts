@@ -12,6 +12,7 @@ const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock }
   () => {
     const state = {
       logoutAction: false,
+      recallNotice: false,
     };
     const screenSize = {
       value: 'Desktop',
@@ -73,6 +74,7 @@ afterEach(() => {
   hotkeyState.apple = false;
   screenSizeState.value = 'Desktop';
   sourceState.logoutAction = false;
+  sourceState.recallNotice = false;
   useCommandPaletteSourceMock.mockClear();
 });
 
@@ -99,7 +101,17 @@ vi.mock('./useCommandPaletteRecall', () => ({
   useCommandPaletteRecall: () => undefined,
 }));
 
-vi.mock('./RecallNotice', () => ({ useRecallNotice: () => undefined }));
+vi.mock('./RecallNotice', () => ({
+  useRecallNotice: (visible: boolean) =>
+    visible && sourceState.recallNotice
+      ? React.createElement(
+          'div',
+          null,
+          React.createElement('button', null, 'Turn on'),
+          React.createElement('button', null, 'Dismiss')
+        )
+      : undefined,
+}));
 
 vi.mock('./useCommandPalettePeople', () => ({
   useCommandPalettePeople: () => ({ status: 'idle', items: [] }),
@@ -184,6 +196,22 @@ describe('CommandPaletteRenderer', () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
     fireEvent.click(opener);
     expect(field()).toHaveProperty('value', '');
+  });
+
+  it('keeps empty All unchanged and takes Tab to the notice only from Messages', () => {
+    sourceState.recallNotice = true;
+    renderRenderer('all');
+    const turnOn = () => screen.getByRole('button', { name: 'Turn on' });
+    expect(dialog().querySelector('[data-section="messages"]')).toBeNull();
+    fireEvent.change(field(), { target: { value: 'sample' } });
+    expect(turnOn()).toBeDefined();
+    press('Tab');
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Rooms');
+    expect(document.activeElement).toBe(field());
+    fireEvent.click(screen.getByRole('tab', { name: 'Messages' }));
+    press('Tab');
+    expect(document.activeElement).toBe(turnOn());
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Messages');
   });
 
   it('keeps focus in a sub-page on Tab and goes back on Escape before closing', () => {

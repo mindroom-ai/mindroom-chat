@@ -1,6 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { getAuthoritativeClientConfig } from '../config/useClientConfig';
-import { trustedServerOrigins } from '../computer/agentServer';
+import { getAuthoritativeClientConfig, getClientConfig } from '../config/useClientConfig';
+import { distinctServerUrls, trustedServerOrigins, trustedServers } from '../computer/agentServer';
 import { roomAgentServers } from '../computer/useAgentServers';
 import { directMindroomTransport } from '../computer/mindroomTransport';
 import type { DispatchAuthority } from '../lib/mindroomHttp';
@@ -16,18 +16,18 @@ export const siteRecallOrigins = () => {
 export const firstSiteRecallOrigin = () =>
   [...(siteRecallOrigins() ?? [])].find((origin) => origin.startsWith('https:'));
 
-export const hintedRecallOrigins = (mx: MatrixClient, roomId?: string) =>
-  (roomId ? [mx.getRoom(roomId)] : mx.getRooms()).flatMap((room) =>
+export function hintedRecallOrigins(mx: MatrixClient, roomId?: string, config = getClientConfig()) {
+  const rooms = roomId ? [mx.getRoom(roomId)] : mx.getRooms();
+  const hinted = rooms.flatMap((room) =>
     room?.getMyMembership() === 'join'
-      ? roomAgentServers(room).flatMap(({ recall, apiUrl, agentUserId }) =>
-          recall &&
-          apiUrl?.startsWith('https:') &&
-          room.getMember(agentUserId)?.membership === 'join'
-            ? [apiUrl]
-            : []
-        )
+      ? roomAgentServers(room).filter((server) => server.recall)
       : []
   );
+  const trusted = trustedServerOrigins(config?.mindroom?.computers);
+  return distinctServerUrls(trustedServers(hinted, trusted)).filter((url) =>
+    url.startsWith('https:')
+  );
+}
 
 type Admission = ReturnType<typeof recallRoomAdmission>;
 type Target =
@@ -39,25 +39,28 @@ export async function probeRecallApproval(
   signal: AbortSignal,
   authorize: DispatchAuthority
 ) {
-  const settings =
-    'settings' in target ? { ...target.settings, needsKey: !!target.key } : undefined;
+  const custom = 'settings' in target ? { ...target.settings, needsKey: !!target.key } : undefined;
   const origin = 'origin' in target ? target.origin : undefined;
-  const route = origin && directMindroomTransport(mx, origin);
-  const admission = 'admission' in target ? target.admission : undefined;
-  const candidate =
-    settings && 'key' in target
-      ? customRecallCandidate(settings, target.key)
-      : route && origin
-        ? await inspectRecallServer(route, origin, signal, authorize, admission)
-        : undefined;
+  const room = 'admission' in target ? target.admission : undefined;
+  const candidate = origin
+    ? await inspectRecallServer(
+        directMindroomTransport(mx, origin),
+        origin,
+        signal,
+        authorize,
+        room
+      )
+    : custom && 'key' in target
+      ? customRecallCandidate(custom, target.key)
+      : undefined;
   if (!candidate) throw new RecallProviderError();
   const provider = await candidate.probe(signal, authorize);
   authorizeRecall(signal, authorize);
   const { destination, model, tags, signature, dimensions, provider: name } = provider;
   const info = { destination, model, tags, signature, dimensions, provider: name };
-  const approval: RecallApproval = settings
-    ? { ...info, kind: 'custom', settings: { ...settings, endpoint: destination } }
-    : { ...info, kind: 'mindroom', admissionRoomId: admission?.roomId };
+  const approval: RecallApproval = custom
+    ? { ...info, kind: 'custom', settings: { ...custom, endpoint: destination } }
+    : { ...info, kind: 'mindroom', admissionRoomId: room?.roomId };
   return { approval, provider };
 }
 
@@ -69,21 +72,20 @@ export async function probeMindroomRecall(
 ) {
   const check = (admission?: Admission) =>
     probeRecallApproval(mx, { origin, admission }, signal, authorize);
-  const forbidden = (error: unknown) =>
-    error instanceof RecallProviderError && error.httpStatus === 403;
-  try {
-    return await check();
-  } catch (error) {
-    if (!forbidden(error)) throw error;
-  }
-  const rooms = mx.getRooms().map(({ roomId }) => recallRoomAdmission(mx, origin, roomId));
-  for (const room of rooms.filter((admission) => admission.current()).slice(0, 3)) {
+  let rooms: Admission[] = [];
+  for (let attempt = 0; ; attempt++) {
     try {
       // eslint-disable-next-line no-await-in-loop
-      return await check(room);
+      return await check(rooms[attempt - 1]);
     } catch (error) {
-      if (!forbidden(error)) throw error;
+      if (!(error instanceof RecallProviderError) || error.httpStatus !== 403) throw error;
+      if (!attempt)
+        rooms = mx
+          .getRooms()
+          .map(({ roomId }) => recallRoomAdmission(mx, origin, roomId))
+          .filter((room) => room.current())
+          .slice(0, 3);
+      if (attempt >= rooms.length) throw error;
     }
   }
-  throw new RecallProviderError('unavailable', undefined, 403);
 }

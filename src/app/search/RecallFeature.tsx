@@ -23,7 +23,6 @@ import { customRecallCandidate } from './recallDirect';
 import { startRecallConnection } from './recallConnection';
 import { inspectRecallServer, recallRoomAdmission } from './recallServer';
 import { RECALL_PROBE, RecallProviderError, type RecallProvider } from './recallProvider';
-
 import {
   firstSiteRecallOrigin,
   hintedRecallOrigins,
@@ -49,7 +48,7 @@ const approved = new WeakMap<
   MatrixClient,
   { approval: RecallApproval; provider: RecallProvider }
 >();
-const previousApproval = new WeakMap<MatrixClient, RecallApproval>();
+const previousApproval = new WeakMap<MatrixClient, RecallApproval & { automatic?: true }>();
 
 const notify = (client: MatrixClient) => {
   revisions.set(client, (revisions.get(client) ?? 0) + 1);
@@ -91,17 +90,13 @@ export const useRecallOrigins = (discover = true) => {
   return { origins: urls.filter((url) => url.startsWith('https:')), pending };
 };
 
-function RecallMeaningFeature({
-  mx,
-  runtime,
-  session,
-  target,
-}: {
+type MeaningProps = {
   mx: MatrixClient;
   runtime: RecallRuntime;
   session: string;
   target: RecallApproval | string;
-}) {
+};
+function RecallMeaningFeature({ mx, runtime, session, target }: MeaningProps) {
   const automatic = typeof target === 'string' ? target : undefined;
   const approval = typeof target === 'string' ? undefined : target;
   const [purging, setPurging] = useState<Promise<void>>();
@@ -163,9 +158,7 @@ function RecallMeaningFeature({
       }
     );
     runtime.meaning = meaning;
-    runtime.history.entries.forEach((entry) => {
-      if (!entry.encrypted) meaning.put(entry);
-    });
+    runtime.history.entries.forEach(meaning.put);
     notify(mx);
     const stop = meaning.stop;
     meaning.stop = () => {
@@ -174,7 +167,7 @@ function RecallMeaningFeature({
       notify(mx);
     };
     const unlisten = onClientDeactivate(mx, meaning.stop);
-    const resume = async () => {
+    const connect = async (checkEmbed: boolean) => {
       if (automatic && !pin) {
         await purging;
         const checked = await probeMindroomRecall(mx, automatic, signal, authorize);
@@ -184,24 +177,16 @@ function RecallMeaningFeature({
         return checked.provider;
       }
       if (!pin) throw new RecallProviderError();
-      if (pin.kind === 'custom')
-        return retainedRecallProvider(mx, pin) ?? customRecallCandidate(pin.settings).resume(pin);
-      const route = directMindroomTransport(mx, pin.destination);
-      if (!route) throw new RecallProviderError();
-      return (
-        await inspectRecallServer(
-          route,
-          pin.destination,
-          signal,
-          authorize,
-          autoAdmission ?? admission
-        )
-      ).resume(pin);
-    };
-    const connect = async (checkEmbed: boolean) => {
-      const provider = await resume();
-      // A failed POST might be a permanent CORS or endpoint error. Check with synthetic input,
-      // not repeated disclosure of the user's query or history.
+      const origin = pin.destination;
+      const room = autoAdmission ?? admission;
+      const candidate = () =>
+        inspectRecallServer(directMindroomTransport(mx, origin), origin, signal, authorize, room);
+      const provider =
+        pin.kind === 'custom'
+          ? (retainedRecallProvider(mx, pin) ??
+            (await customRecallCandidate(pin.settings).resume(pin)))
+          : await (await candidate()).resume(pin);
+      // Only synthetic input checks recovery after a failed POST.
       if (checkEmbed) await provider.embed('query', [RECALL_PROBE], signal, authorize);
       return provider;
     };
@@ -211,7 +196,10 @@ function RecallMeaningFeature({
         connect,
         routeCurrent,
         (provider) => {
-          if (automatic) runtime.worked = true;
+          if (automatic && pin) {
+            runtime.worked = true;
+            previousApproval.set(mx, { ...pin, automatic: true });
+          }
           meaning.ready(provider);
         },
         meaning.failure,
@@ -268,8 +256,10 @@ export function RecallFeature() {
     };
   }, [enabled, mx, session]);
   const approval = settings.mode === 'meaning' ? settings.approval : undefined;
+  const unchosen = recallUnchosen(session);
   useEffect(() => {
     const previous = previousApproval.get(mx);
+    if (previous?.automatic && unchosen) return;
     if (
       session &&
       previous &&
@@ -277,16 +267,16 @@ export function RecallFeature() {
         approval.signature !== previous.signature ||
         approval.dimensions !== previous.dimensions ||
         approval.destination !== previous.destination ||
-        (approval.kind === 'mindroom' ? approval.admissionRoomId : undefined) !==
-          (previous.kind === 'mindroom' ? previous.admissionRoomId : undefined))
+        (!previous.automatic &&
+          (approval.kind === 'mindroom' ? approval.admissionRoomId : undefined) !==
+            (previous.kind === 'mindroom' ? previous.admissionRoomId : undefined)))
     )
       void purgeRecallVectors(session).catch(() => undefined);
     if (!approval || approved.get(mx)?.approval !== approval) approved.delete(mx);
     if (approval) previousApproval.set(mx, approval);
     else previousApproval.delete(mx);
-  }, [approval, mx, session]);
-  const target =
-    approval ?? (recallUnchosen(session) && runtime?.automatic ? runtime.automatic : undefined);
+  }, [approval, mx, session, unchosen]);
+  const target = approval ?? (unchosen && runtime?.automatic ? runtime.automatic : undefined);
   return runtime && target && session ? (
     <RecallMeaningFeature
       key={typeof target === 'string' ? target : 'approved'}
