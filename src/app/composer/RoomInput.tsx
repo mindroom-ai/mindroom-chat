@@ -1158,11 +1158,7 @@ export function RoomInput({
       if (items.length > 0 || (modelChange && textContent)) {
         if (modelChange && !items.every(isUploadItemReady)) return refuseModelSend();
         const context = modelChange && {
-          room,
-          roomId,
-          threadId,
-          replyDraft,
-          threadingEnabled,
+          ...composer.getContext(),
           signalBridgedRoom: isSignalBridgeRoom(room),
         };
         let modelNotConfirmed = false;
@@ -1192,7 +1188,12 @@ export function RoomInput({
                 captionDraft,
                 stop,
                 attachments.access,
-                batch
+                batch,
+                modelChange &&
+                  items.length > 0 &&
+                  sessions.shouldParkPendingUpload(composerContext, stop)
+                  ? { key: textKey }
+                  : undefined
               );
               if (!caption || moved) return;
               if (stop === 'restore' && sameAccount())

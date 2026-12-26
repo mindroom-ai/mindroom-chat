@@ -129,7 +129,7 @@ type ComposerContext = Pick<RoomInputSendContext, 'roomId' | 'threadId'>;
 type SessionComposer = {
   ownsCompactRecovery: boolean;
   accountActive: () => boolean;
-  sdkThread: boolean;
+  shouldParkPendingUpload: (context: ComposerContext, stop: PendingUploadStop) => boolean;
   attachments: RoomInputAttachmentAccess;
   buildUploadMessageContent: UseRoomInputSendSessionControllerOptions['buildUploadMessageContent'];
   clearReplyDraft: UseRoomInputSendSessionControllerOptions['clearReplyDraft'];
@@ -517,8 +517,7 @@ const rollbackSession = (mx: MatrixClient, session: SendSession, stop: PendingUp
   const live = stop === 'restore';
   const root = pending || live ? confirmedUploadRoot(session) : undefined;
   const thread = root ?? (live && pending ? session.rootEventId : undefined);
-  const moved =
-    thread || (live && pending && composer.sdkThread && !composer.showsContext(composerContext));
+  const moved = thread || (pending && composer.shouldParkPendingUpload(composerContext, stop));
   const callback = session.onTextConsumed;
   session.onTextConsumed = undefined;
   session.textPending = false;
@@ -690,6 +689,7 @@ export const useRoomInputSendSessionController = ({
   joinedSendPending: boolean;
   processSendSession: () => Promise<void>;
   startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
+  shouldParkPendingUpload: SessionComposer['shouldParkPendingUpload'];
   /** Puts text that was not sent back: into the editor while it shows `context`, else its draft. */
   restoreText: (context: ComposerContext, fragment: Descendant[]) => void;
 } => {
@@ -697,6 +697,7 @@ export const useRoomInputSendSessionController = ({
   const sends = sendsOf(mx);
   const threadView = useInConversationView();
   const draftView = useAppThreadDraftView();
+  const sdkThread = threadView && draftView === undefined && !stagedDraftKey;
   const draftViewRef = useLatestRef(draftView);
   // Fast Refresh keeps the mounted holder, but an app thread step needs a holder of its own.
   const [slotRef, setSlotRef] = useState(() => ({ current: createSendSlot(), view: draftView }));
@@ -736,6 +737,10 @@ export const useRoomInputSendSessionController = ({
       draftViewRef.current === slotRef.view &&
       (!context || sameComposerContext(composerContextRef.current, context)),
     [accountActive, clientRef, draftViewRef, mountedRef, mx, slotRef]
+  );
+  const shouldParkPendingUpload = useCallback<SessionComposer['shouldParkPendingUpload']>(
+    (context, stop) => stop === 'restore' && sdkThread && !showsContext(context),
+    [sdkThread, showsContext]
   );
   const restoreRetainedText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
@@ -1175,7 +1180,7 @@ export const useRoomInputSendSessionController = ({
         accountActive,
         // Only a session that can hand off its slot can move the whole remainder to the thread.
         ownsCompactRecovery: fromCompact && !completeWithinCall,
-        sdkThread: threadView && draftView === undefined && !stagedDraftKey,
+        shouldParkPendingUpload,
         attachments,
         buildUploadMessageContent,
         clearReplyDraft,
@@ -1481,7 +1486,6 @@ export const useRoomInputSendSessionController = ({
       stagedDraftKey,
       fromCompact,
       takeRootModelDraft,
-      draftView,
       draftParkKey,
       composerKey,
       slotRef,
@@ -1496,6 +1500,7 @@ export const useRoomInputSendSessionController = ({
       restoreText,
       restoreRetainedText,
       reportSent,
+      shouldParkPendingUpload,
       showsContext,
       mx,
       sends,
@@ -1590,7 +1595,7 @@ export const useRoomInputSendSessionController = ({
     session.composer = {
       ...session.composer,
       attachments,
-      sdkThread: threadView && draftView === undefined && !stagedDraftKey,
+      shouldParkPendingUpload,
       restoreText,
       reportSent,
       showsContext,
@@ -1613,11 +1618,10 @@ export const useRoomInputSendSessionController = ({
     reportSent,
     restoreText,
     roomId,
+    shouldParkPendingUpload,
     showsContext,
     slotRef,
-    stagedDraftKey,
     store,
-    threadView,
   ]);
 
   const hasActiveSendSession = useCallback(
@@ -1636,6 +1640,7 @@ export const useRoomInputSendSessionController = ({
     joinedSendPending: handoff === 'adopted',
     processSendSession,
     startSendSession,
+    shouldParkPendingUpload,
     restoreText,
   };
 };

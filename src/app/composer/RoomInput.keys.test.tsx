@@ -1204,7 +1204,7 @@ describe('sending after a thread model pick', () => {
     ['rejection', 'away'],
     ['timeout', 'mounted'],
     ['timeout', 'away'],
-  ])('restores the Classic timeline reply on %s while %s', async (outcome, where) => {
+  ])('restores the room timeline reply on %s while %s', async (outcome, where) => {
     const { room, controller, send, ack } = await setupModelChange();
     const store = createStore();
     const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);

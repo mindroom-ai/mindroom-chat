@@ -105,6 +105,7 @@ import {
 import { useAppThreadDraft } from '../../room/threadHandoff';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import * as matrixClientHooks from '../../matrix/hooks/useMatrixClient';
+import { getPendingThreadModelChange } from '../../models/modelController';
 import { createSessionId } from '../../matrix/session/sessions';
 import { VOICE_WAVEFORM_BAR_COUNT } from '../../lib/audioWaveform';
 import {
@@ -634,7 +635,7 @@ vi.mock('../../models/ModelPicker', () => ({
 }));
 
 vi.mock('../../models/modelController', () => ({
-  getPendingThreadModelChange: () => undefined,
+  getPendingThreadModelChange: vi.fn(),
   getModelController: () => ({
     takeRootModelDraft: (...args: unknown[]) =>
       (modelPickerState.takeRootModelDraft as (...a: unknown[]) => ThreadModelContent | undefined)(
@@ -1394,6 +1395,7 @@ afterEach(() => {
   modelPickerState.props = [];
   modelPickerState.takeRootModelDraft.mockReset();
   modelPickerState.restoreRootModelDraft.mockReset();
+  vi.mocked(getPendingThreadModelChange).mockReset();
   editorOutputState.plainText = '';
   editorOutputState.customHtml = '';
   editorOutputState.htmlEqualsPlainText = true;
@@ -4159,6 +4161,116 @@ describe('RoomInput', () => {
     expect.soft(sentBodies()).toEqual(['notes.txt']);
     act(() => app.unmount());
   });
+
+  it.each(['reuse', 'unmount'])(
+    'restores a model-gated SDK file and caption to the original thread after pane %s',
+    async (exit) => {
+      const store = createStore();
+      const { threadId, appDraftView } = appThreadProps;
+      const view = 'sdk-thread';
+      const sdkProps = {
+        threadId,
+        view,
+        sdkLifetime: true,
+        room: createRoom(),
+        editor: createEditor(),
+      };
+      const item = createUploadItem(new File(['notes'], 'alder-notes.txt'));
+      const sdkBoard = composerUploadItemsAtom(ROOM_ID, view);
+      store.set(sdkBoard, { type: 'PUT', item });
+      store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/alder' });
+      const confirmation = createDeferred<void>();
+      vi.mocked(getPendingThreadModelChange).mockReturnValueOnce({
+        settled: confirmation.promise,
+        isApplied: () => false,
+      });
+      const { renderer: sdk } = await renderRoomInput(store, sdkProps);
+      const caption = 'Please review the alder notes';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(sdk).props.onClick();
+      });
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+      expect(store.get(pendingUploadSendsAtom).get(key)).toMatchObject({
+        waitsForModel: true,
+        caption,
+        expectedCount: 1,
+      });
+
+      if (exit === 'reuse') {
+        onTestFinished(() => act(() => sdk.unmount()));
+        await updateRoomInput(sdk, store, { ...sdkProps, threadId: '$birch' });
+      } else await act(async () => sdk.unmount());
+      await act(async () => {
+        confirmation.resolve();
+        await sending;
+      });
+
+      expect(store.get(pendingUploadSendsAtom).has(key)).toBe(false);
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      if (exit === 'reuse') expect.soft(store.get(sdkBoard)).toEqual([]);
+      expect.soft(store.get(parkedUploadAtomFamily(key))?.items ?? []).toEqual([item]);
+
+      const { renderer: app } = await renderRoomInput(store, appThreadProps);
+      onTestFinished(() => act(() => app.unmount()));
+      await act(async () => {
+        await store.get(voiceDraftRestoresAtom).get(USER_ID);
+      });
+      expect.soft(store.get(composerUploadItemsAtom(ROOM_ID, appDraftView))).toEqual([item]);
+      expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
+        { type: 'paragraph', children: [{ text: caption }] },
+      ]);
+    }
+  );
+
+  it.each(['Cancel', 'account switch'])(
+    'keeps the ordinary composer upload rollback on %s while waiting for a model',
+    async (exit) => {
+      const store = createStore();
+      const original = { userId: USER_ID, sessionId: 'model-wait-owner' };
+      const incoming = { userId: '@tavi:example.org', sessionId: 'model-wait-incoming' };
+      storedSessions.active = original;
+      storedSessions.list = [original, incoming];
+      const item = createUploadItem(new File(['map'], 'alder-map.txt'));
+      stageUploadItems(store, [item], [item.file]);
+      const { threadId } = appThreadProps;
+      const { renderer } = await renderRoomInput(store, { threadId });
+      onTestFinished(() => {
+        act(() => renderer.unmount());
+        storedSessions.active = undefined;
+        storedSessions.list = [];
+      });
+      const confirmation = createDeferred<void>();
+      vi.mocked(getPendingThreadModelChange).mockReturnValueOnce({
+        settled: confirmation.promise,
+        isApplied: () => true,
+      });
+      const caption = 'Please review the alder map';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      await submitComposer();
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+      expect(store.get(pendingUploadSendsAtom).get(key)?.expectedCount).toBe(1);
+      const fragment = [{ type: 'paragraph', children: [{ text: caption }] }];
+      await act(async () => {
+        if (exit === 'Cancel') findButtonByText(renderer.root, 'Cancel').props.onClick();
+        else {
+          storedSessions.active = incoming;
+          forgetComposerStateOfSession(store);
+        }
+        confirmation.resolve();
+      });
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(store.get(pendingUploadSendsAtom).has(key)).toBe(false);
+      expect(store.get(parkedUploadAtomFamily(key))).toBeUndefined();
+      expect(store.get(composerUploadItemsAtom(ROOM_ID))).toEqual(exit === 'Cancel' ? [item] : []);
+      if (exit === 'Cancel')
+        expect(editorMocks.restoreEditorContent).toHaveBeenCalledWith(expect.anything(), fragment);
+      else expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(fragment);
+    }
+  );
 
   it('re-encrypts an uploaded draft file if encryption is enabled while the thread is closed', async () => {
     const store = createStore();
