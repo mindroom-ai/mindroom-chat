@@ -52,6 +52,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
   ipcHandle.mockClear();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 it('keeps the last valid active identity when the refreshed registry omits it', () => {
@@ -153,6 +154,47 @@ it('defers updates when a restored registry omits a running secondary', async ()
     profiles.close();
   }
 });
+
+it.each([false, true])(
+  'rolls back stopped profiles (restart record blocked=%s)',
+  async (blocked) => {
+    const latest = registry.read();
+    registry.write({
+      ...latest,
+      profiles: [...latest.profiles, { ...latest.profiles[1]!, id: 'busy' }],
+    });
+    registry.markRunning('work');
+    registry.markRunning('busy');
+    const pending = path.join(registry.dir, '.reopen-after-update.json');
+    if (blocked) fs.mkdirSync(pending);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const launch = vi.fn(async (id: string, quit: boolean) => {
+      if (quit && !blocked) expect(fs.existsSync(pending)).toBe(true);
+      if (quit && (blocked || id === 'work')) {
+        fs.writeFileSync(
+          registry.runningFile(id),
+          JSON.stringify({ pid: 2_147_483_647, startId: 'old' })
+        );
+      }
+    });
+    const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
+    try {
+      await expect(profiles.closeSecondaries()).resolves.toBe(blocked);
+      if (blocked)
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('Could not save'),
+          expect.anything()
+        );
+      await profiles.reopenSecondaries();
+      await profiles.reopenSecondaries();
+      const reopened = launch.mock.calls.filter(([, quit]) => !quit).map(([id]) => id);
+      expect(reopened.sort()).toEqual(blocked ? ['busy', 'work'] : ['work']);
+      if (!blocked) expect(fs.existsSync(pending)).toBe(false);
+    } finally {
+      profiles.close();
+    }
+  }
+);
 
 it('waits for the profile launch result before reporting success over IPC', async () => {
   const launch = vi.fn(async () => {

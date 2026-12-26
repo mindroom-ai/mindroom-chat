@@ -155,6 +155,8 @@ const gotLock = (() => {
     return false;
   }
 })();
+const reopenAfterUpdate =
+  gotLock && isPrimaryProfile ? registry.takeReopenAfterUpdate() : undefined;
 if (gotLock && activeProfileId && process.platform === 'linux') {
   // Electron uses this ID both for the native window and LauncherEntry badge updates.
   app.setDesktopName(linuxProfileDesktopName(activeProfileId));
@@ -448,6 +450,7 @@ const initializeApp = (): void => {
       capturePending: meeting.capturePending,
       releaseIdleMeeting: meeting.releaseIdle,
       closeSecondaries: profiles?.closeSecondaries,
+      reopenSecondaries: profiles?.reopenSecondaries,
       hasRunningSecondaries: () => registry.runningSecondaries().length > 0,
       onUpdateStatusChange: () => {
         rebuildMenu();
@@ -528,6 +531,7 @@ const initializeApp = (): void => {
   }
   void autoLaunchProfiles({
     registry,
+    reopenAfterUpdate,
     isPrimary: isPrimaryProfile,
     testOrHeadless:
       isTest ||

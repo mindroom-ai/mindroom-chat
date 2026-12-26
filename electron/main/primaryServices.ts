@@ -50,6 +50,7 @@ type Options = {
   capturePending: () => Promise<boolean>;
   releaseIdleMeeting: () => Promise<boolean>;
   closeSecondaries?: () => Promise<boolean>;
+  reopenSecondaries?: () => Promise<void>;
   hasRunningSecondaries: () => boolean;
   onUpdateStatusChange: () => void;
 };
@@ -226,6 +227,7 @@ function createUpdates({
   prepareForQuit,
   capturePending,
   closeSecondaries,
+  reopenSecondaries,
   hasRunningSecondaries,
   onUpdateStatusChange,
 }: Options) {
@@ -273,6 +275,7 @@ function createUpdates({
     onInstallFailed: () => {
       setQuitting(false);
       cancelUpdateHud();
+      void reopenSecondaries?.();
     },
   });
   if (typeof nativeAutoUpdater?.on === 'function') {
@@ -290,6 +293,7 @@ function createUpdates({
     if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
     if (coordinatingUpdate) return { ok: false, code: 'PROFILES_OPEN' };
     coordinatingUpdate = true;
+    let handedOff = false;
     const warn = async (message: string): Promise<void> => {
       const warning = showUpdateDialog({ type: 'warning', message });
       if (waitForDialog) await warning;
@@ -314,6 +318,7 @@ function createUpdates({
       if (await capturePending()) return finishFirst();
       if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
       updater.install();
+      handedOff = true;
       return { ok: true, value: undefined };
     } catch (error) {
       console.error('[updater] Could not coordinate profile shutdown:', error);
@@ -322,6 +327,7 @@ function createUpdates({
       );
       return { ok: false, code: 'PROFILES_OPEN' };
     } finally {
+      if (!handedOff) await reopenSecondaries?.();
       coordinatingUpdate = false;
     }
   };
@@ -366,10 +372,7 @@ function createUpdates({
     check: () => void updater.check(),
     checkFromMenu,
     install: installUpdate,
-    cancelInstall() {
-      cancelUpdateHud();
-      updater.cancelInstallAttempt();
-    },
+    cancelInstall: updater.cancelInstallAttempt,
     stop() {
       clearTimeout(resumeCheckTimer);
       updater.stop();

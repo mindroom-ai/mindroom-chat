@@ -583,6 +583,7 @@ it.each(['malformed JSON', '{"version":2}', null])(
       fs.mkdirSync(registry.dir);
       if (contents === null) fs.mkdirSync(registry.file);
       else fs.writeFileSync(registry.file, contents);
+      fs.writeFileSync(path.join(registry.dir, '.reopen-after-update.json'), '["work"]');
       vi.stubEnv('MINDROOM_DESKTOP_AUTO_LAUNCH_PROFILES', '1');
       await import('./index');
 

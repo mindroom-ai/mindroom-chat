@@ -258,6 +258,8 @@ export function startUpdater(
     cancelInstallAttempt: () => {
       if (!stopped && state.kind === 'installing') {
         transition({ kind: 'ready', version: state.version });
+        // A quit veto needs the same cleanup as an installer error.
+        options?.onInstallFailed?.();
       }
     },
     stop: () => {
