@@ -4033,7 +4033,7 @@
   },
   "recall": {
     "title": "Buscar en el historial descargado",
-    "description": "Encuentra mensajes antiguos y títulos de hilos en la búsqueda. Solo incluye el historial disponible para esta cuenta en este dispositivo.",
+    "description": "La búsqueda por palabras clave está activada de forma predeterminada. Encuentra mensajes antiguos y títulos de hilos con «Buscar cualquier cosa», usando el historial de este dispositivo.",
     "off": "Desactivado",
     "keywords": "Palabras clave",
     "meaning": "Palabras clave + significado",

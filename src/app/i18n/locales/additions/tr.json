@@ -3907,7 +3907,7 @@
   },
   "recall": {
     "title": "İndirilen geçmişte ara",
-    "description": "Aramada eski iletileri ve konu başlıklarını bul. Yalnızca bu hesabın bu cihazda erişebildiği geçmiş dahil edilir.",
+    "description": "Anahtar kelime araması varsayılan olarak açıktır. Bu cihazdaki geçmişi kullanarak Her şeyi bul’da eski mesajları ve konu başlıklarını bulun.",
     "off": "Kapalı",
     "keywords": "Anahtar kelimeler",
     "meaning": "Anahtar kelimeler + anlam",

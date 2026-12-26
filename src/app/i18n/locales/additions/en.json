@@ -3907,7 +3907,7 @@
   },
   "recall": {
     "title": "Search downloaded history",
-    "description": "Find old messages and thread titles in Find anything. Only history available to this account on this device is included.",
+    "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
     "off": "Off",
     "keywords": "Keywords",
     "meaning": "Keywords + meaning",

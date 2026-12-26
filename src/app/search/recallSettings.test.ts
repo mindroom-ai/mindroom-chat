@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { getSessionScopedStorageKey } from '../matrix/session/sessions';
 import {
   getRecallSettings,
@@ -32,10 +32,10 @@ it('isolates approval per account, validates reloaded destinations, and resets o
   };
   const session = 'recall-account-one';
   const storageKey = getSessionScopedStorageKey(session, 'history-search-v1');
-  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
   setRecallSettings(session, { mode: 'meaning', approval });
   expect(getRecallSettings(session)).toEqual({ mode: 'meaning', approval });
-  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'off' });
+  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'keywords' });
   localStorage.setItem(
     storageKey,
     JSON.stringify({
@@ -49,7 +49,7 @@ it('isolates approval per account, validates reloaded destinations, and resets o
   expect(localStorage.getItem(storageKey)).not.toContain('embeddings.example');
   clearRecallSettings(session);
   expect(localStorage.getItem(storageKey)).toBeNull();
-  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
 });
 
 it('notifies live subscribers on clear and never reuses consent after an identical cross-tab save', () => {
@@ -75,7 +75,7 @@ it('notifies live subscribers on clear and never reuses consent after an identic
   try {
     expect(result.current).toBe(consent);
     act(() => clearRecallSettings(session));
-    expect(result.current).toEqual({ mode: 'off' });
+    expect(result.current).toEqual({ mode: 'keywords' });
     expect(getRecallSettings(otherSession)).toBe(consent);
     act(() => {
       localStorage.setItem(key, stored);
@@ -157,7 +157,7 @@ it('retires a suspended tab’s approval even when another tab restores identica
       localStorage.setItem(otherKey, raw);
       window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
     });
-    expect(result.current.slice(0, 2)).toEqual([{ mode: 'off' }, { mode: 'off' }]);
+    expect(result.current.slice(0, 2)).toEqual([{ mode: 'keywords' }, { mode: 'keywords' }]);
     expect(result.current[2]).toEqual(consent);
     expect(result.current[2]).not.toBe(consent);
   } finally {
@@ -167,3 +167,24 @@ it('retires a suspended tab’s approval even when another tab restores identica
     clearRecallSettings(other);
   }
 });
+
+it('stays off when settings storage throws', () => {
+  const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('Storage not allowed');
+  });
+  try {
+    expect(getRecallSettings('recall-blocked')).toEqual({ mode: 'off' });
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it.each(['{', 'null', '[]'])(
+  'does not treat corrupt storage (%s) as an unset preference',
+  (raw) => {
+    const session = 'recall-corrupt';
+    localStorage.setItem(getSessionScopedStorageKey(session, 'history-search-v1'), raw);
+    expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+    clearRecallSettings(session);
+  }
+);

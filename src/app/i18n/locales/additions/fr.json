@@ -4033,7 +4033,7 @@
   },
   "recall": {
     "title": "Rechercher dans l’historique téléchargé",
-    "description": "Retrouvez d’anciens messages et titres de fils dans la recherche. Seul l’historique accessible à ce compte sur cet appareil est inclus.",
+    "description": "La recherche par mots-clés est activée par défaut. Retrouvez les anciens messages et les titres de fils dans « Tout rechercher » à partir de l’historique sur cet appareil.",
     "off": "Désactivé",
     "keywords": "Mots-clés",
     "meaning": "Mots-clés + sens",

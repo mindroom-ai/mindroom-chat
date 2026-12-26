@@ -4033,7 +4033,7 @@
   },
   "recall": {
     "title": "Cerca nella cronologia scaricata",
-    "description": "Trova vecchi messaggi e titoli delle discussioni nella ricerca. È inclusa solo la cronologia disponibile per questo account su questo dispositivo.",
+    "description": "La ricerca per parole chiave è attiva per impostazione predefinita. Trova vecchi messaggi e titoli delle discussioni in Trova qualsiasi cosa usando la cronologia su questo dispositivo.",
     "off": "Disattivata",
     "keywords": "Parole chiave",
     "meaning": "Parole chiave + significato",

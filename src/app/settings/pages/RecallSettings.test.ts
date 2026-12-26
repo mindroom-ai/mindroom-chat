@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { responseTargetKeys } from '../../lib/mindroomHttp';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { putSession, removeSession } from '../../matrix/session/sessions';
 import * as recallFeature from '../../search/RecallFeature';
 import { RecallFeature, rememberRecallProvider } from '../../search/RecallFeature';
 import {
@@ -41,7 +42,13 @@ afterEach(() => {
 
 const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
   const userId = '@reader:example.test';
-  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+  const login = {
+    baseUrl: 'https://matrix.example.test',
+    userId,
+    deviceId: 'TEST',
+    accessToken: 'fixture',
+  };
+  const mx = createClient({ ...login });
   const session = recallSessionId(mx)!;
   if (accessRoom) {
     const roomId = '!search:example.test';
@@ -66,7 +73,10 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
     ]);
     mx.store.storeRoom(room);
   }
-  if (approval) setRecallSettings(session, { mode: 'meaning', approval });
+  if (approval) {
+    putSession(login);
+    setRecallSettings(session, { mode: 'meaning', approval });
+  }
   let rendered!: ReturnType<typeof create>;
   act(() => {
     rendered = create(
@@ -114,6 +124,7 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
         .find(({ type, children }) => typeof type === 'string' && children.includes(key)),
     close: () => {
       act(() => rendered.unmount());
+      if (approval) removeSession(session);
       setRecallSettings(session, { mode: 'off' });
     },
   };
