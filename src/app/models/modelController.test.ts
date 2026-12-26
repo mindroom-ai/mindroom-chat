@@ -1246,6 +1246,35 @@ describe('shared model discovery', () => {
       return { ...h, snapshot, capabilities, shown: { eligible: true, runtime, models } };
     };
 
+    it('does not reopen with rows disproved by a sibling scan while away', async () => {
+      const h = setup();
+      const capabilities = ['model_selection', 'thread_model_on_root'];
+      const snapshot = () => h.controller.getSnapshot(h.room, threadId);
+      const close = h.controller.subscribe(h.room, threadId, () => {});
+      await flush();
+      h.response(h.request(), { capabilities });
+      await flush();
+      expect(snapshot().canMutate).toBe(true);
+      const { models } = snapshot();
+      expect(models).not.toHaveLength(0);
+      close();
+
+      await h.discover({ capabilities }, h.room, '$sibling');
+      h.devices.delete(router);
+      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      const readOnly = { eligible: true, models, canMutate: false };
+      expect(snapshot()).toMatchObject(readOnly);
+      await flush();
+      expect(h.controller.getRoomModels(h.room.roomId)).toEqual([]);
+      expect(h.snapshot('$sibling')).toMatchObject(readOnly);
+
+      h.controller.subscribe(h.room, threadId, () => {});
+      const hidden = { eligible: false, models: [], canMutate: false };
+      expect(snapshot()).toMatchObject(hidden);
+      await flush();
+      expect(snapshot()).toMatchObject(hidden);
+    });
+
     it('keeps the chosen catalog when a device is added, until its authenticated reply', async () => {
       const h = await discoverAndChoose();
       if (!threadId) h.controller.selectModel(h.room, undefined, 'fast');

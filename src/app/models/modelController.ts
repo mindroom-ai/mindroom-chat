@@ -760,12 +760,19 @@ export class ModelController {
     if (oldest && oldest !== roomId && !rooms.has(oldest)) this.syncRoomSeeds(oldest);
   }
 
-  private syncRoomSeeds(roomId: string, source?: Scope): void {
+  private syncRoomSeeds(
+    roomId: string,
+    source?: Scope,
+    keep?: (catalog: RoomCatalog) => boolean
+  ): void {
     for (const scope of this.scopes.values()) {
-      if (scope === source || !scope.threadId || scope.room.roomId !== roomId) continue;
+      if (scope === source || scope.room.roomId !== roomId || scope.catalogs.size) continue;
+      // A prune invalidates unshown seeds even if they are awaiting their own reply.
+      const staleSeed =
+        keep && !scope.catalogOnly && !scope.listeners.size && scope.kept?.some((c) => !keep(c));
       // Refresh the available choices even while a mutation blocks using them. Ordinary catalog
       // revalidation still keeps its last selection until this thread answers.
-      if (!scope.catalogs.size && scope.needsRefresh !== 'catalog') this.reseed(scope);
+      if (staleSeed || (scope.threadId && scope.needsRefresh !== 'catalog')) this.reseed(scope);
     }
   }
 
@@ -1403,7 +1410,7 @@ export class ModelController {
     const { rooms, persist } = this.roomCatalogs;
     if (filterRoomCatalogs(rooms, roomId, keep)) {
       persist(roomId);
-      if (syncSeeds) this.syncRoomSeeds(roomId);
+      if (syncSeeds) this.syncRoomSeeds(roomId, undefined, keep);
     }
     if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
   }
