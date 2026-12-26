@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
-import { MatrixError } from 'matrix-js-sdk';
+import { createClient, MatrixError } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
@@ -13,6 +13,9 @@ import {
   MissingCryptoStoreError,
 } from '../matrix/client/cryptoStoreContinuity';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
+import { startClient } from '../matrix/client/clientSyncPolicy';
+import { voiceAutoSendPendingAtom } from '../composer/roomInputDrafts';
+import { leavePage } from '../../boot/inviteFragment';
 
 // The screen shown when an account cannot start says why in the app's language.
 
@@ -68,7 +71,7 @@ vi.mock('./SpecVersions', () => ({
 }));
 vi.mock('./SyncStatus', () => ({ SyncStatus: () => null }));
 vi.mock('../event-store/engine', () => ({
-  createSyncEngine: vi.fn(),
+  createSyncEngine: ({ mx }: { mx: unknown }) => ({ mx, start: vi.fn(), stop: vi.fn() }),
   SyncEngineProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('../matrix/session/useSessionStore', () => ({
@@ -76,6 +79,7 @@ vi.mock('../matrix/session/useSessionStore', () => ({
   useStoredSessions: vi.fn(),
 }));
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
+vi.mock('../../boot/inviteFragment', () => ({ leavePage: vi.fn() }));
 
 const OTHER: StoredSession = {
   sessionId: 'session-bob',
@@ -106,15 +110,14 @@ describe('ClientRoot when an account cannot start', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
 
-  /** Starts the account with `initClient` failing, and returns the alert's text parts. */
-  const failWith = async (error: unknown) => {
-    vi.mocked(initClient).mockRejectedValue(error);
+  const mount = async (store = createStore()) => {
     await act(async () => {
       renderer = create(
-        <Provider store={createStore()}>
+        <Provider store={store}>
           <MemoryRouter>
             <ClientRoot>
               <div>pages</div>
@@ -125,6 +128,12 @@ describe('ClientRoot when an account cannot start', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+  };
+
+  /** Starts the account with `initClient` failing, and returns the alert's text parts. */
+  const failWith = async (error: unknown) => {
+    vi.mocked(initClient).mockRejectedValue(error);
+    await mount();
     const alert = renderer?.root.findByProps({ role: 'alert' });
     const parts = (alert?.children ?? []).map((child) =>
       typeof child === 'string' ? child : child.findAllByType('bdi')[0]?.children.join('')
@@ -135,6 +144,78 @@ describe('ClientRoot when an account cannot start', () => {
   /** The text of a rendered node, interpolated values included. */
   const textOf = (node: ReactTestInstance | string): string =>
     typeof node === 'string' ? node : node.children.map(textOf).join('');
+
+  const retry = async () => {
+    const button = renderer?.root.findAllByType('button').find((node) => textOf(node) === 'Retry');
+    if (!button) throw new Error('Retry was not shown');
+    await act(async () => button.props.onClick());
+  };
+
+  describe('startup retry', () => {
+    const trap = () => new WebAssembly.RuntimeError('Out of bounds memory access');
+    const page = () => Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+
+    beforeEach(() => {
+      const storage = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      });
+    });
+
+    it.each(['initClient', 'startClient'])(
+      'reloads after a trap in %s, but a second trap waits for Retry even when hidden',
+      async (phase) => {
+        if (phase === 'initClient') vi.mocked(initClient).mockRejectedValueOnce(trap());
+        else {
+          vi.mocked(initClient).mockResolvedValueOnce(createClient({ baseUrl: SESSION.baseUrl }));
+          vi.mocked(startClient).mockRejectedValueOnce(trap());
+        }
+        await mount();
+        expect(leavePage).toHaveBeenCalledTimes(1);
+        expect(renderer?.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+        act(() => renderer?.unmount());
+
+        const hidden = page();
+        vi.stubGlobal('document', hidden);
+        await failWith(trap());
+        expect(leavePage).toHaveBeenCalledTimes(1);
+        hidden.visibilityState = 'visible';
+        await act(async () => void hidden.dispatchEvent(new Event('visibilitychange')));
+        await retry();
+        expect(leavePage).toHaveBeenCalledTimes(2);
+        expect(initClient).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it.each(['pending work', 'no storage'])(
+      'shows a trap without reloading with %s',
+      async (why) => {
+        const store = createStore();
+        if (why === 'pending work') store.set(voiceAutoSendPendingAtom, true);
+        else vi.stubGlobal('localStorage', undefined);
+        vi.mocked(initClient).mockRejectedValue(trap());
+        await mount(store);
+        expect(renderer?.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
+        expect(leavePage).not.toHaveBeenCalled();
+      }
+    );
+
+    it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {
+      const hidden = page();
+      vi.stubGlobal('document', hidden);
+      vi.stubGlobal('WebAssembly', undefined);
+      vi.mocked(initClient).mockRejectedValue(new Error('Store unavailable'));
+      await mount();
+      expect(initClient).toHaveBeenCalledTimes(1);
+      hidden.visibilityState = 'visible';
+      await act(async () => void hidden.dispatchEvent(new Event('visibilitychange')));
+      expect(initClient).toHaveBeenCalledTimes(2);
+      await retry();
+      expect(initClient).toHaveBeenCalledTimes(3);
+      expect(leavePage).not.toHaveBeenCalled();
+    });
+  });
 
   it.each([
     { others: [], login: '/login/https%3A%2F%2Fexample.org' },
@@ -205,18 +286,7 @@ describe('ClientRoot when an account cannot start', () => {
       })
     );
 
-    await act(async () => {
-      renderer = create(
-        <Provider store={createStore()}>
-          <MemoryRouter>
-            <ClientRoot>
-              <div>pages</div>
-            </ClientRoot>
-          </MemoryRouter>
-        </Provider>
-      );
-      await Promise.resolve();
-    });
+    await mount();
 
     if (!renderer) throw new Error('not rendered');
     const mounted = renderer;

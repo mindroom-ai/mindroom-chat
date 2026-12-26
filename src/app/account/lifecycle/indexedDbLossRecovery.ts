@@ -15,10 +15,33 @@ export const INDEXED_DB_LOSS_RELOAD_KEY = 'mindroom.indexedDbLoss.reloadAt.v1';
 const RELOAD_GUARD_MS = 60_000;
 
 /** @returns the time since a stored recovery reload, while it still guards against another. */
-const guardedReloadAge = (lastReload: number, at: number): number | undefined =>
-  lastReload > 0 && lastReload <= at && at - lastReload < RELOAD_GUARD_MS
+const guardedReloadAge = (key: string, storage: Storage | undefined, at: number) => {
+  const lastReload = Number(getStorageItemSafe(storage, key));
+  return lastReload > 0 && lastReload <= at && at - lastReload < RELOAD_GUARD_MS
     ? at - lastReload
     : undefined;
+};
+
+const recordAndReload = (
+  key: string,
+  storage: Storage | undefined,
+  at: number,
+  reload: () => void
+): boolean => {
+  // Without a stored guard a failing reload could loop; stay on this page.
+  if (!setStorageItemSafe(storage, key, String(at))) return false;
+  reload();
+  return true;
+};
+
+/** Reload only if this recovery has not run recently and its guard can be saved. */
+export const tryRecoveryReload = (key: string): boolean => {
+  const storage = getSafeLocalStorage();
+  const at = Date.now();
+  return (
+    guardedReloadAge(key, storage, at) === undefined && recordAndReload(key, storage, at, leavePage)
+  );
+};
 
 /**
  * @returns how long ago this page's recovery reload happened, when the page was
@@ -36,7 +59,7 @@ export const readRecoveryReloadAge = (
   } catch {
     return undefined;
   }
-  return guardedReloadAge(Number(getStorageItemSafe(storage, INDEXED_DB_LOSS_RELOAD_KEY)), at);
+  return guardedReloadAge(INDEXED_DB_LOSS_RELOAD_KEY, storage, at);
 };
 
 type Options = {
@@ -68,17 +91,12 @@ export const installIndexedDbLossRecovery = ({
 
   function reloadNow() {
     if (disposed) return;
-    // Without a stored guard a failing reload could loop; stay on this page.
-    if (!setStorageItemSafe(storage, INDEXED_DB_LOSS_RELOAD_KEY, String(now()))) return;
-    reload();
+    recordAndReload(INDEXED_DB_LOSS_RELOAD_KEY, storage, now(), reload);
   }
 
   function recover() {
     if (disposed || guardTimer !== undefined) return;
-    const age = guardedReloadAge(
-      Number(getStorageItemSafe(storage, INDEXED_DB_LOSS_RELOAD_KEY)),
-      now()
-    );
+    const age = guardedReloadAge(INDEXED_DB_LOSS_RELOAD_KEY, storage, now());
     // A loss right after a recovery reload waits out the rest of the interval.
     // The deadline is fixed here: reloads of other tabs must not extend it.
     if (age !== undefined) {

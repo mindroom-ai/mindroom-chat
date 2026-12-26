@@ -35,6 +35,8 @@ import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex'
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
+import { tryRecoveryReload } from '../account/lifecycle/indexedDbLossRecovery';
+import { leavePage } from '../../boot/inviteFragment';
 import {
   clearAllCacheAndReload,
   logoutClient,
@@ -76,6 +78,19 @@ type StartupState =
   | { status: 'loading'; mx?: MatrixClient }
   | { status: 'started'; mx: MatrixClient }
   | { status: 'error'; mx?: MatrixClient; error: unknown };
+
+const isWasmTrap = (error: unknown): boolean =>
+  typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError;
+
+const wouldWarnBeforeUnload = (store: ReturnType<typeof useStore>): boolean =>
+  hasPendingUploadWork(store) ||
+  [...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload);
+
+// The SDK caches the WASM instance for the page, so retrying a trapped instance can fail again.
+const reloadAfterWasmTrap = (store: ReturnType<typeof useStore>, mx?: MatrixClient): boolean =>
+  !wouldWarnBeforeUnload(store) &&
+  !reloadWouldLoseWork(store, mx) &&
+  tryRecoveryReload('mindroom.cryptoWasmTrap.reloadAt.v1');
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -461,6 +476,7 @@ const closeSessionClient = (sessionId: string, client: MatrixClient) => {
  * account's tree in the same render; credential rotations keep the client.
  */
 function ClientSession({ session, children }: ClientSessionProps) {
+  const store = useStore();
   const latestSession = useRef(session);
   const [attempt, setAttempt] = useState(0);
   const autoRetriedHiddenFailureRef = useRef(false);
@@ -523,7 +539,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
       (error: unknown) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (abandoned) return;
+        const wasmTrap = isWasmTrap(error);
+        if (wasmTrap && reloadAfterWasmTrap(store)) return;
         if (
+          !wasmTrap &&
           hiddenDuringAttempt &&
           !autoRetriedHiddenFailureRef.current &&
           !(error instanceof MissingCryptoStoreError)
@@ -546,7 +565,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       page?.removeEventListener('visibilitychange', retryWhenVisible);
       if (opened) closeSessionClient(session.sessionId, opened);
     };
-  }, [session.sessionId, attempt]);
+  }, [session.sessionId, attempt, store]);
 
   // The effects below are declared in the order they must subscribe: the engine
   // first, then the startup listeners, and only then the sync loop starts.
@@ -613,13 +632,14 @@ function ClientSession({ session, children }: ClientSessionProps) {
         setStartup({ status: 'started', mx });
       },
       (error: unknown) => {
-        if (!abandoned) setStartup({ status: 'error', mx, error });
+        if (abandoned || (isWasmTrap(error) && reloadAfterWasmTrap(store, mx))) return;
+        setStartup({ status: 'error', mx, error });
       }
     );
     return () => {
       abandoned = true;
     };
-  }, [mx]);
+  }, [mx, store]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
@@ -630,8 +650,9 @@ function ClientSession({ session, children }: ClientSessionProps) {
     if (startup.error instanceof MissingCryptoStoreError) {
       return <EncryptionKeysLost session={session} />;
     }
+    const onRetry = isWasmTrap(startup.error) ? () => leavePage() : retry;
     return (
-      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={retry} />
+      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={onRetry} />
     );
   }
 
@@ -670,11 +691,7 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   const store = useStore();
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (
-        !hasPendingUploadWork(store) &&
-        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
-      )
-        return;
+      if (!wouldWarnBeforeUnload(store)) return;
       event.preventDefault();
       event.returnValue = true;
     };
