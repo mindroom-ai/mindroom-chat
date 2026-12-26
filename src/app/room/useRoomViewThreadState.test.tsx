@@ -1033,15 +1033,15 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       page.innerHTML = `
         <div data-room-header><header><h1 id="room-title" dir="auto" data-own-direction="">Room B</h1></header></div>
         <div data-thread-context-banner class="${collapsed ? bannerCss.Collapsed : ''}">
-          <div class="${collapsed ? '' : bannerCss.TitleRow}">
+          <div class="${collapsed ? '' : bannerCss.TitleRow}${summary ? ` ${bannerCss.NarrowPhoneTitleRow}` : ''}">
             <button data-testid="live-back" aria-label="thread.back">Back</button>
+            <div class="${bannerCss.RowActions}"><button>Linked threads: 4</button></div>
             ${
               collapsed
                 ? ''
                 : `<span class="${summary ? bannerCss.PhoneRootTitle : bannerCss.PhoneTitle}"
               ${summary ? 'data-thread-context-root-title' : 'data-thread-context-summary'} title="Thread B">Thread B</span>`
             }
-            <div class="${bannerCss.RowActions}"><button>Linked threads: 4</button></div>
           </div>
         </div>
         <div data-room-footer><div><div data-editor-layout>Unsent draft</div></div></div>`;
@@ -1108,6 +1108,12 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
           `.${summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle}`
         );
         expect(title?.getAttribute('data-own-direction')).toBe('block');
+        if (summary)
+          expect(
+            bar?.querySelector(
+              `.${bannerCss.NarrowPhoneTitleRow} > .${bannerCss.RowActions} + .${bannerCss.TitleColumn}`
+            )
+          ).toBeTruthy();
       }
       expect(preview?.innerHTML).not.toMatch(/Room B|Thread B|Linked threads|Unsent draft/);
       expect(

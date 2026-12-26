@@ -1,11 +1,12 @@
 import type { TFunction } from 'i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { resolveThreadPrimaryPresentation } from '../event-store/threads/threadPresentation';
+import { MessageOptionsButton } from '../messages/styles.css';
 import type { PreviousThreadFrame } from '../routes/roomNavigateState';
 import * as bannerCss from '../threads/ThreadContextBanner.css';
 import { getThreadRootTitle } from '../threads/ThreadRootTitle';
 import { ownDirectionBlock, revealDirectionControls } from '../ui/directional';
-import { ComposerInsets, Footer, FooterOnPhone } from '../ui/styles/RoomOverlay.css';
+import { Footer, FooterOnPhone } from '../ui/styles/RoomOverlay.css';
 import * as css from './previousThreadPreview.css';
 import { RoomArea } from './RoomView.css';
 
@@ -13,9 +14,8 @@ import { RoomArea } from './RoomView.css';
 const cloneRoomName = (node: Element, heading: Element, name: string): HTMLElement => {
   const copy = node.cloneNode(false) as HTMLElement;
   if (node === heading) copy.textContent = name;
-  for (const child of node.children) {
-    if (child.contains(heading)) copy.append(cloneRoomName(child, heading, name));
-  }
+  const child = [...node.children].find((entry) => entry.contains(heading));
+  if (child) copy.append(cloneRoomName(child, heading, name));
   return copy;
 };
 
@@ -35,7 +35,7 @@ export const fillPreviousThreadPreview = (
   const rootTitle = room && presentation && getThreadRootTitle(room, presentation, t);
   backdrop.setAttribute('data-thread-swipe-preview', '');
   backdrop.inert = true;
-  backdrop.classList.add(css.Preview, RoomArea, ComposerInsets);
+  backdrop.classList.add(css.Preview, RoomArea);
   const make = (className: string, parent = backdrop) =>
     parent.appendChild(Object.assign(backdrop.ownerDocument.createElement('div'), { className }));
   const markPart = (node: HTMLElement, part: string) => {
@@ -71,13 +71,14 @@ export const fillPreviousThreadPreview = (
     if (details?.getAttribute('aria-label') === t('thread.showDetails'))
       row.append(details.cloneNode(true));
   } else {
+    if (liveRow?.classList.contains(bannerCss.NarrowPhoneTitleRow)) {
+      row.classList.add(bannerCss.NarrowPhoneTitleRow);
+      make(`${bannerCss.RowActions} ${MessageOptionsButton}`, row);
+    }
     const column = make(bannerCss.TitleColumn, row);
     make(bannerCss.EyebrowRow, column);
-    const subtitle = make(bannerCss.SubtitleRow, column);
-    const label = make(
-      `${css.Title} ${summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle}`,
-      subtitle
-    );
+    const titleClass = summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle;
+    const label = make(`${css.Title} ${titleClass}`, make(bannerCss.SubtitleRow, column));
     label.textContent = revealDirectionControls(
       summary || rootTitle || t('mindroomUi.recent-threads.summary.thread')
     );
@@ -87,9 +88,8 @@ export const fillPreviousThreadPreview = (
 
   const messages = make(css.Messages);
   for (let group = 0; group < 18; group += 1) {
-    const widths = group % 2 ? [100, 22, 86, 61] : [100, 28, 94, 84, 48];
     const message = make(css.Message, messages);
-    for (const width of widths) {
+    for (const width of group % 2 ? [100, 22, 86, 61] : [100, 28, 94, 84, 48]) {
       const mark = make(css.Mark, message);
       if (width === 100) mark.setAttribute('data-preview-part', 'avatar');
       mark.style.inlineSize = `${width}%`;
