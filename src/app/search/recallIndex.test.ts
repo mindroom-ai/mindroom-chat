@@ -1,7 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import {
   RecallIndex,
-  fuseRecallRanks,
   quantizeRecallVector,
   recallCosine,
   recallMatchRanges,
@@ -36,6 +35,37 @@ it('keeps independent replies and the best passage of a long message', () => {
   expect(results[1]?.key).toBe('another');
   index.remove('reply');
   expect(index.search('upload')).toEqual([]);
+});
+
+it('ranks a literal phrase across overlapping passages above newer scattered words', () => {
+  const index = new RecallIndex();
+  index.put('scattered', [{ start: 0, text: 'spark and then blue' }], 100);
+  index.put('phrase', [
+    { start: 0, text: 'The BLUE spa' },
+    { start: 6, text: 'UE spark glows' },
+  ]);
+  expect(index.search('blue spark').map(({ key }) => key)).toEqual(['phrase', 'scattered']);
+  expect(index.search('“blué, spark”').map(({ key }) => key)).toEqual(['phrase']);
+  expect(index.search('"blue spa').map(({ key }) => key)).toEqual(['phrase', 'scattered']);
+  expect(index.search('"blue spa"')).toEqual([]);
+});
+
+it('matches joined words separately, and ranks their full phrase above scattered words', () => {
+  const index = new RecallIndex();
+  index.put('joined', [{ start: 0, text: 'mindroom-chat / ISSUE_211' }]);
+  index.put('scattered', [{ start: 0, text: 'mindroom and later chat' }], 100);
+  expect(index.search('211')[0]?.key).toBe('joined');
+  expect(index.search('chat').map(({ key }) => key)).toContain('joined');
+  expect(index.search('mindroom-chat').map(({ key }) => key)).toEqual(['joined', 'scattered']);
+});
+
+it('requires repeated words in order and ignores segmentation boundaries in CJK phrases', () => {
+  const index = new RecallIndex();
+  index.put('repeat', [{ start: 0, text: 'Go go north' }]);
+  index.put('single', [{ start: 0, text: 'Go north' }]);
+  index.put('japanese', [{ start: 0, text: '東京都に到着した' }]);
+  expect(index.search('"go go north"').map(({ key }) => key)).toEqual(['repeat']);
+  expect(index.search('"東京"').map(({ key }) => key)).toEqual(['japanese']);
 });
 
 it('puts the newest equal message first even beyond the result limit', () => {
@@ -87,30 +117,6 @@ it('puts a full prefix match above an exact match for one rare term', () => {
   ).toEqual(['z-full', 'a-partial']);
 });
 
-it('preserves the input order when fusing only keyword results', () => {
-  const keyword = [
-    { key: 'z', start: 700 },
-    { key: 'a', start: 0, exact: true },
-  ];
-  expect(fuseRecallRanks(keyword, [])).toEqual(keyword.map((hit) => ({ ...hit, related: false })));
-});
-
-it('protects exact identifiers and ranks a meaning-only match independently', () => {
-  const keyword = [
-    { key: 'exact', start: 0, exact: true },
-    { key: 'words', start: 0 },
-  ];
-  const semantic = [
-    { key: 'paraphrase', start: 700 },
-    { key: 'words', start: 0 },
-  ];
-  expect(fuseRecallRanks(keyword, semantic).map((row) => [row.key, row.related])).toEqual([
-    ['exact', false],
-    ['words', false],
-    ['paraphrase', true],
-  ]);
-});
-
 it('quantization retains the ordering and approximates cosine', () => {
   const query = Float32Array.of(1, 0, 0);
   const close = quantizeRecallVector(Float32Array.of(4, 3, 0));
@@ -129,7 +135,7 @@ it('keeps title-only matches and rejects a single oversized document', () => {
 });
 
 it('retains titles and new messages under pressure, independent of scan order', () => {
-  const index = new RecallIndex(520);
+  const index = new RecallIndex(560);
   const put = (key: string, text: string, timestamp: number) =>
     index.put(key, [{ start: 0, text }], timestamp);
   const title = '["title","room","alpha"]';
@@ -149,10 +155,10 @@ it('matches typed prefixes in titles and messages, with whole words first', () =
   index.put('a', [{ start: 0, text: 'Virtualizer' }]);
   index.put('["title","room","alpha"]', [{ start: 0, text: 'Virtualizer guide' }]);
   index.put('z', [{ start: 0, text: 'Virt' }]);
-  expect(index.search('virt').map(({ key, exact }) => [key, exact])).toEqual([
-    ['z', true],
-    ['["title","room","alpha"]', false],
-    ['a', false],
+  expect(index.search('virt').map(({ key }) => key)).toEqual([
+    'z',
+    '["title","room","alpha"]',
+    'a',
   ]);
   expect(index.search('virtualiz', true)[0]?.key).toBe('["title","room","alpha"]');
   expect(index.search('irtual')).toEqual([]);
@@ -166,7 +172,7 @@ it('allows a reverse prefix of at least three characters only for history titles
   index.put(title, [{ start: 0, text: 'Cam conf sheet' }]);
   index.put('forward', [{ start: 0, text: 'Cameras configured' }]);
   index.put('exact', [{ start: 0, text: 'camera config' }]);
-  expect(index.search('camera config').map(({ key }) => key)).toEqual(['exact', 'forward', title]);
+  expect(index.search('camera config').map(({ key }) => key)).toEqual(['exact', title, 'forward']);
   expect(index.search('sheets', true)[0]?.key).toBe(title);
   expect(index.search('coaster')).toEqual([]);
 });
@@ -189,7 +195,8 @@ it('maps the indexed terms back to their original spelling in mixed text', () =>
     'Cafe\u0301',
     'ﬁle',
     '™',
-    'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ',
+    'ｒｅｌｅａｓｅ',
+    'ｎｏｔｅｓ',
     '请检查数据库',
     '再起動手順',
   ]);

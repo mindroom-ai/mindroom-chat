@@ -342,7 +342,11 @@ describe('useCommandPaletteMessages', () => {
     const names = (h: typeof first) => h.result.current.items.map((i) => i.threadName);
     expect(names(first)).toEqual(['Loaded', 'Indexed', undefined, undefined]);
     first.result.current.items[0]?.onSelect?.();
-    expect(openResult).toHaveBeenCalledWith(ROOM, { mainEventId: '$repA', threadRootId: '$rA' });
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      { mainEventId: '$repA', threadRootId: '$rA' },
+      { authorize: expect.any(Function) }
+    );
     first.unmount();
 
     client.fetchRoomEvent.mockResolvedValueOnce({
@@ -362,7 +366,11 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.items).toHaveLength(2));
     expect(result.current.items.map((i) => i.threadName)).toEqual(['Harbor roadmap', '']);
     result.current.items[1]?.onSelect?.();
-    expect(openResult).toHaveBeenCalledWith(ROOM, { mainEventId: '$rU', threadRootId: '$rU' });
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      { mainEventId: '$rU', threadRootId: '$rU' },
+      { authorize: expect.any(Function) }
+    );
   });
 
   it('resolves titles from threadSummaryState and drops them cleanly on redaction', async () => {
@@ -446,4 +454,39 @@ describe('hasEncryptedRooms', () => {
     expect(hasEncryptedRooms([room(false), undefined, null])).toBe(false);
     expect(hasEncryptedRooms([room(false), room(true)])).toBe(true);
   });
+});
+
+it('sends quotes unchanged and keeps literal candidates from effective visible text', async () => {
+  const { result } = renderMessages('“blue spark”');
+  await waitFor(() => expect(pending[0]?.term).toBe('“blue spark”'));
+  await act(async () =>
+    pending.shift()?.resolve(
+      responseOf(
+        hitOf('$literal', 'A blué, spark appeared.'),
+        hitOf('$reversed', 'A spark that was blue.'),
+        hitOf(
+          '$edited',
+          'A blue spark',
+          {},
+          {
+            'm.relations': {
+              'm.replace': {
+                event_id: '$edit',
+                sender: '@alice:example.org',
+                content: {
+                  msgtype: 'm.text',
+                  body: '* The spark was blue',
+                  'm.new_content': { msgtype: 'm.text', body: 'The spark was blue' },
+                  'm.relates_to': { rel_type: 'm.replace', event_id: '$edited' },
+                },
+              },
+            },
+          }
+        )
+      )
+    )
+  );
+  await waitFor(() =>
+    expect(result.current.items.map((row) => row.id)).toEqual([`message:${ROOM}:$literal`])
+  );
 });

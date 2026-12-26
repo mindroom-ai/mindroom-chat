@@ -13,6 +13,8 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
+import { parseRecallQuery, recallTextTier } from './recallIndex';
+import { trimReplyFromBody } from '../matrix/room';
 
 /** One server search hit with the messages around it. */
 export type ResultItem = {
@@ -96,6 +98,11 @@ const bodyOf = (content: unknown): string => {
   const body = (content as { body?: unknown } | undefined)?.body;
   return typeof body === 'string' ? body : '';
 };
+
+export const searchHitText = (event: IEventWithRoomId): string =>
+  event.unsigned?.redacted_because
+    ? ''
+    : trimReplyFromBody(bodyOf(getSearchResultEffectiveContent(event)));
 
 /** The words of a search term, as the server splits them: at anything but a letter or digit. */
 const searchTermWords = (term: string): string[] =>
@@ -194,7 +201,10 @@ export const useMessageSearch = ({
       const response = await mx.search({ body, next_batch: pageParam }, signal);
       const roomEvents = response.search_categories.room_events;
       const results = roomEvents.results ?? [];
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm);
+      const query = parseRecallQuery(searchTerm);
+      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm).filter(
+        ({ result }) => !query.strict || recallTextTier(query, searchHitText(result)) > 0
+      );
       return {
         highlights: roomEvents.highlights ?? [],
         groups: groupByRoom(

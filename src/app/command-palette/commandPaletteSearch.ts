@@ -1,4 +1,5 @@
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
+import { parseRecallQuery, recallTextTier } from '../search/recallIndex';
 import {
   MATCH_SCORE,
   foldText,
@@ -365,7 +366,8 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   ordered = false,
   historyFirst = false,
 }: MatchCommandPaletteSectionOptions<T>): CommandPaletteMatch<T>[] => {
-  const words = typedWords(query, config.word);
+  const literal = parseRecallQuery(query);
+  const words = typedWords(literal.strict ? query.replace(/["“”]/gu, '') : query, config.word);
   const unmarked = (item: T): CommandPaletteMatch<T> => ({ item, score: 0, marks: {} });
 
   if (words.length === 0) {
@@ -389,6 +391,11 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   const scored: Scored<T>[] = [];
   const unmatched: T[] = [];
   getRows(items, config.fields).forEach((row, index) => {
+    if (
+      literal.strict &&
+      !row.texts.some(({ written, prepared }) => recallTextTier(literal, written ?? prepared.text))
+    )
+      return;
     const result = scoreRow(row, index, words, phrase);
     if (result) scored.push(result);
     else if (ordered) unmatched.push(row.item);

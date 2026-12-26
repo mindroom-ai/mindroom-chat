@@ -119,13 +119,13 @@ const expectExcerpt = async (
     <CommandPaletteList
       id="results"
       label="Results"
-      sections={[{ id: 'history', title: 'History', items: result.current.recall!.items }]}
+      sections={[{ id: 'messages', title: 'Messages', items: result.current.recall!.items }]}
       onSelect={vi.fn()}
       onHighlight={vi.fn()}
     />
   );
   const marks = [...container.querySelectorAll('mark')];
-  expect(marks.map((mark) => mark.textContent)).toEqual([word]);
+  expect(marks.map((mark) => mark.textContent)).toEqual(word.split('＿'));
   const mark = marks[0]!;
   const snippet = mark.parentElement!;
   const lead = document.createRange();
@@ -138,13 +138,11 @@ const expectExcerpt = async (
   return text;
 };
 
-it('distinguishes a pending search from ongoing indexing after a hit', async () => {
+it('keeps the section spinner on while indexing after a hit', async () => {
   const { result } = renderRecall([], undefined, { warming: true });
-  expect(result.current.recall?.notes.map(({ id }) => id)).toContain('searching');
+  expect(result.current.recall?.busy).toBe(true);
   await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
-  const ids = result.current.recall?.notes.map(({ id }) => id);
-  expect(ids).toContain('indexing');
-  expect(ids).not.toContain('searching');
+  expect(result.current.recall?.busy).toBe(true);
 });
 
 it('centers the excerpt on the accented match and highlights it as written', async () => {
@@ -174,7 +172,7 @@ it.each([
     word: 'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ',
     body: `${filler}ｒｅｌｅａｓｅ＿ｎｏｔｅｓ`,
   },
-  { query: 'cafe', word: 'café', body: `café-bar ${filler}café` },
+  { query: 'cafe', word: 'café', body: `caféine ${filler}café` },
   { query: 'zevrulik', word: 'Ze\u0301vrulik', body: `${filler}Ze\u0301vrulik` },
   { query: 'zavren', word: 'zavren', body: `${filler}😀abcdefghijklmnopqr zavren` },
 ])(

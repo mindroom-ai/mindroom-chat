@@ -602,7 +602,7 @@ describe('CommandPalette', () => {
     expect(useMessages).toHaveBeenLastCalledWith('walrus', true);
   });
 
-  it('shows local results at once, with only a quiet loading line for messages', async () => {
+  it('shows local results at once, with a spinner beside Messages', async () => {
     const renderer = renderPalette();
     setMessages({ status: 'loading' });
     await type(renderer, 'e');
@@ -611,7 +611,7 @@ describe('CommandPalette', () => {
       .map((group) => group.props['data-section']);
     expect(sections.at(-1)).toBe('messages');
     expect(sections.length).toBeGreaterThan(1);
-    const loading = renderer.root.findByProps({ 'data-note': 'loading' });
+    const loading = renderer.root.findByProps({ 'data-section': 'messages' });
     expect(loading.findAllByProps({ 'data-spinner': true })).toHaveLength(1);
     expect(
       getOptions(renderer).filter((option) => option.props['data-kind'] === 'message')
@@ -693,8 +693,6 @@ describe('CommandPalette', () => {
         query
           ? {
               items: [{ ...reply, id: 'history:reply-1', openRecall }],
-              notes: [],
-              actions: [],
             }
           : undefined,
     });
@@ -710,7 +708,7 @@ describe('CommandPalette', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
-  it('counts the matching reply, not history actions or a duplicate from the server', async () => {
+  it('counts the matching reply once across history and server', async () => {
     const reply = { ...messageHit(1), threadName: 'Quarterly checklist', recallKey: 'reply-1' };
     setMessages({ status: 'done', items: [reply] });
     const renderer = renderPalette({
@@ -719,115 +717,58 @@ describe('CommandPalette', () => {
         query
           ? {
               items: [{ ...reply, id: 'history:reply-1' }],
-              notes: [],
-              actions: [
-                { id: 'recall-settings', kind: 'action', title: 'History search settings' },
-              ],
             }
           : undefined,
     });
     await type(renderer, 'walrus');
-    expect(optionIds(renderer)).toEqual(['history:reply-1', 'recall-settings', 'search-page']);
+    expect(optionIds(renderer)).toEqual(['history:reply-1', 'search-page']);
     expect(renderer.root.findByProps({ role: 'status' }).children).toEqual(['1 result']);
-    expect(renderer.root.findAllByProps({ 'data-note': 'none' })).toHaveLength(0);
     const row = getOptions(renderer)[0]!;
     expect(row.findAllByType('bdi').map(({ children }) => children)).toContainEqual([
       'Quarterly checklist',
     ]);
   });
 
-  it.each([false, true])(
-    'prefers server hits unless a history action was selected (%s)',
-    async (explicit) => {
-      const settings = vi.fn();
-      const useRecall: React.ComponentProps<typeof CommandPalette>['useRecall'] = (query) =>
-        query
-          ? {
-              items: [],
-              notes: [],
-              actions: [
-                {
-                  id: 'recall-settings',
-                  kind: 'action',
-                  title: 'History search settings',
-                  onSelect: settings,
-                },
-              ],
-            }
-          : undefined;
-      setMessages({ status: 'loading' });
-      const props = { initialTab: 'messages' as const, useRecall };
-      const renderer = renderPalette(props);
-      await type(renderer, 'walrus');
-      expect(selectedId(renderer)).toBeUndefined();
+  it.each(['all', 'messages'] as const)(
+    'ranks a server-only phrase before 25 history rivals on %s',
+    async (initialTab) => {
+      const phrase = {
+        ...messageHit(0),
+        recallKey: 'phrase',
+        recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 },
+      };
+      const items = Array.from({ length: 25 }, (_, i) => ({
+        ...messageHit(i + 1),
+        id: `history:${i}`,
+        recallRank: { key: `history:${i}`, start: 0, tier: 3, score: 0, ts: i + 2 },
+      }));
+      setMessages({ status: 'done', items: [phrase] });
+      const renderer = renderPalette({
+        initialTab,
+        useRecall: (query) => (query ? { items } : undefined),
+      });
+      await type(renderer, 'blue spark');
+      expect(optionIds(renderer)[0]).toBe(phrase.id);
       await press(renderer, 'Enter');
-      expect(settings).not.toHaveBeenCalled();
-      if (explicit) await press(renderer, 'ArrowDown');
-
-      const hit = messageHit(1);
-      setMessages({ status: 'done', items: [hit] });
-      await act(async () => renderer.update(paletteElement(props)));
-      expect(selectedId(renderer)).toBe(explicit ? 'recall-settings' : hit.id);
-      await press(renderer, 'Enter');
-      expect(settings).toHaveBeenCalledTimes(explicit ? 1 : 0);
-      expect(hit.onSelect).toHaveBeenCalledTimes(explicit ? 0 : 1);
+      expect(phrase.onSelect).toHaveBeenCalledOnce();
     }
   );
 
   it.each(['done', 'error'] as const)(
     'opens full search on Enter when Messages settles %s without a hit',
     async (status) => {
-      const settings = vi.fn();
-      const download = vi.fn();
       const requestClose = vi.fn();
-      const props = {
-        initialTab: 'messages' as const,
-        requestClose,
-        useRecall: (query: string) =>
-          query
-            ? {
-                items: [],
-                notes: [],
-                actions: [
-                  {
-                    id: 'recall-settings',
-                    kind: 'action' as const,
-                    title: 'History search settings',
-                    onSelect: settings,
-                  },
-                  {
-                    id: 'recall-download-room',
-                    kind: 'action' as const,
-                    title: 'Download history',
-                    onSelect: download,
-                  },
-                ],
-              }
-            : undefined,
-      };
+      const props = { initialTab: 'messages' as const, requestClose };
       setMessages({ status: 'loading' });
       const renderer = renderPalette(props);
       await type(renderer, ' walrus ');
       await press(renderer, 'Enter');
       expect(requestClose).not.toHaveBeenCalled();
-      expect(settings).not.toHaveBeenCalled();
-
       setMessages({ status });
       await act(async () => renderer.update(paletteElement(props)));
       await press(renderer, 'Enter');
-      expect(settings).not.toHaveBeenCalled();
       expect(messageState.current.openSearchPage).toHaveBeenCalledExactlyOnceWith('walrus');
       expect(requestClose).toHaveBeenCalledOnce();
-
-      await type(renderer, 'walrus');
-      await press(renderer, 'ArrowDown');
-      await press(renderer, 'Enter');
-      expect(settings).toHaveBeenCalledOnce();
-      await type(renderer, 'walrus');
-      await press(renderer, 'ArrowUp');
-      await press(renderer, 'Enter');
-      expect(download).toHaveBeenCalledOnce();
-      expect(messageState.current.openSearchPage).toHaveBeenCalledOnce();
     }
   );
 
@@ -859,7 +800,7 @@ describe('CommandPalette', () => {
     const renderer = renderPalette();
     setMessages({ status: 'error' });
     await type(renderer, 'General');
-    expect(renderer.root.findByProps({ 'data-note': 'error' }).children).toContain(
+    expect(renderer.root.findByProps({ 'data-note': 'messages-note' }).children).toContain(
       'Search failed. Try again.'
     );
     expect(optionIds(renderer)[0]).toBe('!general:example.org');
@@ -869,8 +810,8 @@ describe('CommandPalette', () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(renderer.root.findAllByProps({ 'data-note': 'encrypted' })).toHaveLength(0);
     setMessages({ encryptedRooms: true });
-    await act(async () => renderer.update(paletteElement({ initialTab: 'messages' })));
-    expect(renderer.root.findByProps({ 'data-note': 'encrypted' }).children).toContain(
+    await type(renderer, 'walrus');
+    expect(renderer.root.findByProps({ 'data-note': 'messages-note' }).children).toContain(
       "The server can't search encrypted rooms."
     );
   });

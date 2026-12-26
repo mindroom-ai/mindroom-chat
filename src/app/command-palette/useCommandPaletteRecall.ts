@@ -1,28 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
-import { useSetAtom } from 'jotai';
 import { startsWithUnspacedScript, type TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
-import { settingsModalAtom } from '../navigation/settingsModal';
-import { SettingsPages } from '../navigation/settingsPages';
-import { RoomSettingsPage } from '../navigation/roomSettingsState';
-import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
-import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useRecallRuntime } from '../search/RecallFeature';
-import { recallSessionId, useRecallSettings } from '../search/recallSettings';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
-import { fuseRecallRanks, recallMatchRanges, recallQueryTerms } from '../search/recallIndex';
-import type { RecallRank } from '../search/recallIndex';
+import { parseRecallQuery, recallMatchRanges, recallTextTier } from '../search/recallIndex';
+import type { RecallRank, RecallWordRank } from '../search/recallIndex';
 import { recallTargetKey, splitRecallText } from '../search/recallSources';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
-import type { CommandPaletteListNote } from './CommandPaletteList';
 import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
 
 export type CommandPaletteRecall = {
   items: ExecutableCommandPaletteItem[];
-  notes: CommandPaletteListNote[];
-  actions: ExecutableCommandPaletteItem[];
+  busy?: boolean;
+  note?: 'recall.messageUnavailable' | 'recall.offline' | 'recall.partial' | 'recall.missingKeys';
 };
 export type UseCommandPaletteRecall = (
   query: string,
@@ -57,19 +48,16 @@ const excerpt = (text: string, ranges: TextRange[]) => {
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled, titlesOnly) => {
   const mx = useMatrixClient();
-  const { t } = useTranslation();
   const { runtime, revision } = useRecallRuntime(mx);
   const history = runtime?.history;
-  const meaning = titlesOnly ? undefined : runtime?.meaning;
+  const parsed = useMemo(() => parseRecallQuery(query), [query]);
+  const meaning = titlesOnly || parsed.strict ? undefined : runtime?.meaning;
   const coverage = history?.coverage();
   const status = meaning?.status();
   const ready = status?.ready;
-  const preferences = useRecallSettings(recallSessionId(mx));
-  const providerState =
-    preferences.mode === 'keywords' && preferences.review ? 'changed' : status?.state;
   const text = enabled ? query.trim() : '';
   const key = useMemo<QueryKey>(() => ({ text, history, titlesOnly }), [text, history, titlesOnly]);
-  const [lexical, setLexical] = useState<{ key: QueryKey; ranks: RecallRank[] }>();
+  const [lexical, setLexical] = useState<{ key: QueryKey; ranks: RecallWordRank[] }>();
   const [vector, setVector] = useState<{
     key: QueryKey;
     vector: Float32Array;
@@ -82,9 +70,6 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
   }>();
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
-  const settings = useSetAtom(settingsModalAtom);
-  const openRoomSettings = useOpenRoomSettings();
-  const roomId = useSelectedRoom();
   useEffect(() => {
     if (!history || !text) return;
     let current = true;
@@ -121,40 +106,18 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       setSemantic({ key, ranks, provider: meaning })
     );
     return () => controller.abort();
-  }, [key, meaning, revision, status?.state, vector]);
+  }, [key, meaning, coverage?.warming, status?.state, vector]);
   if (!history || !text || !coverage) return undefined;
   const words = lexical?.key === key ? lexical.ranks : [];
   const related =
     !status?.state && semantic?.key === key && semantic.provider === meaning ? semantic.ranks : [];
-  const warming = coverage.warming || lexical?.key !== key;
-  const notes: CommandPaletteListNote[] = [];
-  if (!titlesOnly) {
-    notes.push({
-      id: 'coverage',
-      text: t('recall.coverage', coverage),
-    });
-    if (status)
-      notes.push({
-        id: 'semantic-coverage',
-        text: t('recall.semanticCoverage', { count: status.count }),
-      });
-    if (!navigator.onLine) notes.push({ id: 'offline', text: t('recall.offline') });
-    if (lexical?.key !== key)
-      notes.push({ id: 'searching', text: t('recall.warming'), busy: true });
-    else if (coverage.warming)
-      notes.push({ id: 'indexing', text: t('recall.indexing'), busy: true });
-    if (coverage.partial) notes.push({ id: 'partial', text: t('recall.partial') });
-    if (coverage.missingKeys) notes.push({ id: 'keys', text: t('recall.missingKeys') });
-    if (coverage.limited || status?.cacheLimited)
-      notes.push({ id: 'limited', text: t('recall.limited') });
-    if (providerState) notes.push({ id: 'provider', text: t(`recall.${providerState}`) });
-    if (unavailable === key) notes.push({ id: 'stale', text: t('recall.messageUnavailable') });
-  }
-  const terms = new Set(recallQueryTerms(text));
-  const items = fuseRecallRanks(words, related).flatMap(
-    ({ key: id, start, related: byMeaning }): ExecutableCommandPaletteItem[] => {
+  const terms = new Set(parsed.terms.map(({ exact }) => exact.trim()));
+  const items = [...words, ...related].flatMap(
+    ({ key: id, start, ...rank }: RecallRank | RecallWordRank): ExecutableCommandPaletteItem[] => {
+      const byMeaning = !('tier' in rank);
       const entry = history.entries.get(id);
       if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
+      if (byMeaning && recallTextTier(parsed, entry.text, entry.kind === 'title')) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
       let threadName: string | undefined;
@@ -189,7 +152,13 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         if (!opened) setUnavailable(key);
         return opened;
       };
-      const row = { id: `history:${id}`, roomName: room.name, recallKey: id, openRecall: select };
+      const row = {
+        id: `history:${id}`,
+        roomName: room.name,
+        recallKey: id,
+        openRecall: select,
+        recallRank: byMeaning ? undefined : { key: id, start, ...rank },
+      };
       return entry.kind === 'title'
         ? [
             {
@@ -214,23 +183,19 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
           ];
     }
   );
-  if (titlesOnly) return { items, notes, actions: [] };
-  if (!items.length && !warming) notes.push({ id: 'no-history-hits', text: t('recall.noMatches') });
-  const actions: ExecutableCommandPaletteItem[] = [
-    {
-      id: 'recall-settings',
-      kind: 'action',
-      title: t('recall.settings'),
-      onSelect: () =>
-        settings({ initialPage: SettingsPages.StoragePage, initialSetting: 'recall' }),
-    },
-  ];
-  if (coverage.partial && roomId)
-    actions.push({
-      id: 'recall-download-room',
-      kind: 'action',
-      title: t('recall.roomDownload'),
-      onSelect: () => openRoomSettings(roomId, RoomSettingsPage.GeneralPage),
-    });
-  return { items, notes, actions };
+  const note =
+    unavailable === key
+      ? 'recall.messageUnavailable'
+      : !navigator.onLine
+        ? 'recall.offline'
+        : coverage.partial
+          ? 'recall.partial'
+          : coverage.missingKeys
+            ? 'recall.missingKeys'
+            : undefined;
+  return {
+    items,
+    busy: coverage.warming || lexical?.key !== key,
+    note,
+  };
 };

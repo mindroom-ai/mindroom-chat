@@ -2,6 +2,7 @@ import {
   RecallIndex,
   rankRecallVectors,
   type RecallRank,
+  type RecallWordRank,
   type RecallIndexPart,
   type RecallVectorPart,
 } from './recallIndex';
@@ -25,7 +26,7 @@ export type RecallWorkResult = {
   id: number;
   admitted?: string[];
   evicted?: string[];
-  ranks?: RecallRank[];
+  ranks?: RecallWordRank[];
   scores?: (RecallRank & { score: number })[];
 };
 

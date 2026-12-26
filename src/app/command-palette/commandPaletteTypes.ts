@@ -1,3 +1,4 @@
+import type { RecallWordRank } from '../search/recallIndex';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import type { TextRange } from '../lib/fuzzyMatch';
@@ -21,6 +22,7 @@ type CommandPaletteBaseItem = {
   boost?: number;
   sortRank?: number;
   recallKey?: string;
+  recallRank?: RecallWordRank;
 };
 
 export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';

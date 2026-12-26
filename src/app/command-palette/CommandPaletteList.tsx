@@ -36,7 +36,7 @@ export type CommandPaletteListNote = {
 };
 
 export type CommandPaletteListSection = {
-  id: CommandPaletteSectionId | 'history';
+  id: CommandPaletteSectionId | 'related';
   title: string;
   items: CommandPaletteItem[];
   /** What to mark in each row that matched typed text, by row ID. */
@@ -51,10 +51,8 @@ export type CommandPaletteListSection = {
   recentVisits?: { count: number; recentLabel: string; otherLabel: string };
 };
 
-export const countPaletteMatches = ({ id, items }: CommandPaletteListSection): number =>
-  items.filter(
-    (item) => item.kind !== 'search-page' && !(id === 'history' && item.kind === 'action')
-  ).length;
+export const countPaletteMatches = ({ items }: CommandPaletteListSection): number =>
+  items.filter((item) => item.kind !== 'search-page').length;
 
 type CommandPaletteListProps = {
   id: string;

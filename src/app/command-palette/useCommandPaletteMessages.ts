@@ -1,4 +1,6 @@
-import { recallTargetKey } from '../search/recallSources';
+import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
+import { parseRecallQuery, recallTextTier } from '../search/recallIndex';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
@@ -38,7 +40,7 @@ import {
   getSearchResultEffectiveContent,
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
-import { useMessageSearch } from '../search/useMessageSearch';
+import { searchHitText, useMessageSearch } from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { getCommandPaletteSearchPagePath } from './commandPaletteActions';
 import type { CommandPaletteMessageItem } from './commandPaletteTypes';
@@ -110,7 +112,10 @@ export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
 export type CommandPaletteMessages = {
   status: CommandPaletteMessageStatus;
   /** The first page of hits for the current text, newest first; never an older text's hits. */
-  items: (CommandPaletteMessageItem & { onSelect?: () => void })[];
+  items: (CommandPaletteMessageItem & {
+    onSelect?: () => void;
+    openRecall?: () => Promise<boolean>;
+  })[];
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
   /** Opens the full message search page for `term`. */
@@ -220,6 +225,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
 
   const items = useMemo<CommandPaletteMessages['items']>(() => {
     void membersLoaded;
+    const query = parseRecallQuery(term);
     const highlights = page?.highlights ?? [];
     const rootHits = new Map<string, IEventWithRoomId>();
     syncHits.forEach(({ roomId, event }) => {
@@ -242,14 +248,29 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
       const openTarget: SearchResultOpenTarget = rootId
         ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
         : target;
+      const recallKey = recallTargetKey(
+        isTitle && rootId ? 'title' : 'message',
+        roomId,
+        isTitle && rootId ? rootId : id
+      );
+      const authorize = () =>
+        !!room &&
+        recallRoomVisible(client, room) &&
+        !client.isUserIgnored(event.sender) &&
+        ![event.event_id, id].some((eventId) => isKnownRedactedEventId(room, eventId));
+      const openHit = () => open(roomId, openTarget, { authorize });
       return {
         id: `message:${roomId}:${event.event_id}`,
         kind: 'message',
-        recallKey: recallTargetKey(
-          isTitle && rootId ? 'title' : 'message',
-          roomId,
-          isTitle && rootId ? rootId : id
-        ),
+        recallKey,
+        recallRank: {
+          key: recallKey,
+          start: 0,
+          ts: event.origin_server_ts,
+          tier: recallTextTier(query, searchHitText(event), isTitle),
+          score: 0,
+        },
+        openRecall: openHit,
         senderName:
           (room && getMemberDisplayName(room, event.sender)) ??
           getMxIdLocalPart(event.sender) ??
@@ -263,11 +284,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
         highlights,
         timestamp: event.origin_server_ts,
         onSelect: () => {
-          void open(roomId, openTarget);
+          void openHit();
         },
       };
     });
-  }, [editData, membersLoaded, open, page, syncHits, t, threadIndex.entries]);
+  }, [client, editData, membersLoaded, open, page, syncHits, t, term, threadIndex.entries]);
 
   const encryptedRooms = useMemo(
     () => hasEncryptedRooms(roomIds.map((roomId) => client.getRoom(roomId))),

@@ -378,7 +378,6 @@ export function createRecallMeaning(
               })
             )?.scores ?? best;
         best = best.filter(({ key }) => eligible(key));
-        if (allowed()) publish(best);
       };
       const resident = [...hot.values()];
       const seen = new Set(resident.map((row) => row.key));
@@ -386,7 +385,10 @@ export function createRecallMeaning(
         // eslint-disable-next-line no-await-in-loop
         await score(resident.slice(start, start + 256));
       }
-      if (cacheLimited) return;
+      if (cacheLimited) {
+        if (allowed()) publish(best);
+        return;
+      }
       const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
       try {
         for (const roomId of rooms) {
@@ -403,6 +405,7 @@ export function createRecallMeaning(
       } catch {
         if (allowed()) limitCache();
       }
+      if (allowed()) publish(best.filter(({ key }) => eligible(key)));
     },
   };
 }

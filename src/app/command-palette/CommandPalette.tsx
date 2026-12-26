@@ -1,4 +1,5 @@
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
+import { compareRecallWords, parseRecallQuery, type RecallWordRank } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -51,9 +52,9 @@ import {
   type CommandPalettePageId,
   type CommandPaletteTab,
 } from './commandPaletteTypes';
-import type {
-  CommandPaletteMessages,
-  UseCommandPaletteMessages,
+import {
+  type CommandPaletteMessages,
+  type UseCommandPaletteMessages,
 } from './useCommandPaletteMessages';
 import type { CommandPalettePeople, UseCommandPalettePeople } from './useCommandPalettePeople';
 
@@ -88,45 +89,38 @@ type OpenPage = { id: CommandPalettePageId; query: string; highlight: Highlight 
 // A page lists all of its choices.
 const PAGE_LIMIT = 50;
 
-/**
- * The server's hits for the text, then See all results. Until they arrive the section holds only
- * a quiet line, so nothing in it can be highlighted and moved; once they do, they sit below
- * every other section.
- */
+const wordRank = (item: ExecutableCommandPaletteItem): RecallWordRank =>
+  item.recallRank ?? { key: '', tier: 0, score: 0, ts: 0, start: 0 };
+const isRelated = (item: ExecutableCommandPaletteItem) => item.kind === 'message' && item.related;
+
 const buildMessageSection = (
   messages: CommandPaletteMessages,
   searchText: string,
   tab: CommandPaletteTab,
   t: TFunction,
   listedTitles: ReadonlySet<string>,
-  localTargets: ReadonlySet<string>
+  local: ExecutableCommandPaletteItem[],
+  recall: ReturnType<UseCommandPaletteRecall>
 ): CommandPaletteListSection => {
-  const notes: CommandPaletteListNote[] = [];
-  const hits = messages.items.filter(
-    (item) =>
-      !item.recallKey || (!listedTitles.has(item.recallKey) && !localTargets.has(item.recallKey))
-  );
   const settled = messages.status === 'done' || messages.status === 'error';
-  if (!searchText) {
-    notes.push({ id: 'hint', text: t('commandPalette.messageSearch.hint') });
-  } else if (messages.status === 'loading') {
-    notes.push({ id: 'loading', text: t('commandPalette.messageSearch.searching'), busy: true });
-  } else if (messages.status === 'error') {
-    notes.push({ id: 'error', text: t('mindroomUi.message-search.messageSearch.searchFailed') });
-  } else if (hits.length === 0 && localTargets.size === 0) {
-    notes.push({
-      id: 'none',
-      text: t('mindroomUi.message-search.messageSearch.noResultsFor', { term: searchText }),
-    });
+  const unique = new Map<string, ExecutableCommandPaletteItem>();
+  for (const item of [...local.filter((row) => !isRelated(row)), ...messages.items]) {
+    const id = item.recallKey ?? item.id;
+    if (!listedTitles.has(id) && !unique.has(id)) unique.set(id, item);
   }
-  if (messages.encryptedRooms) {
-    notes.push({ id: 'encrypted', text: t('commandPalette.messageSearch.encrypted') });
-  }
-
-  const items: ExecutableCommandPaletteItem[] =
-    searchText && messages.status === 'done'
-      ? hits.slice(0, getCommandPaletteSectionLimit('messages', tab))
-      : [];
+  const items = [...unique.values()]
+    .sort((a, b) => compareRecallWords(wordRank(a), wordRank(b)))
+    .slice(0, getCommandPaletteSectionLimit('messages', tab));
+  const notes: CommandPaletteListNote[] = [];
+  const add = (text: string) => notes.push({ id: 'messages-note', text });
+  if (!searchText) add(t('commandPalette.messageSearch.hint'));
+  else if (messages.status === 'error')
+    add(t('mindroomUi.message-search.messageSearch.searchFailed'));
+  else if (parseRecallQuery(searchText).strict && settled && !messages.items.length)
+    add(t('commandPalette.messageSearch.noExact'));
+  else if (recall?.note && (items.length < 3 || recall.note !== 'recall.partial'))
+    add(t(recall.note));
+  else if (messages.encryptedRooms) add(t('commandPalette.messageSearch.encrypted'));
   if (searchText && settled) {
     items.push({
       id: 'search-page',
@@ -135,7 +129,13 @@ const buildMessageSection = (
       onSelect: () => messages.openSearchPage(searchText),
     });
   }
-  return { id: 'messages', title: t(TAB_LABEL_KEYS.messages), items, notes };
+  return {
+    id: 'messages',
+    title: t(TAB_LABEL_KEYS.messages),
+    items,
+    trailingNotes: notes,
+    busy: messages.status === 'loading' || recall?.busy,
+  };
 };
 
 /**
@@ -337,7 +337,8 @@ export function CommandPalette({
     !page && !chatStart && (tab === 'all' || tab === 'messages' || tab === 'threads'),
     tab === 'threads'
   );
-  const people = usePeople(query, !page && (tab === 'all' || tab === 'users'));
+  const strict = parseRecallQuery(searchText).strict;
+  const people = usePeople(query, !page && !strict && (tab === 'all' || tab === 'users'));
   const resultSections = useMemo((): CommandPaletteListSection[] => {
     if (pageId) {
       const { title, items } = source.pages[pageId];
@@ -356,10 +357,15 @@ export function CommandPalette({
         },
       ];
     }
+    let directoryOnly: CommandPaletteListSection | undefined;
     const sections = getCommandPaletteLocalSections({ source, tab, searchText }).flatMap(
       (section): CommandPaletteListSection[] => {
         if (section.id === 'users') {
           const peopleSection = buildPeopleSection(section, people, source, tab, searchText, t);
+          if (tab === 'all' && searchText && !section.items.length) {
+            directoryOnly = peopleSection;
+            return [];
+          }
           return peopleSection ? [peopleSection] : [];
         }
         const recentVisits = getSectionRecentVisits(section, searchText, tab, t);
@@ -379,21 +385,22 @@ export function CommandPalette({
         )
       )
     );
-    const local = (recall?.items ?? [])
-      .filter((item) => !item.recallKey || !found.has(item.recallKey))
-      .slice(0, tab === 'all' ? 3 : 20);
-    if (recall && (tab !== 'threads' || local.length))
+    const local = (recall?.items ?? []).filter((item) => !found.has(item.recallKey ?? ''));
+    if (tab === 'threads' && local.length) {
+      const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
+      return [{ ...threads, items: [...threads.items, ...local.slice(0, 20)] }];
+    }
+    if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
+    sections.push(buildMessageSection(messages, searchText, tab, t, found, local, recall));
+    const related = local.filter(isRelated);
+    if (related.length)
       sections.push({
-        id: 'history',
-        title: t('recall.section'),
-        items: [...local, ...recall.actions],
-        notes: recall.notes,
+        id: 'related',
+        title: t('recall.related'),
+        items: related.slice(0, tab === 'all' ? 3 : 20),
       });
-    const displayed = new Set(local.flatMap((item) => item.recallKey ?? []));
-    // The independent server search follows the downloaded history.
-    return getCommandPaletteSectionOrder(tab, searchText.length > 0).includes('messages')
-      ? [...sections, buildMessageSection(messages, searchText, tab, t, found, displayed)]
-      : sections;
+    if (directoryOnly) sections.push(directoryOnly);
+    return sections;
   }, [messages, pageId, people, recall, searchText, source, t, tab]);
   const visibleSections = useMemo(
     () => (chatStart ? [buildStartChatSection(chatStart, t)] : resultSections),
@@ -403,25 +410,11 @@ export function CommandPalette({
     () => visibleSections.flatMap((section) => section.items),
     [visibleSections]
   );
-  const highlightIndex = getCommandPaletteHighlightIndex(
+  const selectedIndex = getCommandPaletteHighlightIndex(
     visibleItems.map((item) => item.id),
     highlight.id,
     highlight.index
   );
-  const highlightedId = visibleItems[highlightIndex]?.id;
-  const isHistoryAction = (id?: string) => recall?.actions.some((item) => item.id === id);
-  let selectedIndex = highlightIndex;
-  if (highlightedId !== highlight.id && isHistoryAction(highlightedId)) {
-    const matchIndex = visibleItems.findIndex(
-      (item) => item.kind !== 'search-page' && !isHistoryAction(item.id)
-    );
-    if (matchIndex >= 0) selectedIndex = matchIndex;
-    else {
-      const searchPageIndex = visibleItems.findIndex((item) => item.kind === 'search-page');
-      if (searchPageIndex >= 0) selectedIndex = searchPageIndex;
-      else if (tab !== 'threads' && messages.status === 'loading') selectedIndex = -1;
-    }
-  }
   const selectedItem = visibleItems[selectedIndex];
 
   useEffect(() => {
