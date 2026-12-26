@@ -4575,6 +4575,38 @@ it('keeps an unread reply until the receipt that hides it can be placed', async 
   ).toBe(true);
 });
 
+it('keeps an unread reply when marking its room read never reaches the server', async () => {
+  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...fact('$root', 'Orchard bench'),
+      indexed: true,
+      unreadReply: { eventId: '$reply', ts: 200 },
+    },
+  ]);
+  const { room, multi } = coldVisit();
+  onTestFinished(keepUnthreadedReceiptEvents(room.client));
+  const latest = new MatrixEvent({ ...root().event, event_id: '$latest', origin_server_ts: 300 });
+  await room.addLiveEvents([latest], { addToState: false });
+  const isUnread = ({ result }: ReturnType<typeof multi>) =>
+    result.current.checkpoint.entries.find((entry) => entry.threadRootId === '$root')?.isUnread;
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+  expect(isUnread(view)).toBe(true);
+  const echo = new MatrixEvent({
+    type: 'm.receipt',
+    content: { $latest: { 'm.read.private': { [ME]: { ts: 400 } } } },
+  });
+  room.client.emit(RoomEvent.Receipt, echo, room, true);
+  room.addReceipt(echo, true);
+  act(() => view.result.current.checkpoint.refresh?.());
+  expect(isUnread(view)).toBe(false);
+  view.unmount();
+  const reopened = coldVisit().multi('all');
+  await waitFor(() => expect(reopened.result.current.checkpoint.restored).toBe(true));
+  expect(isUnread(reopened)).toBe(true);
+});
+
 it.each([true, false])(
   'keeps a listed unread reply when its read receipt fails (all: %s)',
   async (global) => {

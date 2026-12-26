@@ -557,12 +557,13 @@ export const createCheckpointRoomReader = (
         unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
       if (keepPrevious && !unreadReply) {
         // Display can use a local echo or a receipt's own time. Forgetting the reply needs an
-        // acknowledged receipt whose target is known. Without a thread, no SDK echo is read.
+        // acknowledged receipt whose target is known.
         const proven = exactThreadReceiptState(room, userId, id, {
-          thread: null,
+          thread,
           lookup: receipts,
           knownEvents,
           includeUnresolvedUnthreaded: false,
+          acknowledgedOnly: true,
         });
         provenRead = previousUnread.ts <= (proven.readUpToTs ?? -Infinity);
       }
