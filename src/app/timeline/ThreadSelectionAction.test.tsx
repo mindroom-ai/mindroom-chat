@@ -9,6 +9,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
+import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-parser';
 import { PrismCode } from '../rich-text/code/ReactPrism';
 import { renderLive } from '../rich-text/markdown/markdownCore';
 import { renderAttachmentSendContent } from './message-rendering/renderAttachmentSendContent';
@@ -533,8 +534,12 @@ it('skips an unowned file name between a caption and a reply', () => {
   });
 });
 
-const renderPlainReply = (text: string) => {
-  const content = { msgtype: 'm.text', body: text };
+const renderReply = (text: string, formattedBody?: string) => {
+  const content = {
+    msgtype: 'm.text',
+    body: text,
+    ...(formattedBody && { format: 'org.matrix.custom.html', formatted_body: formattedBody }),
+  };
   return render(
     <MatrixClientProvider value={room.client}>
       <ClientConfigProvider value={{}}>
@@ -548,7 +553,9 @@ const renderPlainReply = (text: string) => {
             msgType={content.msgtype}
             ts={1}
             getContent={<T,>() => content as T}
-            htmlReactParserOptions={{}}
+            htmlReactParserOptions={getReactCustomHtmlParser(room.client, roomId, {
+              linkifyOpts: {},
+            })}
             linkifyOpts={{}}
           />
         </article>
@@ -564,7 +571,7 @@ it.each([
   const first = 'https://example.org/fern';
   const second = 'https://example.org/moss';
   const text = `${first}${separator}${second}`;
-  const { container } = renderPlainReply(`  ${text}  `);
+  const { container } = renderReply(`  ${text}  `);
   const [body] = bodies(container);
   expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual([first, second]);
   document.getSelection()!.setBaseAndExtent(body!, 0, body!, body!.childNodes.length);
@@ -577,7 +584,7 @@ it.each([
 ])(
   'quotes rendered %s math as one TeX expression without changing the live DOM',
   (_mode, text, latex, quote) => {
-    const { container } = renderPlainReply(text);
+    const { container } = renderReply(text);
     const [body] = bodies(container);
     const annotation = 'annotation[encoding="application/x-tex"]';
     expect(body!.querySelector(annotation)?.textContent).toBe(latex);
@@ -587,6 +594,60 @@ it.each([
     expect(body!.innerHTML).toBe(markup);
   }
 );
+
+const mathGlyph = (math: Element): Node =>
+  math.querySelector('.katex-html .mord.mathnormal')!.firstChild!;
+
+it.each([
+  ['inside one formula', 'x', 'x', false, '$x^2$'],
+  ['from prose into math', 'before', 'x', false, 'Use $x^2$'],
+  ['from math into prose', 'y', 'after', false, '$y^3$ here.'],
+  ['with a reversed drag', 'before', 'x', true, 'Use $x^2$'],
+  ['across two formulas', 'x', 'y', false, '$x^2$ then $y^3$'],
+] as const)('quotes whole formulas with endpoints %s', (_case, from, to, backwards, quote) => {
+  const { container } = renderReply('Use $x^2$ then $y^3$ here.');
+  const [body] = bodies(container);
+  const [x, y] = body!.querySelectorAll('.katex');
+  const points = {
+    before: body!.firstChild!,
+    x: mathGlyph(x!),
+    y: mathGlyph(y!),
+    after: body!.lastChild!,
+  };
+  const markup = body!.innerHTML;
+  select(points[from], points[to], backwards);
+  const selection = document.getSelection()!;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  expect(readThreadSelection(container, roomId)?.text).toBe(quote);
+  expect(selection.anchorNode).toBe(anchorNode);
+  expect(selection.anchorOffset).toBe(anchorOffset);
+  expect(selection.focusNode).toBe(focusNode);
+  expect(selection.focusOffset).toBe(focusOffset);
+  expect(body!.innerHTML).toBe(markup);
+});
+
+it('quotes a display formula when both endpoints are in its rendered glyphs', () => {
+  const { container } = renderReply('$$\\frac{a}{b}$$');
+  const glyph = mathGlyph(container.querySelector('.katex-display')!);
+  select(glyph, glyph);
+  expect(readThreadSelection(container, roomId)?.text).toBe('$\\frac{a}{b}$');
+});
+
+it('does not offer Ask for a formula in an unrevealed spoiler', async () => {
+  const { container } = renderReply(
+    'Hidden formula',
+    '<span data-mx-spoiler><span data-mx-maths="x^2">x^2</span></span>'
+  );
+  container.setAttribute('data-room-area', '');
+  render(<ThreadSelectionAction scroller={container} room={room} onAsk={vi.fn()} />);
+  const spoiler = container.querySelector('[data-mx-spoiler][aria-pressed="true"]')!;
+  const glyph = mathGlyph(spoiler);
+  select(glyph, glyph);
+  await act(async () => selectionChanged());
+  await nextFrame();
+  expect(readThreadSelection(container, roomId)).toBeUndefined();
+  expect(screen.queryByRole('button', askName)).toBeNull();
+});
 
 it('keeps HTML block whitespace and table cell separators out of quote lines', () => {
   const scroll = scroller(

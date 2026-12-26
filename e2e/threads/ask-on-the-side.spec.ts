@@ -119,19 +119,20 @@ async function selectBody(locator: Locator) {
   });
 }
 
-async function dragToSelectReply(page: Page, reply: Locator) {
+async function dragToSelectReply(page: Page, reply: Locator, endIn?: string) {
   await reply.scrollIntoViewIfNeeded();
-  const [start, end] = await reply.evaluate((element) => {
+  const [start, end] = await reply.evaluate((element, endIn) => {
     const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
     const range = document.createRange();
-    const point = (offset: number, trailing: boolean) => {
+    const point = (text: Node, offset: number, trailing: boolean) => {
       range.setStart(text, offset);
       range.setEnd(text, offset + 1);
       const rect = range.getBoundingClientRect();
       return { x: trailing ? rect.right - 0.5 : rect.left + 0.5, y: rect.y + rect.height / 2 };
     };
-    return [point(0, false), point(text.textContent!.length - 1, true)] as const;
-  });
+    const last = endIn ? element.querySelector(endIn)!.firstChild! : text;
+    return [point(text, 0, false), point(last, last.textContent!.length - 1, true)] as const;
+  }, endIn);
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 8 });
@@ -258,6 +259,47 @@ test('sends a quoted /leave in a fork without leaving the room', async ({ page }
     accessToken: owner.accessToken,
   });
   expect(joined.joined_rooms).toContain(roomId);
+});
+
+test('drags into a rendered formula and sends the entire formula once', async ({ page }) => {
+  test.setTimeout(240_000);
+  const { rootId, agentMessage } = await setup(page);
+  const latex = 'x^2+y^2';
+  const quote = `Use $${latex}$`;
+  const formulaId = await agentMessage(replyTo(rootId, quote));
+  const reply = body(parent(page), formulaId);
+  const glyph = '.katex-html .mord.mathnormal';
+  await expect(reply.locator(glyph).first()).toBeVisible();
+  await dragToSelectReply(page, reply, glyph);
+  expect(
+    await reply.evaluate((element) => {
+      const selection = element.ownerDocument.getSelection();
+      const inGlyphs = (node: Node | null | undefined) =>
+        !!node?.parentElement?.closest('.katex-html');
+      return !inGlyphs(selection?.anchorNode) && inGlyphs(selection?.focusNode);
+    })
+  ).toBe(true);
+  await action(page).click({ timeout: 10_000 });
+  const ask = composer(parent(page));
+  await expect(ask.locator('blockquote')).toHaveText(quote);
+  await expect(ask).toBeFocused();
+
+  const sent = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/'),
+    { timeout: 10_000 }
+  );
+  await page.keyboard.insertText(question);
+  await page.keyboard.press('Enter');
+  const response = await sent;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({
+    body: `> ${quote}\n${question}`,
+    'io.mindroom.fork': { thread_id: rootId, event_id: formulaId },
+  });
+  const { event_id: forkId } = (await response.json()) as { event_id: string };
+  const annotation = body(parent(page), forkId).locator('annotation[encoding="application/x-tex"]');
+  await expect(annotation).toHaveText([latex]);
 });
 
 test('keeps the quote through an automatic fold and a keyboard close', async ({ page }) => {

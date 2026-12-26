@@ -74,8 +74,13 @@ export function readThreadSelection(
   if (selection?.rangeCount !== 1 || selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
   const { startContainer, endContainer, startOffset, endOffset } = range;
-  const start = elementOf(startContainer);
-  const end = elementOf(endContainer);
+  const startElement = elementOf(startContainer);
+  const endElement = elementOf(endContainer);
+  // KaTeX's visible glyphs are aria-hidden, but the formula itself can be quoted.
+  const startMath = startElement?.closest('.katex');
+  const endMath = endElement?.closest('.katex');
+  const start = startMath ?? startElement;
+  const end = endMath ?? endElement;
   if (
     !scroller.contains(start) ||
     !scroller.contains(end) ||
@@ -99,8 +104,10 @@ export function readThreadSelection(
     if (!row || !range.intersectsNode(body) || isExcluded(body)) continue;
     const part = range.cloneRange();
     part.selectNodeContents(body);
-    if (body.contains(startContainer)) part.setStart(startContainer, startOffset);
-    if (body.contains(endContainer)) part.setEnd(endContainer, endOffset);
+    if (startMath && body.contains(startMath)) part.setStartBefore(startMath);
+    else if (body.contains(startContainer)) part.setStart(startContainer, startOffset);
+    if (endMath && body.contains(endMath)) part.setEndAfter(endMath);
+    else if (body.contains(endContainer)) part.setEnd(endContainer, endOffset);
     const fragment = part.cloneContents();
     // Only the first direct summary renders when a disclosure is closed.
     for (const details of fragment.querySelectorAll(CLOSED_DETAILS)) {
