@@ -92,7 +92,7 @@ type Scope = {
   kept?: RoomCatalog[];
   /** A seed shown during lazy loading still needs its full roster checked. */
   seedDeferred: boolean;
-  /** Recent event IDs of model commands typed in the thread and awaiting answers. */
+  /** Recent model command IDs whose replies can trigger discovery. */
   typedCommands: Set<string>;
   draft?: RootModelDraft;
   query?: Query;
@@ -149,6 +149,12 @@ const emptySnapshot = (): ModelPickerSnapshot => ({
 /** What the command names: the key, with the picked level after `@`. */
 const commandModel = ({ model, level }: Pick<Command, 'model' | 'level'>): string | undefined =>
   model && level ? `${model}@${level}` : model;
+const rememberTypedCommand = (commands: Set<string>, eventId: string): void => {
+  commands.add(eventId);
+  if (commands.size <= 4) return;
+  const [oldest] = commands;
+  if (oldest) commands.delete(oldest);
+};
 const INACTIVE_SNAPSHOT = emptySnapshot();
 const scopeKey = (room: Room, threadId?: string, catalogOnly = false): string =>
   catalogOnly
@@ -1217,11 +1223,7 @@ export class ModelController {
     const { typedCommands } = scope;
     if (eventId && typeof body === 'string' && /^[!/]model(\s|$)/i.test(body.trim())) {
       if (!scope.listeners.size && !this.currentRoomOffer(scope)) return;
-      typedCommands.add(eventId);
-      if (typedCommands.size > 4) {
-        const [oldest] = typedCommands;
-        if (oldest) typedCommands.delete(oldest);
-      }
+      rememberTypedCommand(typedCommands, eventId);
       return;
     }
     if (!typedCommands.size) return;
@@ -1348,6 +1350,7 @@ export class ModelController {
     const { scope } = command;
     clearTimeout(command.timer);
     scope.command = undefined;
+    if (command.eventId) rememberTypedCommand(scope.typedCommands, command.eventId);
     const mayHaveSent = scope.send === command || command.eventId !== undefined;
     if (mayHaveSent) scope.needsRefresh = 'mutation';
     const forgetOfferChoice = mayHaveSent && !scope.catalogs.size;

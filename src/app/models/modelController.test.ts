@@ -2578,6 +2578,81 @@ describe('shared model discovery', () => {
 });
 
 describe('model mutation acknowledgement', () => {
+  describe.each(['catalog', 'room offer'])('late picker acknowledgement (%s)', (source) => {
+    it.each(['shown', 'away after recovery', 'away during recovery'])(
+      'asks again after a timed-out command applies while %s',
+      async (view) => {
+        const h = setup();
+        const old = { selection: { override: 'reset', inherited: [] } };
+        if (source === 'room offer') (await h.discover(old, h.room, '$earlier'))();
+        const close = h.controller.subscribe(h.room, '$root', () => {});
+        await flush();
+        if (source === 'catalog') {
+          h.response(h.request(), old);
+          await flush();
+        }
+        expect(h.snapshot()).toMatchObject({
+          canMutate: true,
+          selectionUnknown: source === 'room offer' ? true : undefined,
+        });
+        h.controller.selectModel(h.room, '$root', 'fast');
+        const confirmation = h.controller.pendingThreadChange(h.room.roomId, '$root')!;
+        await flush();
+        expect(h.send).toHaveBeenCalledOnce();
+
+        const collecting = view === 'away during recovery';
+        if (collecting) {
+          close();
+          h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+        }
+        await vi.advanceTimersByTimeAsync(12000);
+        await confirmation.settled;
+        expect(confirmation.isApplied()).toBe(false);
+        expect(h.snapshot()).toMatchObject({ pending: false, error: expect.any(String) });
+
+        const recovery = h.request();
+        h.response(recovery, old);
+        await flush();
+        expect(h.snapshot()).toMatchObject({ override: 'reset', loading: collecting });
+        if (view === 'away after recovery') close();
+        const sent = h.sent.length;
+        h.ack();
+        await flush();
+        expect(h.snapshot().override).not.toBe('fast');
+        expect(confirmation.isApplied()).toBe(false);
+
+        if (view !== 'shown') {
+          expect(h.sent).toHaveLength(sent);
+          h.controller.subscribe(h.room, '$root', () => {});
+          await flush();
+        }
+        const refreshed = h.request();
+        expect(refreshed.request_id).not.toBe(recovery.request_id);
+        if (collecting) h.response(recovery, old, { senderCurve25519KeyBase64: 'curve2' });
+        h.response(refreshed, { selection: { override: 'fast', inherited: [] } });
+        await vi.advanceTimersByTimeAsync(12000);
+        expect(h.snapshot()).toMatchObject({ override: 'fast', canMutate: true, pending: false });
+        expect(confirmation.isApplied()).toBe(false);
+      }
+    );
+  });
+
+  it('keeps only four commands to reprobe for, including a timed-out picker command', async () => {
+    const h = setup();
+    await h.discover();
+    for (let i = 0; i < 4; i += 1) h.message(viewer, '!model fast', `$typed-${i}`);
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    await vi.advanceTimersByTimeAsync(12000);
+    const recovery = h.request();
+    h.ack({ command_event_id: '$typed-0' }, { event_id: '$oldAnswer' });
+    await flush();
+    expect(h.request()).toEqual(recovery);
+    h.ack({ command_event_id: '$typed-1' }, { event_id: '$nextAnswer' });
+    await flush();
+    expect(h.request().request_id).not.toBe(recovery.request_id);
+  });
+
   it('exposes recovery-blocked mutation availability after a settled send loses its acknowledgement', async () => {
     const h = setup();
     await h.discover(undefined, h.room, '$earlier');
