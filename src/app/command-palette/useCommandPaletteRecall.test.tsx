@@ -9,6 +9,7 @@ import { useRecallRuntime } from '../search/RecallFeature';
 import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { parseRecallQuery, RecallIndex } from '../search/recallIndex';
+import type { RecallMeaning } from '../search/recallMeaning';
 import { documentKey } from '../search/recallSources';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
@@ -49,7 +50,12 @@ const title = makeEntry('title', ROOT, 'Harbor sightings');
 const renderRecall = (
   candidates: RecallEntry[],
   stale = new Set<RecallEntry>(),
-  { query = 'walrus', hit = reply, warming = false } = {}
+  {
+    query = 'walrus',
+    hit = reply,
+    warming = false,
+    meaning,
+  }: { query?: string; hit?: RecallEntry; warming?: boolean; meaning?: RecallMeaning } = {}
 ) => {
   const mx = createClient({ baseUrl: 'https://example.test', userId: READER });
   const room = new Room(ROOM, mx, READER);
@@ -80,7 +86,7 @@ const renderRecall = (
     evidence: vi.fn(),
     stop: vi.fn(),
   };
-  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 0 });
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision: 0 });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <MemoryRouter>
       <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
@@ -119,6 +125,25 @@ const renderRecall = (
 };
 
 const filler = 'plonvek '.repeat(48);
+
+it('marks a downloaded title found only by meaning as related', async () => {
+  const meaning: RecallMeaning = {
+    requestConnection: vi.fn(),
+    ready: vi.fn(),
+    failure: vi.fn(),
+    put: vi.fn(),
+    remove: vi.fn(),
+    stop: vi.fn(),
+    status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
+    query: async () => Float32Array.of(1),
+    rank: async (_, __, publish) => publish([{ key: title.key, start: 0 }]),
+  };
+  const { result } = renderRecall([], undefined, { hit: title, meaning });
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  expect(result.current.recall?.items).toMatchObject([
+    { id: title.key, kind: 'thread', related: true },
+  ]);
+});
 
 const expectExcerpt = async (
   result: ReturnType<typeof renderRecall>['result'],

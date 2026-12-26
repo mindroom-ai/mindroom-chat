@@ -24,6 +24,7 @@ type LocalSectionId = Exclude<CommandPaletteSectionId, 'messages'>;
 export type CommandPaletteLocalSection = {
   id: LocalSectionId;
   items: ExecutableCommandPaletteItem[];
+  phrase: boolean;
   /** By row ID. */
   marks: ReadonlyMap<string, CommandPaletteMarks>;
 };
@@ -159,6 +160,7 @@ export const getCommandPaletteLocalSections = (
     .map(({ id, matches }) => ({
       id,
       items: matches.map(({ item }) => item),
+      phrase: matches.some(({ phrase }) => phrase),
       marks: new Map(matches.map(({ item, marks }) => [item.id, marks])),
     }));
 };

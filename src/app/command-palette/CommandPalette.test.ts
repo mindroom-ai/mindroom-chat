@@ -1081,6 +1081,7 @@ describe('CommandPalette people from the server', () => {
 
   it('caps the separate directory section on All, plus a Matrix ID typed in full', async () => {
     const renderer = renderPalette();
+    setMessages({ status: 'done' });
     setPeople({
       status: 'done',
       items: [
@@ -1954,6 +1955,60 @@ it.each(['done', 'error'] as const)(
         ?.findAllByProps({ role: 'option' })
         .map((row) => row.props['data-item-id'])
     ).toEqual(status === 'done' ? [other.id] : [duplicate.id, other.id]);
+  }
+);
+
+it('ranks a local whole phrase before more recent and stronger partial thread titles', async () => {
+  const threads = [
+    'Spark behind blue glass',
+    'Blue glass with a spark',
+    'Blue glass, orange spark',
+    'Blue flame and white spark',
+    'Blue cloud, yellow spark',
+    'The blue spark appeared',
+  ].map((summaryText, i) => ({
+    ...FIXTURE_SOURCE.threads[0]!,
+    id: `thread-${i}`,
+    summaryText,
+    boost: 10 - i,
+  }));
+  const view = renderPalette({ source: { ...FIXTURE_SOURCE, threads } });
+  await type(view, 'blue spark');
+  const ids = optionIds(view).filter((id) => id.startsWith('thread-'));
+  expect(ids).toHaveLength(5);
+  expect(ids[0]).toBe('thread-5');
+});
+
+it('shows a meaning-only thread title in Related after Messages', async () => {
+  const title = { ...FIXTURE_SOURCE.threads[0]!, id: 'semantic-title', related: true };
+  const reply = messageHit(1);
+  setMessages({ status: 'done', items: [reply] });
+  const view = renderPalette({ initialTab: 'messages', useRecall: () => ({ items: [title] }) });
+  await type(view, 'walrus');
+  expect(optionIds(view)).toEqual([reply.id, 'search-page', title.id]);
+});
+
+it.each(['directory', 'messages'])(
+  'keeps Related last when %s answers first on All',
+  async (first) => {
+    const directory = serverPerson('Alison', { displayName: 'Alice Alison' });
+    const reply = messageHit(1);
+    const related = { ...messageHit(2), related: true };
+    const props = { useRecall: () => ({ items: [related] }) };
+    setPeople({ status: 'loading' });
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'alice');
+    const answer = (who: string) => {
+      if (who === 'directory') setPeople({ status: 'done', items: [directory] });
+      else setMessages({ status: 'done', items: [reply] });
+      return act(async () => view.update(paletteElement(props)));
+    };
+    await answer(first);
+    expect(optionIds(view)).not.toContain(directory.id);
+    expect(optionIds(view)).not.toContain(related.id);
+    await answer(first === 'directory' ? 'messages' : 'directory');
+    expect(optionIds(view).slice(-4)).toEqual([reply.id, 'search-page', directory.id, related.id]);
   }
 );
 

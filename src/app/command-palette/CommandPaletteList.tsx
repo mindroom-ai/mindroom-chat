@@ -64,7 +64,7 @@ type CommandPaletteListProps = {
 export const getCommandPaletteOptionId = (listId: string, itemId: string): string =>
   listId + '-' + encodeURIComponent(itemId);
 
-export const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
+const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
   switch (item.kind) {
     case 'action':
       return item.title;
@@ -86,7 +86,7 @@ export const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => 
   }
 };
 
-export const getItemDescription = (item: CommandPaletteItem, t: TFunction): string | undefined => {
+const getItemDescription = (item: CommandPaletteItem, t: TFunction): string | undefined => {
   switch (item.kind) {
     case 'action':
       return item.description;

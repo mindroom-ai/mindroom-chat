@@ -188,6 +188,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
         roomName: room.name,
         openRecall: select,
         recallRank: byMeaning ? undefined : { key: id, start, ...rank, tier },
+        related: byMeaning,
       };
       return entry.kind === 'title'
         ? [
@@ -207,7 +208,6 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
               senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
               ...preview(start),
               timestamp: entry.timestamp,
-              related: byMeaning,
             },
           ];
     }

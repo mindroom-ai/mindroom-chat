@@ -3,7 +3,6 @@ import {
   compareRecallWords,
   parseRecallQuery,
   PHRASE_TIER,
-  recallTextTier,
   type RecallQuery,
 } from '../search/recallIndex';
 import { Icon, Icons } from 'folds';
@@ -38,8 +37,6 @@ import {
   CommandPaletteList,
   countPaletteMatches,
   getCommandPaletteOptionId,
-  getItemTitle,
-  getItemDescription,
   type CommandPaletteListSection,
 } from './CommandPaletteList';
 import * as css from './CommandPalette.css';
@@ -101,7 +98,7 @@ const PAGE_LIMIT = 50;
 
 const isPhrase = (item: ExecutableCommandPaletteItem) =>
   !!item.recallRank && item.recallRank.tier >= PHRASE_TIER;
-const isRelated = (item: ExecutableCommandPaletteItem) => item.kind === 'message' && item.related;
+const isRelated = (item: ExecutableCommandPaletteItem) => item.related;
 const compareHits = (a: ExecutableCommandPaletteItem, b: ExecutableCommandPaletteItem) =>
   a.recallRank && b.recallRank ? compareRecallWords(a.recallRank, b.recallRank) : 0;
 
@@ -410,19 +407,11 @@ export function CommandPalette({
     if (
       !messagesFirst &&
       tab === 'all' &&
-      parsed.prefix &&
+      parsed.whole &&
       !cursor.interacted &&
       items.some(isPhrase)
-    ) {
-      const localPhrase = localSections.some((section) =>
-        section.items.some((row) =>
-          [getItemTitle(row, t), getItemDescription(row, t)].some(
-            (text) => text && recallTextTier(parsed, text) >= PHRASE_TIER
-          )
-        )
-      );
-      messagesFirst = !localPhrase;
-    }
+    )
+      messagesFirst = !localSections.some(({ phrase }) => phrase);
     if (searchText && complete)
       items.push({
         id: 'search-page',
@@ -439,16 +428,16 @@ export function CommandPalette({
     };
     if (messagesFirst) sections.unshift(messageSection);
     else sections.push(messageSection);
+    if (directory && frozen) sections.push(directory);
     const related = hold(
       'related',
-      complete
+      complete && (tab !== 'all' || people.status !== 'loading')
         ? extra.filter((item) => isRelated(item) && !items.some((row) => row.id === item.id))
         : [],
       tab === 'all' ? 3 : 20
     );
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
-    if (directory) sections.push(directory);
     return sections;
   };
   const visibleSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
