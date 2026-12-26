@@ -7,13 +7,9 @@ import {
 
 const serviceWorkerScope = (): string => ensureBasePathTrailingSlash(getAppBasePath());
 
-/** Installs or stages the worker of a particular build under this app's deployed base path. */
-export const registerAppServiceWorker = (
-  container: ServiceWorkerContainer,
-  version: string
-): Promise<ServiceWorkerRegistration> => {
-  const scope = serviceWorkerScope();
-  const url = new URL(`${scope}sw.js`, window.location.origin);
+/** The full worker URL is the identity of a build and its navigation exclusions. */
+export const appServiceWorkerScriptUrl = (version: string): URL => {
+  const url = new URL(`${serviceWorkerScope()}sw.js`, window.location.origin);
   url.searchParams.set('version', version);
   // Old clients omit this marker. The worker can then retire their
   // force-reload registration without activating under the old monitor.
@@ -21,8 +17,49 @@ export const registerAppServiceWorker = (
   getServiceWorkerNavigationFallbackExcludePaths().forEach((path) => {
     url.searchParams.append(NAVIGATION_FALLBACK_EXCLUDE_PARAM, path);
   });
-  return container.register(url, { scope, type: 'classic', updateViaCache: 'none' });
+  return url;
 };
+
+/** Installs or stages the worker under this app's deployed base path. */
+export const registerAppServiceWorker = (
+  container: ServiceWorkerContainer,
+  script: URL
+): Promise<ServiceWorkerRegistration | undefined> =>
+  container.register(script, {
+    scope: serviceWorkerScope(),
+    type: 'classic',
+    updateViaCache: 'none',
+  });
+
+export const findStagedAppServiceWorker = (
+  registration: ServiceWorkerRegistration | undefined,
+  script: URL
+): ServiceWorker | undefined =>
+  [registration?.waiting, registration?.installing].find(
+    (worker): worker is ServiceWorker => worker?.scriptURL === script.href
+  );
+
+/** Resolves when an install ends, or when the caller's wait expires. */
+export const waitForWorkerInstallation = (
+  worker: ServiceWorker,
+  timeoutMs?: number
+): Promise<void> =>
+  new Promise((resolve) => {
+    if (worker.state !== 'installing') {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', onChange);
+      resolve();
+    };
+    const onChange = () => {
+      if (worker.state !== 'installing') done();
+    };
+    const timer = timeoutMs === undefined ? undefined : setTimeout(done, timeoutMs);
+    worker.addEventListener('statechange', onChange);
+  });
 
 /** Looks up the same registration that startup and updates install. */
 export const getAppServiceWorkerRegistration = async (

@@ -8,10 +8,7 @@
 // The SDK only grows: each addition (an export, or a contribution kind in ClientPlugin) raises
 // CLIENT_PLUGIN_API_VERSION in scripts/client-plugins.mjs, so a plugin written for an older SDK
 // still builds.
-import {
-  checkForNewVersion,
-  reloadForNewVersion as reloadAppForNewVersion,
-} from '../app/config/appUpdate';
+import { reloadForNewVersion as reloadAppForNewVersion } from '../app/config/appUpdate';
 import { usage } from '../app/composer/commands/commandRefusal';
 import { appUrl } from '../app/lib/basePath';
 
@@ -56,14 +53,11 @@ export const pluginPublicUrl = (id: string): string => appUrl(`public/plugins/${
 
 /**
  * Reloads the page into the newest version the server has, as the app's own update notice does,
- * also when the page has not noticed that version yet. In the Mac app with a downloaded update it
- * restarts the app into it instead, and rejects when the app did not restart.
+ * also when the page has not noticed that version yet. On the web, rejects if the page did not
+ * reload, for example when the person chooses to stay at an unsaved-work prompt. In the Mac app
+ * with a downloaded update it restarts the app into it instead, and rejects if it did not restart.
  */
-export const reloadForNewVersion = async (): Promise<void> => {
-  // A version the page has not noticed stages no new worker, and the old one would answer the reload.
-  await checkForNewVersion();
-  await reloadAppForNewVersion();
-};
+export const reloadForNewVersion = (): Promise<void> => reloadAppForNewVersion();
 
 /**
  * What a slash command's `run` throws, or rejects with, when the text typed after its name is not

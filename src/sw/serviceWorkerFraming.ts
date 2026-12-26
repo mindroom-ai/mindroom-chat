@@ -1,9 +1,9 @@
 import { framingHeaders, isUnframeablePagePath } from '../../scripts/frame-headers.mjs';
 
 /**
- * The service worker answers every app route with the cached app shell, which carries the headers
- * the server sent for index.html. The pairing and invite pages allow no frame at all, so their
- * answers get their own framing headers (scripts/frame-headers.mjs) whatever the shell carried.
+ * The service worker answers app routes with index.html, from its cache or the server, and the
+ * headers it was sent with. The pairing and invite pages allow no frame at all, so their answers
+ * get their own framing headers (scripts/frame-headers.mjs) whatever index.html carried.
  * Other answers, and those whose headers a worker cannot read (opaque redirects), pass unchanged.
  */
 export const withPageFraming = (requestUrl: string, response: Response): Response => {

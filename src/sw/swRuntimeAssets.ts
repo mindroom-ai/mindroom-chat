@@ -52,11 +52,23 @@ const findKept = async (request: Request): Promise<Response | undefined> => {
   }
 };
 
-/** The kept copy when there is one; otherwise the network's answer, kept when it is complete. */
+/**
+ * A copy in any cache. After Reload, a page of the next build runs under this worker until its own
+ * takes over, and the files it starts with may be only in the precache that waiting worker filled.
+ */
+const findInAnyCache = async (request: Request): Promise<Response | undefined> => {
+  try {
+    return await caches.match(request, { ignoreVary: true });
+  } catch {
+    return undefined;
+  }
+};
+
+/** The cached copy when there is one; otherwise the network's answer, kept when it is complete. */
 export const fetchBuildAsset = async (event: AssetFetchEvent): Promise<Response> => {
   const { request } = event;
-  const kept = await findKept(request);
-  if (kept) return kept;
+  const cached = await findInAnyCache(request);
+  if (cached) return cached;
   const response = await fetch(request);
   if (keepable(response)) event.waitUntil(keep(request, response.clone()));
   return response;

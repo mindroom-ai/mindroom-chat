@@ -366,7 +366,7 @@ function RoomPage({ params: { roomId = '', threadId = '' } }: PluginPageProps) {
         <SDKButton size="sm" onClick={() => navigateRoom(roomId, { replace: true })}>
           Open the room in place of this page
         </SDKButton>
-        <SDKButton size="sm" onClick={() => void reloadForNewVersion()}>
+        <SDKButton size="sm" onClick={() => void reloadForNewVersion().catch(() => undefined)}>
           Reload into the new version
         </SDKButton>
       </Box>

@@ -99,7 +99,6 @@ vi.mock('./sw/swSession', () => ({
 
 vi.mock('./app/config/appVersion', () => ({
   APP_BUILD_VERSION: 'test-build',
-  startAppVersionMonitor: vi.fn(),
 }));
 
 vi.mock('./app/shell/App', () => ({
@@ -411,7 +410,7 @@ describe('application bootstrap', () => {
       window.history.replaceState(
         historyState,
         '',
-        `/connections/?${query}authentication-recovery-navigation=1#report`
+        `/connections/?${query}authentication-recovery-navigation=1&new-version-navigation=1#report`
       );
       window.localStorage.setItem(cacheKey, '{}');
       const fetchConfig = vi.fn().mockResolvedValue(Response.json({}));
@@ -462,6 +461,7 @@ describe('application bootstrap', () => {
       addEventListener: vi.fn(),
       ready: never,
       register: vi.fn(() => never),
+      getRegistration: vi.fn().mockResolvedValue(undefined),
     };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
@@ -554,7 +554,12 @@ describe('application bootstrap', () => {
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('new build')));
         const response = await fetchNavigationWithShellFallback(
           new Request(destination),
-          async () => new Response('old build')
+          {
+            load: async () => new Response('old build'),
+            isStale: async () => false,
+            setStale: async () => undefined,
+          },
+          vi.fn()
         );
         expect(await response.text()).toBe('new build');
       } finally {
