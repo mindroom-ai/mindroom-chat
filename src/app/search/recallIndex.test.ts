@@ -44,9 +44,10 @@ it('ranks a literal phrase across overlapping passages above newer scattered wor
     { start: 0, text: 'The BLUE spa' },
     { start: 6, text: 'UE spark glows' },
   ]);
-  expect(index.search('blue spark').map(({ key }) => key)).toEqual(['phrase', 'scattered']);
+  index.put('longer', [{ start: 0, text: 'Blue sparkle' }], 200);
+  expect(index.search('blue spark').map(({ key }) => key)).toEqual(['phrase', 'longer', 'scattered']);
   expect(index.search('“blué, spark”').map(({ key }) => key)).toEqual(['phrase']);
-  expect(index.search('"blue spa').map(({ key }) => key)).toEqual(['phrase', 'scattered']);
+  expect(index.search('"blue spa').map(({ key }) => key)).toEqual(['longer', 'phrase', 'scattered']);
   expect(index.search('"blue spa"')).toEqual([]);
 });
 

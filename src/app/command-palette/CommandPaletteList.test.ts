@@ -128,7 +128,10 @@ describe('CommandPaletteList', () => {
     const onHighlight = vi.fn();
     const first = ROOM_SECTION.items[0]!;
     const second = { ...first, id: '!replacement:example.org' };
+    const viewport = new EventTarget();
+    const scroll = { scrollRef: { current: viewport as HTMLDivElement } };
     const renderer = renderList({
+      ...scroll,
       selectedItemId: first.id,
       onSelect,
       onHighlight,
@@ -144,6 +147,17 @@ describe('CommandPaletteList', () => {
     to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'touch' } });
     to!.props.onClick({ ...at, detail: 0, nativeEvent: {} });
     expect(onSelect.mock.calls).toEqual([[second], [second]]);
+    viewport.dispatchEvent(new Event('scrollend'));
+    to!.props.onClick({ ...at, detail: 1, nativeEvent: { pointerType: 'mouse' } });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    viewport.dispatchEvent(new Event('wheel'));
+    const moved = { ...at, clientX: at.clientX + 1 };
+    from!.props.onPointerMove({ ...moved, pointerType: 'mouse' });
+    viewport.dispatchEvent(new Event('scrollend'));
+    to!.props.onPointerMove({ ...moved, pointerType: 'mouse' });
+    to!.props.onClick({ ...moved, detail: 1, nativeEvent: { pointerType: 'mouse' } });
+    expect(onHighlight.mock.calls).toEqual([[first.id], [first.id]]);
+    expect(onSelect.mock.calls).toEqual([[second], [second], [second]]);
   });
 
   it('shows unread counts on rooms so busy rooms stand out', () => {

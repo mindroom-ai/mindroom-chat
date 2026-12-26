@@ -1747,3 +1747,38 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
   await press(view, 'ArrowDown');
   expect(selectedId(view)).toBe(other.recallKey);
 });
+
+
+it.each(['done', 'error'] as const)('waits for %s before showing Related and excludes shown Messages', async (status) => {
+  const duplicate = messageHit(1);
+  const other = messageHit(2);
+  const items = [{ ...duplicate, related: true }, { ...other, related: true }];
+  const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, 'blue spark');
+  const related = () => view.root.findAllByProps({ 'data-section': 'related' });
+  expect(related()).toHaveLength(0);
+  setMessages({ status, items: status === 'done' ? [duplicate] : [] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(related()[0]?.findAllByProps({ role: 'option' }).map((row) => row.props['data-item-id']))
+    .toEqual(status === 'done' ? [other.id] : [duplicate.id, other.id]);
+});
+
+it.each([false, true])('puts a late exact message before partial local titles only before interaction (%s)', async (interacted) => {
+  const local = { id: 'local-thread', kind: 'thread' as const, roomId: '!local:example.org', threadId: '$local', summaryText: 'Spark behind blue glass', roomName: 'Studio' };
+  const phrase = { ...messageHit(1), recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 } };
+  const props = { source: { ...FIXTURE_SOURCE, threads: [local] } };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, 'blue spark');
+  expect(optionIds(view)).toEqual([local.id]);
+  if (interacted) await press(view, 'ArrowDown');
+  setMessages({ status: 'done', items: [phrase] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)[0]).toBe(interacted ? local.id : phrase.id);
+  expect(selectedId(view)).toBe(local.id);
+  setMessages({ items: [] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)[0]).toBe(interacted ? local.id : 'search-page');
+});

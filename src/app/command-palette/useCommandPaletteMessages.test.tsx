@@ -341,6 +341,21 @@ describe('useCommandPaletteMessages', () => {
     ]);
   });
 
+  it.each(['blue spark', 'blue sparkle'])('matches and ranks a title now named %s', async (name) => {
+    setIndex([makeEntry('$root', name)]);
+    const { result } = renderMessages('"blue spark"');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const title = hitOf('$old', 'Blue spark', {
+      'io.mindroom.thread_summary': { version: 1 },
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    });
+    await act(async () => pending[0]?.resolve(responseOf(title)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
+      name === 'blue spark' ? [name] : []
+    );
+  });
+
   it('resolves sync/async m.replace replies, negative-caches standalone edits, and retries 503s', async () => {
     setIndex(
       [makeEntry('$rA', 'Loaded'), makeEntry('$rB', 'Indexed'), makeEntry('$rC', 'Fetched')],
@@ -536,6 +551,24 @@ it('filters a cached server copy when a redaction arrives for an unloaded event'
     )
   );
   expect(view.result.current.items).toHaveLength(0);
+});
+
+it('withdraws the text of a bundled edit when the edit is redacted', async () => {
+  const { result } = await searchHits(responseOf(hitOf('$original', 'Original text', {}, {
+    'm.relations': {
+      'm.replace': {
+        event_id: '$edit',
+        sender: '@alice:example.org',
+        content: { msgtype: 'm.text', 'm.new_content': { msgtype: 'm.text', body: 'walrus edit' } },
+      },
+    },
+  })));
+  await waitFor(() => expect(result.current.items[0]?.snippet).toBe('walrus edit'));
+  act(() => {
+    roomEvents.set(`${ROOM}:$edit`, { isRedacted: () => true });
+    emit(RoomEvent.Redaction, new MatrixEvent({ type: 'm.room.redaction', room_id: ROOM, redacts: '$edit' }));
+  });
+  expect(result.current.items).toEqual([]);
 });
 
 it.each(['ignored', 'left'])('filters cached search rows when the sender is %s', async (reason) => {
