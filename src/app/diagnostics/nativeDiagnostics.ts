@@ -17,7 +17,7 @@ import {
 export const NATIVE_DIAGNOSTICS_SCHEMA_VERSION = 1;
 
 const NATIVE_DIAGNOSTICS_MAX_EVENTS = 128;
-const NATIVE_DIAGNOSTICS_MAX_BYTES = 64 * 1024;
+const NATIVE_DIAGNOSTICS_MAX_BYTES = 96 * 1024;
 
 const EVENT_NAMES = new Set([
   'app.launch',
@@ -290,7 +290,8 @@ const normalizeWebContentMemory = (value: unknown): WebContentMemory => {
   if (!isRecord(value) || !isNonNegativeInteger(value.omittedCount)) {
     throw new Error('invalid WebContent memory history');
   }
-  const readings = normalizeTrail(value.readings, 13, ({ source, metrics }, ageMs) => {
+  // The native cap is eight recent, five older, and ten minute-spaced debug readings.
+  const readings = normalizeTrail(value.readings, 23, ({ source, metrics }, ageMs) => {
     if (ageMs > 600_000 || !hasValue(WEBKIT_MEMORY_SOURCES, source) || !isRecord(metrics)) {
       throw new Error('invalid WebContent memory reading');
     }

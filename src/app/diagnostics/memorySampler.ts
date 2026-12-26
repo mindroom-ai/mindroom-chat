@@ -19,8 +19,8 @@ import {
  * heap where the engine reports it, rooms, events and threads in the client, open cache
  * transactions): a trace that ends in a reload shows what grew before it. A `memory.media` event
  * beside each sample counts what lives outside the JS heap (object URLs, decoded images, canvases;
- * mediaMemory.ts). Samples come every minute while the page is visible, once as it hides, at each
- * thread open, and when a plugin side panel opens or closes, and only while the deep trace records.
+ * mediaMemory.ts). While deep trace records, samples come every minute while visible, on return to
+ * the foreground on iOS, as the page hides, at each thread open, and when a plugin side panel opens or closes.
  */
 
 export const MEMORY_SAMPLE_INTERVAL_MS = 60_000;
@@ -149,8 +149,8 @@ const isRecordingStatus = (status: DeepTraceRuntimeStatus): boolean =>
 let stopSampler: (() => void) | undefined;
 
 /**
- * Samples every minute while the page is visible and once as it hides, for as long as the deep
- * trace records; while it is off no timer or listener runs. Calling it again returns the running
+ * Samples every minute while visible, on return to the foreground on iOS, and as the page hides, for
+ * as long as deep trace records. While off, no timer or listener runs. Calling it again returns the running
  * sampler's stop function.
  */
 export const startMemorySampler = (): (() => void) => {
@@ -169,6 +169,7 @@ export const startMemorySampler = (): (() => void) => {
   };
   const onVisibility = () => {
     if (document.visibilityState === 'visible') {
+      if (timer === undefined && isNativeIOSDiagnosticsAvailable()) sampleMemory('interval');
       startTimer();
       return;
     }
