@@ -620,7 +620,9 @@ describe('a fork draft', () => {
   it('keeps attachments in the fork draft they were attached to', async () => {
     state.realComposer = true;
     vi.spyOn(mx, 'uploadContent').mockResolvedValue({ content_uri: 'mxc://example.org/notes' });
-    onTestFinished(() => vi.restoreAllMocks());
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
     const view = (forkAt?: string) => (
       <MemoryRouter>
         <ClientConfigProvider value={{}}>
@@ -641,12 +643,15 @@ describe('a fork draft', () => {
     await attach('notes.txt');
     expect(screen.getByTitle('notes.txt')).toBeDefined();
 
-    const prepared = Promise.withResolvers<void>();
+    let finishPreparation!: () => void;
+    const prepared = new Promise<void>((resolve) => {
+      finishPreparation = resolve;
+    });
     const original = uploadPreparation.createRoomUploadItems;
     const prepare = vi
       .spyOn(uploadPreparation, 'createRoomUploadItems')
       .mockImplementationOnce(async (...args) => {
-        await prepared.promise;
+        await prepared;
         return original(...args);
       });
     await attach('late.txt');
@@ -654,7 +659,7 @@ describe('a fork draft', () => {
     await show();
     expect.soft(screen.queryByTitle('notes.txt')?.textContent).toBeUndefined();
     await show('$point-b');
-    await act(async () => prepared.resolve());
+    await act(async () => finishPreparation());
     expect.soft(screen.queryByTitle('notes.txt')?.textContent).toBeUndefined();
     expect.soft(screen.queryByTitle('late.txt')?.textContent).toBeUndefined();
     const store = getDefaultStore();
