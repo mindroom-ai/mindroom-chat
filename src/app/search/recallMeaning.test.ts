@@ -197,6 +197,37 @@ const documentRuntime = (session = 'fixture', durable = false) => {
   return { runtime, entry, changed, embed, history, raw };
 };
 
+it('embeds pending titles first and messages newest first', async () => {
+  const { runtime, entry, embed, history } = documentRuntime();
+  const newest = { ...entry, key: 'newest', timestamp: 3, text: 'Newest document' };
+  const title = {
+    ...entry,
+    key: 'title',
+    timestamp: 2,
+    text: 'Thread title',
+    kind: 'title' as const,
+  };
+  const queued = [entry, newest, title];
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+  vi.mocked(writeRecallVectors).mockResolvedValue(true);
+  embed.mockResolvedValue(queued.map(() => Float32Array.of(1, 0)));
+  try {
+    queued.forEach((candidate) => {
+      history.entries.set(candidate.key, candidate);
+      runtime.put(candidate);
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(embed.mock.calls[0]).toEqual([
+      'document',
+      [title.text, newest.text, entry.text],
+      expect.anything(),
+      expect.any(Function),
+    ]);
+  } finally {
+    runtime.stop();
+  }
+});
+
 it.each([429, 503])(
   'handles a document HTTP %s while a live question is in flight',
   async (status) => {

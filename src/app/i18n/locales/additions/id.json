@@ -3788,6 +3788,7 @@
     "coverage": "Ruang terindeks: {{rooms}} · Judul utas: {{titles}} · Pesan: {{passages}}",
     "semanticCoverage": "Potongan untuk pencarian makna: {{count}}",
     "warming": "Mencari riwayat yang diunduh",
+    "indexing": "Mengindeks riwayat yang diunduh",
     "partial": "Sebagian pesan lama hanya dapat ditemukan lewat pencarian setelah riwayat ruang diunduh.",
     "missingKeys": "Beberapa pesan masih menunggu kunci enkripsi.",
     "offline": "Menampilkan riwayat yang diunduh",

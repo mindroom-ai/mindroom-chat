@@ -49,7 +49,7 @@ const title = makeEntry('title', ROOT, 'Harbor sightings');
 const renderRecall = (
   candidates: RecallEntry[],
   stale = new Set<RecallEntry>(),
-  { query = 'walrus', hit = reply } = {}
+  { query = 'walrus', hit = reply, warming = false } = {}
 ) => {
   const mx = createClient({ baseUrl: 'https://example.test', userId: READER });
   const room = new Room(ROOM, mx, READER);
@@ -64,7 +64,7 @@ const renderRecall = (
       rooms: 1,
       titles: 0,
       passages: 1,
-      warming: false,
+      warming,
       partial: false,
       limited: false,
       missingKeys: false,
@@ -137,6 +137,15 @@ const expectExcerpt = async (
   expect(/[\uD800-\uDFFF]/u.test(text)).toBe(false);
   return text;
 };
+
+it('distinguishes a pending search from ongoing indexing after a hit', async () => {
+  const { result } = renderRecall([], undefined, { warming: true });
+  expect(result.current.recall?.notes.map(({ id }) => id)).toContain('searching');
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const ids = result.current.recall?.notes.map(({ id }) => id);
+  expect(ids).toContain('indexing');
+  expect(ids).not.toContain('searching');
+});
 
 it('centers the excerpt on the accented match and highlights it as written', async () => {
   const hit = makeEntry('message', '$reply', `${filler}Zévrulik`);

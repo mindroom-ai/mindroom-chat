@@ -139,7 +139,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         text: t('recall.semanticCoverage', { count: status.count }),
       });
     if (!navigator.onLine) notes.push({ id: 'offline', text: t('recall.offline') });
-    if (warming) notes.push({ id: 'warming', text: t('recall.warming'), busy: true });
+    if (lexical?.key !== key) notes.push({ id: 'searching', text: t('recall.warming'), busy: true });
+    else if (coverage.warming) notes.push({ id: 'indexing', text: t('recall.indexing'), busy: true });
     if (coverage.partial) notes.push({ id: 'partial', text: t('recall.partial') });
     if (coverage.missingKeys) notes.push({ id: 'keys', text: t('recall.missingKeys') });
     if (coverage.limited || status?.cacheLimited)
@@ -172,7 +173,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       }
       const range = splitRecallText(entry.text).find((part) => part.start === start);
       const passage = entry.text.slice(start, range?.end);
-      const matches = byMeaning ? [] : recallMatchRanges(passage, terms);
+      const matches = byMeaning ? [] : recallMatchRanges(passage, terms, entry.kind === 'title');
       const select = async () => {
         const opened = await open(
           entry.roomId,

@@ -62,7 +62,7 @@ it('quantization retains the ordering and approximates cosine', () => {
   expect(recallCosine(query, close)).toBeGreaterThan(recallCosine(query, far));
 });
 
-it('keeps title-only matches and accounts for excerpts retained outside the worker', () => {
+it('keeps title-only matches and rejects a single oversized document', () => {
   const index = new RecallIndex(1000);
   expect(index.put('large', [{ start: 0, text: 'a '.repeat(800) }])).toBe(false);
   expect(index.search('a')).toEqual([]);
@@ -71,19 +71,46 @@ it('keeps title-only matches and accounts for excerpts retained outside the work
   expect(index.search('space', true).map(({ key }) => key)).toEqual(['["title","room","root"]']);
 });
 
-it('charges once per distinct term, scores repetitions, and releases postings and their charge', () => {
-  const index = new RecallIndex(394); // Two 86-byte parts plus three 74-byte postings.
-  const repeated = [{ start: 0, text: 'alpha alpha' }];
-  expect(index.put('single', [{ start: 0, text: 'alpha bravo' }])).toBe(true);
-  expect(index.put('repeated', repeated)).toBe(true);
-  expect(index.put('over budget', repeated)).toBe(false);
-  expect(index.search('alpha').map(({ key, exact }) => [key, exact])).toEqual([
-    ['repeated', true],
-    ['single', true],
+it('retains titles and new messages under pressure, independent of scan order', () => {
+  const index = new RecallIndex(520);
+  const put = (key: string, text: string, timestamp: number) =>
+    index.put(key, [{ start: 0, text }], timestamp);
+  const title = '["title","room","alpha"]';
+  put('current', 'sector current', 2);
+  put('old', `sector old ${'sample '.repeat(10)}`, 1);
+  expect(index.search('old')[0]?.key).toBe('old');
+  expect(put('new', `sector new ${'sample '.repeat(10)}`, 3)).toBe(true);
+  expect(put(title, 'sector title', 0)).toBe(true);
+  expect(index.search('sector').map(({ key }) => key)).toEqual([title, 'current', 'new']);
+  expect(put('lateold', `sector old ${'sample '.repeat(10)}`, 0)).toBe(false);
+  index.remove('new');
+  expect(index.search('new')).toEqual([]);
+});
+
+it('matches typed prefixes in titles and messages, with whole words first', () => {
+  const index = new RecallIndex();
+  index.put('a', [{ start: 0, text: 'Virtualizer' }]);
+  index.put('["title","room","alpha"]', [{ start: 0, text: 'Virtualizer guide' }]);
+  index.put('z', [{ start: 0, text: 'Virt' }]);
+  expect(index.search('virt').map(({ key, exact }) => [key, exact])).toEqual([
+    ['z', true],
+    ['["title","room","alpha"]', false],
+    ['a', false],
   ]);
-  index.remove('repeated');
-  expect(index.search('alpha').map(({ key }) => key)).toEqual(['single']);
-  expect(index.put('new', repeated)).toBe(true);
+  expect(index.search('virtualiz', true)[0]?.key).toBe('["title","room","alpha"]');
+  expect(index.search('irtual')).toEqual([]);
+  expect(recallMatchRanges('The vírtualizer', new Set(['virtualiz']))).toEqual([[4, 15]]);
+});
+
+it('allows a reverse prefix of at least three characters only for history titles', () => {
+  const index = new RecallIndex();
+  const title = '["title","room","partial"]';
+  index.put('message', [{ start: 0, text: 'Cam conf sheet' }]);
+  index.put(title, [{ start: 0, text: 'Cam conf sheet' }]);
+  index.put('exact', [{ start: 0, text: 'camera config' }]);
+  expect(index.search('camera config').map(({ key }) => key)).toEqual(['exact', title]);
+  expect(index.search('sheets', true)[0]?.key).toBe(title);
+  expect(index.search('coaster')).toEqual([]);
 });
 
 it('finds words within unspaced Chinese and Japanese passages', () => {

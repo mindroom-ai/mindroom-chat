@@ -3914,6 +3914,7 @@
     "coverage": "Indexed rooms: {{rooms}} · Thread titles: {{titles}} · Messages: {{passages}}",
     "semanticCoverage": "Meaning-search chunks: {{count}}",
     "warming": "Searching downloaded history",
+    "indexing": "Indexing downloaded history",
     "partial": "Some older messages are searchable only after a room download.",
     "missingKeys": "Some messages are waiting for encryption keys.",
     "offline": "Showing downloaded history",

@@ -83,6 +83,7 @@ export function startRecallHistory(
   onRemove: (key: string) => void
 ) {
   const worker = createRecallWorker();
+  const budget = (window.matchMedia?.('(max-width: 600px)').matches ? 12 : 64) * 1024 * 1024;
   const controller = new AbortController();
   const { signal } = controller;
   const rooms = new Map<string, RoomScan>();
@@ -99,7 +100,7 @@ export function startRecallHistory(
     scan.encrypted === scan.room.hasEncryptionStateEvent() &&
     isCacheStoreWriteLeaseCurrent(scan.lease);
 
-  const remove = (scan: RoomScan, key: string) => {
+  const remove = (scan: RoomScan, key: string, fromWorker = false) => {
     const entry = entries.get(key);
     if (!entry) return;
     scan.entries.delete(key);
@@ -110,7 +111,7 @@ export function startRecallHistory(
       dependents?.delete(key);
       if (dependents?.size === 0) scan.dependents.delete(id);
     });
-    removes.add(key);
+    if (!fromWorker) removes.add(key);
     onRemove(key);
   };
   const invalidate = (scan: RoomScan, ids: Iterable<string>, coverageChanged = false) => {
@@ -252,17 +253,27 @@ export function startRecallHistory(
     });
     const updates = projected.map((entry) => ({
       key: entry.key,
+      ts: entry.timestamp,
       parts: splitRecallText(entry.text).map(({ start, end }) => ({
         start,
         text: entry.text.slice(start, end),
       })),
     }));
     if (updates.length || removes.size) {
-      const update = worker.send({ action: 'update', removes: [...removes], puts: updates });
+      const update = worker.send({
+        action: 'update',
+        removes: [...removes],
+        puts: updates,
+        budget,
+      });
       removes.clear();
       const result = await update;
       const admitted = new Set(result?.admitted);
-      if (admitted.size !== projected.length || !result) limited = true;
+      if (admitted.size !== projected.length || !result || result.evicted?.length) limited = true;
+      for (const key of result?.evicted ?? []) {
+        const scan = rooms.get(entries.get(key)?.roomId ?? '');
+        if (scan) remove(scan, key, true);
+      }
       if (!roomCurrent(scan) || !batchCurrent()) {
         admitted.forEach((key) => removes.add(key));
         flushRemoves();

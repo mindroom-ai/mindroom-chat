@@ -3914,6 +3914,7 @@
     "coverage": "Dizine eklenen odalar: {{rooms}} · Konu başlıkları: {{titles}} · Mesajlar: {{passages}}",
     "semanticCoverage": "Anlama göre arama parçaları: {{count}}",
     "warming": "İndirilen geçmiş aranıyor",
+    "indexing": "İndirilen geçmiş dizine ekleniyor",
     "partial": "Bazı eski iletileri ancak odanın geçmişini indirdikten sonra aramada bulabilirsin.",
     "missingKeys": "Bazı iletiler şifreleme anahtarlarını bekliyor.",
     "offline": "İndirilen geçmiş gösteriliyor",

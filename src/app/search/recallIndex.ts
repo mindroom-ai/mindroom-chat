@@ -13,13 +13,17 @@ const cjkWords =
     ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
     : undefined;
 const wordPattern = /[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu;
-const tokenize = (passage: string, wanted?: ReadonlySet<string>) => {
+const matchesWord = (word: string, term: string, title: boolean) =>
+  word === term ||
+  (!cjk.test(term) &&
+    (word.startsWith(term) || (title && word.length >= 3 && term.startsWith(word))));
+const tokenize = (passage: string, wanted?: string[], title = false) => {
   const text = passage.normalize('NFKC');
   const terms: string[] = [];
   const ranges: TextRange[] = [];
   const emit = (term: string, start: number, end: number) => {
     if (!wanted) terms.push(term);
-    else if (wanted.has(term)) ranges.push([start, end]);
+    else if (wanted.some((query) => matchesWord(term, query, title))) ranges.push([start, end]);
   };
   for (const { 0: word, index } of text.matchAll(wordPattern)) {
     if (cjkWords && cjk.test(word)) {
@@ -36,93 +40,112 @@ const tokenize = (passage: string, wanted?: ReadonlySet<string>) => {
   return { terms, ranges: originalRanges(passage, spans, length) };
 };
 export const recallTerms = (text: string) => tokenize(text).terms;
-export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>) =>
-  tokenize(passage, terms).ranges;
+export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) =>
+  tokenize(passage, [...terms], title).ranges;
 export const recallQueryTerms = (text: string) =>
   [...new Set(recallTerms(text.slice(0, 2000)))].slice(0, 40);
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
+// Prefer coverage, then exact words, then forward prefixes (at most 40 terms).
+const TERM_MATCH = 4096;
+const EXACT_MATCH = TERM_MATCH + 64;
+const PREFIX_MATCH = TERM_MATCH + 1;
 
-type Part = RecallRank & { length: number; textBytes: number; terms: string[] };
-const partCost = (part: Part) =>
-  64 + part.textBytes + part.terms.reduce((bytes, term) => bytes + 64 + term.length * 2, 0);
+const isTitle = (key: string) => key.startsWith('["title",');
+type Put = { key: string; parts: RecallIndexPart[]; ts: number };
+type Document = { parts: RecallIndexPart[]; size: number; ts: number };
 
-/** The worker keeps postings and lengths, not a second copy of the body. */
+/** Passages keep folded, space-delimited words so matching can scan strings without tokenizing again. */
 export class RecallIndex {
-  private readonly terms = new Map<string, Map<Part, number>>();
-  private readonly docs = new Map<string, Part[]>();
-  private length = 0;
-  private partCount = 0;
+  private readonly docs = new Map<string, Document>();
   private bytes = 0;
 
-  constructor(private readonly budget = 24 * 1024 * 1024) {}
+  constructor(private budget = 64 * 1024 * 1024) {}
 
   remove(key: string) {
-    for (const part of this.docs.get(key) ?? []) {
-      for (const term of part.terms) {
-        const posting = this.terms.get(term)!;
-        posting.delete(part);
-        if (!posting.size) this.terms.delete(term);
-      }
-      this.length -= part.length;
-      this.partCount--;
-      this.bytes -= partCost(part);
-    }
+    this.bytes -= this.docs.get(key)?.size ?? 0;
     this.docs.delete(key);
   }
 
-  put(key: string, parts: RecallIndexPart[]) {
-    this.remove(key);
-    const next = parts.map(({ start, text }) => {
-      const tokens = recallTerms(text);
-      const counts = new Map<string, number>();
-      for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
-      const terms = [...counts.keys()];
-      const part = { key, start, length: tokens.length, textBytes: text.length * 2, terms };
-      return { part, counts };
-    });
-    const size = next.reduce((sum, { part }) => sum + partCost(part), 0);
-    if (this.bytes + size > this.budget) return false;
-    this.bytes += size;
-    this.docs.set(
-      key,
-      next.map(({ part }) => part)
-    );
-    for (const { part, counts } of next) {
-      this.length += part.length;
-      this.partCount++;
-      for (const [term, count] of counts) {
-        const postings = this.terms.get(term) ?? new Map();
-        this.terms.set(term, postings);
-        postings.set(part, count);
+  put(key: string, parts: RecallIndexPart[], ts = 0) {
+    return this.update([{ key, parts, ts }]).admitted.length > 0;
+  }
+
+  update(puts: Put[], budget = this.budget) {
+    this.budget = budget;
+    for (const { key, parts, ts } of puts) {
+      this.remove(key);
+      const folded = parts.map(({ start, text }) => ({
+        start,
+        text: ['', ...recallTerms(text), ''].join(' '),
+      }));
+      const size = 2 * key.length + folded.reduce((n, { text }) => n + 64 + 2 * text.length, 0);
+      if (size > budget && !isTitle(key)) continue;
+      this.docs.set(key, { parts: folded, size, ts });
+      this.bytes += size;
+    }
+    const evicted: string[] = [];
+    if (this.bytes > budget) {
+      const oldest = [...this.docs]
+        .filter(([key]) => !isTitle(key))
+        .sort(([a, x], [b, y]) => x.ts - y.ts || order(a, b));
+      for (const [key] of oldest) {
+        if (this.bytes <= budget) break;
+        this.remove(key);
+        evicted.push(key);
       }
     }
-    return true;
+    return { admitted: puts.flatMap(({ key }) => (this.docs.has(key) ? [key] : [])), evicted };
   }
 
   search(query: string, titlesOnly = false): RecallRank[] {
-    const terms = recallQueryTerms(query);
-    const average = Math.max(1, this.length / Math.max(1, this.partCount));
-    const scores = new Map<Part, number>();
-    for (const term of terms) {
-      const postings = this.terms.get(term);
-      if (!postings) continue;
-      const idf = Math.log1p((this.partCount - postings.size + 0.5) / (postings.size + 0.5));
-      for (const [part, count] of postings) {
-        if (titlesOnly && !part.key.startsWith('["title",')) continue;
-        const normalization = 1.2 * (0.25 + (0.75 * part.length) / average);
-        scores.set(part, (scores.get(part) ?? 0) + (idf * count * 2.2) / (count + normalization));
+    const terms = recallQueryTerms(query).map((term) => {
+      const forward = !cjk.test(term);
+      return {
+        needle: forward ? ` ${term}` : ` ${term} `,
+        exact: ` ${term} `,
+        forward,
+        reverse: forward
+          ? Array.from(
+              { length: Math.max(0, term.length - 3) },
+              (_, i) => ` ${term.slice(0, i + 3)} `
+            )
+          : [],
+      };
+    });
+    if (!terms.length) return [];
+    const winners: (RecallRank & { score: number })[] = [];
+    for (const [key, { parts }] of this.docs) {
+      const title = isTitle(key);
+      if (titlesOnly && !title) continue;
+      let best = 0;
+      let start = 0;
+      for (const part of parts) {
+        let score = 0;
+        for (const { needle, exact, forward, reverse } of terms) {
+          const at = part.text.indexOf(needle);
+          if (at >= 0) {
+            score +=
+              !forward || part.text[at + needle.length] === ' ' || part.text.includes(exact, at + 1)
+                ? EXACT_MATCH
+                : PREFIX_MATCH;
+          } else if (title && reverse.some((short) => part.text.includes(short)))
+            score += TERM_MATCH;
+        }
+        if (score > best) {
+          best = score;
+          start = part.start;
+        }
       }
+      if (best)
+        winners.push({
+          key,
+          start,
+          score: best,
+          exact: terms.length === 1 && best === EXACT_MATCH,
+        });
     }
-    const winners = new Map<string, RecallRank & { score: number }>();
-    const exact = terms.length === 1;
-    for (const [part, score] of scores) {
-      if (score > (winners.get(part.key)?.score ?? 0))
-        winners.set(part.key, { key: part.key, start: part.start, score, exact });
-    }
-    return [...winners.values()]
-      .sort((a, b) => b.score - a.score || order(a.key, b.key))
-      .slice(0, limit);
+    return winners.sort((a, b) => b.score - a.score || order(a.key, b.key)).slice(0, limit);
   }
 }
 

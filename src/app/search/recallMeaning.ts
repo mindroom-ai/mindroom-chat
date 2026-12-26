@@ -120,9 +120,13 @@ export function createRecallMeaning(
       remember(row);
     };
 
+    const ordered = [...pending.values()].sort(
+      (a, b) => Number(b.kind === 'title') - Number(a.kind === 'title') || b.timestamp - a.timestamp
+    );
     const select = () => {
       const parts: Member[] = [];
-      for (const entry of pending.values()) {
+      for (const entry of ordered) {
+        if (pending.get(entry.key) !== entry) continue;
         if (!guard(entry)) {
           forgetPending(entry);
           continue;

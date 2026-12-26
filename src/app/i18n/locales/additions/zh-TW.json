@@ -3788,6 +3788,7 @@
     "coverage": "已索引的房間：{{rooms}} · 討論串標題：{{titles}} · 訊息：{{passages}}",
     "semanticCoverage": "語意搜尋片段：{{count}}",
     "warming": "正在搜尋已下載的記錄",
+    "indexing": "正在為已下載的記錄建立索引",
     "partial": "部分較早的訊息要等下載房間記錄後才能搜尋到。",
     "missingKeys": "部分訊息正在等待加密金鑰。",
     "offline": "正在顯示已下載的記錄",
