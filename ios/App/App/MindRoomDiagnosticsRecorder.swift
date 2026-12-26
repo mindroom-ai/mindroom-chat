@@ -155,8 +155,8 @@ final class MindRoomDiagnosticsRecorder {
             return true
         }
         let uptime = ProcessInfo.processInfo.systemUptime
-        // Allow one second of bridge timing jitter, but don't let reloads or toggles flood notifyd.
-        guard uptime - (lastWebKitMemoryRequestUptime ?? -.infinity) >= 59 else { return true }
+        // Allow a late bridge sample without letting reloads or toggles flood notifyd.
+        guard uptime - (lastWebKitMemoryRequestUptime ?? -.infinity) >= 50 else { return true }
         lastWebKitMemoryRequestUptime = uptime
         // The Darwin notify center is system-wide. Post only WebKit's statistics request.
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),

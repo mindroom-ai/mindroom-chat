@@ -1,4 +1,5 @@
 import Capacitor
+import Darwin
 import Foundation
 import WebKit
 import XCTest
@@ -146,6 +147,33 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertEqual(snapshot.events.last?.sequence, 130)
         XCTAssertEqual(snapshot.droppedEventCount, 2)
         XCTAssertLessThanOrEqual(try JSONEncoder().encode(snapshot).count, 64 * 1_024)
+    }
+
+    @MainActor
+    func testOnlyEligibleResourceSamplesPostWebKitStatistics() async throws {
+        let store = makeStore(directory: try temporaryDirectory(), sessionId: firstSession)
+        let recorder = MindRoomDiagnosticsRecorder(store: store)
+        let webView = WKWebView()
+        let start = expectation(description: "Start posts a WebKit statistics request")
+        let extra = expectation(description: "Immediate interval and hidden do not post")
+        extra.isInverted = true
+        var first = true
+        var token: Int32 = 0
+        let status = notify_register_dispatch("com.apple.WebKit.logMemStats", &token, .main) { _ in
+            if first { first = false; start.fulfill() } else { extra.fulfill() }
+        }
+        guard status == 0 else { return XCTFail("Could not observe Darwin notifications: \(status)") }
+        defer { notify_cancel(token) }
+        func sample(_ reason: String) -> [String: Any] { ["reason": reason, "gauges": ["dom_nodes": 1]] }
+        XCTAssertTrue(recorder.recordResourceSample(sample("start"), from: webView))
+        await fulfillment(of: [start], timeout: 3)
+        XCTAssertTrue(recorder.recordResourceSample(sample("interval"), from: webView))
+
+        // Seed a valid hidden sample without starting the recorder's throttle.
+        let unthrottled = MindRoomDiagnosticsRecorder(store: store)
+        XCTAssertTrue(unthrottled.resourceHistory.recordSample(sample("start"), from: webView))
+        XCTAssertTrue(unthrottled.recordResourceSample(sample("hidden"), from: webView))
+        await fulfillment(of: [extra], timeout: 0.4)
     }
 
     // The rollback reader ignores additive fields, but rejects empty resources and unknown v1 gauges.

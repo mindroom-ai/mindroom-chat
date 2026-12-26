@@ -84,15 +84,16 @@ struct MindRoomWebKitMemory: Codable, Equatable {
 
         func keep(_ reading: Reading, headered: Bool = false) {
             guard !reading.metrics.isEmpty, reading.source != .debug || evidence.isAttributed else { return }
-            // A Websam-only anchor groups readings but is not enough for heap to replace a nearby footprint.
+            // Partial debug and Websam-only dumps cannot replace a nearby footprint.
             let nearFootprint = summary.map { $0.footprint != nil && $0.ageMs - reading.ageMs <= 2_000 } ?? false
-            if reading.footprint != nil || (reading.heap != nil && (headered || !nearFootprint)) { summary = reading }
+            let canUseHeap = !nearFootprint || (headered && reading.source != .debug)
+            if reading.footprint != nil || (reading.heap != nil && canUseHeap) { summary = reading }
             guard evidence.isAttributed else { return }
             total += 1
             if reading.source == .debug {
-                // Keep the earliest debug dump per minute without displacing any other source.
+                // Keep the closest debug dump to exit in band zero, and the earliest in older bands.
                 let bucket = min(debugBucketCount - 1, reading.ageMs / debugBucketMs)
-                if debug[bucket] == nil { debug[bucket] = reading }
+                if bucket == 0 || debug[bucket] == nil { debug[bucket] = reading }
                 return
             }
             recent.append(reading)
@@ -177,8 +178,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
             if active?.anchor == .entry { finish() }
         }
         finish()
-        let retained = (older.keys.sorted(by: >).compactMap { older[$0] } + recent + debug.values)
-            .sorted { $0.ageMs > $1.ageMs }
+        let retained = (older.values + recent + debug.values).sorted { $0.ageMs > $1.ageMs }
         return (evidence.isAttributed ? Self(readings: retained, omittedCount: total - retained.count) : nil, summary)
     }
 

@@ -593,6 +593,31 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertTrue(trail.isValid)
     }
 
+    func testLatestMinuteKeepsTheDebugBreakdownClosestToExit() {
+        let logs = [66, 65, 55, 5].map {
+            log("WebContent[123] WebKit memory usage statistics at time of debug notification:\n" +
+                "phys_footprint_mb: \($0)", at: -Double($0), category: "MemoryPressure")
+        }
+        let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        let trail = details(logs + [exit]).webContentMemory
+        XCTAssertEqual(trail?.readings.map(\.ageMs), [66_000, 5_000])
+        XCTAssertEqual(trail?.omittedCount, 2)
+    }
+
+    func testDebugBreakdownWithoutFootprintPreservesRecentSummary() {
+        let state = details([
+            log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 48\njavascript_gc_heap_capacity_mb: 12",
+                at: -2, category: "PerformanceLogging"),
+            log("WebContent[123] WebKit memory usage statistics at time of debug notification:\n" +
+                "javascript_gc_heap_capacity_mb: 32", at: -1, category: "MemoryPressure"),
+            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        ])
+        XCTAssertEqual(state.webContentMemory?.readings.last?.source, .debug)
+        XCTAssertEqual(state.webContentFootprintMb, 48)
+        XCTAssertEqual(state.webContentJsHeapMb, 12)
+        XCTAssertEqual(state.webContentFootprintAgeMs, 2_000)
+    }
+
     func testStandaloneFootprintsAreFreshAndNeverInheritHeapOrUseAnotherPID() {
         let priorLogs = [
             log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 42\njavascript_gc_heap_capacity_mb: 12",
