@@ -8,6 +8,7 @@ import {
 } from './roomTimelineNavigationController';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -60,7 +61,7 @@ describe('useRoomTimelineNavigationController', () => {
     ];
     const previous: Timeline = {
       linkedTimelines: [room.getLiveTimeline()],
-      window: anchorTimelineWindow(rows, { start: 0, end: 2 }, true, true),
+      window: anchorTimelineWindow(captureTimelineRows(rows), { start: 0, end: 2 }, true, true),
     };
     let jumped = previous;
     const { controller } = renderController({

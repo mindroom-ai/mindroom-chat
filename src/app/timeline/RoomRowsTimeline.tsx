@@ -663,9 +663,10 @@ export function RoomRowsTimeline({
     showThreadRepliesInRoom,
     state.renderableEvents,
   ]);
+  const anchorRows = { ...state.anchorRows, rows: loadedRoomRows };
   useCommitRoomWindow(
     timeline,
-    loadedRoomRows,
+    anchorRows,
     threadIndex.roomThreadFilterActive ? undefined : loadedRange,
     stateRange,
     state.liveTimelineLinked,
@@ -834,7 +835,7 @@ export function RoomRowsTimeline({
   const { paginator, settledRoomPage, getRoomRowElement } = useRoomWindowPaginator({
     alive,
     roomRows,
-    loadedRows: loadedRoomRows,
+    anchorRows,
     timeline,
     liveTimelineLinked: state.liveTimelineLinked,
     classic: showThreadRepliesInRoom,

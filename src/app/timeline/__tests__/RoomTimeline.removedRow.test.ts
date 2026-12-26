@@ -16,6 +16,7 @@ import {
   matrixClientMock,
   roomTimelineVirtualizerState,
   scrollType,
+  settingsState,
   type ViewModeControl,
   virtualPaginatorState,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -420,7 +421,7 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     act(() => renderer.unmount());
   });
 
-  it.each(['visible', 'hidden'] as const)(
+  it.each(['visible', 'hidden', 'hidden with a filter change'] as const)(
     'keeps a historical window when its pending last row moves to live while %s',
     async (mode) => {
       const events = makeEvents(260);
@@ -434,11 +435,22 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       const emit = keepEveryListener(room);
       const { RoomTimeline } = await import('../RoomTimeline');
       const Controlled = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const resumeRanges: Array<{ start: number; end: number }> = [];
       const tree = (activityMode: 'visible' | 'hidden') =>
         // eslint-disable-next-line react/no-children-prop -- Activity requires children in its props type.
         React.createElement(React.Activity, {
           mode: activityMode,
-          children: React.createElement(Controlled, { room }),
+          children: React.createElement(
+            React.Profiler,
+            {
+              id: 'room window',
+              onRender: () => {
+                const range = virtualPaginatorState.lastOptions?.range;
+                if (activityMode === 'visible' && range) resumeRanges.push(range);
+              },
+            },
+            React.createElement(Controlled, { room })
+          ),
         });
       let renderer!: ReturnType<typeof create>;
       await act(async () => {
@@ -455,7 +467,14 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       const shown = getRenderedEventIds(renderer);
       expect(shown[0]).toBe('$e40');
       expect(shown.at(-1)).toBe('~sending');
-      if (mode === 'hidden') await show('hidden');
+      if (mode !== 'visible') await show('hidden');
+      if (mode === 'hidden with a filter change') {
+        const readRows = vi.spyOn(live, 'getEvents');
+        settingsState.showHiddenEvents = true;
+        await show('hidden');
+        expect(readRows).toHaveBeenCalled();
+      }
+      resumeRanges.length = 0;
 
       act(() => {
         removeFromTimeline(emit, room, live, pending);
@@ -463,7 +482,13 @@ describe('RoomTimeline rows that leave the room timeline', () => {
         events.push(pending);
         emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
       });
-      if (mode === 'hidden') await show('visible');
+      if (mode !== 'visible') await show('visible');
+      expect(resumeRanges.length).toBeGreaterThan(0);
+      for (const range of resumeRanges) {
+        expect(range.start).toBe(40);
+        // The old projection can still show its 41st row before reconnect reads the SDK.
+        expect([80, 81]).toContain(range.end);
+      }
       expect(getRenderedEventIds(renderer)).toEqual(shown.slice(0, -1));
       act(() => renderer.unmount());
     }

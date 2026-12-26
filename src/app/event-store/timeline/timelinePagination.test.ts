@@ -2,6 +2,7 @@ import { Direction, EventStatus, MatrixEvent, type EventTimeline } from 'matrix-
 import { describe, expect, it } from 'vitest';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
   getEmptyTimeline,
   getFocusedRoomEventIndex,
@@ -48,7 +49,7 @@ describe('timeline pagination helpers', () => {
   it('opens at the bounded newest rows when no anchors survive', () => {
     expect(shown(rows)).toEqual(['$last', '$new']);
     expect(shown(rows.slice(0, 1))).toEqual(['$old']);
-    const window = anchorTimelineWindow(rows, { start: 1, end: 3 }, false);
+    const window = anchorTimelineWindow(captureTimelineRows(rows), { start: 1, end: 3 }, false);
     expect(shown([rows[0]!, ...rows.slice(3)], window)).toEqual(['$last', '$new']);
     expect(shown([], window)).toEqual([]);
   });
@@ -56,7 +57,7 @@ describe('timeline pagination helpers', () => {
   it.each([false, true])(
     'keeps the opposite edge and takes the nearest survivors in chain order (Classic: %s)',
     (classic) => {
-      const window = anchorTimelineWindow(rows, { start: 1, end: 4 }, false);
+      const window = anchorTimelineWindow(captureTimelineRows(rows), { start: 1, end: 4 }, false);
       expect(
         shown(
           rows.filter((row) => row !== rows[1]),
@@ -84,7 +85,11 @@ describe('timeline pagination helpers', () => {
       own.setTxnId('local-1');
       if (echoInBatch) own.setStatus(EventStatus.SENDING);
       const latest = makeEvent('$latest');
-      const window = anchorTimelineWindow([old, own, latest], { start: 1, end: 3 }, true);
+      const window = anchorTimelineWindow(
+        captureTimelineRows([old, own, latest]),
+        { start: 1, end: 3 },
+        true
+      );
 
       if (echoInBatch) own.handleRemoteEcho({ event_id: '$own' });
       const membership = new MatrixEvent({ type: 'm.room.member', event_id: '$membership' });
@@ -102,14 +107,22 @@ describe('timeline pagination helpers', () => {
     outside.setStatus(EventStatus.SENDING);
     first.setStatus(EventStatus.SENDING);
     const latest = makeEvent('$latest');
-    const window = anchorTimelineWindow([outside, first, latest], { start: 1, end: 3 }, true);
+    const window = anchorTimelineWindow(
+      captureTimelineRows([outside, first, latest]),
+      { start: 1, end: 3 },
+      true
+    );
 
     outside.handleRemoteEcho({ event_id: '$echo' });
     expect(shown([first, latest, outside], window)).toEqual(['~first', '$latest', '$echo']);
   });
 
   it('does not import a detached context tail until the reader pages into it', () => {
-    const window = anchorTimelineWindow(rows.slice(0, -1), { start: 1, end: 4 }, false);
+    const window = anchorTimelineWindow(
+      captureTimelineRows(rows.slice(0, -1)),
+      { start: 1, end: 4 },
+      false
+    );
     expect(shown(rows, window, false)).toEqual(['$first', '$middle', '$last']);
     expect(shown(rows, window)).toEqual(['$first', '$middle', '$last']);
   });

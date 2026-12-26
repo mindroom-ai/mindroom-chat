@@ -1,5 +1,6 @@
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
 } from '../event-store/timeline/timelinePagination';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
@@ -167,7 +168,7 @@ it('keeps both Classic boundary rows through merged replies, including after a p
   const rows = ['$a', '$b', '$c', '$d'].map((id) => event(id, 0));
   const merged = ['$old', '$r1', '$r2', '$a', '$b', '$c', '$d', '$new'].map((id) => event(id, 0));
   const shown = (start: number, source = merged) => {
-    const window = anchorTimelineWindow(rows, { start, end: 3 }, false, true);
+    const window = anchorTimelineWindow(captureTimelineRows(rows), { start, end: 3 }, false, true);
     const range = resolveTimelineWindow(window, source, false, 3, true);
     return source.slice(range.start, range.end).map((row) => row.getId());
   };

@@ -30,6 +30,7 @@ import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -105,7 +106,7 @@ const anchored = (
 ): Timeline => ({
   linkedTimelines,
   window: anchorTimelineWindow(
-    linkedTimelines.flatMap((part) => part.getEvents()),
+    captureTimelineRows(linkedTimelines.flatMap((part) => part.getEvents())),
     { start, end },
     live
   ),
@@ -276,7 +277,7 @@ const makeSentinelWindow = (
     const { paginator, settledRoomPage } = useRoomWindowPaginator({
       alive: () => true,
       roomRows: rows,
-      loadedRows: rows,
+      anchorRows: captureTimelineRows(rows),
       timeline,
       liveTimelineLinked: liveLinked,
       classic,

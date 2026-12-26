@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decryptAllTimelineEvent } from '../matrix/room';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
   type TimelineRange,
   type RecalibrateFilterOpts,
@@ -135,7 +136,7 @@ const makeClient = () => {
 const windowOver = (timelines: FakeTimeline[], range: TimelineRange): Timeline => ({
   linkedTimelines: timelines.map(sdk),
   window: anchorTimelineWindow(
-    timelines.flatMap((part) => part.events),
+    captureTimelineRows(timelines.flatMap((part) => part.events)),
     range,
     false
   ),

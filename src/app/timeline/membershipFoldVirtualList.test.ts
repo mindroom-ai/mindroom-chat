@@ -4,6 +4,7 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
   type TimelineRange,
 } from '../event-store/timeline/timelinePagination';
@@ -97,7 +98,7 @@ const roomList = (initial: {
   leadingTilePx?: number;
 }) => {
   let { loaded } = initial;
-  const window = anchorTimelineWindow(loaded, initial.stateRange, true);
+  const window = anchorTimelineWindow(captureTimelineRows(loaded), initial.stateRange, true);
   const leadingOffset = initial.leadingTilePx === undefined ? 0 : 1;
   const openIds = new Set<string>();
   const pinnedIds = new Set<string>();

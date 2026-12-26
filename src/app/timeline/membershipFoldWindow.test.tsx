@@ -12,6 +12,7 @@ import {
 } from './roomTimelinePaginationWindow';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -209,7 +210,7 @@ function RoomWindow({
   const liveTimelineLinked = !chain?.getPaginationToken(Direction.Forward);
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: [],
-    window: anchorTimelineWindow(loaded, initialRange, liveTimelineLinked),
+    window: anchorTimelineWindow(captureTimelineRows(loaded), initialRange, liveTimelineLinked),
   });
   const entries = useMemo(
     () => loaded.map((event, absoluteIndex) => ({ event, absoluteIndex })),
@@ -269,7 +270,7 @@ function RoomWindow({
   });
   useCommitRoomWindow(
     timeline,
-    loaded,
+    captureTimelineRows(loaded),
     loadedRange,
     stateRange,
     liveTimelineLinked,
@@ -279,7 +280,7 @@ function RoomWindow({
   const { paginator, settledRoomPage } = useRoomWindowPaginator({
     alive: () => true,
     roomRows,
-    loadedRows: loaded,
+    anchorRows: captureTimelineRows(loaded),
     timeline,
     liveTimelineLinked,
     roomRowsRef,

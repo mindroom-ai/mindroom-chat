@@ -1,6 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import {
+  isSilentRunAuditCandidate,
+  isSilentScheduledEvent,
+} from '../../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { getLinkedTimelines } from './linkedTimelines';
 import { isRoomTimelineAtLiveEnd } from './timelineScrollUtils';
@@ -100,23 +103,47 @@ export const getLinkedTimelinesEventAbsoluteIndex = (
 export const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean =>
   a === b || (a.length === b.length && a.every((timeline, index) => timeline === b[index]));
 
+/** Capture mutable SDK facts when the row order is read, not when it is committed. */
+export const captureTimelineRows = (rows: MatrixEvent[], timeline?: Timeline) => {
+  const previous = timeline && committedTimelineWindow(timeline.window);
+  // Only remember audits waiting for keys at open, not those introduced by later pages.
+  const audits =
+    previous?.awaitingAudits ??
+    (!previous?.anchors.length
+      ? timeline?.linkedTimelines.flatMap((part) => part.getEvents())
+      : undefined);
+  return {
+    rows,
+    pending: new Set(rows.filter((row) => row.status)),
+    awaitingAudits: audits?.filter(
+      (row) =>
+        isSilentRunAuditCandidate(row.event) &&
+        row.isEncrypted() &&
+        (!row.getClearContent() || row.isDecryptionFailure())
+    ),
+  };
+};
+
+export type TimelineRows = ReturnType<typeof captureTimelineRows>;
+
 export const anchorTimelineWindow = (
-  rows: MatrixEvent[],
+  { rows, pending }: TimelineRows,
   range: TimelineRange,
   liveLinked: boolean,
   classic?: boolean
 ): TimelineWindow => {
   const anchors = rows.slice(range.start, range.end);
-  const pendingStart = anchors[0]?.status;
-  const pendingEnd = anchors.at(-1)?.status;
+  const isPending = (row: MatrixEvent | undefined) => row !== undefined && pending.has(row);
+  const pendingStart = isPending(anchors[0]);
+  const pendingEnd = isPending(anchors.at(-1));
   const stableNeighbor = (i: number, step: 1 | -1) => {
-    while (rows[i]?.status) i += step;
+    while (isPending(rows[i])) i += step;
     return rows[i];
   };
   return {
     anchors,
     followEnd: isRoomTimelineAtLiveEnd(liveLinked, range.end >= rows.length),
-    pending: pendingStart || pendingEnd ? anchors.filter((row) => row.status) : undefined,
+    pending: pendingStart || pendingEnd ? anchors.filter(isPending) : undefined,
     beforePendingStart: pendingStart ? stableNeighbor(range.start - 1, -1) : undefined,
     afterPendingEnd: pendingEnd ? stableNeighbor(range.end, 1) : undefined,
     classic: classic || undefined,

@@ -34,6 +34,7 @@ import {
   shownTimelineWindows,
   type RecalibrateFilterOpts,
   type Timeline,
+  type TimelineRows,
 } from '../event-store/timeline/timelinePagination';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
@@ -44,7 +45,6 @@ import {
   THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS,
 } from '../event-store/cache/preloadSettings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { isSilentRunAuditCandidate } from '../matrix/protocol/silentScheduleRun';
 
 /**
  * The room timeline mounts a window bounded by message anchors. Scrolling can widen it or page in
@@ -62,44 +62,27 @@ const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
 export const canPageRoom = (edge: EventTimeline | undefined, direction: Direction): boolean =>
   roomPageEdge(edge, direction) != null;
 
-const needsRoomAuditKey = (row: MatrixEvent): boolean =>
-  isSilentRunAuditCandidate(row.event) &&
-  row.isEncrypted() &&
-  (!row.getClearContent() || row.isDecryptionFailure());
-
 /** Remember the rows shown; update state only if a fold widened the window. */
 export const useCommitRoomWindow = (
   shown: Timeline,
-  rows: MatrixEvent[],
+  projection: TimelineRows,
   range: ItemRange | undefined,
   resolved: ItemRange,
   liveLinked: boolean,
   classic: boolean,
   setTimeline: SetTimeline
 ) => {
-  const captured = useRef<{ window: Timeline['window']; rows: MatrixEvent[]; range: ItemRange }>(
-    undefined
-  );
+  const window = range && anchorTimelineWindow(projection, range, liveLinked, classic);
+  const { awaitingAudits } = projection;
+  if (
+    window &&
+    awaitingAudits?.length &&
+    (window.followEnd || committedTimelineWindow(shown.window).awaitingAudits)
+  ) {
+    window.awaitingAudits = awaitingAudits;
+  }
   useLayoutEffect(() => {
-    const last = captured.current;
-    // Activity can reconnect this effect before rows are reread from the mutable SDK.
-    if (
-      !range ||
-      (last?.window === shown.window && last.rows === rows && sameRange(last.range, range))
-    )
-      return;
-    captured.current = { window: shown.window, rows, range };
-    const window = anchorTimelineWindow(rows, range, liveLinked, classic);
-    const previous = committedTimelineWindow(shown.window);
-    // Like the old live window, reveal audits waiting for keys at open, not backfilled audits.
-    // A page chooses a new boundary, so it does not inherit the opening exception.
-    const awaiting =
-      previous.awaitingAudits ??
-      (!previous.anchors.length && window.followEnd
-        ? shown.linkedTimelines.flatMap((part) => part.getEvents())
-        : []);
-    const awaitingAudits = awaiting.filter(needsRoomAuditKey);
-    if (awaitingAudits.length) window.awaitingAudits = awaitingAudits;
+    if (!window || !range) return;
     shownTimelineWindows.set(shown.window, window);
     // Only fold widening changes the window already shown enough to require a state update.
     if (sameRange(range, resolved)) return;
@@ -109,7 +92,7 @@ export const useCommitRoomWindow = (
         ? { ...current, window }
         : current
     );
-  }, [classic, liveLinked, range, resolved, rows, setTimeline, shown]);
+  }, [range, resolved, setTimeline, shown, window]);
 };
 
 /**
@@ -211,7 +194,7 @@ const loadedEdgeEventId = (timeline: EventTimeline, back: boolean): string | und
 export const useRoomWindowPaginator = (o: {
   alive: () => boolean;
   roomRows: MatrixEvent[];
-  loadedRows: MatrixEvent[];
+  anchorRows: TimelineRows;
   timeline: Timeline;
   liveTimelineLinked: boolean;
   classic?: boolean;
@@ -244,7 +227,7 @@ export const useRoomWindowPaginator = (o: {
     paginateRoom,
     roomRowsRef,
     suppressFocusPaginationRef,
-    loadedRows,
+    anchorRows,
     timeline,
     liveTimelineLinked,
     classic,
@@ -254,14 +237,14 @@ export const useRoomWindowPaginator = (o: {
     const loadedRangeOf = loadedRangeOfRef.current;
     const forward = !!pagedFrom && next.end > pagedFrom.end;
     const window = anchorTimelineWindow(
-      loadedRows,
+      anchorRows,
       loadedRangeOf(next),
       liveTimelineLinked,
       classic
     );
     setTimeline((current) => {
       const resolve = (source: Timeline['window']) =>
-        resolveTimelineWindow(source, loadedRows, liveTimelineLinked, windowLimit, classic);
+        resolveTimelineWindow(source, anchorRows.rows, liveTimelineLinked, windowLimit, classic);
       if (
         !forward ||
         (sameTimelines(current.linkedTimelines, timeline.linkedTimelines) &&

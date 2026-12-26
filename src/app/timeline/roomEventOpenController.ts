@@ -33,6 +33,7 @@ import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getEmptyTimeline,
   anchorTimelineWindow,
+  captureTimelineRows,
   getInitialTimeline,
   getLiveTimeline,
   type RecalibrateFilterOpts,
@@ -243,6 +244,7 @@ export const useRoomEventOpenController = (opts: {
         showThreadRepliesInRoom: classic,
       });
       const loadedRenderableEvents = renderableEntries.map(({ event }) => event);
+      const anchorRows = captureTimelineRows(loadedRenderableEvents);
       const loadedThreadReplyCountMap = buildVisibleThreadReplyCountMap(
         linkedTimelines.flatMap((timeline) => timeline.getEvents()),
         o.room
@@ -304,7 +306,7 @@ export const useRoomEventOpenController = (opts: {
         linkedTimelines,
         ...(cachedPermalink && { cachedPermalinkEventId: evtId }),
         window: anchorTimelineWindow(
-          loadedRenderableEvents,
+          anchorRows,
           range,
           linkedTimelines.includes(getLiveTimeline(o.room)),
           classic

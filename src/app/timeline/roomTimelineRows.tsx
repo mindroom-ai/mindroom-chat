@@ -41,10 +41,11 @@ import type { AttachmentSendRows } from './attachmentSendRows';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import { getRoomRowEntries } from './roomTimelineClassicRows';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
-import type {
-  RecalibrateFilterOpts,
-  Timeline,
-  TimelineRange,
+import {
+  captureTimelineRows,
+  type RecalibrateFilterOpts,
+  type Timeline,
+  type TimelineRange,
 } from '../event-store/timeline/timelinePagination';
 import {
   DAY_DIVIDER_ESTIMATE_PX,
@@ -89,15 +90,16 @@ const NEVER_HIDDEN = () => false;
  */
 export const useRoomRowEntries = (filterOpts: RecalibrateFilterOpts, timeline: Timeline) => {
   const trustVersion = useAgentTrustVersion(filterOpts.room.roomId);
-  const { roomEntryCount, renderableEventEntries } = useMemo(() => {
+  return useMemo(() => {
     void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
-    return getRoomRowEntries(timeline.linkedTimelines, filterOpts);
+    const entries = getRoomRowEntries(timeline.linkedTimelines, filterOpts);
+    const renderableEvents = entries.renderableEventEntries.map(({ event }) => event);
+    return {
+      ...entries,
+      renderableEvents,
+      anchorRows: captureTimelineRows(renderableEvents, timeline),
+    };
   }, [filterOpts, timeline, trustVersion]);
-  const renderableEvents = useMemo(
-    () => renderableEventEntries.map(({ event }) => event),
-    [renderableEventEntries]
-  );
-  return { renderableEventEntries, renderableEvents, roomEntryCount };
 };
 
 /**

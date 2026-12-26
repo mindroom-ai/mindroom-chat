@@ -40,6 +40,7 @@ import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/
 import {
   getInitialTimeline,
   anchorTimelineWindow,
+  captureTimelineRows,
   resolveTimelineWindow,
 } from '../event-store/timeline/timelinePagination';
 import {
@@ -251,7 +252,15 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       )
         committedRows.push(shown);
     });
-    useCommitRoomWindow(timeline, rows, range, range, true, false, setTimeline);
+    useCommitRoomWindow(
+      timeline,
+      captureTimelineRows(rows, timeline),
+      range,
+      range,
+      true,
+      false,
+      setTimeline
+    );
     return { paginate, timeline, setTimeline, shown };
   });
   return { ...hook, committedRows, setUnreadInfo, markExpansion, scrollToBottomRef };
@@ -545,7 +554,7 @@ describe('silent scheduled audits', () => {
     act(() =>
       result.current.setTimeline((timeline) => ({
         ...timeline,
-        window: anchorTimelineWindow(existing, { start: 0, end: 100 }, true),
+        window: anchorTimelineWindow(captureTimelineRows(existing), { start: 0, end: 100 }, true),
       }))
     );
     let page!: Promise<void>;

@@ -11,6 +11,7 @@ import {
 } from './roomTimelinePaginationWindow';
 import {
   anchorTimelineWindow,
+  captureTimelineRows,
   committedTimelineWindow,
   resolveTimelineWindow,
   type Timeline,
@@ -102,7 +103,7 @@ function RoomWindow({
 }: RoomWindowProps) {
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: [],
-    window: anchorTimelineWindow(rows, initialRange, true),
+    window: anchorTimelineWindow(captureTimelineRows(rows), initialRange, true),
   });
   const activeTimelineRange = resolveTimelineWindow(timeline.window, rows, true, windowLimit);
   const roomRowsRef = useLatestRef(rows);
@@ -122,7 +123,7 @@ function RoomWindow({
   });
   useCommitRoomWindow(
     timeline,
-    rows,
+    captureTimelineRows(rows),
     activeTimelineRange,
     activeTimelineRange,
     true,
@@ -132,7 +133,7 @@ function RoomWindow({
   const { paginator } = useRoomWindowPaginator({
     alive: () => true,
     roomRows: rows,
-    loadedRows: rows,
+    anchorRows: captureTimelineRows(rows),
     timeline,
     liveTimelineLinked: true,
     roomRowsRef,
@@ -211,7 +212,15 @@ it('does not recapture a pending boundary when StrictMode replays its layout eff
   const shown: Timeline = { linkedTimelines: [], window: { anchors: [], followEnd: true } };
   function Host() {
     useLayoutEffect(() => () => pending.setStatus(null), []);
-    useCommitRoomWindow(shown, rows, range, range, true, false, () => undefined);
+    useCommitRoomWindow(
+      shown,
+      captureTimelineRows(rows),
+      range,
+      range,
+      true,
+      false,
+      () => undefined
+    );
     return null;
   }
   let renderer: ReactTestRenderer | undefined;
@@ -233,7 +242,7 @@ it('rejects a fold state update to a different chain but still records what was 
   function Host() {
     useCommitRoomWindow(
       shown,
-      rows,
+      captureTimelineRows(rows),
       { start: 0, end: 3 },
       { start: 1, end: 3 },
       true,
@@ -388,7 +397,7 @@ function RoomChainWindow({ chain, rows, paginateRoom, handles }: ChainProps) {
   const [scroller] = useState(roomScrollerWithBackSentinel);
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: chain,
-    window: anchorTimelineWindow(rows, { start: 0, end: rows.length }, true),
+    window: anchorTimelineWindow(captureTimelineRows(rows), { start: 0, end: rows.length }, true),
   });
   const activeTimelineRange = resolveTimelineWindow(timeline.window, rows, true, 200);
   const roomRowsRef = useLatestRef(rows);
@@ -400,7 +409,7 @@ function RoomChainWindow({ chain, rows, paginateRoom, handles }: ChainProps) {
   const { paginator, settledRoomPage } = useRoomWindowPaginator({
     alive: () => true,
     roomRows: rows,
-    loadedRows: rows,
+    anchorRows: captureTimelineRows(rows),
     timeline,
     liveTimelineLinked: true,
     roomRowsRef,
@@ -468,7 +477,7 @@ describe('a back page whose rows show before it settles', () => {
       renderer?.update(element(6));
       handles.setTimeline?.((current) => ({
         ...current,
-        window: anchorTimelineWindow(makeRows(6), { start: 0, end: 6 }, true),
+        window: anchorTimelineWindow(captureTimelineRows(makeRows(6)), { start: 0, end: 6 }, true),
       }));
     });
     expect(asked).toBe(2);
