@@ -39,6 +39,7 @@ const deleteThreadEventsFromCache = vi.fn().mockResolvedValue(undefined);
 const deleteThreadEventFromCacheByEventId = vi.fn().mockResolvedValue([] as string[]);
 
 vi.mock('../cache/eventRepository', () => ({
+  recordAllThreadsRemovals: vi.fn(),
   deleteRoomEventsFromCache: (...args: unknown[]) => deleteRoomEventsFromCache(...args),
   deleteThreadEventsFromCache: (...args: unknown[]) => deleteThreadEventsFromCache(...args),
   deleteThreadEventFromCacheByEventId: (...args: unknown[]) =>

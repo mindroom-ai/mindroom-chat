@@ -29,7 +29,10 @@ import {
   MINDROOM_ACTIVE_RUNS_EVENT,
   observeActiveRunsSync,
 } from '../../matrix/protocol/activeRunsContract';
-import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
+import {
+  MINDROOM_TOOL_APPROVAL_EVENT,
+  MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
+} from '../../matrix/protocol/toolApproval';
 import {
   clearThreadReceiptTargets,
   rememberThreadReceiptTargets,
@@ -43,6 +46,7 @@ import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/eng
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { AllThreadsView } from './AllThreadsView';
+import { threadListNeighbor } from '../../room/threadListStep';
 import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
@@ -84,6 +88,12 @@ import {
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
+import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
+import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
+import { readMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
+import { SCOPE as CHECKPOINT_SCOPE } from '../../event-store/cache/db/cacheStoreThreadFacts';
+import { createEngineWriteThrough } from '../../event-store/engine/engineWriteThrough';
+import * as interactionIdle from '../../navigation/interactionIdle';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
 import { saveRoomEventsToCacheCommitted } from '../../event-store/cache/db/cacheStoreSaves';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
@@ -3067,61 +3077,734 @@ const encryptedParticipationVisit = async () => {
   return { ...visit, alice, mx, giveKey };
 };
 
-it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
-  'uses available keys for offscreen encrypted participation (%s)',
-  async (mode) => {
-    const { room, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
-    const filter = {
-      ...createDefaultThreadFilterState(),
-      ...(mode === 'people' && { people: [alice] }),
-      ...((mode === 'from' || mode === 'negated from') && {
-        fromTerms: [
-          { state: mode === 'from' ? ('include' as const) : ('exclude' as const), value: 'alice' },
-        ],
-      }),
-      ...(mode === 'for me' && { forMe: true }),
-    };
-    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
-    store.set(filterAtom, filter);
-    const decrypt = vi
-      .spyOn(mx, 'decryptEventIfNeeded')
-      .mockImplementation(async (event) => giveKey(event));
-    const Results = () => {
-      const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
-      return (
-        <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
-          {result.orderedKeys.length}
-        </output>
-      );
-    };
-    const view = render(<Results />, { wrapper });
-    try {
-      const status = screen.getByRole('status');
-      await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
-      if (mode === 'unfiltered') {
-        expect(decrypt).not.toHaveBeenCalled();
-        act(() => store.set(filterAtom, { ...filter, people: [alice] }));
+it.each([
+  'people',
+  'from',
+  'negated from',
+  'for me',
+  'for me behind a scan',
+  'unfiltered',
+] as const)('uses available keys for offscreen encrypted participation (%s)', async (mode) => {
+  const { room, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
+  const filter = {
+    ...createDefaultThreadFilterState(),
+    ...(mode === 'people' && { people: [alice] }),
+    ...((mode === 'from' || mode === 'negated from') && {
+      fromTerms: [
+        { state: mode === 'from' ? ('include' as const) : ('exclude' as const), value: 'alice' },
+      ],
+    }),
+    ...(mode.startsWith('for me') && { forMe: true }),
+  };
+  const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  store.set(filterAtom, filter);
+  const decrypt = vi
+    .spyOn(mx, 'decryptEventIfNeeded')
+    .mockImplementation(async (event) => giveKey(event));
+  const readyFrames: number[] = [];
+  const Results = () => {
+    const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
+    useLayoutEffect(() => {
+      if (checkpoint.ready) readyFrames.push(result.orderedKeys.length);
+    });
+    return (
+      <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
+        {result.orderedKeys.length}
+      </output>
+    );
+  };
+  const scan = deferred<void>();
+  const blocked =
+    mode === 'for me behind a scan'
+      ? enqueueCacheWork(SESSION, 'background', () => scan.promise)
+      : undefined;
+  const view = render(<Results />, { wrapper });
+  try {
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
+    if (mode === 'unfiltered') {
+      expect(decrypt).not.toHaveBeenCalled();
+      act(() => store.set(filterAtom, { ...filter, people: [alice] }));
+      await waitFor(() => expect(status.textContent).toBe('1'));
+      expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+    } else {
+      const expected = mode === 'negated from' ? '0' : '1';
+      await waitFor(() => expect(status.textContent).toBe(expected));
+      expect(readyFrames[0]).toBe(Number(expected));
+      if (mode === 'negated from') expect(readyFrames).not.toContain(1);
+      expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+      if (mode === 'people' || mode === 'from') {
+        act(() => store.set(filterAtom, { ...filter, scope: { include: [`room:${GARDEN}`] } }));
+        expect(status.textContent).toBe('0');
+        act(() => store.set(filterAtom, filter));
         await waitFor(() => expect(status.textContent).toBe('1'));
-        expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
-      } else {
-        const expected = mode === 'negated from' ? '0' : '1';
-        await waitFor(() => expect(status.textContent).toBe(expected));
-        expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
-        if (mode === 'people' || mode === 'from') {
-          act(() => store.set(filterAtom, { ...filter, scope: { include: [`room:${GARDEN}`] } }));
-          expect(status.textContent).toBe('0');
-          act(() => store.set(filterAtom, filter));
-          await waitFor(() => expect(status.textContent).toBe('1'));
-        }
       }
-      expect(room.getThread('$root')).toBeFalsy();
-      expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
-    } finally {
-      view.unmount();
-      store.set(filterAtom, null);
     }
+    expect(room.getThread('$root')).toBeFalsy();
+    expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
+  } finally {
+    view.unmount();
+    scan.resolve();
+    await blocked;
+    store.set(filterAtom, null);
   }
-);
+});
+
+const queuedEncryptedMention = (
+  { mx, giveKey }: Awaited<ReturnType<typeof encryptedParticipationVisit>>,
+  editReady?: Promise<void>
+) => {
+  const original = root();
+  const replacement = new MatrixEvent({
+    ...original.event,
+    event_id: '$queued-edit',
+    origin_server_ts: 400,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Mint for you',
+        'm.mentions': { user_ids: [ME] },
+      },
+    },
+  });
+  // Neither the existing root nor its cached reply mentions the viewer.
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() === '$detail') {
+      event['setClearData']({
+        clearEvent: {
+          type: 'm.room.message',
+          content: reply('$detail', 300, 'Grow mint here').getContent(),
+        },
+      });
+    } else if (event.getId() === '$queued-edit') {
+      await editReady;
+      event['setClearData']({
+        clearEvent: { type: replacement.getType(), content: replacement.getContent() },
+      });
+    } else giveKey(event);
+  });
+  const revised = decrypted(original);
+  revised.setUnsigned({ 'm.relations': { 'm.replace': decrypted(replacement).event } });
+  return { revised, replacement, decrypt };
+};
+
+it('ignores a failed chronological redaction of a listed thread until its echo', async () => {
+  const { mx, roomById, page, entries } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const engine = createSyncEngine({
+    mx,
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+  });
+  const { sessionId } = engine;
+  vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+  const target = root();
+  const listed = listRoot(room, target, reply('$answer', 200, 'Use compost'));
+  await room.addLiveEvents([target], { addToState: false });
+  const lease = captureAllThreadsWriteLease(sessionId, ORCHARD);
+  await seedFacts(lease, [{ ...captureLive(room, listed), indexed: true }]);
+  const factRow = () => readMetaRecord(sessionId, ORCHARD, `${CHECKPOINT_SCOPE}:$root`);
+  const order = ['$older', '$root', '$newer'].map((threadId) => ({ roomId: ORCHARD, threadId }));
+  const raw = { ...redactedCopy(target).unsigned.redacted_because, sender: ME };
+  const pending = new MatrixEvent({ ...raw, event_id: '~withdraw' });
+  pending.setTxnId('withdraw');
+  pending.setStatus(EventStatus.SENDING);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction, RoomEvent.LocalEchoUpdated]);
+  engine.start();
+  mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  const view = render(page(false, [listed]));
+  try {
+    await waitFor(() =>
+      expect(entries().some((entry) => entry.threadRootId === '$root')).toBe(true)
+    );
+    const before = (await factRow())?.fact;
+    expect(before?.id).toBe('$root');
+    await act(async () => {
+      room.addPendingEvent(pending, 'withdraw');
+      room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+      await room.addLiveEvents(
+        [new MatrixEvent({ ...target.event, event_id: '$barrier', origin_server_ts: 300 })],
+        { addToState: false }
+      );
+    });
+    expect(room.getLiveTimeline().getEvents()).toContain(pending);
+    expect(pending.status).toBe(EventStatus.NOT_SENT);
+    await waitFor(async () =>
+      expect((await loadCachedRoomEvent(sessionId, ORCHARD, '$barrier'))?.event_id).toBe('$barrier')
+    );
+    expect.soft(entries().map((entry) => entry.threadRootId)).toContain('$root');
+    expect.soft(threadListNeighbor(mx, sessionId, order, 0, 1)).toEqual(order[1]);
+    expect.soft(threadListNeighbor(mx, sessionId, order, 2, -1)).toEqual(order[1]);
+    expect.soft((await factRow())?.fact).toEqual(before);
+
+    const confirmed = mx.getEventMapper({ decrypt: false })({
+      ...raw,
+      unsigned: { transaction_id: 'withdraw' },
+    });
+    expect(confirmed.status).toBeNull();
+    await act(async () => {
+      await room.addLiveEvents([confirmed], { addToState: false });
+      mx.emit(ClientEvent.Event, confirmed);
+    });
+    expect(pending.status).toBeNull();
+    await waitFor(async () => {
+      expect(entries().map((entry) => entry.threadRootId)).not.toContain('$root');
+      expect((await factRow())?.fact).toBeUndefined();
+    });
+  } finally {
+    view.unmount();
+    engine.stop();
+  }
+});
+
+it('does not restore offscreen previews from a committed reread after search is cleared', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  store.set(filter, { ...createDefaultThreadFilterState(), forMe: true });
+  const editReady = deferred<void>();
+  const { revised, decrypt } = queuedEncryptedMention(visit, editReady.promise);
+  const question = reply('$waiting', 250, 'Which tray?');
+  await saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(question).event]);
+  const before = (await savedRow())!;
+  await saveAllThreadsFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    new Map([[before.id, { before, next: { ...before, waitingIds: ['$waiting'] } }]])
+  );
+  const decryptPreview = decrypt.getMockImplementation()!;
+  let hasWaitingKey = false;
+  decrypt.mockImplementation(async (event) => {
+    if (event.getId() !== '$waiting') return decryptPreview(event);
+    if (hasWaitingKey)
+      event['setClearData']({
+        clearEvent: { type: question.getType(), content: question.getContent() },
+      });
+  });
+  const read = vi.spyOn(windowReader, 'readCheckpointWindow');
+  const view = multi('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const hasPreview = () => !!view.result.current.checkpoint.roots?.get(key)?.root?.event;
+  try {
+    await waitFor(() => expect(hasPreview()).toBe(true));
+    hasWaitingKey = true;
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]));
+    await waitFor(() =>
+      expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(true)
+    );
+    const reread = read.mock.results.at(-1)!.value;
+    act(() => store.set(filter, createDefaultThreadFilterState()));
+    expect(hasPreview()).toBe(false);
+    await act(async () => {
+      editReady.resolve();
+      await reread;
+    });
+    expect(hasPreview()).toBe(false);
+    expect(
+      view.result.current.checkpoint.roots?.get(key)?.waiting?.map((event) => event.getId())
+    ).toEqual(['$waiting']);
+  } finally {
+    view.unmount();
+    editReady.resolve();
+  }
+});
+
+it('decrypts an encrypted viewport-only card with the hook client', async () => {
+  const { multi, mx, giveKey } = await encryptedParticipationVisit();
+  const decrypt = vi
+    .spyOn(mx, 'decryptEventIfNeeded')
+    .mockImplementation(async (event) => giveKey(event));
+  const view = multi('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(decrypt).not.toHaveBeenCalled();
+    act(() =>
+      view.result.current.checkpoint.onViewport?.({ scrollTop: 0, anchors: [{ key, offset: 0 }] })
+    );
+    await waitFor(() =>
+      expect(view.result.current.checkpoint.roots?.get(key)?.root?.event?.getContent().body).toBe(
+        'Plant the lavender'
+      )
+    );
+    expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$root');
+  } finally {
+    view.unmount();
+  }
+});
+
+it('never publishes a root whose redaction is already queued', async () => {
+  const { multi, space, mx, giveKey } = await encryptedParticipationVisit();
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  await saveLocation({ scrollTop: 10, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCacheCommitted(SESSION, ORCHARD, [redactedCopy(decrypted(root()))]);
+  const frames: (string | undefined)[] = [];
+  const view = multi('all', space, ({ checkpoint }) => {
+    if (checkpoint.restored)
+      frames.push(checkpoint.entries[0]?.threadRecord.presentation.rootPreviewText);
+  });
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(frames).not.toContain('Plant the lavender');
+    expect(view.result.current.checkpoint.entries).toEqual([]);
+    await act(async () => {
+      writes.resolve();
+      expect(await saved).toBe(true);
+    });
+    expect(await savedRow()).toBeUndefined();
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('does not publish a queued preview redaction from the thread save batch', async () => {
+  const { multi, space, mx, giveKey } = await encryptedParticipationVisit();
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  await saveLocation({ scrollTop: 10, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveThreadEventsToCache(SESSION, ORCHARD, '$root', [
+    redactedCopy(decrypted(reply('$detail', 300, 'Grow mint here'))),
+  ]);
+  const frames: (string | undefined)[] = [];
+  const view = multi('all', space, ({ checkpoint }) => {
+    if (checkpoint.restored)
+      frames.push(checkpoint.entries[0]?.threadRecord.presentation.latestReplyPreviewText);
+  });
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(view.result.current.checkpoint.entries).toHaveLength(1);
+    expect(frames).not.toContain('Grow mint here');
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    expect(await savedRow()).toMatchObject({ id: '$root' });
+    expect((await savedRow())?.replyId).toBeUndefined();
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('fences a live replacement redacted during detached decryption before its save starts', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, space, room, mx } = visit;
+  const decryptedEdit = deferred<void>();
+  const editStarted = deferred<void>();
+  const { revised, replacement, decrypt } = queuedEncryptedMention(visit, decryptedEdit.promise);
+  const giveKey = decrypt.getMockImplementation()!;
+  decrypt.mockImplementation((event) => {
+    if (event.getId() === '$queued-edit') editStarted.resolve();
+    return giveKey(event);
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  await saveLocation({ scrollTop: 10, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const writes = deferred<void>();
+  let saved: Promise<boolean> | undefined;
+  const writer = createEngineWriteThrough({
+    sessionId: SESSION,
+    persist: (_room, events) => {
+      saved = writes.promise.then(() =>
+        saveRoomEventsToCacheCommitted(
+          SESSION,
+          ORCHARD,
+          events.map((event) => event.event)
+        )
+      );
+    },
+  });
+  const frames: (string | undefined)[] = [];
+  const view = multi('all', space, ({ checkpoint }) => {
+    if (checkpoint.restored)
+      frames.push(checkpoint.entries[0]?.threadRecord.presentation.rootPreviewText);
+  });
+  try {
+    await editStarted.promise;
+    const redaction = new MatrixEvent(redactedCopy(replacement).unsigned.redacted_because);
+    act(() =>
+      writer.handleLiveEvent(redaction, room, {
+        kind: 'redaction',
+        roomId: ORCHARD,
+        liveEvent: true,
+        toStartOfTimeline: false,
+      })
+    );
+    expect(saved).toBeDefined();
+    decryptedEdit.resolve();
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(frames).not.toContain('Mint for you');
+    expect(mx.getRoom(ORCHARD)?.findEventById('$queued-edit')).toBeUndefined();
+    await act(async () => {
+      writes.resolve();
+      expect(await saved).toBe(true);
+    });
+    const cached = await loadCachedRoomEvent(SESSION, ORCHARD, '$root');
+    expect(cached?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
+  } finally {
+    view.unmount();
+    decryptedEdit.resolve();
+    writes.resolve();
+    await saved;
+  }
+});
+
+it('drains a bundled edit that commits during the opening read only after placement', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store, space } = visit;
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    forMe: true,
+  });
+  const { revised, decrypt } = queuedEncryptedMention(visit);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...(await savedRow())!, id: '$neighbor', replyId: undefined },
+  ]);
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const giveKey = decrypt.getMockImplementation()!;
+  const readStarted = deferred<void>();
+  const firstRead = deferred<void>();
+  decrypt.mockImplementation(async (event) => {
+    if (event.getId() === '$root') {
+      readStarted.resolve();
+      await firstRead.promise;
+    }
+    await giveKey(event);
+  });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  const frames: number[] = [];
+  const view = multi('all', space, ({ checkpoint, displayKeys }) => {
+    if (checkpoint.restored) frames.push(displayKeys.length);
+  });
+  try {
+    await readStarted.promise;
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(false);
+    expect(view.result.current.checkpoint.restored).toBe(false);
+    firstRead.resolve();
+    await waitFor(() =>
+      expect(view.result.current.displayKeys).toEqual([
+        getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+      ])
+    );
+    expect(frames[0]).toBe(0);
+    expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([
+      expect.arrayContaining(['$root', '$neighbor', '$detail']),
+      ['$root', '$detail'],
+    ]);
+    expect(decrypt.mock.calls.filter(([event]) => event.getId() === '$queued-edit')).toHaveLength(
+      1
+    );
+  } finally {
+    view.unmount();
+    firstRead.resolve();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('rereads an offscreen search row when its new reply pointer commits', async () => {
+  const { mx, page, roomById } = setup(false, 'mint');
+  const room = roomById.get(ORCHARD)!;
+  enableEncryption(room);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+  const original = root();
+  const first = reply('$first', 200, 'Grow lavender');
+  const second = reply('$second', 300, 'Grow mint');
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const source = [original, first, second].find((copy) => copy.getId() === event.getId());
+    if (source)
+      event['setClearData']({
+        clearEvent: { type: source.getType(), content: source.getContent() },
+      });
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [
+    decrypted(original).event,
+    decrypted(first).event,
+  ]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { id: '$root', indexed: true, activity: 200, replyId: '$first', replyTs: 200 },
+  ]);
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const view = render(page(false));
+  try {
+    await waitFor(() => expect(screen.getByRole('status').dataset.ready).toBe('true'));
+    expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([['$root', '$first']]);
+    const listed = listRoot(room, decrypted(original), decrypted(second));
+    view.rerender(page(false, [listed]));
+    await waitFor(async () => expect((await savedRow())?.replyId).toBe('$second'));
+    // The retained pointer changed in a live projection, without a viewport or search reread.
+    expect(read).toHaveBeenCalledOnce();
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(second).event]));
+    await waitFor(() =>
+      expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([
+        ['$root', '$first'],
+        ['$root', '$second'],
+      ])
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+it('aborts a running committed-change read and ignores later commits after unmount', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    forMe: true,
+  });
+  const editReady = deferred<void>();
+  const { revised, replacement, decrypt } = queuedEncryptedMention(visit, editReady.promise);
+  const read = vi.spyOn(eventRepository, 'decryptDetachedEvents');
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]));
+    await waitFor(() =>
+      expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(true)
+    );
+    const i = read.mock.calls.findIndex(([, events]) =>
+      events.some((event) => event.getId() === '$queued-edit')
+    );
+    const signal = read.mock.calls[i]![2];
+    expect(signal.aborted).toBe(false);
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+    editReady.resolve();
+    await read.mock.results[i]!.value;
+    await saveRoomEventsToCache(SESSION, ORCHARD, [redactedCopy(decrypted(replacement))]);
+    expect(read).toHaveBeenCalledTimes(i + 1);
+  } finally {
+    view.unmount();
+    editReady.resolve();
+  }
+});
+
+it('drops a waiting-only encrypted approval after its queued decision commits', async () => {
+  const { mx, multi, store, alice, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+    waiting: 'include',
+  });
+  const approval = new MatrixEvent({
+    ...root().event,
+    event_id: '$approval',
+    sender: '@mindroom_gardener:example.org',
+    origin_server_ts: 200,
+    type: MINDROOM_TOOL_APPROVAL_EVENT,
+    content: {
+      approval_id: 'plant-seedlings',
+      tool_name: 'plant_seedlings',
+      arguments: { plant: 'mint' },
+      agent_name: 'gardener',
+      approver_user_id: ME,
+      status: 'pending',
+      requested_at: new Date().toISOString(),
+      expires_at: '2099-01-01T00:00:00Z',
+      thread_id: '$root',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+  const decision = new MatrixEvent({
+    ...approval.event,
+    event_id: '$decision',
+    origin_server_ts: 400,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+      'm.new_content': { status: 'approved' },
+    },
+  });
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const source = [approval, decision].find((candidate) => candidate.getId() === event.getId());
+    if (source)
+      event['setClearData']({
+        clearEvent: { type: source.getType(), content: source.getContent() },
+      });
+    else giveKey(event);
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(approval).event]);
+  const row = (await savedRow())!;
+  expect(row.replyId).toBe('$detail');
+  expect(
+    await saveAllThreadsFacts(
+      captureAllThreadsWriteLease(SESSION, ORCHARD),
+      new Map([[row.id, { before: row, next: { ...row, waitingIds: ['$approval'] } }]])
+    )
+  ).toEqual(new Map());
+  const revised = decrypted(approval);
+  revised.setUnsigned({ 'm.relations': { 'm.replace': decrypted(decision).event } });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(view.result.current.displayKeys).toEqual([getCrossRoomThreadIndexKey(ORCHARD, '$root')]);
+    expect(decrypt.mock.calls.some(([event]) => event.getId() === '$decision')).toBe(false);
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    await waitFor(() =>
+      expect(decrypt.mock.calls.some(([event]) => event.getId() === '$decision')).toBe(true)
+    );
+    await waitFor(() => expect(view.result.current.displayKeys).toEqual([]));
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('updates Space only when a save held behind a gap marker commits', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, space, store } = visit;
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    forMe: true,
+  });
+  const { revised } = queuedEncryptedMention(visit);
+  const releaseGap = holdUnsavedRoomCacheGap(SESSION, ORCHARD);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const view = multi('space');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
+    expect(view.result.current.displayKeys).toEqual([]);
+    expect(read).toHaveBeenCalledOnce();
+    await act(async () => {
+      releaseGap();
+      await saved;
+    });
+    await waitFor(() =>
+      expect(view.result.current.displayKeys).toEqual([
+        getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+      ])
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+    releaseGap();
+    await saved;
+  }
+});
+
+it('keeps a pending read for a room that is still selected after Rooms changes', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  const forMe = { ...createDefaultThreadFilterState(), forMe: true };
+  store.set(filter, forMe);
+  const { revised } = queuedEncryptedMention(visit);
+  const idle = deferred<void>();
+  const started = deferred<void>();
+  const waitForIdle = interactionIdle.waitForInteractionIdle;
+  vi.spyOn(interactionIdle, 'waitForInteractionIdle').mockImplementation((signal, pause) => {
+    if (!pause) return waitForIdle(signal);
+    started.resolve();
+    return idle.promise;
+  });
+  const scan = deferred<void>();
+  const read = windowReader.readCheckpointWindow;
+  vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation(async (...args) => {
+    if (args[5]?.includeOffscreenSignals === false) await scan.promise;
+    return read(...args);
+  });
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]));
+    await started.promise;
+    act(() => store.set(filter, { ...forMe, scope: { include: [`room:${ORCHARD}`] } }));
+    expect(view.result.current.displayKeys).toEqual([]);
+    idle.resolve();
+    await waitFor(() =>
+      expect(view.result.current.displayKeys).toEqual([
+        getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+      ])
+    );
+  } finally {
+    view.unmount();
+    idle.resolve();
+    scan.resolve();
+  }
+});
+
+it('keeps completed encrypted coverage on a quick second Space Back with a queued save', async () => {
+  const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  const gap = holdUnsavedRoomCacheGap(SESSION, ORCHARD);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(root()).event]);
+  let view = multi('space');
+  try {
+    for (let i = 0; i < 2; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
+      expect(view.result.current.displayKeys).toHaveLength(1);
+      view.unmount();
+      view = multi('space');
+      expect(view.result.current.checkpoint.ready).toBe(true);
+      expect(view.result.current.displayKeys).toHaveLength(1);
+    }
+  } finally {
+    view.unmount();
+    gap();
+    await saved;
+  }
+});
+
+it('does not reread placed encrypted rows for unrelated commits or Load more', async () => {
+  const { multi, space, store, mx, alice, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockImplementationOnce(async (...args) => ({
+    ...(await load(...args)),
+    next: { roomId: ORCHARD, id: '$root', activity: 300 },
+  }));
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const windows = vi.spyOn(windowReader, 'readCheckpointWindow');
+  const view = multi('space');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
+    expect(view.result.current.checkpoint.hasMore).toBe(true);
+    expect(view.result.current.displayKeys).toHaveLength(1);
+    expect(read).toHaveBeenCalledOnce();
+    await act(() =>
+      saveRoomEventsToCache(SESSION, ORCHARD, [
+        decrypted(reply('$unrelated', 500, 'Water the pear')).event,
+      ])
+    );
+    await act(() => view.result.current.checkpoint.loadMore());
+    expect(view.result.current.checkpoint.hasMore).toBe(false);
+    expect(windows).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+  }
+});
 
 it('rejects interrupted or cleared Space search evidence but reuses completed coverage', async () => {
   const { room, space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
@@ -3283,6 +3966,64 @@ it('starts saving a newly listed catalogue before the next timer or pagehide', a
     vi.useRealTimers();
   }
 });
+
+it.each(['unrelated event', 'proposed reply'] as const)(
+  'keeps a queued discovery on cold reopen after accepting a redaction (%s)',
+  async (target) => {
+    const { page, roomById } = setup();
+    const view = render(page(false));
+    await screen.findByText('empty');
+    const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+    const started = deferred<void>();
+    const background = deferred<void>();
+    const blocked = enqueueCacheWork(SESSION, 'background', () => {
+      started.resolve();
+      return background.promise;
+    });
+    await started.promise;
+    const gap = holdUnsavedRoomCacheGap(SESSION, ORCHARD);
+    const answer = reply('$answer', 200, 'Use compost');
+    let redaction: Promise<boolean> | undefined;
+    try {
+      const listed = listRoot(roomById.get(ORCHARD)!, root(), answer);
+      view.rerender(page(false, [listed]));
+      const proposal = writes.mock.calls[0]?.[1].get('$root')?.next;
+      expect(proposal?.replyId).toBe('$answer');
+      const checkpoint = writes.mock.results[0]!.value;
+      const removed =
+        target === 'proposed reply' ? answer : reply('$unrelated', 50, 'Water the mint');
+      const committed = vi.fn();
+      act(() => {
+        redaction = saveRoomEventsToCacheCommitted(SESSION, ORCHARD, [redactedCopy(removed)]);
+      });
+      void redaction?.then(committed);
+      expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removed.getId()!)).toBe(
+        true
+      );
+      view.unmount();
+      background.resolve();
+      await checkpoint;
+      expect(committed).not.toHaveBeenCalled();
+
+      const cold = setup();
+      const reopened = render(cold.page(false));
+      await waitFor(() => expect(reopened.getByRole('status').dataset.ready).toBe('true'));
+      expect(cold.entries().map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
+      const stored = (await readMetaRecord(SESSION, ORCHARD, `${CHECKPOINT_SCOPE}:$root`))?.fact;
+      expect(stored?.replyId).toBe(target === 'proposed reply' ? undefined : '$answer');
+      expect(stored?.presentation?.preview).toBe(
+        target === 'proposed reply' ? undefined : 'Use compost'
+      );
+      reopened.unmount();
+    } finally {
+      view.unmount();
+      background.resolve();
+      gap();
+      await blocked;
+      await redaction;
+    }
+  }
+);
 
 it('saves during continuous updates and flushes only the dirty latest frame on departure', async () => {
   const { page, roomById } = setup();
@@ -3538,6 +4279,39 @@ it('keeps hydrated rows on an equal refresh but still honors removals during the
   expect(snapshot.read().has(initial.id)).toBe(false);
   snapshot.include(page, 'refresh');
   expect(snapshot.read().has(initial.id)).toBe(false);
+});
+
+it('keeps the held waiting event for equal, older, or invalid approval edits', () => {
+  const room = setup().roomById.get(ORCHARD)!;
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const initial = { ...fact('$root', 'Plant the mint'), waitingIds: ['$approval'] };
+  const snapshot = createAllThreadsRoomSnapshot(room, lease, new Set(), [initial]);
+  const copy = (ts: number, sender = '@mindroom_gardener:example.org') => {
+    const event = new MatrixEvent({
+      ...reply('$approval', 200, '').event,
+      sender,
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+    });
+    event.makeReplaced(
+      new MatrixEvent({
+        ...event.event,
+        event_id: `$decision${ts}`,
+        origin_server_ts: ts,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+          'm.new_content': { status: 'approved' },
+        },
+      })
+    );
+    return event;
+  };
+  expect(snapshot.hydrate('$root', { waiting: [copy(400)] })).toBe(true);
+  const held = snapshot.read().get('$root')?.local;
+  room.redactedBundledEdits.add('$decision600');
+  for (const event of [copy(400), copy(300), copy(500, '@someone:example.org'), copy(600)]) {
+    expect(snapshot.hydrate('$root', { waiting: [event] })).toBe(false);
+    expect(snapshot.read().get('$root')?.local).toBe(held);
+  }
 });
 
 it.each(['during', 'after'])('flushes a newer offscreen edit %s a failed save', async (when) => {

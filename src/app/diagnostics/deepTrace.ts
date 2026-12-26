@@ -59,6 +59,7 @@ const SLOW_PHASE_THRESHOLD_MS = 16;
 
 const DEEP_TRACE_PHASE_EVENTS = {
   'allThreads.restore': 'performance.phase.all_threads_restore',
+  'allThreads.search': 'performance.phase.all_threads_search',
   'spaceThreads.collect': 'performance.phase.space_threads_collect',
   'spaceThreads.filterSort': 'performance.phase.space_threads_filter_sort',
   'roomOverview.threadIndex': 'performance.phase.room_overview_thread_index',

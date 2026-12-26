@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import {
   ClientEvent,
   createClient,
@@ -22,6 +23,14 @@ import {
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  deleteCacheStoreDb,
+  loadCachedThreadEvent,
+  saveThreadEventsToCache,
+} from '../../event-store/cache/db';
+import { persistRoomChunkWithPreferLive } from '../../event-store/cache/eventRepository';
+import { createSyncEngine } from '../../event-store/engine/syncEngine';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
 import {
@@ -110,8 +119,8 @@ const settle = async () => {
     });
   }
 };
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 type FixtureOptions = {
   /** The thread's replies on the server. */
@@ -127,7 +136,12 @@ const clients: MatrixClient[] = [];
 /** A real SDK client against a fake homeserver whose /sync answers come from `deliver`. */
 const fixture = ({ replies, saved, cachedVersions = true }: FixtureOptions) => {
   // `pageGate`, while set, holds the answers for the thread's reply pages.
-  const server: { replies: IEvent[]; pageGate?: Promise<void>; pageSize?: number } = {
+  const server: {
+    replies: IEvent[];
+    pageGate?: Promise<void>;
+    pageSize?: number;
+    redact?: Promise<Response>;
+  } = {
     replies: [...replies],
   };
   const pendingSyncs: unknown[] = [];
@@ -151,6 +165,7 @@ const fixture = ({ replies, saved, cachedVersions = true }: FixtureOptions) => {
     fetchFn: async (input) => {
       const url = new URL(String(input));
       const path = decodeURIComponent(url.pathname);
+      if (path.includes('/redact/') && server.redact) return server.redact;
       if (path.endsWith('/versions')) return json({ versions: ['v1.4'], unstable_features: {} });
       if (path.endsWith('/pushrules/')) return json({ global: {} });
       if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
@@ -183,11 +198,16 @@ const fixture = ({ replies, saved, cachedVersions = true }: FixtureOptions) => {
   }
 
   /** Answers the client's next /sync with these room events, as the server sends them. */
-  const deliver = async (events: IEvent[]) => {
+  const deliver = async (
+    events: IEvent[],
+    timeline?: Partial<ReturnType<typeof joinedRoom>['timeline']>
+  ) => {
+    const joined = joinedRoom(events);
+    Object.assign(joined.timeline, timeline);
     batch += 1;
     const response = {
       next_batch: `batch-${batch}`,
-      rooms: { join: { [roomId]: joinedRoom(events) } },
+      rooms: { join: { [roomId]: joined } },
     };
     const waiting = waitingSyncs.shift();
     if (waiting) waiting(json(response));
@@ -391,6 +411,107 @@ describe('thread reply counts', () => {
 
       expect(f.thread().length).toBe(3);
     });
+  });
+
+  it.each(['ack first', 'echo first', 'failed'] as const)(
+    'counts a loaded reply deletion on the sync echo (%s)',
+    async (order) => {
+      const replies = [reply(1), reply(2), reply(3)];
+      const f = fixture({ replies });
+      await f.start();
+      await f.deliver([summarizedRoot(replies), ...replies]);
+      await f.thread().initialize();
+      const engine = createSyncEngine({
+        mx: f.mx,
+        getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+      });
+      const { sessionId } = engine;
+      const targetId = '$reply-1';
+      const target = defined(f.room().findEventById(targetId), 'loaded oldest reply');
+      const original = structuredClone(target.event);
+      const cached = () => loadCachedThreadEvent(sessionId, roomId, rootId, targetId);
+      const response = deferred<Response>();
+      f.server.redact = response.promise;
+      await saveThreadEventsToCache(sessionId, roomId, rootId, replies, summarizedRoot(replies));
+      engine.start();
+      try {
+        const echo = { ...redaction(1, 200), unsigned: { transaction_id: 'withdraw' } };
+        const deliverEcho = () => {
+          f.server.replies.shift();
+          return f.deliver([echo]);
+        };
+        expect(f.shownCount()).toBe(3);
+        const send = f.mx.redactEvent(roomId, targetId, 'withdraw');
+        if (order === 'failed') {
+          response.resolve(json({ errcode: 'M_FORBIDDEN' }, 403));
+          await expect(send).rejects.toMatchObject({ errcode: 'M_FORBIDDEN' });
+          expect(f.thread().length).toBe(3);
+          expect(f.shownCount()).toBe(3);
+          expect((await cached())?.content).toEqual(original.content);
+          return;
+        }
+        if (order === 'echo first') {
+          await deliverEcho();
+          expect(f.thread().length).toBe(2);
+          expect(f.shownCount()).toBe(2);
+        }
+        response.resolve(json({ event_id: echo.event_id }));
+        await send;
+        if (order === 'ack first') {
+          expect(target.event).toEqual(original);
+          expect(f.shownCount()).toBe(3);
+          await deliverEcho();
+        }
+        await vi.waitFor(async () =>
+          expect((await cached())?.unsigned?.redacted_because?.event_id).toBe(echo.event_id)
+        );
+        expect((await cached())?.content?.body).toBeUndefined();
+        expect.soft(f.thread().length).toBe(2);
+        expect(f.shownCount()).toBe(2);
+      } finally {
+        engine.stop();
+        await deleteCacheStoreDb(sessionId);
+      }
+    }
+  );
+
+  it('applies a server-page redaction when limited sync skipped the echo', async () => {
+    const replies = [reply(1), reply(2), reply(3)];
+    const f = fixture({ replies });
+    await f.start();
+    await f.deliver([summarizedRoot(replies), ...replies]);
+    await f.thread().initialize();
+    const engine = createSyncEngine({
+      mx: f.mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    });
+    const { sessionId } = engine;
+    const room = f.room();
+    const targetId = '$reply-1';
+    const echo = { ...redaction(1, 200), unsigned: { transaction_id: 'withdraw' } };
+    await saveThreadEventsToCache(sessionId, roomId, rootId, replies, summarizedRoot(replies));
+    engine.start();
+    try {
+      expect(f.shownCount()).toBe(3);
+      f.server.redact = Promise.resolve(json({ event_id: echo.event_id }));
+      await f.mx.redactEvent(roomId, targetId, 'withdraw');
+      f.server.replies.shift();
+      await f.deliver([message('$new', 300)], { limited: true, prev_batch: 'gap' });
+      await persistRoomChunkWithPreferLive({
+        mx: f.mx,
+        sessionId,
+        room,
+        chunk: [message('$gap', 210), echo],
+        roomTailLoaded: true,
+        beforeTokenForEarliest: 'older',
+      });
+      expect(room.getEventForTxnId('withdraw')?.status).toBe(EventStatus.SENT);
+      expect.soft(room.findEventById(targetId)?.isRedacted()).toBe(true);
+      expect(f.shownCount()).toBe(2);
+    } finally {
+      engine.stop();
+      await deleteCacheStoreDb(sessionId);
+    }
   });
 
   it('lowers the count and the summary when a reply is redacted', async () => {

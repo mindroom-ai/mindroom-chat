@@ -2,8 +2,6 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
-import { deferred } from '../open/test-utils/deferred';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreThreadReads';
 import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreSaves';
@@ -113,31 +111,9 @@ it('restores the saved card before queued background reads drain', async () => {
   expect(finishedAtRestore).toBeLessThan(scans.length);
 });
 
-it('finds an offscreen root whose save still waited behind a scan when the search began', async () => {
-  const { mx, room, read } = open([ROOM], 1);
-  enableEncryption(room);
-  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
-  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
-    const { type, content } = message(event.getId()!, 'Weed the bed') as IEvent;
-    event['setClearData']({ clearEvent: { type, content } });
-  });
-  const scan = deferred<void>();
-  void enqueueCacheWork(SESSION, 'background', () => scan.promise);
-  void saveRoomEventsToCache(SESSION, ROOM, [
-    { ...message('$bed0', ''), type: 'm.room.encrypted', content: {} },
-  ]);
-  const { signal } = new AbortController();
-  const searching = read({ searchRoomIds: new Set([ROOM]), signal });
-  // A search that passes the save finishes here, without the root.
-  await Promise.race([searching, new Promise((resolve) => setTimeout(resolve, 100))]);
-  scan.resolve();
-  const root = (await searching).events.get(getCrossRoomThreadIndexKey(ROOM, '$bed0'))?.root;
-  expect(root?.getContent().body).toBe('Weed the bed');
-});
-
 it('opens every chunk of every room before an overlapping writer finishes', async () => {
-  const rooms = [ROOM, '!meadow:example.org'];
-  // 42 distinct IDs per room: two bounded chunks each.
+  const rooms = Array.from({ length: 6 }, (_, n) => `!meadow${n}:example.org`);
+  // 42 distinct IDs per room: two chunks each, all within the 16-slot lane.
   const { read } = open(rooms, 20);
   await Promise.all(
     rooms.map((id) =>

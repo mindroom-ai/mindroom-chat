@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { requestResult } from './cacheStorePages';
-import { readLedgerSnapshot } from './cacheStoreLedger';
+import { createLedgerTracker, readLedgerSnapshot } from './cacheStoreLedger';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
@@ -13,6 +13,9 @@ import {
 import {
   captureAllThreadsWriteLease,
   discardAllThreadsRoom,
+  isAllThreadsEventRemoved,
+  recordAllThreadsRemovals,
+  removeAllThreadsFactsForEvents,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
@@ -26,6 +29,7 @@ import {
   deleteCacheStoreDb,
   resetCacheStoreForTesting,
   revokeCacheStoreWrites,
+  revokeRoomCacheStoreWrites,
   revokeAllCacheStoreWrites,
   isCacheStoreWriteLeaseCurrent,
   subscribeCacheStoreRevocation,
@@ -177,6 +181,48 @@ describe('All threads checkpoint', () => {
     expect(await saveAllThreadsFacts(other, changes(fact()))).toBe(false);
   });
 
+  it.each(['room', 'session'] as const)(
+    'retains the removal fence after its operation aborts, until %s revocation',
+    (scope) => {
+      const operation = new AbortController();
+      const lease = { ...captureCacheStoreWriteLease(SESSION, ORCHARD), signal: operation.signal };
+      const removed = (id: string) => isAllThreadsEventRemoved(SESSION, ORCHARD, id);
+      recordAllThreadsRemovals(lease, new Set(['$accepted']));
+      operation.abort();
+      recordAllThreadsRemovals(lease, new Set(['$aborted']));
+      expect(removed('$aborted')).toBe(false);
+      expect.soft(removed('$accepted')).toBe(true);
+      const fence = captureAllThreadsWriteLease(SESSION, ORCHARD);
+      expect.soft(fence.fence.removed.has('$accepted')).toBe(true);
+      if (scope === 'room') revokeRoomCacheStoreWrites(SESSION, ORCHARD);
+      else revokeCacheStoreWrites(SESSION);
+      expect(removed('$accepted')).toBe(false);
+      recordAllThreadsRemovals(fence, new Set(['$revoked']));
+      expect(removed('$revoked')).toBe(false);
+    }
+  );
+
+  it('scrubs accumulated removals from a shared fact after an aborted transaction', async () => {
+    const row = { ...fact(), titleId: '$title' };
+    await save(ORCHARD, row);
+    const db = (await openCacheStore(SESSION))!;
+    const txn = db.transaction(META_STORE, 'readwrite');
+    removeAllThreadsFactsForEvents(
+      txn.objectStore(META_STORE),
+      SESSION,
+      ORCHARD,
+      new Set(['$edit']),
+      createLedgerTracker(ORCHARD)
+    );
+    txn.abort();
+    expect(await stored()).toEqual(row);
+    expect(isAllThreadsEventRemoved(SESSION, ORCHARD, '$edit')).toBe(true);
+
+    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$title']);
+    expect((await stored())?.titleId).toBeUndefined();
+    expect((await stored())?.replyEdit).toBeUndefined();
+  });
+
   it('finishes an encryption scrub after stop without reopening a deleted cache', async () => {
     await save(ORCHARD, fact());
     const scrub = scrubAllThreadsPlaintext(SESSION, ORCHARD);
@@ -216,7 +262,15 @@ describe('All threads checkpoint', () => {
         content: {},
       },
     ]);
-    expect(await saveAllThreadsFacts(stale, changes(fact()))).toBe(false);
+    const next = { ...edited, activity: 60 };
+    const result = await saveAllThreadsFacts(
+      stale,
+      new Map([[edited.id, { before: edited, next }]])
+    );
+    expect(result).toBeInstanceOf(Map);
+    expect(await stored()).toMatchObject({ activity: 60 });
+    expect((await stored())?.replyEdit).toBeUndefined();
+    expect((await stored())?.presentation?.preview).toBeUndefined();
     await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title', '$root-edit']);
     const [kept, path] = (await load(ORCHARD)).facts.get(ORCHARD) ?? [];
     expect(kept).toMatchObject({

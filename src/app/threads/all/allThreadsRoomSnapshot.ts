@@ -11,6 +11,7 @@ import {
 import {
   collectEmbeddedRelationEventIds,
   compareReplacementRevision,
+  isKnownRedactedEventId,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
@@ -118,6 +119,11 @@ export const createAllThreadsRoomSnapshot = (
   };
   const current = () => isAllThreadsWriteLeaseCurrent(lease);
   const removed = (id: string) => fence.removed.has(id);
+  const waitingRevision = (id: string, event: MatrixEvent) => {
+    const edit = event.replacingEvent();
+    if (!edit) return;
+    return threadEditRevision(room, id, event.getSender(), edit, event.getType());
+  };
   const read = () => {
     if (!current()) rows.clear();
     else if (version !== fence.version) {
@@ -291,14 +297,31 @@ export const createAllThreadsRoomSnapshot = (
         next[field] = event;
         added = true;
       }
-      const waiting = local.waiting?.filter((event) => {
-        const id = event.getId()!;
-        return (
-          row.fact.waitingIds?.includes(id) && !next.waiting?.some((old) => old.getId() === id)
-        );
-      });
-      if (waiting?.length) next.waiting = [...(next.waiting ?? []), ...waiting];
-      if (!added && !waiting?.length) return false;
+      for (const event of local.waiting ?? []) {
+        const id = event.getId();
+        if (!id || !row.fact.waitingIds?.includes(id)) continue;
+        const waiting = [...(next.waiting ?? [])];
+        const at = waiting.findIndex((old) => old.getId() === id);
+        const old = waiting[at];
+        if (old) {
+          const revision = waitingRevision(id, event);
+          if (
+            !revision ||
+            removed(revision.eventId) ||
+            removed(id) ||
+            event.isRedacted() ||
+            isKnownRedactedEventId(room, id) ||
+            event.getSender() !== old.getSender() ||
+            event.getType() !== old.getType() ||
+            compareReplacementRevision(revision, waitingRevision(id, old)) <= 0
+          )
+            continue;
+        }
+        waiting[at < 0 ? waiting.length : at] = event;
+        next.waiting = waiting;
+        added = true;
+      }
+      if (!added) return false;
       const valid = scrubAllThreadsLocalEvents(next, removed);
       if (!valid) return false;
       row.local = valid;
@@ -319,11 +342,7 @@ export const createAllThreadsRoomSnapshot = (
       const held = read();
       const changes = changed;
       changed = new Map();
-      changes.forEach((change, id) => {
-        if (change.before && fence.removed.size)
-          change.before = scrubAllThreadsFact(change.before, removed);
-        change.next = held.get(id)?.fact;
-      });
+      changes.forEach((change, id) => (change.next = held.get(id)?.fact));
       saving = saveAllThreadsFacts(
         captureAllThreadsWriteLease(sessionId, roomId),
         changes,

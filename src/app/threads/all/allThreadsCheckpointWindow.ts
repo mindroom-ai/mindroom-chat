@@ -1,4 +1,5 @@
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { startDeepTracePhase } from '../../diagnostics/deepTrace';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
@@ -43,6 +44,8 @@ import {
 } from './allThreadsRoomSnapshot';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 
+const SEARCH_ROOM_LIMIT = 4; // The IndexedDB lane does not bound detached decryption.
+
 export const checkpointLocation = ({
   scrollTop,
   anchors,
@@ -79,7 +82,8 @@ export const createCheckpointWindow = () => ({
   completedSearchRooms: undefined as ReadonlySet<string> | undefined,
 });
 type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
-export const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
+type WindowAnchor = Pick<AllThreadsLocation['anchors'][number], 'roomId' | 'rootId'>;
+export const keyOf = ({ roomId, rootId }: WindowAnchor) =>
   getCrossRoomThreadIndexKey(roomId, rootId);
 
 /** Tagged standalones can enter the shared index without ever becoming threads. */
@@ -96,21 +100,34 @@ export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: A
   );
 };
 
+type WindowReads = Map<Room, Map<string, string[]>>;
+
+export const checkpointEventIds = (fact: AllThreadsFact, preview = true, encrypted = true) =>
+  (fact.waitingIds ?? []).concat(
+    preview
+      ? previewPointers(fact).flatMap(([, id, edit]) =>
+          id && encrypted && edit ? [id, edit.eventId] : (id ?? [])
+        )
+      : [fact.id]
+  );
+
 /** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
 export const readCheckpointWindow = async (
   mx: MatrixClient,
   sessionId: string,
   rooms: ReadonlyMap<string, Room>,
-  anchors: AllThreadsLocation['anchors'],
+  anchors: readonly WindowAnchor[],
   facts: (roomId: string) => Iterable<AllThreadsFact>,
   {
     includeOffscreenSignals = true,
     searchRoomIds,
     signal,
+    reads,
   }: {
     includeOffscreenSignals?: boolean;
     searchRoomIds?: ReadonlySet<string>;
     signal?: AbortSignal;
+    reads?: WindowReads;
   } = {}
 ) => {
   const restored = new Map<string, AllThreadsLocalEvents>();
@@ -119,34 +136,31 @@ export const readCheckpointWindow = async (
   const visible = new Set(anchors.map(keyOf));
   const visibleRooms = new Set(anchors.map(({ roomId }) => roomId));
   const read = async (
-    roomId: string,
     room: Room,
     rows: AllThreadsFact[],
     previews: (id: string) => boolean,
-    lane: 'background' | 'interactive'
+    lane: 'interactive' | 'background'
   ) => {
     if (signal?.aborted || !rows.length) return;
+    const { roomId } = room;
     const lease = captureCacheStoreWriteLease(sessionId, roomId);
+    const stale = () => {
+      const revoked = signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease);
+      if (revoked) incomplete.add(roomId);
+      return revoked;
+    };
     // When the SDK lacked the target, write-through stored the edit separately. Read both
     // ciphertexts in this batch so hydration can apply the same sender and revision checks.
     const encrypted = room.hasEncryptionStateEvent();
-    const batch = await loadCachedEventsAcrossRoomScopes(
-      sessionId,
-      roomId,
-      rows.flatMap((fact) => [
-        ...(fact.waitingIds ?? []),
-        ...(previews(fact.id)
-          ? previewPointers(fact).flatMap(([, id, edit]) =>
-              id && encrypted && edit ? [id, edit.eventId] : (id ?? [])
-            )
-          : [fact.id]),
-      ]),
-      lane
-    );
-    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
-      incomplete.add(roomId);
-      return;
-    }
+    const seen = reads && (reads.get(room) ?? new Map<string, string[]>());
+    if (seen) reads?.set(room, seen);
+    const ids = rows.flatMap((fact) => {
+      const pointers = checkpointEventIds(fact, previews(fact.id), encrypted);
+      seen?.set(fact.id, pointers);
+      return pointers;
+    });
+    const batch = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, lane);
+    if (stale()) return;
     const valid: MatrixEvent[] = [];
     for (const [id, raw] of batch) {
       if (
@@ -161,20 +175,14 @@ export const readCheckpointWindow = async (
     }
     hydrateCachedEvents({ room, events: valid });
     // The window retains only readable copies. Unlike Home it has no subsequent key listener.
-    const batchLife = new AbortController();
     const copies = new Set(valid);
-    for (const event of valid) {
-      const edit = event.replacingEvent();
-      if (edit) copies.add(edit);
-    }
-    const combined = combineAbortSignals(signal, batchLife.signal);
+    for (const event of valid) copies.add(event.replacingEvent() ?? event);
     const detached = [...copies];
-    await decryptDetachedEvents(mx, detached, combined.signal);
+    const batchLife = new AbortController();
+    const batchSignal = combineAbortSignals(signal, batchLife.signal).signal;
+    await decryptDetachedEvents(mx, detached, batchSignal);
     batchLife.abort();
-    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
-      incomplete.add(roomId);
-      return;
-    }
+    if (stale()) return;
     if (encrypted && detached.some((event) => !event.isRedacted() && isUnreadableYet(event)))
       incomplete.add(roomId);
     const events = new Map<string, MatrixEvent>();
@@ -182,13 +190,13 @@ export const readCheckpointWindow = async (
       if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
     for (const { id, replyId, titleId, presentation, waitingIds } of rows) {
       if (isKnownRedactedEventId(room, id)) continue;
+      const preview = previews(id);
       const root = events.get(id);
       const related = (pointer?: string) => {
         if (!pointer || isKnownRedactedEventId(room, pointer)) return undefined;
         const event = events.get(pointer);
         return event?.threadRootId === id ? event : undefined;
       };
-      const preview = previews(id);
       const reply = preview ? related(replyId) : undefined;
       const title = preview ? related(titleId) : undefined;
       const caption = preview ? related(presentation?.caption?.eventId) : undefined;
@@ -210,6 +218,7 @@ export const readCheckpointWindow = async (
         });
     }
   };
+  // Queue visible cards and waiting evidence for every room before newer writes.
   await Promise.all(
     [...rooms].map(([roomId, room]) => {
       const previews = (id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id));
@@ -217,26 +226,34 @@ export const readCheckpointWindow = async (
       const rows = [...facts(roomId)].filter(
         ({ id, waitingIds }) => previews(id) || (includeOffscreenSignals && waitingIds?.length)
       );
-      return read(roomId, room, rows, previews, 'interactive');
+      return read(room, rows, previews, 'interactive');
     })
   );
   // A committed encrypted search hydrates offscreen rows in idle batches.
   if (searchRoomIds?.size && signal && mx.getCrypto()) {
-    for (const roomId of searchRoomIds) {
-      const room = rooms.get(roomId);
-      if (!room?.hasEncryptionStateEvent()) continue;
-      const rows = [...facts(roomId)].filter(
-        ({ id }) => !visible.has(getCrossRoomThreadIndexKey(roomId, id))
-      );
-      for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
-        // eslint-disable-next-line no-await-in-loop
-        await yieldMacrotask().then(() => waitForInteractionIdle(signal));
-        if (signal.aborted) return { events: restored };
-        // eslint-disable-next-line no-await-in-loop
-        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true, 'background');
+    const lane = includeOffscreenSignals ? 'interactive' : 'background';
+    const finish = startDeepTracePhase('allThreads.search');
+    const pending = searchRoomIds.values();
+    const search = async () => {
+      for (const roomId of pending) {
+        const room = rooms.get(roomId);
+        if (signal.aborted) return;
+        if (!room?.hasEncryptionStateEvent()) continue;
+        const rows = [...facts(roomId)].filter(
+          ({ id }) => !visible.has(getCrossRoomThreadIndexKey(roomId, id))
+        );
+        for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
+          // eslint-disable-next-line no-await-in-loop
+          await yieldMacrotask().then(() => waitForInteractionIdle(signal));
+          if (signal.aborted) return;
+          // eslint-disable-next-line no-await-in-loop
+          await read(room, rows.slice(offset, offset + PAGE_SIZE), () => true, lane);
+        }
+        if (!incomplete.has(roomId)) searched.add(roomId);
       }
-      if (!incomplete.has(roomId)) searched.add(roomId);
-    }
+    };
+    const limit = includeOffscreenSignals ? SEARCH_ROOM_LIMIT : 1;
+    await Promise.all(Array.from({ length: limit }, search)).finally(finish);
   }
   return { events: restored, searched: signal?.aborted ? undefined : searched };
 };
@@ -287,15 +304,19 @@ export const clearSearchWindow = (
 };
 
 export const reportCheckpointViewport = async (
-  visit: CheckpointWindow & { locationLease?: ReturnType<typeof captureCacheStoreWriteLease> },
+  visit: CheckpointWindow & {
+    engine?: SyncEngine;
+    locationLease?: ReturnType<typeof captureCacheStoreWriteLease>;
+  },
   mx: MatrixClient,
-  engine: SyncEngine,
   rooms: ReadonlyMap<string, Room>,
   snapshot: ScrollAnchorSnapshot,
   departing?: boolean,
-  global = true
+  global = true,
+  reads?: WindowReads
 ) => {
-  if (!engine.isStarted()) return false;
+  const { engine } = visit;
+  if (!engine?.isStarted()) return false;
   const location = checkpointLocation(snapshot);
   const previous = visit.viewport;
   // The in-memory viewport is not a write acknowledgement. Retry once on departure.
@@ -367,6 +388,7 @@ export const reportCheckpointViewport = async (
       Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
     const { events } = await readCheckpointWindow(mx, engine.sessionId, rooms, missing, facts, {
       includeOffscreenSignals: false,
+      reads,
     });
     return storeWindow(visit, events, requested);
   } finally {
