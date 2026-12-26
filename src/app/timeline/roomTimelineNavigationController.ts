@@ -39,7 +39,6 @@ export type RoomTimelineNavigationControllerOptions = {
 };
 
 /** Jump to Latest, Jump to Unread, and reply-quote navigation for the room or thread timeline. */
-
 export const useRoomTimelineNavigationController = (o: RoomTimelineNavigationControllerOptions) => {
   const { handleOpenEvent, readUptoEventId, scrollToBottomRef, setAtBottom } = o;
   const optsRef = useLatestRef(o);

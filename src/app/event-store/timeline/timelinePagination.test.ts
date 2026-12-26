@@ -84,6 +84,18 @@ describe('timeline pagination helpers', () => {
     }
   );
 
+  it('keeps a pending edge when an outside pending row crosses it', () => {
+    const outside = makeEvent('~outside');
+    const first = makeEvent('~first');
+    outside.setStatus(EventStatus.SENDING);
+    first.setStatus(EventStatus.SENDING);
+    const latest = makeEvent('$latest');
+    const window = anchorTimelineWindow([outside, first, latest], { start: 1, end: 3 }, true);
+
+    outside.handleRemoteEcho({ event_id: '$echo' });
+    expect(shown([first, latest, outside], window)).toEqual(['~first', '$latest', '$echo']);
+  });
+
   it('does not import a detached context tail until the reader pages into it', () => {
     const window = anchorTimelineWindow(rows.slice(0, -1), { start: 1, end: 4 }, false);
     expect(shown(rows, window, false)).toEqual(['$first', '$middle', '$last']);

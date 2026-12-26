@@ -344,49 +344,55 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     act(() => renderer.unmount());
   });
 
-  it('keeps the conversation when a pending first anchor moves between linked segments', async () => {
-    const earlier = makeEvents(8);
-    const pending = Object.assign(
-      makeEvent('~sending', { ts: 6, isSending: true, txnId: 'local-1' }),
-      { status: EventStatus.SENDING }
-    );
-    earlier.splice(5, 0, pending);
-    const older = makeTimeline(earlier);
-    const newer = makeEvents(5, '$new');
-    const live = makeTimeline(newer);
-    Object.assign(older, {
-      getNeighbouringTimeline: (dir: Direction) => (dir === Direction.Forward ? live : null),
-    });
-    Object.assign(live, {
-      getNeighbouringTimeline: (dir: Direction) => (dir === Direction.Backward ? older : null),
-    });
-    const { renderer, room, emit } = await renderRoom(live);
-    act(() =>
-      virtualPaginatorState.lastOptions?.onRangeChange({
-        start: 5,
-        end: earlier.length + newer.length,
-      })
-    );
-    expect(edges(renderer)).toEqual(['~sending', '$new4']);
-    act(() => {
-      removeFromTimeline(emit, room, older, pending);
-      Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
-      newer.push(pending);
-      emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
-    });
-    expect(getRenderedEventIds(renderer)).toEqual([
-      '$e5',
-      '$e6',
-      '$e7',
-      '$new0',
-      '$new1',
-      '$new2',
-      '$new3',
-      '$new4',
-      '$echo',
-    ]);
-    act(() => renderer.unmount());
-  });
+  it.each([1, 2])(
+    'keeps the conversation when %i pending rows move between linked segments',
+    async (count) => {
+      const earlier = makeEvents(8);
+      const pending = Array.from({ length: count }, (_, i) =>
+        Object.assign(makeEvent(`~sending${i}`, { ts: 6, isSending: true, txnId: `local-${i}` }), {
+          status: EventStatus.SENDING,
+        })
+      );
+      earlier.splice(5, 0, ...pending);
+      const older = makeTimeline(earlier);
+      const newer = makeEvents(5, '$new');
+      const live = makeTimeline(newer);
+      Object.assign(older, {
+        getNeighbouringTimeline: (dir: Direction) => (dir === Direction.Forward ? live : null),
+      });
+      Object.assign(live, {
+        getNeighbouringTimeline: (dir: Direction) => (dir === Direction.Backward ? older : null),
+      });
+      const { renderer, room, emit } = await renderRoom(live);
+      act(() =>
+        virtualPaginatorState.lastOptions?.onRangeChange({
+          start: 5,
+          end: earlier.length + newer.length,
+        })
+      );
+      expect(edges(renderer)).toEqual(['~sending0', '$new4']);
+      act(() => {
+        pending.forEach((row, i) => {
+          removeFromTimeline(emit, room, older, row);
+          Object.assign(row, { getId: () => `$echo${i}`, isSending: () => false, status: null });
+          newer.push(row);
+          emit(RoomEvent.Timeline, row, room, false, false, { timeline: live, liveEvent: true });
+        });
+      });
+      expect(getRenderedEventIds(renderer)).toEqual([
+        '$e5',
+        '$e6',
+        '$e7',
+        '$new0',
+        '$new1',
+        '$new2',
+        '$new3',
+        '$new4',
+        ...pending.map((row) => row.getId()),
+      ]);
+      act(() => renderer.unmount());
+    }
+  );
 
   it('keeps a historical window when its pending last row moves to the live tail', async () => {
     const events = makeEvents(260);

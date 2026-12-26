@@ -49,6 +49,8 @@ type PaginatorWindow = {
   range: ItemRange;
   /** A committed owner update may reject a step without moving the window. */
   stepRevision?: object;
+  /** A new forward source edge can expose rows beyond an unchanged window. */
+  forwardEdge?: object;
   /**
    * Moves the window. A pagination step passes the window it widened (`range` of the render it
    * measured); a jump to an item passes none.
@@ -500,11 +502,17 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
 
   // After the window changed: keep the anchor in place, finish a pending jump, and keep
   // paginating while a sentinel stays in view (the observer reports only changes).
+  const { forwardEdge } = options;
+  const previousForwardEdgeRef = useRef(forwardEdge);
   useLayoutEffect(() => {
     const previous = previousRangeRef.current;
+    const previousForwardEdge = previousForwardEdgeRef.current;
+    previousForwardEdgeRef.current = forwardEdge;
     steppedFromRef.current = undefined;
     if (previous.start === range.start && previous.end === range.end) {
       anchorRef.current = undefined;
+      if (previousForwardEdge && forwardEdge && previousForwardEdge !== forwardEdge)
+        runAutomatic(() => paginateVisibleAnchor());
       return;
     }
     previousRangeRef.current = range;
@@ -532,7 +540,14 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
     runAutomatic(() => {
       paginateVisibleAnchor();
     });
-  }, [range, options.stepRevision, runAutomatic, paginateVisibleAnchor, scrollToElement]);
+  }, [
+    range,
+    forwardEdge,
+    options.stepRevision,
+    runAutomatic,
+    paginateVisibleAnchor,
+    scrollToElement,
+  ]);
 
   const { count } = options;
   const getItems = useCallback(() => {

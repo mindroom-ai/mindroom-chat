@@ -221,21 +221,24 @@ const mountRoomPagination = async (
   };
 };
 
-const makeBackSentinelWindow = () => {
-  let reachBackEdge!: () => void;
+const makeSentinelWindow = (direction = Direction.Backward) => {
+  let reachEdge!: () => void;
   function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
     const { linkedTimelines } = timeline;
     const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
     const rowsRef = useLatestRef(rows);
     const range = resolveTimelineWindow(timeline.window, rows, true, 50);
-    // There is no cached history. The short window's back sentinel, if mounted, is in view.
-    const showBack = range.start > 0 || canPageRoom(linkedTimelines[0], Direction.Backward);
+    // The requested sentinel, if mounted, stays in view without any further scroll.
+    const back = direction === Direction.Backward;
+    const show = back
+      ? range.start > 0 || canPageRoom(linkedTimelines[0], direction)
+      : range.end < rows.length || canPageRoom(linkedTimelines.at(-1), direction);
     const scroller = {
       scrollTop: 0,
       offsetHeight: 720,
       getBoundingClientRect: () => ({ top: 0, bottom: 720, height: 720 }),
       querySelector: (selector: string) =>
-        showBack && selector.includes('data-paginator-anchor="B"')
+        show && selector.includes(`data-paginator-anchor="${back ? 'B' : 'F'}"`)
           ? { getBoundingClientRect: () => ({ top: 1, bottom: 2 }) }
           : null,
     } as unknown as HTMLElement;
@@ -257,14 +260,14 @@ const makeBackSentinelWindow = () => {
       suppressFocusPaginationRef: React.useRef(false),
       windowLimit: 50,
       getScrollElement: () => scroller,
-      deferAutomaticPagination: () => true,
+      deferAutomaticPagination: () => back,
       readAhead: true,
     });
     useRetryAfterPageWithoutRows(settledRoomPage, rowsRef, paginator.retryPagination);
-    reachBackEdge = paginator.retryPagination;
+    reachEdge = paginator.retryPagination;
     return null;
   }
-  return { Window, reachBackEdge: () => reachBackEdge() };
+  return { Window, reachEdge: () => reachEdge() };
 };
 
 describe('useRoomPaginationCommandController', () => {
@@ -492,11 +495,11 @@ describe('useRoomPaginationCommandController', () => {
       loadRoomCachedPaginationSnapshotMock.mockClear();
       const finish = deferCacheSnapshot();
       loadRoomCachedPaginationSnapshotMock.mockResolvedValueOnce(cacheHit);
-      const { Window, reachBackEdge } = makeBackSentinelWindow();
+      const { Window, reachEdge } = makeSentinelWindow();
       const page = await mountRoomPagination(mx, room, initial, Window);
       onTestFinished(page.unmount);
 
-      act(reachBackEdge);
+      act(reachEdge);
       room.resetLiveTimeline('new-live', 'old-forward');
       await room.addLiveEvents([message(4)], { addToState: false });
       expect(first.getPaginationToken(Direction.Backward)).toBe('before');
@@ -530,14 +533,14 @@ describe('useRoomPaginationCommandController', () => {
     });
     loadRoomCachedPaginationSnapshotMock.mockClear().mockResolvedValue({ status: 'cache-miss' });
     const finishSnapshot = deferCacheSnapshot();
-    const { Window, reachBackEdge } = makeBackSentinelWindow();
+    const { Window, reachEdge } = makeSentinelWindow();
     const { view, show, paginate, unmount, setRoomHasMoreCachedBack, persistRoomEventCache } =
       await mountRoomPagination(mx, room, anchored([older]), Window);
     try {
       const forward = paginate(false);
       const liveWindow = anchored([live], 0, 1, true);
       show(liveWindow);
-      act(() => reachBackEdge());
+      act(() => reachEdge());
       await act(() => forward);
       expect(getLinkedTimelines(live)).toHaveLength(2);
       expect(live.getPaginationToken(Direction.Backward)).toBeNull();
@@ -556,7 +559,7 @@ describe('useRoomPaginationCommandController', () => {
       // The page settle retries via the mounted sentinel, without a direct pagination command.
       expect(shownIds(view.timeline, true)).toEqual(['$3']);
       expect(view.timeline.linkedTimelines).toEqual([older, live]);
-      act(() => reachBackEdge());
+      act(() => reachEdge());
       expect(shownIds(view.timeline, true)).toEqual(['$1', '$2', '$3']);
       expect(view.timeline.linkedTimelines.flatMap(timelineIds)).toEqual(['$1', '$2', '$3']);
       expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(1);
@@ -595,10 +598,13 @@ describe('useRoomPaginationCommandController', () => {
           chunk: [message(1).event as IRoomEvent],
         });
       loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
+      const back = edge === 'back';
+      const { Window, reachEdge } = makeSentinelWindow(Direction.Forward);
       const { view, show, paginate, unmount } = await mountRoomPagination(
         mx,
         room,
-        anchored([live])
+        anchored([live]),
+        back ? undefined : Window
       );
       try {
         let pending!: Promise<void>;
@@ -606,7 +612,6 @@ describe('useRoomPaginationCommandController', () => {
           pending = paginate(true);
         });
         expect(fetch).toHaveBeenCalledTimes(1);
-        const back = edge === 'back';
         const focused = back ? anchored([older], 0, 2) : anchored([older], 2, 4);
         show(focused);
         await act(async () => {
@@ -622,9 +627,12 @@ describe('useRoomPaginationCommandController', () => {
         expect(canPageRoom(older, back ? Direction.Backward : Direction.Forward)).toBe(true);
 
         // At the back, the front is still outside the window. One request must fetch older rows.
-        await act(() => paginate(back));
+        if (back) await act(() => paginate(true));
+        else await act(async () => reachEdge());
         expect(view.timeline.linkedTimelines).toEqual([older, live]);
-        expect(shownIds(view.timeline, true)).toEqual(back ? ['$2', '$3'] : ['$4', '$5']);
+        expect(shownIds(view.timeline, true)).toEqual(
+          back ? ['$2', '$3'] : ['$4', '$5', '$6', '$7']
+        );
         expect(view.timeline.linkedTimelines.flatMap(timelineIds)).toEqual(
           back ? ['$1', '$2', '$3', '$4', '$5', '$6', '$7'] : ['$2', '$3', '$4', '$5', '$6', '$7']
         );

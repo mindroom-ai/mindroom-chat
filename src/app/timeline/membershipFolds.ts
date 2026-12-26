@@ -213,8 +213,8 @@ export const viewMembershipFolds = (
 /**
  * The room's rows as the timeline lists them: every loaded row, with each closed fold as one row.
  * The window, the virtual list and every jump count in these rows, so no row of the list is
- * hidden and no window can start or end inside a closed fold. The timeline's state keeps counting
- * in loaded rows (`timeline.range`), which history pages, live rows and removed rows move.
+ * hidden and no window can start or end inside a closed fold. The timeline stores message anchors
+ * in loaded row order and resolves them before projecting the window onto this list.
  */
 export type RoomRowProjection = {
   /** A closed fold's row holds the fold's first event. */

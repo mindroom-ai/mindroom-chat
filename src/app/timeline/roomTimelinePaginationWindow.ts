@@ -178,8 +178,8 @@ const loadedEdgeEventId = (timeline: EventTimeline, back: boolean): string | und
 /**
  * The paginator of the room's window. Upstream `anchorTo: 'end'` keeps the rows on screen in
  * place when older rows mount above the reader, and reaching either end of the window loads more
- * of the room. It counts in the room's rows; the state takes each window in loaded rows
- * (`loadedRangeOfRef`).
+ * of the room. The paginator counts projected rows; `loadedRangeOfRef` maps them back to
+ * loaded rows so the next window can be stored as message anchors.
  */
 export const useRoomWindowPaginator = (o: {
   alive: () => boolean;
@@ -324,6 +324,7 @@ export const useRoomWindowPaginator = (o: {
     count: o.roomRows.length,
     range: o.activeTimelineRange,
     stepRevision: timeline,
+    forwardEdge: lastRoomTimelineRef.current,
     onRangeChange: handleRoomRangeChange,
     limit: o.windowLimit,
     getScrollElement: o.getScrollElement,
