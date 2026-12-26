@@ -2,15 +2,25 @@
 import { useLayoutEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { KnownMembership, MatrixClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
+import {
+  KnownMembership,
+  MatrixClient,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+  type Capabilities,
+} from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { ServerConfigsLoader } from '../matrix/ServerConfigsLoader';
+import { CapabilitiesProvider } from '../matrix/hooks/useCapabilities';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { MessageDestinationSourceContext } from '../rich-text/messageDestinationLinks';
 import { DestinationRoute } from '../navigation/DestinationRoute';
+import { openUniversalLinkPath, setNativeAppPathNavigator } from '../native/nativeUniversalLinks';
 import {
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
@@ -23,7 +33,11 @@ import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 
-vi.mock('../settings/useSettingsContext', () => ({ useSettingsContext: () => ({}) }));
+vi.mock('../settings/useSettingsContext', async () => {
+  const { useCapabilities } = await import('../matrix/hooks/useCapabilities');
+  const { isServerAdmin } = await import('../server-admin/accounts');
+  return { useSettingsContext: () => ({ serverAdmin: isServerAdmin(useCapabilities()) }) };
+});
 vi.mock('../settings/railButtons', () => ({ useRailButtons: () => ({ help: true }) }));
 vi.mock('../plugins/pluginConfig', () => ({ usePluginClientConfig: () => ({}) }));
 const roomId = '!first:example.org';
@@ -31,6 +45,7 @@ const other = '!other:example.org';
 const threadId = '$thread';
 const viewer = '@test:example.org';
 const alias = '#other:example.org';
+const serverAccounts = '/ui/settings/server-accounts';
 const start = `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(threadId)}`;
 const otherRoom = getHomeRoomPath(alias);
 const otherThread = withSearchParam(getHomeRoomPath(alias), { threadId });
@@ -49,6 +64,10 @@ function Journey() {
   const openRoomSettings = useOpenRoomSettings();
   const { registerRoom, open } = useDestinationNavigator();
   useHistoryStackRecorder(undefined);
+  useLayoutEffect(
+    () => setNativeAppPathNavigator((path, options) => void navigate(path, options)),
+    [navigate]
+  );
   useLayoutEffect(
     () =>
       registerRoom({
@@ -121,7 +140,7 @@ function Journey() {
   );
 }
 
-function mount(path = start, afterSync = false) {
+function mount(path = start, afterSync = false, loadCapabilities?: () => Promise<Capabilities>) {
   const mx = new MatrixClient({
     baseUrl: 'https://example.org',
     userId: viewer,
@@ -165,13 +184,29 @@ function mount(path = start, afterSync = false) {
       </ClientStartupProvider>
     );
   }
+  if (loadCapabilities) {
+    vi.spyOn(mx, 'getCapabilities').mockImplementation(loadCapabilities);
+    // Capabilities can settle while these independent requests are still waiting.
+    vi.spyOn(mx, 'getMediaConfig').mockImplementation(() => new Promise(() => {}));
+    vi.spyOn(mx.http, 'request').mockRejectedValue(new Error('auth metadata unavailable'));
+  }
   const store = createStore();
   render(
     <Provider store={store}>
       <ClientConfigProvider value={{}}>
         <MatrixClientProvider value={mx}>
           <MemoryRouter initialEntries={[{ pathname, search, key: `destination-${++visit}` }]}>
-            <Startup />
+            {loadCapabilities ? (
+              <ServerConfigsLoader mx={mx}>
+                {({ capabilities }) => (
+                  <CapabilitiesProvider value={capabilities}>
+                    <Startup />
+                  </CapabilitiesProvider>
+                )}
+              </ServerConfigsLoader>
+            ) : (
+              <Startup />
+            )}
           </MemoryRouter>
         </MatrixClientProvider>
       </ClientConfigProvider>
@@ -291,4 +326,131 @@ it('keeps shareable search text subject to URL validation', () => {
   const store = mount('/ui/page/search?term=C%3A%5Cwork');
   expect(path()).toBe('/home/');
   expect(store.get(destinationNoticeAtom)).toBe('invalid');
+});
+
+const adminCapabilities: Capabilities = { 'm.account_moderation': { lock: true } };
+const deferredCapabilities = () => {
+  let resolve!: (value: Capabilities) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<Capabilities>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+};
+
+it('holds cold Server Accounts ingress without permission until capabilities confirm the admin', async () => {
+  const capabilities = deferredCapabilities();
+  const store = mount(serverAccounts, true, () => capabilities.promise);
+  expect(path()).toBe(serverAccounts);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+
+  await act(async () => capabilities.resolve(adminCapabilities));
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)?.initialPage).toBe('server-accounts');
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  act(() => store.set(settingsModalAtom, undefined));
+  button('Finish sync');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+});
+
+it.each(['non-admin', 'request failure'])(
+  'denies cold Server Accounts ingress when capabilities settle as %s',
+  async (settlement) => {
+    const capabilities = deferredCapabilities();
+    const store = mount(serverAccounts, false, () => capabilities.promise);
+    expect(path()).toBe(serverAccounts);
+    expect(store.get(settingsModalAtom)).toBeUndefined();
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+
+    await act(async () => {
+      if (settlement === 'non-admin') capabilities.resolve({});
+      else capabilities.reject(new Error('capabilities unavailable'));
+    });
+    expect(path()).toBe('/home/');
+    expect(store.get(settingsModalAtom)).toBeUndefined();
+    expect(store.get(destinationNoticeAtom)).toBe('permission');
+  }
+);
+
+it('does not hold other routes or invalid privileged links while capabilities are pending', () => {
+  const never = () => new Promise<Capabilities>(() => {});
+  const store = mount(`${serverAccounts}?setting=messageSpacing`, false, never);
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('invalid');
+  cleanup();
+
+  mount('/ui/page/usage', false, never);
+  expect(path()).toBe('/usage/');
+});
+
+it('does not open abandoned Server Accounts ingress when capabilities arrive', async () => {
+  const capabilities = deferredCapabilities();
+  const store = mount(serverAccounts, false, () => capabilities.promise);
+  expect(path()).toBe(serverAccounts);
+  link('Usage');
+  await act(async () => capabilities.resolve(adminCapabilities));
+  expect(path()).toBe('/usage/');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+});
+
+it('opens warm native Settings in place without disturbing Back or an existing Forward page', () => {
+  const store = mount();
+  link('Usage');
+  button('Back');
+  expect(path()).toBe(start);
+
+  act(() => openUniversalLinkPath('/ui/settings/appearance?setting=messageSpacing'));
+  expect(path()).toBe(start);
+  expect(routeState()).toBeNull();
+  expect(store.get(settingsModalAtom)).toMatchObject({
+    initialPage: 'appearance',
+    initialSetting: 'messageSpacing',
+  });
+
+  act(() => store.set(settingsModalAtom, undefined));
+  button('Forward');
+  expect(path()).toBe('/usage/');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  button('Back');
+  expect(path()).toBe(start);
+});
+
+it('pushes a real page for a warm native page link and keeps the originating room on Back', () => {
+  const store = mount();
+  act(() => openUniversalLinkPath('/ui/page/usage'));
+  expect(path()).toBe('/usage/');
+  expect(routeState()).toMatchObject({ returnToOrigin: true });
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  button('Back');
+  expect(path()).toBe(start);
+  button('Forward');
+  expect(path()).toBe('/usage/');
+});
+
+it('rejects a warm native destination with invalid parameters without writing history', () => {
+  const store = mount();
+  act(() => openUniversalLinkPath('/ui/settings/server-accounts?setting=messageSpacing'));
+  expect(path()).toBe(start);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('invalid');
+  button('Forward');
+  expect(path()).toBe(start);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+});
+
+it('denies a warm native Server Accounts request while capabilities are pending without replay', async () => {
+  const capabilities = deferredCapabilities();
+  const store = mount(start, false, () => capabilities.promise);
+  act(() => openUniversalLinkPath(serverAccounts));
+  expect(path()).toBe(start);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('permission');
+
+  await act(async () => capabilities.resolve(adminCapabilities));
+  expect(path()).toBe(start);
+  expect(store.get(settingsModalAtom)).toBeUndefined();
 });

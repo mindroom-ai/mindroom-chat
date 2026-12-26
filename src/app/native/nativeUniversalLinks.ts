@@ -29,6 +29,7 @@ type PendingUniversalLink = { appPath: string; state: unknown; addressBefore: st
 type AppRouter = ReturnType<typeof createBrowserRouter>;
 
 let activeNativeAppNavigator: NativeAppPathNavigator | undefined;
+let openMountedDestination: ((appPath: string) => void) | undefined;
 let pendingUniversalLink: PendingUniversalLink | undefined;
 
 const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
@@ -60,6 +61,14 @@ export const setNativeAppPathNavigator = (
   if (navigator && pending) navigator(pending.appPath, { state: pending.state, replace: true });
   return () => {
     if (activeNativeAppNavigator === navigator) activeNativeAppNavigator = undefined;
+  };
+};
+
+/** Uses the mounted account shell for warm destinations, without creating an ingress entry. */
+export const registerNativeDestinationOpener = (open: (appPath: string) => void): (() => void) => {
+  openMountedDestination = open;
+  return () => {
+    if (openMountedDestination === open) openMountedDestination = undefined;
   };
 };
 
@@ -100,10 +109,11 @@ export const createRouterAppPathNavigator =
 /** Opens a Universal Link's app path in the mounted router, or stores it in the address until mount. */
 export const openUniversalLinkPath = (appPath: string): void => {
   if (activeNativeAppNavigator) {
-    activeNativeAppNavigator(appPath, {
-      state: appPath.startsWith(DESTINATION_ROUTE_PREFIX) ? undefined : OPENED_FROM_OUTSIDE_STATE,
-      replace: false,
-    });
+    if (appPath.startsWith(DESTINATION_ROUTE_PREFIX) && openMountedDestination) {
+      openMountedDestination(appPath);
+      return;
+    }
+    activeNativeAppNavigator(appPath, { state: OPENED_FROM_OUTSIDE_STATE, replace: false });
     return;
   }
   const { pathname, search, hash } = window.location;

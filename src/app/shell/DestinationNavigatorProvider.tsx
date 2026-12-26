@@ -10,6 +10,9 @@ import { useRailButtons } from '../settings/railButtons';
 import { useSettingsContext } from '../settings/useSettingsContext';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
+import { useServerConfigs } from '../matrix/ServerConfigsLoader';
+import { registerNativeDestinationOpener } from '../native/nativeUniversalLinks';
+import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { usePluginClientConfig, isPluginEnabled } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
@@ -59,6 +62,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
   const location = useLocation();
   const action = useNavigationType();
   const { hasCompletedInitialSync } = useClientStartupContext();
+  const { capabilitiesPending } = useServerConfigs();
   useLayoutEffect(() => {
     // Back or any other navigation can abandon the handoff before the room mounts.
     const pending = store.get(pendingRoomDestinationAtom);
@@ -105,10 +109,12 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
       sessionId,
       baseUrl,
       waitingForSync: !hasCompletedInitialSync,
+      capabilitiesPending,
     }),
     [
       action,
       baseUrl,
+      capabilitiesPending,
       config,
       hasCompletedInitialSync,
       help,
@@ -122,6 +128,15 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
     ]
   );
   const navigator = useDestinationDispatch(environment);
+  const { openHref } = navigator;
+  useLayoutEffect(
+    () =>
+      registerNativeDestinationOpener((appPath) => {
+        skipActiveLiveSlide();
+        openHref(appPath);
+      }),
+    [openHref]
+  );
 
   return (
     <DestinationNavigatorContext value={navigator}>

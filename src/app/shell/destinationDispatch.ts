@@ -59,6 +59,7 @@ export type DestinationDispatchEnvironment = {
   sessionId?: string;
   baseUrl?: string;
   waitingForSync?: boolean;
+  capabilitiesPending?: boolean;
   /** Isolated renderers can supply a room owner without mounting the routed room. */
   openUnhostedRoom?: (
     roomId: string,
@@ -288,6 +289,10 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
           return true;
         }
         const parsed = parseDestinationHref(href, { baseUrl: environment.baseUrl });
+        if (ingress && environment.capabilitiesPending && parsed) {
+          const target = resolveDestination(parsed.destination, parsed.params);
+          if (target.ok && target.settingPage === 'server-accounts') return false;
+        }
         if (
           ingress &&
           environment.waitingForSync &&

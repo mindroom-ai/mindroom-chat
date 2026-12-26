@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { createClient } from 'matrix-js-sdk';
+import { createClient, type Capabilities, type MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { isValidAuthMetadata } from 'matrix-js-sdk/lib/oauth/discover';
 import { ServerConfigsLoader, type ServerConfigs } from './ServerConfigsLoader';
@@ -56,6 +56,7 @@ describe('ServerConfigsLoader', () => {
     expect(getMediaConfig).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledTimes(1);
     expect(latestConfigs).toEqual({
+      capabilitiesPending: false,
       capabilities: { 'm.change_password': { enabled: true } },
       mediaConfig: { 'm.upload.size': 1024 },
       authMetadata: undefined,
@@ -101,11 +102,51 @@ describe('ServerConfigsLoader', () => {
     expect(vi.mocked(isValidAuthMetadata)).not.toHaveBeenCalled();
     expect(consoleErrorSpy).not.toHaveBeenCalled();
     expect(latestConfigs).toEqual({
+      capabilitiesPending: false,
       capabilities: { 'm.change_password': { enabled: true } },
       mediaConfig: { 'm.upload.size': 1024 },
       authMetadata: undefined,
     });
 
+    renderer.unmount();
+  });
+
+  it('ignores an the previous client capabilities when they settle after a client switch', async () => {
+    let completeOldRequest!: (capabilities: Capabilities) => void;
+    const oldRequest = new Promise<Capabilities>((resolve) => {
+      completeOldRequest = resolve;
+    });
+    const clientWithCapabilities = (getCapabilities: MatrixClient['getCapabilities']) => {
+      const client = createClient({ baseUrl: 'https://example.org' });
+      vi.spyOn(client, 'getCapabilities').mockImplementation(getCapabilities);
+      vi.spyOn(client, 'getMediaConfig').mockResolvedValue({});
+      vi.spyOn(client.http, 'request').mockRejectedValue(new Error('auth metadata unavailable'));
+      return client;
+    };
+    const oldClient = clientWithCapabilities(() => oldRequest);
+    const nextClient = clientWithCapabilities(() => Promise.resolve({}));
+    const configsShown: ServerConfigs[] = [];
+    const show = (mx: MatrixClient) =>
+      React.createElement(ServerConfigsLoader, {
+        mx,
+        children: (configs) => {
+          configsShown.push(configs);
+          return null;
+        },
+      });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(show(oldClient));
+      await flushPromises();
+    });
+    expect(configsShown.at(-1)).toMatchObject({ capabilitiesPending: true });
+    await act(async () => {
+      renderer.update(show(nextClient));
+      await flushPromises();
+    });
+    expect(configsShown.at(-1)).toMatchObject({ capabilitiesPending: false, capabilities: {} });
+    await act(async () => completeOldRequest({ 'm.account_moderation': { lock: true } }));
+    expect(configsShown.at(-1)?.capabilities).toEqual({});
     renderer.unmount();
   });
 

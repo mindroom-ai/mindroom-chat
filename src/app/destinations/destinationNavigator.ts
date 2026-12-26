@@ -23,7 +23,7 @@ export type RoomDestinationHost = {
 
 export type DestinationNavigator = {
   open: (request: DestinationRequest) => void;
-  /** True once the ingress was handled, false while its room data loads. */
+  /** True once the ingress was handled, false while required account or room data loads. */
   openHref: (href: string, source?: DestinationSource, ingress?: boolean) => boolean;
   evaluate: (request: DestinationRequest) => DestinationError | undefined;
   registerRoom: (host: RoomDestinationHost) => () => void;
