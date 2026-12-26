@@ -163,7 +163,9 @@ const {
   isScrollNearBottomMock: vi.fn(
     (_metrics?: { scrollHeight: number; scrollTop: number; clientHeight: number }) => true
   ),
-  isTimelineAtLiveEndMock: vi.fn(() => true),
+  isTimelineAtLiveEndMock: vi.fn<
+    typeof import('../../event-store/timeline/timelineScrollUtils').isTimelineAtLiveEnd
+  >(() => true),
   settingsState: {
     prefetchDepth: 300,
     showHiddenEvents: false,
