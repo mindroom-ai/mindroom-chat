@@ -13,6 +13,7 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { RoomToParents } from '../../matrix/types/room';
 import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
 import { UnreadBadge } from '../../ui/UnreadBadge';
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import * as navReveal from '../../ui/nav/useRevealCurrentNavLink';
 import {
   type ClosedNavCategoriesAtom,
@@ -247,7 +248,8 @@ vi.mock('../../ui/nav/NavCategoryHeader', async () => {
   };
 });
 
-vi.mock('../../routes/pathUtils', () => ({
+vi.mock('../../routes/pathUtils', async (original) => ({
+  ...(await original<typeof import('../../routes/pathUtils')>()),
   getDirectCreatePath: () => '/direct/create',
   getExplorePath: () => '/explore',
   getHomeCreatePath: () => '/home/create',
@@ -609,7 +611,11 @@ const renderHome = (
   const store = existingStore ?? makeStore(rooms, parents);
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(React.createElement(Provider, { store }, React.createElement(Home)), {
+    const home = React.createElement(DestinationTestProvider, {
+      navigate,
+      children: React.createElement(Home),
+    });
+    renderer = create(React.createElement(Provider, { store }, home), {
       createNodeMock: (element) =>
         (element.props as { 'data-page-nav-content'?: boolean })['data-page-nav-content']
           ? document.createElement('div')
@@ -668,7 +674,7 @@ const expectEmptyRoomActionsWork = (renderer: ReactTestRenderer) => {
   act(() => {
     createButton.props.onClick();
   });
-  expect(navigate).toHaveBeenCalledWith('/home/create');
+  expect(navigate).toHaveBeenCalledWith('/home/create/');
   navigate.mockReset();
 
   act(() => {
@@ -725,7 +731,7 @@ const expectPopulatedAddRoomsMenuWorks = (renderer: ReactTestRenderer) => {
     createItem.props.onClick();
   });
   expect(openMenus()).toHaveLength(0);
-  expect(navigate).toHaveBeenCalledWith('/home/create');
+  expect(navigate).toHaveBeenCalledWith('/home/create/');
   navigate.mockReset();
 
   openMenu();

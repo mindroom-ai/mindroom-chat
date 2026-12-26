@@ -1,7 +1,16 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { isDestinationReturnActive } from '../routes/historyStack';
 import { isConnectionsPath, matchesIndexPath } from '../routes/pathUtils';
-import { DIRECT_PATH, HOME_PATH, HOME_SEARCH_PATH, THREADS_PATH } from '../routes/paths';
+import {
+  ACTIVITY_INVITES_PATH,
+  AUDIT_PATH,
+  DIRECT_CREATE_PATH,
+  DIRECT_PATH,
+  EXPLORE_FEATURED_PATH,
+  HOME_PATH,
+  HOME_SEARCH_PATH,
+  THREADS_PATH,
+} from '../routes/paths';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
@@ -177,8 +186,14 @@ export function PhoneTopBar() {
   const { pathname } = location;
   const hasOwnBack =
     isConnectionsPath(pathname) ||
-    matchesIndexPath(pathname, THREADS_PATH) ||
-    matchesIndexPath(pathname, HOME_SEARCH_PATH) ||
+    [
+      ACTIVITY_INVITES_PATH,
+      AUDIT_PATH,
+      DIRECT_CREATE_PATH,
+      EXPLORE_FEATURED_PATH,
+      HOME_SEARCH_PATH,
+      THREADS_PATH,
+    ].some((path) => matchesIndexPath(pathname, path)) ||
     [HOME_PATH, DIRECT_PATH].some(
       (section) => pathname.startsWith(`${section}!`) || pathname.startsWith(`${section}%21`)
     );

@@ -27,7 +27,7 @@ import {
   setCanvasPinned,
   type PinnedCanvas,
 } from '../pinnedCanvases';
-import { cancelCanvasOpen, requestCanvasOpen } from '../useCanvasOpenRequest';
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useRecentThreadViewModel } from '../../event-store/threads/recentThreadViewModel';
 import * as css from './Canvases.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -108,6 +108,7 @@ export function Canvases() {
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const openDestination = useOpenDestination();
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
   const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
@@ -119,9 +120,6 @@ export function Canvases() {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  // Coming back here abandons a canvas this page asked a room to open.
-  useEffect(() => cancelCanvasOpen(), []);
-
   const unmounted = useRef(false);
   useEffect(() => {
     unmounted.current = false;
@@ -199,9 +197,16 @@ export function Canvases() {
     [language]
   );
   const open = (entry: CanvasListEntry, target: 'canvas' | 'thread' | 'room') => {
-    if (target === 'canvas') requestCanvasOpen(entry.roomId, entry.canvasId);
-    else cancelCanvasOpen();
-    if (target !== 'room' && entry.threadId) navigateRoomThread(entry.roomId, entry.threadId);
+    if (target === 'canvas') {
+      openDestination({
+        destination: 'room/panel/canvas',
+        source: { roomId: entry.roomId, threadId: entry.threadId },
+        params: { eventId: entry.canvasId },
+        fillCanvas: true,
+        returnToOrigin: true,
+      });
+    } else if (target === 'thread' && entry.threadId)
+      navigateRoomThread(entry.roomId, entry.threadId);
     else navigateRoom(entry.roomId);
   };
 

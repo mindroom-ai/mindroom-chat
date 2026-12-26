@@ -1,4 +1,5 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type MouseEvent } from 'react';
+import { APP_PAGE_DESTINATIONS } from './destinationDefinitions';
 import type {
   DestinationError,
   DestinationRequest,
@@ -21,7 +22,8 @@ export type RoomDestinationHost = {
 
 export type DestinationNavigator = {
   open: (request: DestinationRequest) => void;
-  openHref: (href: string, source?: DestinationSource, ingress?: boolean) => void;
+  /** True once the ingress was handled, false while its room data loads. */
+  openHref: (href: string, source?: DestinationSource, ingress?: boolean) => boolean;
   evaluate: (request: DestinationRequest) => DestinationError | undefined;
   registerRoom: (host: RoomDestinationHost) => () => void;
 };
@@ -31,7 +33,7 @@ export const DestinationNavigatorContext = createContext<DestinationNavigator | 
 const noop = () => undefined;
 const inactive: DestinationNavigator = {
   open: noop,
-  openHref: noop,
+  openHref: () => true,
   evaluate: noop,
   registerRoom: () => noop,
 };
@@ -40,3 +42,24 @@ export const useDestinationNavigator = () => useContext(DestinationNavigatorCont
 export const useOpenDestination = (): ((
   request: DestinationRequest & { destination: DestinationId }
 ) => void) => useDestinationNavigator().open;
+
+/** An ordinary app anchor: keep its real href for modified clicks and link copying. */
+export const useDestinationPageLink = (destination: keyof typeof APP_PAGE_DESTINATIONS) => {
+  const open = useOpenDestination();
+  return {
+    to: APP_PAGE_DESTINATIONS[destination].path,
+    onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      event.preventDefault();
+      open({ destination });
+    },
+  };
+};

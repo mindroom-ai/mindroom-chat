@@ -1,10 +1,10 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Switch } from '../../ui/kit/Switch';
 import { actionLinkClass } from '../../ui/styles/actionLink';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, ReactNode } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
-import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { ViewerOverlay } from '../../messages/content/FileContent';
 import { SequenceCard } from '../../ui/SequenceCard';
@@ -15,7 +15,7 @@ import { appUrl } from '../../lib/basePath';
 import { copyToClipboard } from '../../lib/dom';
 import { CheckIcon, CopyIcon } from '../../rich-text/code/CodeBlockIcons';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { tourAtom, type TourLevel } from '../../navigation/tourState';
+import type { TourLevel } from '../../navigation/tourState';
 import { MINDROOM_CLIENT_BRANDING, getWelcomePageContent } from '../../ui/branding/clientBranding';
 import type { DesktopUpdateCheckOutcome } from '../../lib/desktopBridge';
 import { isNativeApp } from '../../native/nativeSso';
@@ -257,11 +257,11 @@ function ErrorReportsSetting({ host }: { host: string }) {
  */
 function TourSetting({ onStart }: { onStart: () => void }) {
   const { t } = useTranslation();
-  const setTour = useSetAtom(tourAtom);
+  const openDestination = useOpenDestination();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
 
   const start = (level: TourLevel) => {
-    setTour({ level });
+    openDestination({ destination: 'dialog/tour', params: { level } });
     onStart();
   };
 

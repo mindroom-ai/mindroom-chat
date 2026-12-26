@@ -365,7 +365,7 @@ export const readChatUiAction = (
 
 /** Keep sender and conversation authority when translating legacy notices. */
 export function chatUiActionToDestination(
-  action: Exclude<ChatUiAction, { action: 'show_canvas' }>,
+  action: ChatUiAction,
   roomId?: string
 ): DestinationRequest {
   const authority = {
@@ -374,13 +374,29 @@ export function chatUiActionToDestination(
     source: { roomId, threadId: action.threadId },
   };
   switch (action.action) {
+    case 'show_canvas':
+      return {
+        ...authority,
+        destination: 'room/panel/canvas',
+        params: { eventId: action.eventId },
+        canvasEvent: action.event,
+      };
     case 'show_computer':
       return { ...authority, destination: 'room/panel/computer' };
     case 'open_panel':
       return { ...authority, destination: `room/panel/${action.panel}` };
     case 'open_settings':
-      return { ...authority, destination: `settings/${action.section}` };
+      return {
+        ...authority,
+        destination: `settings/${action.section}`,
+        settingsRequestId: action.eventId,
+      };
     case 'open_destination':
-      return { ...authority, destination: action.destination, params: action.params };
+      return {
+        ...authority,
+        destination: action.destination,
+        params: action.params,
+        settingsRequestId: action.eventId,
+      };
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
@@ -9,16 +9,18 @@ import { canvasesEnabled } from '../config/canvases';
 import { useRailButtons } from '../settings/railButtons';
 import { useSettingsContext } from '../settings/useSettingsContext';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { usePluginClientConfig, isPluginEnabled } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
 import { getPluginPageDestination, pluginRoutePath } from '../plugins/pluginPages';
 import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
+import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
-import { settingsModalAtom } from '../navigation/settingsModal';
+import { openSettingsDestination } from '../navigation/settingsModal';
 import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom } from '../navigation/tourState';
@@ -35,8 +37,6 @@ import {
 } from '../navigation/destinationContext';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import {
-  getDirectRoomPath,
-  getHomeRoomPath,
   getOriginBaseUrl,
   getSpaceSearchPath,
   joinPathComponent,
@@ -65,7 +65,6 @@ import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
 import { noticeCard } from '../ui/noticeSlots.css';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
-import { mDirectAtom } from '../matrix/state/mDirectList';
 
 function DestinationUnavailableNotice() {
   const { t } = useTranslation();
@@ -90,8 +89,16 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
   const store = useStore();
   const mx = useMatrixClient();
   const navigate = useNavigate();
+  const { roomPath } = useRoomNavigate();
   const location = useLocation();
   const action = useNavigationType();
+  const { hasCompletedInitialSync } = useClientStartupContext();
+  useLayoutEffect(() => {
+    // Back or any other navigation can abandon the handoff before the room mounts.
+    const pending = store.get(pendingRoomDestinationAtom);
+    if (pending && 'destination' in pending && pending.path !== joinPathComponent(location))
+      store.set(pendingRoomDestinationAtom, undefined);
+  }, [location, store]);
   const session = useActiveSession();
   const settings = useSettingsContext();
   const railButtons = useRailButtons();
@@ -224,7 +231,11 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
                 term: target.params.term,
                 global: 'true',
               })
-            : (target.path ?? pluginPage(target));
+            : target.id === 'page/direct-create' &&
+                request.initiator !== 'agent' &&
+                request.directRecipient
+              ? withSearchParam(target.path ?? HOME_PATH, { userId: request.directRecipient })
+              : (target.path ?? pluginPage(target));
       store.set(destinationNoticeAtom, undefined);
       if (path) {
         if (path !== joinPathComponent(location)) void navigate(path, options);
@@ -241,29 +252,31 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
         if (room?.isSpaceRoom()) {
           leaveIngress();
           openRoomSettingsDestination(store, roomId, target);
+        } else if (
+          !ingress &&
+          request.initiator !== 'agent' &&
+          request.roomSettingsInPlace &&
+          room &&
+          openRoomSettingsDestination(store, roomId, target)
+        ) {
+          return;
         } else if (!ingress && mounted?.roomId === roomId && threadId === mounted.threadId) {
           mounted.open(target, request);
         } else {
-          store.set(pendingRoomDestinationAtom, { roomId, threadId, destination: target, request });
-          const pathForRoom = store.get(mDirectAtom).has(roomId)
-            ? getDirectRoomPath
-            : getHomeRoomPath;
-          void navigate(withSearchParam(pathForRoom(roomId), { threadId }), options);
+          const path = withSearchParam(roomPath(roomId), { threadId });
+          store.set(pendingRoomDestinationAtom, {
+            path,
+            roomId,
+            threadId,
+            destination: target,
+            request,
+          });
+          void navigate(path, options);
         }
         return;
       }
       leaveIngress();
-      if (
-        target.definition.kind === 'settings_root' ||
-        target.definition.kind === 'settings_page'
-      ) {
-        store.set(settingsModalAtom, (previous) => ({
-          initialPage: target.settingPage,
-          initialSetting: params.setting,
-          requestId: previous?.requestId === 'destination:1' ? 'destination:2' : 'destination:1',
-        }));
-        return;
-      }
+      if (openSettingsDestination(store, target, request.settingsRequestId)) return;
       const sourceSpace =
         request.initiator !== 'agent' && mx.getRoom(request.source?.roomId)?.isSpaceRoom()
           ? request.source?.roomId
@@ -323,9 +336,20 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
             true,
             true
           );
-          return;
+          return true;
+        }
+        if (
+          ingress &&
+          !hasCompletedInitialSync &&
+          parsed &&
+          isRoomDestination(parsed.destination)
+        ) {
+          const address = resolveKnownRoomId(mx, parsed.params?.room);
+          // A cold URL may arrive before membership is known. Cached joined rooms still open offline.
+          if (parsed.params?.room && (!address || !isJoinedRoom(mx.getRoom(address)))) return false;
         }
         execute(parsed && { ...parsed, source, returnToOrigin: true }, ingress);
+        return true;
       },
       evaluate: (request) => {
         const result = resolveDestination(request.destination, request.params);
@@ -336,8 +360,10 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
     store,
     mx,
     navigate,
+    roomPath,
     location,
     action,
+    hasCompletedInitialSync,
     session?.sessionId,
     settings,
     railButtons,

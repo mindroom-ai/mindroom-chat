@@ -313,7 +313,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 92), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 93), naming the plugin.
 The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
 Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
 Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
@@ -411,6 +411,7 @@ Set `type="submit"` explicitly wherever an existing shared action is meant to su
 - Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
 - Version 91 `ui` extends `Button` with larger sizes, warning and success tones, and `pill` and `fullWidth` props.
 - Version 92 `room` adds `useAppendToShownThread()` for appending plain text to the main thread draft without sending.
+- Version 93 adds shared UI destinations for pages and side panels, with an optional `navigable` flag on each.
 
 ## Page zoom
 
@@ -540,13 +541,17 @@ A full message renderer still takes precedence. Core sanitizes the fallback HTML
 
 ## Side panels
 
-Side panels (`src/app/plugins/sidePanels.ts`) are the second kind: `{ id, label, icon?, placement?, Component, remember?, opensOverMembers?, frame?, title?, frameControls? }`.
+Side panels (`src/app/plugins/sidePanels.ts`) are the second kind: `{ id, label, icon?, placement?, Component, remember?, opensOverMembers?, frame?, title?, frameControls?, navigable? }`.
 Each is one more of the room's side panels, beside the computer, a canvas, the call, its live transcript, the sub-agents and the members, under their rule (`src/app/ui/panels/roomPanels.ts`): one shows at a time, and opening one closes the others, except that the members stay open behind the call or its live transcript.
 Its `label` names it in the app's language when it is the key of one of the plugin's strings (`translations`, below), and exactly as given otherwise, such as text with `.` or `:` (which names no other namespace), a template like `$t(…)`, or the key of a group of strings.
 Its toggle in the room header, named by its `label` and drawn with its `icon` (a folds icon such as `Icons.Star`, a bulb unless given), shows and hides it, where `placement` puts it: `auto` and `menu`, the default, as they put a header action (below), `row` in the header's row on every screen, phones included, and `none` (since version 69) to leave out the header button, the room menu entry and the command palette entry for panels opened only from code (such as `useRoomSidePanel`, message links or thread header slots).
 The command palette also offers the toggle, named by its `label`, while its room is open (unless `placement` is `'none'`).
 The toggle is pressed, its button tinted and its menu entry checked, while the room shows the panel and the panel is not folded to its tab; choosing it then closes the panel, and choosing it while the panel is folded unfolds it with what it shows.
 The panel opens in the room it was opened in, as wide as the call panel and resizable (over the room on phones), with the label as its title and a Close button (unless it draws its own frame or title, below), above what it shows: a column as tall as the panel, which scrolls when what it holds is taller still, and whose parts that may shrink, such as a folds `Box` or anything with an overflow of its own, shrink until the column fits the panel, to nothing if need be, before it scrolls, so a part that must keep its height takes `flexShrink: 0` (a folds `Box` `shrink="No"`), and `Component` gets the room's id (`roomId`) and a `request` (below).
+
+Enabled panels that have a toggle can also be opened by `mindroom://ui/room/panel/plugin/<pluginId>/<panelId>` (SDK 93).
+Set `navigable: false` to keep a panel private to its own controls, or set `navigable: true` explicitly for a panel with `placement: 'none'` that is safe to open without a `request`.
+Destination links cannot pass plugin request data.
 
 ### The frame
 
@@ -629,11 +634,14 @@ Switching accounts and Clear Cache keep the storage, and `forgetAccount` runs wh
 
 ## Pages
 
-Pages (`src/app/plugins/pluginPages.tsx`) are `{ path, Component, fillsWindow? }`.
+Pages (`src/app/plugins/pluginPages.tsx`) are `{ path, Component, fillsWindow?, navigable? }`.
 A plugin's pages live under `/p/<id>/` (`PLUGIN_ROOT_PATH` and `PLUGIN_PAGE_PATH`, one route for every plugin): `path` is a React Router path under that root (`''`, `items/:itemId`), matched and ranked as React Router matches routes, and `Component` gets its parameters as `params`.
 A page keeps the app's rail unless `fillsWindow` is set; then it fills the window without the rail (on phones the top bar stays above it, as above every page).
 `pluginRoutePath(id, path)` gives a page's path, and `usePluginRouteHref(id, path)` its `href` with the base path the app is served under, or after `#` with the hash router.
 An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not found" with the rail, where it is: no redirect, and no space or room named after its segments.
+
+Enabled static pages with up to three lowercase path segments can also be opened by `mindroom://ui/page/plugin/<pluginId>[/<path>]` (SDK 93).
+Set `navigable: false` to exclude a static page from destination links, and continue using ordinary plugin routes for parameterized pages.
 
 ## Rail tabs
 

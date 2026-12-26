@@ -9,8 +9,7 @@ export function DestinationRoute() {
   const handled = useRef<string>(undefined);
   useEffect(() => {
     if (handled.current === key) return;
-    handled.current = key;
-    openHref(`${pathname}${search}`, undefined, true);
+    if (openHref(`${pathname}${search}`, undefined, true)) handled.current = key;
   }, [key, pathname, search, openHref]);
   return null;
 }

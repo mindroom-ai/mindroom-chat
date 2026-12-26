@@ -13,6 +13,7 @@ import {
   projectCanvasPlacements,
 } from '../messages/canvas/inlineCanvasPlacement';
 import {
+  chatUiActionToDestination,
   readChatUiAction,
   type ChatUiCanvas,
   type ChatUiSettingsSection,
@@ -191,7 +192,8 @@ describe('MindRoom backend Chat UI wire contract', () => {
       const matrixEvent = new MatrixEvent(event);
       // A backend canvas update must be accepted as an edit of the original request.
       if (replacement) matrixEvent.makeReplaced(new MatrixEvent(replacement));
-      expect(readChatUiAction(matrixEvent, contract.viewer_id, room)).toEqual({
+      const action = readChatUiAction(matrixEvent, contract.viewer_id, room);
+      expect(action).toEqual({
         eventId: event.event_id,
         agentUserId: event.sender,
         threadId: id.startsWith('thread/') ? '$thread' : undefined,
@@ -204,6 +206,17 @@ describe('MindRoom backend Chat UI wire contract', () => {
             }
           : {}),
       });
+      expect(action).toBeDefined();
+      const intent = chatUiActionToDestination(action!, room.roomId);
+      expect(intent).toMatchObject({ initiator: 'agent', senderAgentUserId: event.sender });
+      expect(resolveDestination(intent.destination, intent.params)).toMatchObject({ ok: true });
+      if (action?.action === 'show_canvas') {
+        expect(intent).toMatchObject({
+          destination: 'room/panel/canvas',
+          params: { eventId: event.event_id },
+          canvasEvent: matrixEvent,
+        });
+      }
     }
   );
 

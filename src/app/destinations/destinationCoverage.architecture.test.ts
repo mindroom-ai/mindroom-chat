@@ -119,11 +119,27 @@ describe('registered UI destinations', () => {
   });
 
   it('keeps feature opens in the runner and their existing renderer owners', () => {
-    const owners: Record<string, readonly string[]> = {
-      settingsModalAtom: [
-        'shell/DestinationNavigatorProvider.tsx',
-        'settings/SettingsModalRenderer.tsx',
+    const runner = 'shell/DestinationNavigatorProvider.tsx';
+    const owners: Record<keyof typeof overlayBindings, readonly string[]> = {
+      createRoomModalAtom: [runner, 'navigation/useCreateRoomModal.ts'],
+      createSpaceModalAtom: [runner, 'navigation/useCreateSpaceModal.ts'],
+      // The desktop settings renderer also resumes an in-progress local permission flow.
+      desktopAccessModalAtom: [
+        runner,
+        'desktop-access/ThisMacDesktopAccessSections.tsx',
+        'desktop-access/DesktopAccessModalDialog.tsx',
       ],
+      roomDestinationDialogAtom: [
+        'navigation/roomDestinationDialogs.ts',
+        'room/RoomViewHeader.tsx',
+        'room/RoomDestinationDialogs.tsx',
+      ],
+      subagentsPanelAtom: ['navigation/subagentsPanel.ts'],
+      workflowRunPanelAtom: ['navigation/workflowPanel.ts'],
+      shortcutHelpOpenAtom: [runner, 'shell/shortcuts/ShortcutRoot.tsx'],
+      helpMenuOpenAtom: [runner, 'sidebar/rail/HelpTab.tsx'],
+      tourAtom: [runner, 'tour/TourRenderer.tsx'],
+      settingsModalAtom: ['navigation/settingsModal.ts', 'settings/SettingsModalRenderer.tsx'],
       roomSettingsAtom: ['navigation/roomSettingsState.ts', 'navigation/useRoomSettingsState.ts'],
       commandPaletteOpenAtom: [
         'shell/DestinationNavigatorProvider.tsx',

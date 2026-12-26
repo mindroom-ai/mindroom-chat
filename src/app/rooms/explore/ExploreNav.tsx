@@ -10,7 +10,8 @@ import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { EXPLORE_FEATURED_PATH, EXPLORE_SERVER_PATH } from '../../routes/paths';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../../navigation/useRoomRouteParams';
-import { getExploreFeaturedPath, getExploreServerPath } from '../../routes/pathUtils';
+import { getExploreServerPath } from '../../routes/pathUtils';
+import { useDestinationPageLink } from '../../destinations/destinationNavigator';
 
 /** The servers to browse: this account's own first, then the ones the deployment features. */
 const useExploreServers = (): string[] => {
@@ -30,6 +31,7 @@ const useExploreServers = (): string[] => {
 export function ExploreNav() {
   const { t } = useTranslation();
   const servers = useExploreServers();
+  const featured = useDestinationPageLink('page/explore/featured');
   const onFeatured = useMatch({ path: EXPLORE_FEATURED_PATH, end: false }) !== null;
   // The nav sits above the page routes, so it reads the server from the location itself, as
   // written and decoded once.
@@ -53,7 +55,7 @@ export function ExploreNav() {
         <Box direction="Column" gap="300">
           <NavCategory>
             <NavPageLink
-              to={getExploreFeaturedPath()}
+              {...featured}
               icon={Icons.Bulb}
               label={t('sharedUi.explore.featured')}
               selected={onFeatured}

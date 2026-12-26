@@ -10,7 +10,7 @@ export type PendingRoomDestination = {
   roomId: string;
   threadId?: string;
 } & (
-  | { destination: ResolvedDestination; request: DestinationRequest }
+  | { path: string; destination: ResolvedDestination; request: DestinationRequest }
   | { id: string; request?: unknown }
 );
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);

@@ -72,6 +72,7 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
     },
     room: {
       roomId: '!room:example.org',
+      isSpaceRoom: () => false,
       myUserId: '@alice:example.org',
       hasEncryptionStateEvent: () => roomState.roomEncrypted,
       getMembers: () => roomState.members,
@@ -275,15 +276,8 @@ vi.mock('../../members/useMembersDrawer', () => ({
   useMembersDrawer: () => [roomState.drawer, roomState.setPeopleDrawer],
 }));
 
-vi.mock('../../preferences/settings', () => ({
-  settingsAtom: {},
-}));
-
-vi.mock('../../matrix/hooks/usePowerLevels', () => ({
-  PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) =>
-    React.createElement(React.Fragment, null, children),
-  usePowerLevels: () => ({}),
-}));
+vi.mock('../../matrix/hooks/useStateEvent', () => ({ useStateEvent: () => undefined }));
+vi.mock('../../event-store/threads/useThreadPinning', () => ({ usePinnedEventIds: () => [] }));
 
 vi.mock('../../matrix/hooks/useRoom', () => ({
   useRoom: () => room,
@@ -398,6 +392,14 @@ const computerWrapper = (renderer: ReturnType<typeof create>) =>
 
 importBeforeTests(() => import('../Room'));
 
+const getTestRoom = async () => {
+  const { Room } = await import('../Room');
+  const { DestinationTestProvider } =
+    await import('../../navigation/test-utils/DestinationTestProvider');
+  return () =>
+    React.createElement(DestinationTestProvider, { children: React.createElement(Room) });
+};
+
 const deliverUiAction = (event: MatrixEvent) => {
   roomState.loadedEvents.set(event.getId()!, event);
   roomState.mxListeners.get(ClientEvent.Event)!(event);
@@ -447,10 +449,10 @@ describe('Room', { timeout: 30_000 }, () => {
   });
 
   it('stays on the room timeline on bare room entry', async () => {
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
 
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();
@@ -460,10 +462,10 @@ describe('Room', { timeout: 30_000 }, () => {
   it("hands the room view the fork point of a fork draft's address", async () => {
     roomState.search = '?threadId=%24thread&forkAt=%24point';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
 
     expect(roomState.roomViewProps).toMatchObject({ threadId: '$thread', forkAt: '$point' });
@@ -478,13 +480,13 @@ describe('Room', { timeout: 30_000 }, () => {
       hasEncryptionStateEvent: () => false,
     };
     roomState.rooms.set('!alpha:example.org', sourceRoom);
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     // Valid tuple with joined source room opens crossRoomFork and leaves threadId unset.
     roomState.viewMode = 'classic';
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
     expect(roomState.roomViewProps?.threadId).toBeUndefined();
     expect(roomState.roomViewProps?.forkAt).toBeUndefined();
@@ -516,7 +518,7 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.search = search;
       roomState.roomViewProps = undefined;
       await act(async () => {
-        create(React.createElement(Room));
+        create(testRoom());
       });
       const invalidProps = roomState.roomViewProps as MockRoomViewProps | undefined;
       expect(invalidProps?.crossRoomFork, search).toBeUndefined();
@@ -538,7 +540,7 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     roomState.roomViewProps = undefined;
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
     const encryptedProps = roomState.roomViewProps as MockRoomViewProps | undefined;
     expect(encryptedProps?.crossRoomFork).toBeUndefined();
@@ -555,7 +557,7 @@ describe('Room', { timeout: 30_000 }, () => {
     };
     roomState.rooms.set('!alpha:example.org', sourceRoom);
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     const { getDefaultStore } = await import('jotai');
     const { closeWorkflowRunPanel, openWorkflowRunPanel } =
       await import('../../navigation/workflowPanel');
@@ -565,7 +567,7 @@ describe('Room', { timeout: 30_000 }, () => {
     let renderer: ReturnType<typeof create> | undefined;
     try {
       await act(async () => {
-        renderer = create(React.createElement(Room));
+        renderer = create(testRoom());
       });
       expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: true });
 
@@ -574,7 +576,7 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.setViewMode.mockImplementationOnce(() => undefined);
       roomState.search = '?threadId=%24thread';
       roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-      await act(async () => renderer?.update(React.createElement(Room)));
+      await act(async () => renderer?.update(testRoom()));
       expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: false });
       expect(roomState.viewMode).toBe('classic');
 
@@ -592,10 +594,10 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.viewMode = 'classic';
     roomState.eventId = '$root';
     roomState.search = search;
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
 
     expect(roomState.roomViewProps).toMatchObject({
@@ -615,10 +617,10 @@ describe('Room', { timeout: 30_000 }, () => {
     async (size) => {
       roomState.screenSize = size;
       roomState.drawer = true;
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       let renderer: ReturnType<typeof create>;
       await act(async () => {
-        renderer = create(React.createElement(Room));
+        renderer = create(testRoom());
       });
       expect(renderer!.root.findAllByType('aside')).toHaveLength(1);
       await act(async () => renderer!.unmount());
@@ -626,11 +628,11 @@ describe('Room', { timeout: 30_000 }, () => {
   );
 
   it('passes live agent membership to the room toolbar surface', async () => {
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
 
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     expect(roomState.roomViewProps?.hasMindroomAgents).toBe(false);
 
@@ -639,7 +641,7 @@ describe('Room', { timeout: 30_000 }, () => {
       { membership: 'join', userId: '@alice:example.org' },
     ];
     await act(async () => {
-      renderer!.update(React.createElement(Room));
+      renderer!.update(testRoom());
     });
     expect(roomState.roomViewProps?.hasMindroomAgents).toBe(true);
   });
@@ -657,9 +659,9 @@ describe('Room', { timeout: 30_000 }, () => {
         { membership: 'join', userId: helper },
         { membership: 'join', userId: '@alice:example.org' },
       ];
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       await act(async () => {
-        create(React.createElement(Room));
+        create(testRoom());
       });
       return roomState.roomViewProps?.computerAvailable;
     };
@@ -703,9 +705,9 @@ describe('Room', { timeout: 30_000 }, () => {
         { membership: 'join', userId: other },
         { membership: 'join', userId: '@alice:example.org' },
       ];
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       await act(async () => {
-        create(React.createElement(Room));
+        create(testRoom());
       });
       await act(async () => roomState.roomViewProps?.onComputerToggle?.());
       expect(roomState.computerPanelProps?.agents.map((agent) => agent.serverUrl)).toEqual([
@@ -722,9 +724,9 @@ describe('Room', { timeout: 30_000 }, () => {
         { membership: 'join', userId: helper },
         { membership: 'join', userId: '@alice:example.org' },
       ];
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       await act(async () => {
-        create(React.createElement(Room));
+        create(testRoom());
       });
       await act(async () => roomState.roomViewProps?.onComputerToggle?.());
       expect(roomState.computerPanelProps?.apiUrl).toBe('https://computer.example.org');
@@ -742,9 +744,9 @@ describe('Room', { timeout: 30_000 }, () => {
         { membership: 'join', userId: silent },
         { membership: 'join', userId: '@alice:example.org' },
       ];
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       await act(async () => {
-        create(React.createElement(Room));
+        create(testRoom());
       });
       await act(async () => roomState.roomViewProps?.onComputerToggle?.());
       // The silent agent would otherwise open on the helper's server, with no binding check for it.
@@ -763,10 +765,10 @@ describe('Room', { timeout: 30_000 }, () => {
       { membership: 'join', userId: '@bob:example.org' },
       { membership: 'knock', userId: '@carol:example.org' },
     ];
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
 
     expect(roomState.roomViewProps?.joinRequestCount).toBe(2);
@@ -786,13 +788,13 @@ describe('Room', { timeout: 30_000 }, () => {
     ];
     roomState.search = '?threadId=%24thread';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     const { getDefaultStore } = await import('jotai');
     const { settingsModalAtom } = await import('../../navigation/settingsModal');
     const { SettingsPages } = await import('../../navigation/settingsPages');
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     let serial = 0;
     const emitAction = (action: string, extra: Record<string, unknown> = {}) => {
@@ -848,6 +850,7 @@ describe('Room', { timeout: 30_000 }, () => {
     });
     expect(getDefaultStore().get(settingsModalAtom)).toEqual({
       initialPage: SettingsPages.AccountPage,
+      initialSetting: undefined,
       requestId: '$ui-3',
     });
     await act(async () => renderer!.unmount());
@@ -869,10 +872,10 @@ describe('Room', { timeout: 30_000 }, () => {
     ];
     roomState.search = '?threadId=%24thread';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     let serial = 0;
     const emitAction = (action: string, extra: Record<string, unknown> = {}) => {
@@ -954,16 +957,16 @@ describe('Room', { timeout: 30_000 }, () => {
     ];
     roomState.search = '?threadId=%24thread';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     const view = () => JSON.stringify(renderer!.toJSON());
     return {
       canvasOpen: () => view().includes('mock-canvas-panel'),
       conversationShown: () => conversationShownIn(renderer!),
-      rerender: () => act(async () => renderer!.update(React.createElement(Room))),
+      rerender: () => act(async () => renderer!.update(testRoom())),
       showCanvas: () =>
         act(async () => {
           deliverUiAction(
@@ -1023,8 +1026,23 @@ describe('Room', { timeout: 30_000 }, () => {
   it('opens the canvas the Canvases page asked for, filling the room', async () => {
     const canvas = listedCanvas();
     roomState.loadedEvents.set('$listed', canvas);
-    const { requestCanvasOpen } = await import('../../canvas/useCanvasOpenRequest');
-    requestCanvasOpen('!room:example.org', '$listed');
+    const { pendingRoomDestinationAtom } = await import('../../navigation/destinationContext');
+    const { getDefaultStore } = await import('jotai');
+    const { resolveDestination } = await import('../../destinations/destinationRegistry');
+    const request = {
+      destination: 'room/panel/canvas',
+      params: { eventId: '$listed' },
+      fillCanvas: true,
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    getDefaultStore().set(pendingRoomDestinationAtom, {
+      path: '/home/!room%3Aexample.org?threadId=%24thread',
+      roomId: '!room:example.org',
+      threadId: '$thread',
+      request,
+      destination,
+    });
     const room = await renderCanvasRoom();
     await act(async () => undefined);
     expect(room.canvasOpen()).toBe(true);
@@ -1192,10 +1210,10 @@ describe('Room', { timeout: 30_000 }, () => {
     it('lists no canvases when the deployment turns them off', async () => {
       roomState.clientConfig = { mindroom: { canvas: { enabled: false } } };
       roomState.conversationCanvases = [entry('$listed')];
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       let renderer: ReturnType<typeof create>;
       await act(async () => {
-        renderer = create(React.createElement(Room));
+        renderer = create(testRoom());
       });
 
       expect(roomState.roomViewProps).toBeDefined();
@@ -1210,17 +1228,17 @@ describe('Room', { timeout: 30_000 }, () => {
     ] as never;
     roomState.search = '?threadId=%24thread';
     roomState.computerShown = true;
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
 
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
 
     expect(roomState.computerShownFor.at(-1)).toEqual([mx, room.roomId, '$thread']);
     expect(roomState.roomViewProps?.computerShown).toBe(true);
     roomState.computerShown = false;
-    await act(async () => renderer.update(React.createElement(Room)));
+    await act(async () => renderer.update(testRoom()));
     expect(roomState.roomViewProps?.computerShown).toBe(false);
     await act(async () => renderer!.unmount());
   });
@@ -1279,10 +1297,10 @@ describe('Room', { timeout: 30_000 }, () => {
     ];
     roomState.search = '?threadId=%24thread';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     await act(async () => {
       deliverUiAction(
@@ -1325,11 +1343,11 @@ describe('Room', { timeout: 30_000 }, () => {
       { membership: 'join', userId: '@alice:example.org', name: 'Alice' },
     ] as never;
     roomState.search = '?threadId=%24thread';
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
 
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     expect(roomState.roomViewProps?.computerAvailable).toBe(true);
 
@@ -1351,10 +1369,10 @@ describe('Room', { timeout: 30_000 }, () => {
     };
     roomState.members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
     roomState.search = '?threadId=%24thread';
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     await act(async () => roomState.roomViewProps?.onComputerToggle?.());
     expect(renderer!.root.findAllByType('mock-computer-panel' as never)).toHaveLength(1);
@@ -1370,13 +1388,13 @@ describe('Room', { timeout: 30_000 }, () => {
     // Phones show the panel full screen: no box and no resize handle of its own, and the
     // screen stays connected (the panel is not remounted) as the viewport changes.
     roomState.screenSize = 'Mobile';
-    await act(async () => renderer.update(React.createElement(Room)));
+    await act(async () => renderer.update(testRoom()));
     expect(renderer!.root.findAllByType('mock-computer-panel' as never)).toHaveLength(1);
     expect(JSON.stringify(renderer!.toJSON())).not.toContain('"role":"separator"');
     expect(roomState.panelDisposals).toBe(0);
 
     roomState.screenSize = 'Desktop';
-    await act(async () => renderer.update(React.createElement(Room)));
+    await act(async () => renderer.update(testRoom()));
     expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(1);
     expect(computerWrapper(renderer!).props.style).toEqual({ width: 672 });
     expect(roomState.panelDisposals).toBe(0);
@@ -1402,10 +1420,10 @@ describe('Room', { timeout: 30_000 }, () => {
       setItem: (key: string, value: string) => stored.set(key, value),
     });
     try {
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       let renderer: ReturnType<typeof create>;
       await act(async () => {
-        renderer = create(React.createElement(Room));
+        renderer = create(testRoom());
       });
       await act(async () => roomState.roomViewProps?.onComputerToggle?.());
       expect(computerWrapper(renderer!).props.style).toEqual({ width: 800 });
@@ -1423,10 +1441,10 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
     roomState.search = '?threadId=%24thread';
     roomState.screenSize = 'Mobile';
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     const roomViewShown = () => conversationShownIn(renderer!);
     const pressEscape = () => {
@@ -1450,13 +1468,13 @@ describe('Room', { timeout: 30_000 }, () => {
 
     // Crossing the breakpoint keeps the same panel (and its stream) either way.
     roomState.screenSize = 'Desktop';
-    await act(async () => renderer.update(React.createElement(Room)));
+    await act(async () => renderer.update(testRoom()));
     expect(roomViewShown()).toBe(true);
     expect(renderer!.root.findAllByType('mock-computer-panel' as never)).toHaveLength(1);
     expect(roomState.panelDisposals).toBe(0);
 
     roomState.screenSize = 'Mobile';
-    await act(async () => renderer.update(React.createElement(Room)));
+    await act(async () => renderer.update(testRoom()));
     expect(roomViewShown()).toBe(false);
     expect(renderer!.root.findAllByType('mock-computer-panel' as never)).toHaveLength(1);
     expect(roomState.panelDisposals).toBe(0);
@@ -1478,10 +1496,10 @@ describe('Room', { timeout: 30_000 }, () => {
       };
       roomState.members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
       roomState.search = '?threadId=%24reply';
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       let renderer: ReturnType<typeof create>;
       await act(async () => {
-        renderer = create(React.createElement(Room));
+        renderer = create(testRoom());
       });
       await act(async () => roomState.roomViewProps?.onComputerToggle?.());
       expect(roomState.computerPanelProps?.continuationReady).toBe(false);
@@ -1509,10 +1527,10 @@ describe('Room', { timeout: 30_000 }, () => {
       };
       const members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
       roomState.members = members;
-      const { Room } = await import('../Room');
+      const testRoom = await getTestRoom();
       let renderer: ReturnType<typeof create>;
       await act(async () => {
-        renderer = create(React.createElement(Room));
+        renderer = create(testRoom());
       });
       await act(async () => roomState.roomViewProps?.onComputerToggle?.());
       expect(renderer!.root.findAllByProps({ 'aria-label': 'Members' })).toHaveLength(0);
@@ -1521,7 +1539,7 @@ describe('Room', { timeout: 30_000 }, () => {
         roomState.clientConfig = {
           mindroom: { computers: { apiUrl: 'http://remote.example.org' } },
         };
-      await act(async () => renderer!.update(React.createElement(Room)));
+      await act(async () => renderer!.update(testRoom()));
       expect(roomState.roomViewProps?.computerOpen).toBe(false);
       expect(roomState.panelDisposals).toBe(1);
       expect(renderer!.root.findAllByProps({ 'aria-label': 'Members' })).toHaveLength(1);
@@ -1529,7 +1547,7 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.clientConfig = {
         mindroom: { computers: { apiUrl: 'https://computer.example.org' } },
       };
-      await act(async () => renderer!.update(React.createElement(Room)));
+      await act(async () => renderer!.update(testRoom()));
       expect(roomState.roomViewProps?.computerOpen).toBe(false);
       await act(async () => renderer!.unmount());
     }
@@ -1540,10 +1558,10 @@ describe('Room', { timeout: 30_000 }, () => {
       mindroom: { computers: { apiUrl: 'https://computer.example.org' } },
     };
     roomState.members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     await act(async () => roomState.roomViewProps?.onComputerToggle?.());
     const previousInteractionChange = roomState.computerPanelProps?.onInteractionChange;
@@ -1553,7 +1571,7 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.clientConfig = {
       mindroom: { computers: { apiUrl: 'https://other-computer.example.org' } },
     };
-    await act(async () => renderer!.update(React.createElement(Room)));
+    await act(async () => renderer!.update(testRoom()));
     expect(roomState.roomViewProps?.computerOpen).toBe(false);
     expect(roomState.panelDisposals).toBe(1);
     await act(async () => roomState.roomViewProps?.onComputerToggle?.());
@@ -1573,17 +1591,17 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.members = [
       { membership: 'join', userId: '@mindroom_helper:example.org', name: 'Helper' },
     ] as never;
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
 
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     await act(async () => roomState.roomViewProps?.onComputerToggle?.());
     expect(renderer!.root.findAllByType('mock-computer-panel' as never)).toHaveLength(1);
 
     roomState.search = '?threadId=%24new-thread';
-    await act(async () => renderer!.update(React.createElement(Room)));
+    await act(async () => renderer!.update(testRoom()));
 
     expect(renderer!.root.findAllByType('mock-computer-panel' as never)).toHaveLength(0);
     expect(roomState.computerPanelThreads).toEqual([undefined]);
@@ -1600,7 +1618,7 @@ describe('Room', { timeout: 30_000 }, () => {
       { membership: 'join', userId: '@alice:example.org' },
       { membership: 'join', userId: '@mindroom_helper:example.org' },
     ];
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     const { makeUiEvent } = await import('../../ui-actions/testUtils');
     const { ChatUiActionContext } = await import('../../ui-actions/ChatUiActionProvider');
     roomState.uiProbe = function UiProbe() {
@@ -1609,14 +1627,14 @@ describe('Room', { timeout: 30_000 }, () => {
     };
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     await act(async () => roomState.roomViewProps?.onComputerToggle?.());
     const previousInteractionChange = roomState.computerPanelProps?.onInteractionChange;
     roomState.search = '?threadId=%24other';
-    await act(async () => renderer!.update(React.createElement(Room)));
+    await act(async () => renderer!.update(testRoom()));
     roomState.search = '?threadId=%24thread';
-    await act(async () => renderer!.update(React.createElement(Room)));
+    await act(async () => renderer!.update(testRoom()));
     expect(roomState.roomViewProps?.computerOpen).toBe(false);
     await act(async () => roomState.roomViewProps?.onComputerToggle?.());
     await act(async () =>
@@ -1639,7 +1657,7 @@ describe('Room', { timeout: 30_000 }, () => {
       { membership: 'join', userId: '@alice:example.org' },
       { membership: 'join', userId: '@mindroom_helper:example.org' },
     ];
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     const { makeUiEvent } = await import('../../ui-actions/testUtils');
     const { ChatUiActionContext } = await import('../../ui-actions/ChatUiActionProvider');
     roomState.uiProbe = function UiProbe() {
@@ -1648,14 +1666,14 @@ describe('Room', { timeout: 30_000 }, () => {
     };
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
     await act(async () => roomState.activateUiAction?.(makeUiEvent()));
     expect(roomState.setViewMode).toHaveBeenCalledWith('threaded');
     expect(navigateRoomThreadMock).toHaveBeenCalledWith(room.roomId, '$thread');
     roomState.search = '?threadId=%24thread';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-    await act(async () => renderer!.update(React.createElement(Room)));
+    await act(async () => renderer!.update(testRoom()));
     expect(navigateRoomMock).not.toHaveBeenCalled();
     expect(roomState.computerPanelProps).toMatchObject({
       requestedAgent: { userId: '@mindroom_helper:example.org' },
@@ -1673,10 +1691,10 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.viewMode = from;
     roomState.search = '?threadId=%24explicit';
     roomState.eventId = eventId;
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
 
     expect(roomState.roomViewProps).toMatchObject({
@@ -1691,17 +1709,17 @@ describe('Room', { timeout: 30_000 }, () => {
 
   it('does not navigate when returning to a room after leaving a thread', async () => {
     roomState.search = '?threadId=%24opened';
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     let renderer: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
 
     roomState.search = '';
 
     await act(async () => {
-      renderer!.update(React.createElement(Room));
+      renderer!.update(testRoom());
     });
 
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();
@@ -1710,10 +1728,10 @@ describe('Room', { timeout: 30_000 }, () => {
 
   it('removes only the failed recent thread from this room without navigating', async () => {
     roomState.search = '?threadId=%24address';
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
 
     await act(async () => {
-      create(React.createElement(Room));
+      create(testRoom());
     });
 
     await act(async () => {
@@ -1726,11 +1744,11 @@ describe('Room', { timeout: 30_000 }, () => {
   });
 
   it('does not render a duplicate room header around RoomView in non-call rooms', async () => {
-    const { Room } = await import('../Room');
+    const testRoom = await getTestRoom();
     let renderer: ReturnType<typeof create>;
 
     await act(async () => {
-      renderer = create(React.createElement(Room));
+      renderer = create(testRoom());
     });
 
     expect(renderer!.root.findAllByType('mock-room-view' as never)).toHaveLength(1);

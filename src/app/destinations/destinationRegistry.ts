@@ -1,4 +1,5 @@
 import type { ParseKeys } from 'i18next';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import {
   isSettingsPageShown,
   getSettingDefinition,
@@ -46,11 +47,21 @@ export type DestinationRequest = {
   replace?: boolean;
   /** Message activations return to the source rather than the page's ordinary parent. */
   returnToOrigin?: boolean;
+  /** A trusted notice or chrome action's Settings request identity. */
+  settingsRequestId?: string;
+  /** Legacy chrome may show another room's settings over the current view. */
+  roomSettingsInPlace?: boolean;
   /** An existing Room menu's contextual search, not part of the shareable URL contract. */
   searchSpaceId?: string;
   searchEverywhere?: boolean;
+  /** The existing profile and slash-command DM action supply a recipient, not shareable. */
+  directRecipient?: string;
   /** Internal create-space entry point preference, not a shareable link parameter. */
   navigateOnCreate?: boolean;
+  /** A validated canvas notice that may not be in the room's in-memory timeline. */
+  canvasEvent?: MatrixEvent;
+  /** The Canvases page presents its selected canvas across the room. */
+  fillCanvas?: boolean;
   /** Existing explicit UI affordances may keep their opener for focus return. */
   opener?: HTMLButtonElement;
 } & ({ initiator?: 'user' } | { initiator: 'agent'; senderAgentUserId: string });

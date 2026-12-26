@@ -362,7 +362,7 @@ describe('PhoneNavDrawer', () => {
                 const result = resolveDestination(destination, params);
                 if (result.ok && result.path) void navigate(result.path);
               },
-              openHref: () => undefined,
+              openHref: () => true,
               evaluate: () => undefined,
               registerRoom: () => () => undefined,
             }}

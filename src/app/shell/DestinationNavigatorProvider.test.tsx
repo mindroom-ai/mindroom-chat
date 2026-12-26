@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { KnownMembership, MatrixClient, MemoryStore, Room } from 'matrix-js-sdk';
@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { MessageDestinationSourceContext } from '../rich-text/messageDestinationLinks';
 import { DestinationRoute } from '../navigation/DestinationRoute';
@@ -16,6 +17,8 @@ import {
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { settingsModalAtom } from '../navigation/settingsModal';
+import { roomSettingsAtom } from '../navigation/roomSettingsState';
+import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
@@ -40,6 +43,7 @@ afterEach(() => {
 function Journey() {
   const location = useLocation();
   const navigate = useNavigate();
+  const openRoomSettings = useOpenRoomSettings();
   const { registerRoom, open } = useDestinationNavigator();
   useHistoryStackRecorder(undefined);
   useLayoutEffect(
@@ -80,6 +84,9 @@ function Journey() {
       >
         Agent request while controlling
       </button>
+      <button type="button" onClick={() => openRoomSettings(other)}>
+        Other room settings
+      </button>
       <Routes>
         <Route path="/ui/*" element={<DestinationRoute />} />
         <Route path="*" element={null} />
@@ -100,17 +107,39 @@ function Journey() {
   );
 }
 
-function mount(path = start) {
+function mount(path = start, afterSync = false) {
   const mx = new MatrixClient({
     baseUrl: 'https://example.org',
     userId: viewer,
     store: new MemoryStore(),
   });
   const { pathname, search } = new URL(path, 'https://example.org');
-  for (const id of [roomId, other]) {
+  const addRoom = (id: string) => {
     const room = new Room(id, mx, viewer);
     room.updateMyMembership(KnownMembership.Join);
     mx.store.storeRoom(room);
+  };
+  if (!afterSync) [roomId, other].forEach(addRoom);
+  function Startup() {
+    const [ready, setReady] = useState(!afterSync);
+    return (
+      <ClientStartupProvider hasCompletedInitialSync={ready}>
+        {!ready && (
+          <button
+            type="button"
+            onClick={() => {
+              [roomId, other].forEach(addRoom);
+              setReady(true);
+            }}
+          >
+            Finish sync
+          </button>
+        )}
+        <DestinationNavigatorProvider>
+          <Journey />
+        </DestinationNavigatorProvider>
+      </ClientStartupProvider>
+    );
   }
   const store = createStore();
   render(
@@ -118,9 +147,7 @@ function mount(path = start) {
       <ClientConfigProvider value={{}}>
         <MatrixClientProvider value={mx}>
           <MemoryRouter initialEntries={[{ pathname, search, key: `destination-${++visit}` }]}>
-            <DestinationNavigatorProvider>
-              <Journey />
-            </DestinationNavigatorProvider>
+            <Startup />
           </MemoryRouter>
         </MatrixClientProvider>
       </ClientConfigProvider>
@@ -150,6 +177,7 @@ it('binds ordinary links to their source room and hands an explicit other room t
   });
   button('Back');
   expect(path()).toBe(start);
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
 });
 
 it('disallows an agent while controlling without blocking the human or trapping Back on ingress', () => {
@@ -175,4 +203,21 @@ it('replaces a cold Share URL rather than returning to it', () => {
   expect(path()).toBe('/usage/');
   button('Back');
   expect(path()).toBe('/usage/');
+});
+
+it('waits for room membership to load on cold URL entry before leaving ingress', () => {
+  const ingress = `/ui/room/panel/members?room=${encodeURIComponent(other)}`;
+  const store = mount(ingress, true);
+  expect(path()).toBe(ingress);
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  button('Finish sync');
+  expect(path()).toBe(otherRoom);
+  expect(store.get(pendingRoomDestinationAtom)?.roomId).toBe(other);
+});
+
+it('retains the in-place room settings overlay from the app itself', () => {
+  const store = mount();
+  button('Other room settings');
+  expect(path()).toBe(start);
+  expect(store.get(roomSettingsAtom)?.roomId).toBe(other);
 });

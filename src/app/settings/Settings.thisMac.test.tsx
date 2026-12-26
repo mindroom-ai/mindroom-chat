@@ -18,6 +18,7 @@ import {
   stepBackSettings,
   type SettingsModalState,
 } from '../navigation/settingsModal';
+import { settingsAtom } from '../preferences/settings';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { DestinationRoute } from '../navigation/DestinationRoute';
 import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvider';
@@ -91,6 +92,7 @@ function openSettings({
   request = {},
   mobile = false,
   messageLink,
+  store = createStore(),
 }: {
   desktopAccess?: boolean;
   supported?: boolean;
@@ -98,6 +100,7 @@ function openSettings({
   request?: SettingsModalState;
   mobile?: boolean;
   messageLink?: string;
+  store?: ReturnType<typeof createStore>;
 } = {}) {
   vi.stubGlobal('mindroomDesktop', {
     meetingCapture: {},
@@ -105,7 +108,6 @@ function openSettings({
   });
   const baseUrl = 'https://test.invalid';
   const client = new MatrixClient({ baseUrl, userId: '@test:test.invalid' });
-  const store = createStore();
   store.set(supportedAtom, supported);
   if (!route && !messageLink) store.set(settingsModalAtom, request);
   render(
@@ -255,7 +257,9 @@ it('does not apply a pending This Mac link after the user edits and clears searc
 });
 
 it('opens an Advanced tile only on message link activation, without changing its value', async () => {
-  openSettings({ messageLink: 'mindroom://ui/settings/appearance?setting=messageSpacing' });
+  const store = createStore();
+  openSettings({ messageLink: 'mindroom://ui/settings/appearance?setting=messageSpacing', store });
+  const before = store.get(settingsAtom);
   expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'Open this setting' }));
   const dialog = await screen.findByRole('dialog', { name: 'Settings' });
@@ -268,4 +272,5 @@ it('opens an Advanced tile only on message link activation, without changing its
   expect(focused?.closest('[data-setting-id]')?.getAttribute('data-setting-id')).toBe(
     'messageSpacing'
   );
+  expect(store.get(settingsAtom)).toEqual(before);
 });

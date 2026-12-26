@@ -23,6 +23,9 @@ import {
   getCallWindowSettingsAtom,
   type CallWindowMode,
 } from '../calls/window/callWindowState';
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import { resolveDestination } from '../destinations/destinationRegistry';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
@@ -35,7 +38,6 @@ import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
 import {
-  pendingPluginPanelAtom,
   type PluginPanelControls,
   PluginPanelControlsContext,
   type RoomSidePanelControl,
@@ -112,7 +114,10 @@ const { mx, room, state } = vi.hoisted(() => {
     },
     room: {
       roomId: '!room:example.org',
+      isSpaceRoom: () => false,
       name: 'Planning Room',
+      myUserId: '@alice:example.org',
+      getMembers: () => members,
       getMyMembership: () => 'join',
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
@@ -209,10 +214,9 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useOptionalMatrixClient: () => mx,
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
-  PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
-  usePowerLevels: () => ({}),
-}));
+vi.mock('../matrix/hooks/useStateEvent', () => ({ useStateEvent: () => undefined }));
+vi.mock('../event-store/threads/useThreadPinning', () => ({ usePinnedEventIds: () => [] }));
+
 vi.mock('../config/useClientConfig', () => ({
   getClientConfig: () => state.config,
   useClientConfig: () => state.config,
@@ -432,7 +436,9 @@ const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
   const { rerender } = await act(async () =>
     render(<Room />, {
       wrapper: ({ children }) => (
-        <ScreenSizeProvider value={screenSize}>{children}</ScreenSizeProvider>
+        <ScreenSizeProvider value={screenSize}>
+          <DestinationTestProvider>{children}</DestinationTestProvider>
+        </ScreenSizeProvider>
       ),
     })
   );
@@ -476,7 +482,7 @@ describe('the side panels of a room', () => {
     store.set(activeCallAtom, undefined);
     store.set(callPanelRoomAtom, undefined);
     store.set(callPanelRequestAtom, undefined);
-    store.set(pendingPluginPanelAtom, undefined);
+    store.set(pendingRoomDestinationAtom, undefined);
     store.set(focusHandOffAtom, undefined);
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
@@ -849,12 +855,12 @@ describe('the side panels of a room', () => {
     const showRoom = await renderRoom();
     const other = '!other:example.org';
     const requestPanel = (roomId: string, request: unknown) =>
-      act(() => store.set(pendingPluginPanelAtom, { roomId, id: 'notes/panel', request }));
+      act(() => store.set(pendingRoomDestinationAtom, { roomId, id: 'notes/panel', request }));
     await open('members');
     requestPanel(room.roomId, 'same room');
     expect(isOpen('members')).toBe(false);
     expect(notes()?.textContent).toContain('Notes request "same room"');
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Fold Notes to the edge' }));
     expect(screen.queryByRole('button', { name: 'Unfold Notes' })).not.toBeNull();
@@ -863,10 +869,10 @@ describe('the side panels of a room', () => {
 
     requestPanel(other, 'other room');
     expect(notes()?.textContent).toContain('Notes request "same room"');
-    expect(store.get(pendingPluginPanelAtom)?.roomId).toBe(other);
+    expect(store.get(pendingRoomDestinationAtom)?.roomId).toBe(other);
     await showRoom(other);
     expect(notes()?.textContent).toContain('Notes request "other room"');
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Close Notes' }));
     await showRoom(room.roomId);
     await showRoom(other);
@@ -890,7 +896,7 @@ describe('the side panels of a room', () => {
     state.threadId = null;
     const showRoom = await renderRoom();
     act(() =>
-      store.set(pendingPluginPanelAtom, {
+      store.set(pendingRoomDestinationAtom, {
         roomId: room.roomId,
         threadId: '$thread',
         id: 'notes/panel',
@@ -898,7 +904,7 @@ describe('the side panels of a room', () => {
       })
     );
     // `navigateRoomThread` sends the request synchronously before the route commits.
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
     await showRoom(room.roomId, '$thread');
     expect(notes()?.textContent).toContain('Notes request "explicit"');
 
@@ -920,7 +926,7 @@ describe('the side panels of a room', () => {
       cleanup();
       boardMounted.mockClear();
 
-      store.set(pendingPluginPanelAtom, { roomId: room.roomId, id, request: 'new' });
+      store.set(pendingRoomDestinationAtom, { roomId: room.roomId, id, request: 'new' });
       await renderRoom();
       expect(state.view?.shownPanel).toBe(id);
       expect(boardMounted.mock.calls).toEqual(id === 'notes/board' ? [['new']] : []);
@@ -930,13 +936,13 @@ describe('the side panels of a room', () => {
   it('drops unmatched, unknown and disabled panel requests without opening a panel', async () => {
     const other = '!other:example.org';
     state.config = { ...state.config, plugins: { notes: { enabled: false } } } as ClientConfig;
-    store.set(pendingPluginPanelAtom, { roomId: other, id: 'broken/panel' });
+    store.set(pendingRoomDestinationAtom, { roomId: other, id: 'broken/panel' });
     const showRoom = await renderRoom();
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
     await showRoom(other);
     for (const id of ['notes/panel', 'missing/panel']) {
-      act(() => store.set(pendingPluginPanelAtom, { roomId: other, id }));
-      expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+      act(() => store.set(pendingRoomDestinationAtom, { roomId: other, id }));
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
     }
     expect(screen.queryByRole('region', { name: /Notes|Broken/ })).toBeNull();
   });
@@ -1856,8 +1862,20 @@ describe('the side panels of a room', () => {
       canvas: { title: 'Listed', html: '<p></p>' },
     });
     state.loadedEvents.set('$request', listed);
-    const { requestCanvasOpen } = await import('../canvas/useCanvasOpenRequest');
-    requestCanvasOpen(room.roomId, '$request');
+    const request = {
+      destination: 'room/panel/canvas',
+      params: { eventId: '$request' },
+      fillCanvas: true,
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    store.set(pendingRoomDestinationAtom, {
+      path: '/room/!room:example.org',
+      roomId: room.roomId,
+      threadId: state.threadId ?? undefined,
+      request,
+      destination,
+    });
     const showRoom = await renderRoom(ScreenSize.Mobile);
     const page = await screen.findByTitle('Listed');
     expect(screen.getByTestId(panelTestId('canvas')).dataset.filled).toBe('true');

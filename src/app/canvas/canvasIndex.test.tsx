@@ -815,7 +815,10 @@ describe('useOpenCanvasById', () => {
       conversation: string;
       onActivate: typeof activate;
     }) {
-      opener.open = useOpenCanvasById(mx, room, shown, onActivate);
+      const openCanvas = useOpenCanvasById(mx, room, shown, (event) => {
+        if (event) onActivate(event);
+      });
+      opener.open = (canvasId) => openCanvas(canvasId, undefined);
       return null;
     }
     const root = createRoot(document.createElement('div'));

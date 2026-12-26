@@ -17,7 +17,7 @@ import {
   type DestinationRequest,
   type ResolvedDestination,
 } from '../destinations/destinationRegistry';
-import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
+import { chatUiActionToDestination, readChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
@@ -120,7 +120,6 @@ import {
   useConversationCanvases,
   useOpenCanvasById,
 } from '../canvas/canvasIndex';
-import { useCanvasOpenRequest } from '../canvas/useCanvasOpenRequest';
 import { ChatUiActionContext, useChatUiActions } from '../ui-actions/ChatUiActionProvider';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import type { RoomViewHeaderProps } from './RoomViewHeader';
@@ -1169,13 +1168,28 @@ function RoomContent() {
         agent.userId.split(':')[0] === `@mindroom_${name}`
     );
   };
-  const findCanvas = (target: ResolvedDestination) => {
-    const id = target.params.eventId ?? conversationCanvases[0]?.canvasId;
-    const event = id ? room.findEventById(id) : undefined;
-    return event && readChatUiAction(event, ownUserId, room)?.action === 'show_canvas'
-      ? event
-      : undefined;
-  };
+  const canvasId = (target: ResolvedDestination) =>
+    target.params.eventId ?? conversationCanvases[0]?.canvasId;
+  const validCanvas = (id: string | undefined, event: MatrixEvent | undefined) =>
+    event &&
+    event.getId() === id &&
+    readChatUiAction(event, ownUserId, room)?.action === 'show_canvas';
+  // Discard a late canvas fetch if another conversation or panel has taken its place.
+  const panelContext = [
+    conversation,
+    openCanvasId ?? '',
+    secondShown ?? '',
+    ...panels.filter((panel) => panel.open).map((panel) => panel.id),
+  ].join('\n');
+  const loadCanvas = useOpenCanvasById(
+    client,
+    room,
+    panelContext,
+    (event, intent: DestinationRequest) => {
+      if (event) destinations.open({ ...intent, canvasEvent: event });
+      else store.set(destinationNoticeAtom, 'unavailable');
+    }
+  );
   const findPlugin = (target: ResolvedDestination) =>
     target.plugin &&
     pluginPanels.find((panel) => {
@@ -1184,7 +1198,13 @@ function RoomContent() {
     });
   const evaluate: RoomDestinationHost['evaluate'] = (target, intent) => {
     if (target.id === 'room/panel/computer' && !findComputer(target, intent)) return 'unavailable';
-    if (target.id === 'room/panel/canvas' && (!canvasEnabled || inCall || !findCanvas(target)))
+    if (
+      target.id === 'room/panel/canvas' &&
+      (!canvasEnabled ||
+        inCall ||
+        !canvasId(target) ||
+        (intent.canvasEvent && !validCanvas(canvasId(target), intent.canvasEvent)))
+    )
       return 'unavailable';
     if (target.id === 'room/panel/workflow' && !workflowPanel.run) return 'unavailable';
     if (target.id === 'room/panel/subagents' && !hasMindroomAgents) return 'unavailable';
@@ -1222,15 +1242,18 @@ function RoomContent() {
         break;
       case 'room/panel/computer': {
         const agent = findComputer(target, intent);
-        if (agent) request('computer', () => showComputer(agent.userId));
+        if (intent.initiator !== 'agent' && !target.params.agent) {
+          if (!computer.open) request('computer', toggleComputer);
+        } else if (agent) request('computer', () => showComputer(agent.userId));
         break;
       }
       case 'room/panel/subagents':
         request('subagents', subagents.show);
         break;
       case 'room/panel/canvas': {
-        const event = findCanvas(target);
-        if (event) showCanvas(event);
+        const id = canvasId(target);
+        if (intent.canvasEvent) showCanvas(intent.canvasEvent, intent.fillCanvas);
+        else if (id) loadCanvas(id, { ...intent, params: { ...target.params, eventId: id } });
         break;
       }
       case 'room/panel/workflow':
@@ -1290,7 +1313,7 @@ function RoomContent() {
       if (action.action === 'show_canvas') {
         if (!canvasEnabled) return t('mindroomUi.uiActions.canvasDisabled');
         if (inCall) return t('mindroomUi.uiActions.canvasDuringCall');
-        return controlling ? t('mindroomUi.uiActions.releaseControl') : undefined;
+        if (controlling) return t('mindroomUi.uiActions.releaseControl');
       }
       const code = destinations.evaluate(chatUiActionToDestination(action, roomId));
       return code && t(destinationReasonKey(code));
@@ -1299,10 +1322,9 @@ function RoomContent() {
   );
   const perform = useCallback(
     (action: ChatUiAction) => {
-      if (action.action === 'show_canvas') showCanvas(action.event);
-      else destinations.open(chatUiActionToDestination(action, roomId));
+      destinations.open(chatUiActionToDestination(action, roomId));
     },
-    [destinations, roomId, showCanvas]
+    [destinations, roomId]
   );
 
   // The Full view shows no thread routes, so an action from a thread brings the threads back.
@@ -1348,32 +1370,21 @@ function RoomContent() {
     textRequest: canvasEnabled ? undefined : textRequest,
   });
 
-  // A canvas chosen in the header may still load; any change of what the side panel shows
-  // (or of the conversation, or which thread the second thread panel shows) since then wins over
-  // its late answer.
-  const panelContext = [
-    conversation,
-    openCanvasId ?? '',
-    secondShown ?? '',
-    ...panels.filter((panel) => panel.open).map((panel) => panel.id),
-  ].join('\n');
   const {
     activate: activateUiAction,
     read: readUiAction,
     unavailable: uiActionUnavailable,
     textRequest: uiActionTextRequest,
   } = uiActions;
-  const onCanvasOpen = useOpenCanvasById(client, room, panelContext, activateUiAction);
-
-  // The Canvases page opens its canvas across the whole room; during a call, the conversation shows
-  // its request with the reason instead.
-  const openRequestedCanvas = useCallback(
-    (event: MatrixEvent) => {
-      if (!inCall && readUiAction(event)?.action === 'show_canvas') showCanvas(event, true);
-    },
-    [inCall, readUiAction, showCanvas]
+  const onCanvasOpen = useCallback(
+    (eventId: string) =>
+      destinations.open({
+        destination: 'room/panel/canvas',
+        source: { roomId, threadId },
+        params: { eventId },
+      }),
+    [destinations, roomId, threadId]
   );
-  useCanvasOpenRequest(client, room, canvasEnabled, openRequestedCanvas);
 
   // On phones a panel covers the conversation, unless it draws its own frame and is folded; filling
   // the room, it takes the conversation's place. The conversation stays mounted under it, with its

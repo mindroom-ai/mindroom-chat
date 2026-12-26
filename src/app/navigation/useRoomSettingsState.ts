@@ -15,7 +15,11 @@ export const useOpenRoomSettings = () => {
   const open = useOpenDestination();
   return useCallback(
     (roomId: string, page?: RoomSettingsPage) => {
-      open({ destination: page ? `room/settings/${page}` : 'room/settings', source: { roomId } });
+      open({
+        destination: page ? `room/settings/${page}` : 'room/settings',
+        source: { roomId },
+        roomSettingsInPlace: true,
+      });
     },
     [open]
   );

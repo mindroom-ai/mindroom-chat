@@ -1,16 +1,13 @@
 import { useMemo } from 'react';
-import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useCallActions } from '../../calls/callStore';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { getMxIdServer, isUserId } from '../../matrix/matrix';
-import { getDirectCreatePath, getHomePath, withSearchParam } from '../../routes/pathUtils';
 import { readableReason } from '../../lib/errorReason';
 import { isDesktopAccessAvailable } from '../../lib/nativeShell';
-import { openDesktopAccessModal } from '../../navigation/desktopAccessModal';
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
@@ -44,7 +41,7 @@ export type CommandContext = {
   mx: MatrixClient;
   room: Room;
   openRoom: (roomId: string) => void;
-  openPath: (path: string) => void;
+  openDestination: ReturnType<typeof useOpenDestination>;
   /** Leaves a room, ending this device's call in it first (`useCallActions`). */
   leaveRoom: (roomId: string) => Promise<void>;
 };
@@ -147,9 +144,9 @@ const ACTIONS: Partial<Record<Command, CommandAction>> = {
       if (joined[0]) openRoom(joined[0]);
     });
   },
-  [Command.Leave]: async ({ room, leaveRoom, openPath }) => {
+  [Command.Leave]: async ({ room, leaveRoom, openDestination }) => {
     await leaveRoom(room.roomId);
-    openPath(getHomePath());
+    openDestination({ destination: 'page/home' });
   },
   [Command.Invite]: moderate([], (mx, roomId, userId, reason) => mx.invite(roomId, userId, reason)),
   [Command.Kick]: moderate(['join'], (mx, roomId, userId, reason) =>
@@ -159,9 +156,9 @@ const ACTIONS: Partial<Record<Command, CommandAction>> = {
     mx.ban(roomId, userId, reason)
   ),
   [Command.UnBan]: moderate(['ban'], (mx, roomId, userId) => mx.unban(roomId, userId)),
-  [Command.StartDm]: async ({ openPath }, args) => {
+  [Command.StartDm]: async ({ openDestination }, args) => {
     const [userId] = nonEmpty(wordsOf(args).filter(isUserId));
-    openPath(withSearchParam(getDirectCreatePath(), { userId }));
+    openDestination({ destination: 'page/direct-create', directRecipient: userId });
   },
   [Command.Ignore]: async ({ mx }, args) => {
     const users = nonEmpty(wordsOf(args).filter(isUserId));
@@ -192,12 +189,12 @@ export const isActingCommand = (name: Command): boolean => ACTIONS[name] !== und
  */
 export const buildDesktopCommandOverride = (
   roomId: string,
-  store?: ReturnType<typeof useStore>
+  openDestination: ReturnType<typeof useOpenDestination>
 ): Pick<SlashCommand, 'runBare'> | undefined => {
   if (!isDesktopAccessAvailable()) return undefined;
   return {
     runBare: async () => {
-      openDesktopAccessModal({ roomId }, store);
+      openDestination({ destination: 'dialog/desktop-access', source: { roomId } });
     },
   };
 };
@@ -216,9 +213,8 @@ export const useCommands = (
   onCreatePoll?: (initialQuestion: string) => void
 ): Record<string, SlashCommand> => {
   const client = useMatrixClient();
-  const store = useStore();
   const { navigateRoom } = useRoomNavigate();
-  const goTo = useNavigate();
+  const openDestination = useOpenDestination();
   const { t } = useTranslation();
   const pluginCommands = usePluginSlashCommands(registeredPlugins, usePluginClientConfig());
   const { leaveRoom } = useCallActions(client);
@@ -229,7 +225,7 @@ export const useCommands = (
       mx: client,
       room,
       openRoom: (roomId) => navigateRoom(roomId),
-      openPath: (path) => void goTo(path),
+      openDestination,
       leaveRoom,
     };
     const entries = (Object.keys(Command) as Array<keyof typeof Command>).map(
@@ -281,20 +277,19 @@ export const useCommands = (
         source: 'app',
         description: t('mindroomUi.commands.descriptions.desktop'),
       });
-      Object.assign(desktop, buildDesktopCommandOverride(room.roomId, store));
+      Object.assign(desktop, buildDesktopCommandOverride(room.roomId, openDestination));
     }
     return commands;
   }, [
     client,
     desktopAccessAvailable,
-    goTo,
     leaveRoom,
     mindroomCommands,
     navigateRoom,
     onCreatePoll,
+    openDestination,
     pluginCommands,
     room,
-    store,
     t,
     threadId,
   ]);

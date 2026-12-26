@@ -1,7 +1,6 @@
 import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { IconPlug } from '@tabler/icons-react';
 import { useOpenConnections } from '../../destinations/useOpenConnections';
 import { useRoomAgentServers } from '../../computer/useAgentServers';
@@ -22,7 +21,7 @@ import { useGetMemberPowerTag } from '../useMemberPowerTag';
 import { useUserProfile } from '../useUserProfile';
 import { useAgentRoles } from '../useAgentRoles';
 import { useStateEvent } from '../../matrix/hooks/useStateEvent';
-import { getDirectCreatePath, withSearchParam } from '../../routes/pathUtils';
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { SettingsPages } from '../../navigation/settingsPages';
@@ -191,7 +190,7 @@ export function ProfileCard({
 }: CardProps & ReturnType<typeof useProfileName>) {
   const { t } = useTranslation();
   const client = useMatrixClient();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const openRoomSettings = useOpenRoomSettings();
   const openSettings = useOpenSettings();
   const authenticatedMedia = useMediaAuthentication();
@@ -243,7 +242,7 @@ export function ProfileCard({
 
   const openDirectRoom = () => {
     onDone();
-    void navigate(withSearchParam(getDirectCreatePath(), { userId }));
+    openDestination({ destination: 'page/direct-create', directRecipient: userId });
   };
 
   const managePowers = () => {

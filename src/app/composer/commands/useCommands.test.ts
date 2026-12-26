@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createStore } from 'jotai';
 import type { Descendant } from 'slate';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import en from '../../i18n/englishResources';
 import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
 import { CommandRefusedError } from './commandRefusal';
-import { desktopAccessModalAtom } from '../../navigation/desktopAccessModal';
 import { BlockType } from '../../editor/types';
 import { readActingCommand } from '../slashCommandQuery';
 import {
@@ -74,7 +72,7 @@ const contextFor = (mx: unknown, room: Room): CommandContext => ({
   mx: mx as MatrixClient,
   room,
   openRoom: vi.fn(),
-  openPath: vi.fn(),
+  openDestination: vi.fn(),
   leaveRoom: vi.fn(async () => undefined),
 });
 
@@ -180,7 +178,7 @@ describe('slash commands', () => {
     await runCommandAction(Command.Leave, context, '');
     expect(context.leaveRoom).toHaveBeenCalledWith('!room:home.org');
     expect(mx.leave).not.toHaveBeenCalled();
-    expect(context.openPath).toHaveBeenCalledWith('/home/');
+    expect(context.openDestination).toHaveBeenCalledWith({ destination: 'page/home' });
   });
 
   it('ignores and unignores users, keeping the others', async () => {
@@ -196,7 +194,10 @@ describe('slash commands', () => {
     const { mx } = fakeClient();
     const context = contextFor(mx, fakeRoom(members));
     await runCommandAction(Command.StartDm, context, '@friend:home.org');
-    expect(context.openPath).toHaveBeenCalledWith('/direct/create/?userId=%40friend%3Ahome.org');
+    expect(context.openDestination).toHaveBeenCalledWith({
+      destination: 'page/direct-create',
+      directRecipient: '@friend:home.org',
+    });
   });
 });
 
@@ -209,8 +210,8 @@ describe('/desktop command override', () => {
 
   it('opens the native Mac Access modal for bare /desktop in desktop mode while passing subcommands through', async () => {
     nativeShell.desktopAccessAvailable = true;
-    const store = createStore();
-    const override = buildDesktopCommandOverride('!room:home.org', store);
+    const openDestination = vi.fn();
+    const override = buildDesktopCommandOverride('!room:home.org', openDestination);
     expect(override?.runBare).toBeTypeOf('function');
 
     const commands: Record<string, SlashCommand> = {
@@ -227,7 +228,10 @@ describe('/desktop command override', () => {
     expect(bare?.command.name).toBe('desktop');
     expect(bare?.args).toBe('');
     await bare?.run(bare.args);
-    expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: '!room:home.org' });
+    expect(openDestination).toHaveBeenCalledWith({
+      destination: 'dialog/desktop-access',
+      source: { roomId: '!room:home.org' },
+    });
 
     const bareTrailingSpaces = readActingCommand(doc('/desktop   '), commands);
     expect(bareTrailingSpaces?.command.name).toBe('desktop');
@@ -239,8 +243,8 @@ describe('/desktop command override', () => {
 
   it('does not intercept /desktop outside the desktop app', () => {
     nativeShell.desktopAccessAvailable = false;
-    const store = createStore();
-    const override = buildDesktopCommandOverride('!room:home.org', store);
+    const openDestination = vi.fn();
+    const override = buildDesktopCommandOverride('!room:home.org', openDestination);
     expect(override).toBeUndefined();
 
     const commands: Record<string, SlashCommand> = {

@@ -1,19 +1,18 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
-import { getDefaultStore } from 'jotai';
 import type { Descendant } from 'slate';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnabledSlashCommand } from '../../plugins/slashCommands';
-import {
-  closeDesktopAccessModal,
-  desktopAccessModalAtom,
-} from '../../navigation/desktopAccessModal';
 import { getCommandSuggestions, readActingCommand } from '../slashCommandQuery';
 import { useCommands } from './useCommands';
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
 
 const plugins = vi.hoisted(() => ({ commands: [] as EnabledSlashCommand[] }));
+const openDestination = vi.fn();
+vi.mock('../../navigation/destinationContext', () => ({
+  useOpenDestination: () => openDestination,
+}));
 let catalog: readonly AgentCommandItem[];
 let desktop = false;
 
@@ -25,6 +24,7 @@ vi.mock('../../lib/nativeShell', async (importOriginal) => ({
 beforeEach(() => {
   catalog = LEGACY_MINDROOM_COMMANDS;
   plugins.commands = [];
+  openDestination.mockClear();
   desktop = false;
 });
 
@@ -175,14 +175,12 @@ describe('useCommands with plugin commands', () => {
       { name: 'brew', syntax: '/brew', builtin: false, description: 'Brew', aliases: ['desktop'] },
     ];
     rerender();
-    const store = getDefaultStore();
-    try {
-      await result.current.desktop?.runBare?.();
-      expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
-      expect(result.current.brew?.aliases).toEqual([]);
-    } finally {
-      closeDesktopAccessModal(store);
-    }
+    await result.current.desktop?.runBare?.();
+    expect(openDestination).toHaveBeenCalledExactlyOnceWith({
+      destination: 'dialog/desktop-access',
+      source: { roomId: room.roomId },
+    });
+    expect(result.current.brew?.aliases).toEqual([]);
   });
 
   it('opens Computer Access before an enabled desktop plugin can handle bare /desktop', async () => {
@@ -198,16 +196,18 @@ describe('useCommands with plugin commands', () => {
 
     const bare = read('/desktop');
     await bare?.run(bare.args);
-    const store = getDefaultStore();
-    expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
+    expect(openDestination).toHaveBeenCalledExactlyOnceWith({
+      destination: 'dialog/desktop-access',
+      source: { roomId: room.roomId },
+    });
     expect(plugin.run).not.toHaveBeenCalled();
-    closeDesktopAccessModal(store);
+    openDestination.mockClear();
 
     const withArgs = read('/desktop arg');
     await withArgs?.run(withArgs.args);
     expect(plugin.run).toHaveBeenCalledExactlyOnceWith({ room, args: 'arg', threadId: undefined });
     expect(read('!desktop')).toBeUndefined();
-    expect(store.get(desktopAccessModalAtom)).toBeNull();
+    expect(openDestination).not.toHaveBeenCalled();
   });
 
   it("runs Chat's plugin command when MindRoom has a command of the same name", async () => {
