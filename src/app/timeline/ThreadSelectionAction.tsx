@@ -15,16 +15,18 @@ import * as css from './ThreadSelectionAction.css';
 
 const MESSAGE_TEXT = '[data-find-searchable="body"], [data-find-searchable="caption"]';
 const ROW = '[data-selection-thread]';
-const EXCLUDED =
-  '[inert], [hidden], [aria-hidden="true"], [data-find-ignore], button, [data-mx-spoiler][aria-pressed="true"]';
+const EXCLUDED_ENDPOINT =
+  '[inert], [hidden], [aria-hidden="true"], button, [data-mx-spoiler][aria-pressed="true"]';
+const FIND_IGNORED = '[data-find-ignore]';
+const EXCLUDED = `${EXCLUDED_ENDPOINT}, ${FIND_IGNORED}`;
 const CLOSED_DETAILS = 'details:not([open])';
 const elementOf = (node: Node | null) =>
   node instanceof Element ? node : node && node.parentElement;
 const firstSummary = (details: Element) => details.querySelector(':scope > summary');
 
-function isExcluded(element: Element | null): boolean {
+function isExcluded(element: Element | null, selector = EXCLUDED): boolean {
   if (!element) return false;
-  if (element.closest(EXCLUDED)) return true;
+  if (element.closest(selector)) return true;
   for (
     let details = element.parentElement?.closest(CLOSED_DETAILS);
     details;
@@ -81,16 +83,18 @@ export function readThreadSelection(
   const endMath = endElement?.closest('.katex');
   const start = startMath ?? startElement;
   const end = endMath ?? endElement;
+  const endsIn = end?.closest(MESSAGE_TEXT);
   if (
     !scroller.contains(start) ||
     !scroller.contains(end) ||
     !start?.closest(MESSAGE_TEXT) ||
-    isExcluded(start) ||
-    isExcluded(end)
+    isExcluded(start, EXCLUDED_ENDPOINT) ||
+    isExcluded(end, endsIn ? EXCLUDED_ENDPOINT : EXCLUDED) ||
+    // A range entirely inside a label clones its contents without the ignored wrapper.
+    elementOf(range.commonAncestorContainer)?.closest(FIND_IGNORED)
   )
     return undefined;
   // A triple click can end just beyond the text at the start of the next block.
-  const endsIn = end?.closest(MESSAGE_TEXT);
   if (!endsIn && endOffset !== 0) return undefined;
   const pre = start.closest('pre');
   const inCode = pre !== null && pre === end?.closest('pre');

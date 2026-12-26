@@ -534,9 +534,13 @@ it('skips an unowned file name between a caption and a reply', () => {
   });
 });
 
-const renderReply = (text: string, formattedBody?: string) => {
+const renderReply = (
+  text: string,
+  formattedBody?: string,
+  { msgtype = 'm.text', edited = false } = {}
+) => {
   const content = {
-    msgtype: 'm.text',
+    msgtype,
     body: text,
     ...(formattedBody && { format: 'org.matrix.custom.html', formatted_body: formattedBody }),
   };
@@ -550,8 +554,9 @@ const renderReply = (text: string, formattedBody?: string) => {
         >
           <RenderMessageContent
             displayName="Gardener"
-            msgType={content.msgtype}
+            msgType={msgtype}
             ts={1}
+            edited={edited}
             getContent={<T,>() => content as T}
             htmlReactParserOptions={getReactCustomHtmlParser(room.client, roomId, {
               linkifyOpts: {},
@@ -563,6 +568,74 @@ const renderReply = (text: string, formattedBody?: string) => {
     </MatrixClientProvider>
   );
 };
+
+it('quotes the message when the selection ends in its edited label', () => {
+  const { container } = renderReply('Water the fern.', undefined, { edited: true });
+  const [body] = bodies(container);
+  const label = screen.getByText('(edited)').firstChild!;
+  select(body!.firstChild!, label);
+  expect(readThreadSelection(container, roomId)?.text).toBe('Water the fern.');
+});
+
+it('quotes an emote without its sender prefix when the selection starts there', () => {
+  const { container } = renderReply('waters the fern.', undefined, { msgtype: 'm.emote' });
+  const [body] = bodies(container);
+  select(screen.getByText('* Gardener').firstChild!, body!.lastChild!);
+  expect(readThreadSelection(container, roomId)?.text).toBe('waters the fern.');
+});
+
+it('does not offer Ask for the edited label alone', async () => {
+  const { container } = renderReply('Water the fern.', undefined, { edited: true });
+  container.setAttribute('data-room-area', '');
+  render(<ThreadSelectionAction scroller={container} room={room} onAsk={vi.fn()} />);
+  const label = screen.getByText('(edited)').firstChild!;
+  select(label, label);
+  await act(async () => selectionChanged());
+  await nextFrame();
+  expect(readThreadSelection(container, roomId)).toBeUndefined();
+  expect(screen.queryByRole('button', askName)).toBeNull();
+});
+
+it('still rejects an endpoint inside a spoiler', () => {
+  const scroll = scroller(
+    row(
+      '$owner',
+      '$reply',
+      'Visible <span data-mx-spoiler aria-pressed="true"><span data-find-ignore>secret</span></span>'
+    )
+  );
+  const [body] = bodies(scroll);
+  select(body!.firstChild!, scroll.querySelector('[data-find-ignore]')!.firstChild!);
+  expect(readThreadSelection(scroll, roomId)).toBeUndefined();
+});
+
+it('drops a code header when the selection starts in its label', () => {
+  const scroll = scroller(
+    row(
+      '$owner',
+      '$reply',
+      '<pre><div data-find-ignore><span>JavaScript</span><button>Copy</button></div><code>fern();</code></pre>'
+    )
+  );
+  select(screen.getByText('JavaScript').firstChild!, scroll.querySelector('code')!.firstChild!);
+  expect(readThreadSelection(scroll, roomId)?.text).toBe('fern();');
+  select(
+    screen.getByRole('button', { name: 'Copy' }).firstChild!,
+    scroll.querySelector('code')!.firstChild!
+  );
+  expect(readThreadSelection(scroll, roomId)).toBeUndefined();
+});
+
+it('still skips an entire body inside a find-ignored area', () => {
+  const scroll = scroller(
+    row('$owner', '$first', 'First'),
+    `<div data-find-ignore>${row('$owner', '$ignored', 'Not quoted')}</div>`,
+    row('$owner', '$last', 'Last')
+  );
+  const [first, , last] = bodies(scroll);
+  select(first!.firstChild!, last!.lastChild!);
+  expect(readThreadSelection(scroll, roomId)?.text).toBe('First\n\nLast');
+});
 
 it.each([
   ['adjacent lines', '\n'],
