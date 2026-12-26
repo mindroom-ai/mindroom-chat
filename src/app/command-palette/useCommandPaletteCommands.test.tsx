@@ -201,15 +201,22 @@ describe('useCommandPaletteCommands settings', () => {
     expect(store.get(settingsAtom).conversationAppearance).toBeUndefined();
   });
 
-  it('opens Settings at a setting that is no switch', () => {
+  it('opens Settings at a setting that is no switch and refreshes an open request', () => {
     const { store, result } = render();
+    const row = find(search(result.current.commands, 'page zoom'), 'setting:pageZoom');
 
-    act(() => find(search(result.current.commands, 'page zoom'), 'setting:pageZoom').onSelect?.());
-
+    act(() => row.onSelect?.());
     expect(store.get(settingsModalAtom)).toEqual({
       initialPage: 'appearance',
       initialSetting: 'pageZoom',
-      requestId: 'palette:pageZoom',
+      requestId: 'destination:1',
+    });
+
+    act(() => row.onSelect?.());
+    expect(store.get(settingsModalAtom)).toEqual({
+      initialPage: 'appearance',
+      initialSetting: 'pageZoom',
+      requestId: 'destination:2',
     });
   });
 
@@ -223,7 +230,7 @@ describe('useCommandPaletteCommands settings', () => {
     expect(store.get(settingsModalAtom)).toEqual({
       initialPage: 'thisMac',
       initialSetting: 'meetingDetection',
-      requestId: 'palette:meetingDetection',
+      requestId: 'destination:1',
     });
   });
 });

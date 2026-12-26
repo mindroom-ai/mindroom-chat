@@ -40,7 +40,9 @@ let pending = false;
 let origins: string[];
 let transports: Record<string, ConnectionsTransport>;
 
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => native } }));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => native, getPlatform: () => (native ? 'ios' : 'web') },
+}));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: browser } }));
 vi.mock('../matrix/hooks/useMatrixClient', () => {
   const client = { getCrypto: () => undefined };

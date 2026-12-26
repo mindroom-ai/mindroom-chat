@@ -428,14 +428,14 @@ describe('PhoneTopBar return ownership', () => {
   ])('keeps the drawer button when the page at %s owns Back', async (path) => {
     openDestinationOnPhone(path, 'active');
     expect(await screen.findByRole('button', { name: 'Navigation' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Back', exact: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Page back' }));
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 
   it('supplies Back to the exact draft when only an inactive preview has a Back button', async () => {
     openDestinationOnPhone('/threads/!room:example.org/', 'parked');
-    fireEvent.click(await screen.findByRole('button', { name: 'Back', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 });

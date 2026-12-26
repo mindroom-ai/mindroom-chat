@@ -161,7 +161,7 @@ export function resolveDestination(
   const setting = params.setting === undefined ? undefined : getSettingDefinition(params.setting);
   if (id === 'settings' && setting) id = `settings/${setting.page}`;
   const pluginTarget = resolvePlugin(id.split('/'));
-  const definition = Object.hasOwn(DESTINATION_DEFINITIONS, id)
+  const definition: DestinationDefinition | undefined = Object.hasOwn(DESTINATION_DEFINITIONS, id)
     ? DESTINATION_DEFINITIONS[id]
     : pluginTarget?.definition;
   if (!definition) return { ok: false, code: 'unknown' };
