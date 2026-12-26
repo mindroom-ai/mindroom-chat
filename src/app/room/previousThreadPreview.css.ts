@@ -33,7 +33,7 @@ export const Mark = style({
   blockSize: '0.55rem',
   borderRadius: config.radii.Pill,
   selectors: {
-    '&:first-child': { aspectRatio: 1, blockSize: 'auto', borderRadius: config.radii.R400 },
+    '&:first-child': { aspectRatio: '1', blockSize: 'auto', borderRadius: config.radii.R400 },
     '&:nth-child(n+3)': { gridColumn: '1 / -1' },
   },
 });

@@ -277,16 +277,29 @@ const followLinkAndBack = async (
     expect(await scrollport.evaluate((node) => node.scrollTop)).toBe(oldScroll);
     await touchBack(page, 'drag');
     const during = await Promise.all(
-      ['room', 'thread'].map((part) =>
+      ['room', 'thread', 'composer'].map((part) =>
         preview(page).locator(`[data-preview-part="${part}"]`).boundingBox()
       )
     );
+    const avatar = await preview(page)
+      .locator('[data-preview-part="avatar"]')
+      .first()
+      .boundingBox();
+    expect(avatar, 'the first preview avatar has a box').not.toBeNull();
+    expect(Math.abs(avatar!.width - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(avatar!.height - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(avatar!.width - avatar!.height)).toBeLessThanOrEqual(1);
     await touchBack(page, 'finish');
     await expectThread(page, sourceRootId, sourceReplyId, 'the swipe returns to the source');
     await expect(preview(page)).toHaveCount(0);
     const landed = await Promise.all([
       page.getByTestId('thread-column').locator('[data-room-header]').boundingBox(),
       banner(page).boundingBox(),
+      page
+        .getByTestId('thread-column')
+        .locator('[data-room-footer] [data-editor-layout]')
+        .locator('..')
+        .boundingBox(),
     ]);
     landed.forEach((rect, i) => {
       const mid = during[i];

@@ -91,6 +91,7 @@ export const fillPreviousThreadPreview = (
     const message = make(css.Message);
     for (const width of widths) {
       const mark = make(css.Mark);
+      if (width === 100) mark.setAttribute('data-preview-part', 'avatar');
       mark.style.inlineSize = `${width}%`;
       message.append(mark);
     }
