@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   pushSessionToSW: vi.fn(),
   waitForServiceWorkerControl: vi.fn(),
   markServiceWorkerUnavailable: vi.fn(),
+  watchForNewVersion: vi.fn<() => void>(),
 }));
 
 vi.mock('react-dom/client', () => ({ createRoot: () => ({ render: vi.fn() }) }));
@@ -38,7 +39,7 @@ vi.mock('./app/event-store/engine/prefetchSettingsStorage', () => ({
 vi.mock('./app/notifications/push/iosPush', () => ({ migrateLegacyIOSPushEnabled: vi.fn() }));
 vi.mock('./app/config/runtimeConfig', () => ({
   isServiceWorkerEnabled: () => true,
-  getServiceWorkerNavigationFallbackExcludePaths: () => [],
+  getServiceWorkerNavigationFallbackExcludePaths: () => ['/connections'],
 }));
 vi.mock('./app/matrix/session/sessions', () => ({
   getActiveSession: mocks.getActiveSession,
@@ -49,10 +50,11 @@ vi.mock('./sw/swSession', () => ({
   pushSessionToSW: mocks.pushSessionToSW,
   waitForServiceWorkerControl: mocks.waitForServiceWorkerControl,
 }));
-vi.mock('./app/config/appVersion', () => ({
+vi.mock('./app/config/appVersion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./app/config/appVersion')>()),
   APP_BUILD_VERSION: 'test-build',
-  startAppVersionMonitor: vi.fn(),
 }));
+vi.mock('./app/config/appUpdate', () => ({ watchForNewVersion: mocks.watchForNewVersion }));
 vi.mock('./app/shell/App', () => ({ default: () => null }));
 vi.mock('./app/matrix/hooks/useMediaAuthentication', () => ({
   markServiceWorkerUnavailable: mocks.markServiceWorkerUnavailable,
@@ -77,12 +79,20 @@ const makeActivatingWorker = () => {
 
 describe('service worker control recovery at startup', () => {
   const originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+  const originalUrl = window.location.href;
   let reloads: number;
   let container: { controller: object | null };
+  let stopVersionWatch: (() => void) | undefined;
+  const scriptUrl = (version: string) =>
+    new URL(
+      `/sw.js?version=${version}&non-disruptive-update=1&navigation-fallback-exclude=%2Fconnections`,
+      window.location.origin
+    ).href;
 
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.watchForNewVersion.mockReset();
     window.sessionStorage.clear();
     reloads = 0;
     const browserWindow = window;
@@ -111,7 +121,11 @@ describe('service worker control recovery at startup', () => {
   });
 
   afterEach(() => {
+    stopVersionWatch?.();
+    stopVersionWatch = undefined;
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+    window.history.replaceState(null, '', originalUrl);
     if (originalServiceWorker) {
       Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
     } else {
@@ -119,9 +133,16 @@ describe('service worker control recovery at startup', () => {
     }
   });
 
-  const installServiceWorker = (active: object) => {
+  const installServiceWorker = (active: object, waiting?: object) => {
     container = { controller: null };
-    const registration = { active, scope: new URL('/', window.location.origin).href };
+    const registration = {
+      active:
+        'scriptURL' in active
+          ? active
+          : Object.assign(active, { scriptURL: scriptUrl('test-build') }),
+      waiting,
+      scope: new URL('/', window.location.origin).href,
+    };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: Object.assign(container, {
@@ -215,6 +236,78 @@ describe('service worker control recovery at startup', () => {
     expect(reloads).toBe(0);
   });
 
+  it('skips registration when the active script is its own, leaving a newer worker waiting', async () => {
+    const active = { state: 'activated', scriptURL: scriptUrl('test-build'), postMessage: vi.fn() };
+    const waiting = { state: 'installed', scriptURL: scriptUrl('new-build'), postMessage: vi.fn() };
+    installServiceWorker(active, waiting);
+    container.controller = active;
+
+    await import('./index');
+    await vi.waitFor(() => expect(navigator.serviceWorker.getRegistration).toHaveBeenCalled());
+    expect(navigator.serviceWorker.register).not.toHaveBeenCalled();
+    expect(waiting.postMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['installed', 'installing'] as const)(
+    'registers its own script when exclusions changed and asks it to take over (%s)',
+    async (state) => {
+      const active = {
+        state: 'activated',
+        scriptURL: scriptUrl('test-build').replace('%2Fconnections', '%2Freports'),
+      };
+      const own = Object.assign(new EventTarget(), {
+        state: state as ServiceWorkerState,
+        scriptURL: scriptUrl('test-build'),
+        postMessage: vi.fn(),
+      });
+      const other = { state: 'installed', scriptURL: scriptUrl('old-build'), postMessage: vi.fn() };
+      installServiceWorker(active, other);
+      container.controller = active;
+      vi.mocked(navigator.serviceWorker.register).mockResolvedValue({
+        waiting: state === 'installed' ? own : other,
+        installing: state === 'installing' ? own : null,
+      } as unknown as ServiceWorkerRegistration);
+
+      await import('./index');
+      await vi.waitFor(() =>
+        expect(navigator.serviceWorker.register).toHaveBeenCalledExactlyOnceWith(
+          new URL(own.scriptURL),
+          { scope: '/', type: 'classic', updateViaCache: 'none' }
+        )
+      );
+      if (state === 'installing') {
+        expect(own.postMessage).not.toHaveBeenCalled();
+        own.state = 'installed';
+        own.dispatchEvent(new Event('statechange'));
+      }
+      await vi.waitFor(() =>
+        expect(own.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'takeOver' })
+      );
+      expect(other.postMessage).not.toHaveBeenCalled();
+      expect(mocks.markServiceWorkerUnavailable).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks for the published version once at startup and once per interval with an active worker', async () => {
+    const active = { state: 'activated', scriptURL: scriptUrl('test-build') };
+    installServiceWorker(active);
+    container.controller = active;
+    const fetchMock = vi.fn(async () => Response.json({ version: 'test-build' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { watchForNewVersion } =
+      await vi.importActual<typeof import('./app/config/appUpdate')>('./app/config/appUpdate');
+    mocks.watchForNewVersion.mockImplementation(() => {
+      stopVersionWatch = watchForNewVersion();
+    });
+    vi.useFakeTimers();
+
+    await import('./index');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the page when the worker claims it as it finishes activating', async () => {
     const { worker, finish, listening } = makeActivatingWorker();
     installServiceWorker(worker);
@@ -291,7 +384,11 @@ describe('service worker control recovery at startup', () => {
   });
 
   it('reports nothing while the worker registers', async () => {
-    installServiceWorker({ state: 'activated', postMessage: vi.fn() });
+    installServiceWorker({
+      state: 'activated',
+      postMessage: vi.fn(),
+      scriptURL: scriptUrl('old-build'),
+    });
 
     await import('./index');
     await vi.waitFor(() => expect(navigator.serviceWorker.register).toHaveBeenCalled());

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
+import { NEW_VERSION_NAVIGATION_PARAM } from '../../boot/serviceWorkerNavigation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MEETING_CAPTURE_PENDING_EVENT } from '../lib/meetingCaptureTypes';
@@ -194,7 +195,8 @@ type WorkerState = ServiceWorkerState;
 const fakeWorker = (state: WorkerState, version = 'build-2') => {
   const worker = Object.assign(new EventTarget(), {
     state,
-    scriptURL: `https://app.example/sw.js?version=${version}`,
+    scriptURL: new URL(`/sw.js?version=${version}&non-disruptive-update=1`, window.location.origin)
+      .href,
     postMessage: vi.fn(),
   });
   const moveTo = (next: WorkerState) => {
@@ -215,201 +217,69 @@ const fakeContainer = (registration: object | undefined, scope = '/') => {
   return container;
 };
 
-describe('reloadForNewVersion', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    // The server still publishes this page's version unless a test says otherwise.
-    vi.stubGlobal('fetch', publishes(BUILD));
-  });
+describe('reloadForNewVersion on the web', () => {
+  const originalUrl = window.location.href;
+  const originalState: unknown = window.history.state;
 
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    window.history.replaceState(originalState, '', originalUrl);
   });
 
-  it('asks the waiting worker to take over and reloads once it controls the page', async () => {
-    const { worker } = fakeWorker('installed');
-    const container = fakeContainer({ waiting: worker, installing: null });
-    worker.postMessage.mockImplementation(() => {
-      container.dispatchEvent(new Event('controllerchange'));
+  it('marks and reloads without reading serviceWorker or fetching the version, then rejects and cleans up if still open', async () => {
+    const state = { idx: 3, usr: { room: 'selected' } };
+    window.history.replaceState(state, '', '/home/room?threadId=reply#event');
+    const readServiceWorker = vi.fn(() => {
+      throw new Error('The click must not touch service workers');
     });
-    const reload = vi.fn();
-    const { reloadForNewVersion } = await loadAppUpdate();
-
-    await reloadForNewVersion({ reload });
-
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it('waits for a worker that is still installing', async () => {
-    const { worker, moveTo } = fakeWorker('installing');
-    const container = fakeContainer({ waiting: null, installing: worker });
-    worker.postMessage.mockImplementation(() => {
-      container.dispatchEvent(new Event('controllerchange'));
-    });
-    const reload = vi.fn();
-    const { reloadForNewVersion } = await loadAppUpdate();
-
-    const reloading = reloadForNewVersion({ reload });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(worker.postMessage).not.toHaveBeenCalled();
-    moveTo('installed');
-    await reloading;
-
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it("stages the server's version first when the version monitor has not yet", async () => {
-    vi.stubGlobal('fetch', publishes('build-2'));
-    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
-    const { worker } = fakeWorker('installed');
-    const container = fakeContainer({ waiting: null, installing: null, active: {} }, '/team/chat/');
-    container.register.mockResolvedValue({ waiting: worker, installing: null });
-    worker.postMessage.mockImplementation(() => {
-      container.dispatchEvent(new Event('controllerchange'));
-    });
-    const reload = vi.fn();
-    const { checkForNewVersion, reloadForNewVersion } = await loadAppUpdate();
-    await checkForNewVersion();
-
-    await reloadForNewVersion({ reload });
-
-    expect(container.getRegistration).toHaveBeenCalledWith('/team/chat/');
-    expect(container.register).toHaveBeenLastCalledWith(
-      new URL('/team/chat/sw.js?version=build-2&non-disruptive-update=1', window.location.origin),
-      { scope: '/team/chat/', type: 'classic', updateViaCache: 'none' }
+    vi.stubGlobal(
+      'navigator',
+      Object.defineProperty({}, 'serviceWorker', { get: readServiceWorker })
     );
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
-    expect(reload).toHaveBeenCalledOnce();
-  });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { reloadForNewVersion } = await loadAppUpdate();
+    vi.useFakeTimers();
 
-  it('reloads after the time limit when the new worker never takes over', async () => {
-    const { worker } = fakeWorker('installed');
-    fakeContainer({ waiting: worker, installing: null });
-    const reload = vi.fn();
-    const { reloadForNewVersion, TAKE_OVER_TIMEOUT_MS } = await loadAppUpdate();
-
+    const reload = vi.fn(() => ({
+      href: window.location.href,
+      state: window.history.state as unknown,
+    }));
     const reloading = reloadForNewVersion({ reload });
-    await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS - 1);
-    expect(reload).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    await reloading;
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it('unregisters the worker and reloads once when the server now has an app whose worker never takes over', async () => {
-    vi.stubGlobal('fetch', publishes('legacy-build'));
-    const { worker } = fakeWorker('installed');
-    const reload = vi.fn();
-    const unregister = vi.fn(async () => {
-      expect(reload).not.toHaveBeenCalled();
-      return true;
-    });
-    fakeContainer({ waiting: worker, installing: null, unregister });
-    const { reloadForNewVersion, TAKE_OVER_TIMEOUT_MS } = await loadAppUpdate();
-
-    const reloading = reloadForNewVersion({ reload });
-    await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
-    await reloading;
-
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
-    expect(unregister).toHaveBeenCalledOnce();
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it('unregisters the worker when the new one fails to install or to register', async () => {
-    vi.stubGlobal('fetch', publishes('build-2'));
-    const reload = vi.fn();
-    const { worker } = fakeWorker('redundant');
-    const failedInstall = {
-      waiting: null,
-      installing: worker,
-      unregister: vi.fn(async () => true),
-    };
-    fakeContainer(failedInstall);
-    await (await loadAppUpdate()).reloadForNewVersion({ reload });
-
-    const failedRegister = { waiting: null, installing: null, unregister: vi.fn(async () => true) };
-    const container = fakeContainer(failedRegister);
-    container.register.mockRejectedValue(new TypeError('Failed to register a ServiceWorker'));
-    const update = await loadAppUpdate();
-    await update.checkForNewVersion();
-    await update.reloadForNewVersion({ reload });
-
-    expect(failedInstall.unregister).toHaveBeenCalledOnce();
-    expect(failedRegister.unregister).toHaveBeenCalledOnce();
-    expect(reload).toHaveBeenCalledTimes(2);
-  });
-
-  it('reloads without unregistering a parent worker found after staging fails', async () => {
-    vi.stubGlobal('fetch', publishes('build-2'));
-    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
-    const container = fakeContainer({ waiting: null, installing: null }, '/team/chat/');
-    const parent = {
-      scope: new URL('/team/', window.location.origin).href,
-      unregister: vi.fn(async () => true),
-    };
-    const failure = new TypeError('Failed to register a ServiceWorker');
-    container.register.mockRejectedValueOnce(failure).mockImplementationOnce(async () => {
-      container.getRegistration.mockResolvedValue(parent);
-      throw failure;
-    });
-    const { checkForNewVersion, reloadForNewVersion } = await loadAppUpdate();
-    await checkForNewVersion();
+    const rejected = expect(reloading).rejects.toThrow('The page did not reload');
     await vi.advanceTimersByTimeAsync(0);
-    const reload = vi.fn();
-
-    await reloadForNewVersion({ reload });
-
-    expect(container.register).toHaveBeenCalledTimes(2);
-    expect(parent.unregister).not.toHaveBeenCalled();
     expect(reload).toHaveBeenCalledOnce();
+    expect(reload.mock.results[0]?.value).toEqual({
+      href: new URL(
+        `/home/room?threadId=reply&${NEW_VERSION_NAVIGATION_PARAM}=1#event`,
+        originalUrl
+      ).href,
+      state,
+    });
+    expect(readServiceWorker).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(window.location.search).toContain(NEW_VERSION_NAVIGATION_PARAM);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(window.location.search + window.location.hash).toBe('?threadId=reply#event');
+    expect(window.history.state).toEqual(state);
   });
 
-  it('keeps the worker when the new one cannot take over and the server is out of reach or has this version', async () => {
+  it('does not add the marker or reload when the meeting guard vetoes', async () => {
+    const { reloadForNewVersion } = await loadAppUpdate();
+    const veto = (event: Event) => event.preventDefault();
     const reload = vi.fn();
-    for (const fetchMock of [
-      vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
-      publishes(BUILD),
-    ]) {
-      vi.stubGlobal('fetch', fetchMock);
-      const { worker } = fakeWorker('installed');
-      const unregister = vi.fn(async () => true);
-      fakeContainer({ waiting: worker, installing: null, unregister });
-      // eslint-disable-next-line no-await-in-loop
-      const { reloadForNewVersion, TAKE_OVER_TIMEOUT_MS } = await loadAppUpdate();
-
-      const reloading = reloadForNewVersion({ reload });
-      // eslint-disable-next-line no-await-in-loop
-      await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
-      // eslint-disable-next-line no-await-in-loop
-      await reloading;
-
-      expect(fetchMock).toHaveBeenCalledOnce();
-      expect(unregister).not.toHaveBeenCalled();
+    window.addEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+    try {
+      await expect(reloadForNewVersion({ reload })).rejects.toThrow('Finish meeting transcription');
+      expect(reload).not.toHaveBeenCalled();
+      expect(window.location.search).not.toContain(NEW_VERSION_NAVIGATION_PARAM);
+    } finally {
+      window.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
     }
-    expect(reload).toHaveBeenCalledTimes(2);
-  });
-
-  it('just reloads without a service worker, a registration or a worker to hand over to', async () => {
-    const reload = vi.fn();
-    vi.stubGlobal('navigator', {});
-    let update = await loadAppUpdate();
-    await update.reloadForNewVersion({ reload });
-
-    fakeContainer(undefined);
-    update = await loadAppUpdate();
-    await update.reloadForNewVersion({ reload });
-
-    const { worker } = fakeWorker('redundant');
-    fakeContainer({ waiting: null, installing: worker });
-    update = await loadAppUpdate();
-    await update.reloadForNewVersion({ reload });
-
-    expect(reload).toHaveBeenCalledTimes(3);
-    expect(worker.postMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -461,81 +331,32 @@ describe('ready new version', () => {
     expect(getReadyVersion()).toBe('build-2');
   });
 
-  it("waits for the new build's worker, not an older build's that still waits, and reloads into it", async () => {
-    const older = fakeWorker('installed', 'build-1.5').worker;
-    const { worker: newer, moveTo } = fakeWorker('installing');
-    const container = fakeContainer({ waiting: older, installing: newer });
-    newer.postMessage.mockImplementation(() => {
-      container.dispatchEvent(new Event('controllerchange'));
-    });
-    const { checkForNewVersion, getReadyVersion, reloadForNewVersion } = await loadAppUpdate();
-
-    await checkForNewVersion();
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(getReadyVersion()).toBeUndefined();
-    expect(container.register).not.toHaveBeenCalled();
-
-    const reload = vi.fn();
-    const reloading = reloadForNewVersion({ reload });
-    await vi.advanceTimersByTimeAsync(1_000);
-    moveTo('installed');
-    await reloading;
-
-    expect(getReadyVersion()).toBe('build-2');
-    expect(older.postMessage).not.toHaveBeenCalled();
-    expect(newer.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it("registers the new build when only an older build's worker waits", async () => {
-    const older = fakeWorker('installed', 'build-1.5').worker;
-    const { worker: newer, moveTo } = fakeWorker('installing');
-    const container = fakeContainer({ waiting: older, installing: null });
-    container.register.mockResolvedValue({ waiting: older, installing: newer });
-    const { checkForNewVersion, getReadyVersion } = await loadAppUpdate();
-
-    await checkForNewVersion();
-    await vi.advanceTimersByTimeAsync(0);
-    const [scriptUrl] = container.register.mock.calls[0] as unknown as [URL];
-    expect(scriptUrl.searchParams.get('version')).toBe('build-2');
-    expect(getReadyVersion()).toBeUndefined();
-
-    moveTo('installed');
-    await vi.advanceTimersByTimeAsync(0);
-    expect(getReadyVersion()).toBe('build-2');
-  });
-
-  it('reloads into a later deployment found after the card showed, whose worker replaced the first', async () => {
+  it('stages a later deployment even after the card showed, without taking over on this page', async () => {
     const { worker: second } = fakeWorker('installed');
-    const registration = { waiting: second, installing: null, unregister: vi.fn(async () => true) };
-    const container = fakeContainer(registration);
+    const container = fakeContainer({ waiting: second, installing: null });
     const update = await loadAppUpdate();
     await update.checkForNewVersion();
     await vi.advanceTimersByTimeAsync(0);
     expect(update.getReadyVersion()).toBe('build-2');
-    const listener = vi.fn();
-    update.subscribeToNewVersion(listener);
-
-    // The version monitor stages build 3, whose worker replaces build 2's.
-    vi.stubGlobal('fetch', publishes('build-3'));
-    const { worker: third } = fakeWorker('installed', 'build-3');
-    registration.waiting = third;
-    third.postMessage.mockImplementation(() => {
-      container.dispatchEvent(new Event('controllerchange'));
-    });
-    await update.checkForNewVersion();
-    expect(update.getNewVersion()).toBe('build-3');
-    // The card stays.
-    expect(update.getReadyVersion()).toBeDefined();
-    expect(listener).toHaveBeenCalledOnce();
-
-    const reload = vi.fn();
-    await update.reloadForNewVersion({ reload });
-    expect(third.postMessage).toHaveBeenCalledWith({ type: 'takeOver' });
-    expect(second.postMessage).not.toHaveBeenCalled();
     expect(container.register).not.toHaveBeenCalled();
-    expect(registration.unregister).not.toHaveBeenCalled();
-    expect(reload).toHaveBeenCalledOnce();
+
+    vi.stubGlobal('fetch', publishes('build-3'));
+    const { worker: third } = fakeWorker('installing', 'build-3');
+    container.register.mockResolvedValue({ waiting: second, installing: third });
+    await update.checkForNewVersion();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(container.register).toHaveBeenCalledExactlyOnceWith(new URL(third.scriptURL), {
+      scope: '/',
+      type: 'classic',
+      updateViaCache: 'none',
+    });
+    expect(update.getNewVersion()).toBe('build-3');
+    expect(update.getReadyVersion()).toBeDefined();
+    expect(second.postMessage).not.toHaveBeenCalled();
+    expect(third.postMessage).not.toHaveBeenCalled();
+
+    await update.checkForNewVersion();
+    expect(container.register).toHaveBeenCalledOnce();
   });
 
   it('waits for the later deployment when one is found before the first was ready', async () => {
@@ -569,11 +390,12 @@ describe('ready new version', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(update.getReadyVersion()).toBe('build-2');
 
-    fakeContainer(undefined);
+    const unregistered = fakeContainer(undefined);
     update = await loadAppUpdate();
     await update.checkForNewVersion();
     await vi.advanceTimersByTimeAsync(0);
     expect(update.getReadyVersion()).toBe('build-2');
+    expect(unregistered.register).not.toHaveBeenCalled();
 
     vi.stubGlobal('navigator', {});
     update = await loadAppUpdate();
@@ -582,7 +404,7 @@ describe('ready new version', () => {
     expect(update.getReadyVersion()).toBe('build-2');
   });
 
-  it('is ready when the install fails or the worker cannot be registered, so the reload can retire the old one', async () => {
+  it('is ready when the install fails or the worker cannot be registered, so the person can still reload', async () => {
     const { worker, moveTo } = fakeWorker('installing');
     fakeContainer({ waiting: null, installing: worker });
     let update = await loadAppUpdate();
@@ -725,6 +547,7 @@ describe('failed modules', () => {
     }
     failPreload('/assets/Later-b2.js');
     const reload = vi.fn(() => {
+      expect(window.location.search).not.toContain(NEW_VERSION_NAVIGATION_PARAM);
       expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
         '/assets/Board-a1.js',
       ]);
@@ -738,6 +561,7 @@ describe('failed modules', () => {
   });
 
   it('fetches each module whose preload failed before the reload, once', async () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     const fetchMock = vi.fn(async (_url: RequestInfo | URL) => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const { reloadForNewVersion, watchForNewVersion } = await loadAppUpdate();
@@ -850,14 +674,19 @@ describe('an update the app itself downloaded', () => {
 
   it('forgets an update the app says is not ready, and reloads the page from then on', async () => {
     const { getReadyVersion, setAppUpdate, reloadForNewVersion } = await loadAppUpdate();
-    const reload = vi.fn();
-    setAppUpdate({ version: v10, install: () => Promise.reject(notReady()) });
-    await expect(reloadForNewVersion({ timeoutMs: 60_000, reload })).rejects.toThrow(
-      'No update is ready'
-    );
-    expect(getReadyVersion()).toBeUndefined();
-    await reloadForNewVersion({ timeoutMs: 10, reload });
-    expect(reload).toHaveBeenCalledOnce();
+    vi.stubGlobal('mindroomDesktop', {});
+    try {
+      const reload = vi.fn();
+      setAppUpdate({ version: v10, install: () => Promise.reject(notReady()) });
+      await expect(reloadForNewVersion({ timeoutMs: 60_000, reload })).rejects.toThrow(
+        'No update is ready'
+      );
+      expect(getReadyVersion()).toBeUndefined();
+      await reloadForNewVersion({ timeoutMs: 10, reload });
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps the update after any other rejection', async () => {

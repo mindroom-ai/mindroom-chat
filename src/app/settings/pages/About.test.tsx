@@ -6,7 +6,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startUpdater, type AutoUpdaterLike } from '../../../../electron/main/updater';
-import { TAKE_OVER_TIMEOUT_MS } from '../../config/appUpdate';
+import { UPDATE_ATTEMPT_TIMEOUT_MS } from '../../config/appUpdate';
 import type { DesktopShellEvent, DesktopUpdateBridge } from '../../lib/desktopBridge';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { tourAtom } from '../../navigation/tourState';
@@ -1207,7 +1207,7 @@ describe('About app updates', () => {
       stop();
       appUpdate.setAppUpdate();
       // Settle any shared install left pending by a failed assertion.
-      await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(UPDATE_ATTEMPT_TIMEOUT_MS);
       visibility.mockRestore();
       vi.unstubAllGlobals();
       vi.useRealTimers();
@@ -1220,7 +1220,7 @@ describe('About app updates', () => {
     });
   const waitForRestart = () =>
     act(async () => {
-      await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(UPDATE_ATTEMPT_TIMEOUT_MS);
     });
   const updateFound = "An update is available. You can restart here once it's ready.";
 
@@ -1283,7 +1283,7 @@ describe('About app updates', () => {
         }
 
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
+          await vi.advanceTimersByTimeAsync(UPDATE_ATTEMPT_TIMEOUT_MS);
           if (restoreWithSettlement) publish(FIRST);
         });
         expect(statusText(row)).toBe(description);
