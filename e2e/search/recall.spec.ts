@@ -208,11 +208,46 @@ for (const tab of ['All', 'Messages'] as const) {
     page,
   }) => {
     test.fixme(true, 'Result pinning and the stationary-click guard are not in this milestone.');
+    test.setTimeout(120_000);
+    await page.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(url, options);
+          this.addEventListener(
+            'message',
+            ({ data }: MessageEvent<{ admitted?: string[]; scores?: unknown[] }>) => {
+              const counts = document.documentElement.dataset;
+              if (data.admitted)
+                counts.recallBatches = String(Number(counts.recallBatches ?? 0) + 1);
+              if (data.scores) counts.recallBlocks = String(Number(counts.recallBlocks ?? 0) + 1);
+            }
+          );
+        }
+        override postMessage(
+          data: unknown,
+          transfer: Transferable[] | StructuredSerializeOptions = {}
+        ) {
+          const send = () => {
+            if (Array.isArray(transfer)) super.postMessage(data, transfer);
+            else super.postMessage(data, transfer);
+          };
+          if (
+            (data as { action?: string })?.action === 'score' &&
+            !document.documentElement.dataset.releaseRecall
+          )
+            document.addEventListener('release-recall-blocks', send, { once: true });
+          else send();
+        }
+      };
+    });
     const query = 'blue spark';
     const kept = recallEvent('$kept', 'A spark behind some blue glass.', 50);
     const under = recallEvent('$under', 'A spark in the blue display.', 51);
     const newest = recallEvent('$newest', 'The blue spark appeared later.', 100);
-    const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under] });
+    const fill = Array.from({ length: 265 }, (_, i) =>
+      recallEvent(`$background_${i}`, `Sample background entry ${i}`, i)
+    );
+    const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under, ...fill] });
     try {
       const endpoint = await fixture.provider(false);
       await enableKeywords(page);
@@ -220,8 +255,13 @@ for (const tab of ['All', 'Messages'] as const) {
       await downloadRoom(page, fixture.allowDownload);
       await allowMeaning(page, endpoint, false, fixture.calls);
       await expect
-        .poll(() => fixture.calls.flat().includes(under.content.body as string))
-        .toBe(true);
+        .poll(
+          () =>
+            fixture.calls.flat().filter((text) => text.startsWith('Sample background entry'))
+              .length,
+          { timeout: 60_000 }
+        )
+        .toBeGreaterThan(256);
       const palette = await findInHistory(page, query, false, tab);
       const messages = palette.getByRole('group', { name: 'Messages', exact: true });
       const rows = messages.locator('[data-kind="message"]');
@@ -242,7 +282,16 @@ for (const tab of ['All', 'Messages'] as const) {
           point
         );
       expect(await underMouse()).toBe(before[0]);
+      const readCount = async (name: string) =>
+        Number(await page.locator('html').getAttribute(name));
+      const batches = await readCount('data-recall-batches');
+      await page.evaluate(() => {
+        document.documentElement.dataset.releaseRecall = 'true';
+        document.dispatchEvent(new Event('release-recall-blocks'));
+      });
       fixture.pushEvent(newest);
+      await expect.poll(() => readCount('data-recall-batches')).toBeGreaterThan(batches);
+      await expect.poll(() => readCount('data-recall-blocks')).toBeGreaterThan(1);
       await expect(page.locator('[data-message-id="$newest"]')).toBeAttached();
       await expect
         .poll(() => fixture.calls.flat().includes(newest.content.body as string))
