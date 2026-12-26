@@ -524,7 +524,7 @@ export function useAllThreadsCheckpoint({
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
-        if (global && !listed && (removed || next))
+        if (next || (removed && global && !listed))
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });

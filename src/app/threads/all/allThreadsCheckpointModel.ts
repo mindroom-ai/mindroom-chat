@@ -539,11 +539,13 @@ export const createCheckpointRoomReader = (
       finish.getTs() > Math.max(savedReplyTs ?? -Infinity, unreadReply?.ts ?? -Infinity) &&
       !isThreadSummaryEvent(detached) &&
       detached.getSender() !== userId;
+    let provenRead = false;
     if (keepPrevious || checkFinish) {
+      const knownEvents = [detached, finish || undefined];
       const state = exactThreadReceiptState(room, userId, id, {
         thread,
         lookup: receipts,
-        knownEvents: [detached, finish || undefined],
+        knownEvents,
       });
       const readTs = state.readUpToTs ?? -Infinity;
       if (keepPrevious) unreadReply = previousUnread.ts > readTs ? previousUnread : undefined;
@@ -553,6 +555,18 @@ export const createCheckpointRoomReader = (
         isAfterThreadReceipt(state, detached, finish)
       )
         unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
+      if (keepPrevious && !unreadReply) {
+        // Display can use a local echo or a receipt's own time. Forgetting the reply needs an
+        // acknowledged receipt whose target is known.
+        const proven = exactThreadReceiptState(room, userId, id, {
+          thread,
+          lookup: receipts,
+          knownEvents,
+          includeUnresolvedUnthreaded: false,
+          acknowledgedOnly: true,
+        });
+        provenRead = previousUnread.ts <= (proven.readUpToTs ?? -Infinity);
+      }
     }
     const unread = !!unreadReply || rootUnread;
 
@@ -626,7 +640,8 @@ export const createCheckpointRoomReader = (
       // Signals also serve live-only consumers; don't alias a live generation.
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
-    // Without live evidence the snapshot advances only the edited preview, not the row.
+    // Without live evidence the snapshot advances only the edited preview, not the row. The
+    // exception is a reply proven read: that proof may leave with the detached copy.
     if (
       !live ||
       !entry ||
@@ -634,7 +649,18 @@ export const createCheckpointRoomReader = (
       record?.status.hasPendingSend ||
       record?.status.hasFailedSend
     )
-      return { entry, local };
+      return retainedFact && provenRead
+        ? {
+            entry,
+            local,
+            // The saved count stays paired with the listing it already accounts for.
+            next: {
+              fact: { ...retainedFact, unreadReply: undefined },
+              local: detachedEvents,
+              replies: previous,
+            },
+          }
+        : { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =

@@ -372,6 +372,7 @@ export const exactThreadReceiptState = (
     knownEvents = [],
     knownTargets,
     includeUnresolvedUnthreaded = true,
+    acknowledgedOnly = false,
   }: {
     thread?: Thread | null | undefined;
     lookup?: RoomReceiptLookup | undefined;
@@ -379,6 +380,8 @@ export const exactThreadReceiptState = (
     knownTargets?: ReadonlyMap<string, MatrixEvent> | undefined;
     /** Display can estimate with receipt time; sending must use actual event positions. */
     includeUnresolvedUnthreaded?: boolean;
+    /** Leave out local echoes, whose request can still fail. */
+    acknowledgedOnly?: boolean;
   } = {}
 ) => {
   const readPositions = new Map<string | undefined, number>();
@@ -389,7 +392,10 @@ export const exactThreadReceiptState = (
     findRoomReceiptEvent(room, id, lookup) ??
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
-  for (const { eventId, ts } of unthreadedReceipts(room, userId)) {
+  const unthreaded = acknowledgedOnly
+    ? seenReceipts(room, userId, '')
+    : unthreadedReceipts(room, userId);
+  for (const { eventId, ts } of unthreaded) {
     const resolved = eventId
       ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
       : undefined;
@@ -398,7 +404,10 @@ export const exactThreadReceiptState = (
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  for (const id of threadedReceiptEventIds(room, userId, threadId, thread)) {
+  const threaded = acknowledgedOnly
+    ? acknowledgedThreadReceiptEventIds(room, userId, threadId)
+    : threadedReceiptEventIds(room, userId, threadId, thread);
+  for (const id of threaded) {
     const raw = find(id);
     const owner = receiptTargetThreadId(roomId, raw, find);
     const ts =
