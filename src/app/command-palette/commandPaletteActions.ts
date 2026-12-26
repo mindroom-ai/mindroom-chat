@@ -1,16 +1,7 @@
 import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { Icons } from 'folds';
 import { type TFunction } from 'i18next';
-import {
-  getDirectPath,
-  getHomePath,
-  getHomeSearchPath,
-  getActivityPath,
-  getAuditPath,
-  getSpaceLobbyPath,
-  getSpaceThreadsPath,
-  getThreadsPath,
-} from '../routes/pathUtils';
+import { getSpaceLobbyPath, getSpaceThreadsPath } from '../routes/pathUtils';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { MindroomIcon } from '../ui/branding/MindroomIcon';
 import { revealDirectionControls } from '../ui/directional';
@@ -48,22 +39,6 @@ export type CommandPaletteQuickActionContext = {
   currentThreadId?: string;
   isCurrentThreadResolved?: boolean;
   isCurrentThreadPinned?: boolean;
-};
-
-const buildPathWithSearch = (
-  path: string,
-  searchParams: Record<string, string | undefined>
-): string => {
-  const params = new URLSearchParams();
-
-  Object.entries(searchParams).forEach(([key, value]) => {
-    if (typeof value === 'string' && value.length > 0) {
-      params.set(key, value);
-    }
-  });
-
-  const search = params.toString();
-  return search.length > 0 ? `${path}?${search}` : path;
 };
 
 type QuickAction = CommandPaletteActionItem & {
@@ -337,17 +312,3 @@ export const getCommandPaletteSpaceCommands = (
     onSelect: () => navigate(path(space.idOrAlias)),
   }));
 };
-
-/** The message search page for `term` across every room, with its filters and every result. */
-export const getCommandPaletteSearchPagePath = (term: string): string =>
-  buildPathWithSearch(getHomeSearchPath(), { term: term.trim(), global: 'true' });
-
-export const commandPaletteStaticActionPaths = {
-  goHome: getHomePath(),
-  goDirect: getDirectPath(),
-  goActivity: getActivityPath(),
-  goSaved: getActivityPath('saved'),
-  goReminders: getActivityPath('reminders'),
-  goAgentActions: getAuditPath(),
-  goThreads: getThreadsPath(),
-} as const;

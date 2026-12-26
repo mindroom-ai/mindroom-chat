@@ -5,11 +5,9 @@ import {
   useDestinationNavigator,
   type RoomDestinationHost,
 } from '../navigation/destinationContext';
-import { roomSettingsAtom } from '../navigation/roomSettingsState';
-import { RoomSettingsPage } from '../preferences/roomSettingDefinitions';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import {
-  roomSchedulesDialogAtom,
+  openRoomDestinationDialog,
   roomDestinationDialogAtom,
 } from '../navigation/roomDestinationDialogs';
 import { RoomDestinationDialogs } from './RoomDestinationDialogs';
@@ -39,7 +37,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
-import { useSetAtom, useStore } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box } from 'folds';
@@ -1209,20 +1207,10 @@ function RoomContent() {
   };
   const open: RoomDestinationHost['open'] = (target, intent) => {
     if (
-      target.definition.kind === 'room_settings_root' ||
-      target.definition.kind === 'room_settings_page'
-    ) {
-      const page = Object.values(RoomSettingsPage).find(
-        (value) => target.id === `room/settings/${value}`
-      );
-      store.set(roomSettingsAtom, (open) => ({
-        roomId,
-        page,
-        request: (open?.request ?? 0) + 1,
-        initialSetting: target.params.setting,
-      }));
+      openRoomSettingsDestination(store, roomId, target) ||
+      openRoomDestinationDialog(store, roomId, target, intent.opener)
+    )
       return;
-    }
     if (target.definition.kind === 'plugin_panel') {
       const panel = findPlugin(target);
       if (panel) openPluginPanel(panel.id, undefined);
@@ -1248,22 +1236,6 @@ function RoomContent() {
       case 'room/panel/workflow':
         setLayout('workflow', 'beside');
         break;
-      case 'room/dialog/triggers':
-        store.set(roomTriggersDialogAtom, {
-          roomId,
-          triggerId: target.params.triggerId,
-          opener: intent.opener,
-        });
-        break;
-      case 'room/dialog/schedules':
-        store.set(roomSchedulesDialogAtom, { roomId, opener: intent.opener });
-        break;
-      case 'room/dialog/invite':
-      case 'room/dialog/jump-to-time':
-      case 'room/dialog/new-sub-room':
-      case 'room/dialog/pins':
-        store.set(roomDestinationDialogAtom, { roomId, id: target.id, opener: intent.opener });
-        break;
       default:
         store.set(destinationNoticeAtom, 'unavailable');
     }
@@ -1281,16 +1253,30 @@ function RoomContent() {
       }),
     [registerRoom, roomId, threadId, controlling, controlledAgent, handlers]
   );
+  const pendingDestination = useAtomValue(pendingRoomDestinationAtom);
   useEffect(() => {
-    if (!routeReady) return;
-    const pending = store.get(pendingRoomDestinationAtom);
-    if (!pending || !('destination' in pending) || pending.roomId !== roomId) return;
+    if (!routeReady || !pendingDestination || !('destination' in pendingDestination)) return;
+    // A route to another thread of the mounted room may not have committed yet.
+    if (pendingDestination.roomId !== roomId || pendingDestination.threadId !== routedThreadId)
+      return;
+    if (store.get(pendingRoomDestinationAtom) !== pendingDestination) return;
     store.set(pendingRoomDestinationAtom, undefined);
     const denial =
-      pending.threadId !== threadId ? 'roomUnavailable' : destinations.evaluate(pending.request);
+      pendingDestination.threadId !== threadId
+        ? 'roomUnavailable'
+        : destinations.evaluate(pendingDestination.request);
     if (denial) store.set(destinationNoticeAtom, denial);
-    else handlers.current.open(pending.destination, pending.request);
-  }, [destinations, handlers, roomId, routeReady, store, threadId]);
+    else handlers.current.open(pendingDestination.destination, pendingDestination.request);
+  }, [
+    destinations,
+    handlers,
+    pendingDestination,
+    roomId,
+    routeReady,
+    routedThreadId,
+    store,
+    threadId,
+  ]);
   useEffect(
     () => () => {
       if (store.get(roomDestinationDialogAtom)?.roomId === roomId)

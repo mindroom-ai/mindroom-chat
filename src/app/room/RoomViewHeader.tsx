@@ -1,5 +1,4 @@
 import { getRoomSidePanelBinding } from '../plugins/sidePanels';
-import { useLiveAnchor } from '../ui/useAnchoredCard';
 import { useOpenDestination } from '../navigation/destinationContext';
 import {
   roomDestinationDialogAtom,
@@ -21,7 +20,7 @@ import { useAtom, useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
-import { headerDismissTrap, RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
+import { useAnchoredHeaderPopup, RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
@@ -428,14 +427,10 @@ export function RoomViewHeader({
     !passive && roomDialog?.id === 'room/dialog/pins' && roomDialog.roomId === room.roomId
       ? roomDialog.opener
       : undefined;
-  const closePins = useCallback(
-    (dismissed?: boolean) => {
-      setRoomDialog((current) => (current === roomDialog ? undefined : current));
-      if (dismissed) restoreFocusAfterDismiss(pinsOpener);
-    },
-    [pinsOpener, restoreFocusAfterDismiss, roomDialog, setRoomDialog]
-  );
-  const pinsAnchor = useLiveAnchor(pinsOpener, closePins);
+  const closePins = useCallback(() => {
+    setRoomDialog((current) => (current === roomDialog ? undefined : current));
+  }, [roomDialog, setRoomDialog]);
+  const pins = useAnchoredHeaderPopup(pinsOpener, closePins, restoreFocusAfterDismiss);
   const canvasMenu = useHeaderPopup(restoreFocusAfterDismiss, needsCanvasChooser);
 
   const forgetActionFocus = ({ target, relatedTarget }: FocusEvent<HTMLElement>) => {
@@ -876,13 +871,16 @@ export function RoomViewHeader({
         </Box>
       </Box>
       <PopOut
-        anchor={pinsAnchor}
+        anchor={pins.anchor}
         position="Bottom"
         align="End"
         offset={4}
         content={
-          <FocusTrap focusTrapOptions={headerDismissTrap(closePins)}>
-            <RoomPinMenu room={room} requestClose={(reason) => closePins(reason === 'dismiss')} />
+          <FocusTrap focusTrapOptions={pins.trap}>
+            <RoomPinMenu
+              room={room}
+              requestClose={(reason) => (reason === 'dismiss' ? pins.dismiss() : pins.close())}
+            />
           </FocusTrap>
         }
       />

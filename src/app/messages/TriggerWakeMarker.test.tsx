@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -278,19 +279,21 @@ describe('TriggerWakeMarker', () => {
 
     render(
       <JotaiProvider store={store}>
-        <MatrixClientProvider value={client}>
-          <MemoryRouter initialEntries={['/home']}>
-            <LocationProbe />
-            <TriggerWakeMarker
-              roomId={ROOM_ID}
-              wake={reactiveWake({
-                prompt:
-                  'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs).',
-                eventJson: '{"permalink": "https://matrix.to/#/!ops:example.org/$json"}',
-              })}
-            />
-          </MemoryRouter>
-        </MatrixClientProvider>
+        <DestinationTestProvider>
+          <MatrixClientProvider value={client}>
+            <MemoryRouter initialEntries={['/home']}>
+              <LocationProbe />
+              <TriggerWakeMarker
+                roomId={ROOM_ID}
+                wake={reactiveWake({
+                  prompt:
+                    'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs).',
+                  eventJson: '{"permalink": "https://matrix.to/#/!ops:example.org/$json"}',
+                })}
+              />
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
 
@@ -331,9 +334,11 @@ describe('TriggerWakeMarker', () => {
     const store = createStore();
     render(
       <JotaiProvider store={store}>
-        <RoomProvider value={{ roomId: '!ops:example.org' } as Room}>
-          <TriggerWakeMarker roomId="!ops:example.org" wake={reactiveWake()} />
-        </RoomProvider>
+        <DestinationTestProvider>
+          <RoomProvider value={{ roomId: '!ops:example.org' } as Room}>
+            <TriggerWakeMarker roomId="!ops:example.org" wake={reactiveWake()} />
+          </RoomProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
 

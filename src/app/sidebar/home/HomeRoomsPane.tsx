@@ -1,8 +1,8 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
 import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
@@ -14,7 +14,7 @@ import {
   useCreateSpaceModalState,
   useOpenCreateSpaceModal,
 } from '../../navigation/useCreateSpaceModal';
-import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
+import { getHomeRoomPath } from '../../routes/pathUtils';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { RetainedSpaceRoomRow } from '../space/RetainedSpaceRoomRow';
@@ -49,7 +49,7 @@ export function HomeRoomsPane({
   openJoin,
 }: HomeRoomsPaneProps) {
   const client = useMatrixClient();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const { t } = useTranslation();
   const {
     roomsCategoryId,
@@ -69,7 +69,7 @@ export function HomeRoomsPane({
   const openCreateSpace = useOpenCreateSpaceModal();
   const handleCreateSpace = () => openCreateSpace(undefined, { navigateOnCreate: false });
   const addRoomsMenu = useHomeAddRoomsMenu({
-    onCreate: () => void navigate(getHomeCreatePath()),
+    onCreate: () => openDestination({ destination: 'page/create-room' }),
     onJoin: openJoin,
     onCreateSpace: canCreateSpace ? handleCreateSpace : undefined,
   });
@@ -162,7 +162,7 @@ export function HomeRoomsPane({
                   icon={Icons.Plus}
                   label={t('nav.createRoom')}
                   selected={createSelected}
-                  onSelect={() => void navigate(getHomeCreatePath())}
+                  onSelect={() => openDestination({ destination: 'page/create-room' })}
                 />
                 <HomeEmptyRoomAction
                   action="join"

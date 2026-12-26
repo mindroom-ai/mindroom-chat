@@ -9,7 +9,6 @@ import {
   type MouseEventHandler,
   type ReactNode,
 } from 'react';
-import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext } from 'react-router-dom';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
@@ -48,7 +47,7 @@ import {
   makeMentionCustomProps,
   renderMatrixMention,
 } from './html/react-custom-html-parser';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useMentionClickHandler } from './useMentionClickHandler';
 import { getRenderableLongTextSource } from './content/renderableLongText';
 import { useResolvedMessageContent } from './content/useResolvedMessageContent';
@@ -270,7 +269,7 @@ export function TriggerWakeDetails({
   const client = useOptionalMatrixClient();
   const currentRoom = useRoomOptionally();
   const inRouter = useInRouterContext();
-  const store = useStore();
+  const openDestination = useOpenDestination();
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
@@ -288,9 +287,10 @@ export function TriggerWakeDetails({
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
           onClick={(event) =>
-            store.set(roomTriggersDialogAtom, {
-              roomId,
-              triggerId,
+            openDestination({
+              destination: 'room/dialog/triggers',
+              source: { roomId },
+              params: { triggerId },
               opener: event.currentTarget,
             })
           }

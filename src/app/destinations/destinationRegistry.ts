@@ -5,6 +5,7 @@ import {
   resolveSettingsPageId,
   type SettingsContext,
   type SettingsPageId,
+  type SettingsPageRequest,
 } from '../preferences/settingsRegistry';
 import { CONNECTIONS_VIEWS, getConnectionsPath, withSearchParam } from '../routes/pathUtils';
 import { areDestinationParams, isDestinationPath, type DestinationParams } from './destinationUrl';
@@ -26,7 +27,7 @@ export type DestinationId =
   | keyof typeof APP_PAGE_DESTINATIONS
   | keyof typeof OVERLAY_DESTINATIONS
   | 'settings'
-  | `settings/${SettingsPageId}`
+  | `settings/${SettingsPageRequest}`
   | 'connections'
   | `connections/${(typeof CONNECTIONS_VIEWS)[number]}`
   | `room/panel/plugin/${string}/${string}`
@@ -35,6 +36,7 @@ export type NonNavigableReason =
   'mutation' | 'sensitive' | 'ephemeral' | 'matrix-route' | 'ingress';
 export type DestinationBinding =
   { id: DestinationId; params?: DestinationParams } | { excluded: NonNavigableReason };
+/** A present `threadId: undefined` binds to the room timeline, not the ambient thread. */
 export type DestinationSource = { roomId?: string; threadId?: string };
 export type DestinationRequest = {
   destination: string;
@@ -47,6 +49,8 @@ export type DestinationRequest = {
   /** An existing Room menu's contextual search, not part of the shareable URL contract. */
   searchSpaceId?: string;
   searchEverywhere?: boolean;
+  /** Internal create-space entry point preference, not a shareable link parameter. */
+  navigateOnCreate?: boolean;
   /** Existing explicit UI affordances may keep their opener for focus return. */
   opener?: HTMLButtonElement;
 } & ({ initiator?: 'user' } | { initiator: 'agent'; senderAgentUserId: string });

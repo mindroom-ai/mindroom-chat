@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESOLVE_TIP_ID, type ContextualTip } from '../../tour/contextualTips';
@@ -36,7 +38,11 @@ afterEach(() => {
 describe('HelpTab', () => {
   it('renders cleanly without a dot when no tip applies and toggles HelpMenu beside the rail', async () => {
     mockTip(undefined);
-    render(<HelpTab />);
+    render(
+      <DestinationTestProvider>
+        <HelpTab />
+      </DestinationTestProvider>
+    );
 
     const button = screen.getByRole('button', { name: 'Help & guides' });
     expect(button.getAttribute('aria-expanded')).toBe('false');
@@ -54,7 +60,13 @@ describe('HelpTab', () => {
 
   it('shows the accent dot for an active tip, hides it while open, and opens below in top bar', async () => {
     mockTip({ id: RESOLVE_TIP_ID, tourStep: 'resolve', scope: 'all', openCount: 8 });
-    render(<HelpTab inTopBar />);
+    render(
+      <ScreenSizeProvider value={ScreenSize.Mobile}>
+        <DestinationTestProvider>
+          <HelpTab inTopBar />
+        </DestinationTestProvider>
+      </ScreenSizeProvider>
+    );
 
     const button = screen.getByRole('button', { name: 'Help & guides (1 tip)' });
     expect(document.querySelector('[data-help-tip-dot]')).toBeTruthy();

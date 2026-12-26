@@ -8,12 +8,6 @@ import { useTranslation } from 'react-i18next';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { useOpenConnections } from '../../destinations/useOpenConnections';
 import {
-  getCanvasesPath,
-  getDirectPath,
-  getThreadsPath,
-  getUsagePath,
-} from '../../routes/pathUtils';
-import {
   type RailButton,
   useOfferedRailButtons,
   usePluginRailTabShown,
@@ -90,7 +84,7 @@ type HiddenRailPagesProps = {
  */
 export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const openConnections = useOpenConnections();
   const offered = useOfferedRailButtons();
   const shown = useRailButtons();
@@ -123,28 +117,28 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
         <HiddenPageEntry
           icon={Icons.User}
           label={t('nav.directMessages')}
-          onSelect={openSection(() => void navigate(getDirectPath()))}
+          onSelect={openSection(() => openDestination({ destination: 'page/direct' }))}
         />
       )}
       {threads && (
         <HiddenPageEntry
           icon={Icons.Thread}
           label={t('nav.threads')}
-          onSelect={closeThen(() => void navigate(getThreadsPath()))}
+          onSelect={closeThen(() => openDestination({ destination: 'page/threads' }))}
         />
       )}
       {canvases && (
         <HiddenPageEntry
           icon={Icons.Category}
           label={t('nav.canvases')}
-          onSelect={closeThen(() => void navigate(getCanvasesPath()))}
+          onSelect={closeThen(() => openDestination({ destination: 'page/canvases' }))}
         />
       )}
       {usage && (
         <HiddenPageEntry
           icon={Icons.Clock}
           label={t('nav.usage')}
-          onSelect={closeThen(() => void navigate(getUsagePath()))}
+          onSelect={closeThen(() => openDestination({ destination: 'page/usage' }))}
         />
       )}
       {pluginTabs.map((tab) => (

@@ -1,3 +1,5 @@
+import { DestinationNavigatorContext } from '../navigation/destinationContext';
+import { resolveDestination } from '../destinations/destinationRegistry';
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
 import { Profiler, type ReactNode } from 'react';
@@ -12,6 +14,7 @@ import {
   RouterProvider,
   createMemoryRouter,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
@@ -346,13 +349,26 @@ describe('PhoneNavDrawer', () => {
     function HomeShell() {
       useNavToActivePathMapper('home', true);
       const { pathname } = useLocation();
+      const navigate = useNavigate();
       return (
         <>
           <button id={PHONE_NAV_MENU_BUTTON_ID} type="button" onClick={toggleDrawer}>
             Menu
           </button>
           {pathname === '/home/' ? <HomeSectionRoot /> : <main>Harbor Plans</main>}
-          <PhoneNavDrawer nav={<HomeTab onSelect={() => false} />} />
+          <DestinationNavigatorContext
+            value={{
+              open: ({ destination, params }) => {
+                const result = resolveDestination(destination, params);
+                if (result.ok && result.path) void navigate(result.path);
+              },
+              openHref: () => undefined,
+              evaluate: () => undefined,
+              registerRoom: () => () => undefined,
+            }}
+          >
+            <PhoneNavDrawer nav={<HomeTab onSelect={() => false} />} />
+          </DestinationNavigatorContext>
         </>
       );
     }

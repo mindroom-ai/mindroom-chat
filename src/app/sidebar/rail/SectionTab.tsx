@@ -1,3 +1,4 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { type ReactNode } from 'react';
 import { Icon, type IconSrc } from 'folds';
 import { useAtomValue, useSetAtom } from 'jotai';
@@ -73,18 +74,22 @@ export function SectionTab({
   const lastPaths = useAtomValue(useNavToActivePathAtom());
   const sectionUnread = useRoomsUnread(rooms, roomToUnreadAtom);
   const navigate = useNavigate();
+  const openDestination = useOpenDestination();
+  const openLanding = () => openDestination({ destination: `page/${section}` });
 
   const open = () => {
     const allowCollapse = !returnToRoot || Boolean(atRoot);
     if (onSelect?.(selected, allowCollapse)) return;
     if (returnToRoot && selected) {
-      if (!atRoot) void navigate(path);
+      if (!atRoot) openLanding();
       else if (phone) setPhoneNavDrawerOpen(false);
       return;
     }
     // Switching sections on a phone shows the list instead of restoring the last room.
     const lastPath = phone && !selected ? undefined : lastPaths.get(section);
-    void navigate(lastPath ? joinPathComponent(lastPath) : path);
+    if (lastPath && (lastPath.pathname !== path || lastPath.search || lastPath.hash))
+      void navigate(joinPathComponent(lastPath));
+    else openLanding();
   };
 
   return (

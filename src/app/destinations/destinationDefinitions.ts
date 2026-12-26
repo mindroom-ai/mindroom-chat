@@ -87,7 +87,7 @@ const page = (
   path: string,
   labelKey: ParseKeys,
   extras?: Partial<DestinationDefinition>
-): DestinationDefinition => ({ kind: 'app_page', path, labelKey, ...extras });
+): DestinationDefinition & { path: string } => ({ kind: 'app_page', ...extras, path, labelKey });
 
 /** The static routes use the same path constants as Router, with no second route table. */
 export const APP_PAGE_DESTINATIONS = {

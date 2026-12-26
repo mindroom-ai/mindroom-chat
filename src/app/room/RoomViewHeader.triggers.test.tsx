@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'node:events';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -166,25 +167,27 @@ const renderRoomHeader = (withWakePill?: string, openThreadId?: string) => {
   const tree = (activeRoom: Room) => (
     <QueryClientProvider client={queryClient}>
       <JotaiProvider store={store}>
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <RoomProvider value={activeRoom}>
-              <RoomViewHeader hasMindroomAgents openThreadId={openThreadId} />
-              {withWakePill && (
-                <TriggerWakeMarker
-                  roomId={activeRoom.roomId}
-                  wake={{
-                    sourceKind: 'reactive',
-                    triggerId: withWakePill,
-                    kind: 'room_message',
-                    prompt: 'Summarize new issues',
-                    rawBody: 'Summarize new issues',
-                  }}
-                />
-              )}
-            </RoomProvider>
-          </MemoryRouter>
-        </MatrixClientProvider>
+        <DestinationTestProvider>
+          <MatrixClientProvider value={mx}>
+            <MemoryRouter>
+              <RoomProvider value={activeRoom}>
+                <RoomViewHeader hasMindroomAgents openThreadId={openThreadId} />
+                {withWakePill && (
+                  <TriggerWakeMarker
+                    roomId={activeRoom.roomId}
+                    wake={{
+                      sourceKind: 'reactive',
+                      triggerId: withWakePill,
+                      kind: 'room_message',
+                      prompt: 'Summarize new issues',
+                      rawBody: 'Summarize new issues',
+                    }}
+                  />
+                )}
+              </RoomProvider>
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     </QueryClientProvider>
   );

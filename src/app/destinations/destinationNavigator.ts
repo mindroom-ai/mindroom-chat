@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type {
   DestinationError,
   DestinationRequest,
+  DestinationId,
   DestinationSource,
   ResolvedDestination,
 } from './destinationRegistry';
@@ -35,4 +36,7 @@ const inactive: DestinationNavigator = {
   registerRoom: () => noop,
 };
 export const useDestinationNavigator = () => useContext(DestinationNavigatorContext) ?? inactive;
-export const useOpenDestination = () => useDestinationNavigator().open;
+/** Trusted chrome cannot introduce a destination ID without declaring it. */
+export const useOpenDestination = (): ((
+  request: DestinationRequest & { destination: DestinationId }
+) => void) => useDestinationNavigator().open;

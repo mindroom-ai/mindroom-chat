@@ -117,4 +117,33 @@ describe('registered UI destinations', () => {
     for (const id of Object.values(overlayBindings))
       expect(resolveDestination(id), id).toMatchObject({ ok: true });
   });
+
+  it('keeps feature opens in the runner and their existing renderer owners', () => {
+    const owners: Record<string, readonly string[]> = {
+      settingsModalAtom: [
+        'shell/DestinationNavigatorProvider.tsx',
+        'settings/SettingsModalRenderer.tsx',
+      ],
+      roomSettingsAtom: ['navigation/roomSettingsState.ts', 'navigation/useRoomSettingsState.ts'],
+      commandPaletteOpenAtom: [
+        'shell/DestinationNavigatorProvider.tsx',
+        'command-palette/CommandPaletteRenderer.tsx',
+      ],
+      roomTriggersDialogAtom: ['navigation/roomDestinationDialogs.ts', 'room/RoomViewHeader.tsx'],
+      roomSchedulesDialogAtom: ['navigation/roomDestinationDialogs.ts', 'room/RoomViewHeader.tsx'],
+    };
+    for (const file of appFiles('./')) {
+      const text = source(file);
+      for (const [name, ownerFiles] of Object.entries(owners)) {
+        if (ownerFiles.includes(file)) continue;
+        const opening = new RegExp(
+          `(?:use(?:Set)?Atom\\(\\s*${name}\\b|\\.set\\(\\s*${name}\\s*,(?!\\s*undefined\\b))`
+        );
+        expect(
+          text,
+          `${file} writes ${name} outside the destination runner or its renderer`
+        ).not.toMatch(opening);
+      }
+    }
+  });
 });

@@ -19,8 +19,7 @@ import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { settingsModalAtom } from '../navigation/settingsModal';
-import { roomSettingsAtom } from '../navigation/roomSettingsState';
-import { RoomSettingsPage } from '../preferences/roomSettingDefinitions';
+import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom } from '../navigation/tourState';
 import {
@@ -122,7 +121,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
       const threadId =
         target.params.thread ??
         (target.params.room === undefined || request.source?.roomId === roomId
-          ? request.source
+          ? request.source && Object.hasOwn(request.source, 'threadId')
             ? request.source.threadId
             : mounted?.roomId === roomId
               ? mounted.threadId
@@ -176,7 +175,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
             : undefined
           : 'roomUnavailable';
       }
-      if (mounted?.roomId === roomId && (threadId === undefined || threadId === mounted.threadId))
+      if (mounted?.roomId === roomId && threadId === mounted.threadId)
         return mounted.evaluate(target, request);
       return undefined;
     };
@@ -241,29 +240,15 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
         const { roomId, threadId, mounted, room } = place;
         if (room?.isSpaceRoom()) {
           leaveIngress();
-          const page = Object.values(RoomSettingsPage).find(
-            (value) => id === `room/settings/${value}`
-          );
-          store.set(roomSettingsAtom, (open) => ({
-            roomId,
-            page,
-            request: (open?.request ?? 0) + 1,
-          }));
-        } else if (
-          !ingress &&
-          mounted?.roomId === roomId &&
-          (threadId === undefined || threadId === mounted.threadId)
-        ) {
+          openRoomSettingsDestination(store, roomId, target);
+        } else if (!ingress && mounted?.roomId === roomId && threadId === mounted.threadId) {
           mounted.open(target, request);
         } else {
           store.set(pendingRoomDestinationAtom, { roomId, threadId, destination: target, request });
           const pathForRoom = store.get(mDirectAtom).has(roomId)
             ? getDirectRoomPath
             : getHomeRoomPath;
-          void navigate(
-            withSearchParam(pathForRoom(encodeURIComponent(roomId)), { threadId }),
-            options
-          );
+          void navigate(withSearchParam(pathForRoom(roomId), { threadId }), options);
         }
         return;
       }
@@ -306,7 +291,10 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
           store.set(createRoomModalAtom, { spaceId: sourceSpace });
           break;
         case 'dialog/create-space':
-          store.set(createSpaceModalAtom, { spaceId: sourceSpace });
+          store.set(createSpaceModalAtom, {
+            spaceId: sourceSpace,
+            navigateOnCreate: request.navigateOnCreate,
+          });
           break;
         case 'dialog/desktop-access':
           store.set(desktopAccessModalAtom, {

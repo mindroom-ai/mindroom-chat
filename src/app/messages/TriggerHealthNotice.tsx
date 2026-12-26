@@ -1,9 +1,8 @@
 import { Icon, Icons, Text } from 'folds';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import type { TriggerHealthInfo } from '../matrix/protocol/triggerHealth';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { useOpenDestination } from '../navigation/destinationContext';
 import { ownDirectionBlock, revealDirectionControls } from '../ui/directional';
 import * as css from './TriggerHealthNotice.css';
 
@@ -12,7 +11,7 @@ type Props = { health: TriggerHealthInfo; roomId?: string };
 export function TriggerHealthNotice({ health, roomId }: Props) {
   const { t } = useTranslation();
   const currentRoom = useRoomOptionally();
-  const openTriggers = useSetAtom(roomTriggersDialogAtom);
+  const openDestination = useOpenDestination();
   const failed = health.status === 'failed';
   const id = revealDirectionControls(health.triggerId);
   const detail = health.detail ?? (failed && health.rawBody.trim() ? health.rawBody : undefined);
@@ -37,7 +36,12 @@ export function TriggerHealthNotice({ health, roomId }: Props) {
               aria-haspopup="dialog"
               aria-label={t('mindroomUi.messages.triggerWakeMarker.openTriggerLabel', { id })}
               onClick={(event) =>
-                openTriggers({ roomId, triggerId: health.triggerId, opener: event.currentTarget })
+                openDestination({
+                  destination: 'room/dialog/triggers',
+                  source: { roomId },
+                  params: { triggerId: health.triggerId },
+                  opener: event.currentTarget,
+                })
               }
             >
               <bdi>{id}</bdi>

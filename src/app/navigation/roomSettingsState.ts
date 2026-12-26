@@ -1,5 +1,6 @@
-import { atom } from 'jotai';
-import type { RoomSettingsPage } from '../preferences/roomSettingDefinitions';
+import { atom, type createStore } from 'jotai';
+import type { ResolvedDestination } from '../destinations/destinationRegistry';
+import { RoomSettingsPage } from '../preferences/roomSettingDefinitions';
 
 export { RoomSettingsPage } from '../preferences/roomSettingDefinitions';
 
@@ -16,3 +17,26 @@ export type RoomSettingsState = {
 
 /** The room or space whose settings dialog is open, if any. */
 export const roomSettingsAtom = atom<RoomSettingsState | undefined>(undefined);
+
+/** Focus is local renderer state, never an update to the room. */
+export function openRoomSettingsDestination(
+  store: ReturnType<typeof createStore>,
+  roomId: string,
+  target: ResolvedDestination
+): boolean {
+  if (
+    target.definition.kind !== 'room_settings_root' &&
+    target.definition.kind !== 'room_settings_page'
+  )
+    return false;
+  const page = Object.values(RoomSettingsPage).find(
+    (value) => target.id === `room/settings/${value}`
+  );
+  store.set(roomSettingsAtom, (previous) => ({
+    roomId,
+    page,
+    request: (previous?.request ?? 0) + 1,
+    initialSetting: target.params.setting,
+  }));
+  return true;
+}

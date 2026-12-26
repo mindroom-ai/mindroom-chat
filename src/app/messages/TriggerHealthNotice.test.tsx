@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -65,9 +66,11 @@ describe('TriggerHealthNotice', () => {
     const store = createStore();
     const view = (roomId: string) => (
       <JotaiProvider store={store}>
-        <RoomProvider value={{ roomId: ROOM_ID } as Room}>
-          <TriggerHealthNotice health={failed} roomId={roomId} />
-        </RoomProvider>
+        <DestinationTestProvider>
+          <RoomProvider value={{ roomId: ROOM_ID } as Room}>
+            <TriggerHealthNotice health={failed} roomId={roomId} />
+          </RoomProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
     const { rerender } = render(view('!other:example.org'));

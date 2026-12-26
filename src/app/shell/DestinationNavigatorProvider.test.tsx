@@ -1,0 +1,178 @@
+// @vitest-environment jsdom
+import { useLayoutEffect } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { KnownMembership, MatrixClient, MemoryStore, Room } from 'matrix-js-sdk';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { MessageDestinationSourceContext } from '../rich-text/messageDestinationLinks';
+import { DestinationRoute } from '../navigation/DestinationRoute';
+import {
+  destinationNoticeAtom,
+  pendingRoomDestinationAtom,
+  useDestinationNavigator,
+} from '../navigation/destinationContext';
+import { settingsModalAtom } from '../navigation/settingsModal';
+import { useHistoryStackRecorder } from '../routes/historyStack';
+import { getHomeRoomPath } from '../routes/pathUtils';
+import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
+
+vi.mock('../settings/useSettingsContext', () => ({ useSettingsContext: () => ({}) }));
+vi.mock('../settings/railButtons', () => ({ useRailButtons: () => ({ help: true }) }));
+vi.mock('../plugins/pluginConfig', () => ({ usePluginClientConfig: () => ({}) }));
+const roomId = '!first:example.org';
+const other = '!other:example.org';
+const threadId = '$thread';
+const viewer = '@test:example.org';
+const start = `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(threadId)}`;
+const otherRoom = getHomeRoomPath(other);
+const openInRoom = vi.fn();
+let visit = 0;
+
+afterEach(() => {
+  cleanup();
+  openInRoom.mockClear();
+});
+
+function Journey() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { registerRoom, open } = useDestinationNavigator();
+  useHistoryStackRecorder(undefined);
+  useLayoutEffect(
+    () =>
+      registerRoom({
+        roomId,
+        threadId,
+        controlling: true,
+        evaluate: () => undefined,
+        open: openInRoom,
+      }),
+    [registerRoom]
+  );
+  return (
+    <>
+      <output aria-label="App route">
+        {location.pathname}
+        {location.search}
+      </output>
+      <button type="button" onClick={() => void navigate(-1)}>
+        Back
+      </button>
+      <button
+        type="button"
+        onClick={() => void navigate('/ui/settings/appearance?setting=messageSpacing')}
+      >
+        Enter Share URL
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          open({
+            initiator: 'agent',
+            senderAgentUserId: '@agent:example.org',
+            destination: 'settings/appearance',
+          })
+        }
+      >
+        Agent request while controlling
+      </button>
+      <Routes>
+        <Route path="/ui/*" element={<DestinationRoute />} />
+        <Route path="*" element={null} />
+      </Routes>
+      <MessageDestinationSourceContext value={{ roomId, threadId }}>
+        <CheckedMessageLink href="mindroom://ui/room/panel/members">
+          Source members
+        </CheckedMessageLink>
+        <CheckedMessageLink
+          href={`mindroom://ui/room/panel/members?room=${encodeURIComponent(other)}`}
+        >
+          Other members
+        </CheckedMessageLink>
+        <CheckedMessageLink href="mindroom://ui/settings/appearance">Appearance</CheckedMessageLink>
+        <CheckedMessageLink href="mindroom://ui/page/usage">Usage</CheckedMessageLink>
+      </MessageDestinationSourceContext>
+    </>
+  );
+}
+
+function mount(path = start) {
+  const mx = new MatrixClient({
+    baseUrl: 'https://example.org',
+    userId: viewer,
+    store: new MemoryStore(),
+  });
+  const { pathname, search } = new URL(path, 'https://example.org');
+  for (const id of [roomId, other]) {
+    const room = new Room(id, mx, viewer);
+    room.updateMyMembership(KnownMembership.Join);
+    mx.store.storeRoom(room);
+  }
+  const store = createStore();
+  render(
+    <Provider store={store}>
+      <ClientConfigProvider value={{}}>
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter initialEntries={[{ pathname, search, key: `destination-${++visit}` }]}>
+            <DestinationNavigatorProvider>
+              <Journey />
+            </DestinationNavigatorProvider>
+          </MemoryRouter>
+        </MatrixClientProvider>
+      </ClientConfigProvider>
+    </Provider>
+  );
+  return store;
+}
+
+const link = (name: string) => fireEvent.click(screen.getByRole('link', { name, exact: true }));
+const button = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
+const path = () => screen.getByRole('status', { name: 'App route' }).textContent;
+
+it('binds ordinary links to their source room and hands an explicit other room to its route', () => {
+  const store = mount();
+  expect(openInRoom).not.toHaveBeenCalled();
+  link('Source members');
+  expect(openInRoom).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'room/panel/members' }),
+    expect.objectContaining({ source: { roomId, threadId } })
+  );
+  expect(path()).toBe(start);
+  link('Other members');
+  expect(path()).toBe(otherRoom);
+  expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
+    roomId: other,
+    destination: { id: 'room/panel/members' },
+  });
+  button('Back');
+  expect(path()).toBe(start);
+});
+
+it('disallows an agent while controlling without blocking the human or trapping Back on ingress', () => {
+  const store = mount();
+  button('Agent request while controlling');
+  expect(store.get(destinationNoticeAtom)).toBe('locked');
+  expect(store.get(settingsModalAtom)).toBeUndefined();
+  link('Appearance');
+  expect(store.get(settingsModalAtom)?.initialPage).toBe('appearance');
+  expect(path()).toBe(start);
+  act(() => store.set(settingsModalAtom, undefined));
+  button('Enter Share URL');
+  expect(path()).toBe(start);
+  expect(store.get(settingsModalAtom)?.initialSetting).toBe('messageSpacing');
+  link('Usage');
+  expect(path()).toBe('/usage/');
+  button('Back');
+  expect(path()).toBe(start);
+});
+
+it('replaces a cold Share URL rather than returning to it', () => {
+  mount('/ui/page/usage');
+  expect(path()).toBe('/usage/');
+  button('Back');
+  expect(path()).toBe('/usage/');
+});

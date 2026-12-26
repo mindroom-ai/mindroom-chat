@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, MsgType, RelationType } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -176,7 +177,9 @@ const renderAndOpen = (props: RoomViewHeaderProps = {}) => {
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <RoomViewHeader hasMindroomAgents {...props} />
+        <DestinationTestProvider>
+          <RoomViewHeader hasMindroomAgents {...props} />
+        </DestinationTestProvider>
       </Provider>
     );
   });
