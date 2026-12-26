@@ -859,24 +859,8 @@ export type DetachedDictationErrorTarget =
 export type DetachedDictationError = {
   readonly ownerKey: string;
   readonly roomName: string;
-  readonly kind: 'failed' | 'noSpeech' | ModelSendProblem;
+  readonly kind: 'failed' | 'noSpeech' | 'modelChangeNotConfirmed';
   readonly target: DetachedDictationErrorTarget;
-};
-
-export type ModelSendProblem = 'modelChangeNotConfirmed' | 'modelChangeDraftEdited';
-
-export type QueuedModelSend = {
-  mx: MatrixClient;
-  cancel: () => boolean;
-  cancelIfEdited: () => boolean;
-  abort: () => void;
-};
-
-/** Sends waiting for a picker confirmation, keyed by their persisted text draft. */
-export const queuedModelSendsAtom = atom<ReadonlyMap<string, QueuedModelSend>>(new Map());
-
-export const abortQueuedModelSends = (store: JotaiStore): void => {
-  store.get(queuedModelSendsAtom).forEach((entry) => entry.abort());
 };
 
 /** App threads recover a dictation separately from SDK views of the same text draft. */
@@ -889,24 +873,6 @@ export const detachedDictationSendsAtom = atom<ReadonlyMap<string, DetachedDicta
 
 /** Shell-level alert for a detached dictation send that failed while the user was elsewhere. */
 export const detachedDictationErrorAtom = atom<DetachedDictationError | undefined>(undefined);
-
-/** Outstanding queued-send notices, one per original composer destination. */
-export const queuedModelSendErrorsAtom = atom<ReadonlyMap<string, DetachedDictationError>>(
-  new Map()
-);
-
-export const clearQueuedModelSendError = (
-  store: JotaiStore,
-  ownerKey: string,
-  expected?: DetachedDictationError
-): void => {
-  const current = store.get(queuedModelSendErrorsAtom);
-  const failure = current.get(ownerKey);
-  if (!failure || (expected && failure !== expected)) return;
-  const next = new Map(current);
-  next.delete(ownerKey);
-  store.set(queuedModelSendErrorsAtom, next);
-};
 
 /** The composer a recorded voice message belongs to: its room's page or a view of its thread. */
 export const voiceComposerKey = ({
@@ -955,7 +921,6 @@ export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   store.get(captureDiscardsInFlightAtom) > 0 ||
   store.get(voiceAutoSendPendingAtom) ||
   store.get(detachedDictationSendsAtom).size > 0 ||
-  store.get(queuedModelSendsAtom).size > 0 ||
   [...roomIdToUploadItemsAtomFamily.getParams()].some((roomId) => {
     const items = roomIdToUploadItemsAtomFamily(roomId);
     return store.get(items).length > 0 || store.get(items.pendingStaging) > 0;
@@ -992,12 +957,10 @@ export const forgetComposerStateOfSession = (store: JotaiStore): void => {
   dropEveryEntry(homeAskPendingAtomFamily);
   store.set(voiceAutoSendPendingAtom, false);
   endLiveCapturesOfAccount(store);
-  abortQueuedModelSends(store);
   store.get(pendingUploadSendsAtom).forEach((pending) => pending.finish('dispose'));
   store.get(detachedDictationSendsAtom).forEach((entry) => entry.abort());
   store.set(detachedDictationSendsAtom, new Map());
   store.set(detachedDictationErrorAtom, undefined);
-  store.set(queuedModelSendErrorsAtom, new Map());
 };
 
 // Only logout or another session ends the account's voice work, not a route unmount. Sessions

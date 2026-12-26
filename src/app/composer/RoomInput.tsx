@@ -62,14 +62,12 @@ import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
   appThreadDictationSendKey,
-  clearQueuedModelSendError,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
   type IReplyDraft,
   keepReplyDraft,
   parseSpaceThreadsDraftKey,
-  queuedModelSendsAtom,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
@@ -81,6 +79,8 @@ import {
 } from './recoverUploadDraft';
 import { isUploadItemReady, type TUploadItem } from '../matrix/state/upload';
 import { isSignalBridgeRoom } from '../matrix/bridgeDetection';
+import { isClientDeactivated } from '../matrix/client/closeClient';
+import { resolveErrorTarget } from './dictation/dictationErrorTarget';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
   ConversationViewContext,
@@ -154,12 +154,7 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
-import {
-  claimPendingUpload,
-  pendingUploadSendsAtom,
-  type PendingUploadSend,
-} from './pendingUploadSend';
-import { registerMountedModelSendOwner, waitForQueuedModelSend } from './queuedModelSend';
+import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
@@ -426,6 +421,7 @@ export function RoomInput({
   // The board and the autocomplete menu, whose Tab the window takes, close as the conversation
   // hides, under a plugin's cover or behind a side panel.
   const conversationHidden = useConversationHidden();
+  const visibleDraftKey = useLatestRef(passive || conversationHidden ? undefined : textKey);
   if (conversationHidden && emojiAnchor) setEmojiAnchor(undefined);
   if (conversationHidden && autocompleteQuery) setAutocompleteQuery(undefined);
   const [boardTab, setBoardTab] = useState<EmojiBoardTab>('Emoji');
@@ -513,9 +509,7 @@ export function RoomInput({
   );
   const liveSendTarget = useLatestRef(sendTarget);
   const [submittingDraft, setSubmittingDraft] = useState<string>();
-  const waitingForModel = useAtomValue(queuedModelSendsAtom).get(textKey)?.mx === mx;
-  const submitPending = submittingDraft === textKey || waitingForModel;
-  const modelWaitLabel = waitingForModel ? t('composer.modelChangeSending') : undefined;
+  const submitPending = submittingDraft === textKey;
   const pollAllowed =
     !ask &&
     !forkFrom &&
@@ -557,22 +551,17 @@ export function RoomInput({
     [showCommandProblem]
   );
   // A media-only retry can send without editing or resetting the draft.
-  const clearModelSendBlocked = useCallback(
-    (acceptedText = false) => {
-      setCommandProblem((problem) =>
-        problem?.kind === 'model-send-blocked' ? undefined : problem
-      );
-      if (!acceptedText) return;
-      clearQueuedModelSendError(store, dictationSendKey);
-      const notice = store.get(detachedDictationErrorAtom);
-      if (
-        notice?.ownerKey === dictationSendKey &&
-        (notice.kind === 'modelChangeNotConfirmed' || notice.kind === 'modelChangeDraftEdited')
-      )
-        store.set(detachedDictationErrorAtom, undefined);
-    },
-    [dictationSendKey, store]
-  );
+  const clearModelSendBlocked = useCallback(() => {
+    setCommandProblem((problem) => (problem?.kind === 'model-send-blocked' ? undefined : problem));
+    const notice = store.get(detachedDictationErrorAtom);
+    if (
+      notice?.kind === 'modelChangeNotConfirmed' &&
+      (notice.target.kind === 'thread'
+        ? notice.target.roomId === roomId && notice.target.threadId === sendThreadId
+        : notice.ownerKey === dictationSendKey)
+    )
+      store.set(detachedDictationErrorAtom, undefined);
+  }, [dictationSendKey, roomId, sendThreadId, store]);
 
   useLayoutEffect(() => {
     mountedRef.current = true;
@@ -884,34 +873,6 @@ export function RoomInput({
     prepareAttachmentsForSend: attachments.prepareForSend,
   });
 
-  const modelSendOwner = useLatestRef<Parameters<typeof registerMountedModelSendOwner>[2]>({
-    mx,
-    readDocument: () => JSON.stringify(editor.children),
-    hasConflictingWork: (withFiles) =>
-      attachments.captionOnAnotherBoardNow() ||
-      attachments.isPreparingNow() ||
-      (!withFiles && attachments.access.snapshot().staged.length > 0) ||
-      dictation.getLiveStatus() !== 'idle' ||
-      (voiceActive && (voice.blocksSubmit() || store.get(liveCaptureAtom)?.kind === 'voice')),
-    report: (problem) => showModelSendProblem(t(`composer.${problem}`)),
-    onReady: () => {
-      clearModelSendBlocked(true);
-      dismissLostFiles();
-      dismissLostPastes();
-      sendTypingStatus(false);
-    },
-  });
-  useLayoutEffect(() => {
-    if (passive || conversationHidden) return undefined;
-    return registerMountedModelSendOwner(store, textKey, {
-      mx,
-      readDocument: () => modelSendOwner.current.readDocument(),
-      hasConflictingWork: (withFiles) => modelSendOwner.current.hasConflictingWork(withFiles),
-      report: (problem) => modelSendOwner.current.report(problem),
-      onReady: () => modelSendOwner.current.onReady(),
-    });
-  }, [conversationHidden, modelSendOwner, mx, passive, store, textKey]);
-
   const closeAutocomplete = useCallback(() => setAutocompleteQuery(undefined), []);
   const aiEdit = useComposerAiEdit({
     editor,
@@ -930,7 +891,7 @@ export function RoomInput({
   useReportComposerWork(
     replyAtom,
     attachments.itemsAtom,
-    !!aiEdit.panel || waitingForModel || dictation.voiceFallbackPending
+    !!aiEdit.panel || dictation.voiceFallbackPending
   );
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies
@@ -1022,7 +983,6 @@ export function RoomInput({
       const modelChange = getPendingThreadModelChange(mx, roomId, sendThreadId);
       const refuseModelSend = () => {
         // This press is not replayable. Do not send an earlier snapshot of its caption alone.
-        store.get(queuedModelSendsAtom).get(textKey)?.cancel();
         showModelSendProblem(t('composer.modelChangePending'));
       };
       if (
@@ -1070,7 +1030,6 @@ export function RoomInput({
         if (hasFailedPasteMarkerInText(preExistingContent, getDraftAttachments())) return;
         const detached = dictation.detachForSend();
         if (!detached) return;
-        store.get(queuedModelSendsAtom).get(textKey)?.cancel();
         clearModelSendBlocked();
         handoffComposerDictationSend({
           ...live,
@@ -1186,37 +1145,7 @@ export function RoomInput({
       const textContent = modelChange ? buildTextContent(mode) : takeText();
       const items = getDraftAttachments();
       if (deferredDraft && !textContent && items.length === 0) return;
-      const previous = store.get(queuedModelSendsAtom).get(textKey);
-      if (previous && !previous.cancelIfEdited()) return;
-      const waitForModel = (pending?: PendingUploadSend) => {
-        if (!modelChange) return undefined;
-        saveDraft();
-        return waitForQueuedModelSend({
-          mx,
-          store,
-          key: textKey,
-          ownerKey: dictationSendKey,
-          roomId,
-          roomName,
-          threadId,
-          actualThreadId: sendThreadId,
-          forkFrom,
-          change: modelChange,
-          document: JSON.stringify(editor.children),
-          board: attachments.itemsAtom,
-          attachmentDraftKey: draftKey,
-          pending,
-        });
-      };
       const beforeSend = (sentTo: Room) => sameAccount() && (ask?.canSend(sentTo) ?? true);
-      const capturedContext = modelChange && {
-        room,
-        roomId,
-        threadId,
-        replyDraft,
-        threadingEnabled,
-        signalBridgedRoom: isSignalBridgeRoom(room),
-      };
       const composerContext = { roomId, threadId: draftThreadId };
       const restoreForRetainedSession = (fragment: Descendant[]) => {
         if (owner && mayRecover()) restoreTextToDraft(store, textKey, fragment);
@@ -1226,15 +1155,25 @@ export function RoomInput({
         midTurnMode: mode,
         explicitMidTurnMode: explicitMode !== undefined,
       };
-      if (items.length > 0) {
+      if (items.length > 0 || (modelChange && textContent)) {
         if (modelChange && !items.every(isUploadItemReady)) return refuseModelSend();
+        const context = modelChange && {
+          room,
+          roomId,
+          threadId,
+          replyDraft,
+          threadingEnabled,
+          signalBridgedRoom: isSignalBridgeRoom(room),
+        };
+        let modelNotConfirmed = false;
         let pendingRootModel: ThreadModelContent | undefined;
         const recovery =
-          (textContent && captureAdoptedUploadRecovery(captured, attachments.access)) || captured;
-        const caption = textContent ? composer.snapshotText() : undefined;
+          (items.length > 0 &&
+            textContent &&
+            captureAdoptedUploadRecovery(captured, attachments.access)) ||
+          captured;
         const captionDraft = {
-          // While the model is pending, the saved draft still owns the caption.
-          fragment: modelChange ? undefined : caption,
+          fragment: textContent ? composer.snapshotText() : undefined,
           recovery,
         };
         const batch = attachments.access.claim(items);
@@ -1245,6 +1184,7 @@ export function RoomInput({
           {
             room,
             caption: textContent?.body,
+            waitsForModel: modelChange !== undefined,
             captionDraft,
             batch,
             rollback: (stop) => {
@@ -1265,11 +1205,33 @@ export function RoomInput({
               if (pendingRootModel && stop !== 'dispose')
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
               ask?.onSendingChange?.(false);
+              if (modelNotConfirmed && !isClientDeactivated(mx)) {
+                if (
+                  mountedRef.current &&
+                  visibleDraftKey.current === textKey &&
+                  liveSendTarget.current.mx === mx
+                ) {
+                  showModelSendProblem(t('composer.modelChangeNotConfirmed'));
+                } else {
+                  store.set(detachedDictationErrorAtom, {
+                    ownerKey: dictationSendKey,
+                    roomName,
+                    kind: 'modelChangeNotConfirmed',
+                    target: resolveErrorTarget({
+                      mx,
+                      ownerKey: dictationSendKey,
+                      roomId,
+                      threadId,
+                      forkFrom,
+                    }),
+                  });
+                }
+              }
             }
           }
         );
         if (!pending) return batch.settle();
-        clearModelSendBlocked(true);
+        clearModelSendBlocked();
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
         if (captionDraft.fragment) {
@@ -1277,10 +1239,25 @@ export function RoomInput({
           saveDraft();
           sendTypingStatus(false);
         }
+        if (modelChange) {
+          // The pending row owns the press-time reply, not the next draft.
+          if (replyDraft) clearReplyDraft({ roomId, replyDraft });
+          if (textContent) {
+            dismissLostFiles();
+            dismissLostPastes();
+          }
+        }
         if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
         try {
-          const confirmed = modelChange && (await waitForModel(pending));
-          if (modelChange && !confirmed) return pending.finish('restore');
+          if (modelChange) {
+            await modelChange.settled;
+            if (!pending.active()) return;
+            if (!sameAccount() || isClientDeactivated(mx)) return pending.finish('dispose');
+            if (!modelChange.isApplied()) {
+              modelNotConfirmed = true;
+              return pending.finish('restore');
+            }
+          }
           const toPrepare = deferredDraft
             ? items
             : items.filter((item) => needsUploadEncryption(room, item));
@@ -1301,15 +1278,19 @@ export function RoomInput({
             );
             if (!pending.active()) return;
           }
-          if (confirmed && caption && confirmed.clearDraft()) captionDraft.fragment = caption;
           await sessions.startSendSession({
             ...message,
             pending,
-            context: confirmed ? capturedContext : undefined,
+            context,
             composerContext,
-            beforeSend: confirmed
-              ? (sentTo, actualThread) =>
-                  beforeSend(sentTo) && confirmed.beforeSend(sentTo, actualThread)
+            beforeSend: modelChange
+              ? (sentTo, actualThread) => {
+                  modelNotConfirmed =
+                    !modelChange.isApplied() ||
+                    sentTo.roomId !== roomId ||
+                    actualThread !== sendThreadId;
+                  return !modelNotConfirmed && beforeSend(sentTo);
+                }
               : beforeSend,
             rootModel: pendingRootModel ?? null,
             completeWithinCall: deferredDraft,
@@ -1327,32 +1308,8 @@ export function RoomInput({
         }
         return;
       }
-      if (modelChange) {
-        if (!textContent) return;
-        clearModelSendBlocked();
-        const confirmed = await waitForModel();
-        if (!confirmed) return;
-        try {
-          await sessions.startSendSession({
-            ...message,
-            context: capturedContext,
-            composerContext,
-            composerAlreadyReset: true,
-            capturedDraft: {},
-            batch: attachments.access.claim([]),
-            retryExistingFailures: false,
-            beforeSend: (sentTo, actualThread) =>
-              beforeSend(sentTo) && confirmed.beforeSend(sentTo, actualThread),
-            onTextSent: () => void confirmed.clearDraft(),
-            onTextConsumed: confirmed.finish,
-          });
-        } catch (error) {
-          confirmed.finish();
-          throw error;
-        }
-        return;
-      }
-      if (textContent) clearModelSendBlocked(true);
+      if (modelChange) return;
+      if (textContent) clearModelSendBlocked();
       setSubmittingDraft(textKey);
       ask?.onSendingChange?.(true);
       try {
@@ -1389,13 +1346,12 @@ export function RoomInput({
       commands,
       composer,
       deferredDraft,
-      dictationSendKey,
       dictation,
       dictationHandoffRef,
+      dictationSendKey,
       dismissLostFiles,
       dismissLostPastes,
       editor,
-      draftKey,
       forkFrom,
       holdForRoot,
       liveDraftKey,
@@ -1426,6 +1382,7 @@ export function RoomInput({
       roomName,
       textKey,
       transport,
+      visibleDraftKey,
       voice,
       voiceActive,
     ]
@@ -1927,20 +1884,13 @@ export function RoomInput({
               <RoomInputReplyPreview
                 room={room}
                 replyDraft={replyDraft}
-                submitPending={modelWaitLabel ?? submitPending}
-                onCancel={() => {
-                  if (clearReplyDraft({ roomId, replyDraft }))
-                    store.get(queuedModelSendsAtom).get(textKey)?.cancel();
-                }}
+                submitPending={submitPending}
+                onCancel={() => clearReplyDraft({ roomId, replyDraft })}
               />
             ) : (
               threadId &&
               (submitPending || waitingForRoot || sessions.joinedSendPending) && (
-                <RoomInputReplyContext
-                  room={room}
-                  relation={undefined}
-                  pendingSend={modelWaitLabel ?? true}
-                />
+                <RoomInputReplyContext room={room} relation={undefined} pendingSend />
               )
             )}
           </>

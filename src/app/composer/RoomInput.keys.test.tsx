@@ -2,7 +2,6 @@ import React, { createRef, useEffect } from 'react';
 import { Provider, atom, createStore, useStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
-import { withHistory } from 'slate-history';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
@@ -48,7 +47,9 @@ import {
   hasSendableStagedFiles,
   isAttachmentClaimed,
 } from './roomInputAttachmentAccess';
-import { pendingUploadSendsAtom } from './pendingUploadSend';
+import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
+import { PendingSubmissionPane } from './PendingSubmissionPane';
+import { isEmptyEditor } from '../editor/utils';
 import {
   composerReplyDraftAtom,
   composersHoldUnsavedWork,
@@ -56,10 +57,7 @@ import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
-  getMsgDraftStorageKey,
   getRoomInputDraftKey,
-  queuedModelSendErrorsAtom,
-  queuedModelSendsAtom,
   restoreKeptReplyDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
@@ -73,10 +71,8 @@ import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSession
 import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
-import { liveCaptureAtom } from './capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictation/dictationSession';
 import { useRoomInputDictation } from './dictation/useRoomInputDictation';
-import type { VoiceCaptureSession } from './voice/voiceCaptureSession';
 
 type EditorProps = {
   className?: string;
@@ -144,17 +140,21 @@ vi.mock('folds', async (importOriginal) => {
     toRem,
   };
 });
-vi.mock('../editor/utils', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../editor/utils')>()),
-  getMentions: () => ({ users: new Set<string>(), room: false }),
-  getPrevWorldRange: () => ({}),
-  isEmptyEditor: () => false,
-  resetEditor: state.resetEditor,
-  resetEditorHistory: vi.fn(),
-  createEmoticonElement: vi.fn(),
-  moveCursor: vi.fn(),
-  restoreEditorContent: state.restoreEditorContent,
-}));
+vi.mock('../editor/utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../editor/utils')>();
+  return {
+    ...actual,
+    getMentions: () => ({ users: new Set<string>(), room: false }),
+    getPrevWorldRange: () => ({}),
+    isEmptyEditor: (editor: Pick<Editor, 'children'>) =>
+      !!state.client && actual.isEmptyEditor(editor),
+    resetEditor: state.resetEditor,
+    resetEditorHistory: vi.fn(),
+    createEmoticonElement: vi.fn(),
+    moveCursor: vi.fn(),
+    restoreEditorContent: state.restoreEditorContent,
+  };
+});
 vi.mock('../editor/output', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../editor/output')>()),
   customHtmlEqualsPlainText: () => true,
@@ -336,8 +336,9 @@ vi.mock('./useRoomInputDraft', () => ({
     return {
       initialValue: editor.children,
       saveDraft: () => {
-        if (JSON.stringify(store.get(draft)) !== JSON.stringify(editor.children))
-          store.set(draft, structuredClone(editor.children));
+        const nodes = isEmptyEditor(editor) ? [] : editor.children;
+        if (JSON.stringify(store.get(draft)) !== JSON.stringify(nodes))
+          store.set(draft, structuredClone(nodes));
       },
     };
   },
@@ -407,6 +408,13 @@ afterEach(() => {
 /** Another conversation view than the room page, as a plugin's thread view. */
 const VIEW = 'thread-view';
 
+const createDraftEditor = (document: Descendant[]) => {
+  const editor = createEditor();
+  editor.children = structuredClone(document);
+  editor.onChange = () => state.editorProps?.onChange?.(editor.children);
+  return editor;
+};
+
 type ComposerProps = {
   editor?: RoomInputProps['editor'];
   store?: ReturnType<typeof createStore>;
@@ -427,7 +435,9 @@ type ComposerProps = {
 const mountComposer = async (
   document: unknown[] = [],
   {
-    editor = { children: document } as never,
+    editor = state.client
+      ? createDraftEditor(document as Descendant[])
+      : ({ children: document } as never),
     store = createStore(),
     room = {
       roomId: '!room:example.org',
@@ -503,6 +513,10 @@ const setupModelChange = async (...otherThreads: string[]) => {
   const userId = '@alice:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId, deviceId: 'LOCAL' });
   state.client = mx;
+  const { resetEditor, restoreEditorContent } =
+    await vi.importActual<typeof import('../editor/utils')>('../editor/utils');
+  state.resetEditor.mockImplementation(resetEditor);
+  state.restoreEditorContent.mockImplementation(restoreEditorContent);
   const room = new Room('!models:example.org', mx, userId);
   const member = (sender: string, membership: 'join' | 'leave') => {
     const event = new MatrixEvent({
@@ -618,11 +632,8 @@ const setupModelChange = async (...otherThreads: string[]) => {
 importBeforeTests(() => import('./RoomInput'));
 
 describe('sending after a thread model pick', () => {
-  const modelWaitLabel = 'Sending after model change…';
-  const modelWaitStatuses = () =>
-    renderer!.root
-      .findAllByType('span')
-      .filter(({ props }) => props.role === 'status' && props['aria-label'] === modelWaitLabel);
+  const pendingRows = () => renderer!.root.findAllByType(PendingSubmissionPane);
+  const queuedRow = () => pendingRows()[0]!.props.pending as PendingUploadSend;
 
   it.each(['preflight', 'ack'])('holds one Enter through a delayed %s', async (delay) => {
     const { room, controller, send, getUserDeviceInfo, devices, ack } = await setupModelChange();
@@ -654,14 +665,18 @@ describe('sending after a thread model pick', () => {
       );
     };
     if (delay === 'ack') await finishPreflight();
-    expect(modelWaitStatuses()).toHaveLength(0);
+    expect(pendingRows()).toHaveLength(0);
     expect(store.get(composerWork)).toBe(false);
     await pressEnter();
-    expect(modelWaitStatuses()).toHaveLength(1);
-    expect(store.get(composerWork)).toBe(true);
-    expect(modelWaitStatuses()[0]!.children).toContain(modelWaitLabel);
+    expect(pendingRows()).toHaveLength(1);
+    expect(store.get(composerWork)).toBe(false);
+    expect(queuedRow()).toMatchObject({
+      caption: modelFollowUp,
+      expectedCount: 0,
+      waitsForModel: true,
+    });
     expect(send).toHaveBeenCalledTimes(delay === 'ack' ? 1 : 0);
-    expect(state.resetEditor).not.toHaveBeenCalled();
+    expect(state.resetEditor).toHaveBeenCalledTimes(1);
     if (delay === 'preflight') await finishPreflight();
     await act(async () => {
       ack({ command_event_id: '$another-command' });
@@ -671,7 +686,7 @@ describe('sending after a thread model pick', () => {
       ack();
       ack();
     });
-    expect(modelWaitStatuses()).toHaveLength(0);
+    expect(pendingRows()).toHaveLength(0);
     expect(store.get(composerWork)).toBe(false);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith(
@@ -702,9 +717,9 @@ describe('sending after a thread model pick', () => {
       if (navigation === 'unmount') leaveComposer();
       else {
         await mountComposer(otherDocument, { room, threadId: '$other', store });
-        expect(modelWaitStatuses()).toHaveLength(0);
+        expect(pendingRows()).toHaveLength(0);
       }
-      expect(store.get(draft)).toEqual(followUpDraft);
+      expect(store.get(draft)).toEqual([]);
       expect(composersHoldUnsavedWork(store)).toBe(true);
       await act(async () => {
         ack();
@@ -725,81 +740,83 @@ describe('sending after a thread model pick', () => {
     }
   );
 
-  it('does not clear a newer draft when Matrix takes the captured message', async () => {
+  it.each(['applied', 'rejected'])(
+    'preserves the next draft when the pick is %s',
+    async (status) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      const editor = createDraftEditor(followUpDraft);
+      await mountComposer(undefined, { editor, room, threadId: modelThread, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      expect(Editor.string(editor, [])).toBe('');
+
+      const later = 'List who will review the sketch';
+      await act(async () => Transforms.insertText(editor, later));
+      state.plainText = later;
+      await pressEnter();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(pendingRows()).toHaveLength(1);
+      await act(async () => ack(status === 'applied' ? {} : { status, override: undefined }));
+
+      const expected = status === 'applied' ? [later] : [modelFollowUp, later];
+      expect(editor.children.map(Node.string)).toEqual(expected);
+      expect(store.get(modelDraftAtom(room)).map(Node.string)).toEqual(expected);
+      expect(send).toHaveBeenCalledTimes(status === 'applied' ? 2 : 1);
+      if (status === 'applied')
+        expect(send.mock.lastCall?.[1]).toMatchObject({ body: modelFollowUp });
+      expect(pendingRows()).toHaveLength(0);
+    }
+  );
+
+  it('restores the unsent text on Cancel and does not deliver it on confirmation', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const store = createStore();
-    const editor = createEditor();
-    editor.children = structuredClone(followUpDraft);
-    editor.onChange = () => state.editorProps?.onChange?.(editor.children);
+    const editor = createDraftEditor(followUpDraft);
     await mountComposer(undefined, { editor, room, threadId: modelThread, store });
     controller.selectModel(room, modelThread, 'new', 'high');
     await pressEnter();
-    let delivered!: () => void;
-    send.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          delivered = () => resolve({ event_id: '$follow-up' });
-        })
-    );
+    expect(Editor.string(editor, [])).toBe('');
+    await act(async () => queuedRow().cancel());
+    expect(pendingRows()).toHaveLength(0);
+    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
     await act(async () => ack());
-    expect(send).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      Transforms.insertText(editor, ' and the costs', { at: Editor.end(editor, []) });
-    });
-    await act(async () => delivered());
-    expect(store.get(modelDraftAtom(room)).map((node) => Node.string(node))).toEqual([
-      `${modelFollowUp} and the costs`,
-    ]);
-    expect(store.get(queuedModelSendsAtom).size).toBe(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
   });
 
-  it.each(['before confirmation', 'during delivery'])(
-    'preserves a newer draft saved by another tab %s',
-    async (when) => {
-      const values = new Map<string, string>();
-      vi.stubGlobal('localStorage', {
-        getItem: (key: string) => values.get(key) ?? null,
-        setItem: (key: string, value: string) => values.set(key, value),
-        removeItem: (key: string) => values.delete(key),
-      });
+  it.each(['delivered', 'failed'])(
+    'keeps Cancel from duplicating an admitted send (%s)',
+    async (result) => {
       const { room, controller, send, ack } = await setupModelChange();
       const store = createStore();
-      const draft = modelDraftAtom(room);
-      const storageKey = getMsgDraftStorageKey(
-        getRoomInputDraftKey(state.client!.getUserId()!, room.roomId, modelThread)
-      );
       await mountComposer(followUpDraft, { room, threadId: modelThread, store });
       controller.selectModel(room, modelThread, 'new', 'high');
       await pressEnter();
-      leaveComposer();
-      expect(values.get(storageKey)).toBe(JSON.stringify(followUpDraft));
-
-      const newer = [{ type: 'paragraph', children: [{ text: 'A newer draft' }] }];
-      const otherTab = createStore();
-      if (when === 'before confirmation') {
-        otherTab.set(draft, newer);
-        await act(async () => ack());
-      } else {
-        let delivered!: () => void;
-        send.mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              delivered = () => resolve({ event_id: '$follow-up' });
-            })
-        );
-        await act(async () => ack());
-        expect(send).toHaveBeenCalledTimes(2);
-        otherTab.set(draft, newer);
-        await act(async () => delivered());
-      }
-      expect(values.get(storageKey)).toBe(JSON.stringify(newer));
-      expect(send).toHaveBeenCalledTimes(when === 'before confirmation' ? 1 : 2);
-      expect(store.get(queuedModelSendsAtom).size).toBe(0);
+      let complete!: () => void;
+      send.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            complete = () => {
+              if (result === 'failed') reject(new Error('Network interrupted'));
+              else resolve({ event_id: '$follow-up' });
+            };
+          })
+      );
+      await act(async () => ack());
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(queuedRow().cancellable).toBe(false);
+      await act(async () => queuedRow().cancel());
+      expect(store.get(modelDraftAtom(room))).toEqual([]);
+      await act(async () => complete());
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(store.get(modelDraftAtom(room))).toEqual(result === 'delivered' ? [] : followUpDraft);
+      expect(pendingRows()).toHaveLength(0);
     }
   );
 
   it.each(['rejection', 'timeout'])(
-    'keeps the draft and names the thread after %s away',
+    'restores the draft and reports %s away until the next send',
     async (failure) => {
       const { room, controller, send, ack } = await setupModelChange();
       const store = createStore();
@@ -814,14 +831,25 @@ describe('sending after a thread model pick', () => {
       });
       expect(send).toHaveBeenCalledTimes(1);
       expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
-      expect(store.get(queuedModelSendsAtom).size).toBe(0);
-      expect([...store.get(queuedModelSendErrorsAtom).values()]).toMatchObject([
-        {
-          kind: 'modelChangeNotConfirmed',
-          roomName: room.name,
-          target: { kind: 'thread', roomId: room.roomId, threadId: modelThread },
-        },
-      ]);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(store.get(detachedDictationErrorAtom)).toMatchObject({
+        kind: 'modelChangeNotConfirmed',
+        roomName: room.name,
+        target: { kind: 'thread', roomId: room.roomId, threadId: modelThread },
+      });
+      await mountComposer(store.get(modelDraftAtom(room)), {
+        room,
+        threadId: modelThread,
+        store,
+        draftView:
+          failure === 'timeout'
+            ? { view: 'app-thread', composerWork: createComposerWorkSignal() }
+            : undefined,
+      });
+      await pressEnter();
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.lastCall?.[1]).toMatchObject({ body: modelFollowUp });
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
     }
   );
 
@@ -838,7 +866,7 @@ describe('sending after a thread model pick', () => {
     expect(send).toHaveBeenCalledTimes(2);
     await act(async () => ack({}, other));
     expect(store.get(modelDraftAtom(room, other))).toEqual([]);
-    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(1);
     await act(async () => ack());
     expect(send.mock.calls.slice(2).map(([, content]) => content)).toEqual(
       [other, modelThread].map((threadId) =>
@@ -849,31 +877,6 @@ describe('sending after a thread model pick', () => {
       )
     );
     expect(store.get(modelDraftAtom(room))).toEqual([]);
-  });
-
-  it('keeps an independent failure notice for each queued thread', async () => {
-    const other = '$second-thread';
-    const { room, controller, send, ack } = await setupModelChange(other);
-    const store = createStore();
-    for (const threadId of [modelThread, other]) {
-      controller.selectModel(room, threadId, 'new', 'high');
-      await mountComposer(followUpDraft, { room, threadId, store });
-      await pressEnter();
-    }
-    leaveComposer();
-    await act(async () => {
-      ack({ status: 'rejected', override: undefined });
-      await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
-    });
-    expect(send).toHaveBeenCalledTimes(2);
-    expect([...store.get(queuedModelSendErrorsAtom).values()]).toMatchObject(
-      [modelThread, other].map((threadId) => ({
-        kind: 'modelChangeNotConfirmed',
-        target: { kind: 'thread', roomId: room.roomId, threadId },
-      }))
-    );
-    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
-    expect(store.get(modelDraftAtom(room, other))).toEqual(followUpDraft);
   });
 
   it.each(['unrelated join', 'agent leaves', 'viewer leaves'])(
@@ -891,21 +894,22 @@ describe('sending after a thread model pick', () => {
         else
           member(membership === 'agent leaves' ? modelRouter : state.client!.getUserId()!, 'leave');
       });
-      expect(store.get(queuedModelSendsAtom).size).toBe(stillJoined ? 1 : 0);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(stillJoined ? 1 : 0);
       await act(async () => ack());
       expect(send).toHaveBeenCalledTimes(stillJoined ? 2 : 1);
       expect(store.get(modelDraftAtom(room))).toEqual(stillJoined ? [] : followUpDraft);
-      expect([...store.get(queuedModelSendErrorsAtom).values()].map(({ kind }) => kind)).toEqual(
-        stillJoined ? [] : ['modelChangeNotConfirmed']
+      expect(store.get(detachedDictationErrorAtom)?.kind).toBe(
+        stillJoined ? undefined : 'modelChangeNotConfirmed'
       );
     }
   );
 
   it.each(['rejection', 'timeout', 'disposal'])(
-    'keeps the held draft intact on %s',
+    'restores the text and reports inline on %s',
     async (failure) => {
       const { room, controller, send, ack } = await setupModelChange();
-      await mountComposer(followUpDraft, { room, threadId: modelThread });
+      const editor = createDraftEditor(followUpDraft);
+      await mountComposer(undefined, { editor, room, threadId: modelThread });
       controller.selectModel(room, modelThread, 'new', 'high');
       await pressSend();
       await act(async () => {
@@ -914,7 +918,7 @@ describe('sending after a thread model pick', () => {
         else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
       });
       expect(send).toHaveBeenCalledTimes(1);
-      expect(state.resetEditor).not.toHaveBeenCalled();
+      expect(Editor.string(editor, [])).toBe(modelFollowUp);
       expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
         'wasn’t confirmed'
       );
@@ -925,7 +929,7 @@ describe('sending after a thread model pick', () => {
       if (failure === 'rejection') {
         controller.selectModel(room, modelThread, 'new', 'high');
         await pressSend();
-        expect(modelWaitStatuses()).toHaveLength(1);
+        expect(pendingRows()).toHaveLength(1);
         expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
       }
     }
@@ -945,11 +949,10 @@ describe('sending after a thread model pick', () => {
         else if (exit === 'client close') markClientClosed(state.client!);
         else forgetComposerStateOfSession(store);
       });
-      expect(store.get(queuedModelSendsAtom).size).toBe(0);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       await act(async () => ack());
       expect(send).toHaveBeenCalledTimes(1);
-      expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
-      expect(store.get(queuedModelSendErrorsAtom).size).toBe(0);
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
     }
   );
 
@@ -969,7 +972,7 @@ describe('sending after a thread model pick', () => {
     controller.selectModel(room, modelThread, 'new', 'high');
     await pressEnter();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(modelWaitStatuses()).toHaveLength(1);
+    expect(pendingRows()).toHaveLength(1);
     await act(async () => {
       ack({ status: 'rejected', override: undefined });
     });
@@ -1126,203 +1129,66 @@ describe('sending after a thread model pick', () => {
     expect(send).toHaveBeenCalledTimes(4);
   });
 
-  it('keeps the text but cancels the queued thread reply when its preview is dismissed', async () => {
+  it('consumes reply A when queued and leaves the timeline’s next reply B alone', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const store = createStore();
-    const reply = roomIdToReplyDraftAtomFamily(room.roomId);
-    store.set(reply, {
-      userId: modelRouter,
-      eventId: '$reply',
-      body: 'Earlier reply',
+    const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
+    const replyA = {
+      userId: '@ren:example.org',
+      eventId: '$reply-a',
+      body: 'Review the first sketch',
       relation: { rel_type: RelationType.Thread, event_id: modelThread },
-    });
+    };
+    const replyB = { ...replyA, eventId: '$reply-b', body: 'Review the second sketch' };
+    store.set(replyAtom, replyA);
     await mountComposer(followUpDraft, { room, store });
     controller.selectModel(room, modelThread, 'new', 'high');
     await pressEnter();
-    await act(() => {
-      renderer!.root.findByType(RoomInputReplyPreview).props.onCancel();
-    });
-    expect(store.get(reply)).toBeUndefined();
+    const previewAfterEnter = renderer!.root.findAllByType(RoomInputReplyPreview);
+    act(() => store.set(replyAtom, replyB));
     await act(async () => ack());
-
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(
-      store.get(
-        roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(state.client!.getUserId()!, room.roomId))
-      )
-    ).toEqual(followUpDraft);
-  });
-
-  it('never sends an edited draft on confirmation of an earlier press', async () => {
-    const { room, controller, send, ack } = await setupModelChange();
-    const draft = structuredClone(followUpDraft);
-    await mountComposer(draft, { room, threadId: modelThread });
-    controller.selectModel(room, modelThread, 'new', 'high');
-    await pressEnter();
-    draft[0]!.children[0]!.text = 'A new draft';
-    await act(async () => {
-      ack();
-    });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(state.resetEditor).not.toHaveBeenCalled();
-  });
-
-  it('cancels a held send after returning and editing, even if undo restores the original text', async () => {
-    const { room, controller, send, ack } = await setupModelChange();
-    const editor = withHistory(createEditor());
-    editor.children = structuredClone(followUpDraft);
-    editor.onChange = () => state.editorProps?.onChange?.(editor.children);
-    const store = createStore();
-    await mountComposer(undefined, { editor, room, threadId: modelThread, store });
-    controller.selectModel(room, modelThread, 'new', 'high');
-    await pressEnter();
-    leaveComposer();
-    await mountComposer(undefined, { editor, room, threadId: modelThread, store });
-
-    await act(async () => {
-      Transforms.select(editor, Editor.end(editor, []));
-    });
-    expect(modelWaitStatuses()).toHaveLength(1);
-    await act(async () => {
-      Transforms.insertText(editor, ' in detail');
-    });
-    expect(modelWaitStatuses()).toHaveLength(0);
-    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-      'The draft changed'
-    );
-    await act(async () => {
-      editor.undo();
-    });
-    expect(editor.children).toEqual(followUpDraft);
-    await act(async () => {
-      ack();
-    });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(state.resetEditor).not.toHaveBeenCalled();
-  });
-
-  it('sends only the revised text once when Send is pressed again before confirmation', async () => {
-    const { room, controller, send, ack } = await setupModelChange();
-    const draft = structuredClone(followUpDraft);
-    await mountComposer(draft, { room, threadId: modelThread });
-    controller.selectModel(room, modelThread, 'new', 'high');
-    await pressEnter();
-    state.plainText = 'A revised follow-up';
-    draft[0]!.children[0]!.text = state.plainText;
-    await pressSend();
-    await pressEnter();
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(state.resetEditor).not.toHaveBeenCalled();
-
-    await act(async () => {
-      ack();
-    });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith(
       room.roomId,
       expect.objectContaining({
-        body: 'A revised follow-up',
-        'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+        body: modelFollowUp,
+        'm.relates_to': expect.objectContaining({
+          event_id: modelThread,
+          'm.in_reply_to': { event_id: replyA.eventId },
+        }),
       }),
       expect.any(String)
     );
+    expect(renderer!.root.findByType(RoomInputReplyPreview).props.replyDraft).toEqual(replyB);
+    expect(previewAfterEnter).toHaveLength(0);
   });
 
-  it.each([false, true])(
-    'sends a later attachment and caption only after a fresh press (pressed again: %s)',
-    async (pressedAgain) => {
-      const { room, controller, send, ack } = await setupModelChange();
-      await mountComposer(followUpDraft, { room, threadId: modelThread });
-      controller.selectModel(room, modelThread, 'new', 'high');
-      await pressEnter();
-      expect(modelWaitStatuses()).toHaveLength(1);
-
-      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
-      const mxc = 'mxc://example.org/notes';
-      state.staged = [
-        { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
-      ];
-      state.uploads = [{ file, status: UploadStatus.Success, mxc }];
-      if (pressedAgain) await pressSend();
-      expect(send).toHaveBeenCalledTimes(1);
-      await act(async () => ack());
-      if (!pressedAgain) {
-        expect(send).toHaveBeenCalledTimes(1);
-        expect(state.staged.map((item) => item.file)).toEqual([file]);
-        expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-          'The draft changed'
-        );
-        await pressSend();
-      }
-      expect(send).toHaveBeenCalledTimes(3);
-      expect(send).toHaveBeenNthCalledWith(
-        2,
-        room.roomId,
-        expect.objectContaining({ msgtype: 'm.file', url: mxc }),
-        expect.any(String)
-      );
-      expect(send).toHaveBeenLastCalledWith(
-        room.roomId,
-        expect.objectContaining({
-          body: modelFollowUp,
-          'm.relates_to': expect.objectContaining({ event_id: modelThread }),
-        }),
-        expect.any(String)
-      );
-      expect(state.staged).toHaveLength(0);
-    }
-  );
-
-  it('does not send the caption alone after adding a file and leaving the composer', async () => {
+  it('clears the detached not-sent notice after a later successful sticker send', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const store = createStore();
     await mountComposer(followUpDraft, { room, threadId: modelThread, store });
     controller.selectModel(room, modelThread, 'new', 'high');
     await pressEnter();
-    const board = composerUploadItemsAtom(room.roomId, undefined);
-    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
-    const item = {
-      file,
-      originalFile: file,
-      encInfo: undefined,
-      metadata: { markedAsSpoiler: false },
-    };
-    act(() => {
-      state.staged = [item];
-      store.set(board, { type: 'PUT', item });
-    });
     leaveComposer();
-    await act(async () => ack());
-
+    await act(async () => ack({ status: 'rejected', override: undefined }));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
-    expect(store.get(board)).toEqual([item]);
+    expect(store.get(detachedDictationErrorAtom)?.kind).toBe('modelChangeNotConfirmed');
+    await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+    const sendSticker = vi
+      .spyOn(state.client!, 'sendEvent')
+      .mockResolvedValue({ event_id: '$wave' });
+    const picker = renderer!.root.findByType(PopOut).props.content as React.ReactElement<
+      React.ComponentProps<typeof EmojiBoard>
+    >;
+    await act(async () => picker.props.onStickerSelect!('mxc://example.org/wave', 'wave', 'Wave'));
+    expect(sendSticker).toHaveBeenCalledExactlyOnceWith(
+      room.roomId,
+      modelThread,
+      EventType.Sticker,
+      expect.objectContaining({ body: 'Wave' })
+    );
+    expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
   });
-
-  it.each(['voice', 'dictation'])(
-    'does not replay held text when %s starts during the wait',
-    async (media) => {
-      const { room, controller, send, ack } = await setupModelChange();
-      const store = createStore();
-      await mountComposer(followUpDraft, { room, store, threadId: modelThread });
-      controller.selectModel(room, modelThread, 'new', 'high');
-      await pressSend();
-      expect(modelWaitStatuses()).toHaveLength(1);
-
-      const voice = { kind: 'voice', session: {} as VoiceCaptureSession } as const;
-      await act(async () => {
-        if (media === 'voice') store.set(liveCaptureAtom, voice);
-        else state.dictating = true;
-        ack();
-      });
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(state.resetEditor).not.toHaveBeenCalled();
-      if (media === 'voice') expect(store.get(liveCaptureAtom)).toBe(voice);
-      expect(state.detachDictation).not.toHaveBeenCalled();
-      expect(state.sendAtPress).not.toHaveBeenCalled();
-      expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain('send again');
-    }
-  );
 
   it.each([
     'transcript first',
@@ -1526,37 +1392,53 @@ describe('sending after a thread model pick', () => {
     }
   );
 
-  it.each(['applied', 'rejected'])(
+  it.each(['applied', 'rejected', 'encrypted'])(
     'settles a claimed attachment and caption after leaving (%s)',
     async (status) => {
       const { room, controller, send, ack } = await setupModelChange();
       const store = createStore();
       const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
       const mxc = 'mxc://example.org/notes';
-      state.staged = [
-        { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
-      ];
+      const encInfo: TUploadItem['encInfo'] =
+        status === 'encrypted'
+          ? {
+              v: 'v2',
+              iv: 'dGVzdC1pdi1ieXRlcw',
+              hashes: { sha256: 'dGVzdC1oYXNo' },
+              key: {
+                kty: 'oct',
+                k: 'dGVzdC1rZXk',
+                alg: 'A256CTR',
+                ext: true,
+                key_ops: ['encrypt', 'decrypt'],
+              },
+            }
+          : undefined;
+      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(Boolean(encInfo));
+      state.staged = [{ file, originalFile: file, encInfo, metadata: { markedAsSpoiler: false } }];
       state.uploads = [{ file, status: UploadStatus.Success, mxc }];
       await mountComposer(followUpDraft, { room, threadId: modelThread, store });
       controller.selectModel(room, modelThread, 'new', 'high');
       await pressEnter();
+      expect(queuedRow()).toMatchObject({ expectedCount: 1, waitsForModel: true });
       leaveComposer();
       expect(send).toHaveBeenCalledTimes(1);
       expect(store.get(pendingUploadSendsAtom).size).toBe(1);
-      expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
-      await act(async () => ack(status === 'applied' ? {} : { status, override: undefined }));
+      expect(store.get(modelDraftAtom(room))).toEqual([]);
+      await act(async () => ack(status === 'rejected' ? { status, override: undefined } : {}));
       expect(store.get(pendingUploadSendsAtom).size).toBe(0);
       if (status === 'rejected') {
         expect(send).toHaveBeenCalledTimes(1);
         expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
         expect(state.staged.map((item) => item.file)).toEqual([file]);
-        expect([...store.get(queuedModelSendErrorsAtom).values()]).toMatchObject([
-          { kind: 'modelChangeNotConfirmed' },
-        ]);
+        expect(store.get(detachedDictationErrorAtom)?.kind).toBe('modelChangeNotConfirmed');
       } else {
         expect(send).toHaveBeenCalledTimes(3);
         expect(send.mock.calls.slice(1).map(([, content]) => content)).toEqual(
-          [{ msgtype: 'm.file', url: mxc }, { body: modelFollowUp }].map((content) =>
+          [
+            { msgtype: 'm.file', ...(encInfo ? { file: { ...encInfo, url: mxc } } : { url: mxc }) },
+            { body: modelFollowUp },
+          ].map((content) =>
             expect.objectContaining({
               ...content,
               'm.relates_to': expect.objectContaining({ event_id: modelThread }),
@@ -1568,6 +1450,46 @@ describe('sending after a thread model pick', () => {
       }
     }
   );
+
+  it('sends queued text without retrying a previous submission’s stalled file', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    const editor = createDraftEditor([{ type: 'paragraph', children: [{ text: '' }] }]);
+    const files = ['plan.txt', 'sketch.txt'].map((name) => new File(['notes'], name));
+    state.staged = files.map((file) => ({
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    }));
+    state.uploads = files.map((file) => ({
+      file,
+      status: UploadStatus.Success,
+      mxc: `mxc://example.org/${file.name}`,
+    }));
+    state.plainText = '';
+    await mountComposer(undefined, { editor, room, threadId: modelThread, store });
+    send.mockResolvedValueOnce({ event_id: '$plan' });
+    send.mockRejectedValueOnce(new Error('Could not send sketch'));
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(state.staged.map(({ file }) => file.name)).toEqual(['sketch.txt']);
+    expect(pendingRows()).toHaveLength(0);
+
+    await act(async () =>
+      Transforms.insertText(editor, modelFollowUp, { at: Editor.start(editor, []) })
+    );
+    state.plainText = modelFollowUp;
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    expect(queuedRow().expectedCount).toBe(0);
+    expect(send).toHaveBeenCalledTimes(3);
+    await act(async () => ack());
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.lastCall?.[1]).toMatchObject({ body: modelFollowUp });
+    expect(pendingRows()).toHaveLength(0);
+    expect(state.staged.map(({ file }) => file.name)).toEqual(['sketch.txt']);
+  });
 
   it('sends the caption and allows the first manual retry after a later attachment fails', async () => {
     const { room, controller, send, ack } = await setupModelChange();
@@ -1613,18 +1535,22 @@ describe('sending after a thread model pick', () => {
     expect(state.staged).toHaveLength(0);
   });
 
-  it('refuses to replay a voice message submitted during the model switch', async () => {
-    const { room, controller, send, ack } = await setupModelChange();
-    state.hasVoice = true;
-    await mountComposer(followUpDraft, { room, threadId: modelThread });
-    controller.selectModel(room, modelThread, 'new', 'high');
-    await pressEnter();
-    await act(async () => ack());
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(state.resetEditor).not.toHaveBeenCalled();
-    expect(state.sendAtPress).not.toHaveBeenCalled();
-    expect(state.detachDictation).not.toHaveBeenCalled();
-  });
+  it.each(['voice', 'preparing paste'])(
+    'does not queue an unfinished %s during the model switch',
+    async (media) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      state.hasVoice = media === 'voice';
+      state.isPreparing = media === 'preparing paste';
+      await mountComposer(followUpDraft, { room, threadId: modelThread });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      await act(async () => ack());
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(state.resetEditor).not.toHaveBeenCalled();
+      expect(state.sendAtPress).not.toHaveBeenCalled();
+      expect(state.detachDictation).not.toHaveBeenCalled();
+    }
+  );
 });
 
 const findPollAction = () =>

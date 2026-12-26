@@ -116,7 +116,6 @@ type SendSession = RoomInputSendSessionState & {
   beforeSend?: StartRoomInputSendSessionOptions['beforeSend'];
   onLocalEchoCreated?: StartRoomInputSendSessionOptions['onLocalEchoCreated'];
   onTextConsumed?: StartRoomInputSendSessionOptions['onTextConsumed'];
-  onTextSent?: () => void;
   /** What the session uses of the composer that started it, taken at Send. */
   composer: SessionComposer;
   /** The thread its root opened (Compact): the session parks for that thread's composer. */
@@ -280,8 +279,6 @@ export type StartRoomInputSendSessionOptions = {
    * and the send finishes. On disposal, an unsent queued text passes its draft back to its owner.
    */
   onTextConsumed?: (draft?: Descendant[], stop?: 'dispose') => void;
-  /** Unlike onTextConsumed, called only when Matrix takes ownership of the text. */
-  onTextSent?: () => void;
 };
 
 export type RoomInputReplyDraftContext = Pick<RoomInputSendContext, 'roomId' | 'replyDraft'>;
@@ -349,7 +346,6 @@ const createSendSession = (
     | 'beforeSend'
     | 'onLocalEchoCreated'
     | 'onTextConsumed'
-    | 'onTextSent'
     | 'composer'
   >
 ): SendSession => ({
@@ -820,7 +816,7 @@ export const useRoomInputSendSessionController = ({
       if (!relation) session.rootModel = undefined;
       const txnId = mx.makeTxnId();
       if (sendSlot && sendSlot.session !== session) return settleFork?.();
-      if (!canSendSession(session)) {
+      if (session.pending?.admit() === false || !canSendSession(session)) {
         settleFork?.();
         throw new BeforeSendRefusedError();
       }
@@ -869,7 +865,6 @@ export const useRoomInputSendSessionController = ({
 
       if (sendSlot && sendSlot.session !== session) return;
       session.textPending = false;
-      session.onTextSent?.();
       consumeSessionText(session);
       if (canSendSession(session)) clearReplyDraftForSession(session);
       if (!sendSlot) session.batch?.settle();
@@ -1169,7 +1164,6 @@ export const useRoomInputSendSessionController = ({
         beforeSend,
         onLocalEchoCreated,
         onTextConsumed,
-        onTextSent,
       }: StartRoomInputSendSessionOptions = {},
       sendSlot: SendSlot = slotRef.current,
       queuedParkKey?: string,
@@ -1225,7 +1219,7 @@ export const useRoomInputSendSessionController = ({
               !sameComposerContext(activeSlot.session.composerContext, composerContext)))) ||
           (activeSlot.session &&
             isSessionStalled(activeSlot.session) &&
-            (batch?.items.length ?? 0) > 0))
+            (pending || (batch?.items.length ?? 0) > 0)))
       ) {
         activeSlot = createSendSlot(true);
       }
@@ -1319,7 +1313,6 @@ export const useRoomInputSendSessionController = ({
             beforeSend,
             onLocalEchoCreated,
             onTextConsumed,
-            onTextSent,
             composer,
           });
           const sending = activeSlot.textsBeside.then(() =>
@@ -1365,7 +1358,6 @@ export const useRoomInputSendSessionController = ({
             beforeSend,
             onLocalEchoCreated,
             onTextConsumed,
-            onTextSent,
           };
           void start(options, activeSlot, originParkKey, () =>
             startSendSession(options, createSendSlot(true), originParkKey)
@@ -1416,7 +1408,6 @@ export const useRoomInputSendSessionController = ({
         beforeSend,
         onLocalEchoCreated,
         onTextConsumed,
-        onTextSent,
         composer,
       });
       if (

@@ -1,4 +1,3 @@
-import type { createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
   getThreadPrimarySummaryText,
@@ -12,10 +11,6 @@ import { createSessionId } from '../../matrix/session/sessions';
 import { revealDirectionControls } from '../../ui/directional';
 import {
   ALL_THREADS_SCOPE_KEY,
-  detachedDictationErrorAtom,
-  queuedModelSendErrorsAtom,
-  type ModelSendProblem,
-  type DetachedDictationError,
   parseSpaceThreadsDraftKey,
   type DetachedDictationErrorTarget,
 } from '../roomInputDrafts';
@@ -94,35 +89,4 @@ export const resolveErrorTarget = ({
   }
   // An upload can create a thread for the send, but the retry still lives in the original composer.
   return { kind: 'room', roomId };
-};
-
-type ErrorDestination = Parameters<typeof resolveErrorTarget>[0] & { roomName: string };
-
-const detachedSendProblem = (
-  kind: DetachedDictationError['kind'],
-  destination: ErrorDestination
-): DetachedDictationError => ({
-  ownerKey: destination.ownerKey,
-  roomName: destination.roomName,
-  kind,
-  target: resolveErrorTarget(destination),
-});
-
-export const reportDetachedSendProblem = (
-  store: ReturnType<typeof createStore>,
-  kind: DetachedDictationError['kind'],
-  destination: ErrorDestination
-): void => {
-  store.set(detachedDictationErrorAtom, detachedSendProblem(kind, destination));
-};
-
-export const reportQueuedModelSendProblem = (
-  store: ReturnType<typeof createStore>,
-  kind: ModelSendProblem,
-  destination: ErrorDestination
-): void => {
-  const failure = detachedSendProblem(kind, destination);
-  store.set(queuedModelSendErrorsAtom, (current) =>
-    new Map(current).set(failure.ownerKey, failure)
-  );
 };

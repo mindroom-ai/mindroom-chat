@@ -60,8 +60,7 @@ import {
   trackCaptureDiscard,
 } from '../capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictationSession';
-import { reportDetachedSendProblem } from './dictationErrorTarget';
-import { createMountedComposerRegistry } from '../mountedComposerRegistry';
+import { resolveErrorTarget } from './dictationErrorTarget';
 import { insertDictatedText } from './insertDictatedText';
 
 export {
@@ -84,8 +83,38 @@ export type MountedDictationOwner = {
   onNoSpeech: () => void;
 };
 
-export const { register: registerMountedDictationOwner, get: getMountedOwner } =
-  createMountedComposerRegistry<MountedDictationOwner>();
+const mountedOwnersByStore = new WeakMap<JotaiStore, Map<string, Set<MountedDictationOwner>>>();
+
+/** Tracks mounted composers per stable send key so background completions reach a live view. */
+export const registerMountedDictationOwner = (
+  store: JotaiStore,
+  sendKey: string,
+  owner: MountedDictationOwner
+): (() => void) => {
+  let map = mountedOwnersByStore.get(store);
+  if (!map) {
+    map = new Map();
+    mountedOwnersByStore.set(store, map);
+  }
+  let set = map.get(sendKey);
+  if (!set) {
+    set = new Set();
+    map.set(sendKey, set);
+  }
+  set.add(owner);
+  return () => {
+    set.delete(owner);
+    if (set.size === 0) map.delete(sendKey);
+  };
+};
+
+export const getMountedOwner = (
+  store: JotaiStore,
+  sendKey: string
+): MountedDictationOwner | undefined => {
+  const set = mountedOwnersByStore.get(store)?.get(sendKey);
+  return set && set.size > 0 ? [...set][set.size - 1] : undefined;
+};
 
 const hasDocContent = (children: Descendant[]): boolean => !isEmptyEditor({ children });
 
@@ -447,14 +476,18 @@ export const startDetachedDictationSend = (
   };
 
   const showError = (kind: DetachedDictationError['kind']) => {
-    reportDetachedSendProblem(store, kind, {
-      mx,
+    store.set(detachedDictationErrorAtom, {
       ownerKey,
-      roomId,
       roomName: input.roomName,
-      threadId: sendContext.threadId,
-      forkFrom: input.forkFrom,
-      isHomeAsk: ask !== undefined,
+      kind,
+      target: resolveErrorTarget({
+        mx,
+        ownerKey,
+        roomId,
+        threadId: sendContext.threadId,
+        forkFrom: input.forkFrom,
+        isHomeAsk: ask !== undefined,
+      }),
     });
   };
 

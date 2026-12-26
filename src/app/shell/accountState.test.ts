@@ -268,21 +268,6 @@ describe('forgetAccountState', () => {
         ],
       ])
     );
-    const abortQueuedModelSend = vi.fn(() => store.set(drafts.queuedModelSendsAtom, new Map()));
-    store.set(
-      drafts.queuedModelSendsAtom,
-      new Map([
-        [
-          'queued-draft',
-          {
-            mx: {} as never,
-            abort: abortQueuedModelSend,
-            cancel: () => false,
-            cancelIfEdited: () => false,
-          },
-        ],
-      ])
-    );
     const disposeAppDraft = vi.fn(() => store.set(drafts.appThreadDraftsAtom, new Map()));
     store.set(
       drafts.appThreadDraftsAtom,
@@ -327,7 +312,6 @@ describe('forgetAccountState', () => {
     // The recording the account was making is ended at once, which frees the microphone.
     expect(endRecording).toHaveBeenCalledTimes(1);
     expect(abortDetachedDictation).toHaveBeenCalledTimes(1);
-    expect(abortQueuedModelSend).toHaveBeenCalledOnce();
     expect(disposeAppDraft).toHaveBeenCalledOnce();
     expect(disposePendingUpload).toHaveBeenCalledExactlyOnceWith('dispose');
     expect(store.get(pendingUpload.pendingUploadSendsAtom).size).toBe(0);

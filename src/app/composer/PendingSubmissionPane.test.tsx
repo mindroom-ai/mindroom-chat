@@ -84,6 +84,20 @@ describe('PendingSubmissionPane', () => {
     }
   );
 
+  it('labels the model wait and offers Cancel in the same row', async () => {
+    const cancel = vi.fn();
+    act(() => {
+      tree = create(
+        <PendingSubmissionPane pending={{ ...pending, waitsForModel: true, cancel }} />
+      );
+    });
+    const row = tree.root.findByType('section');
+    const status = row.findAllByType('span').find(({ props }) => props.role === 'status');
+    expect(status?.children).toContain('Sending after model change…');
+    await act(async () => row.findByType('button').props.onClick());
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('shows the original file preview and size, then marks its completed upload', () => {
     const store = createStore();
     const originalFile = new File(['image bytes'], 'handover.png', { type: 'image/png' });

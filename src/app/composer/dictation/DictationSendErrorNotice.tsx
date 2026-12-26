@@ -27,22 +27,16 @@ import {
   sheetNoticeSlotAtom,
 } from '../../ui/noticeSlots';
 import { PageSlot } from '../../ui/noticeSlots.css';
-import {
-  clearQueuedModelSendError,
-  detachedDictationErrorAtom,
-  queuedModelSendErrorsAtom,
-  type DetachedDictationError,
-} from '../roomInputDrafts';
+import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import * as css from './DictationSendErrorNotice.css';
 
 const HEADLINE_KEYS = {
   failed: 'composer.dictation.noticeFailed',
   noSpeech: 'composer.dictation.noticeNoSpeech',
   modelChangeNotConfirmed: 'composer.modelChangeNotConfirmed',
-  modelChangeDraftEdited: 'composer.modelChangeDraftEdited',
 } as const;
 
-function ErrorCard({ failure, dismiss }: { failure: DetachedDictationError; dismiss: () => void }) {
+function ErrorCard({ failure }: { failure: DetachedDictationError }) {
   const headlineId = useId();
   const destinationId = useId();
   const { t } = useTranslation();
@@ -74,6 +68,9 @@ function ErrorCard({ failure, dismiss }: { failure: DetachedDictationError; dism
     name === undefined
       ? t('composer.dictation.noticeOpenThread', { room: roomName })
       : t('composer.dictation.noticeOpen', { target: name });
+  const dismiss = () => {
+    store.set(detachedDictationErrorAtom, (current) => (current === failure ? undefined : current));
+  };
   const openTarget = () => {
     store.set(phoneNavDrawerOpenAtom, false);
     store.set(phoneSheetOpenAtom, false);
@@ -163,27 +160,15 @@ function ErrorCard({ failure, dismiss }: { failure: DetachedDictationError; dism
   );
 }
 
-/** Non-blocking notice when a detached dictation or queued model send cannot be sent. */
+/** Non-blocking notice when a detached Finish & Send dictation cannot be sent. */
 export function DictationSendErrorNotice() {
-  const store = useStore();
-  const dictationFailure = useAtomValue(detachedDictationErrorAtom);
-  const modelFailures = useAtomValue(queuedModelSendErrorsAtom);
-  const failure = dictationFailure ?? modelFailures.values().next().value;
+  const failure = useAtomValue(detachedDictationErrorAtom);
   const sheetSlot = useAtomValue(sheetNoticeSlotAtom);
   const drawerSlot = useAtomValue(drawerNoticeSlotAtom);
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   if (!failure) return null;
   // Unlike the live capture controls, the retry notice stays behind modal dialogs.
   const slot = sheetSlot ?? drawerSlot ?? pageSlot;
-  const dismiss = () => {
-    if (dictationFailure) {
-      store.set(detachedDictationErrorAtom, (current) =>
-        current === failure ? undefined : current
-      );
-    } else {
-      clearQueuedModelSendError(store, failure.ownerKey, failure);
-    }
-  };
-  const card = <ErrorCard key={failure.ownerKey} failure={failure} dismiss={dismiss} />;
+  const card = <ErrorCard failure={failure} />;
   return slot ? createPortal(card, slot) : <div className={PageSlot({ phone: false })}>{card}</div>;
 }

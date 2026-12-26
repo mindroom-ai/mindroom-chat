@@ -3091,7 +3091,6 @@
     "replyInThread": "Responder en el hilo…",
     "newThread": "Nuevo hilo…",
     "newThreadIn": "Nuevo hilo en {{room}}…",
-    "modelChangeDraftEdited": "El borrador cambió mientras se esperaba el cambio de modelo. Revísalo y vuelve a enviarlo.",
     "modelChangePending": "No se envió. Espera a que termine el cambio de modelo y vuelve a enviar el mensaje.",
     "modelChangeNotConfirmed": "Tu mensaje no se envió porque no se confirmó el cambio de modelo.",
     "modelChangeSending": "Se enviará tras el cambio de modelo…",

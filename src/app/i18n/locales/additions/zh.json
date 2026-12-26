@@ -2903,7 +2903,6 @@
     "replyInThread": "在讨论串中回复…",
     "newThread": "新话题…",
     "newThreadIn": "在 {{room}} 中新建讨论串…",
-    "modelChangeDraftEdited": "等待切换模型时，草稿已修改。请检查内容后重新发送。",
     "modelChangePending": "消息未发送。请等待模型切换完成后重新发送。",
     "modelChangeNotConfirmed": "由于无法确认模型已切换，消息未发送。",
     "modelChangeSending": "模型切换后发送…",
