@@ -449,8 +449,7 @@ const initializeApp = (): void => {
       prepareForQuit,
       capturePending: meeting.capturePending,
       releaseIdleMeeting: meeting.releaseIdle,
-      closeSecondaries: profiles?.closeSecondaries,
-      reopenSecondaries: profiles?.reopenSecondaries,
+      profiles,
       hasRunningSecondaries: () => registry.runningSecondaries().length > 0,
       onUpdateStatusChange: () => {
         rebuildMenu();

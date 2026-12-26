@@ -228,19 +228,16 @@ export function createDesktopProfiles(
     // A quit request uses normal profile selection. Never bypass it for an unlisted profile.
     if (running.some(({ id, pid }) => pid === null || !registered.has(id))) return false;
     reopenIds = running.map(({ id }) => id);
-    registry.saveReopenAfterUpdate(reopenIds);
-    // Let all requests settle even if one fails, so rollback sees the other profiles close.
+    // Wait for all requests and let native teardown release the owners before rollback.
     const requests = await Promise.allSettled(reopenIds.map(async (id) => launch(id, true)));
-    // The running marker covers native teardown. Recheck its owner, not just the PID.
     for (let i = 0; i < 15 && registry.runningSecondaries().length; i += 1) await delay(200);
     const failed = requests.find(({ status }) => status === 'rejected');
     if (failed?.status === 'rejected')
       throw new Error('Could not request secondary shutdown', { cause: failed.reason });
     return registry.runningSecondaries().length === 0;
   };
-  const reopenSecondaries = async (): Promise<void> => {
-    if (!reopenIds.length) return;
-    registry.takeReopenAfterUpdate();
+  const reopenSecondaries = async (afterHandoff = false): Promise<void> => {
+    if (afterHandoff && reopenIds.length) registry.takeReopenAfterUpdate();
     await Promise.all(
       reopenIds.splice(0).map(async (id) => {
         try {
@@ -261,6 +258,7 @@ export function createDesktopProfiles(
     register,
     refresh,
     closeSecondaries,
+    saveReopenAfterUpdate: () => registry.saveReopenAfterUpdate(reopenIds),
     reopenSecondaries,
     menu: () => ({ activeId, records: snapshot.profiles }),
     close: () => {

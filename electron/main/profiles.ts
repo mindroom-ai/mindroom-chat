@@ -255,6 +255,7 @@ export function createProfileRegistry(primaryDir: string) {
     }
   };
   const saveReopenAfterUpdate = (ids: string[]): void => {
+    if (!ids.length) return;
     try {
       checkDirectory(dir);
       atomicWrite(reopenFile, JSON.stringify(ids));
@@ -375,12 +376,8 @@ export async function autoLaunchProfiles(options: {
   if (!options.isPrimary || (options.testOrHeadless && !options.optIn)) return;
   for (const { id, openOnLaunch } of options.registry.read().profiles) {
     if (options.isQuitting()) return;
-    if (
-      id === PRIMARY_PROFILE ||
-      (!openOnLaunch && !options.reopenAfterUpdate?.has(id)) ||
-      options.registry.isProfileRunning(id)
-    )
-      continue;
+    const shouldOpen = openOnLaunch || options.reopenAfterUpdate?.has(id);
+    if (id === PRIMARY_PROFILE || !shouldOpen || options.registry.isProfileRunning(id)) continue;
     try {
       await options.open(id);
     } catch (error) {
