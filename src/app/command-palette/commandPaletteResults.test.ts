@@ -1,3 +1,4 @@
+import { parseRecallQuery } from '../search/recallIndex';
 import type { TFunction } from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
 import { translateFromEn } from '../../test/utils/i18n';
@@ -57,10 +58,9 @@ const SOURCE = {
 };
 
 const sections = (searchText: string, tab: CommandPaletteTab = 'all', source = SOURCE) =>
-  getCommandPaletteLocalSections({ source, tab, searchText }).map(({ id, items }) => [
-    id,
-    ...items.map((item) => item.id),
-  ]);
+  getCommandPaletteLocalSections({ source, tab, query: parseRecallQuery(searchText) }).map(
+    ({ id, items }) => [id, ...items.map((item) => item.id)]
+  );
 
 describe('getCommandPaletteLocalSections', () => {
   it('lists threads, rooms, the first actions and people before anything is typed', () => {
@@ -105,7 +105,11 @@ describe('getCommandPaletteLocalSections', () => {
         ),
         threads: [thread('thread:partial', `${query} for December`)],
       };
-      const [first] = getCommandPaletteLocalSections({ source, tab: 'all', searchText: query });
+      const [first] = getCommandPaletteLocalSections({
+        source,
+        tab: 'all',
+        query: parseRecallQuery(query),
+      });
       expect(first?.items[0]?.id).toBe(`space-${destination}:${roomId}`);
       first?.items[0]?.onSelect?.();
       expect(navigate).toHaveBeenCalledWith(path(roomId));
@@ -220,7 +224,7 @@ describe('getCommandPaletteLocalSections', () => {
     const [first] = getCommandPaletteLocalSections({
       source: SOURCE,
       tab: 'rooms',
-      searchText: 'gen',
+      query: parseRecallQuery('gen'),
     });
     expect(first?.marks.get('room:general')).toEqual({ name: [[0, 3]] });
   });

@@ -18,10 +18,9 @@ export type CommandPaletteRecall = {
   note?: 'recall.messageUnavailable' | 'recall.offline' | 'recall.partial' | 'recall.missingKeys';
 };
 export type UseCommandPaletteRecall = (
-  query: string,
+  parsed: RecallQuery,
   enabled: boolean,
-  titlesOnly: boolean,
-  parsed: RecallQuery
+  titlesOnly: boolean
 ) => CommandPaletteRecall | undefined;
 
 const SNIPPET_CHARS = 240;
@@ -49,12 +48,7 @@ const excerpt = (text: string, ranges: TextRange[]) => {
 };
 
 type QueryKey = object;
-export const useCommandPaletteRecall: UseCommandPaletteRecall = (
-  _query,
-  enabled,
-  titlesOnly,
-  parsed
-) => {
+export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled, titlesOnly) => {
   const mx = useMatrixClient();
   const { runtime, revision } = useRecallRuntime(mx);
   const history = runtime?.history;

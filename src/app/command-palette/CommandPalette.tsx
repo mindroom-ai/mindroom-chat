@@ -316,12 +316,11 @@ export function CommandPalette({
   const pageId = page?.id;
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
-  const messages = useMessages(query, !page && (tab === 'all' || tab === 'messages'), parsed);
+  const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
   const recall = useRecall(
-    query,
+    parsed,
     !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
-    tab === 'threads',
-    parsed
+    tab === 'threads'
   );
   const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
@@ -330,8 +329,8 @@ export function CommandPalette({
   const complete = settled && ready;
   const frozen = snapshot.settled || complete;
   const localSections = useMemo(
-    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, searchText }, parsed)),
-    [pageId, source, tab, searchText, parsed]
+    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
+    [pageId, source, tab, parsed]
   );
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;

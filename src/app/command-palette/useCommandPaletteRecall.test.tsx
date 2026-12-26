@@ -89,10 +89,9 @@ const renderRecall = (
   const { result, rerender } = renderHook(
     (text) => ({
       recall: useCommandPaletteRecall(
-        text,
+        useMemo(() => parseRecallQuery(text), [text]),
         true,
-        false,
-        useMemo(() => parseRecallQuery(text), [text])
+        false
       ),
       location: useLocation(),
     }),

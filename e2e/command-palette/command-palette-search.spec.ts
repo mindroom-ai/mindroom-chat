@@ -357,8 +357,8 @@ test('typing shows rooms, people and actions at once while delayed message hits 
   await expect(options(page, 'user').filter({ hasText: 'Setareh Karimi' })).toBeVisible();
   await expect(options(page, 'action').filter({ hasText: 'Open Settings' })).toBeVisible();
   const localMs = Date.now() - typed;
-  // Only the Messages section waits, with one quiet line.
-  await expect(palette(page).locator('[data-note="loading"]')).toBeVisible();
+  const messages = palette(page).getByRole('group', { name: 'Messages', exact: true });
+  await expect(messages).toHaveAttribute('aria-busy', 'true');
   expect(answered).toBe(0);
   await expect(options(page, 'message')).toHaveCount(0);
   expect(localMs).toBeLessThan(SEARCH_DELAY_MS);
@@ -426,7 +426,7 @@ test('the made-up word finds its 3 messages on the server and Enter opens the th
     await expect(hits.nth(n).locator('mark')).toHaveText(word);
     await expect(hits.nth(n).locator('time')).not.toHaveText('');
   }
-  await expect(palette(page).locator('[data-note="encrypted"]')).toHaveText(
+  await expect(palette(page).locator('[data-note="messages-note"]')).toHaveText(
     "The server can't search encrypted rooms."
   );
   await shoot(page, 'messages');

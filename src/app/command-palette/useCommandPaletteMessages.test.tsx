@@ -154,7 +154,7 @@ const renderMessages = (
   );
   return renderHook(
     (props: { text: string; enabled: boolean }) =>
-      useCommandPaletteMessages(props.text, props.enabled, parseRecallQuery(props.text)),
+      useCommandPaletteMessages(parseRecallQuery(props.text), props.enabled),
     { wrapper, initialProps: { text, enabled } }
   );
 };
@@ -406,7 +406,7 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(client.fetchRoomEvent).toHaveBeenCalledTimes(2));
     const names = (h: typeof first) => h.result.current.items.map((i) => i.threadName);
     expect(names(first)).toEqual(['Loaded', 'Indexed', undefined, undefined]);
-    first.result.current.items[0]?.onSelect?.();
+    await first.result.current.items[0]?.openRecall();
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$repA', threadRootId: '$rA' },
@@ -430,7 +430,7 @@ describe('useCommandPaletteMessages', () => {
     );
     await waitFor(() => expect(result.current.items).toHaveLength(2));
     expect(result.current.items.map((i) => i.threadName)).toEqual(['Harbor roadmap', '']);
-    result.current.items[1]?.onSelect?.();
+    await result.current.items[1]?.openRecall();
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$rU', threadRootId: '$rU' },

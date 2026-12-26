@@ -70,10 +70,9 @@ it('sends only the latest offline question on reconnect, not on indexing revisio
   const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
   const Probe = ({ query }: { query: string }) => {
     useCommandPaletteRecall(
-      query,
+      useMemo(() => parseRecallQuery(query), [query]),
       true,
-      false,
-      useMemo(() => parseRecallQuery(query), [query])
+      false
     );
     return null;
   };

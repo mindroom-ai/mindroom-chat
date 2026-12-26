@@ -5,6 +5,7 @@ import {
   type IEventWithRoomId,
   type IResultContext,
   type ISearchRequestBody,
+  type ISearchResponse,
   type ISearchResult,
   RelationType,
   SearchOrderBy,
@@ -121,11 +122,6 @@ const wasEditedAway = (result: ISearchResult, words: string[]) => {
   );
 };
 
-export const dropEditedAwayResults = (results: ISearchResult[], term: string): ISearchResult[] => {
-  const words = searchTermWords(term);
-  return results.filter((result) => !wasEditedAway(result, words));
-};
-
 /** Starts a new group whenever the room changes, so the order of the results is kept. */
 const groupByRoom = (items: readonly ResultItem[]): ResultGroup[] => {
   const groups: ResultGroup[] = [];
@@ -136,6 +132,29 @@ const groupByRoom = (items: readonly ResultItem[]): ResultGroup[] => {
     else groups.push({ roomId, items: [item] });
   });
   return groups;
+};
+
+export const projectMessageSearchPage = (
+  roomEvents: ISearchResponse['search_categories']['room_events'],
+  searchTerm: string
+): MessageSearchPage => {
+  const results = roomEvents.results ?? [];
+  const shown = deduplicateResults(results);
+  const words = searchTermWords(searchTerm);
+  return {
+    highlights: roomEvents.highlights ?? [],
+    groups: groupByRoom(
+      shown.map((hit) => ({
+        rank: hit.rank,
+        event: hit.result,
+        context: hit.context,
+        editedAway: wasEditedAway(hit, words),
+      }))
+    ),
+    count: roomEvents.count,
+    hidden: results.length - shown.length,
+    nextToken: roomEvents.next_batch,
+  };
 };
 
 /**
@@ -210,24 +229,7 @@ export const useMessageSearch = ({
         },
       };
       const response = await mx.search({ body, next_batch: pageParam }, signal);
-      const roomEvents = response.search_categories.room_events;
-      const results = roomEvents.results ?? [];
-      const shown = deduplicateResults(results);
-      const words = searchTermWords(searchTerm);
-      return {
-        highlights: roomEvents.highlights ?? [],
-        groups: groupByRoom(
-          shown.map((hit) => ({
-            rank: hit.rank,
-            event: hit.result,
-            context: hit.context,
-            editedAway: wasEditedAway(hit, words),
-          }))
-        ),
-        count: roomEvents.count,
-        hidden: results.length - shown.length,
-        nextToken: roomEvents.next_batch,
-      };
+      return projectMessageSearchPage(response.search_categories.room_events, searchTerm);
     },
   });
 };

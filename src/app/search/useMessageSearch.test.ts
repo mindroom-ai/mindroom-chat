@@ -4,7 +4,7 @@ import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
   collapseThreadTitleHits,
   deduplicateResults,
-  dropEditedAwayResults,
+  projectMessageSearchPage,
   type MessageSearchPage,
   type ResultItem,
 } from './useMessageSearch';
@@ -202,8 +202,16 @@ describe('deduplicateResults with a bundled latest edit', () => {
   });
 });
 
-describe('dropEditedAwayResults', () => {
+describe('edits in the message search page', () => {
   beforeAll(() => trustAgentsOfViewer('@reader:example.org'));
+
+  const visible = (results: ISearchResult[], term: string) =>
+    collapseThreadTitleHits({
+      pages: [projectMessageSearchPage({ results, count: results.length }, term)],
+      pageParams: [undefined],
+    }).pages.flatMap(({ groups }) =>
+      groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
+    );
 
   const placeholder = (eventId: string, latest: string) =>
     withLatestEdit(
@@ -219,7 +227,7 @@ describe('dropEditedAwayResults', () => {
       makeSearchResult({ eventId: '$plain', ts: 300, content: { body: 'Thinking about lunch' } }),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'Thinking'))).toEqual(['$still', '$plain']);
+    expect(visible(results, 'Thinking')).toEqual(['$still', '$plain']);
   });
 
   it('drops a hit whose latest edit has the searched word only inside a longer word', () => {
@@ -231,7 +239,7 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'be'))).toEqual([]);
+    expect(visible(results, 'be')).toEqual([]);
   });
 
   it('keeps a hit whose bundled edit another sender made', () => {
@@ -244,7 +252,7 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'Thinking'))).toEqual(['$hit']);
+    expect(visible(results, 'Thinking')).toEqual(['$hit']);
   });
 
   it("keeps an agent's hit whose tool call is on its latest edit, out of its text", () => {
@@ -274,7 +282,7 @@ describe('dropEditedAwayResults', () => {
       working('$person', '@alice:example.org'),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'walrus_count'))).toEqual(['$agent']);
+    expect(visible(results, 'walrus_count')).toEqual(['$agent']);
   });
 
   it('keeps hits it cannot compare: edits, unedited messages and stemmed matches', () => {
@@ -289,12 +297,8 @@ describe('dropEditedAwayResults', () => {
       ),
     ];
 
-    expect(getEventIds(dropEditedAwayResults(results, 'think'))).toEqual([
-      '$edit',
-      '$unedited',
-      '$stemmed',
-    ]);
-    expect(getEventIds(dropEditedAwayResults(results, '  '))).toHaveLength(3);
+    expect(visible(results, 'think')).toEqual(['$edit', '$unedited', '$stemmed']);
+    expect(visible(results, '  ')).toHaveLength(3);
   });
 });
 

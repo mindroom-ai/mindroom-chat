@@ -1,4 +1,4 @@
-import { parseRecallQuery, type RecallQuery } from '../search/recallIndex';
+import type { RecallQuery } from '../search/recallIndex';
 import type { CommandPaletteSource, ExecutableCommandPaletteItem } from './commandPaletteItems';
 import {
   getCommandPaletteSectionLimit,
@@ -30,8 +30,7 @@ export type CommandPaletteLocalSection = {
 
 type Source = Pick<CommandPaletteSource, 'actions' | 'commands' | 'rooms' | 'threads' | 'getUsers'>;
 
-type Options = { source: Source; tab: CommandPaletteTab; searchText: string };
-type SearchOptions = Omit<Options, 'searchText'> & { query: RecallQuery };
+type SearchOptions = { source: Source; tab: CommandPaletteTab; query: RecallQuery };
 
 // The actions and the commands as the one list typed text searches, for as long as both lists
 // keep their identity, so its search index is kept too.
@@ -121,18 +120,17 @@ const gradeOf = (matches: readonly CommandPaletteMatch<ExecutableCommandPaletteI
 };
 
 /**
- * The sections of `tab` that the client fills from what it holds, for `searchText` (trimmed), in
+ * The sections of `tab` that the client fills from what it holds, for `query`, in
  * the order shown. On All, typed text puts the section whose first row matches best first;
  * except for the exact All threads command, ties keep the order threads, rooms, people, actions.
  * Only local rows decide the order, so a section never moves when the server answers. Empty
  * sections are left out, except People for typed text, which the server's directory may still fill.
  */
 export const getCommandPaletteLocalSections = (
-  { tab, searchText, source }: Options,
-  query = parseRecallQuery(searchText)
+  options: SearchOptions
 ): CommandPaletteLocalSection[] => {
-  const options = { tab, source, query };
-  const typed = searchText.length > 0;
+  const { tab, query } = options;
+  const typed = !!query.text;
   // Blank All leads with room history. Typed All keeps the People hit when both rows open
   // the same chat. Only matches that fit in the preferred section can displace the other row.
   const preferred = typed ? 'users' : 'rooms';

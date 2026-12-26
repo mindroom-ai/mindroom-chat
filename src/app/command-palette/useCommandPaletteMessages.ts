@@ -110,21 +110,16 @@ export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
 export type CommandPaletteMessages = {
   status: CommandPaletteMessageStatus;
   /** The first page of hits for the current text, newest first; never an older text's hits. */
-  items: (CommandPaletteMessageItem & {
-    onSelect?: () => void;
-    openRecall?: () => Promise<boolean>;
-  })[];
+  items: (CommandPaletteMessageItem & { openRecall: () => Promise<boolean> })[];
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
 
-/** A hook that searches messages for `text` while `enabled`; the palette calls it every render. */
 export type UseCommandPaletteMessages = (
-  text: string,
-  enabled: boolean,
-  query: RecallQuery
+  query: RecallQuery,
+  enabled: boolean
 ) => CommandPaletteMessages;
 
 /** `text` once it has stayed the same for `delayMs`; emptied text settles at once. */
@@ -150,7 +145,7 @@ export const hasEncryptedRooms = (
  * Messages section is on screen, and reports a newer text as loading instead of showing the
  * hits of an older one; the query it replaces aborts its request.
  */
-export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enabled, query) => {
+export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enabled) => {
   const client = useMatrixClient();
   const userId = client.getUserId();
   const sessionId = useActiveSession()?.sessionId;
@@ -313,12 +308,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
       const text = (isTitle && title) || body;
       const tier = recallTextTier(query, text, isTitle);
       if (query.strict && !tier) continue;
-      const openHit = () => open(roomId, openTarget, { authorize });
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',
         recallRank: { key: rowId, start: 0, ts: event.origin_server_ts, tier, score: 0 },
-        openRecall: openHit,
+        openRecall: () => open(roomId, openTarget, { authorize }),
         senderName:
           getMemberDisplayName(room, event.sender) ??
           getMxIdLocalPart(event.sender) ??
@@ -331,9 +325,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
         snippet: (isTitle && title) || getPlainSnippet(event, content, body, highlights, t),
         highlights,
         timestamp: event.origin_server_ts,
-        onSelect: () => {
-          void openHit();
-        },
       });
     }
     return [...candidates.values()];

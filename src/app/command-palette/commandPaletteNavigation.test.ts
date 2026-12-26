@@ -117,7 +117,9 @@ describe('getCommandPaletteHighlightIndex', () => {
 it('holds shown rows, promotes only a new phrase, and can freeze growth', () => {
   const ranked = [{ id: 'p', lead: true }, { id: 'b' }, { id: 'c' }, { id: 'a' }];
   expect(
-    holdPaletteRows(['a', 'gone', 'b'], ranked, 5, (row) => Number(row.lead ?? false)).map(({ id }) => id)
+    holdPaletteRows(['a', 'gone', 'b'], ranked, 5, (row) => Number(row.lead ?? false)).map(
+      ({ id }) => id
+    )
   ).toEqual(['p', 'a', 'b', 'c']);
   expect(holdPaletteRows(['a', 'b'], ranked, 5, () => 0).map(({ id }) => id)).toEqual([
     'a',

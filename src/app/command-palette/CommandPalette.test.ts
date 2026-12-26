@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RecallQuery } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
@@ -290,7 +291,7 @@ const messageState: { current: CommandPaletteMessages } = {
     openSearchPage: vi.fn(),
   },
 };
-const useMessages = vi.fn((text: string, enabled: boolean): CommandPaletteMessages => {
+const useMessages = vi.fn((text: RecallQuery, enabled: boolean): CommandPaletteMessages => {
   void text;
   void enabled;
   return messageState.current;
@@ -308,7 +309,7 @@ const messageHit = (n: number) => ({
   snippet: `walrus sighting number ${n}`,
   highlights: ['walrus'],
   timestamp: 1_700_000_000_000 + n,
-  onSelect: vi.fn(),
+  openRecall: vi.fn(async () => true),
 });
 
 // What the user directory reports, changed the same way.
@@ -436,7 +437,7 @@ describe('CommandPalette', () => {
   it('opens on the tab it is given, such as Messages from the search shortcut', () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(selectedTab(renderer)).toBe('messages');
-    expect(useMessages).toHaveBeenLastCalledWith('', true, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: '' }), true);
     expect(JSON.stringify(renderer.toJSON())).toContain(
       'Type to search messages in all your rooms.'
     );
@@ -596,14 +597,17 @@ describe('CommandPalette', () => {
   it('asks the server only while messages are on screen', async () => {
     const renderer = renderPalette();
     await type(renderer, 'walrus');
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', true, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'walrus' }), true);
     await press(renderer, 'Tab');
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', false, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'walrus' }),
+      false
+    );
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     expect(selectedTab(renderer)).toBe('messages');
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', true, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'walrus' }), true);
   });
 
   it('shows local results at once, with a spinner beside Messages', async () => {
@@ -654,7 +658,7 @@ describe('CommandPalette', () => {
     await act(async () => renderer.update(paletteElement({ initialTab: 'messages' })));
     expect(selectedId(renderer)).toBe('message:!general:example.org:$hit1');
     await press(renderer, 'Enter');
-    expect(messageState.current.items[0]?.onSelect).toHaveBeenCalledOnce();
+    expect(messageState.current.items[0]?.openRecall).toHaveBeenCalledOnce();
   });
 
   it('lists a thread once on a tab: All drops its title hit beside its row, Messages keeps it', async () => {
@@ -690,8 +694,8 @@ describe('CommandPalette', () => {
     const renderer = renderPalette({
       initialTab: 'messages',
       requestClose,
-      useRecall: (query) =>
-        query
+      useRecall: ({ text }) =>
+        text
           ? {
               items: [{ ...reply, openRecall }],
             }
@@ -705,7 +709,7 @@ describe('CommandPalette', () => {
     expect(selectedId(renderer)).toBe(reply.id);
     await press(renderer, 'ArrowDown');
     await press(renderer, 'Enter');
-    expect(other.onSelect).toHaveBeenCalledOnce();
+    expect(other.openRecall).toHaveBeenCalledOnce();
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
@@ -714,8 +718,8 @@ describe('CommandPalette', () => {
     setMessages({ status: 'done', items: [reply] });
     const renderer = renderPalette({
       initialTab: 'messages',
-      useRecall: (query) =>
-        query
+      useRecall: ({ text }) =>
+        text
           ? {
               items: [reply],
             }
@@ -746,12 +750,12 @@ describe('CommandPalette', () => {
       setMessages({ status: 'done', items: [phrase] });
       const renderer = renderPalette({
         initialTab,
-        useRecall: (query) => (query ? { items } : undefined),
+        useRecall: ({ text }) => (text ? { items } : undefined),
       });
       await type(renderer, 'blue spark');
       expect(optionIds(renderer)[0]).toBe(phrase.id);
       await press(renderer, 'Enter');
-      expect(phrase.onSelect).toHaveBeenCalledOnce();
+      expect(phrase.openRecall).toHaveBeenCalledOnce();
     }
   );
 
@@ -764,7 +768,7 @@ describe('CommandPalette', () => {
     setMessages({ status: 'done' });
     const renderer = renderPalette({
       initialTab: 'messages',
-      useRecall: (text) => (text ? { items: [found], ready: true } : undefined),
+      useRecall: ({ text }) => (text ? { items: [found], ready: true } : undefined),
     });
     await type(renderer, '"blue spark"');
     expect(optionIds(renderer)).toContain(found.id);
@@ -801,7 +805,7 @@ describe('CommandPalette', () => {
 
   it.each([false, true])('pins See all results only when chosen (%s)', async (chosen) => {
     const reply = messageHit(1);
-    let items: typeof reply[] = [];
+    let items: (typeof reply)[] = [];
     const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
     setMessages({ status: 'done' });
     const renderer = renderPalette(props);
@@ -813,7 +817,7 @@ describe('CommandPalette', () => {
     expect(selectedId(renderer)).toBe(chosen ? 'search-page' : reply.id);
     await press(renderer, 'Enter');
     if (chosen) expect(messageState.current.openSearchPage).toHaveBeenCalledWith('walrus');
-    else expect(reply.onSelect).toHaveBeenCalledOnce();
+    else expect(reply.openRecall).toHaveBeenCalledOnce();
   });
 
   it('does not open full message search from an empty Threads query result', async () => {
@@ -822,7 +826,10 @@ describe('CommandPalette', () => {
     await type(renderer, 'walrus');
     await press(renderer, 'Enter');
     expect(selectedId(renderer)).toBeUndefined();
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', false, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'walrus' }),
+      false
+    );
     expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
   });
 
@@ -1128,7 +1135,7 @@ describe('CommandPalette people from the server', () => {
     setPeople({ status: 'done', items: [person] });
     setMessages({ status: 'done' });
     const view = renderPalette({
-      useRecall: (text, enabled) => {
+      useRecall: ({ text }, enabled) => {
         if (!text) return undefined;
         if (!enabled) ready = false;
         return { items: ready ? [reply] : [], ready };
@@ -1439,7 +1446,7 @@ describe('CommandPalette pages and rows that keep it open', () => {
     const reply = messageHit(1);
     let ready = true;
     const props = {
-      useRecall: (text: string, enabled: boolean) =>
+      useRecall: ({ text }: RecallQuery, enabled: boolean) =>
         text && enabled ? { items: ready ? [reply] : [], ready } : undefined,
     };
     setMessages({ status: 'done' });
@@ -1697,13 +1704,13 @@ describe('CommandPalette pages and rows that keep it open', () => {
   it('messages and people are not asked in a page', async () => {
     const renderer = renderPalette();
     await type(renderer, 'theme');
-    expect(useMessages).toHaveBeenLastCalledWith('theme', true, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'theme' }), true);
     expect(usePeople).toHaveBeenLastCalledWith('theme', true);
     await openThemePage(renderer);
-    expect(useMessages).toHaveBeenLastCalledWith('', false, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: '' }), false);
     expect(usePeople).toHaveBeenLastCalledWith('', false);
     await type(renderer, 'drac');
-    expect(useMessages).toHaveBeenLastCalledWith('drac', false, expect.any(Object));
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'drac' }), false);
     expect(usePeople).toHaveBeenLastCalledWith('drac', false);
   });
 });
@@ -1790,7 +1797,7 @@ it('inserts a late whole phrase above a longer word without stealing Enter', asy
   await act(async () => view.update(paletteElement(props)));
   expect(optionIds(view)).toEqual([whole.id, prefix.id, 'search-page']);
   await press(view, 'Enter');
-  expect(prefix.onSelect).toHaveBeenCalledOnce();
+  expect(prefix.openRecall).toHaveBeenCalledOnce();
 });
 
 it('settles weak rows, accepts a late phrase without stealing Enter, and clears a removed target', async () => {
@@ -1828,7 +1835,7 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
   await act(async () => view.update(paletteElement(props)));
   expect(selectedId(view)).toBeUndefined();
   await press(view, 'Enter');
-  expect(other.onSelect).not.toHaveBeenCalled();
+  expect(other.openRecall).not.toHaveBeenCalled();
   await press(view, 'ArrowDown');
   expect(selectedId(view)).toBe(other.id);
 });
