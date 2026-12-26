@@ -3329,6 +3329,7 @@
     "keepOnSide": "Garder sur le côté",
     "swapSides": "Échanger les côtés",
     "expandSide": "Agrandir",
+    "askOnTheSide": "Poser une question dans un chat à côté",
     "restoreSide": "Ouvrir le fil latéral : {{name}}",
     "dropSecond": "Déposer pour ouvrir dans la seconde colonne",
     "newUnknown": "Nouveau",

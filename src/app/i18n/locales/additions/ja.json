@@ -3133,6 +3133,7 @@
     "keepOnSide": "横に残す",
     "swapSides": "左右を入れ替える",
     "expandSide": "拡大",
+    "askOnTheSide": "サイドチャットで質問",
     "restoreSide": "横のスレッドを開く: {{name}}",
     "dropSecond": "ドロップして2列目で開く",
     "newUnknown": "新着",

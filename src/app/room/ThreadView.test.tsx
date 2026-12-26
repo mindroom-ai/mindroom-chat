@@ -693,6 +693,7 @@ describe('a fork draft', () => {
     expect(opened).toBe(true);
     expect(state.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$fork', undefined, {
       replace: true,
+      preserveOverviewOrigin: true,
     });
     focus.mockRestore();
   });
@@ -745,6 +746,7 @@ describe('a fork draft', () => {
     });
     expect(state.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$newFork', undefined, {
       replace: true,
+      preserveOverviewOrigin: true,
     });
   });
 

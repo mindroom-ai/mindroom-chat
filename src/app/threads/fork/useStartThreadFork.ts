@@ -5,6 +5,12 @@ import { navigateToRoomThread } from '../../navigation/threadNavigation';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { currentHistoryLocation } from '../../routes/historyStack';
 import { withSearchParam } from '../../routes/pathUtils';
+import {
+  withRoomThreadExitTargetState,
+  type RoomThreadExitTarget,
+} from '../../routes/roomNavigateState';
+
+type ForkOverviewOrigin = Omit<RoomThreadExitTarget, 'roomId' | 'threadId'>;
 
 /**
  * Opens a fork draft at `ref` in `targetRoomId ?? room.roomId`:
@@ -16,10 +22,10 @@ import { withSearchParam } from '../../routes/pathUtils';
  */
 export const useStartThreadFork = (
   room: Room
-): ((ref: ThreadForkRef, targetRoomId?: string) => void) => {
+): ((ref: ThreadForkRef, targetRoomId?: string, overviewOrigin?: ForkOverviewOrigin) => void) => {
   const { navigatePath, roomPath } = useRoomNavigate();
   return useCallback(
-    (ref: ThreadForkRef, targetRoomId?: string) => {
+    (ref: ThreadForkRef, targetRoomId?: string, overviewOrigin?: ForkOverviewOrigin) => {
       const sourceRoomId = ref.roomId ?? room.roomId;
       const destRoomId = targetRoomId ?? room.roomId;
       const isCrossRoom = sourceRoomId !== destRoomId;
@@ -36,7 +42,16 @@ export const useStartThreadFork = (
                   forkAt: ref.eventId,
                 })
               : withSearchParam(roomPath(roomId, eventId), { threadId, forkAt: ref.eventId }),
-            opts
+            overviewOrigin
+              ? {
+                  ...opts,
+                  state: withRoomThreadExitTargetState(opts?.state, {
+                    ...overviewOrigin,
+                    roomId,
+                    threadId,
+                  }),
+                }
+              : opts
           ),
         location: currentHistoryLocation(),
       });

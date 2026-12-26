@@ -104,6 +104,7 @@ export type RoomViewProps = Omit<
   eventId?: string;
   threadId?: string;
   mainThreadDraftRef?: RoomInputProps['draftAppendRef'];
+  mainThreadFocusRef?: RefObject<(() => void) | undefined>;
   /** The open thread is a fork draft from this message of it (`ThreadView`). */
   forkAt?: string;
   /** Validated cross-room fork draft to show in the thread column (`ThreadView`). */
@@ -120,6 +121,7 @@ export type RoomViewProps = Omit<
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void) => void;
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
   hasKeptThread?: boolean;
   hasPluginPanel?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
@@ -144,6 +146,7 @@ export function RoomView(props: RoomViewProps) {
     forkAt,
     crossRoomFork,
     mainThreadDraftRef,
+    mainThreadFocusRef,
     onExitCrossRoomFork,
     focusEventInRoom,
     entryKey,
@@ -153,6 +156,7 @@ export function RoomView(props: RoomViewProps) {
     isAgentDm = false,
     onThreadLoadError,
     onKeepThread,
+    onAskOnTheSide,
     hasKeptThread,
     hasPluginPanel,
     keepThreadOverview,
@@ -501,7 +505,8 @@ export function RoomView(props: RoomViewProps) {
   const hidden = covered || behindPanel || columnFills || pendingFills;
   // Under the column that fills the page, or with focus inside the beside thread column,
   // typing and Escape go to the column's composer instead.
-  const focusColumn = useRef<() => void>(undefined);
+  const ownFocusColumn = useRef<() => void>(undefined);
+  const focusColumn = mainThreadFocusRef ?? ownFocusColumn;
   const focusComposer = useCallback(
     (evt: KeyboardEvent): boolean => {
       const inColumn =
@@ -517,7 +522,7 @@ export function RoomView(props: RoomViewProps) {
       ReactEditor.focus(editor);
       return true;
     },
-    [behindPanel, columnFills, editor, hidden]
+    [behindPanel, columnFills, editor, focusColumn, hidden]
   );
   useTypeToCompose(focusComposer, composerShown && !behindPanel);
 
@@ -899,6 +904,7 @@ export function RoomView(props: RoomViewProps) {
                   crossRoomFork ? crossRoomFork.forkAt : peekingForwardOnly ? undefined : forkAt
                 }
                 header={threadBanner}
+                onAskOnTheSide={onAskOnTheSide}
                 // The banner's title follows the summaries the thread's own events bring.
                 summaryMap={crossRoomFork ? undefined : timelineProps.summaryMap}
                 onStoreThreadSummary={

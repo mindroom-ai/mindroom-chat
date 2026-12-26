@@ -3133,6 +3133,7 @@
     "keepOnSide": "保留在側邊",
     "swapSides": "交換位置",
     "expandSide": "展開",
+    "askOnTheSide": "在側邊聊天中提問",
     "restoreSide": "開啟側邊討論串：{{name}}",
     "dropSecond": "放開以在第二欄開啟",
     "newUnknown": "新訊息",

@@ -1,6 +1,7 @@
 import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import type { Editor } from 'slate';
+import type { ThreadForkRef } from '../event-store/threads/threadFork';
 import type { CompactThreadLayout } from '../threads/overview/compactRoomSections';
 import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import type { SavedViewsControls } from '../threads/overview/useSavedViewsFacet';
@@ -91,6 +92,7 @@ export type RoomTimelineProps = {
   forkTargetRoom?: Room;
   /** Whether the user can send messages in the destination room; suppresses draft compose prompts when false. */
   canCompose?: boolean;
+  onAskOnTheSide?: (target: ThreadForkRef, selectedText: string) => void;
 };
 
 /**

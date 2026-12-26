@@ -155,6 +155,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   forkTargetRoom?: Room;
   editor: Editor;
   threadId?: string;
+  selectionEnabled?: boolean;
   onOpenThread?: (threadId: string) => void;
   showThreadRepliesInRoom: boolean;
   onStartEdit?: () => void;
@@ -460,6 +461,7 @@ const readQuietMarker = (
 export const useTimelineMessageFeature = ({
   room,
   forkTargetRoom,
+  selectionEnabled,
   editor,
   threadId,
   onOpenThread,
@@ -889,10 +891,33 @@ export const useTimelineMessageFeature = ({
         linkifyOpts: rowLinkifyOpts,
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
+      const selectionThreadId = selectionEnabled && !shelved ? rowThreadId : undefined;
+      const selectionSourceFor = (original: MatrixEvent, owner: string, edit?: MatrixEvent) => {
+        const target = forkTargetFor(original, room.roomId);
+        return {
+          roomId: eventRoom.roomId,
+          threadId: owner,
+          editId: edit?.getId(),
+          eventId:
+            forksAnswered &&
+            !original.isSending() &&
+            !target?.roomId &&
+            eventRoom.roomId === room.roomId
+              ? (target?.eventId ?? '')
+              : '',
+        };
+      };
       const attachmentContent =
         attachmentSend &&
         renderAttachmentSendContent({
           group: attachmentSend,
+          getSelectionSource: selectionThreadId
+            ? (member) =>
+                selectionSourceFor(
+                  member,
+                  member.threadRootId ?? member.getId() ?? selectionThreadId
+                )
+            : undefined,
           room: eventRoom,
           timelineSet,
           openThreadId: threadId,
@@ -1089,6 +1114,11 @@ export const useTimelineMessageFeature = ({
                 </>
               ) : undefined
             }
+            selectionSource={
+              selectionThreadId && !hidden && !attachmentSend
+                ? selectionSourceFor(event, selectionThreadId, editedEvent)
+                : undefined
+            }
             resolvedMessageContent={content}
             replyTiming={replyTiming}
             messageLayout={messageLayout}
@@ -1241,6 +1271,7 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
+      selectionEnabled,
       showThreadRepliesInRoom,
       startFork,
       threadId,

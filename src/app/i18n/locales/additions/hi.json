@@ -3231,6 +3231,7 @@
     "keepOnSide": "बगल में रखें",
     "swapSides": "जगह बदलें",
     "expandSide": "बड़ा करें",
+    "askOnTheSide": "साइड चैट में पूछें",
     "restoreSide": "बगल का थ्रेड खोलें: {{name}}",
     "dropSecond": "दूसरे कॉलम में खोलने के लिए छोड़ें",
     "newUnknown": "नया",

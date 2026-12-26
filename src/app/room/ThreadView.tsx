@@ -107,6 +107,7 @@ export function ThreadView({
   roomHeader,
   summaryMap = NO_SUMMARIES,
   onStoreThreadSummary = ignore,
+  onAskOnTheSide,
 }: {
   room: Room;
   /** In a cross-room fork draft, the room whose thread is previewed (read scope); sends go to `room`. */
@@ -146,6 +147,7 @@ export function ThreadView({
   /** The room page's thread summaries, which the thread's own events bring up to date. */
   summaryMap?: ReadonlyMap<string, ThreadSummaryInfo>;
   onStoreThreadSummary?: RoomTimelineProps['onStoreThreadSummary'];
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
 }) {
   const client = useMatrixClient();
   const editor = useEditor();
@@ -281,13 +283,26 @@ export function ThreadView({
   const { navigateRoomThread } = useRoomNavigate();
   const openFork = useCallback(
     (forkRootId: string) => {
-      navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
+      navigateRoomThread(roomId, forkRootId, undefined, {
+        replace: true,
+        preserveOverviewOrigin: true,
+      });
       return true;
     },
     [navigateRoomThread, roomId]
   );
 
-  const focusConversation = useCallback(() => ReactEditor.focus(editor), [editor]);
+  const focusConversation = useCallback(() => {
+    // Slate can miss a blur while syncing its selection.
+    if (
+      ReactEditor.isFocused(editor) &&
+      ReactEditor.isMounted(editor) &&
+      ReactEditor.findDocumentOrShadowRoot(editor).activeElement !==
+        ReactEditor.toDOMNode(editor, editor)
+    )
+      ReactEditor.blur(editor);
+    ReactEditor.focus(editor);
+  }, [editor]);
   useEffect(() => {
     if (!focusRef) return undefined;
     focusRef.current = composerShown ? focusConversation : undefined;
@@ -348,6 +363,9 @@ export function ThreadView({
                       forkAt={draftForkAt}
                       forkTargetRoom={isCrossRoomDraft ? room : undefined}
                       canCompose={composerShown}
+                      onAskOnTheSide={
+                        composerShown && paneAvailable && !forkFrom ? onAskOnTheSide : undefined
+                      }
                       threadHeader={header}
                       threadHeaderGapAbove={!roomHeader}
                       onThreadLoadError={onThreadLoadError}

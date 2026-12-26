@@ -14,7 +14,7 @@ import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
 import { Box } from 'folds';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
@@ -27,6 +27,7 @@ import { useInert } from '../lib/hooks/useInert';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { useStartThreadFork } from '../threads/fork/useStartThreadFork';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { settingsModalAtom } from '../navigation/settingsModal';
@@ -113,7 +114,12 @@ import {
   isConfirmedMatrixEventId,
   isThreadRouteReady,
 } from '../event-store/threads/threadRouteUtils';
-import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
+import {
+  getSameRoomForkAt,
+  parseCrossRoomForkParams,
+  threadForkDraftId,
+  type ThreadForkRef,
+} from '../event-store/threads/threadFork';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -174,10 +180,15 @@ import {
 } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
-import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import {
+  getRoomInputDraftKey,
+  restoreTextToDraft,
+  roomIdToMsgDraftAtomFamily,
+} from '../composer/roomInputDrafts';
 import { composerOfferAtom } from '../composer/uploadDraftOffers';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
 import { createParagraphElement } from '../editor/utils';
+import { BlockType } from '../editor/types';
 import { confirmedVoiceThreadId as confirmed } from '../composer/RoomInputExtensions';
 import * as swipeCss from './RoomSidePanelSwipe.css';
 
@@ -421,7 +432,10 @@ function RoomContent() {
     setDesktopAccessModal({ roomId });
   }, [roomId, setDesktopAccessModal]);
 
-  const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
+  const origin = useSecondThreadOrigin(client, roomId, threadId);
+  const overviewOrigin = origin?.overview;
+  const startFork = useStartThreadFork(room);
+  const focusMainThread = useRef<() => void>(undefined);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
   const second = useSecondThread({
@@ -815,6 +829,12 @@ function RoomContent() {
                   showRoomName={!!overviewOrigin || kept.roomId !== roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
+                  // Switching rooms can unmount the main fork and discard its staged files.
+                  onAskOnTheSide={
+                    isForkDraft && kept.roomId !== roomId
+                      ? undefined
+                      : (ref, text) => askOnTheSide(ref, text, secondRoom)
+                  }
                   autoFocus={second.focus}
                   verified={second.verified}
                   onClose={closeSecond}
@@ -861,6 +881,40 @@ function RoomContent() {
           });
         }
       : undefined;
+  const askOnTheSide = (target: ThreadForkRef, text: string, sideRoom?: MatrixRoom) => {
+    const source = sideRoom ?? room;
+    const destination = source.roomId;
+    const fromEncryptedMessage = source.hasEncryptionStateEvent()
+      ? { fromEncryptedMessage: true as const }
+      : undefined;
+    const ref = { threadId: target.threadId, eventId: target.eventId };
+    const key = getRoomInputDraftKey(ownUserId, destination, threadForkDraftId(ref));
+    restoreTextToDraft(store, key, [
+      {
+        type: BlockType.BlockQuote,
+        children: text.split(/\r?\n/).map((line) => ({
+          type: BlockType.QuoteLine,
+          children: [{ text: line, ...fromEncryptedMessage }],
+        })),
+      },
+      createParagraphElement(),
+    ]);
+    if (destination === roomId && ref.threadId === threadId && ref.eventId === sameRoomForkAt) {
+      focusMainThread.current?.();
+      return;
+    }
+    const keep = !sideRoom && secondFits ? keepMain : undefined;
+    const openFork = () => {
+      // Preserve the overview scope through the first send when a thread stays beside the fork.
+      startFork(
+        { ...ref, roomId: destination },
+        destination,
+        secondFits && (keep || kept) ? origin?.target : undefined
+      );
+    };
+    if (keep) keep(openFork);
+    else openFork();
+  };
   const secondSurface = shown?.id === 'thread';
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
@@ -1584,6 +1638,7 @@ function RoomContent() {
                     threadId={routedThreadId}
                     forkAt={sameRoomForkAt}
                     mainThreadDraftRef={mainThreadDraftRef}
+                    mainThreadFocusRef={focusMainThread}
                     crossRoomFork={crossRoomFork}
                     onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
                     focusEventInRoom={focusEventInRoom}
@@ -1595,6 +1650,7 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    onAskOnTheSide={panePaused ? undefined : askOnTheSide}
                     hasKeptThread={!!kept}
                     hasPluginPanel={!!pluginPanel}
                     keepThreadOverview={overviewOrigin}

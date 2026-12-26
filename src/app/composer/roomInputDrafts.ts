@@ -146,7 +146,7 @@ const getDraftUserId = (draftKey: string): string | undefined => {
   return typeof userId === 'string' ? userId : undefined;
 };
 
-const isTextNode = (node: Record<string, unknown>): boolean =>
+const isTextNode = (node: Record<string, unknown>): node is { text: string } =>
   typeof node.text === 'string' && !('children' in node);
 
 const isDescendant = (node: unknown): boolean => {
@@ -162,6 +162,15 @@ const isElement = (node: unknown): boolean =>
 
 const asDraft = (stored: unknown): Descendant[] =>
   Array.isArray(stored) && stored.every(isElement) ? (stored as Descendant[]) : [];
+
+const hasEncryptedText = (node: Descendant): boolean =>
+  isTextNode(node)
+    ? node.text !== '' && node.fromEncryptedMessage === true
+    : node.children.some(hasEncryptedText);
+
+/** A draft with an encrypted quote lives only in memory, even under a different key. */
+const draftAtRest = (draft: Descendant[]): Descendant[] | undefined =>
+  draft.some(hasEncryptedText) ? undefined : draft;
 
 const isHomeAskDestination = (value: unknown): value is HomeAskDestination =>
   isRecord(value) &&
@@ -218,11 +227,13 @@ const createDraftEntryAtom = <TDestination>(
       set(valueAtom, entry);
       if (getDraftGeneration(userId) !== generation) return;
       const storage = getSafeLocalStorage();
+      const draft = draftAtRest(entry.draft);
       const keepEntry =
-        entry.draft.length > 0 || (entry.destination !== undefined && hasKeptFiles(draftKey));
-      if (keepEntry) setStorageItemSafe(storage, storageKey, JSON.stringify(entry));
-      // An emptied draft leaves no entry. Where an empty draft goes is kept in memory alone.
-      else if (change.draft !== undefined || Object.keys(change).length === 0) {
+        Boolean(draft?.length) || (entry.destination !== undefined && hasKeptFiles(draftKey));
+      if (keepEntry)
+        setStorageItemSafe(storage, storageKey, JSON.stringify({ ...entry, draft: draft ?? [] }));
+      // Remove old text even when it is no longer safe to write this draft.
+      else if (!draft || change.draft !== undefined || Object.keys(change).length === 0) {
         removeStorageItemSafe(storage, storageKey);
       }
     }
@@ -278,7 +289,8 @@ const createBlockedCaptionAtom = (
         if (stored && stored.raw !== previous?.raw) set(cached, stored);
         return;
       }
-      const raw = update.length ? JSON.stringify(update) : null;
+      const draft = draftAtRest(update);
+      const raw = draft?.length ? JSON.stringify(draft) : null;
       const storage = getSafeLocalStorage();
       const saved =
         currentGeneration() &&
@@ -332,12 +344,8 @@ const createMsgDraftAtom = (
       set(valueAtom, draft);
       set(writtenAtom, draft);
       if (getDraftGeneration(userId) !== generation) return;
-      const storage = getSafeLocalStorage();
-      if (draft.length === 0) {
-        removeStorageItemSafe(storage, storageKey);
-        return;
-      }
-      setStorageItemSafe(storage, storageKey, JSON.stringify(draft));
+      const kept = draftAtRest(draft);
+      writeStoredJson(storageKey, kept?.length ? kept : undefined);
     }
   );
 };
@@ -907,12 +915,14 @@ export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new
 
 /**
  * Whether a composer holds something that only lives in memory, so a page reload would drop it:
- * a staged file, the message being replied to, or a voice message, recorded or being recorded.
- * Typed text is not one: every change is written to localStorage, and the reloaded composer
- * restores it.
+ * an unsent draft containing encrypted quote text, a staged file, a reply, or a recording.
+ * Other typed drafts are kept in localStorage.
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   hasPendingUploadWork(store) ||
+  [...roomIdToMsgDraftAtomFamily.getParams()].some((key) =>
+    store.get(roomIdToMsgDraftAtomFamily(key)).some(hasEncryptedText)
+  ) ||
   [...parkedUploadAtomFamily.getParams()].some(
     (key) => store.get(parkedUploadAtomFamily(key))?.items.length
   ) ||

@@ -120,6 +120,13 @@ const isCodeNode = (node: Node): boolean =>
 export const rangeTouchesCode = (editor: Editor, range: Range): boolean =>
   !Editor.nodes(editor, { at: range, match: isCodeNode }).next().done;
 
+export const rangeTouchesCodeOrQuote = (editor: Editor, range: Range): boolean =>
+  !Editor.nodes(editor, {
+    at: range,
+    match: (node) =>
+      isCodeNode(node) || (Element.isElement(node) && node.type === BlockType.BlockQuote),
+  }).next().done;
+
 const isEmptyBlock = (node: Descendant): boolean =>
   Element.isElement(node) &&
   !INLINE_TYPES.has(node.type) &&

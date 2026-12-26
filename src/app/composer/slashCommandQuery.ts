@@ -6,7 +6,7 @@ import {
 } from '../editor/autocomplete/autocompleteQuery';
 import { readLeadingCommandWord } from '../editor/messageCommand';
 import { BlockType } from '../editor/types';
-import { rangeTouchesCode } from '../editor/utils';
+import { rangeTouchesCodeOrQuote } from '../editor/utils';
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './commands/agentCommands';
 import type { CommandRefusal } from './commands/commandRefusal';
 import type { SlashCommand } from './commands/useCommands';
@@ -20,7 +20,7 @@ export const isSlashCommandQuery = (
   editor: Editor,
   query: AutocompleteQuery<string> | undefined
 ): query is AutocompleteQuery<CommandPrefix> => {
-  if (query?.prefix !== AutocompletePrefix.Command || rangeTouchesCode(editor, query.range))
+  if (query?.prefix !== AutocompletePrefix.Command || rangeTouchesCodeOrQuote(editor, query.range))
     return false;
   const [first] = editor.children;
   if (first && 'type' in first && first.type === BlockType.CodeBlock) return false;
@@ -52,15 +52,20 @@ export const getCommandSuggestions = <T extends { name: string; aliases?: readon
 };
 
 /** The composer's text for a command's arguments: a mention pill reads as its Matrix ID. */
-const argumentText = (nodes: Descendant[], hideCode = false): string =>
+const argumentText = (nodes: Descendant[], maskLiterals = false): string =>
   nodes
     .map((node) => {
       if (Text.isText(node))
-        return hideCode && node.code ? node.text.replace(/\S/g, '\0') : node.text;
-      if (hideCode && (node.type === BlockType.CodeBlock || node.type === BlockType.CodeLine))
+        return maskLiterals && node.code ? node.text.replace(/\S/g, '\0') : node.text;
+      if (
+        maskLiterals &&
+        (node.type === BlockType.CodeBlock ||
+          node.type === BlockType.CodeLine ||
+          node.type === BlockType.BlockQuote)
+      )
         return '\0';
       if (node.type === BlockType.Mention) return node.id;
-      const inner = argumentText(node.children, hideCode);
+      const inner = argumentText(node.children, maskLiterals);
       return node.type === BlockType.Paragraph ? `${inner}\n` : inner;
     })
     .join('');
@@ -103,7 +108,7 @@ export const readActingCommand = (
   const match = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(argumentText(document).trim());
   const command = match?.[1] === undefined ? undefined : commands[match[1]];
   if (!match || !command) return undefined;
-  // Code can be an argument to a typed command, but not any part of the command word.
+  // Code and quotes can be arguments to a typed command, but not part of its command word.
   if (!ACTING_COMMAND_WORD.test(argumentText(document, true).trimStart())) return undefined;
   const args = match[2] ?? '';
   if (args === '' && command.runBare) return { command, run: command.runBare, args };
