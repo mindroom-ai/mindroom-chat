@@ -1,5 +1,5 @@
 import { Avatar, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
-import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import { UnreadBadge } from '../ui/UnreadBadge';
@@ -32,17 +32,14 @@ import * as css from './CommandPalette.css';
 export type CommandPaletteListNote = {
   id: string;
   text: string;
-  busy?: boolean;
 };
 
 export type CommandPaletteListSection = {
-  id: CommandPaletteSectionId | 'history';
+  id: CommandPaletteSectionId | 'related' | 'directory-users';
   title: string;
   items: CommandPaletteItem[];
   /** What to mark in each row that matched typed text, by row ID. */
   marks?: ReadonlyMap<string, CommandPaletteMarks>;
-  /** Lines between the title and the rows. */
-  notes?: CommandPaletteListNote[];
   /** Lines after the rows, so rows already shown stay where they are when one appears. */
   trailingNotes?: CommandPaletteListNote[];
   /** More rows may still arrive: a spinner beside the title. */
@@ -51,16 +48,17 @@ export type CommandPaletteListSection = {
   recentVisits?: { count: number; recentLabel: string; otherLabel: string };
 };
 
-export const countPaletteMatches = ({ id, items }: CommandPaletteListSection): number =>
-  items.filter(
-    (item) => item.kind !== 'search-page' && !(id === 'history' && item.kind === 'action')
-  ).length;
+export const countPaletteMatches = ({ items }: CommandPaletteListSection): number =>
+  items.filter((item) => item.kind !== 'search-page').length;
 
 type CommandPaletteListProps = {
   id: string;
   label: string;
   sections: readonly CommandPaletteListSection[];
   selectedItemId?: string;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+  /** What the person asked to list; another one lets a resting mouse click its new row. */
+  listed?: string;
   onSelect: (item: CommandPaletteItem) => void;
   onHighlight: (itemId: string) => void;
 };
@@ -248,7 +246,6 @@ function PersonAvatar({ item }: { item: PersonItem }) {
 function SectionNote({ note }: { note: CommandPaletteListNote }) {
   return (
     <div className={css.Note} role="presentation" data-note={note.id}>
-      {note.busy && <Spinner size="50" variant="Secondary" />}
       {note.text}
     </div>
   );
@@ -409,13 +406,49 @@ export function CommandPaletteList({
   label,
   sections,
   selectedItemId,
+  scrollRef,
+  listed,
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
+  const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedItemId]);
+  useEffect(() => {
+    if (mouse.current) mouse.current.id = undefined;
+  }, [listed]);
+
+  useEffect(() => {
+    const viewport = scrollRef?.current;
+    if (!viewport) return undefined;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, passive: true };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      // Keep the coordinates so a scroll cannot move the resting mouse highlight.
+      if (mouse.current) mouse.current.id = undefined;
+    };
+    const track = (event: Event) => {
+      if ((event.type === 'scroll' || event.type === 'scrollend') && timer === undefined) return;
+      if (
+        event.type === 'pointerdown' &&
+        !(event.target instanceof Element && event.target.closest('[role=scrollbar]'))
+      )
+        return;
+      end();
+      if (event.type !== 'scrollend') timer = setTimeout(end, 150);
+    };
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'scroll', 'scrollend'])
+      viewport.addEventListener(type, track, options);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [scrollRef]);
 
   return (
     <div id={id} role="listbox" aria-label={label}>
@@ -442,9 +475,6 @@ export function CommandPaletteList({
               )}
               {section.busy && <Spinner size="50" variant="Secondary" />}
             </div>
-            {section.notes?.map((note) => (
-              <SectionNote key={note.id} note={note} />
-            ))}
             {recentVisits && (
               <div
                 id={recentSubgroupId}
@@ -479,11 +509,28 @@ export function CommandPaletteList({
                   data-thread-root={item.kind === 'thread' ? item.threadId : undefined}
                   data-selected={isSelected}
                   data-resolved={item.kind === 'thread' && item.isResolved ? 'true' : undefined}
-                  onPointerMove={(event) => {
-                    if (event.pointerType === 'mouse' && !isSelected) onHighlight(item.id);
+                  onPointerMove={({ pointerType, clientX: x, clientY: y }) => {
+                    const at = mouse.current;
+                    if (pointerType !== 'mouse' || (at && at.x === x && at.y === y)) return;
+                    mouse.current = { id: item.id, x, y };
+                    onHighlight(item.id);
                   }}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onSelect(item)}
+                  onClick={(event) => {
+                    const at = mouse.current;
+                    const pointer = (event?.nativeEvent as PointerEvent | undefined)?.pointerType;
+                    if (
+                      event?.detail &&
+                      (!pointer || pointer === 'mouse') &&
+                      at?.id &&
+                      at.id !== item.id &&
+                      // Click coordinates can lose the fractional part of pointer coordinates.
+                      Math.floor(at.x) === Math.floor(event.clientX) &&
+                      Math.floor(at.y) === Math.floor(event.clientY)
+                    )
+                      return;
+                    onSelect(item);
+                  }}
                 >
                   {isPerson(item) ? (
                     <span className={css.RowAvatar} aria-hidden="true">

@@ -142,6 +142,20 @@ test('the search page lists the titles once, as the current one, and it opens th
   expect(decodeURIComponent(page.url())).not.toContain(last);
 });
 
+test('quotes on the search page follow the current title', async ({ page }) => {
+  await login(page);
+  const quoted = (text: string) =>
+    page.goto(`/home/search/?${new URLSearchParams({ term: `"${text}"`, global: 'true' })}`);
+  const hits = page.locator('article');
+  await quoted('launch roadmap');
+  await expect(hits).toHaveCount(1, { timeout: 30_000 });
+  await expect(hits).toContainText('Launch roadmap: beta in June, launch in July');
+  // An earlier title of the same thread.
+  await quoted('roadmap sketch');
+  await expect(page.getByText('No results found for')).toBeVisible({ timeout: 30_000 });
+  await expect(hits).toHaveCount(0);
+});
+
 test('the palette lists the thread once per tab', async ({ page }) => {
   await login(page);
   await pressPaletteShortcut(page);

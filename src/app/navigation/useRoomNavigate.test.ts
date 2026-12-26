@@ -524,9 +524,15 @@ describe('useRoomNavigate', () => {
           }
         );
         const { getSnapshot, renderer } = renderHookHarness();
-        const replace = { ...optIn, replace: true, state: mocks.location.state };
+        const replace = {
+          ...optIn,
+          replace: true,
+          resolvingRoomEventRoute: true,
+          state: mocks.location.state,
+        };
         getSnapshot().navigateRoomThread(roomB, '$root', eventId, replace);
         expect(lastOptions()).toMatchObject({ replace: true, state: { source: 'mention' } });
+        expect(lastOptions()).not.toHaveProperty('resolvingRoomEventRoute');
         expect(
           getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state })
         ).toBeUndefined();

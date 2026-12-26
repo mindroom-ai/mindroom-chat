@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
@@ -37,6 +37,7 @@ import {
   type ThreadTurnFoldView,
 } from './threadTurnFolds';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
+import type { ThreadReadingMemory } from './roomTimelineScroll';
 
 type TurnRowContext = {
   room: Room;
@@ -181,6 +182,7 @@ type UseThreadTurnFoldsOptions = {
   pinnedIds: ReadonlySet<string>;
   /** The thread's live background jobs, which work on its newest turn (`threadBackgroundJobs`). */
   backgroundState: ThreadBackgroundState | undefined;
+  readingMemory?: ThreadReadingMemory;
 };
 
 /**
@@ -198,6 +200,7 @@ export const useThreadTurnFolds = ({
   isQuietMarker,
   pinnedIds,
   backgroundState,
+  readingMemory,
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
   toggle: (fold: ThreadTurnFold) => void;
@@ -243,7 +246,14 @@ export const useThreadTurnFolds = ({
     viewerId,
   ]);
   // The turns the reader opened, by `ThreadTurnFold.key`.
-  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(
+    () => readingMemory?.recalledTurnKeys ?? new Set()
+  );
+  useLayoutEffect(() => {
+    if (!readingMemory) return;
+    readingMemory.recalledTurnKeys = undefined;
+    readingMemory.openTurnKeys = openKeys;
+  }, [openKeys, readingMemory]);
   const view = useMemo(
     () => viewThreadTurnFolds(folds, (fold) => openKeys.has(fold.key)),
     [folds, openKeys]

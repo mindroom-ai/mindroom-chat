@@ -273,6 +273,27 @@ describe('memory sampler', () => {
     expect(samples()).toHaveLength(4);
   });
 
+  it('mirrors an iOS sample immediately on foreground, only while tracing', () => {
+    native.ios = true;
+    cleanups.push(startMemorySampler());
+    setStatus('recording');
+    setVisibility('hidden');
+    vi.advanceTimersByTime(MEMORY_SAMPLE_INTERVAL_MS * 2);
+    expect(native.recordResourceSample).toHaveBeenCalledTimes(2);
+
+    setVisibility('visible');
+    expect(native.recordResourceSample).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reason: 'interval' })
+    );
+    expect(native.recordResourceSample).toHaveBeenCalledTimes(3);
+
+    setStatus('disabled');
+    setVisibility('hidden');
+    setVisibility('visible');
+    vi.advanceTimersByTime(MEMORY_SAMPLE_INTERVAL_MS);
+    expect(native.recordResourceSample).toHaveBeenCalledTimes(3);
+  });
+
   it('stops with the deep trace, and starting twice runs one sampler', () => {
     const stop = startMemorySampler();
     expect(startMemorySampler()).toBe(stop);
