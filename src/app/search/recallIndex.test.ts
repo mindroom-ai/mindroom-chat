@@ -102,6 +102,23 @@ it('finds the excerpt passage for a late match in an unbroken CJK run', () => {
   expect(index.search('"紅葉"')[0]).toMatchObject({ key: 'reply', start: 700 });
 });
 
+it('does not shift a later passage start when normalization composes across an earlier cut', () => {
+  const text =
+    `${'x'.repeat(699)}ｶﾞ blue `.padEnd(1399, ' filler') + ' blue spark ' + 'tail '.repeat(30);
+  const passages = splitRecallText(text);
+  const index = fixtureIndex();
+  index.put(
+    'reply',
+    text,
+    0,
+    passages.map(({ start }) => start)
+  );
+  const [hit] = index.search('"blue spark"');
+  expect(hit?.start).toBe(1400);
+  const { start, end } = passages.find((passage) => passage.start === hit?.start)!;
+  expect(text.slice(start, end)).toContain('blue spark');
+});
+
 it.each([
   { change: 'shrinks', text: `${'ｶﾞ'.repeat(450)}紅葉`, term: '紅葉' },
   {
