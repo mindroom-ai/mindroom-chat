@@ -14,7 +14,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useAtom, useAtomValue } from 'jotai';
 import { Icon, Icons, Spinner, Text } from 'folds';
 import { IconListSearch } from '@tabler/icons-react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../ui/kit/Button';
 import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
@@ -136,6 +136,7 @@ function ActivityListContent({
   const { t } = useTranslation();
   const auditAvailable = useAgentAuditAvailable();
   const location = useLocation();
+  const navigate = useNavigate();
   const openDestination = useOpenDestination();
   const { activeView, selectView, tab } = useActivityViewTab(variant === 'page');
   const mx = useMatrixClient();
