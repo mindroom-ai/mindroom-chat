@@ -16,8 +16,8 @@ export const Messages = style({
   minBlockSize: 0,
   overflow: 'clip',
   paddingInline: config.space.S400,
-  // The remaining S200 is the message row and avatar's own top padding.
-  paddingBlockStart: `calc(${THREAD_HEADER_BOTTOM_GAP} + ${config.space.S200})`,
+  // The remaining S400 is the message row and avatar's own top padding.
+  paddingBlockStart: `calc(${THREAD_HEADER_BOTTOM_GAP} + ${config.space.S400})`,
 });
 export const Message = style([
   ReadingLayout,
