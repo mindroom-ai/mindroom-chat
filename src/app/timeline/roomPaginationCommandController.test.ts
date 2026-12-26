@@ -1,7 +1,14 @@
 import React from 'react';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, Room, MatrixEvent, type IRoomEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  createClient,
+  Room,
+  MatrixEvent,
+  type IRoomEvent,
+  type MatrixClient,
+  type EventTimeline,
+} from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Direction, RoomEvent } from 'matrix-js-sdk';
@@ -21,7 +28,12 @@ import { useRoomPaginationCommandController } from './roomPaginationCommandContr
 import { useTimelinePagination } from './timelinePaginationController';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
-import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  anchorTimelineWindow,
+  resolveTimelineWindow,
+  type RecalibrateFilterOpts,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 import * as roomUtils from '../matrix/room';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
@@ -84,6 +96,26 @@ const makeTimeline = (events: unknown[]) =>
     getNeighbouringTimeline: () => null,
   }) as never;
 
+const anchored = (
+  linkedTimelines: EventTimeline[],
+  start = 0,
+  end = 1,
+  live = false
+): Timeline => ({
+  linkedTimelines,
+  window: anchorTimelineWindow(
+    linkedTimelines.flatMap((part) => part.getEvents()),
+    { start, end },
+    live
+  ),
+});
+
+const shownIds = (timeline: Timeline, live = false) => {
+  const rows = timeline.linkedTimelines.flatMap((part) => part.getEvents());
+  const { start, end } = resolveTimelineWindow(timeline.window, rows, live, 50);
+  return rows.slice(start, end).map((row) => row.getId());
+};
+
 const makePaginationRoom = (seed?: 'live' | 'detached') => {
   const userId = '@alice:example.org';
   const mx = createClient({ baseUrl: 'http://127.0.0.1:1', userId, timelineSupport: true });
@@ -102,7 +134,7 @@ const makePaginationRoom = (seed?: 'live' | 'detached') => {
   const first = seed === 'detached' ? timelineSet.addTimeline() : live;
   const loaded = message(3);
   if (seed) timelineSet.addEventsToTimeline([loaded], true, false, first, 'before');
-  const initial = { linkedTimelines: [first], range: { start: 0, end: 1 } };
+  const initial = anchored([first], 0, 1, seed === 'live');
   const cacheHit = {
     status: 'cache-hit',
     events: [message(2), message(1)],
@@ -192,9 +224,10 @@ const mountRoomPagination = async (
 const makeBackSentinelWindow = () => {
   let reachBackEdge!: () => void;
   function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
-    const { linkedTimelines, range } = timeline;
+    const { linkedTimelines } = timeline;
     const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
     const rowsRef = useLatestRef(rows);
+    const range = resolveTimelineWindow(timeline.window, rows, true, 50);
     // There is no cached history. The short window's back sentinel, if mounted, is in view.
     const showBack = range.start > 0 || canPageRoom(linkedTimelines[0], Direction.Backward);
     const scroller = {
@@ -209,6 +242,9 @@ const makeBackSentinelWindow = () => {
     const { paginator, settledRoomPage } = useRoomWindowPaginator({
       alive: () => true,
       roomRows: rows,
+      loadedRows: rows,
+      timeline,
+      liveTimelineLinked: true,
       roomRowsRef: rowsRef,
       activeTimelineRange: range,
       activeRangeRef: useLatestRef(range),
@@ -274,7 +310,7 @@ describe('useRoomPaginationCommandController', () => {
       const linkedTimelines = getLinkedTimelines(first);
       expect(linkedTimelines).toEqual([first, live]);
       expect(timelineSet.getTimelines()).toContain(first);
-      relinked = { linkedTimelines, range: { start: 0, end: backfill.length + 1 } };
+      relinked = anchored(linkedTimelines, 0, backfill.length + 1, true);
       if (renderedRelink) page.show(relinked);
     }
 
@@ -316,7 +352,9 @@ describe('useRoomPaginationCommandController', () => {
         '$4',
         '$5',
       ]);
-      expect(page.view.timeline.range).toEqual({ start: renderedRelink ? 1 : 2, end: 5 });
+      expect(shownIds(page.view.timeline, true)).toEqual(
+        renderedRelink ? ['$2', '$3', '$4', '$5'] : ['$3', '$4', '$5']
+      );
       expect(first.getPaginationToken(Direction.Backward)).toBeNull();
       expect(page.setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
     }
@@ -338,11 +376,10 @@ describe('useRoomPaginationCommandController', () => {
       expect(timelineSet.getTimelines()).toContain(first);
     } else {
       await room.addLiveEvents([message(4)], { addToState: false });
-      page.show({ ...initial, range: { start: 0, end: 2 } });
     }
     finish(cacheHit);
     await act(() => work);
-    expect(page.view.timeline).toEqual({ ...initial, range: { start: 2, end: ids.length } });
+    expect(shownIds(page.view.timeline, seed === 'live')).toEqual(ids.slice(2));
     expect(timelineIds(first)).toEqual(ids);
     expect(page.setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
   });
@@ -385,9 +422,7 @@ describe('useRoomPaginationCommandController', () => {
       expect(page.view.timeline).toBe(shown);
       expect(page.setRoomHasMoreCachedBack).not.toHaveBeenCalled();
     } else {
-      expect(page.view.timeline).toEqual({ ...initial, range: { start: 2, end: 3 } });
-      const { start, end } = page.view.timeline.range;
-      expect(timelineIds(first).slice(start, end)).toEqual(['$3']);
+      expect(shownIds(page.view.timeline)).toEqual(['$3']);
       expect(page.setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
     }
   });
@@ -475,7 +510,7 @@ describe('useRoomPaginationCommandController', () => {
 
       expect(room.findEventById('$0')).toBeUndefined();
       expect(timelineIds(first)).toEqual(['$1', '$2', '$3']);
-      expect(page.view.timeline.range).toEqual({ start: 2, end: 3 });
+      expect(shownIds(page.view.timeline)).toEqual(['$3']);
       expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(2);
     }
   );
@@ -497,15 +532,10 @@ describe('useRoomPaginationCommandController', () => {
     const finishSnapshot = deferCacheSnapshot();
     const { Window, reachBackEdge } = makeBackSentinelWindow();
     const { view, show, paginate, unmount, setRoomHasMoreCachedBack, persistRoomEventCache } =
-      await mountRoomPagination(
-        mx,
-        room,
-        { linkedTimelines: [older], range: { start: 0, end: 1 } },
-        Window
-      );
+      await mountRoomPagination(mx, room, anchored([older]), Window);
     try {
       const forward = paginate(false);
-      const liveWindow = { linkedTimelines: [live], range: { start: 0, end: 1 } };
+      const liveWindow = anchored([live], 0, 1, true);
       show(liveWindow);
       act(() => reachBackEdge());
       await act(() => forward);
@@ -524,10 +554,10 @@ describe('useRoomPaginationCommandController', () => {
       expect(room.findEventById('$0')).toBeUndefined();
 
       // The page settle retries via the mounted sentinel, without a direct pagination command.
-      expect(view.timeline.range).toEqual({ start: 2, end: 3 });
+      expect(shownIds(view.timeline, true)).toEqual(['$3']);
       expect(view.timeline.linkedTimelines).toEqual([older, live]);
       act(() => reachBackEdge());
-      expect(view.timeline.range).toEqual({ start: 0, end: 3 });
+      expect(shownIds(view.timeline, true)).toEqual(['$1', '$2', '$3']);
       expect(view.timeline.linkedTimelines.flatMap(timelineIds)).toEqual(['$1', '$2', '$3']);
       expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(1);
       expect(fetch).toHaveBeenCalledTimes(1);
@@ -565,10 +595,11 @@ describe('useRoomPaginationCommandController', () => {
           chunk: [message(1).event as IRoomEvent],
         });
       loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
-      const { view, show, paginate, unmount } = await mountRoomPagination(mx, room, {
-        linkedTimelines: [live],
-        range: { start: 0, end: 1 },
-      });
+      const { view, show, paginate, unmount } = await mountRoomPagination(
+        mx,
+        room,
+        anchored([live])
+      );
       try {
         let pending!: Promise<void>;
         await act(async () => {
@@ -576,10 +607,7 @@ describe('useRoomPaginationCommandController', () => {
         });
         expect(fetch).toHaveBeenCalledTimes(1);
         const back = edge === 'back';
-        const focused = {
-          linkedTimelines: [older],
-          range: back ? { start: 0, end: 2 } : { start: 2, end: 4 },
-        };
+        const focused = back ? anchored([older], 0, 2) : anchored([older], 2, 4);
         show(focused);
         await act(async () => {
           reply.resolve({
@@ -596,7 +624,7 @@ describe('useRoomPaginationCommandController', () => {
         // At the back, the front is still outside the window. One request must fetch older rows.
         await act(() => paginate(back));
         expect(view.timeline.linkedTimelines).toEqual([older, live]);
-        expect(view.timeline.range).toEqual(back ? { start: 1, end: 3 } : { start: 2, end: 4 });
+        expect(shownIds(view.timeline, true)).toEqual(back ? ['$2', '$3'] : ['$4', '$5']);
         expect(view.timeline.linkedTimelines.flatMap(timelineIds)).toEqual(
           back ? ['$1', '$2', '$3', '$4', '$5', '$6', '$7'] : ['$2', '$3', '$4', '$5', '$6', '$7']
         );
@@ -609,10 +637,7 @@ describe('useRoomPaginationCommandController', () => {
 
   it('joins and clears an active backward pagination', async () => {
     const timeline = makeTimeline([makeRoomEvent('$loaded')]);
-    const initialTimeline: Timeline = {
-      linkedTimelines: [timeline],
-      range: { start: 0, end: 1 },
-    };
+    const initialTimeline: Timeline = anchored([timeline]);
     let callback: ((backwards: boolean) => Promise<void>) | undefined;
     let renderer: ReactTestRenderer | undefined;
     let rejectSnapshot: ((reason?: unknown) => void) | undefined;
@@ -702,10 +727,7 @@ describe('useRoomPaginationCommandController', () => {
   it('uses a bounded interactive cache page size when the preload target is large', async () => {
     const loaded = makeRoomEvent('$loaded');
     const timeline = makeTimeline([loaded]);
-    const initialTimeline: Timeline = {
-      linkedTimelines: [timeline],
-      range: { start: 0, end: 1 },
-    };
+    const initialTimeline: Timeline = anchored([timeline]);
     let callback: ((backwards: boolean) => Promise<void>) | undefined;
     let renderer: ReactTestRenderer | undefined;
 
@@ -782,10 +804,7 @@ describe('useRoomPaginationCommandController', () => {
     const older = makeRoomEvent('$older');
     const timelineEvents: unknown[] = [root, reply];
     const timeline = makeTimeline(timelineEvents);
-    const initialTimeline: Timeline = {
-      linkedTimelines: [timeline],
-      range: { start: 10, end: 20 },
-    };
+    const initialTimeline = anchored([timeline], 0, 2);
     let callback: ((backwards: boolean) => Promise<void>) | undefined;
     let recalibratedTimeline: Timeline | undefined;
     let renderer: ReactTestRenderer | undefined;
@@ -862,11 +881,10 @@ describe('useRoomPaginationCommandController', () => {
 
     renderer?.unmount();
 
-    // The classic rows keep the window's first row (placeClassicWindow): the page's thread
-    // replies, which the cache keeps apart, join above it too.
+    // Rows added above do not change which events the window anchors to.
     expect(timelineEvents).toEqual([older, root, reply]);
     expect(recalibratedTimeline?.linkedTimelines).toEqual([timeline]);
-    expect(recalibratedTimeline?.range).toEqual({ start: 10, end: 20 });
+    expect(recalibratedTimeline?.window).toBe(initialTimeline.window);
   });
 
   it('keeps cached thread replies in the classic room timeline', async () => {
@@ -875,10 +893,7 @@ describe('useRoomPaginationCommandController', () => {
     const olderReply = makeRoomEvent('$older-reply', '$older-root');
     const timelineEvents: unknown[] = [root];
     const timeline = makeTimeline(timelineEvents);
-    const initialTimeline: Timeline = {
-      linkedTimelines: [timeline],
-      range: { start: 1, end: 1 },
-    };
+    const initialTimeline = anchored([timeline]);
     let callback: ((backwards: boolean) => Promise<void>) | undefined;
     let renderer: ReactTestRenderer | undefined;
 
@@ -1010,7 +1025,7 @@ describe('useRoomPaginationCommandController', () => {
         setTimeline: vi.fn(),
         threadId: undefined,
         threadIdRef: { current: undefined },
-        timeline: { linkedTimelines: [timeline], range: { start: 0, end: 1 } },
+        timeline: anchored([timeline]),
       });
       return null;
     }
@@ -1075,7 +1090,7 @@ describe('useRoomPaginationCommandController', () => {
         setTimeline: vi.fn(),
         threadId: undefined,
         threadIdRef: { current: undefined },
-        timeline: { linkedTimelines: [timeline], range: { start: 0, end: 1 } },
+        timeline: anchored([timeline]),
       });
       return null;
     }
@@ -1111,10 +1126,7 @@ describe('network back-pagination persist point (ISSUE-207 P3.3)', () => {
       setPaginationToken: vi.fn(),
       getNeighbouringTimeline: () => null,
     } as never;
-    const initialTimeline: Timeline = {
-      linkedTimelines: [timelineObj],
-      range: { start: 0, end: 1 },
-    };
+    const initialTimeline: Timeline = anchored([timelineObj]);
     let callback: ((backwards: boolean) => Promise<void>) | undefined;
     let renderer: ReactTestRenderer | undefined;
 
@@ -1218,7 +1230,7 @@ it.each([
     });
     loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
     const facade = createEnginePersistFacade({ sessionId });
-    const timeline = { linkedTimelines: [edge], range: { start: 0, end: 1 } };
+    const timeline = anchored([edge]);
     const filterOptsRef = {
       current: app
         ? {
@@ -1296,7 +1308,7 @@ it('fences an old page after clear and saves a new page in the same mounted view
   const first = room.getLiveTimeline();
   first.setPaginationToken('before-token', Direction.Backward);
   const events = first.getEvents();
-  const timeline = { linkedTimelines: [first], range: { start: 0, end: 1 } };
+  const timeline = anchored([first]);
   const facade = createEnginePersistFacade({ sessionId });
   let release!: () => void;
   let nextId = '$old';
@@ -1335,7 +1347,6 @@ it('fences an old page after clear and saves a new page in the same mounted view
       normalThreadRecordMap: new Map(),
       onStoreThreadSummary: vi.fn<() => void>(),
       room,
-      roomThreadFilterActive: false,
       scrollRef: { current: null },
       scrollToBottomRef: { current: { count: 0, smooth: false } },
       setSupplementalThreadEvents: vi.fn(),

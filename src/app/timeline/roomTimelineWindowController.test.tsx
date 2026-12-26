@@ -12,7 +12,7 @@ import { useRoomTimelineWindowController } from './roomTimelineWindowController'
 type HookProps = Pick<
   Parameters<typeof useRoomTimelineWindowController>[0],
   'eventId' | 'threadFilterState' | 'mode'
->;
+> & { rows?: MatrixEvent[]; filteredRoomThreadActive?: boolean };
 
 afterEach(cleanup);
 
@@ -31,31 +31,44 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
     event,
     absoluteIndex,
   }));
+  const timeline = {
+    linkedTimelines: [],
+    window: { anchors: renderableEvents.slice(1), followEnd: false },
+  };
   const getThreads = vi.spyOn(room, 'getThreads');
   const { result, rerender } = renderHook<
     ReturnType<typeof useRoomTimelineWindowController>,
     HookProps
   >(
-    ({ eventId, threadFilterState, mode }) =>
+    ({
+      eventId,
+      threadFilterState,
+      mode,
+      rows = renderableEvents,
+      filteredRoomThreadActive = false,
+    }) =>
       useRoomTimelineWindowController({
         mode,
         currentUserId: userId,
         eventId,
         threadFilterState,
         normalThreadRecordMap: new Map([[root, record]]),
-        filteredRoomThreadActive: false,
+        filteredRoomThreadActive,
         filteredRoomOverviewOrderActive: false,
         overviewRefreshCounter: 0,
         overviewThreadRootIds: [],
         renderableEventEntries,
-        renderableEvents,
+        renderableEvents: rows,
         room,
         roomSurfaceEventEntries: renderableEventEntries,
         roomThreadListThreads: [],
         prefetchDepth: 2,
+        roomEntryCount: 2,
+        classic: false,
+        liveTimelineLinked: false,
         threadReplyCountMap: new Map(),
         threadResolutionMap: new Map(),
-        timeline: { linkedTimelines: [], range: { start: 1, end: 2 } },
+        timeline,
       }),
     {
       initialProps: {
@@ -66,7 +79,10 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
     }
   );
   expect(result.current.threadFilteredEvents).toBe(renderableEvents);
-  expect(result.current.activeTimelineRange).toEqual({ start: 1, end: 2 });
+  const { start, end } = result.current.activeTimelineRange;
+  expect(result.current.threadFilteredEvents.slice(start, end).map((row) => row.getId())).toEqual([
+    '$sage',
+  ]);
   expect(result.current.naturalHiddenThreadRootIds).toEqual(new Set([root]));
 
   expect(getThreads).toHaveBeenCalled();
@@ -101,4 +117,25 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
     mode: 'rows-and-prewarm',
   });
   expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
+
+  const rerenderRows = (rows: MatrixEvent[], filteredRoomThreadActive = false) =>
+    rerender({
+      eventId: undefined,
+      threadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+      mode: 'rows',
+      rows,
+      filteredRoomThreadActive,
+    });
+  const shown = () => {
+    const {
+      activeTimelineRange: { start, end },
+      threadFilteredEvents,
+    } = result.current;
+    return threadFilteredEvents.slice(start, end).map((row) => row.getId());
+  };
+  const reordered = [...renderableEvents].reverse();
+  rerenderRows(reordered);
+  expect(shown()).toEqual(['$sage']);
+  rerenderRows(reordered, true);
+  expect(shown()).toEqual(['$sage', '$lavender']);
 });

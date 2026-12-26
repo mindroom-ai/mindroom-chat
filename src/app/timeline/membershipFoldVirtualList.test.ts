@@ -2,7 +2,11 @@
 import { Virtualizer } from '@tanstack/react-virtual';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
-import { getRangeWithoutRow, type TimelineRange } from '../event-store/timeline/timelinePagination';
+import {
+  anchorTimelineWindow,
+  resolveTimelineWindow,
+  type TimelineRange,
+} from '../event-store/timeline/timelinePagination';
 import {
   planMembershipFolds,
   projectRoomRows,
@@ -92,7 +96,8 @@ const roomList = (initial: {
   compact?: boolean;
   leadingTilePx?: number;
 }) => {
-  let { loaded, stateRange } = initial;
+  let { loaded } = initial;
+  const window = anchorTimelineWindow(loaded, initial.stateRange, true);
   const leadingOffset = initial.leadingTilePx === undefined ? 0 : 1;
   const openIds = new Set<string>();
   const pinnedIds = new Set<string>();
@@ -163,7 +168,10 @@ const roomList = (initial: {
       loaded.map((event, absoluteIndex) => ({ event, absoluteIndex })),
       view
     );
-    const range = rowRangeOfLoaded(projection, stateRange);
+    const range = rowRangeOfLoaded(
+      projection,
+      resolveTimelineWindow(window, loaded, true, loaded.length)
+    );
     windowRows = projection.rows.slice(range.start, range.end);
     roomRowsRef.current = projection.rows;
     activeRangeRef.current = range;
@@ -253,22 +261,18 @@ const roomList = (initial: {
     },
     /** The event leaves the loaded rows (redacted, say), and the state's window with it. */
     remove: (id: string) => {
-      const index = loaded.findIndex((event) => event.getId() === id);
       loaded = loaded.filter((event) => event.getId() !== id);
-      stateRange = getRangeWithoutRow(stateRange, index);
       view = undefined;
     },
     /** An event lands among the loaded rows, before the event `id`, inside the state's window. */
     insertBefore: (id: string, event: MatrixEvent) => {
       const index = loaded.findIndex((row) => row.getId() === id);
       loaded = [...loaded.slice(0, index), event, ...loaded.slice(index)];
-      stateRange = { start: stateRange.start, end: stateRange.end + 1 };
       view = undefined;
     },
     /** A page of history: its rows before the loaded ones, the state's window on the same rows. */
     prependHistory: (older: MatrixEvent[]) => {
       loaded = [...older, ...loaded];
-      stateRange = { start: stateRange.start + older.length, end: stateRange.end + older.length };
       view = undefined;
     },
     /** An event that decrypts in place: the same event of the loaded rows, as another type. */

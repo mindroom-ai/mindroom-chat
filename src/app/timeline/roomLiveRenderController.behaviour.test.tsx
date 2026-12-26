@@ -102,7 +102,6 @@ type Scenario = {
   atLiveEnd?: boolean;
   /** How far the reader is above the bottom of the scroll area, in px. */
   fromBottom?: number;
-  filterActive?: boolean;
   hideActivity?: boolean;
   unreadInfo?: RoomUnreadInfo;
   /** Row IDs of the open thread. */
@@ -115,8 +114,8 @@ type Scenario = {
 
 type Listener = (...args: unknown[]) => void;
 
-/** The window every `setTimeline` updater is applied to: rows 0 to 10 of the room. */
-const BASE_WINDOW: Timeline = { linkedTimelines: [], range: { start: 0, end: 10 } };
+/** The window every `setTimeline` updater is applied to: an open live room. */
+const BASE_WINDOW: Timeline = { linkedTimelines: [], window: { anchors: [], followEnd: true } };
 
 const renderers: ReactTestRenderer[] = [];
 
@@ -196,7 +195,6 @@ const renderController = (scenario: Scenario = {}) => {
       normalThreadRecordMap: new Map(),
       onStoreThreadSummary,
       room,
-      roomThreadFilterActive: scenario.filterActive ?? false,
       scrollRef: { current: scrollArea },
       scrollToBottomRef,
       setSupplementalThreadEvents,
@@ -253,18 +251,17 @@ const renderController = (scenario: Scenario = {}) => {
     echoStatusChanged: (event: MatrixEvent) =>
       emit(RoomEvent.LocalEchoUpdated, event, room, event.getId(), EventStatus.SENDING),
     pin: () => ({ ...scrollToBottomRef.current }),
-    /** The range each `setTimeline` call leaves; every call hands out a new window object. */
-    ranges: () =>
+    /** A repaint re-reads the SDK rows and never edits the mounted anchors. */
+    repaints: () =>
       setTimeline.mock.calls.map(([update]) => {
         const next = typeof update === 'function' ? update(BASE_WINDOW) : update;
         expect(next).not.toBe(BASE_WINDOW);
-        return next.range;
+        expect(next.window).toBe(BASE_WINDOW.window);
       }),
   };
 };
 
 const NO_PIN = { count: 0, smooth: false };
-const UNCHANGED = { start: 0, end: 10 };
 
 describe('useRoomLiveRenderController, room view', () => {
   it.each([MINDROOM_THREAD_LINK, 'm.room.encrypted'])(
@@ -285,7 +282,7 @@ describe('useRoomLiveRenderController, room view', () => {
       echo.setStatus(null);
       view.echoStatusChanged(echo);
       expect(markMainTimelineAsRead).not.toHaveBeenCalled();
-      expect(view.ranges()).toEqual([]);
+      expect(view.repaints()).toHaveLength(0);
       expect(view.pin()).toEqual(NO_PIN);
     }
   );
@@ -299,7 +296,7 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(markMainTimelineAsRead).toHaveBeenCalledTimes(1);
     expect(markMainTimelineAsRead).toHaveBeenCalledWith(view.mx, ROOM_ID, true);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
-    expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
@@ -333,7 +330,7 @@ describe('useRoomLiveRenderController, room view', () => {
       scrollTo: false,
     });
     // The reader still follows the live end, so the row comes in and the view follows it.
-    expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
@@ -386,7 +383,7 @@ describe('useRoomLiveRenderController, room view', () => {
       expect.objectContaining({ summaryText: 'Older summary', eventId: '$summary-1' }),
     ]);
     // The thread's card changes; no room row comes in.
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
   });
@@ -408,7 +405,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arrive(summaryNotice('$summary-blank', ' '), true);
 
     expect(view.onStoreThreadSummary).not.toHaveBeenCalled();
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
   });
 
   it('only repaints for a live redaction', () => {
@@ -417,7 +414,7 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(redactionOf('$redaction', READ_UP_TO), true);
 
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual(NO_PIN);
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
@@ -431,7 +428,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arrive(threadReply('$thread-reply-2'), true);
 
     expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
   });
@@ -442,7 +439,7 @@ describe('useRoomLiveRenderController, room view', () => {
       const c = renderController({ fromBottom });
       c.arrive(threadReply('$neighbor'), true);
       c.arrive(makeEvent('$main'), true);
-      expect(c.ranges()).toEqual([UNCHANGED, { start: 0, end: 11 }]);
+      expect(c.repaints()).toHaveLength(2);
       expect(c.pin()).toEqual(NO_PIN);
     }
   );
@@ -491,7 +488,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arrive(threadReply('$thread-reply-2'), true);
 
     expect(view.pin()).toEqual(NO_PIN);
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
   });
 
   it('only repaints for a live message while the window stops short of the live end', () => {
@@ -499,17 +496,8 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(makeEvent('$news'), true);
 
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual(NO_PIN);
-  });
-
-  it('repaints instead of growing while a thread filter is active', () => {
-    const view = renderController({ filterActive: true });
-
-    view.arrive(makeEvent('$news'), true);
-
-    expect(view.ranges()).toEqual([UNCHANGED]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it('grows the window once for a thread root that the thread timeline takes too', () => {
@@ -520,7 +508,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arriveOn(root, 'room');
     view.arriveOn(root, 'thread');
 
-    expect(view.ranges()).toEqual([{ start: 0, end: 11 }, UNCHANGED]);
+    expect(view.repaints()).toHaveLength(2);
   });
 
   it('grows the window but leaves a reader 100 px above the bottom in place', () => {
@@ -528,7 +516,7 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(makeEvent('$news'), true);
 
-    expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual(NO_PIN);
   });
 
@@ -537,7 +525,7 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(reactionTo('$reaction', READ_UP_TO), true);
 
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual(NO_PIN);
   });
 
@@ -554,7 +542,7 @@ describe('useRoomLiveRenderController, room view', () => {
 
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
-    expect(view.ranges()).toEqual([UNCHANGED, UNCHANGED, UNCHANGED]);
+    expect(view.repaints()).toHaveLength(3);
 
     // A message the reader does not see still marks where the unread part starts.
     view.arrive(makeEvent('$news'), true);
@@ -585,7 +573,7 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
 
     view.arrive(editOf('$edit-long', '$short'), true);
-    expect(view.ranges()).toEqual([{ start: 0, end: 11 }, UNCHANGED]);
+    expect(view.repaints()).toHaveLength(2);
     expect(view.pin()).toEqual({ count: 2, smooth: false, followGrowth: true });
   });
 
@@ -594,7 +582,7 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(editOf('$edit-long', READ_UP_TO), true);
 
-    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.repaints()).toHaveLength(1);
     expect(view.pin()).toEqual(NO_PIN);
   });
 
@@ -631,7 +619,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.echoAdded(echo);
     view.echoStatusChanged(echo);
 
-    expect(view.ranges()).toEqual([UNCHANGED, UNCHANGED]);
+    expect(view.repaints()).toHaveLength(2);
     expect(view.pin()).toEqual(NO_PIN);
   });
 
@@ -891,7 +879,7 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
       on: vi.fn(),
       removeListener: vi.fn(),
     } as unknown as MatrixClient;
-    let state = { linkedTimelines: [], range: { start: 0, end: 5 } } as unknown as Timeline;
+    let state = BASE_WINDOW;
     const setTimeline = vi.fn<(update: SetStateAction<Timeline>) => void>((update) => {
       state = typeof update === 'function' ? update(state) : update;
     });
@@ -924,7 +912,6 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
         normalThreadRecordMap: new Map(),
         onStoreThreadSummary: vi.fn<() => void>(),
         room,
-        roomThreadFilterActive: false,
         scrollRef: { current: scrollArea },
         scrollToBottomRef: { current: { count: 0, smooth: false } },
         setTimeline,
@@ -955,7 +942,7 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
     });
     expect(setTimeline).toHaveBeenCalledTimes(1);
 
-    // Passive peek also defers grow() updates and flushes exact range growth once on commit.
+    // Passive peek also coalesces new-message repaints until commit.
     setTimeline.mockClear();
     act(() => renderer.update(<Harness passive />));
     act(() => {
@@ -969,6 +956,6 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
     expect(setTimeline).not.toHaveBeenCalled();
     act(() => renderer.update(<Harness passive={false} />));
     expect(setTimeline).toHaveBeenCalledTimes(1);
-    expect(state.range).toEqual({ start: 0, end: 7 });
+    expect(state.window).toBe(BASE_WINDOW.window);
   });
 });

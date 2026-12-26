@@ -6,25 +6,19 @@ import {
   useRoomTimelineNavigationController,
   type RoomTimelineNavigationControllerOptions,
 } from './roomTimelineNavigationController';
-import { placeClassicWindow } from './roomTimelineClassicRows';
-import type { Timeline } from '../event-store/timeline/timelinePagination';
+import { resolveTimelineWindow, type Timeline } from '../event-store/timeline/timelinePagination';
 
 type Controller = ReturnType<typeof useRoomTimelineNavigationController>;
 
 const renderController = (overrides: Partial<RoomTimelineNavigationControllerOptions>) => {
   const options: RoomTimelineNavigationControllerOptions = {
     handleOpenEvent: vi.fn(),
-    hideMembershipEvents: false,
-    hideNickAvatarEvents: false,
-    ignoredUsersSet: new Set(),
     navigateRoom: vi.fn(),
     navigateRoomThread: vi.fn(),
     room: { roomId: '!room:example.org' } as Room,
-    prefetchDepth: 0,
     scrollToBottomRef: { current: { count: 0, smooth: true } },
     setAtBottom: vi.fn(),
     setTimeline: vi.fn(),
-    showHiddenEvents: false,
     threadId: '$root',
     ...overrides,
   };
@@ -55,24 +49,15 @@ describe('useRoomTimelineNavigationController', () => {
         })
     );
     await room.addLiveEvents(events, { addToState: false });
-    const range = { start: 0, end: 3 };
-    const previous = {
-      source: range,
-      range,
-      chain: [room.getLiveTimeline()],
-      firstRowId: '$a',
-    };
     // Room history has three rows; Classic adds two inline replies after the root.
     const rows = [
       ...events,
       ...['$reply1', '$newest'].map((eventId) => new MatrixEvent({ event_id: eventId })),
-    ].map((event, absoluteIndex) => ({ event, absoluteIndex }));
+    ];
     let jumped: Timeline | undefined;
     const { controller } = renderController({
       room,
       threadId: undefined,
-      showThreadRepliesInRoom: true,
-      prefetchDepth: 3,
       setTimeline: (next) => {
         if (typeof next !== 'function') jumped = next;
       },
@@ -81,8 +66,8 @@ describe('useRoomTimelineNavigationController', () => {
     controller.handleJumpToLatest();
 
     if (!jumped) throw new Error('Jump did not set a room window');
-    const placed = placeClassicWindow(previous, jumped, rows, 3);
-    expect(rows.slice(placed.start, placed.end).map(({ event }) => event.getId())).toEqual([
+    const placed = resolveTimelineWindow(jumped.window, rows, true, 3, true);
+    expect(rows.slice(placed.start, placed.end).map((event) => event.getId())).toEqual([
       '$root',
       '$reply1',
       '$newest',

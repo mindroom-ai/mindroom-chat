@@ -63,8 +63,7 @@ import {
   canPageRoom,
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
-  useWindowHoldsWholeFolds,
-  useWindowKeepsNewestRow,
+  useCommitRoomWindow,
 } from './roomTimelinePaginationWindow';
 import {
   offersJumpToUnread,
@@ -87,7 +86,7 @@ import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptio
 import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
-import type { Timeline } from '../event-store/timeline/timelinePagination';
+import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { listTopSentinelStyle, TopActions } from './RoomTimelineOverlays';
 import {
   TimelineViewport,
@@ -115,7 +114,7 @@ export function RoomRowsTimeline({
 }) {
   const { room, eventId, viewMode } = props;
   const { env, threadIndex, windowState, latestAtTop, compactCards, trusted } = state;
-  const { renderableEvents } = state;
+  const { renderableEvents, timeline } = state;
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
   const chronologicalRoom =
@@ -634,7 +633,7 @@ export function RoomRowsTimeline({
     stateRange
   );
   const activeRangeRef = useLatestRef(activeTimelineRange);
-  const loadedRangeOfRef = useRef((rowRange: Timeline['range']) =>
+  const loadedRangeOfRef = useRef((rowRange: TimelineRange) =>
     loadedRangeOfRows(roomProjectionRef.current, rowRange)
   );
   const roomWindowRows = useMemo(
@@ -664,25 +663,18 @@ export function RoomRowsTimeline({
     showThreadRepliesInRoom,
     state.renderableEvents,
   ]);
-  useWindowHoldsWholeFolds({
-    timeline: state.timeline,
-    roomWindow: !threadIndex.roomThreadFilterActive,
-    stateRange,
-    loadedRange,
-    setTimeline: state.setTimeline,
-  });
-  useWindowKeepsNewestRow({
-    activeTimelineRange: loadedRange,
-    eventId,
-    roomRowCount: loadedRoomRows.length,
-    setTimeline: state.setTimeline,
-  });
+  useCommitRoomWindow(
+    timeline,
+    loadedRoomRows,
+    threadIndex.roomThreadFilterActive ? undefined : loadedRange,
+    state.liveTimelineLinked,
+    showThreadRepliesInRoom,
+    setTimeline
+  );
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
-    threadId: undefined,
     liveTimelineLinked: state.liveTimelineLinked,
     rangeAtEnd: activeTimelineRange.end >= roomRows.length,
     canPaginateThreadFront: false,
-    threadTailLoaded: false,
   });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
 
@@ -841,6 +833,10 @@ export function RoomRowsTimeline({
   const { paginator, settledRoomPage, getRoomRowElement } = useRoomWindowPaginator({
     alive,
     roomRows,
+    loadedRows: loadedRoomRows,
+    timeline,
+    liveTimelineLinked: state.liveTimelineLinked,
+    classic: showThreadRepliesInRoom,
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
@@ -903,9 +899,7 @@ export function RoomRowsTimeline({
   } = useTimelineNavReceipts(env, room, scroll, state.setFocusItem, {
     clearHoldOffset: list.clearHoldOffset,
     eventId,
-    prefetchDepth: state.windowLimit,
     setTimeline: state.setTimeline,
-    showThreadRepliesInRoom,
     atBottom: state.atBottom,
     atBottomRef: state.atBottomRef,
     atLiveEndRef,
@@ -980,7 +974,6 @@ export function RoomRowsTimeline({
   // Publish live viewport operations to RoomSurface's persistent data controllers.
   state.atLiveEndRef.current = timelineAtLiveEnd;
   state.opensAtLatestRef.current = isSameRoomViewSwitch || opensAtLatest;
-  state.loadedRangeRef.current = loadedRange;
   state.roomRowsRef.current = roomRows;
   state.foldedRowsRef.current = roomProjection.foldedRows;
   state.viewportApiRef.current = {

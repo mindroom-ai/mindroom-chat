@@ -10,7 +10,13 @@ import {
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decryptAllTimelineEvent } from '../matrix/room';
-import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  anchorTimelineWindow,
+  resolveTimelineWindow,
+  type TimelineRange,
+  type RecalibrateFilterOpts,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
 import { event, ids, setup } from './test-utils/matrixSdkContextTimelineFixture';
 import { useEventTimelineLoader, useTimelinePagination } from './timelinePaginationController';
@@ -126,10 +132,20 @@ const makeClient = () => {
   return { client, paginateEventTimeline, getEventTimeline };
 };
 
-const windowOver = (timelines: FakeTimeline[], range: Timeline['range']): Timeline => ({
+const windowOver = (timelines: FakeTimeline[], range: TimelineRange): Timeline => ({
   linkedTimelines: timelines.map(sdk),
-  range,
+  window: anchorTimelineWindow(
+    timelines.flatMap((part) => part.events),
+    range,
+    false
+  ),
 });
+
+const shown = (timeline: Timeline) => {
+  const rows = timeline.linkedTimelines.flatMap((part) => part.getEvents());
+  const { start, end } = resolveTimelineWindow(timeline.window, rows, false, 50);
+  return rows.slice(start, end).map((row) => row.getId());
+};
 
 const mountPager = ({
   client,
@@ -230,7 +246,7 @@ describe('useTimelinePagination', () => {
 
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     expect(view.timeline.linkedTimelines.map(nameOf)).toEqual(['older', 'live']);
-    expect(view.timeline.range).toEqual({ start: 2, end: 4 });
+    expect(shown(view.timeline)).toEqual(['$l0', '$l1']);
   });
 
   it('changes nothing at a tokenless edge with nothing linked to it', async () => {
@@ -283,7 +299,7 @@ describe('useTimelinePagination', () => {
       await page;
     });
     expect(view.timeline.linkedTimelines.map(nameOf)).toEqual(['fresh', 'edge', 'live']);
-    expect(view.timeline.range).toEqual({ start: 3, end: 5 });
+    expect(shown(view.timeline)).toEqual(['$e1', '$l1']);
   });
 
   it('decrypts the edge and every timeline after it before a newer page moves the window', async () => {
@@ -315,7 +331,7 @@ describe('useTimelinePagination', () => {
       await page;
     });
     expect(view.timeline.linkedTimelines.map(nameOf)).toEqual(['first', 'edge', 'fresh']);
-    expect(view.timeline.range).toEqual({ start: 0, end: 2 });
+    expect(shown(view.timeline)).toEqual(['$a', '$b']);
   });
 
   it.each(['request', 'decryption'] as const)(
@@ -396,10 +412,9 @@ describe('useTimelinePagination', () => {
 
     await act(() => view.paginate(true));
 
-    // The classic rows keep the window's first row (placeClassicWindow), replies of the page
-    // included, which these room rows do not count.
+    // The page does not move the mounted rows.
     expect(view.timeline.linkedTimelines).toEqual([sdk(live)]);
-    expect(view.timeline.range).toEqual({ start: 0, end: 3 });
+    expect(shown(view.timeline)).toEqual(['$root', '$reply', '$after']);
   });
 });
 

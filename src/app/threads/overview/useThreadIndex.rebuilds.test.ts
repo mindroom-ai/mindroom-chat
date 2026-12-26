@@ -174,7 +174,7 @@ describe('useThreadIndex record builds', () => {
         },
       })
     );
-    const timeline = { linkedTimelines: [timelinePart], range: { start: 0, end: 1 } };
+    const timeline = { linkedTimelines: [timelinePart], window: { anchors: [], followEnd: true } };
     const fixed = {
       ...options(),
       compactViewRequested: false,
@@ -185,7 +185,6 @@ describe('useThreadIndex record builds', () => {
         const { renderableEventEntries } = useRoomRowEntries({
           ...fixed,
           timeline: snapshot,
-          setTimeline: () => undefined,
           showThreadRepliesInRoom: true,
         });
         return useThreadIndex({ ...fixed, ...snapshot, renderableEventEntries });

@@ -79,7 +79,7 @@ describe('room cache hydration with a restored SDK tail', () => {
     }
     const props: Parameters<typeof useRoomCacheHydrationController>[0] = {
       alive: () => true,
-      buildInitialTimeline: () => getInitialTimeline(room, 200),
+      buildInitialTimeline: () => getInitialTimeline(room),
       focusItemRef: view.focusItemRef,
       mx,
       recalibrateFilterOptsRef: { current: undefined },
@@ -182,8 +182,8 @@ describe('room cache hydration with a restored SDK tail', () => {
     function ClassicRows() {
       const { renderableEventEntries } = useRoomRowEntries({
         ...filters,
-        timeline: getInitialTimeline(room, 200),
-        setTimeline: () => {},
+        timeline: getInitialTimeline(room),
+        threadId: undefined,
       });
       return <output>{renderableEventEntries.map(({ event }) => event.getId()).join(' ')}</output>;
     }

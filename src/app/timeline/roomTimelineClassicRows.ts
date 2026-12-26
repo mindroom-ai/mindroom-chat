@@ -1,10 +1,11 @@
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
+import { getShownHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import {
   getRenderableEventEntries,
   type TimelineEventEntry,
 } from '../event-store/timeline/roomTimelineEvents';
-import type { Timeline, TimelineRange } from '../event-store/timeline/timelinePagination';
+import type { RecalibrateFilterOpts } from '../event-store/timeline/timelinePagination';
 
 type RowFilters = {
   ignoredUsersSet: Set<string>;
@@ -102,57 +103,38 @@ export const buildClassicRoomRowEntries = (
   return merged;
 };
 
-/** The classic window as the last commit placed it, and the state it came from. */
-export type ClassicWindow = {
-  source: TimelineRange;
-  chain: EventTimeline[];
-  range: TimelineRange;
-  firstRowId?: string;
-};
-
-const sameRange = (a: TimelineRange, b: TimelineRange) => a.start === b.start && a.end === b.end;
-
-/**
- * Windows that count the room timeline's rows, not the classic view's (`getInitialTimeline`): the
- * window a room opens with or returns to through Jump to Latest or failed-event recovery.
- */
-const roomRowWindows = new WeakSet<Timeline>();
-
-/** Marks `timeline` as a window over the room timeline's rows (see `placeClassicWindow`). */
-export const countsRoomRows = (timeline: Timeline): Timeline => {
-  roomRowWindows.add(timeline);
-  return timeline;
-};
-
-/**
- * Where the classic view's window lies over its rows. Its rows are more than the room timeline's:
- * thread replies join them from outside it, so counting the room timeline's rows cannot say how
- * far rows that joined above the window moved it. The window follows its first row instead: a
- * window nobody moved since the last commit (`source` unchanged) keeps it, and one set since, over
- * the same history or more of it, was set over the rows of the last commit and moves with it. So
- * rows that join above the reader, such as a page of history with its replies, move the window
- * down by as many rows, and the rows the reader sees stay mounted where they were, also when a
- * pager set the window in the same render. A window over other history, or one that counts the
- * room timeline's rows (`countsRoomRows`), is taken as it is; the latter ending at its newest row
- * (`roomRowCount`) ends at the newest row.
- */
-export const placeClassicWindow = (
-  previous: ClassicWindow | undefined,
-  timeline: Timeline,
-  rows: TimelineEventEntry[],
-  roomRowCount: number
-): TimelineRange => {
-  const { range: source, linkedTimelines } = timeline;
-  const unmoved = previous && (source === previous.range || sameRange(source, previous.source));
-  const sameHistory = previous?.chain.every((part) => linkedTimelines.includes(part));
-  if (previous && !roomRowWindows.has(timeline) && (unmoved || sameHistory)) {
-    const range = unmoved ? previous.range : source;
-    const { firstRowId } = previous;
-    const first = firstRowId ? rows.findIndex(({ event }) => event.getId() === firstRowId) : -1;
-    const shift = first === -1 ? 0 : first - previous.range.start;
-    return shift === 0 ? range : { start: range.start + shift, end: range.end + shift };
-  }
-  if (rows.length === roomRowCount || source.end !== roomRowCount) return source;
-  const size = source.end - source.start;
-  return { start: Math.max(rows.length - size, 0), end: rows.length };
+/** Also used by event opens so their anchors address the same rows as the room view. */
+export const getRoomRowEntries = (chain: EventTimeline[], filters: RecalibrateFilterOpts) => {
+  const {
+    room,
+    threadId,
+    ignoredUsersSet,
+    showHiddenEvents,
+    hideMembershipEvents,
+    hideNickAvatarEvents,
+    showThreadRepliesInRoom,
+  } = filters;
+  const entries = getRenderableEventEntries(
+    chain,
+    room,
+    threadId,
+    ignoredUsersSet,
+    showHiddenEvents,
+    hideMembershipEvents,
+    hideNickAvatarEvents,
+    showThreadRepliesInRoom
+  );
+  return {
+    roomEntryCount: entries.length,
+    renderableEventEntries:
+      showThreadRepliesInRoom && !threadId
+        ? buildClassicRoomRowEntries(
+            room,
+            entries,
+            getShownHistoryReplies(room, chain, filters),
+            filters,
+            getClassicHistoryStart(chain)
+          )
+        : entries,
+  };
 };

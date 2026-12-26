@@ -68,11 +68,11 @@ it('keeps the rows on screen while a page links a live timeline of hidden events
   // A limited sync left a new live timeline with only the reader's rename, hidden here.
   const reset: Timeline = {
     linkedTimelines: [liveTimeline([memberEvent('Name After')])],
-    range: { start: 0, end: 0 },
+    window: { anchors: [], followEnd: true },
   };
   const linked: Timeline = {
     linkedTimelines: [liveTimeline([message, memberEvent('Name After')])],
-    range: { start: 0, end: 1 },
+    window: { anchors: [], followEnd: true },
   };
   let answer!: () => void;
   const paginate = vi.fn(
@@ -100,7 +100,7 @@ it('keeps the rows on screen while a page links a live timeline of hidden events
 it('shows a relinked timeline with rows at once', () => {
   const withRows: Timeline = {
     linkedTimelines: [liveTimeline([message])],
-    range: { start: 0, end: 1 },
+    window: { anchors: [], followEnd: true },
   };
   const paginate = vi.fn();
   const { setTimeline, setRelinked } = renderSetter(paginate, withRows);

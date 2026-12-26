@@ -47,6 +47,8 @@ type PaginatorDom = {
 /** The window of items in the DOM now and the source of items behind it. */
 type PaginatorWindow = {
   range: ItemRange;
+  /** A committed owner update may reject a step without moving the window. */
+  stepRevision?: object;
   /**
    * Moves the window. A pagination step passes the window it widened (`range` of the render it
    * measured); a jump to an item passes none.
@@ -500,9 +502,12 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
   // paginating while a sentinel stays in view (the observer reports only changes).
   useLayoutEffect(() => {
     const previous = previousRangeRef.current;
-    if (previous.start === range.start && previous.end === range.end) return;
-    previousRangeRef.current = range;
     steppedFromRef.current = undefined;
+    if (previous.start === range.start && previous.end === range.end) {
+      anchorRef.current = undefined;
+      return;
+    }
+    previousRangeRef.current = range;
     const { getScrollElement, getItemElement } = optionsRef.current;
 
     const anchor = anchorRef.current;
@@ -527,7 +532,7 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
     runAutomatic(() => {
       paginateVisibleAnchor();
     });
-  }, [range, runAutomatic, paginateVisibleAnchor, scrollToElement]);
+  }, [range, options.stepRevision, runAutomatic, paginateVisibleAnchor, scrollToElement]);
 
   const { count } = options;
   const getItems = useCallback(() => {

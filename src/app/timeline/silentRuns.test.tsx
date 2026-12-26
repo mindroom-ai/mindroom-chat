@@ -39,7 +39,8 @@ import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getInitialTimeline,
-  getVisibleTimelineRange,
+  anchorTimelineWindow,
+  resolveTimelineWindow,
 } from '../event-store/timeline/timelinePagination';
 import {
   getTimelineMessageKind,
@@ -79,7 +80,7 @@ import {
 } from './roomTimelineRows';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
-import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
+import { useCommitRoomWindow } from './roomTimelinePaginationWindow';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
@@ -194,7 +195,7 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
   const setRoomHasMoreCachedBack = vi.fn();
   const committedRows: ReturnType<typeof ids>[] = [];
   const hook = renderHook(() => {
-    const [timeline, setTimeline] = useState(() => getInitialTimeline(room, limit, filters));
+    const [timeline, setTimeline] = useState(() => getInitialTimeline(room));
     const handleTimelinePagination = useTimelinePagination(
       mx,
       timeline,
@@ -242,17 +243,16 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       false,
       false
     );
-    const range = getVisibleTimelineRange(timeline.range, rows.length, limit);
+    const range = resolveTimelineWindow(timeline.window, rows, true, limit);
     const shown = ids(rows.slice(range.start, range.end));
     useLayoutEffect(() => {
-      committedRows.push(shown);
+      if (
+        !committedRows.at(-1)?.every((id, i) => id === shown[i]) ||
+        committedRows.at(-1)?.length !== shown.length
+      )
+        committedRows.push(shown);
     });
-    useWindowKeepsNewestRow({
-      activeTimelineRange: range,
-      eventId: undefined,
-      roomRowCount: rows.length,
-      setTimeline,
-    });
+    useCommitRoomWindow(timeline, rows, range, true, false, setTimeline);
     return { paginate, timeline, setTimeline, shown };
   });
   return { ...hook, committedRows, setUnreadInfo, markExpansion, scrollToBottomRef };
@@ -523,7 +523,10 @@ describe('silent scheduled audits', () => {
     });
     const { result } = renderRoomAuditWindow(mx, room, 20);
     act(() =>
-      result.current.setTimeline((timeline) => ({ ...timeline, range: { start: 0, end: 100 } }))
+      result.current.setTimeline((timeline) => ({
+        ...timeline,
+        window: anchorTimelineWindow(existing, { start: 0, end: 100 }, true),
+      }))
     );
     let page!: Promise<void>;
     try {
@@ -534,7 +537,6 @@ describe('silent scheduled audits', () => {
       await act(async () => auditKey.resolve());
       expect(room.findEventById('$past-audit')?.getType()).toBe(SILENT_SCHEDULE_RUN_EVENT_TYPE);
       expect(room.findEventById('$past-message')?.isBeingDecrypted()).toBe(true);
-      expect(result.current.timeline.range).toEqual({ start: 0, end: 100 });
       expect(result.current.shown).toEqual(ids(existing));
     } finally {
       await act(async () => {
@@ -544,7 +546,6 @@ describe('silent scheduled audits', () => {
       });
       cached.mockRestore();
     }
-    expect(result.current.timeline.range).toEqual({ start: 2, end: 102 });
     expect(result.current.shown).toEqual(ids(existing));
   });
 
@@ -574,7 +575,6 @@ describe('silent scheduled audits', () => {
     expect(result.current.timeline).toBe(initial);
     expect(result.current.shown).toEqual(['$batch-tail']);
     await act(async () => keys[1]!.resolve());
-    expect(result.current.timeline.range).toEqual({ start: 0, end: 3 });
     expect(result.current.shown).toEqual(['$batch-first', '$batch-last', '$batch-tail']);
   });
 
@@ -598,11 +598,9 @@ describe('silent scheduled audits', () => {
     const { result, committedRows } = renderRoomAuditWindow(mx, room, 20);
     await waitFor(() => expect(result.current.shown).toEqual(['$ready-audit', '$newest']));
     expect(waiting.isDecryptionFailure()).toBe(true);
-    expect(result.current.timeline.range).toEqual({ start: 0, end: 2 });
     const commitsBeforeKey = committedRows.length;
 
     await act(async () => decrypt(waiting));
-    expect(result.current.timeline.range).toEqual({ start: 0, end: 3 });
     // A repaint followed by the newest-row fallback would also reach end=3, but the first commit
     // would drop the newest message and move the scroll anchor before the fallback ran.
     expect(committedRows.slice(commitsBeforeKey)).toEqual([

@@ -486,6 +486,8 @@ vi.mock('../../messages/content/RenderMessageContent', () => ({
   RenderMessageContent: passthrough,
 }));
 
+const initialExpansionConsumed = vi.hoisted(() => vi.fn());
+
 vi.mock('../CollapsibleMessage', async () => {
   const ReactImport = await import('react');
 
@@ -515,10 +517,11 @@ vi.mock('../CollapsibleMessage', async () => {
           collapseMode === 'initially-expanded' &&
           previousCollapseModeRef.current !== 'initially-expanded'
         ) {
+          initialExpansionConsumed(expansionKey);
           onInitialExpandConsumed?.();
         }
         previousCollapseModeRef.current = collapseMode;
-      }, [collapseMode, onInitialExpandConsumed]);
+      }, [collapseMode, expansionKey, onInitialExpandConsumed]);
 
       return ReactImport.createElement(
         collapsibleType,
@@ -1308,10 +1311,12 @@ describe('RoomTimeline collapsible wiring', () => {
       await flushAsyncWork(2);
     });
 
+    initialExpansionConsumed.mockClear();
     liveEvents.push(liveEvent);
     await emitLiveTimelineEvent(room, liveEvent);
 
-    expect(findCollapseModeForEvent(renderer, '$live')).toBe('initially-expanded');
+    // A normalization render can already show default after the first mount consumes expansion.
+    expect(initialExpansionConsumed).toHaveBeenCalledExactlyOnceWith('$live');
 
     await act(async () => {
       renderer.update(

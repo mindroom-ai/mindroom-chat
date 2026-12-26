@@ -7,9 +7,13 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
-  useWindowKeepsNewestRow,
+  useCommitRoomWindow,
 } from './roomTimelinePaginationWindow';
-import { getVisibleTimelineRange, type Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  anchorTimelineWindow,
+  resolveTimelineWindow,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 
 const ROW_PX = 40;
 const VIEW_PX = 720;
@@ -68,7 +72,7 @@ const fakeRoomScroller = (reader: 'bottom' | 'top' = 'bottom') => {
 const makeRows = (count: number) =>
   Array.from({ length: count }, (_, index) => ({ getId: () => `$row${index}` }) as MatrixEvent);
 
-type Committed = [start: number, end: number, count: number];
+type Committed = [first: string | undefined, last: string | undefined, count: number];
 
 type Handles = {
   setTimeline?: (update: (current: Timeline) => Timeline) => void;
@@ -79,7 +83,6 @@ type RoomWindowProps = {
   rows: MatrixEvent[];
   initialRange: ItemRange;
   windowLimit: number;
-  eventId: string | undefined;
   scroller: ReturnType<typeof fakeRoomScroller>;
   commits: Committed[];
   handles: Handles;
@@ -90,16 +93,15 @@ function RoomWindow({
   rows,
   initialRange,
   windowLimit,
-  eventId,
   scroller,
   commits,
   handles,
 }: RoomWindowProps) {
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: [],
-    range: initialRange,
+    window: anchorTimelineWindow(rows, initialRange, true),
   });
-  const activeTimelineRange = getVisibleTimelineRange(timeline.range, rows.length, windowLimit);
+  const activeTimelineRange = resolveTimelineWindow(timeline.window, rows, true, windowLimit);
   const roomRowsRef = useLatestRef(rows);
   const activeRangeRef = useLatestRef(activeTimelineRange);
   const firstRoomTimelineRef = useRef<EventTimeline>(undefined);
@@ -108,18 +110,20 @@ function RoomWindow({
   const suppressFocusPaginationRef = useRef(false);
   useLayoutEffect(() => {
     scroller.shown.current = { range: activeTimelineRange, count: rows.length };
-    commits.push([activeTimelineRange.start, activeTimelineRange.end, rows.length]);
+    const visible: Committed = [
+      rows[activeTimelineRange.start]?.getId(),
+      rows[activeTimelineRange.end - 1]?.getId(),
+      rows.length,
+    ];
+    if (!commits.at(-1)?.every((value, i) => visible[i] === value)) commits.push(visible);
   });
-  useWindowKeepsNewestRow({
-    activeTimelineRange,
-    eventId,
-    roomRowCount: rows.length,
-    threadId: undefined,
-    setTimeline,
-  });
+  useCommitRoomWindow(timeline, rows, activeTimelineRange, true, false, setTimeline);
   const { paginator } = useRoomWindowPaginator({
     alive: () => true,
     roomRows: rows,
+    loadedRows: rows,
+    timeline,
+    liveTimelineLinked: true,
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
@@ -140,108 +144,123 @@ function RoomWindow({
   return null;
 }
 
-/** What the live handler does for a row the sync appends: the window's end grows by one. */
-const growByLiveRow = (current: Timeline): Timeline => ({
-  ...current,
-  range: { start: current.range.start, end: current.range.end + 1 },
-});
-
 type MountOptions = {
   windowLimit?: number;
   /** Where the reader is while nothing scrolls the content. */
   reader?: 'bottom' | 'top';
-  /** The room opened at this event, so a window short of the newest row stays short. */
-  eventId?: string;
 };
 
 const mountRoomWindow = (
   rowCount: number,
   initialRange: ItemRange,
-  { windowLimit = 200, reader = 'bottom', eventId }: MountOptions = {}
+  { windowLimit = 200, reader = 'bottom' }: MountOptions = {}
 ) => {
   const scroller = fakeRoomScroller(reader);
   const commits: Committed[] = [];
   const handles: Handles = {};
   let renderer: ReactTestRenderer | undefined;
-  const element = (count: number) =>
-    createElement(RoomWindow, {
-      rows: makeRows(count),
+  const element = (count: number, prepend = false) => {
+    const rows = makeRows(count);
+    if (prepend) rows.unshift(rows.splice(rowCount, 1)[0]!);
+    return createElement(RoomWindow, {
+      rows,
       initialRange,
       windowLimit,
-      eventId,
       scroller,
       commits,
       handles,
     });
+  };
   act(() => {
     renderer = create(element(rowCount));
   });
   /** One render with `count` rows and whatever `during` queues before it. */
-  const renderWith = (count: number, during: () => void) =>
+  const renderWith = (count: number, during: () => void, prepend = false) =>
     act(() => {
-      renderer?.update(element(count));
+      renderer?.update(element(count, prepend));
       during();
     });
   /** Where the row at `index` of the room is painted, relative to the top of the view. */
   const rowTop = (index: number) =>
     scroller.element
-      .querySelector<HTMLElement>(`[data-room-row-index="${index - (commits.at(-1)?.[0] ?? 0)}"]`)
+      .querySelector<HTMLElement>(
+        `[data-room-row-index="${index - scroller.shown.current.range.start}"]`
+      )
       ?.getBoundingClientRect().top;
   return { commits, handles, renderWith, rowTop };
 };
 
+it('does not commit boundaries measured against a different source chain', () => {
+  const first = fakeTimeline('before') as unknown as EventTimeline;
+  const other = fakeTimeline('other') as unknown as EventTimeline;
+  const rows = makeRows(3);
+  const shown = { linkedTimelines: [first], window: { anchors: [], followEnd: true } };
+  const replacement = { ...shown, linkedTimelines: [other] };
+  let committed: Timeline = replacement;
+  function Host() {
+    useCommitRoomWindow(shown, rows, { start: 0, end: 3 }, true, false, (write) => {
+      if (typeof write === 'function') committed = write(committed);
+    });
+    return null;
+  }
+  act(() => {
+    create(createElement(Host));
+  });
+  expect(committed).toBe(replacement);
+});
+
 describe('the room window paginator', () => {
   // The windows below are more than two screens tall: pagination reads a screen ahead of the view,
   // so a sentinel within a screen of it would page as well.
-  it('drops a page towards newer rows measured before the window was kept at the newest row', () => {
-    // A Full view window of rows 10 to 51 that reaches the newest row, the reader at the bottom.
-    const { commits, handles, renderWith } = mountRoomWindow(51, { start: 10, end: 51 });
-    // In one render, a thread's older reply joins the rows above the window and a live row
-    // arrives: the live handler grows the window's end by one, which leaves it a row short.
-    renderWith(53, () => handles.setTimeline?.(growByLiveRow));
-    // The window is kept at the newest row. The paginator's page from the short window, measured
-    // before, and the back page that follows (it mounts the room's start) may not land.
+  it('shows a live arrival and not the reply inserted above the window, in every commit', () => {
+    const { commits, renderWith } = mountRoomWindow(51, { start: 10, end: 51 });
+    renderWith(53, () => undefined, true);
     expect(commits).toEqual([
-      [10, 51, 51],
-      [10, 52, 53],
-      [10, 53, 53],
+      ['$row10', '$row50', 51],
+      ['$row10', '$row52', 53],
     ]);
   });
 
   it('applies a page towards newer rows when no other window was set after its render', () => {
     // A window that stops short of the newest rows (the room opened at an event), its front
     // sentinel in view.
-    const { commits, handles, renderWith } = mountRoomWindow(
-      60,
-      { start: 10, end: 50 },
-      { eventId: '$row40' }
-    );
+    const { commits, handles, renderWith } = mountRoomWindow(60, { start: 10, end: 50 });
     renderWith(60, () => {
       // A repaint that keeps the window (a new range object with the same rows) is no newer.
-      handles.setTimeline?.((current) => ({ ...current, range: { ...current.range } }));
+      handles.setTimeline?.((current) => ({ ...current, window: { ...current.window } }));
       handles.paginator?.retryPagination();
     });
     // The page lands: the next window reaches the newest row.
-    expect(commits[0]).toEqual([10, 50, 60]);
-    expect(commits[1]?.slice(1)).toEqual([60, 60]);
+    expect(commits[0]).toEqual(['$row10', '$row49', 60]);
+    expect(commits[1]?.slice(1)).toEqual(['$row59', 60]);
+  });
+
+  it('allows another forward step after a stale step to a different chain was rejected', () => {
+    const { commits, handles, renderWith } = mountRoomWindow(60, { start: 10, end: 50 });
+    renderWith(60, () => {
+      handles.setTimeline?.((current) => ({
+        ...current,
+        linkedTimelines: [fakeTimeline('other') as unknown as EventTimeline],
+      }));
+      handles.paginator?.retryPagination();
+    });
+    expect(commits).toEqual([['$row10', '$row49', 60]]);
+    act(() => handles.paginator?.retryPagination());
+    expect(commits.at(-1)?.[1]).toBe('$row59');
   });
 
   it('keeps the rows on screen when it pages towards newer rows in a window it all mounted', () => {
     // The window stops short of the newest rows with every row mounted, the reader at its bottom:
     // rows 10 to 31 are above the view, row 32 is the first one the reader sees.
-    const { commits, handles, rowTop } = mountRoomWindow(
-      60,
-      { start: 10, end: 50 },
-      { eventId: '$row40' }
-    );
+    const { commits, handles, rowTop } = mountRoomWindow(60, { start: 10, end: 50 });
     expect(rowTop(32)).toBe(0);
     act(() => handles.paginator?.retryPagination());
     // The page keeps the rows within a screen above the view (14 to 31), the row above them and
     // everything after them, not only the window's last row, and the reader's row stays where it
     // was.
     expect(commits).toEqual([
-      [10, 50, 60],
-      [13, 60, 60],
+      ['$row10', '$row49', 60],
+      ['$row13', '$row59', 60],
     ]);
     expect(rowTop(32)).toBe(0);
   });
@@ -249,15 +268,11 @@ describe('the room window paginator', () => {
   it('keeps the rows within a screen below the view and one more when it pages towards older rows', () => {
     // The reader at the top of a window it all mounted: rows 30 to 47 fill the view, rows 48 to
     // 65 are within a screen below it.
-    const { commits, handles } = mountRoomWindow(
-      100,
-      { start: 30, end: 90 },
-      { reader: 'top', eventId: '$row40' }
-    );
+    const { commits, handles } = mountRoomWindow(100, { start: 30, end: 90 }, { reader: 'top' });
     act(() => handles.paginator?.retryPagination());
     expect(commits).toEqual([
-      [30, 90, 100],
-      [0, 67, 100],
+      ['$row30', '$row89', 100],
+      ['$row0', '$row66', 100],
     ]);
   });
 
@@ -268,12 +283,15 @@ describe('the room window paginator', () => {
       { windowLimit: 20 }
     );
     renderWith(61, () => {
-      handles.setTimeline?.(growByLiveRow);
+      handles.setTimeline?.((current) => ({
+        ...current,
+        window: { ...current.window, anchors: makeRows(61).slice(41) },
+      }));
       handles.paginator?.scrollToItem(5);
     });
     expect(commits).toEqual([
-      [40, 60, 60],
-      [0, 20, 61],
+      ['$row40', '$row59', 60],
+      ['$row0', '$row19', 61],
     ]);
   });
 });
@@ -318,9 +336,9 @@ function RoomChainWindow({ chain, rows, paginateRoom, handles }: ChainProps) {
   const [scroller] = useState(roomScrollerWithBackSentinel);
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: chain,
-    range: { start: 0, end: rows.length },
+    window: anchorTimelineWindow(rows, { start: 0, end: rows.length }, true),
   });
-  const activeTimelineRange = getVisibleTimelineRange(timeline.range, rows.length, 200);
+  const activeTimelineRange = resolveTimelineWindow(timeline.window, rows, true, 200);
   const roomRowsRef = useLatestRef(rows);
   const activeRangeRef = useLatestRef(activeTimelineRange);
   const firstRoomTimelineRef = useLatestRef(chain[0]);
@@ -330,6 +348,9 @@ function RoomChainWindow({ chain, rows, paginateRoom, handles }: ChainProps) {
   const { paginator, settledRoomPage } = useRoomWindowPaginator({
     alive: () => true,
     roomRows: rows,
+    loadedRows: rows,
+    timeline,
+    liveTimelineLinked: true,
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
@@ -393,7 +414,10 @@ describe('a back page whose rows show before it settles', () => {
     chain.setBackToken('token-1');
     act(() => {
       renderer?.update(element(6));
-      handles.setTimeline?.((current) => ({ ...current, range: { start: 0, end: 6 } }));
+      handles.setTimeline?.((current) => ({
+        ...current,
+        window: anchorTimelineWindow(makeRows(6), { start: 0, end: 6 }, true),
+      }));
     });
     expect(asked).toBe(2);
     expect(started).toEqual(['token-2']);

@@ -193,7 +193,7 @@ describe('opening a saved room permalink', () => {
         ...filters,
         room,
         timeline,
-        setTimeline,
+        threadId: undefined,
         showThreadRepliesInRoom: false,
       });
       return renderableEventEntries.map(({ event }) => {

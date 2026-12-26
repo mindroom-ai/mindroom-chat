@@ -208,7 +208,6 @@ describe('live arrivals and the SDK thread lists', () => {
         normalThreadRecordMap: new Map(),
         onStoreThreadSummary: vi.fn<() => void>(),
         room,
-        roomThreadFilterActive: false,
         scrollRef: { current: scrollElement },
         scrollToBottomRef,
         setSupplementalThreadEvents: vi.fn(),
@@ -228,22 +227,13 @@ describe('live arrivals and the SDK thread lists', () => {
     act(() => {
       renderer = create(<RoomView />);
     });
-    /** The windows the room view's updates set, applied to a window of rows 0 to 10. */
-    const windows = () =>
-      setTimeline.mock.calls.map(([update]) =>
-        typeof update === 'function'
-          ? (update as (current: Timeline) => Timeline)({
-              linkedTimelines: [],
-              range: { start: 0, end: 10 },
-            }).range
-          : (update as Timeline).range
-      );
+    const repaintCount = () => setTimeline.mock.calls.length;
     return {
       scrollToBottomRef,
       observeLiveTail,
       notifyThreadEventsChanged,
       setUnreadInfo,
-      windows,
+      repaintCount,
     };
   };
 
@@ -260,12 +250,12 @@ describe('live arrivals and the SDK thread lists', () => {
     function Starters() {
       const [timeline, setTimeline] = useState<Timeline>(() => ({
         linkedTimelines: [room.getLiveTimeline()],
-        range: { start: 0, end: 1 },
+        window: { anchors: [], followEnd: true },
       }));
       const { renderableEventEntries } = useRoomRowEntries({
         ...filters,
         timeline,
-        setTimeline,
+        threadId: undefined,
         showThreadRepliesInRoom: false,
       });
       useRoomLiveRenderController({
@@ -317,13 +307,13 @@ describe('live arrivals and the SDK thread lists', () => {
       await settle();
     });
 
-    expect(view.windows().filter((range) => range.end !== 10)).toEqual([]);
+    const repaintsBeforeMessage = view.repaintCount();
     expect(view.scrollToBottomRef.current.count).toBe(0);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
 
     // A message the sync appends still grows the window by its row and follows it.
     await receive(room, mapper(roomEvent('$news', 5000)));
-    expect(view.windows().filter((range) => range.end !== 10)).toEqual([{ start: 0, end: 11 }]);
+    expect(view.repaintCount()).toBe(repaintsBeforeMessage + 1);
     expect(view.scrollToBottomRef.current.count).toBe(1);
   });
 

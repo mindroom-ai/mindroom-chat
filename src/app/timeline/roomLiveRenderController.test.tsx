@@ -79,7 +79,6 @@ const renderController = (scrollTop: number) => {
       normalThreadRecordMap: new Map(),
       onStoreThreadSummary: vi.fn<() => void>(),
       room,
-      roomThreadFilterActive: false,
       scrollRef: { current: scrollElement },
       scrollToBottomRef,
       setSupplementalThreadEvents: vi.fn(),

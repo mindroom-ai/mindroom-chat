@@ -20,9 +20,8 @@ import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents'
 import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
 import {
   getEventIdAbsoluteIndex,
-  getTimelinesEventsCount,
-  recalibrateTimelinePagination,
-  timelineToEventsCount,
+  adoptLinkedTimelines,
+  sameTimelines,
   type RecalibrateFilterOpts,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -153,17 +152,7 @@ export const useEventTimelineLoader = (
   );
 };
 
-/** The chain on screen when a page starts, and what each of its timelines held then. */
-type PageStart = {
-  chain: EventTimeline[];
-  /** Raw events per timeline of `chain`. */
-  eventCounts: number[];
-  filterOpts: RecalibrateFilterOpts | undefined;
-  /** Rows per timeline of `chain` under `filterOpts`, when there are filters. */
-  rowCounts: number[] | undefined;
-};
-
-/** Rows `timeline` renders on its own: the count the window update takes after the page. */
+/** Rows the context loader can show in `timeline`. */
 const countTimelineRows = (timeline: EventTimeline, opts: RecalibrateFilterOpts): number =>
   getRenderableEvents(
     [timeline],
@@ -175,20 +164,6 @@ const countTimelineRows = (timeline: EventTimeline, opts: RecalibrateFilterOpts)
     opts.hideNickAvatarEvents,
     opts.showThreadRepliesInRoom
   ).length;
-
-export const recordPageStart = (
-  chain: EventTimeline[],
-  filterOpts: RecalibrateFilterOpts | undefined
-): PageStart => ({
-  chain,
-  eventCounts: chain.map(timelineToEventsCount),
-  filterOpts,
-  // With every filter the window update applies, thread replies shown in the room included:
-  // a row the chain already held must not count as added.
-  rowCounts: filterOpts
-    ? chain.map((timeline) => countTimelineRows(timeline, filterOpts))
-    : undefined,
-});
 
 /** The timelines a page at `edge` may have filled: the edge and every timeline beyond it. */
 const timelinesFrom = (
@@ -289,41 +264,35 @@ export const useTimelinePagination = (
 
     return async (backwards: boolean): Promise<void> => {
       if (pageInFlight) return;
-      const start = recordPageStart(
-        timelineRef.current.linkedTimelines,
-        filterOptsRef.current ?? undefined
-      );
-      const edge = backwards ? start.chain[0] : start.chain[start.chain.length - 1];
+      const chain = timelineRef.current.linkedTimelines;
+      const edge = backwards ? chain[0] : chain.at(-1);
       if (!edge) return;
-      const moveWindow = () =>
-        recalibrateTimelinePagination(
-          setTimeline,
-          start.chain,
-          start.eventCounts,
-          backwards,
-          start.filterOpts,
-          start.rowCounts
-        );
+      const adopt = () => adoptLinkedTimelines(setTimeline, chain, edge);
 
       if (!edge.getPaginationToken(backwards ? Direction.Backward : Direction.Forward)) {
         // The room's start or its live end. Timelines the SDK has linked on since the window
         // was set join it now.
-        if (getLinkedTimelines(edge).length !== start.chain.length) moveWindow();
+        if (!sameTimelines(getLinkedTimelines(edge), chain)) adopt();
         return;
       }
 
       pageInFlight = true;
       try {
-        const eventsBefore = getTimelinesEventsCount(getLinkedTimelines(edge));
-        const answered = await requestPage(mx, edge, backwards, limit, start.filterOpts);
+        const before = getLinkedTimelines(edge).flatMap((part) => part.getEvents());
+        const answered = await requestPage(mx, edge, backwards, limit, filterOptsRef.current);
         if (!answered || !alive()) return;
         const chainAfter = getLinkedTimelines(edge);
-        // A page without events (it only moved or cleared the token) leaves the window.
-        if (getTimelinesEventsCount(chainAfter) === eventsBefore) return;
+        const after = chainAfter.flatMap((part) => part.getEvents());
+        if (
+          sameTimelines(chainAfter, chain) &&
+          before.length === after.length &&
+          before.every((event, i) => event === after[i])
+        )
+          return;
         await Promise.all(
           timelinesFrom(chainAfter, edge, backwards).map((filled) => decryptQuietly(mx, filled))
         );
-        if (alive()) moveWindow();
+        if (alive()) adopt();
       } finally {
         pageInFlight = false;
       }

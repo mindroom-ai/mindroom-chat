@@ -1,9 +1,12 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import {
+  isSilentRunAuditCandidate,
+  isSilentScheduledEvent,
+} from '../../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { getLinkedTimelines } from './linkedTimelines';
-import { getRenderableEvents } from './roomTimelineEvents';
+import { isRoomTimelineAtLiveEnd } from './timelineScrollUtils';
 
 /** Half-open window `[start, end)` of rendered rows. */
 export type TimelineRange = {
@@ -11,28 +14,32 @@ export type TimelineRange = {
   end: number;
 };
 
+export type TimelineWindow = {
+  /** First and last rows, with intervening rows retained as ordered fallback anchors. */
+  anchors: readonly MatrixEvent[];
+  followEnd: boolean;
+  classic?: boolean;
+  awaitingAudits?: readonly MatrixEvent[];
+  /** The one row beyond a live-linked window, if it stops just short of live. */
+  after?: MatrixEvent;
+};
+
 /** The linked chain the room view renders from, and the window of it that is mounted. */
 export type Timeline = {
   linkedTimelines: EventTimeline[];
-  range: TimelineRange;
+  window: TimelineWindow;
   /** A single saved row for an explicit address, not an SDK context chain. */
   cachedPermalinkEventId?: string;
 };
 
 type VisibilityFlag = 'hideMembershipEvents' | 'hideNickAvatarEvents' | 'showHiddenEvents';
 
-/**
- * The filters that turn raw timeline events into rendered rows. When present, ranges count
- * rendered rows rather than raw events.
- */
 export type RecalibrateFilterOpts = Record<VisibilityFlag, boolean> & {
   room: Room;
   threadId: string | undefined;
   ignoredUsersSet: Set<string>;
   showThreadRepliesInRoom?: boolean;
 };
-
-export type InitialTimelineFilterOpts = Omit<RecalibrateFilterOpts, 'room'>;
 
 export type RoomUnreadInfo = {
   readUptoEventId: string;
@@ -90,41 +97,96 @@ export const getLatestTimelineRange = (count: number, limit: number): TimelineRa
   end: count,
 });
 
-/**
- * `range` once the row at `rowIndex` has left the rows it counts. The rows after that one move up
- * a place, so the window keeps every other row it held.
- */
-export const getRangeWithoutRow = (range: TimelineRange, rowIndex: number): TimelineRange => {
-  if (rowIndex >= range.end) return range;
-  if (rowIndex < range.start) return { start: range.start - 1, end: range.end - 1 };
-  return { start: range.start, end: range.end - 1 };
-};
+const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
+  a === b || (a.length === b.length && a.every((item, index) => item === b[index]));
 
-/** Keep `range` when it is a non-empty window inside `count`; otherwise fall back to the latest rows. */
-export const getVisibleTimelineRange = (
-  range: TimelineRange,
-  count: number,
-  limit: number
-): TimelineRange => {
-  if (count <= 0) return { start: 0, end: 0 };
-  const valid = range.start >= 0 && range.start < range.end && range.end <= count;
-  return valid ? range : getLatestTimelineRange(count, limit);
-};
+export const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean => sameItems(a, b);
+export const sameTimelineWindow = (a: TimelineWindow, b: TimelineWindow): boolean =>
+  a.followEnd === b.followEnd &&
+  a.classic === b.classic &&
+  a.after === b.after &&
+  sameItems(a.anchors, b.anchors) &&
+  sameItems(a.awaitingAudits ?? [], b.awaitingAudits ?? []);
 
-/**
- * The window the room view mounts. A thread renders from its own list, so the room range is
- * empty; a filtered room overview mounts every matching row; otherwise the paginated window.
- */
-export const getActiveTimelineRange = (
-  threadId: string | undefined,
-  filteredRoomThreadActive: boolean,
+export const needsRoomAuditKey = (row: MatrixEvent): boolean =>
+  isSilentRunAuditCandidate(row.event) &&
+  row.isEncrypted() &&
+  (!row.getClearContent() || row.isDecryptionFailure());
+
+export const anchorTimelineWindow = (
+  rows: MatrixEvent[],
   range: TimelineRange,
-  count: number,
-  limit: number
+  liveLinked: boolean,
+  classic?: boolean
+): TimelineWindow => ({
+  anchors: rows.slice(range.start, range.end),
+  followEnd: isRoomTimelineAtLiveEnd(liveLinked, range.end >= rows.length),
+  after: isRoomTimelineAtLiveEnd(liveLinked, range.end === rows.length - 1)
+    ? rows[range.end]
+    : undefined,
+  classic: classic || undefined,
+});
+
+/** Resolve in chain order, never in sent-time order. */
+export const resolveTimelineWindow = (
+  window: TimelineWindow,
+  rows: MatrixEvent[],
+  liveLinked: boolean,
+  limit: number,
+  classic?: boolean
 ): TimelineRange => {
-  if (threadId) return { start: 0, end: 0 };
-  if (filteredRoomThreadActive) return { start: 0, end: count };
-  return getVisibleTimelineRange(range, count, limit);
+  const { anchors } = window;
+  const latest = () => getLatestTimelineRange(rows.length, limit);
+  if (!anchors.length || (classic && !window.classic)) return latest();
+  // A removal and the next arrival can be delivered before the same render.
+  const after = window.after;
+  const afterId = after?.getId();
+  const follows = isRoomTimelineAtLiveEnd(
+    liveLinked,
+    window.followEnd ||
+      (!!after &&
+        !rows.some((row) => row === after || (afterId !== undefined && row.getId() === afterId)))
+  );
+  const withRevealedAudits = (start: number) => {
+    for (const audit of window.awaitingAudits ?? []) {
+      const index = rows.indexOf(audit);
+      if (index >= 0) start = Math.min(start, Math.max(index, rows.length - limit));
+    }
+    return start;
+  };
+  const first = rows.indexOf(anchors[0]!);
+  const last = follows ? rows.length - 1 : rows.indexOf(anchors.at(-1)!);
+  const pending = (row: MatrixEvent) => !!(row.status || row.getTxnId?.());
+  if (
+    first >= 0 &&
+    last >= first &&
+    !pending(anchors[0]!) &&
+    (follows || !pending(anchors.at(-1)!))
+  )
+    return { start: withRevealedAudits(first), end: last + 1 };
+
+  const byRef = new Map(rows.map((row, index) => [row, index]));
+  const byId = new Map(rows.map((row, index) => [row.getId(), index]));
+  const survivors = anchors.flatMap((row) => {
+    const id = row.getId();
+    const index = byRef.get(row) ?? (id === undefined ? undefined : byId.get(id));
+    return index === undefined ? [] : [{ row, index }];
+  });
+  const leading = survivors[0];
+  const trailing = survivors.at(-1);
+  if (!leading || !trailing) return latest();
+  // An echoed boundary can move past the conversation it used to border. The
+  // txn ID survives the SDK clearing the pending status.
+  const stable = survivors.filter(({ row }) => !pending(row));
+  const start = pending(leading.row)
+    ? Math.min(leading.index, (stable[0] ?? survivors[1])?.index ?? leading.index)
+    : leading.index;
+  const end = follows
+    ? rows.length - 1
+    : pending(trailing.row)
+      ? Math.max(trailing.index, (stable.at(-1) ?? survivors.at(-2))?.index ?? trailing.index)
+      : trailing.index;
+  return { start: withRevealedAudits(Math.min(start, end)), end: Math.max(start, end) + 1 };
 };
 
 /** Position of the focused event in the rendered room order, or `fallbackIndex`. */
@@ -140,96 +202,24 @@ export const getFocusedRoomEventIndex = (
 
 export const getEmptyTimeline = (): Timeline => ({
   linkedTimelines: [],
-  range: { start: 0, end: 0 },
+  window: { anchors: [], followEnd: false },
 });
 
-const countRows = (timelines: EventTimeline[], filterOpts?: RecalibrateFilterOpts): number =>
-  filterOpts
-    ? getRenderableEvents(
-        timelines,
-        filterOpts.room,
-        filterOpts.threadId,
-        filterOpts.ignoredUsersSet,
-        filterOpts.showHiddenEvents,
-        filterOpts.hideMembershipEvents,
-        filterOpts.hideNickAvatarEvents,
-        filterOpts.showThreadRepliesInRoom
-      ).length
-    : getTimelinesEventsCount(timelines);
+export const getInitialTimeline = (room: Room): Timeline => ({
+  linkedTimelines: getLinkedTimelines(getLiveTimeline(room)),
+  window: { anchors: [], followEnd: true },
+});
 
-/** The live chain of the room with its newest `limit` rows mounted. */
-export const getInitialTimeline = (
-  room: Room,
-  limit: number,
-  filterOpts?: InitialTimelineFilterOpts
-): Timeline => {
-  const linkedTimelines = getLinkedTimelines(getLiveTimeline(room));
-  const count = countRows(linkedTimelines, filterOpts ? { ...filterOpts, room } : undefined);
-  return {
-    linkedTimelines,
-    range: getLatestTimelineRange(count, limit),
-  };
-};
-
-export const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean =>
-  a === b || (a.length === b.length && a.every((timeline, index) => timeline === b[index]));
-
-/**
- * Rebuild the linked chain after a pagination grew it, and move the mounted window so the rows
- * already on screen keep their place: backward pagination prepends rows, so the window shifts by
- * the number of rows added; forward pagination appends after it and leaves it in place.
- *
- * `timelinesEventsCount` (raw events) and `timelinesRenderableCounts` (rendered rows, when
- * `filterOpts` is given) describe `chainBefore` before the pagination. A result for a chain
- * that is no longer the one on screen is dropped.
- */
-export const recalibrateTimelinePagination = (
+/** Adopt newly linked segments, provided the view still shows this chain. */
+export const adoptLinkedTimelines = (
   setTimeline: Dispatch<SetStateAction<Timeline>>,
   chainBefore: EventTimeline[],
-  timelinesEventsCount: number[],
-  backwards: boolean,
-  filterOpts?: RecalibrateFilterOpts,
-  timelinesRenderableCounts?: number[]
+  edge: EventTimeline
 ): void => {
-  const anchor = backwards ? chainBefore[0] : chainBefore[chainBefore.length - 1];
-  if (!anchor) return;
-
-  const previousCounts =
-    filterOpts && timelinesRenderableCounts ? timelinesRenderableCounts : timelinesEventsCount;
-  const rowFilter = filterOpts && timelinesRenderableCounts ? filterOpts : undefined;
-
-  setTimeline((current) => {
-    if (!sameTimelines(current.linkedTimelines, chainBefore)) return current;
-
-    const nextLinkedTimelines = getLinkedTimelines(anchor);
-    const rowsOf = (timeline: EventTimeline) => countRows([timeline], rowFilter);
-    const previousCountOf = (timeline: EventTimeline) => {
-      const index = chainBefore.indexOf(timeline);
-      return index === -1 ? 0 : (previousCounts[index] ?? 0);
-    };
-
-    // Rows added on the anchor's side: the anchor itself and everything beyond it.
-    const anchorIndex = nextLinkedTimelines.indexOf(anchor);
-    const grown =
-      anchorIndex === -1
-        ? []
-        : backwards
-          ? nextLinkedTimelines.slice(0, anchorIndex + 1)
-          : nextLinkedTimelines.slice(anchorIndex);
-    const added = grown.reduce(
-      (total, timeline) => total + Math.max(rowsOf(timeline) - previousCountOf(timeline), 0),
-      0
-    );
-    // Rows added before the window shift it; rows added after it leave it in place. The classic
-    // view's window keeps its first row itself (useRoomRowEntries): thread replies join its rows
-    // from outside the room's timeline, which these counts do not see.
-    const classic = !!filterOpts?.showThreadRepliesInRoom && !filterOpts.threadId;
-    const shift = backwards && !classic ? added : 0;
-    return {
-      linkedTimelines: nextLinkedTimelines,
-      range: { start: current.range.start + shift, end: current.range.end + shift },
-    };
-  });
+  const linkedTimelines = getLinkedTimelines(edge);
+  setTimeline((current) =>
+    sameTimelines(current.linkedTimelines, chainBefore) ? { ...current, linkedTimelines } : current
+  );
 };
 
 /**
