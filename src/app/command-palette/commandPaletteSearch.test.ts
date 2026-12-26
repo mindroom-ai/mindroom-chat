@@ -46,6 +46,7 @@ const thread = (
   roomId: '!a:example.org',
   threadId: id,
   summaryText,
+  hasTitle: true,
   roomName: 'Product',
   ...rest,
 });
@@ -331,8 +332,8 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'camera "sheet"')).toEqual([]);
   });
 
-  it('matches generated thread labels normally, but not as shortened titles', () => {
-    const items = [thread('$fallback', 'Thread in Conf', { isFallbackSummary: true })];
+  it('matches a label or excerpt normally, but not as a shortened title', () => {
+    const items = [thread('$fallback', 'Thread in Conf', { hasTitle: false })];
     expect(searchThreads(items, 'thread conf')).toEqual(['$fallback']);
     expect(searchThreads(items, 'configuration')).toEqual([]);
   });

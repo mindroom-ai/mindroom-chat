@@ -2113,6 +2113,7 @@ it('shows a shortened local thread title above Messages with both words on All',
     ...FIXTURE_SOURCE.threads[0]!,
     id: 'local-thread',
     summaryText: 'Cam conf sheet',
+    hasTitle: true,
   };
   const items = [3, 2, 1].map((n) => ({
     ...messageHit(n),
@@ -2130,7 +2131,13 @@ it.each(['automatic', 'interacted', 'normal', 'pending'] as const)(
   'places whole-word history titles among local Threads (%s)',
   async (mode) => {
     const base = FIXTURE_SOURCE.threads[0]!;
-    const local = { ...base, id: 'short', summaryText: 'Cam conf sheet', onSelect: vi.fn() };
+    const local = {
+      ...base,
+      id: 'short',
+      summaryText: 'Cam conf sheet',
+      hasTitle: true,
+      onSelect: vi.fn(),
+    };
     const normal = { ...base, id: 'normal', summaryText: 'Camera setup config', onSelect: vi.fn() };
     const history = (id: string, summaryText: string, tier: number) => ({
       ...base,
@@ -2254,6 +2261,7 @@ it.each([
       roomId: '!local:example.org',
       threadId: '$local',
       summaryText,
+      hasTitle: true,
       roomName: 'Studio',
     };
     const phrase = {

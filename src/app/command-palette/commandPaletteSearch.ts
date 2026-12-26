@@ -197,7 +197,7 @@ export const commandPaletteSearchConfig = {
         get: (item) => item.summaryText,
         weight: 1,
         // Only real titles can match shortened words, and no summary takes initials.
-        shortenedWords: (item) => !item.isFallbackSummary,
+        shortenedWords: (item) => !!item.hasTitle,
       },
       { key: 'tags', get: (item) => item.tags, weight: 0.7 },
       { key: 'roomName', get: (item) => item.roomName, weight: 0.5 },

@@ -98,7 +98,7 @@ describe('getCommandPaletteLocalSections', () => {
       rooms: [room('bridge', 'Home Bridge')],
       actions: [action('create', 'Create Room')],
       getUsers: () => [user('mara', 'Mara Stone')],
-      threads: [thread('shortened', title)],
+      threads: [{ ...thread('shortened', title), hasTitle: true }],
     };
     expect(
       sections(query, 'all', source)

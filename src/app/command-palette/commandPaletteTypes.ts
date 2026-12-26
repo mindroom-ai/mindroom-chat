@@ -112,6 +112,8 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   threadId: string;
   summaryText: string;
   isFallbackSummary?: boolean;
+  /** `summaryText` is the thread's own title, not a label or the start of its first message. */
+  hasTitle?: boolean;
   roomName: string;
   participantNames?: string[];
   tags?: string[];
