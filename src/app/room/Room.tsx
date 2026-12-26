@@ -898,11 +898,11 @@ function RoomContent() {
     ]);
     const keep = !sideRoom && secondFits ? keepMain : undefined;
     const openFork = () => {
-      // Only a kept conversation needs its overview pane scope through the first send.
+      // Preserve the overview scope through the first send when a thread stays beside the fork.
       startFork(
         { ...ref, roomId: destination },
         destination,
-        keep || sideRoom ? origin?.target : undefined
+        secondFits && (keep || kept) ? origin?.target : undefined
       );
     };
     if (keep) keep(openFork);

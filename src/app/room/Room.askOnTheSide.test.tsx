@@ -189,7 +189,14 @@ async function openRoom({
       })
     );
   }
-  if (pick) localStorage.setItem(secondThreadStorageKey(ME), JSON.stringify({ [ROOM]: pick }));
+  if (pick) {
+    if (overview)
+      localStorage.setItem(
+        overviewSecondThreadStorageKey(ME),
+        JSON.stringify({ global: { roomId: ROOM, rootId: pick } })
+      );
+    else localStorage.setItem(secondThreadStorageKey(ME), JSON.stringify({ [ROOM]: pick }));
+  }
   window.history.replaceState(
     overview
       ? {
@@ -267,11 +274,15 @@ it.each([
   { name: 'narrow', width: 480 },
   { name: 'phone', phone: true, width: 390 },
   { name: 'empty in an overview scope', overview: true, kept: REF.threadId },
+  { name: 'occupied in an overview scope', overview: true, pick: OTHER, kept: OTHER },
 ])('quotes in the focused main fork draft with the pane $name', async ({ kept, ...options }) => {
   await openRoom(options);
   const main = screen.getByTestId('thread-column');
   expect(composer(main)?.textContent).toContain('Keep the original plan');
-  if ('pick' in options) expect(screen.getByTestId('second-thread-panel')).toBeTruthy();
+  if ('pick' in options)
+    expect(
+      within(screen.getByTestId('second-thread-panel')).getByTestId('live-timeline').textContent
+    ).toBe(options.pick);
   await act(async () =>
     fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
   );
@@ -286,14 +297,14 @@ it.each([
   expect(draft?.textContent).toContain('Keep the unsent question');
   await waitFor(() => expect(document.activeElement).toBe(draft));
 
-  const pane = screen.queryByTestId('second-thread-panel');
   if (kept) {
-    expect(within(pane!).getByTestId('live-timeline').textContent).toBe(kept);
-    expect(composer(pane!)?.querySelector('blockquote')).toBeNull();
+    const pane = screen.getByTestId('second-thread-panel');
+    expect(within(pane).getByTestId('live-timeline').textContent).toBe(kept);
+    expect(composer(pane)?.querySelector('blockquote')).toBeNull();
     if (kept === REF.threadId)
-      expect(composer(pane!)?.textContent).toContain('Keep the original plan');
+      expect(composer(pane)?.textContent).toContain('Keep the original plan');
   } else {
-    expect(pane).toBeNull();
+    expect(screen.queryByTestId('second-thread-panel')).toBeNull();
     expect(screen.queryByTestId('second-thread-recovery')).toBeNull();
     expect(localStorage.getItem(secondThreadStorageKey(ME))).toBeNull();
   }
@@ -301,6 +312,17 @@ it.each([
     expect(JSON.parse(localStorage.getItem(overviewSecondThreadStorageKey(ME)) ?? '{}')).toEqual({
       global: { roomId: ROOM, rootId: kept },
     });
+    if ('pick' in options) {
+      await act(async () =>
+        fireEvent.click(within(main).getByRole('button', { name: 'Send message', exact: true }))
+      );
+      await waitFor(() =>
+        expect(new URLSearchParams(window.location.search).get('threadId')).toBe(SENT_FORK)
+      );
+      expect(
+        within(screen.getByTestId('second-thread-panel')).getByTestId('live-timeline').textContent
+      ).toBe(kept);
+    }
   }
 });
 

@@ -35,13 +35,13 @@ function isExcluded(element: Element | null): boolean {
   return false;
 }
 
-function quoteText(parent: ParentNode, pre = false): string {
+function quoteText(parent: ParentNode, preserveNewlines = false): string {
   let text = '';
   for (const node of parent.childNodes) {
     if (!(node instanceof Element)) {
       if (node.nodeType !== Node.TEXT_NODE) continue;
       const value = node.textContent ?? '';
-      if (pre || !/^\s*\n\s*$/.test(value)) text += value;
+      if (preserveNewlines || !/^\s*\n\s*$/.test(value)) text += value;
       else if (
         text &&
         !/\s$/.test(text) &&
@@ -52,7 +52,7 @@ function quoteText(parent: ParentNode, pre = false): string {
     }
     const tag = node.localName;
     const previous = node.previousElementSibling?.localName;
-    const inner = quoteText(node, pre || tag === 'pre');
+    const inner = quoteText(node, preserveNewlines || tag === 'pre');
     if (tag === 'br') text += '\n';
     else if (tag === 'td' || tag === 'th') {
       text += (previous === 'td' || previous === 'th' ? ' | ' : '') + inner.trim();
@@ -94,7 +94,7 @@ export function readThreadSelection(
   let target: ThreadForkRef | undefined;
   const fragments: string[] = [];
   const sources = new Set<string>();
-  for (const body of scroller.querySelectorAll(MESSAGE_TEXT)) {
+  for (const body of scroller.querySelectorAll<HTMLElement>(MESSAGE_TEXT)) {
     const row = body.closest<HTMLElement>(ROW);
     if (!row || !range.intersectsNode(body) || isExcluded(body)) continue;
     const part = range.cloneRange();
@@ -108,7 +108,7 @@ export function readThreadSelection(
       details.replaceChildren(...(summary ? [summary] : []));
     }
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
-    const quote = quoteText(fragment, inCode);
+    const quote = quoteText(fragment, inCode || body.style.whiteSpace === 'pre-wrap');
     const text = inCode ? quote.trimEnd() : quote.trim();
     if (!text) continue;
     const {
@@ -208,7 +208,7 @@ export function ThreadSelectionAction({
         if (keyboardMove) schedule();
       }
     };
-    // Older WebKit reuses the Range for a new drag.
+    // Older WebKit reuses the Range for a new drag. iOS touch selection does not fire selectstart.
     const startSelection = () => {
       previous = undefined;
     };

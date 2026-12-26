@@ -533,6 +533,40 @@ it('skips an unowned file name between a caption and a reply', () => {
   });
 });
 
+it.each([
+  ['adjacent lines', '\n'],
+  ['a blank line between them', '\n\n'],
+])('keeps the line breaks between plain-message links with %s', (_layout, separator) => {
+  const first = 'https://example.org/fern';
+  const second = 'https://example.org/moss';
+  const text = `${first}${separator}${second}`;
+  const content = { msgtype: 'm.text', body: `  ${text}  ` };
+  const { container } = render(
+    <MatrixClientProvider value={room.client}>
+      <ClientConfigProvider value={{}}>
+        <article
+          data-selection-room={roomId}
+          data-selection-thread="$owner"
+          data-selection-event="$reply"
+        >
+          <RenderMessageContent
+            displayName="Gardener"
+            msgType={content.msgtype}
+            ts={1}
+            getContent={<T,>() => content as T}
+            htmlReactParserOptions={{}}
+            linkifyOpts={{}}
+          />
+        </article>
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+  const [body] = bodies(container);
+  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual([first, second]);
+  document.getSelection()!.setBaseAndExtent(body!, 0, body!, body!.childNodes.length);
+  expect(readThreadSelection(container, roomId)?.text).toBe(text);
+});
+
 it('keeps HTML block whitespace and table cell separators out of quote lines', () => {
   const scroll = scroller(
     row(
