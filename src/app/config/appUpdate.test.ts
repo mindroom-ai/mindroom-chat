@@ -404,24 +404,48 @@ describe('ready new version', () => {
     expect(update.getReadyVersion()).toBe('build-2');
   });
 
-  it('is ready when the install fails or the worker cannot be registered, so the person can still reload', async () => {
+  it('offers the reload after the install fails, without retrying the install', async () => {
     const { worker, moveTo } = fakeWorker('installing');
-    fakeContainer({ waiting: null, installing: worker });
-    let update = await loadAppUpdate();
+    const container = fakeContainer({ waiting: null, installing: worker });
+    const update = await loadAppUpdate();
     await update.checkForNewVersion();
     await vi.advanceTimersByTimeAsync(0);
     expect(update.getReadyVersion()).toBeUndefined();
     moveTo('redundant');
     await vi.advanceTimersByTimeAsync(0);
     expect(update.getReadyVersion()).toBe('build-2');
-
-    const container = fakeContainer({ waiting: null, installing: null });
-    container.register.mockRejectedValue(new TypeError('Failed to register a ServiceWorker'));
-    update = await loadAppUpdate();
     await update.checkForNewVersion();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(update.getReadyVersion()).toBe('build-2');
+    expect(container.getRegistration).toHaveBeenCalledOnce();
+    expect(container.register).not.toHaveBeenCalled();
   });
+
+  it.each(['getRegistration', 'register'] as const)(
+    'retries a rejected %s on the next check without hiding the card or repeating a successful registration',
+    async (method) => {
+      const { worker } = fakeWorker('installed');
+      const container = fakeContainer({ waiting: null, installing: null });
+      container.register.mockResolvedValue({ waiting: worker, installing: null });
+      container[method].mockRejectedValueOnce(new TypeError('Service worker unavailable'));
+      const update = await loadAppUpdate();
+      await update.checkForNewVersion();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(container[method]).toHaveBeenCalledOnce();
+      expect(update.getReadyVersion()).toBe('build-2');
+
+      await update.checkForNewVersion();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(container[method]).toHaveBeenCalledTimes(2);
+      expect(container.register).toHaveBeenLastCalledWith(new URL(worker.scriptURL), {
+        scope: '/',
+        type: 'classic',
+        updateViaCache: 'none',
+      });
+      expect(update.getReadyVersion()).toBe('build-2');
+
+      await update.checkForNewVersion();
+      expect(container[method]).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('is ready after the time limit when the worker never finishes installing or registering', async () => {
     const { worker } = fakeWorker('installing');
@@ -439,6 +463,15 @@ describe('ready new version', () => {
     await update.checkForNewVersion();
     await vi.advanceTimersByTimeAsync(update.NEW_WORKER_READY_TIMEOUT_MS);
     expect(update.getReadyVersion()).toBe('build-2');
+    await update.checkForNewVersion();
+    expect(container.register).toHaveBeenCalledOnce();
+
+    // Deploying another build and then rolling back must not duplicate the pending request.
+    vi.stubGlobal('fetch', publishes('build-3'));
+    await update.checkForNewVersion();
+    vi.stubGlobal('fetch', publishes('build-2'));
+    await update.checkForNewVersion();
+    expect(container.register).toHaveBeenCalledTimes(2);
   });
 });
 

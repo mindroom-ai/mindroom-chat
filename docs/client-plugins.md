@@ -21,7 +21,11 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 ### `core`
 
-`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+
+`reloadForNewVersion()` reloads into the newest version the server has, even when the page has not noticed that version yet.
+On the web, the promise rejects if the page did not reload, for example when the person chooses to stay at an unsaved-work prompt.
+In the Mac app with a downloaded update, it restarts the app into the update instead and rejects if the app did not restart.
 
 `readCallRow(content)` (since version 89) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
 

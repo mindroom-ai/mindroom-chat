@@ -1,8 +1,9 @@
 // Web pages check version.json at startup, after a failed import, when shown or back online, and
 // every five minutes while visible. A different build is staged in the background if this app has
-// a worker registration. The reload card first appears after that build's worker installs, fails,
-// or two minutes pass; the checks and staging continue after the card appears. A broken page can
-// offer the reload as soon as the version is known.
+// a worker registration. A failed registration lookup or request can retry at the next check;
+// a worker that failed to install is not restaged. The reload card first appears after the worker
+// installs, fails, or two minutes pass, and stays shown while checks and staging continue. A broken
+// page can offer the reload as soon as the version is known.
 //
 // Reload marks the navigation so the active worker tries the server instead of using its cached
 // shell first. It does not wait for a worker, and it gives the button back if the page stays open.
@@ -42,6 +43,10 @@ const PAGE_RELOAD_TIMEOUT_MS = NETWORK_NAVIGATION_TIMEOUT_MS + 1_000;
 const PRELOAD_ERROR_EVENT = 'vite:preloadError';
 
 let newVersion: string | undefined;
+/** The published version last staged or being staged, unless its registration request failed. */
+let stagedVersion: string | undefined;
+// A deployment can change again while an earlier registration request is pending.
+const pendingStages = new Map<string, Promise<ServiceWorker | undefined>>();
 /** The new version once its worker is ready for a quick reload, or the wait for it gave up. */
 let readyVersion: string | undefined;
 /** Build files whose module preload failed in this page (Vite preloads every chunk it imports). */
@@ -114,21 +119,21 @@ const serviceWorkers = (): ServiceWorkerContainer | undefined =>
   typeof navigator === 'undefined' ? undefined : navigator.serviceWorker;
 
 /**
- * Asks the server which version it publishes. Offline, or when the server still has this page's
- * version or the new version already known, nothing changes: a part that failed to load failed for
- * another reason and loads again on its next use. A version not yet ready waits for its own worker.
+ * Asks the server which version it publishes and stages it if needed. A new version not yet ready
+ * waits for its own worker; a failed registration can be retried without withdrawing the offer.
  */
 export const checkForNewVersion = (): Promise<void> => {
   if (isBundledApp()) return Promise.resolve();
   checking ??= fetchPublishedAppVersion()
     .then((published) => {
-      if (!published || published === APP_BUILD_VERSION || published === newVersion) return;
-      newVersion = published;
+      if (!published || published === APP_BUILD_VERSION || published === stagedVersion) return;
+      const changed = published !== newVersion;
+      newVersion = stagedVersion = published;
       // A version already ready keeps the card shown; the reload goes to the newest version.
       const container = serviceWorkers();
       if (container) stagePublishedVersion(container, published);
       else readyVersion ??= published;
-      notify();
+      if (changed) notify();
     })
     .finally(() => {
       checking = undefined;
@@ -212,11 +217,20 @@ const stageNewWorker = async (
 };
 
 const stagePublishedVersion = (container: ServiceWorkerContainer, version: string): void => {
-  const staging = stageNewWorker(container, version);
-  if (readyVersion !== undefined) {
-    void staging.catch(() => undefined);
-    return;
-  }
+  const staging =
+    pendingStages.get(version) ??
+    (async () => {
+      try {
+        return await stageNewWorker(container, version);
+      } catch {
+        if (stagedVersion === version) stagedVersion = undefined;
+        return undefined;
+      } finally {
+        pendingStages.delete(version);
+      }
+    })();
+  pendingStages.set(version, staging);
+  if (readyVersion !== undefined) return;
 
   const ready = () => {
     clearTimeout(timer);
