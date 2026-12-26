@@ -2672,6 +2672,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "正在檢查模型可用性…",
         "useRoomModel": "使用房間模型",
         "currentChoiceUnknown": "這個討論串目前使用的模型尚未確認。",
         "effort": "推理強度",

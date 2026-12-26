@@ -2672,6 +2672,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "모델 사용 가능 여부 확인 중…",
         "useRoomModel": "방의 모델 사용",
         "currentChoiceUnknown": "이 스레드에서 현재 사용 중인 모델은 아직 알 수 없습니다.",
         "effort": "추론 수준",

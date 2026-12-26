@@ -2764,6 +2764,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "মডেলগুলোর উপলভ্যতা যাচাই করা হচ্ছে…",
         "useRoomModel": "রুমের মডেল ব্যবহার করুন",
         "currentChoiceUnknown": "এই থ্রেড এখন কোন মডেল ব্যবহার করছে, তা এখনও জানা যায়নি।",
         "effort": "প্রচেষ্টা",

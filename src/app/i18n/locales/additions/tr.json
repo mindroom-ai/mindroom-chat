@@ -2764,6 +2764,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Model kullanılabilirliği kontrol ediliyor…",
         "useRoomModel": "Odanın modelini kullan",
         "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",

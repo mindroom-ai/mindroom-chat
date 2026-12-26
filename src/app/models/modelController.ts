@@ -21,6 +21,7 @@ import {
   threadModelContent,
   type ThreadModelContent,
 } from '../matrix/protocol/threadModel';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
 import {
   ModelCatalogEntry,
@@ -41,8 +42,8 @@ import {
   hasJoinedModelAgent,
   isCurrentModelRuntime,
   joinedModelCandidates,
+  listSignedModelDevices,
   parseOlmToDeviceResponse,
-  signedModelDevices,
 } from '../matrix/runtimeDeviceTrust';
 import { sendModelRequest } from './modelTransport';
 import { loadRoomCatalogs, type RoomCatalog } from './modelCatalogStorage';
@@ -66,7 +67,7 @@ export type ModelPickerSnapshot = {
 };
 type Catalog = { runtime: ModelRuntime; response: ModelCatalogResponse };
 export type ThreadModelOverride = { runtimeId: string; override: string };
-type RootModelDraft = { catalog: Catalog; key: string; level?: ReasoningLevel };
+type RootModelDraft = { catalog: RoomCatalog; key: string; level?: ReasoningLevel };
 type Scope = {
   room: Room;
   threadId?: string;
@@ -89,7 +90,7 @@ type Scope = {
   retry?: ReturnType<typeof setTimeout>;
   /** The verified runtimes a button shown without catalogs (cached or revalidating) rests on. */
   kept?: RoomCatalog[];
-  /** The cached-catalog seed waits for a probe that sees the full member roster. */
+  /** A seed shown during lazy loading still needs its full roster checked. */
   seedDeferred: boolean;
   /** Recent event IDs of model commands typed in the thread and awaiting answers. */
   typedCommands: Set<string>;
@@ -191,10 +192,10 @@ const offersChoice = (
 ): boolean =>
   model === null ||
   models.some((m) => m.key === model && (!level || m.reasoning_levels?.includes(level)));
-const draftMatches = (catalog: Catalog | undefined, draft: RootModelDraft): boolean => {
-  if (catalog?.runtime.id !== draft.catalog.runtime.id || !supportsRootModel(catalog)) return false;
-  return offersChoice(catalog.response, draft.key, draft.level);
-};
+const draftMatches = (catalog: RoomCatalog | undefined, draft: RootModelDraft): boolean =>
+  !!catalog?.supportsRootModel &&
+  catalog.runtime.id === draft.catalog.runtime.id &&
+  offersChoice(catalog, draft.key, draft.level);
 const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
   runtime: catalog.runtime,
   models: catalog.response.models,
@@ -350,21 +351,39 @@ export class ModelController {
       catalogOnly || !validThreadId(threadId)
         ? undefined
         : this.roomCatalogs.rooms.get(room.roomId);
+    const candidates = cached?.length ? joinedModelCandidates(this.mx, room) : [];
+    const rosterPending =
+      !!cached?.length &&
+      !room.membersLoaded() &&
+      !!this.userId &&
+      (room.getMember(this.userId)?.membership ?? room.getMyMembership()) === 'join';
+    // An absent member is unknown during lazy loading, not permission to use the catalog.
+    const mayBeAgent = (id: string) =>
+      candidates.includes(id) ||
+      (rosterPending && !room.getMember(id) && isMindroomAgentUserIdForViewer(id, this.userId));
     const kept = (cached ?? []).filter(
       ({ runtime, agentUserIds, supportsRootModel: supports }) =>
-        (threadId || supports) && hasJoinedModelAgent(this.mx, room, runtime, agentUserIds)
+        (threadId || supports) && mayBeAgent(runtime.userId) && agentUserIds.some(mayBeAgent)
     );
-    const offer = threadId ? this.liveOffer(kept) : undefined;
     const single = kept.length === 1 ? kept[0] : undefined;
+    const offer = this.liveOffer(cached);
+    const runtime =
+      offer &&
+      offer === single &&
+      hasJoinedModelAgent(this.mx, room, offer.runtime, offer.agentUserIds)
+        ? offer.runtime
+        : undefined;
     return {
       kept,
       eligible: kept.length > 0,
-      // A chooser still needs the thread's own catalogs.
-      runtime: offer?.runtime,
+      // A chooser still needs the scope's own catalogs.
+      runtime,
       runtimes: single ? [single.runtime] : [],
       models: single?.models ?? [],
       inherited:
-        !offer && single && everyAgentJoined(this.mx, room, single) ? single.inherited : [],
+        single && !(threadId && runtime) && everyAgentJoined(this.mx, room, single)
+          ? single.inherited
+          : [],
     };
   }
 
@@ -374,7 +393,8 @@ export class ModelController {
     scope.kept = kept;
     if (!seed.eligible && !scope.snapshot.eligible) return;
     const { selectionUnknown, override, reasoning } = scope.snapshot;
-    const sameScope = sameOfferScope(previous, this.liveOffer(kept));
+    const offer = seed.runtime && this.liveOffer(kept);
+    const sameScope = sameOfferScope(previous, offer);
     if (previous && !sameScope)
       this.updateThreadOverrides(scope, [[previous.runtime.id, null]], false);
     const knownSelection =
@@ -382,10 +402,14 @@ export class ModelController {
       sameScope &&
       !(selectionUnknown || scope.needsRefresh) &&
       offersChoice(seed, override, reasoning);
+    if (!scope.threadId && scope.needsRefresh === 'catalog' && offer)
+      scope.needsRefresh = undefined;
+    this.reconcileDraft(scope, offer);
     this.publish(scope, {
       ...seed,
-      ...(scope.threadId && !knownSelection && { override: null, reasoning: null }),
-      selectionUnknown: seed.runtime && !knownSelection ? true : undefined,
+      override: scope.threadId && knownSelection ? override : (scope.draft?.key ?? null),
+      reasoning: scope.threadId && knownSelection ? reasoning : (scope.draft?.level ?? null),
+      selectionUnknown: scope.threadId && seed.runtime && !knownSelection ? true : undefined,
     });
   }
 
@@ -415,7 +439,11 @@ export class ModelController {
         room,
         threadId,
         catalogOnly,
-        snapshot: { ...emptySnapshot(), ...seed, ...(seed.runtime && { selectionUnknown: true }) },
+        snapshot: {
+          ...emptySnapshot(),
+          ...seed,
+          ...(threadId && seed.runtime && { selectionUnknown: true }),
+        },
         listeners: new Set(),
         watchers: new Set(),
         typedCommands: new Set(),
@@ -659,20 +687,19 @@ export class ModelController {
         this.invalidate(query.scope);
         return;
       }
-      const devices = await signedModelDevices(this.mx, candidates);
+      const devices = await listSignedModelDevices(this.mx, candidates);
       if (!this.currentQuery(query)) return;
-      query.devices = devices;
-      // Verified device membership, not which runtimes answer, determines which entries are stale.
-      const signedIds = new Set(devices.map(({ id }) => id));
-      this.pruneRoomCatalogs(
-        scope.room.roomId,
-        (catalog) =>
-          signedIds.has(catalog.runtime.id) || (!devices.length && !this.liveOffers.has(catalog))
-      );
-      if (!devices.length) {
+      // A skipped scan says nothing, but a completed scan checks the exact device and curve key.
+      if (devices) {
+        const signedIds = new Set(devices.map(({ id }) => id));
+        this.pruneRoomCatalogs(scope.room.roomId, ({ runtime }) => signedIds.has(runtime.id));
+        if (!this.currentQuery(query)) return;
+      }
+      if (!devices?.length) {
         this.finishQuery(query);
         return;
       }
+      query.devices = devices;
       await sendModelRequest(
         this.mx,
         devices,
@@ -747,10 +774,11 @@ export class ModelController {
 
   private syncRoomSeeds(roomId: string, source?: Scope): void {
     for (const scope of this.scopes.values()) {
-      if (scope === source || !scope.threadId || scope.room.roomId !== roomId) continue;
+      if (scope === source || scope.catalogOnly || scope.room.roomId !== roomId) continue;
       // Refresh the available choices even while a mutation blocks using them. Ordinary catalog
       // revalidation still keeps its last selection until this thread answers.
-      if (!scope.catalogs.size && scope.needsRefresh !== 'catalog') this.reseed(scope);
+      if (!scope.catalogs.size && (scope.needsRefresh !== 'catalog' || !scope.snapshot.runtime))
+        this.reseed(scope);
     }
   }
 
@@ -839,7 +867,12 @@ export class ModelController {
     const rootSupported = !scope.threadId && supportsRootModel(catalog);
     const modelSelection = response.capabilities.includes('model_selection');
     if (!modelSelection && !scope.catalogOnly) {
-      this.pruneRoomCatalogs(scope.room.roomId, (entry) => entry.runtime.id !== runtime.id);
+      // The room composer can still validate its draft against its own root-only reply.
+      this.pruneRoomCatalogs(
+        scope.room.roomId,
+        (entry) => entry.runtime.id !== runtime.id,
+        rootSupported ? scope : undefined
+      );
       if (scope.threadId) return;
     }
     if (scope.threadId || rootSupported || modelSelection) {
@@ -861,10 +894,8 @@ export class ModelController {
       if (scope.catalogs.has(runtime.id)) scope.catalogs.set(runtime.id, catalog);
     } else if (!scope.threadId && !rootSupported) {
       if (scope.catalogs.delete(runtime.id)) this.showCatalogs(scope);
-      else if (scope.draft?.catalog.runtime.id === runtime.id) {
-        scope.draft = undefined;
-        this.publish(scope, { override: null, reasoning: null });
-      }
+      else if (!scope.catalogs.size && scope.snapshot.runtime?.id === runtime.id)
+        this.reseed(scope);
       return;
     }
     // Keep collecting: another signed device may represent a distinct runtime.
@@ -908,22 +939,27 @@ export class ModelController {
     this.chooseScopeRuntime(this.scope(room, undefined, true), runtimeId);
   };
 
+  private reconcileDraft(scope: Scope, catalog?: RoomCatalog): void {
+    if (!scope.draft) return;
+    if (catalog && draftMatches(catalog, scope.draft)) scope.draft.catalog = catalog;
+    else scope.draft = undefined;
+  }
+
   private showRuntime(
     scope: Scope,
     runtime?: ModelRuntime,
     patch?: Partial<ModelPickerSnapshot>
   ): void {
     const catalog = runtime && scope.catalogs.get(runtime.id);
-    if (scope.draft && !draftMatches(catalog, scope.draft)) scope.draft = undefined;
-    else if (scope.draft && catalog) scope.draft.catalog = catalog;
     const selection = catalog?.response.selection;
+    if (scope.draft) this.reconcileDraft(scope, catalog && roomCatalogOf(catalog));
     this.publish(scope, {
       ...patch,
       runtime,
-      models: catalog ? catalog.response.models : [],
+      models: catalog?.response.models ?? [],
       override: scope.threadId ? (selection?.override ?? null) : (scope.draft?.key ?? null),
       reasoning: scope.threadId ? (selection?.reasoning ?? null) : (scope.draft?.level ?? null),
-      inherited: catalog ? catalog.response.selection.inherited : [],
+      inherited: selection?.inherited ?? [],
       selectionUnknown: undefined,
     });
   }
@@ -937,8 +973,8 @@ export class ModelController {
     this.publish(scope, { override: null, reasoning: null });
     const { catalog } = draft;
     if (
-      !supportsRootModel(catalog) ||
-      !hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.response.agent_user_ids)
+      !catalog.supportsRootModel ||
+      !hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.agentUserIds)
     )
       return undefined;
     const model = draft.level ? `${draft.key}@${draft.level}` : draft.key;
@@ -954,16 +990,18 @@ export class ModelController {
       runtime_device_id: deviceId,
       model,
     } = content[THREAD_MODEL_KEY];
-    const catalog = [...scope.catalogs.values()].find(
+    const verified = [...scope.catalogs.values()].find(
       ({ runtime }) => runtime.userId === userId && runtime.deviceId === deviceId
     );
+    const catalog = verified ? roomCatalogOf(verified) : this.currentRoomOffer(scope);
     if (
-      !catalog ||
-      !hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.response.agent_user_ids)
+      catalog?.runtime.userId !== userId ||
+      catalog.runtime.deviceId !== deviceId ||
+      !hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.agentUserIds)
     )
       return;
     const { key, level } = splitModelReference(model);
-    const entry = catalog.response.models.find((m) => m.key === key);
+    const entry = catalog.models.find((m) => m.key === key);
     const validLevel =
       level !== undefined && entry?.reasoning_levels?.includes(level as ReasoningLevel)
         ? (level as ReasoningLevel)
@@ -973,7 +1011,8 @@ export class ModelController {
     if (!draftMatches(catalog, draft)) return;
     scope.draft = draft;
     scope.chosenRuntimeId = catalog.runtime.id;
-    this.showRuntime(scope, catalog.runtime);
+    if (verified) this.showRuntime(scope, catalog.runtime);
+    else this.publish(scope, { override: key, reasoning: validLevel ?? null });
   };
 
   /** Runs the thread on `model`, at `level` when given (as `model@level`), else on the plain key. */
@@ -991,9 +1030,12 @@ export class ModelController {
   };
 
   private currentRoomOffer(scope: Scope): RoomCatalog | undefined {
-    if (!scope.threadId || scope.catalogs.size) return undefined;
+    if (scope.catalogOnly || scope.catalogs.size) return undefined;
     const offer = this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId));
-    return offer && scope.kept?.includes(offer) && offer.runtime.id === scope.snapshot.runtime?.id
+    return offer &&
+      (scope.threadId || offer.supportsRootModel) &&
+      scope.kept?.includes(offer) &&
+      offer.runtime.id === scope.snapshot.runtime?.id
       ? offer
       : undefined;
   }
@@ -1032,7 +1074,8 @@ export class ModelController {
     if (!this.canMutate(scope) || !offersChoice(scope.snapshot, key, level)) return;
     const runtime = scope.snapshot.runtime!;
     if (!scope.threadId) {
-      const catalog = scope.catalogs.get(runtime.id);
+      const verified = scope.catalogs.get(runtime.id);
+      const catalog = verified ? roomCatalogOf(verified) : this.currentRoomOffer(scope);
       if (!catalog) return;
       scope.draft =
         operation === 'set' ? { catalog, key: model!, ...(level && { level }) } : undefined;
@@ -1355,7 +1398,12 @@ export class ModelController {
     scope.command = undefined;
     scope.catalogs.clear();
     this.updateThreadOverrides(scope, [], true);
-    scope.kept = undefined;
+    // A roster change can leave the cache untouched while lazy loading is still in progress.
+    const seed =
+      !shown && keepDraft && !scope.room.membersLoaded()
+        ? this.roomSeed(scope.room, scope.threadId, scope.catalogOnly)
+        : undefined;
+    scope.kept = seed?.kept;
     if (
       scope.draft &&
       (!keepDraft ||
@@ -1364,12 +1412,13 @@ export class ModelController {
           this.mx,
           scope.room,
           scope.draft.catalog.runtime,
-          scope.draft.catalog.response.agent_user_ids
+          scope.draft.catalog.agentUserIds
         ))
     )
       scope.draft = undefined;
     scope.snapshot = {
       ...emptySnapshot(),
+      ...(seed && { eligible: seed.eligible, runtimes: seed.runtimes, models: seed.models }),
       ...(shown && { ...shown, loading: true, error: undefined, canMutate: false }),
       ...(!scope.threadId && {
         override: scope.draft?.key ?? null,
@@ -1383,12 +1432,12 @@ export class ModelController {
   private pruneRoomCatalogs(
     roomId: string,
     keep: (catalog: RoomCatalog) => boolean,
-    syncSeeds = true
+    except?: Scope | false
   ): void {
     const { rooms, persist } = this.roomCatalogs;
     if (filterRoomCatalogs(rooms, roomId, keep)) {
       persist(roomId);
-      if (syncSeeds) this.syncRoomSeeds(roomId);
+      if (except !== false) this.syncRoomSeeds(roomId, except);
     }
     if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
   }
@@ -1411,9 +1460,11 @@ export class ModelController {
 
   private onDevices = (users: string[]): void => {
     if (!this.active()) return;
-    const keep = (catalog: RoomCatalog) => !users.includes(catalog.runtime.userId);
-    const roomIds = new Set([...this.roomCatalogs.rooms.keys(), ...this.badgeCatalogs.keys()]);
-    roomIds.forEach((roomId) => this.pruneRoomCatalogs(roomId, keep, false));
+    for (const catalogs of this.roomCatalogs.rooms.values()) {
+      for (const catalog of catalogs) {
+        if (users.includes(catalog.runtime.userId)) this.liveOffers.delete(catalog);
+      }
+    }
     this.scopes.forEach((scope) => {
       const catalogs = scope.catalogs.size ? scope.catalogs.values() : (scope.kept ?? []);
       const known = [...catalogs]
@@ -1425,6 +1476,8 @@ export class ModelController {
       ) {
         const draftUser = scope.draft?.catalog.runtime.userId;
         this.invalidateAndRefresh(scope, false, !!draftUser && !users.includes(draftUser));
+        // The old selection is no longer confirmed, but keep the room's display catalog.
+        if (!scope.catalogOnly && !scope.draft) this.reseed(scope);
       } else if (
         this.waiting(scope) &&
         joinedModelCandidates(this.mx, scope.room).some((id) => users.includes(id))

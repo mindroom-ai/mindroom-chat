@@ -49,9 +49,9 @@ export function ModelPickerStatus({
 }) {
   const { t } = useTranslation();
   const showLoading =
-    state.loading && (!state.canMutate || waitingForCatalog || Boolean(state.error));
-  const showUnknown =
-    !roomSetting && state.selectionUnknown && !showLoading && !state.pending && !state.error;
+    state.loading && (waitingForCatalog || (roomSetting && (!state.canMutate || !!state.error)));
+  const showChecking = !roomSetting && state.loading && state.models.length > 0 && !state.canMutate;
+  const quietStatus = !roomSetting && !showLoading && !state.pending && !state.error;
   const feedbackRef = useRef<HTMLDivElement>(null);
   const showError = !!state.error && !waitingForCatalog;
   useLayoutEffect(() => {
@@ -74,9 +74,13 @@ export function ModelPickerStatus({
         </div>
       )}
 
-      {showUnknown && (
+      {quietStatus && (showChecking || state.selectionUnknown) && (
         <div className={css.StatusRow} role="status">
-          {t('mindroomUi.models.modelPicker.currentChoiceUnknown')}
+          {t(
+            showChecking
+              ? 'mindroomUi.models.modelPicker.checkingAvailability'
+              : 'mindroomUi.models.modelPicker.currentChoiceUnknown'
+          )}
         </div>
       )}
 

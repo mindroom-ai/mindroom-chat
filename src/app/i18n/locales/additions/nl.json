@@ -2764,6 +2764,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Beschikbaarheid van modellen controleren…",
         "useRoomModel": "Kamermodel gebruiken",
         "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
         "effort": "Inspanning",
