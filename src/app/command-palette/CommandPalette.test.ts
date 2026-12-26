@@ -799,6 +799,23 @@ describe('CommandPalette', () => {
     }
   );
 
+  it.each([false, true])('pins See all results only when chosen (%s)', async (chosen) => {
+    const reply = messageHit(1);
+    let items: typeof reply[] = [];
+    const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
+    setMessages({ status: 'done' });
+    const renderer = renderPalette(props);
+    await type(renderer, 'walrus');
+    expect(selectedId(renderer)).toBe('search-page');
+    if (chosen) await press(renderer, 'ArrowDown');
+    items = [reply];
+    await act(async () => renderer.update(paletteElement(props)));
+    expect(selectedId(renderer)).toBe(chosen ? 'search-page' : reply.id);
+    await press(renderer, 'Enter');
+    if (chosen) expect(messageState.current.openSearchPage).toHaveBeenCalledWith('walrus');
+    else expect(reply.onSelect).toHaveBeenCalledOnce();
+  });
+
   it('does not open full message search from an empty Threads query result', async () => {
     setMessages({ status: 'done' });
     const renderer = renderPalette({ initialTab: 'threads' });
