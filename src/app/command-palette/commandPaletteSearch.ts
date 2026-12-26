@@ -66,7 +66,7 @@ export type CommandPaletteSearchConfig<T> = {
 /** What matched in a row, by field key: ranges of the field's text as written. */
 export type CommandPaletteMarks = Readonly<Record<string, readonly TextRange[]>>;
 
-type MatchedRow<T> = { item: T; score: number; phrase?: boolean };
+type MatchedRow<T> = { item: T; score: number; phrase?: number };
 
 /**
  * A row that matches typed text: the way it matches as a score (0 without text; the scores of
@@ -361,8 +361,9 @@ const typedWords = (query: string, word: ((word: string) => string) | undefined)
  * The rows of a list that match typed text, best first, up to the list's limit. Every typed word
  * has to match one of a row's fields. A row's score is the mean of the ways its words match
  * best, each weighted by its field, or the way the typed text matches as a whole where a field
- * holds it so. Whole literal phrases lead. Ties in each group are broken by boost, rank, match
- * detail (the share of a word that was typed, the words before it), then ID.
+ * holds it so. Whole literal phrases lead, then ones whose last word is still being typed. Ties
+ * in each group are broken by boost, rank, match detail (the share of a word that was typed, the
+ * words before it), then ID.
  * Without text: the rows by rank, boost and ID, with score 0 and no marks. `ordered` changes
  * what equal rows, unmatched rows and no text do.
  */
@@ -397,8 +398,11 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   const phrase = words.length > 1 ? words.join(' ') : undefined;
   const phraseQuery = literal.strict ? { ...literal, required: [] } : literal;
   // Only what a row is called by leads, so a room's name does not lift every thread in it.
-  const isPhrase = ({ context, weight, written, prepared }: RowText) =>
-    !context && weight === 1 && recallTextTier(phraseQuery, written ?? prepared.text) > PHRASE_TIER;
+  const phraseTier = ({ context, weight, written, prepared }: RowText) => {
+    if (!literal.whole || context || weight !== 1) return 0;
+    const tier = recallTextTier(phraseQuery, written ?? prepared.text);
+    return tier >= PHRASE_TIER ? tier : 0;
+  };
   const scored: Scored<T>[] = [];
   const unmatched: T[] = [];
   getRows(items, config.fields).forEach((row, index) => {
@@ -408,14 +412,14 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
     )
       return;
     const result = scoreRow(row, index, words, phrase);
-    if (result) scored.push({ ...result, phrase: !!literal.whole && row.texts.some(isPhrase) });
+    if (result) scored.push({ ...result, phrase: Math.max(...row.texts.map(phraseTier)) });
     else if (ordered) unmatched.push(row.item);
   });
 
   return scored
     .sort(
       (left, right) =>
-        Number(!!right.phrase) - Number(!!left.phrase) ||
+        (right.phrase ?? 0) - (left.phrase ?? 0) ||
         right.score - left.score ||
         (right.item.boost ?? 0) - (left.item.boost ?? 0) ||
         (right.item.sortRank ?? 0) - (left.item.sortRank ?? 0) ||

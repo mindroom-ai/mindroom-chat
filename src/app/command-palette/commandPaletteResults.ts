@@ -160,7 +160,7 @@ export const getCommandPaletteLocalSections = (
     .map(({ id, matches }) => ({
       id,
       items: matches.map(({ item }) => item),
-      phrase: matches.some(({ phrase }) => phrase),
+      phrase: matches.some(({ phrase }) => !!phrase),
       marks: new Map(matches.map(({ item, marks }) => [item.id, marks])),
     }));
 };

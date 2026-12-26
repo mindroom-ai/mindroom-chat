@@ -334,6 +334,16 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'blue spark')).toEqual(['$phrase', '$partial', '$room']);
   });
 
+  it('keeps a phrase first while its last word is typed, after one that has the whole word', () => {
+    const items = [
+      thread('$partial', 'Spark behind blue glass'),
+      thread('$longer', 'Blue sparkler'),
+      thread('$phrase', 'The blue spark appeared', { boost: -1 }),
+    ];
+    expect(searchThreads(items, 'blue spar')).toEqual(['$longer', '$phrase', '$partial']);
+    expect(searchThreads(items, 'blue spark')).toEqual(['$phrase', '$longer', '$partial']);
+  });
+
   it('finds a person by name, user name and user ID, with or without the @', () => {
     const items = [
       user('john', 'John Smith', '@jsmith:example.org'),

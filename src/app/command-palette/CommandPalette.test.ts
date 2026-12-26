@@ -1983,6 +1983,25 @@ it('ranks a local whole phrase before more recent and stronger partial thread ti
   expect(ids[0]).toBe('thread-5');
 });
 
+it.each(['blue spar', 'blue spark'])(
+  'keeps a local phrase above Messages at "%s"',
+  async (text) => {
+    const local = {
+      ...FIXTURE_SOURCE.threads[0]!,
+      id: 'local-thread',
+      summaryText: 'Blue spark',
+    };
+    const phrase = {
+      ...messageHit(1),
+      recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 },
+    };
+    setMessages({ status: 'done', items: [phrase] });
+    const view = renderPalette({ source: { ...FIXTURE_SOURCE, threads: [local] } });
+    await type(view, text);
+    expect(optionIds(view)).toEqual([local.id, phrase.id, 'search-page']);
+  }
+);
+
 it('shows a meaning-only thread title in Related after Messages', async () => {
   const title = { ...FIXTURE_SOURCE.threads[0]!, id: 'semantic-title', related: true };
   const reply = messageHit(1);
