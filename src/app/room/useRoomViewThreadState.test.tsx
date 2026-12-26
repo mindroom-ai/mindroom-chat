@@ -1108,12 +1108,11 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
           `.${summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle}`
         );
         expect(title?.getAttribute('data-own-direction')).toBe('block');
-        if (summary)
-          expect(
-            bar?.querySelector(
-              `.${bannerCss.NarrowPhoneTitleRow} > .${bannerCss.RowActions} + .${bannerCss.TitleColumn}`
-            )
-          ).toBeTruthy();
+        const row = bar?.querySelector(`.${bannerCss.PhoneTitleRow}`);
+        const actions = row?.querySelector(`.${bannerCss.RowActions}`);
+        expect(row?.classList.contains(bannerCss.NarrowPhoneTitleRow)).toBe(summary);
+        expect(actions?.nextElementSibling?.classList.contains(bannerCss.TitleColumn)).toBe(true);
+        expect(actions?.children).toHaveLength(2);
       }
       expect(preview?.innerHTML).not.toMatch(/Room B|Thread B|Linked threads|Unsent draft/);
       expect(

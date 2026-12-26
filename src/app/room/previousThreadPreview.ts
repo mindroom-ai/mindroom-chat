@@ -71,10 +71,12 @@ export const fillPreviousThreadPreview = (
     if (details?.getAttribute('aria-label') === t('thread.showDetails'))
       row.append(details.cloneNode(true));
   } else {
-    if (liveRow?.classList.contains(bannerCss.NarrowPhoneTitleRow)) {
+    if (liveRow?.classList.contains(bannerCss.NarrowPhoneTitleRow))
       row.classList.add(bannerCss.NarrowPhoneTitleRow);
-      make(`${bannerCss.RowActions} ${MessageOptionsButton}`, row);
-    }
+    const actions = make(bannerCss.RowActions, row);
+    actions.style.display = 'flex';
+    make(MessageOptionsButton, actions);
+    make(`${MessageOptionsButton} ${bannerCss.CompactHidden}`, actions);
     const column = make(bannerCss.TitleColumn, row);
     make(bannerCss.EyebrowRow, column);
     const titleClass = summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle;
