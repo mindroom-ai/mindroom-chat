@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, create } from 'react-test-renderer';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PasswordLoginForm } from './PasswordLoginForm';
 
 vi.mock('./loginUtil', async (importOriginal) => ({
@@ -13,6 +13,8 @@ vi.mock('./loginUtil', async (importOriginal) => ({
   }),
 }));
 vi.mock('../../../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('PasswordLoginForm', () => {
   it('offers the password reset as "Forgot Password?"', () => {
@@ -59,3 +61,24 @@ describe('PasswordLoginForm', () => {
     );
   });
 });
+
+it.each([true, false])(
+  'prefills an editable username only with the desktop bridge (%s)',
+  (desktop) => {
+    vi.stubGlobal('mindroomDesktop', desktop ? { profiles: {} } : undefined);
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        <MemoryRouter initialEntries={['/login/?account=%40opal%3Amatrix.example']}>
+          <PasswordLoginForm baseUrl="https://matrix.example" server="matrix.example" />
+        </MemoryRouter>
+      );
+    });
+    const username = renderer.root.find(
+      (node) => node.type === 'input' && node.props.name === 'usernameInput'
+    );
+    expect(username.props.defaultValue).toBe(desktop ? '@opal:matrix.example' : undefined);
+    expect(username.props.value).toBeUndefined();
+    expect(username.props.readOnly).toBeFalsy();
+  }
+);

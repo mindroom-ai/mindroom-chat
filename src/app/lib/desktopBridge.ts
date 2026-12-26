@@ -30,11 +30,19 @@ export const DESKTOP_PROFILE_PRESETS = [
   'graphite',
 ] as const;
 export type DesktopProfilePreset = (typeof DESKTOP_PROFILE_PRESETS)[number];
+export type DesktopAccountIdentity = { userId: string; baseUrl: string };
+export type DesktopProfileAccount = DesktopAccountIdentity & { deviceId: string };
+export const sameDesktopAccount = (a: DesktopAccountIdentity, b: DesktopAccountIdentity): boolean =>
+  a.userId === b.userId && a.baseUrl.replace(/\/+$/, '') === b.baseUrl.replace(/\/+$/, '');
+export const DESKTOP_ACCOUNT_LOGIN_PARAM = 'account';
+
 export type DesktopProfileRecord = {
   id: string;
   name: string;
   icon: { kind: 'preset'; preset: DesktopProfilePreset } | { kind: 'custom'; fileName: string };
   openOnLaunch?: boolean;
+  account?: DesktopProfileAccount;
+  moving?: DesktopAccountIdentity & { from: string };
 };
 export type DesktopProfilePreview = { stageToken: string; previewDataUrl: string };
 type DesktopProfileFields = {
@@ -58,6 +66,11 @@ export type DesktopProfilesBridge = {
     }>
   >;
   open: (id: string) => Promise<DesktopResult<void>>;
+  openAccount: (
+    input: DesktopAccountIdentity & { name: string; iconPng?: Uint8Array }
+  ) => Promise<DesktopResult<void>>;
+  reportAccount: (account: DesktopProfileAccount | null) => Promise<DesktopResult<void>>;
+  finishMove: (id: string) => Promise<DesktopResult<void>>;
   chooseImage: () => Promise<DesktopResult<DesktopProfilePreview | null>>;
   save: (input: DesktopProfileSave) => Promise<DesktopResult<string>>;
   remove: (id: string) => Promise<DesktopResult<void>>;

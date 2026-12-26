@@ -10,26 +10,22 @@ import {
   type DesktopProfileSave,
 } from '../lib/desktopBridge';
 import { setOverlayOpener } from '../lib/overlayFocus';
-import { KitButton, type KitButtonProps } from '../ui/kit/Button';
 import { ErrorText } from '../ui/kit/Fields.css';
 import * as sheetCss from '../ui/kit/FormSheet.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { TextField } from '../ui/kit/TextField';
-import { ownDirectionLine, TooltipProvider } from '../ui/directional';
+import { TooltipProvider } from '../ui/directional';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
 import { SheetFooter, SheetTitleBar } from '../ui/DialogChrome.css';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../ui/ModalLayer';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './ProfilesDialog.css';
+import { ProfileButton, SeparateAppsList } from './SeparateAppsList';
 import { type ProfileRow, useDesktopProfiles } from './useDesktopProfiles';
 
 const PREFIX = 'featureUi.desktopProfiles' as const;
 type Draft = Partial<DesktopProfileSave> & { previewDataUrl?: string };
-
-const ProfileButton = (props: KitButtonProps) => (
-  <KitButton className={css.Control} size="sm" {...props} />
-);
 
 function movePresetFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
   const { key, currentTarget } = event;
@@ -61,16 +57,18 @@ export default function ProfilesDialog({
   bridge,
   profiles,
   opener,
+  initialId,
   onClose,
 }: {
   bridge: DesktopBridge;
   profiles: DesktopProfilesBridge;
   opener?: HTMLElement;
+  initialId?: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const { list, error, busy, run, refresh, clearError } = useDesktopProfiles(bridge, profiles);
-  const [draft, setDraft] = useState<Draft>();
+  const [draft, setDraft] = useState<Draft | undefined>(initialId ? { id: initialId } : undefined);
   const [confirm, setConfirm] = useState<string>();
   const contentRef = useRef<HTMLDivElement>(null);
   const swatchesId = useId();
@@ -84,6 +82,10 @@ export default function ProfilesDialog({
     clearError();
   };
   const closeAndRefresh = () => {
+    if (initialId) {
+      onClose();
+      return;
+    }
     closeInline();
     void refresh();
   };
@@ -139,42 +141,21 @@ export default function ProfilesDialog({
         </Header>
         <SheetScrollArea>
           <div ref={contentRef} className={classNames(sheetCss.Content, css.Content)}>
-            <Text size="T300" priority="300" className={css.Description}>
-              {t(`${PREFIX}.description`)}
-            </Text>
-            {list && (
-              <ul className={css.ProfileList}>
-                {list.profiles.map((row) => (
-                  <li className={css.Row} key={row.id}>
-                    <img className={css.Icon} src={row.previewDataUrl} alt="" />
-                    <div className={css.Name}>
-                      <Text size="B400" truncate title={row.name} {...ownDirectionLine}>
-                        {row.name}
-                      </Text>
-                      {row.id === profiles.currentId && (
-                        <Text as="span" size="T200" priority="300" className={css.Current}>
-                          <Icon size="50" src={Icons.Check} aria-hidden />
-                          {t(`${PREFIX}.current`)}
-                        </Text>
-                      )}
-                    </div>
-                    <div className={css.RowActions}>
-                      {row.id !== profiles.currentId && (
-                        <ProfileButton
-                          fill="None"
-                          disabled={busy}
-                          onClick={() => void run(() => profiles.open(row.id))}
-                        >
-                          {t(`${PREFIX}.open`)}
-                        </ProfileButton>
-                      )}
-                      <ProfileButton fill="None" disabled={busy} onClick={() => startEditing(row)}>
-                        {t(`${PREFIX}.edit`)}
-                      </ProfileButton>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+            {!initialId && (
+              <>
+                <Text size="T300" priority="300" className={css.Description}>
+                  {t(`${PREFIX}.description`)}
+                </Text>
+                {list && (
+                  <SeparateAppsList
+                    list={list.profiles}
+                    currentId={profiles.currentId}
+                    busy={busy}
+                    onOpen={(id) => void run(() => profiles.open(id))}
+                    onEdit={(row) => startEditing(row)}
+                  />
+                )}
+              </>
             )}
             {draft && list && (
               <form
@@ -298,7 +279,7 @@ export default function ProfilesDialog({
                     {t(`${PREFIX}.delete`)}
                   </ProfileButton>
                 )}
-                <ProfileButton disabled={busy} onClick={closeInline}>
+                <ProfileButton disabled={busy} onClick={initialId ? onClose : closeInline}>
                   {t(`${PREFIX}.cancel`)}
                 </ProfileButton>
                 <ProfileButton
@@ -312,7 +293,11 @@ export default function ProfilesDialog({
               </>
             ) : removed ? (
               <>
-                <ProfileButton ref={confirmCancel} disabled={busy} onClick={closeInline}>
+                <ProfileButton
+                  ref={confirmCancel}
+                  disabled={busy}
+                  onClick={() => (initialId ? startEditing(removed) : closeInline())}
+                >
                   {t(`${PREFIX}.cancel`)}
                 </ProfileButton>
                 <ProfileButton
@@ -325,15 +310,17 @@ export default function ProfilesDialog({
                 </ProfileButton>
               </>
             ) : (
-              <ProfileButton
-                tone="primary"
-                fill="Soft"
-                before={<Icon size="100" src={Icons.Plus} aria-hidden />}
-                disabled={!list || busy}
-                onClick={() => startEditing()}
-              >
-                {t(`${PREFIX}.create`)}
-              </ProfileButton>
+              !initialId && (
+                <ProfileButton
+                  tone="primary"
+                  fill="Soft"
+                  before={<Icon size="100" src={Icons.Plus} aria-hidden />}
+                  disabled={!list || busy}
+                  onClick={() => startEditing()}
+                >
+                  {t(`${PREFIX}.create`)}
+                </ProfileButton>
+              )
             )}
           </SheetActions>
         </Box>

@@ -177,15 +177,24 @@ afterEach(() => {
 it.each([
   ['web', undefined, false],
   ['shell without profiles', {}, false],
-  ['desktop with profiles', { profiles: { currentId: 'default' } }, true],
+  [
+    'desktop with profiles',
+    {
+      profiles: { currentId: 'default', list: async () => ({ ok: false, code: 'NO_TEST_DATA' }) },
+      onShellEvent: () => () => undefined,
+    },
+    true,
+  ],
 ] as const)(
-  'only offers Profiles with the desktop capability (%s)',
-  (_shell, bridge, available) => {
+  'offers Manage accounts for one account only with the desktop capability (%s)',
+  async (_shell, bridge, available) => {
+    vi.useRealTimers();
     vi.stubGlobal('mindroomDesktop', bridge);
     renderTab({}, [activeSession]);
     fireEvent.click(screen.getByRole('button', { name: 'Open account menu for Alice' }));
-    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
-    expect(Boolean(screen.queryByRole('menuitem', { name: 'Profiles' }))).toBe(available);
+    await screen.findByRole('menuitem', { name: 'Settings' });
+    expect(Boolean(screen.queryByRole('menuitem', { name: 'Manage accounts' }))).toBe(available);
+    expect(screen.queryByRole('menuitem', { name: 'Profiles' })).toBeNull();
   }
 );
 

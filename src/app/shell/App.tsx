@@ -53,6 +53,7 @@ import { PersistentParticleBackgroundProvider } from '../ui/particle-background/
 import { deploymentBranding } from '../ui/branding/deploymentBranding';
 import '../ui/particle-background/particleCanvasReveal.css';
 
+const AccountMoves = lazy(() => import('../account/lifecycle/AccountMoves'));
 const ProfilesHost = lazy(() => import('../desktop-profiles/ProfilesHost'));
 
 function DesktopProfilesGate({
@@ -76,6 +77,7 @@ function DesktopProfilesGate({
   );
   return (
     <Suspense fallback={null}>
+      <AccountMoves bridge={bridge} profiles={profiles} />
       <ProfilesHost bridge={bridge} profiles={profiles} />
     </Suspense>
   );

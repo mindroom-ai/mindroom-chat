@@ -105,6 +105,10 @@ export function readCustomImage(file: string): NativeImage {
   } finally {
     fs.closeSync(fd);
   }
+  return decodeCustomImage(bytes);
+}
+function decodeCustomImage(bytes: Buffer): NativeImage {
+  if (bytes.length > MAX_IMAGE_BYTES) throw new Error('Invalid image size');
   const size = encodedDimensions(bytes);
   if (!size || !validSize(...size)) throw new Error('Invalid image dimensions');
   const image = nativeImage.createFromBuffer(bytes);
@@ -225,6 +229,14 @@ export function createProfileIcons(profilesDir: string, basePath: string) {
       if (!missing(error)) console.warn('Could not clean up desktop profile icons');
     }
   };
+  const writeIcon = (id: string, png: Buffer): string => {
+    const hash = createHash('sha256').update(png).digest('hex').slice(0, 16);
+    const fileName = `${id}-${hash}.png`;
+    checkDirectory(dir);
+    fs.mkdirSync(dir, { recursive: true });
+    atomicWrite(containedPath(dir, fileName), png);
+    return fileName;
+  };
   return {
     get,
     prune,
@@ -238,6 +250,11 @@ export function createProfileIcons(profilesDir: string, basePath: string) {
       }
       return changed;
     },
+    savePng: (id: string, png: Uint8Array) => {
+      const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
+      if (!bytes.subarray(0, 8).equals(PNG_MAGIC)) throw new Error('Expected a PNG');
+      return writeIcon(id, prepareCustomIcon(decodeCustomImage(bytes)).toPNG());
+    },
     stage: (file: string) => {
       const image = prepareCustomIcon(readCustomImage(file));
       const stageToken = randomUUID().replaceAll('-', '');
@@ -250,10 +267,7 @@ export function createProfileIcons(profilesDir: string, basePath: string) {
     promote: (id: string, token: string) => {
       const staged = stagedFile(token);
       if (!fs.lstatSync(staged).isFile()) throw new Error('Invalid staged icon');
-      const png = fs.readFileSync(staged);
-      const hash = createHash('sha256').update(png).digest('hex').slice(0, 16);
-      const fileName = `${id}-${hash}.png`;
-      atomicWrite(containedPath(dir, fileName), png);
+      const fileName = writeIcon(id, fs.readFileSync(staged));
       const consume = (): void => {
         try {
           fs.rmSync(staged, { force: true });

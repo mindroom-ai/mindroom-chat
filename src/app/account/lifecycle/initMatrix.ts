@@ -25,6 +25,8 @@ import {
 } from '../../matrix/client/cryptoStoreContinuity';
 import {
   type StoredSession,
+  getActiveSession,
+  listSessions,
   getSessionRustCryptoStorePrefix,
   getSessionStoreName,
   getRecordedDeviceIdentityKey,
@@ -130,7 +132,24 @@ export const logoutSessionWithoutStores = async (
  * homeserver logs its device out, and this browser forgets the account and deletes its stores.
  * The active account goes on.
  */
-export const logoutStoredSession = async (session: StoredSession): Promise<void> => {
+export const logoutStoredSession = async (
+  session: StoredSession,
+  { onlyIfInactive = false } = {}
+): Promise<void> => {
+  if (onlyIfInactive) {
+    const stored = listSessions().find(({ sessionId }) => sessionId === session.sessionId);
+    if (
+      stored?.deviceId !== session.deviceId ||
+      stored.lastUsedAt !== session.lastUsedAt ||
+      getActiveSession()?.sessionId === session.sessionId
+    ) {
+      throw new Error('Account changed while checking the move');
+    }
+    // Take it out of the switcher synchronously, before the server request can yield.
+    await removeStoredSession(stored);
+    await logoutOnServer(stored);
+    return;
+  }
   await logoutOnServer(session);
   await removeStoredSession(session);
 };

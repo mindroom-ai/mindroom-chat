@@ -1,5 +1,10 @@
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, Menu, screen } from 'electron';
+import {
+  DESKTOP_ACCOUNT_LOGIN_PARAM,
+  type DesktopProfileRecord,
+} from '../../src/app/lib/desktopBridge';
+import { LOGIN_PATH } from '../../src/app/routes/paths';
 import { APP_ORIGIN } from './bundleProtocol';
 import { triggerPlainPaste } from './clipboardSource';
 import { macosTitlebarGeometry } from './macosTitlebar';
@@ -27,7 +32,10 @@ let meetingCaptureEnabled = false;
 let onMainContents: ((contents: Electron.WebContents) => void) | undefined;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
-type WindowProfile = { id: string; name: string; count: number; image: Electron.NativeImage };
+type WindowProfile = Pick<DesktopProfileRecord, 'id' | 'name' | 'account' | 'moving'> & {
+  count: number;
+  image: Electron.NativeImage;
+};
 let profile: (() => WindowProfile) | undefined;
 let baseTitle = '';
 let quitting = false;
@@ -312,6 +320,10 @@ export const showMainWindow = (): BrowserWindow => {
     if (process.platform !== 'darwin' && !quitting) app.quit();
   });
 
-  void win.loadURL(`${APP_ORIGIN}/`);
+  const moving = !active?.account && active?.moving;
+  const route = moving
+    ? `${LOGIN_PATH.replace(':server?', encodeURIComponent(moving.baseUrl))}?${new URLSearchParams({ [DESKTOP_ACCOUNT_LOGIN_PARAM]: moving.userId })}`
+    : '/';
+  void win.loadURL(`${APP_ORIGIN}${route}`);
   return win;
 };

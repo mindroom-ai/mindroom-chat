@@ -1,5 +1,5 @@
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Avatar, Text } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -34,6 +34,17 @@ import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitc
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
 import { desktopBridge, runIfMeetingCaptureIdle } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
+
+const DesktopAccountMenu = lazy(() =>
+  import('../../account/switcher/DesktopAccountActions').then(({ DesktopAccountMenu: Menu }) => ({
+    default: Menu,
+  }))
+);
+const DesktopAccountSwitcher = lazy(() =>
+  import('../../account/switcher/DesktopAccountActions').then(
+    ({ DesktopAccountSwitcher: Switcher }) => ({ default: Switcher })
+  )
+);
 
 const AVATAR_SIZE = 96;
 
@@ -133,6 +144,8 @@ export function SettingsTab({
   const setSettingsModal = useSetAtom(settingsModalAtom);
   const activeSessionHook = useActiveSession();
   const sessions = useStoredSessions();
+  const bridge = desktopBridge();
+  const desktop = bridge?.profiles ? { bridge, profiles: bridge.profiles } : undefined;
   const [menuButton, setMenuButton] = useState<HTMLElement>();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [error, setError] = useState<string>();
@@ -247,30 +260,41 @@ export function SettingsTab({
       renderFallback={() => <Text size="H6">{nameInitials(displayName)}</Text>}
     />
   );
-  const accountMenu = menuButton && (
-    <AccountMenu
-      anchor={menuButton}
-      active={{ userId, displayName, avatarUrl: avatarSrc }}
-      others={otherAccounts}
-      onOpenSettings={openSettings}
-      onOpenProfiles={
-        desktopBridge()?.profiles
-          ? () => {
-              void import('../../desktop-profiles/desktopProfilesModal')
-                .then(({ openDesktopProfiles }) => openDesktopProfiles(menuButton))
-                .catch(() => undefined);
-            }
-          : undefined
-      }
-      onSwitchAccount={handleSwitch}
-      onAddAccount={handleAddAccount}
-      onSignOut={() => setLeaving('active')}
-      onManageAccounts={otherAccounts.length > 0 ? () => setSwitcherOpen(true) : undefined}
-      onClose={closeMenu}
-      below={inTopBar}
-    />
-  );
-
+  const accountMenuProps = menuButton && {
+    anchor: menuButton,
+    active: { userId, displayName, avatarUrl: avatarSrc },
+    others: otherAccounts,
+    onOpenSettings: openSettings,
+    onSwitchAccount: handleSwitch,
+    onAddAccount: handleAddAccount,
+    onSignOut: () => setLeaving('active'),
+    onManageAccounts:
+      desktop || otherAccounts.length > 0
+        ? () => {
+            if (desktop) setError(undefined);
+            setSwitcherOpen(true);
+          }
+        : undefined,
+    onClose: closeMenu,
+    below: inTopBar,
+  };
+  const accountMenu =
+    accountMenuProps &&
+    (desktop ? (
+      <Suspense fallback={null}>
+        <DesktopAccountMenu
+          {...accountMenuProps}
+          {...desktop}
+          activeSession={activeSession}
+          onError={() => {
+            setError(t('featureUi.desktopProfiles.openError'));
+            setSwitcherOpen(true);
+          }}
+        />
+      </Suspense>
+    ) : (
+      <AccountMenu {...accountMenuProps} />
+    ));
   const quickAccountMenu = holdSwitch.holdAnchor && otherAccounts.length > 0 && (
     <QuickAccountMenu
       anchor={holdSwitch.holdAnchor}
@@ -282,6 +306,34 @@ export function SettingsTab({
   );
   // Of `AccountMenu` alone, the menu `aria-haspopup` promises; the quick menu is the pointer's.
   const menuExpanded = !!menuButton;
+
+  const switcherProps = switcherOpen && {
+    accounts: sessions.map((session) => ({
+      session,
+      active: session.sessionId === activeSession?.sessionId,
+      displayName:
+        session.sessionId === activeSession?.sessionId ? displayName : sessionName(session),
+      avatarUrl:
+        session.sessionId === activeSession?.sessionId ? avatarSrc : session.lastKnownAvatarDataUrl,
+    })),
+    error,
+    onOpenSettings: openSettings,
+    onSwitchAccount: handleSwitch,
+    onRemoveAccount: setLeaving,
+    onAddAccount: handleAddAccount,
+    onClose: () => setSwitcherOpen(false),
+  };
+  const switcher = switcherProps && (
+    <Suspense fallback={null}>
+      <Modal500 requestClose={switcherProps.onClose} fillPhoneScreen fitContent narrow>
+        {desktop ? (
+          <DesktopAccountSwitcher {...switcherProps} {...desktop} />
+        ) : (
+          <AccountSwitcher {...switcherProps} />
+        )}
+      </Modal500>
+    </Suspense>
+  );
 
   // In the rail the active account carries the selection mark and its menu opens beside it; in
   // the top bar the menu opens below the avatar.
@@ -331,28 +383,7 @@ export function SettingsTab({
           {quickAccountMenu}
         </SidebarItem>
       )}
-      {switcherOpen && (
-        <Modal500 requestClose={() => setSwitcherOpen(false)} fillPhoneScreen fitContent narrow>
-          <AccountSwitcher
-            accounts={sessions.map((session) => ({
-              session,
-              active: session.sessionId === activeSession?.sessionId,
-              displayName:
-                session.sessionId === activeSession?.sessionId ? displayName : sessionName(session),
-              avatarUrl:
-                session.sessionId === activeSession?.sessionId
-                  ? avatarSrc
-                  : session.lastKnownAvatarDataUrl,
-            }))}
-            error={error}
-            onOpenSettings={openSettings}
-            onSwitchAccount={handleSwitch}
-            onRemoveAccount={setLeaving}
-            onAddAccount={handleAddAccount}
-            onClose={() => setSwitcherOpen(false)}
-          />
-        </Modal500>
-      )}
+      {switcher}
       <ModalLayer open={!!leaving} onClose={closeLeaving} aria-labelledby={LOGOUT_DIALOG_TITLE_ID}>
         <LogoutDialog
           inModalLayer

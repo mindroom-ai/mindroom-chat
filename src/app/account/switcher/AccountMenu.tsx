@@ -1,4 +1,4 @@
-import { useId, type FocusEvent } from 'react';
+import { useId, type ComponentProps, type FocusEvent, type ReactNode } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { Avatar, Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { useAtomValue } from 'jotai';
@@ -38,7 +38,8 @@ type AccountMenuProps = {
   onSignOut: () => void;
   /** Opens the accounts dialog, which can also remove an account; absent with one account. */
   onManageAccounts?: () => void;
-  onOpenProfiles?: () => void;
+  separateAction?: (account: AccountMenuAccount) => ReactNode;
+  elsewhere?: ReactNode;
   onClose: () => void;
   /** Where the menu opens: beside the rail (default) or below a phone's top bar. */
   below?: boolean;
@@ -73,13 +74,6 @@ const ManageIcon: IconSrc = () => (
   <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
     <circle cx="9" cy="8.5" r="3.5" />
     <path d="M2.8 19.5c.5-3.5 3-5.5 6.2-5.5s5.7 2 6.2 5.5M15.5 5.3a3.5 3.5 0 0 1 0 6.4M18 14.6a6.2 6.2 0 0 1 3.2 4.9" />
-  </g>
-);
-
-const ProfilesIcon: IconSrc = () => (
-  <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-    <rect x="3" y="3.5" width="13.5" height="12" rx="2" />
-    <path d="M3 7.5h13.5M7.5 19a2 2 0 0 0 2 2H19a2 2 0 0 0 2-2v-9a2 2 0 0 0-1.5-2" />
   </g>
 );
 
@@ -147,6 +141,32 @@ function StatusRow({
   );
 }
 
+export function AccountMenuRow({
+  name,
+  userId,
+  ...item
+}: ComponentProps<typeof MenuItem> & { name: string; userId: string }) {
+  return (
+    <MenuItem
+      role="menuitem"
+      size="400"
+      radii="300"
+      variant="Surface"
+      className={css.Row}
+      {...item}
+    >
+      <Box as="span" direction="Column" className={css.TextColumn}>
+        <Text as="span" size="B400" truncate {...ownDirectionLine}>
+          {name}
+        </Text>
+        <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
+          {userId}
+        </Text>
+      </Box>
+    </MenuItem>
+  );
+}
+
 /** Account switching and actions in one scrolling menu beside the rail or phone account button. */
 export function AccountMenu({
   anchor,
@@ -157,7 +177,8 @@ export function AccountMenu({
   onAddAccount,
   onSignOut,
   onManageAccounts,
-  onOpenProfiles,
+  separateAction,
+  elsewhere,
   onClose,
   below = false,
 }: AccountMenuProps) {
@@ -223,46 +244,46 @@ export function AccountMenu({
             />
           )}
           <Line variant="Surface" size="300" role="separator" className={css.Divider} />
-          {others.map((account) => (
-            <MenuItem
-              key={account.session.sessionId}
-              role="menuitem"
-              size="400"
-              radii="300"
-              variant="Surface"
-              className={css.Row}
-              aria-label={t('accountsRail.switchAria', {
-                name: account.displayName,
-                userId: account.session.userId,
-              })}
-              before={
-                <AccountAvatar
-                  userId={account.session.userId}
-                  name={account.displayName}
-                  src={account.avatarUrl}
-                />
-              }
-              after={
-                <Icon
-                  size="50"
-                  className={css.TrailingIcon}
-                  src={Icons.ChevronRight}
-                  data-directional
-                  aria-hidden
-                />
-              }
-              onClick={closeThen(() => onSwitchAccount(account.session))}
-            >
-              <Box as="span" direction="Column" className={css.TextColumn}>
-                <Text as="span" size="B400" truncate {...ownDirectionLine}>
-                  {account.displayName}
-                </Text>
-                <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
-                  {account.session.userId}
-                </Text>
+          {others.map((account) => {
+            const item = (
+              <AccountMenuRow
+                key={account.session.sessionId}
+                name={account.displayName}
+                userId={account.session.userId}
+                style={separateAction ? { flex: 1, minInlineSize: 0 } : undefined}
+                aria-label={t('accountsRail.switchAria', {
+                  name: account.displayName,
+                  userId: account.session.userId,
+                })}
+                before={
+                  <AccountAvatar
+                    userId={account.session.userId}
+                    name={account.displayName}
+                    src={account.avatarUrl}
+                  />
+                }
+                after={
+                  <Icon
+                    size="50"
+                    className={css.TrailingIcon}
+                    src={Icons.ChevronRight}
+                    data-directional
+                    aria-hidden
+                  />
+                }
+                onClick={closeThen(() => onSwitchAccount(account.session))}
+              />
+            );
+            return separateAction ? (
+              <Box key={account.session.sessionId} alignItems="Center" role="none">
+                {item}
+                {separateAction(account)}
               </Box>
-            </MenuItem>
-          ))}
+            ) : (
+              item
+            );
+          })}
+          {elsewhere}
           <MenuEntry
             role="menuitem"
             className={css.Row}
@@ -288,15 +309,6 @@ export function AccountMenu({
             shortcut="settings"
             onSelect={closeThen(onOpenSettings)}
           />
-          {onOpenProfiles && (
-            <MenuEntry
-              role="menuitem"
-              className={css.Row}
-              label={t('featureUi.desktopProfiles.title')}
-              before={<RowIcon src={ProfilesIcon} />}
-              onSelect={closeThen(onOpenProfiles)}
-            />
-          )}
           <MenuEntry
             role="menuitem"
             className={css.SignOutRow}

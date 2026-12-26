@@ -23,6 +23,7 @@ export default function ProfilesHost({
           bridge={bridge}
           profiles={profiles}
           opener={modal.opener}
+          initialId={modal.initialId}
           onClose={() => setModal(null)}
         />
       </Suspense>

@@ -1,10 +1,22 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { expect, test, type ElectronApplication, type Locator } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type Browser,
+  type Page,
+  type ElectronApplication,
+  type Locator,
+} from '@playwright/test';
 import { atomicWrite, createProfileRegistry } from '../../electron/main/profiles';
+import { createSessionId, type StoredSession } from '../../src/app/matrix/session/sessions';
+import { readSessionStore } from '../helpers/accounts';
+import { activeAccountButton, waitForLoggedInShell } from '../helpers/auth';
+import { startMockMatrixServer } from '../helpers/mockMatrixServer';
 import {
   assertNoUnexpectedViolations,
   launchDesktop,
@@ -32,17 +44,17 @@ const iconApplied = (app: ElectronApplication) =>
 const profileMenu = (app: ElectronApplication) =>
   app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
-      ?.items[0]?.submenu?.items.find((item) => item.label === 'Profiles')
+      ?.items[0]?.submenu?.items.find((item) => item.label === 'Accounts')
       ?.submenu?.items.map(({ label, checked }) => ({ label, checked }))
   );
 const manage = (app: ElectronApplication, duringNavigation = false) =>
   app.evaluate(({ BrowserWindow, Menu }, duringNavigation) => {
     const win = BrowserWindow.getAllWindows()[0];
     const submenu = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find(
-      (item) => item.label === 'Profiles'
+      (item) => item.label === 'Accounts'
     )?.submenu;
-    const item = submenu?.items.find((item) => item.label === 'Manage Profiles…');
-    if (!win || !item) throw new Error('Missing window or Manage Profiles menu item');
+    const item = submenu?.items.find((item) => item.label === 'Manage Accounts…');
+    if (!win || !item) throw new Error('Missing window or Manage Accounts menu item');
     const click = () => {
       if (process.platform === 'darwin') win.hide();
       item.click();
@@ -80,7 +92,7 @@ async function confirmDelete(dialog: Locator, name: string): Promise<void> {
 
 test.afterEach(assertNoUnexpectedViolations);
 
-test('the Profiles dialog keeps Close and New profile in view at 150% zoom', async () => {
+test('the Separate apps dialog keeps Close and New separate app in view at 150% zoom', async () => {
   const { app, page, close } = await launchDesktop({ offline: true });
   try {
     await expect(page.locator('input[name="serverInput"]')).toBeVisible();
@@ -97,9 +109,9 @@ test('the Profiles dialog keeps Close and New profile in view at 150% zoom', asy
       }
     });
     expect(await manage(app)).toBe(true);
-    const dialog = page.getByRole('dialog', { name: 'Profiles' });
+    const dialog = page.getByRole('dialog', { name: 'Separate apps' });
     const closeButton = dialog.getByRole('button', { name: 'Close' });
-    const createButton = dialog.getByRole('button', { name: 'New profile' });
+    const createButton = dialog.getByRole('button', { name: 'New separate app' });
     const lastEdit = dialog.getByRole('button', { name: 'Edit' }).last();
     await expect(dialog.getByRole('listitem')).toHaveCount(6);
     await expect(dialog).toBeInViewport({ ratio: 1 });
@@ -115,12 +127,12 @@ test('the Profiles dialog keeps Close and New profile in view at 150% zoom', asy
   }
 });
 
-test('Manage Profiles opens during same-document navigation', async () => {
+test('Manage Accounts opens during same-document navigation', async () => {
   const { app, page, close } = await launchDesktop({ offline: true });
   try {
     await expect(page.locator('input[name="serverInput"]')).toBeVisible();
     expect(await manage(app, true)).toBe(true);
-    await expect(page.getByRole('dialog', { name: 'Profiles' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Separate apps' })).toBeVisible();
   } finally {
     await close();
   }
@@ -139,9 +151,9 @@ test('desktop profiles isolate instances and live-sync independent native identi
     await expect(primary.page.locator('input[name="serverInput"]')).toBeVisible();
     expect(fs.existsSync(path.join(root, 'profiles'))).toBe(false);
     expect(await manage(primary.app)).toBe(true);
-    const primaryDialog = primary.page.getByRole('dialog', { name: 'Profiles' });
-    await primaryDialog.getByRole('button', { name: 'New profile' }).click();
-    await primaryDialog.getByRole('textbox', { name: 'Profile name' }).fill('Work');
+    const primaryDialog = primary.page.getByRole('dialog', { name: 'Separate apps' });
+    await primaryDialog.getByRole('button', { name: 'New separate app' }).click();
+    await primaryDialog.getByRole('textbox', { name: 'App name' }).fill('Work');
     await primaryDialog.getByRole('radio', { name: 'Cobalt' }).check();
     for (const image of await primaryDialog.getByRole('radiogroup').locator('img').all()) {
       expect(
@@ -211,15 +223,13 @@ test('desktop profiles isolate instances and live-sync independent native identi
       ])
     );
     expect(await manage(secondaryApp)).toBe(true);
-    const secondaryDialog = secondaryPage.getByRole('dialog', { name: 'Profiles' });
+    const secondaryDialog = secondaryPage.getByRole('dialog', { name: 'Separate apps' });
     await expect(secondaryDialog.getByText('Work', { exact: true })).toBeVisible();
 
     await watchIcon(primaryApp);
     await watchIcon(secondaryApp);
     await confirmDelete(primaryDialog, 'Work');
-    await expect(primaryDialog.getByRole('alert')).toHaveText(
-      'Close this profile before deleting it.'
-    );
+    await expect(primaryDialog.getByRole('alert')).toHaveText('Close this app before deleting it.');
     await primaryDialog.getByRole('button', { name: 'Cancel' }).click();
     await secondaryPage.evaluate(() => {
       document.title = '(3) MindRoom Chat';
@@ -229,7 +239,7 @@ test('desktop profiles isolate instances and live-sync independent native identi
     // Both editors open before either saves. A later icon-only save must preserve the other edit.
     await primaryDialog.getByRole('button', { name: 'Edit' }).nth(1).click();
     await secondaryDialog.getByRole('button', { name: 'Edit' }).nth(1).click();
-    await secondaryDialog.getByRole('textbox', { name: 'Profile name' }).fill('Operations');
+    await secondaryDialog.getByRole('textbox', { name: 'App name' }).fill('Operations');
     await secondaryDialog.getByRole('checkbox', { name: 'Open on launch' }).check();
     await secondaryDialog.getByRole('button', { name: 'Save' }).click();
     await expect(primaryDialog.getByText('Operations', { exact: true })).toBeVisible();
@@ -364,3 +374,243 @@ test('desktop profiles isolate instances and live-sync independent native identi
     }
   }
 });
+
+const JADE = '@jade:localhost';
+const OPAL = '@opal:localhost';
+
+// The real launcher owns the child. Give it an ephemeral debugger so Playwright can drive it.
+async function inspectLaunchedApp(app: ElectronApplication) {
+  await app.evaluate(() => {
+    process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES = '1';
+    const cp = process.getBuiltinModule('node:child_process');
+    const spawn = cp.spawn.bind(cp);
+    Object.defineProperty(cp, 'spawn', {
+      value: (command: string, args: string[] | SpawnOptions, options?: SpawnOptions) => {
+        if (!Array.isArray(args)) return spawn(command, args);
+        if (!args.some((arg) => arg.startsWith('--profile=')))
+          return spawn(command, args, options ?? {});
+        const noSandbox =
+          process.platform === 'linux' && process.env.MINDROOM_E2E_NO_SANDBOX === '1';
+        const child = spawn(
+          command,
+          ['--remote-debugging-port=0', ...(noSandbox ? ['--no-sandbox'] : []), ...args],
+          {
+            ...options,
+            stdio: ['ignore', 'ignore', 'pipe'],
+          }
+        );
+        Object.assign(globalThis, { testProfileChild: child });
+        child.stderr.on('data', (bytes: Buffer) => {
+          const ws = /DevTools listening on (ws:\/\/[^\s]+)/.exec(bytes.toString())?.[1];
+          if (ws) Object.assign(globalThis, { testProfileDebugger: ws });
+        });
+        return child;
+      },
+    });
+  });
+  return {
+    endpoint: () =>
+      app.evaluate(() => (globalThis as { testProfileDebugger?: string }).testProfileDebugger),
+    stop: () =>
+      app.evaluate(async () => {
+        const child = (globalThis as { testProfileChild?: ChildProcess }).testProfileChild;
+        if (!child || child.exitCode !== null || child.signalCode !== null) return;
+        await new Promise<void>((resolve) => {
+          child.once('exit', () => resolve());
+          child.kill();
+        });
+      }),
+  };
+}
+
+async function dismissWelcomeOverlays(page: Page) {
+  const recovery = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
+  await page.addLocatorHandler(recovery, () =>
+    recovery.getByRole('button', { name: 'Not now' }).click()
+  );
+  const tourDismiss = page.locator('[data-tour-offer-action="dismiss"]');
+  await page.addLocatorHandler(tourDismiss, () => tourDismiss.click());
+}
+
+for (const verifyNewDevice of [true, false]) {
+  test(`opens another account as an app and ${verifyNewDevice ? 'moves it once verified' : 'keeps it while unverified'}`, async () => {
+    test.setTimeout(90_000);
+    let newDeviceVerified = false;
+    let queries = 0;
+    let logouts = 0;
+    const oldToken = 'opal-original';
+    const portrait = fs.readFileSync(
+      path.resolve('ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png')
+    );
+    let sharpPortrait = false;
+    const mock = await startMockMatrixServer([], {
+      userId: JADE,
+      otherUserId: OPAL,
+      otherDisplayName: 'Opal',
+      handleRequest(req, res, url, cors) {
+        const json = (body: object) =>
+          res
+            .writeHead(200, { ...cors, 'Content-Type': 'application/json' })
+            .end(JSON.stringify(body));
+        if (url.pathname === '/.well-known/matrix/client') {
+          res.writeHead(404, cors).end();
+          return true;
+        }
+        if (url.pathname.endsWith('/login') && req.method === 'GET') {
+          json({ flows: [{ type: 'm.login.password' }] });
+          return true;
+        }
+        if (url.pathname.endsWith('/login') && req.method === 'POST') {
+          json({ user_id: OPAL, device_id: 'OPAL_NEW', access_token: 'opal-separate' });
+          return true;
+        }
+        if (req.headers.authorization !== `Bearer ${oldToken}`) return false;
+        if (url.pathname.endsWith('/media/thumbnail/localhost/opal')) {
+          sharpPortrait =
+            url.searchParams.get('width') === '512' && url.searchParams.get('height') === '512';
+          res.writeHead(200, { ...cors, 'Content-Type': 'image/png' }).end(portrait);
+          return true;
+        }
+        if (url.pathname.endsWith('/keys/query')) {
+          queries += 1;
+          const signatures = { [OPAL]: { 'ed25519:self': 'signed' } };
+          json({
+            failures: {},
+            device_keys: {
+              [OPAL]: {
+                OPAL_OLD: { signatures },
+                OPAL_NEW: newDeviceVerified ? { signatures } : {},
+              },
+            },
+            self_signing_keys: { [OPAL]: { keys: { 'ed25519:self': 'self' } } },
+          });
+          return true;
+        }
+        if (url.pathname.endsWith('/logout')) {
+          logouts += 1;
+          json({});
+          return true;
+        }
+        return false;
+      },
+    });
+    const primary = await launchDesktop();
+    const child = await inspectLaunchedApp(primary.app);
+    let browser: Browser | undefined;
+    const { page, app } = primary;
+    const registry = createProfileRegistry(primary.userData);
+    try {
+      await dismissWelcomeOverlays(page);
+      await expect(page.locator('input[name="serverInput"]')).toBeVisible();
+      const baseUrl = mock.baseUrl;
+      const storeSessions = [
+        {
+          userId: JADE,
+          deviceId: 'E2EDEVICE',
+          accessToken: 'jade-primary',
+          lastKnownDisplayName: 'Jade',
+        },
+        {
+          userId: OPAL,
+          deviceId: 'OPAL_OLD',
+          accessToken: oldToken,
+          lastKnownDisplayName: 'Opal',
+          lastKnownAvatarUrl: 'mxc://localhost/opal',
+        },
+      ].map((session, index): StoredSession => ({
+        ...session,
+        baseUrl,
+        sessionId: createSessionId(baseUrl, session.userId),
+        lastUsedAt: 2 - index,
+      }));
+      await page.evaluate((sessions) => {
+        localStorage.setItem(
+          'mindroom_multi_account_store',
+          JSON.stringify({ version: 1, sessions, activeSessionId: sessions[0]?.sessionId })
+        );
+      }, storeSessions);
+      await page.reload();
+      await waitForLoggedInShell(page);
+      const accountButton = activeAccountButton(page);
+      await accountButton.focus();
+      await page.keyboard.press('Enter');
+      const menu = page.getByRole('menu');
+      const switchToOpal = menu.getByRole('menuitem', { name: `Switch to account Opal (${OPAL})` });
+      await expect(switchToOpal).toBeVisible();
+      // Status may be the first menu item, but the second action always follows the switch row.
+      await switchToOpal.focus();
+      await page.keyboard.press('ArrowDown');
+      const separate = menu.getByRole('menuitem', { name: 'Open Opal as a separate app' });
+      await expect(separate).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(menu).toBeHidden();
+      await expect(accountButton).toBeFocused();
+      await expect.poll(child.endpoint).toMatch(/^ws:\/\//);
+      browser = await chromium.connectOverCDP((await child.endpoint())!);
+      const secondary = browser.contexts()[0]!.pages()[0]!;
+      await primary.watchPage(secondary);
+      await dismissWelcomeOverlays(secondary);
+      await expect(secondary.locator('input[name="serverInput"]')).toHaveValue(baseUrl);
+      await expect(secondary.locator('input[name="usernameInput"]')).toHaveValue(OPAL);
+      await secondary.locator('input[name="passwordInput"]').fill('invented-password');
+      await secondary.locator('input[name="passwordInput"]').press('Enter');
+      await waitForLoggedInShell(secondary);
+      const movingApp = () => registry.read().profiles.find(({ name }) => name === 'Opal');
+      expect(sharpPortrait).toBe(true);
+      expect(movingApp()?.icon.kind).toBe('custom');
+      await expect
+        .poll(() => movingApp()?.account)
+        .toEqual({ userId: OPAL, baseUrl, deviceId: 'OPAL_NEW' });
+      await expect.poll(() => queries).toBeGreaterThan(0);
+      expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toContain(OPAL);
+      expect(logouts).toBe(0);
+      expect(movingApp()?.moving?.from).toBe('default');
+
+      await accountButton.click();
+      await menu.getByRole('menuitem', { name: 'Manage accounts' }).click();
+      const manageAccounts = page.getByRole('dialog', { name: 'Accounts' });
+      await expect(
+        manageAccounts.getByRole('button', { name: 'Open as separate app' })
+      ).toBeVisible();
+      await expect(
+        manageAccounts.getByText(
+          'This account stays here until it is signed in and verified in its separate app.'
+        )
+      ).toBeVisible();
+      const edit = manageAccounts
+        .getByRole('listitem')
+        .filter({ hasText: 'Opal' })
+        .getByRole('button', { name: 'Edit' });
+      await edit.press('Enter');
+      const editor = page.getByRole('dialog', { name: 'Separate apps' });
+      const name = editor.getByRole('textbox', { name: 'App name' });
+      await expect(name).toHaveValue('Opal');
+      await expect(name).toBeFocused();
+      await editor.getByRole('button', { name: 'Cancel' }).click();
+      await expect(edit).toBeFocused();
+      await manageAccounts.getByRole('button', { name: 'Close' }).click();
+
+      const initialQueries = queries;
+      newDeviceVerified = verifyNewDevice;
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
+      await expect.poll(() => queries).toBeGreaterThan(initialQueries);
+      if (verifyNewDevice) {
+        await expect.poll(() => logouts).toBe(1);
+        await expect.poll(() => movingApp()?.moving).toBeUndefined();
+        expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toEqual([JADE]);
+        await accountButton.click();
+        await expect(menu.getByRole('menuitem', { name: `Opal ${OPAL}` })).toBeVisible();
+        await expect(switchToOpal).toBeHidden();
+      } else {
+        expect(movingApp()?.moving?.from).toBe('default');
+        expect(logouts).toBe(0);
+        expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toContain(OPAL);
+      }
+    } finally {
+      await browser?.close();
+      await child.stop();
+      await primary.close();
+      await mock.close();
+    }
+  });
+}

@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import {
   DESKTOP_PROFILE_PRESETS,
+  type DesktopAccountIdentity,
+  type DesktopProfileAccount,
   type DesktopProfileRecord,
 } from '../../src/app/lib/desktopBridge';
 
@@ -15,6 +17,26 @@ export const validProfileId = (id: unknown): id is string =>
   typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id);
 export const validPreset = (preset: unknown): preset is (typeof DESKTOP_PROFILE_PRESETS)[number] =>
   DESKTOP_PROFILE_PRESETS.some((value) => value === preset);
+const bounded = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length <= max && !!value.trim() && !/[\p{Cc}]/u.test(value);
+export function validAccountIdentity(value: unknown): value is DesktopAccountIdentity {
+  const { userId, baseUrl } = (value ?? {}) as Partial<DesktopAccountIdentity>;
+  if (
+    !bounded(userId, 255) ||
+    !/^@[^:\s]+:[^/\s]+$/.test(userId) ||
+    !bounded(baseUrl, 2048) ||
+    !/^https?:\/\//i.test(baseUrl)
+  )
+    return false;
+  const url = URL.parse(baseUrl);
+  return !!url && !url.username && !url.password && !url.search && !url.hash;
+}
+export const validProfileAccount = (value: unknown): value is DesktopProfileAccount =>
+  validAccountIdentity(value) && bounded((value as DesktopProfileAccount).deviceId, 255);
+const validMove = (value: unknown): boolean =>
+  validAccountIdentity(value) &&
+  validProfileId((value as NonNullable<DesktopProfileRecord['moving']>).from);
+
 export const missing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 
@@ -184,6 +206,8 @@ export function createProfileRegistry(primaryDir: string) {
         typeof record.name !== 'string' ||
         !record.name.trim() ||
         record.name.length > 80 ||
+        (record.account !== undefined && !validProfileAccount(record.account)) ||
+        (record.moving !== undefined && !validMove(record.moving)) ||
         (record.openOnLaunch !== undefined && typeof record.openOnLaunch !== 'boolean') ||
         !(record.icon?.kind === 'preset'
           ? validPreset(record.icon.preset)

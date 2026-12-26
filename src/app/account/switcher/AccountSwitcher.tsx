@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../../ui/kit/Button';
@@ -14,6 +15,8 @@ type AccountSwitcherAccount = {
 
 type AccountSwitcherProps = {
   accounts: AccountSwitcherAccount[];
+  separateAction?: (account: AccountSwitcherAccount) => ReactNode;
+  separateApps?: ReactNode;
   /** Why the last switch failed. */
   error?: string;
   onOpenSettings: () => void;
@@ -25,11 +28,13 @@ type AccountSwitcherProps = {
 
 function AccountRow({
   account,
+  separateAction,
   onOpenSettings,
   onSwitchAccount,
   onRemoveAccount,
 }: {
   account: AccountSwitcherAccount;
+  separateAction?: ReactNode;
   onOpenSettings: () => void;
   onSwitchAccount: (session: StoredSession) => void;
   onRemoveAccount: (session: StoredSession) => void;
@@ -85,6 +90,7 @@ function AccountRow({
           </>
         )}
       </Box>
+      {separateAction}
     </Box>
   );
 }
@@ -92,6 +98,8 @@ function AccountRow({
 /** The accounts signed in on this device: switch, remove, or add one. */
 export function AccountSwitcher({
   accounts,
+  separateAction,
+  separateApps,
   error,
   onOpenSettings,
   onSwitchAccount,
@@ -118,11 +126,13 @@ export function AccountSwitcher({
         <AccountRow
           key={account.session.sessionId}
           account={account}
+          separateAction={!account.active && separateAction?.(account)}
           onOpenSettings={onOpenSettings}
           onSwitchAccount={onSwitchAccount}
           onRemoveAccount={onRemoveAccount}
         />
       ))}
+      {separateApps}
       <Box gap="200" justifyContent="End">
         {onAddAccount && (
           <KitButton tone="primary" onClick={onAddAccount}>

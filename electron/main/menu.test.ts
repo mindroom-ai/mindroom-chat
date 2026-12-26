@@ -425,13 +425,13 @@ it.each([
     platform
   );
   expect(menu[0]?.label).toBe(label);
-  const profiles = flattenItems(menu).find((item) => item.label === 'Profiles')
+  const profiles = flattenItems(menu).find((item) => item.label === 'Accounts')
     ?.submenu as Electron.MenuItemConstructorOptions[];
   expect(profiles.map((item) => [item.label, item.checked])).toEqual([
     ['Default', false],
     ['Work', true],
     [undefined, undefined],
-    ['Manage Profiles…', undefined],
+    ['Manage Accounts…', undefined],
   ]);
   invokeClick(profiles[0]);
   invokeClick(profiles[3]);

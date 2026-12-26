@@ -210,7 +210,7 @@ src/
                          settings/, devices/, encryption/, verification/, uia/, onboarding/
     activity/            the Activity bell: rows from thread signals and invites, inline answers, the popover, the
                          phone sheet and the Activity section's list
-    desktop-profiles/    desktop-only profile manager, separate Electron instances and their native icons
+    desktop-profiles/    desktop-only separate-app editor and list, backed by Electron profiles and native icons
     quick-capture/       the floating note widget's page and its host in the signed-in app
     spaces/              spaces: rail order, leave, add existing; lobby/, create/
     timeline/            the room and thread timeline: RoomTimeline, rows, scrolling, pagination, minimap, collapsing,
@@ -286,6 +286,11 @@ Naming:
 - Name by content: `renderAgentMessageContent.tsx`, `agentCommandQuery.ts`, `prefetchSettings.ts`.
 - A component file is named after its export (PascalCase), a hook `useX.ts`, everything else camelCase. A file and its main export are renamed together.
 - No two modules in one folder whose names differ only in case: the iOS app is built on a case-insensitive file system.
+
+An Electron profile backs each separate app with its own process, session storage, and native icon.
+The profile registry records the app's active account and the source of a pending move, not session credentials.
+The source app only removes an inactive session after the homeserver reports both devices signed by the account's self-signing key.
+No encryption stores or keys are shared between apps.
 
 ## Layers
 

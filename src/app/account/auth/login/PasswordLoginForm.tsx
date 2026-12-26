@@ -19,6 +19,8 @@ import {
 } from './loginUtil';
 import { isServerChoiceAllowed } from '../authRouteUtils';
 import { useClientConfig } from '../../../config/useClientConfig';
+import { desktopBridge } from '../../../lib/nativeShell';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../../lib/desktopBridge';
 import { AuthField } from '../AuthField';
 import { SignInAction } from '../styles.css';
 
@@ -53,6 +55,9 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
   const storeFailed = useLoginComplete(result);
   const clientConfig = useClientConfig();
   const [searchParams] = useSearchParams();
+  const prefilled = desktopBridge()?.profiles
+    ? searchParams.get(DESKTOP_ACCOUNT_LOGIN_PARAM)
+    : null;
   const resetLink = withAddAccountSearchIf(
     getResetPasswordPath(server),
     isAddAccountSearch(searchParams)
@@ -71,9 +76,13 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
     setError(undefined);
     try {
       // A full Matrix ID may name another homeserver than the one picked above.
-      const loginBaseUrl = await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
-        isServerChoiceAllowed(clientConfig, name)
-      );
+      // An unchanged desktop prefill belongs to the homeserver chosen for this move.
+      const loginBaseUrl =
+        user === prefilled
+          ? baseUrl
+          : await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
+              isServerChoiceAllowed(clientConfig, name)
+            );
       setResult(
         await login(loginBaseUrl, {
           type: 'm.login.password',
@@ -100,7 +109,13 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <AuthField caption={t('sharedUi.passwordLoginForm.username2')}>
-        <TextField autoComplete="username" name="usernameInput" required size="lg" />
+        <TextField
+          autoComplete="username"
+          name="usernameInput"
+          defaultValue={prefilled ?? undefined}
+          required
+          size="lg"
+        />
       </AuthField>
       <AuthField caption={t('sharedUi.passwordLoginForm.password')}>
         <PasswordInput autoComplete="current-password" name="passwordInput" required size="lg" />
