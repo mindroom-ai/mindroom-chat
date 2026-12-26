@@ -10,12 +10,28 @@ import { Chip } from '../ui/glass/GlassPrimitives';
 import { ROOM_AREA_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import * as css from './ThreadSelectionAction.css';
 
-const BODY = '[data-find-searchable="body"]';
+const MESSAGE_TEXT = '[data-find-searchable="body"], [data-find-searchable="caption"]';
 const ROW = '[data-selection-thread]';
-const EXCLUDED = '[inert], [aria-hidden="true"], [data-slate-editor], [data-find-ignore], button';
+const EXCLUDED =
+  '[inert], [hidden], [aria-hidden="true"], [data-slate-editor], [data-find-ignore], button, [data-mx-spoiler][aria-pressed="true"]';
+const CLOSED_DETAILS = 'details:not([open])';
 const elementOf = (node: Node) => (node instanceof Element ? node : node.parentElement);
+const firstSummary = (details: Element) => details.querySelector(':scope > summary');
 
-/** Read selected body text only. DOM order is the thread's render order, regardless of drag direction. */
+function isExcluded(element: Element | null): boolean {
+  if (!element) return false;
+  if (element.closest(EXCLUDED)) return true;
+  for (
+    let details = element.parentElement?.closest(CLOSED_DETAILS);
+    details;
+    details = details.parentElement?.closest(CLOSED_DETAILS)
+  ) {
+    if (!firstSummary(details)?.contains(element)) return true;
+  }
+  return false;
+}
+
+/** Read selected message text in render order, regardless of drag direction. */
 export function readThreadSelection(scroller: HTMLElement, roomId: string) {
   const selection = scroller.ownerDocument.getSelection();
   if (selection?.rangeCount !== 1 || selection.isCollapsed) return undefined;
@@ -23,30 +39,38 @@ export function readThreadSelection(scroller: HTMLElement, roomId: string) {
   const { startContainer, endContainer, startOffset, endOffset } = range;
   const start = elementOf(startContainer);
   const end = elementOf(endContainer);
-  const startsIn = start?.closest(BODY);
   if (
     !scroller.contains(start) ||
     !scroller.contains(end) ||
-    !startsIn ||
-    start?.closest(EXCLUDED) ||
-    end?.closest(EXCLUDED)
+    !start?.closest(MESSAGE_TEXT) ||
+    isExcluded(start) ||
+    isExcluded(end)
   )
     return undefined;
-  // A triple click can end just beyond a body at the start of the next block.
-  const endsIn = end?.closest(BODY);
+  // A triple click can end just beyond the text at the start of the next block.
+  const endsIn = end?.closest(MESSAGE_TEXT);
   if (!endsIn && endOffset !== 0) return undefined;
 
   let owner: string | undefined;
   let target: ThreadForkRef | undefined;
   const fragments: string[] = [];
-  for (const body of scroller.querySelectorAll(BODY)) {
-    if (!range.intersectsNode(body) || body.closest(EXCLUDED)) continue;
+  for (const body of scroller.querySelectorAll(MESSAGE_TEXT)) {
+    if (!range.intersectsNode(body) || isExcluded(body)) continue;
     const part = range.cloneRange();
     part.selectNodeContents(body);
     if (body.contains(startContainer)) part.setStart(startContainer, startOffset);
     if (body.contains(endContainer)) part.setEnd(endContainer, endOffset);
     const fragment = part.cloneContents();
+    // Only the first direct summary renders when a disclosure is closed.
+    for (const details of fragment.querySelectorAll(CLOSED_DETAILS)) {
+      const summary = firstSummary(details);
+      details.replaceChildren(...(summary ? [summary] : []));
+    }
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
+    fragment.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+    fragment
+      .querySelectorAll('p, li, pre, blockquote, summary')
+      .forEach((block) => block.append('\n'));
     const text = fragment.textContent?.trim();
     if (!text) continue;
     const row = body.closest<HTMLElement>(ROW);
@@ -63,11 +87,7 @@ export function readThreadSelection(scroller: HTMLElement, roomId: string) {
       return undefined;
     owner = threadId;
     if (isConfirmedMatrixEventId(eventId)) target = { threadId, eventId };
-    // Selection.toString preserves rendered line breaks, unlike Range.toString or textContent.
-    // For a subset of a multi-message selection, keep line breaks from the body markup.
-    fragment.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-    fragment.querySelectorAll('p, li, pre, blockquote').forEach((block) => block.append('\n'));
-    fragments.push(fragment.textContent?.trim() ?? text);
+    fragments.push(text);
   }
   return target ? { target, text: fragments.join('\n\n'), range } : undefined;
 }
@@ -156,7 +176,14 @@ export function ThreadSelectionAction({
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['data-selection-event', 'inert', 'aria-hidden'],
+      attributeFilter: [
+        'data-selection-event',
+        'inert',
+        'hidden',
+        'aria-hidden',
+        'open',
+        'aria-pressed',
+      ],
     });
     scroller.addEventListener('scroll', schedule, { passive: true });
     win?.addEventListener('resize', schedule);

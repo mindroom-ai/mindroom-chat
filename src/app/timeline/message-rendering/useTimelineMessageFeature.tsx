@@ -911,15 +911,13 @@ export const useTimelineMessageFeature = ({
         attachmentSend &&
         renderAttachmentSendContent({
           group: attachmentSend,
-          captionSelection:
-            selectionThreadId && attachmentSend.caption
-              ? selectionSourceFor(
-                  attachmentSend.caption,
-                  attachmentSend.caption.threadRootId ??
-                    attachmentSend.caption.getId() ??
-                    selectionThreadId
+          getSelectionSource: selectionThreadId
+            ? (member) =>
+                selectionSourceFor(
+                  member,
+                  member.threadRootId ?? member.getId() ?? selectionThreadId
                 )
-              : undefined,
+            : undefined,
           room: eventRoom,
           timelineSet,
           openThreadId: threadId,

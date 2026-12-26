@@ -43,8 +43,11 @@ const samePresentation = (before: LiveReplyContent, latest: LiveReplyContent): b
 const selectedReply = (scroller: HTMLElement, replyId: string): boolean => {
   const selection = scroller.ownerDocument.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return false;
-  const row = scroller.querySelector(`[data-selection-event="${CSS.escape(replyId)}"]`);
-  return !!row && selection.getRangeAt(0).intersectsNode(row);
+  const range = selection.getRangeAt(0);
+  for (const row of scroller.querySelectorAll<HTMLElement>('[data-selection-event]')) {
+    if (row.dataset.selectionEvent === replyId && range.intersectsNode(row)) return true;
+  }
+  return false;
 };
 
 /**
@@ -82,13 +85,13 @@ export function LiveReplyMessageContent({
     !isEditRedacted(mx, roomId, before.edit)
       ? rest
       : undefined;
-  // Replacing streamed text can collapse a native range even if its row stays mounted.
+  // Any revision of a selected agent reply can collapse the native range, including the first
+  // edit after approval and the final edit if the displayed text is still from before approval.
   const holdSelection =
     selectionScroller &&
     replyId &&
     identity &&
     before?.identity === identity &&
-    readReplyPhase(before.content) === 'live' &&
     !samePresentation(before, latest) &&
     !isEditRedacted(mx, roomId, before.edit) &&
     selectedReply(selectionScroller, replyId);
