@@ -97,6 +97,7 @@ export function ThreadView({
   onUnmount,
   focusRef,
   onPollOpenerChange,
+  draftAppendRef,
   fileDropContainerRef,
   appOwned = false,
   pluginView = false,
@@ -129,6 +130,7 @@ export function ThreadView({
   /** Holds, while it is mounted, the function that takes the focus to its composer. */
   focusRef?: MutableRefObject<(() => void) | undefined>;
   onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
+  draftAppendRef?: RoomInputProps['draftAppendRef'];
   /** The element whose dropped files its composer takes, in place of the view. */
   fileDropContainerRef?: RefObject<HTMLElement | null>;
   /** Only the app's main and kept slots share handoff state. Plugin views keep their own drafts. */
@@ -360,6 +362,7 @@ export function ThreadView({
                       forkFrom={forkFrom}
                       onRoomMessageSent={forkFrom ? openFork : undefined}
                       passive={passive}
+                      draftAppendRef={composerInteractive ? draftAppendRef : undefined}
                       onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
                       editor={editor}
                       stackNotice={failedRoot && notice}

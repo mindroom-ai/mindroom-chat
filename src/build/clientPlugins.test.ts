@@ -133,7 +133,7 @@ describe('readClientPlugins', () => {
     expect(readClientPlugins(' , ')).toEqual([]);
   });
 
-  it.each([86, 87, 88, 89, 90])('accepts a plugin that requires SDK v%s', (apiVersion) => {
+  it.each([86, 87, 88, 89, 90, 91, 92])('accepts a plugin that requires SDK v%s', (apiVersion) => {
     expect(readClientPlugins(pluginDir(declaring({ apiVersion })))).toHaveLength(1);
   });
 
@@ -281,6 +281,7 @@ describe('clientPlugins', () => {
       { external: packages }
     );
     expect(code).toContain('com.example.greeting');
+    expect(code).toContain('useAppendToShownThread');
     expect(code).toMatch(/id: "example",\s*version: "1\.0\.0"/);
     expect(code).toMatch(
       /id: "named-plugin",\s*version: "2\.0\.0",\s*name: "Named Plugin",\s*description: "Adds a custom view",\s*plugin:/

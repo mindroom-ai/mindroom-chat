@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { type ComponentType, useEffect } from 'react';
+import { type ComponentType, useEffect, useImperativeHandle } from 'react';
 import { getDefaultStore } from 'jotai';
-import { ClientEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
+import { Editor, createEditor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { openTranscriptPanel, transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
-import { useShownThread } from '../../client-sdk/room';
+import { useAppendToShownThread, useShownThread } from '../../client-sdk/room';
+import { useRoomInputDraft } from '../composer/useRoomInputDraft';
+import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import { createParagraphElement } from '../editor/utils';
 import { type RoomSidePanelControl, useRoomSidePanel } from '../plugins/sidePanels';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
@@ -41,6 +45,10 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
       /** The room the URL names, and the thread it names. */
       roomId: '!room:example.org',
       thread: undefined as string | undefined,
+      forkAt: undefined as string | undefined,
+      roomState: new Map<string, MatrixEvent>(),
+      membership: 'join',
+      mountComposer: false,
       view: undefined as RoomViewProps | undefined,
       /** The plugin's renderer of the root message of the thread shown, if the plugin renders it. */
       Root: undefined as ComponentType<{ eventId: string }> | undefined,
@@ -52,6 +60,7 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
       unloaded: undefined as string | undefined,
     },
     mx: {
+      getHomeserverUrl: () => 'https://example.org',
       getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
       getRoom: (id: string) => (id === state.roomId ? { ...room, roomId: id } : null),
@@ -62,7 +71,9 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
     },
     room: {
       roomId: '!room:example.org',
-      getMyMembership: () => 'join',
+      getMyMembership: () => state.membership,
+      currentState: { getStateEvents: (type: string) => state.roomState.get(type) ?? null },
+      getLiveTimeline: () => ({ getState: () => room.currentState }),
       isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
@@ -90,18 +101,24 @@ vi.mock('../navigation/useRoomRouteParams', () => ({
   useRoomRouteParams: () => ({}),
 }));
 
+const routeSearch = () => {
+  const search = new URLSearchParams();
+  if (state.thread) search.set('threadId', state.thread);
+  if (state.forkAt) search.set('forkAt', state.forkAt);
+  return search;
+};
 vi.mock('react-router-dom', () => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
   useLocation: () => ({
     pathname: `/home/${state.roomId}/`,
-    search: state.thread ? `?threadId=${state.thread}` : '',
+    search: `?${routeSearch()}`,
     hash: '',
     key: 'entry',
     state: null,
   }),
   useParams: () => ({}),
-  useSearchParams: () => [new URLSearchParams(state.thread ? { threadId: state.thread } : {})],
+  useSearchParams: () => [routeSearch()],
 }));
 vi.mock('./RoomView', () => ({
   RoomView: (props: RoomViewProps) => {
@@ -110,6 +127,7 @@ vi.mock('./RoomView', () => ({
     return (
       <div data-testid="room-view">
         {state.inView}
+        {state.mountComposer && props.threadId && <DraftComposer {...props} />}
         {Root && props.threadId && (
           <Root key={`${props.threadId} ${state.viewMount}`} eventId={props.threadId} />
         )}
@@ -135,16 +153,19 @@ vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   useConversationCanvases: () => [],
   useComputerShown: () => false,
 }));
+const otherRoom = { ...room, roomId: '!other:example.org' };
+
 // The room the route shows: `room`, or the same room under another id.
 vi.mock('../matrix/hooks/useRoom', () => ({
-  useRoom: () => (state.roomId === room.roomId ? room : { ...room, roomId: state.roomId }),
+  useRoom: () => (state.roomId === room.roomId ? room : otherRoom),
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
   useOptionalMatrixClient: () => mx,
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
   usePowerLevels: () => ({}),
 }));
@@ -543,5 +564,151 @@ describe('the thread shown, as a plugin component in the room reads it (useShown
     expect(shown).toBe('$other');
     await showThread(undefined);
     expect(shown).toBeUndefined();
+  });
+});
+
+const editor = createEditor();
+const draftFor = (roomId = room.roomId, thread = '$thread') =>
+  roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(mx.getSafeUserId(), roomId, thread));
+
+function DraftComposer({ room: { roomId }, threadId, mainThreadDraftRef }: RoomViewProps) {
+  const { appendDraft } = useRoomInputDraft(
+    editor,
+    getRoomInputDraftKey(mx.getSafeUserId(), roomId, threadId)
+  );
+  useImperativeHandle(mainThreadDraftRef, () => appendDraft, [appendDraft]);
+  return null;
+}
+
+describe('the main thread composer command', () => {
+  let append: ReturnType<typeof useAppendToShownThread>;
+  let shown: ReturnType<typeof useShownThread>;
+  function Plugin() {
+    append = useAppendToShownThread();
+    shown = useShownThread();
+    return null;
+  }
+  beforeEach(() => {
+    putSession({
+      baseUrl: mx.getHomeserverUrl(),
+      userId: mx.getSafeUserId(),
+      deviceId: 'DRAFTTEST',
+      accessToken: 'fictional-session',
+    });
+    state.mountComposer = true;
+    state.inView = <Plugin />;
+    store.set(draftFor(), [createParagraphElement('Draft before review')]);
+  });
+  afterEach(() => {
+    cleanup();
+    state.inView = undefined;
+    state.mountComposer = false;
+    state.forkAt = undefined;
+    state.roomId = room.roomId;
+    state.membership = 'join';
+    state.roomState.clear();
+    store.set(draftFor(), []);
+    localStorage.clear();
+  });
+
+  it('appends complete plain paragraphs to the mounted draft with the caret at its end', async () => {
+    await renderRoom('$thread');
+    expect(shown).toBe('$thread');
+    expect(append?.(' \n ')).toBe(false);
+    const original = 'Draft before review';
+    const lines = ['For @room and @mindroom_wren:example.org', '', '```diff', '+ Moss', '```'];
+    await act(async () => expect(append?.(lines.join('\n'))).toBe(true));
+    const expected = [original, ...lines].map(createParagraphElement);
+    expect(store.get(draftFor())).toEqual(expected);
+    expect(editor.children).toEqual(expected);
+    const end = Editor.end(editor, []);
+    expect(editor.selection).toEqual({ anchor: end, focus: end });
+  });
+
+  it('keeps blank lines at either end when appending to an empty draft', async () => {
+    store.set(draftFor(), []);
+    await renderRoom('$thread');
+    await act(async () => expect(append?.('\nLine\n')).toBe(true));
+    expect(editor.children).toEqual(['', 'Line', ''].map(createParagraphElement));
+  });
+
+  it('stays unavailable without the main composer even when the thread is loaded', async () => {
+    state.mountComposer = false;
+    await renderRoom('$thread');
+    expect(shown).toBe('$thread');
+    expect(append).toBeUndefined();
+  });
+
+  it.each([undefined, '$unloaded', PENDING])('does not offer append for %s', async (thread) => {
+    await renderRoom(thread);
+    expect(append).toBeUndefined();
+  });
+
+  it.each(['fork draft', 'tombstone', 'power level', 'membership'] as const)(
+    'revokes a captured command on %s without touching the parent draft',
+    async (change) => {
+      await renderRoom('$thread');
+      const captured = append;
+      expect(captured).toBeTypeOf('function');
+      switch (change) {
+        case 'fork draft':
+          state.forkAt = '$reply';
+          break;
+        case 'tombstone':
+          state.roomState.set('m.room.tombstone', new MatrixEvent({ content: {} }));
+          break;
+        case 'power level':
+          state.roomState.set(
+            'm.room.power_levels',
+            new MatrixEvent({ content: { events_default: 50 } })
+          );
+          break;
+        case 'membership':
+          state.membership = 'leave';
+          break;
+      }
+      // Live Matrix permissions can change before React commits the next render.
+      if (change !== 'fork draft') expect(captured?.('Refused before render')).toBe(false);
+      await rerenderRoom?.();
+      expect(shown).toBe('$thread');
+      expect(append).toBeUndefined();
+      expect(captured?.('Must not append')).toBe(false);
+      expect(store.get(draftFor())).toEqual([createParagraphElement('Draft before review')]);
+    }
+  );
+
+  it('keeps the main thread composer writable in room reply mode', async () => {
+    state.roomState.set('io.mindroom.thread_mode', new MatrixEvent({ content: { mode: 'room' } }));
+    await renderRoom('$thread');
+    await act(async () => expect(append?.('Review notes')).toBe(true));
+    expect(store.get(draftFor())).toEqual(
+      ['Draft before review', 'Review notes'].map(createParagraphElement)
+    );
+  });
+
+  it('rejects callbacks from the previous thread, room, or account', async () => {
+    await renderRoom('$thread');
+    const fromThread = append;
+    await showThread('$other');
+    const fromOther = append;
+    expect(fromThread?.('Stale thread')).toBe(false);
+    state.roomId = '!other:example.org';
+    await rerenderRoom?.();
+    const fromRoom = append;
+    expect(fromOther?.('Stale room')).toBe(false);
+    expect(fromRoom).toBeTypeOf('function');
+    await act(async () => {
+      putSession({
+        baseUrl: 'https://elsewhere.example.org',
+        userId: mx.getSafeUserId(),
+        deviceId: 'OTHERTEST',
+        accessToken: 'another-fictional-session',
+      });
+      expect(fromRoom?.('Stale account before render')).toBe(false);
+    });
+    expect(append).toBeUndefined();
+    expect(store.get(draftFor())).toEqual([createParagraphElement('Draft before review')]);
+    expect(store.get(draftFor(room.roomId, '$other'))).toEqual([]);
+    expect(store.get(draftFor(state.roomId, '$other'))).toEqual([]);
   });
 });
