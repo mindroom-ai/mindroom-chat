@@ -195,6 +195,7 @@ it.each(['visible redirect', 'opaque redirect', 401, 403, 511] as const)(
     expect(net.exchange).toHaveBeenCalledOnce();
     expect(net.post).not.toHaveBeenCalled();
     expect(t.put).not.toHaveBeenCalled();
+    expect(t.sdkSend).not.toHaveBeenCalled();
     expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
   }
 );
@@ -247,13 +248,13 @@ it.each([
   }
   await screen.findByRole('alert');
   expect(t.put).not.toHaveBeenCalled();
+  expect(t.sdkSend).not.toHaveBeenCalled();
   expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
   expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
   expect(net.health).toHaveBeenCalledOnce();
   expect(net.post).not.toHaveBeenCalled();
 
   if (failure === 'exchange offline') {
-    expect(t.sdkSend).not.toHaveBeenCalled();
     net.link.offline = true;
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved, waiting for the agent');

@@ -92,6 +92,35 @@ it.each(['route', 'size', 'epoch', 'revoked trust'] as const)(
   }
 );
 
+it('dispatches a pinned answer while four ordinary exchanges are unanswered', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.devices.records = [pin];
+  const target = { scope: 'agent', roomId: ROOM, agentUserId: AGENT } as const;
+  const ordinary = new MatrixHttpCarrier(t.mx, target);
+  const pinned = new MatrixHttpCarrier(t.mx, {
+    ...target,
+    pinned: { pins: () => [pin], beforeDispatch: () => undefined },
+  });
+  const pending = Array.from({ length: 4 }, () => {
+    t.put.mockResolvedValueOnce(Response.json({}));
+    return ordinary.send('/api/plugins');
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.put).toHaveBeenCalledTimes(4);
+    const answer = pinned.send(PATH, { method: 'POST', body: JSON.stringify({ secret: SAMPLE }) });
+    pending.push(answer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.put).toHaveBeenCalledTimes(5);
+    expect((await answer).status).toBe(204);
+  } finally {
+    ordinary.dispose();
+    pinned.dispose();
+    await Promise.allSettled(pending);
+  }
+});
+
 it.each([
   [keyRequest, 'Save', { secret: SAMPLE }, 'Saved, waiting for the agent'],
   [temporaryRequest, 'Send', { secret: SAMPLE, keep: 'memory' }, 'Sent, waiting for the agent'],

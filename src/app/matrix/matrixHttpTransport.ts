@@ -181,7 +181,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!eligible) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
     const read = isMindroomReadRequest(init);
-    const mutation = !isMindroomReplayable(init);
+    const mutation = !!pinned || !isMindroomReplayable(init);
     const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
     const remaining = () => {
       // Reads get a fresh exchange timeout after discovery, which may be paced.
@@ -270,7 +270,9 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
     try {
-      return await withHttpPeerSlot(this.mx, runtime.id, signal, async () => {
+      // Ordinary traffic uses four of six backend slots per user, so it need not delay a pinned answer.
+      const queueId = pinned ? `pinned:${runtime.id}` : runtime.id;
+      return await withHttpPeerSlot(this.mx, queueId, signal, async () => {
         const { bytes, contentType } = await normalizeRequestBody(
           init.body,
           Math.max(caps.max_mxc_bytes, caps.max_inline_bytes),
