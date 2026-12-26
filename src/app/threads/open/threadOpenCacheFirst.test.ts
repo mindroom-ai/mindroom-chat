@@ -8,7 +8,6 @@ import {
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import { runThreadOpenCacheFirst, type ScheduleReconcileFn } from './threadOpenCacheFirst';
-import * as timelineDebug from '../../diagnostics/timelineDebug';
 import { deferred } from './test-utils/deferred';
 
 const makeDefaultOptions = () => {
@@ -79,12 +78,15 @@ describe('runThreadOpenCacheFirst', () => {
 
   it('reports complete cache coverage without mutating the SDK timeline', async () => {
     const opts = makeDefaultOptions();
+    const flushPendingTimelineReset = vi.fn();
+    Object.assign(opts.room.getThread('$root')!, { flushPendingTimelineReset });
     const cachedPage = makeCompleteCachedPage();
     opts.hydrateThreadFromCache.mockResolvedValue(cachedPage);
 
     const result = await runThreadOpenCacheFirst(opts as never);
 
     expect(result).toBe(cachedPage);
+    expect(flushPendingTimelineReset).not.toHaveBeenCalled();
     expect(opts.threadTimeline.setPaginationToken).not.toHaveBeenCalled();
     expect(opts.onCacheHydrated).toHaveBeenCalledWith(true);
     expect(opts.notifyEventsChanged).not.toHaveBeenCalled();
@@ -165,43 +167,5 @@ describe('runThreadOpenCacheFirst', () => {
         cachedPage: undefined,
       })
     );
-  });
-
-  it('paints a complete cache independently of SDK reset conversion', async () => {
-    const opts = makeDefaultOptions();
-    const error = new Error('token conversion unavailable');
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const trace = vi.spyOn(timelineDebug, 'logTimelineDebug');
-    Object.assign(opts.room.getThread('$root')!, {
-      flushPendingTimelineReset: vi.fn().mockRejectedValueOnce(error),
-    });
-    opts.hydrateThreadFromCache.mockResolvedValue({
-      cacheCoverage: buildThreadCacheCoverage({
-        eventCount: 2,
-        backwardToken: null,
-        hasMoreBackward: false,
-        relationSnapshotComplete: true,
-        snapshotComplete: true,
-        tailLoaded: true,
-      }),
-      events: [{ event_id: '$reply', origin_server_ts: 2 }],
-      hasMoreBefore: false,
-      beforeToken: null,
-      relationSnapshotComplete: true,
-    });
-    try {
-      await runThreadOpenCacheFirst(opts as never);
-      expect(opts.hydrateThreadFromCache).toHaveBeenCalledOnce();
-      expect(opts.onCacheHydrated).toHaveBeenCalledWith(true);
-      expect(opts.scheduleReconcile).toHaveBeenCalledOnce();
-      expect(warning).not.toHaveBeenCalled();
-      expect(trace).toHaveBeenCalledWith(opts.debugTraceId, 'thread-cache-hydrate-finished', {
-        cacheHit: true,
-      });
-      expect(trace).not.toHaveBeenCalledWith(opts.debugTraceId, 'thread-cache-hydrate-error');
-    } finally {
-      warning.mockRestore();
-      trace.mockRestore();
-    }
   });
 });

@@ -204,6 +204,14 @@ jobs:
           e2e/workflow-run/workflow-frames-sync.spec.ts
           e2e/sidebar/room-unread-filter.spec.ts
 
+      - name: Tuwunel sync cursor contract
+        env:
+          E2E_SERVER_COMMAND: npx vite preview --host 127.0.0.1 --port 4200 --strictPort
+          E2E_REUSE_EXISTING_SERVER: '0'
+        run: >-
+          npx playwright test e2e/timeline/limited-sync-gap.live.spec.ts
+          --grep 'limited sync tokens page thread relations'
+
       - name: Agent contract specs
         env:
           E2E_SERVER_COMMAND: npx vite preview --host 127.0.0.1 --port 4200 --strictPort

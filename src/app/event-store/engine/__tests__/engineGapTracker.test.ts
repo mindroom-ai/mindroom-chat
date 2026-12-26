@@ -12,8 +12,10 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
+  ClientEvent,
   createClient,
   Direction,
+  MatrixError,
   MemoryStore,
   RoomEvent,
   SyncState,
@@ -21,9 +23,14 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
+import { logger } from 'matrix-js-sdk/lib/logger';
+import { THREAD_RELATION_TYPE } from 'matrix-js-sdk/lib/models/thread';
+import { SyncApi } from 'matrix-js-sdk/lib/sync';
+import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { createEngineGapTracker, type GapFillJob } from '../engineGapTracker';
 import { createSessionId } from '../../../matrix/session/sessions';
 import { deferred } from '../../../threads/open/test-utils/deferred';
+import { runThreadOpenSdkBootstrap } from '../../../threads/open/threadOpenSdkBootstrap';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { createGapFillExecutor } from '../gapFillExecutor';
 import { createSyncEngine } from '../syncEngine';
@@ -829,4 +836,274 @@ describe('new joined rooms from SDK sync', () => {
       expect(fixture.request('/messages')).toBeUndefined();
     }
   );
+});
+
+describe('limited leaves from SDK sync', () => {
+  const userId = '@reader:example.test';
+  const baseUrl = 'https://leave-gap.example.test';
+  const roomId = '!room:example.test';
+  const sessionId = createSessionId(baseUrl, userId);
+  const message = (event_id: string, origin_server_ts: number) => ({
+    event_id,
+    origin_server_ts,
+    sender: userId,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: event_id },
+  });
+  const first = message('$first', 2);
+  const before = message('$before', 3);
+  const missed = message('$missed', 4);
+  const leftTail = message('$left-tail', 5);
+  const rejoined = message('$rejoined', 6);
+
+  const makeSyncClient = () => {
+    const mx = createClient({ baseUrl, userId, timelineSupport: true });
+    const api = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => false });
+    let nextSyncToken = 'initial';
+    const apply = async (
+      membership: 'join' | 'leave' | undefined,
+      prevBatch: string | null,
+      ...events: (typeof before)[]
+    ) => {
+      const oldSyncToken = nextSyncToken;
+      nextSyncToken = `batch-${membership}-${prevBatch ?? 'initial'}`;
+      const data: ISyncResponse = {
+        next_batch: nextSyncToken,
+        account_data: { events: [] },
+        rooms: {
+          join: {},
+          leave: {},
+          invite: {},
+          knock: {},
+        },
+      };
+      if (membership) {
+        data.rooms[membership] = {
+          [roomId]: {
+            summary: { 'm.heroes': [] },
+            ephemeral: { events: [] },
+            account_data: { events: [] },
+            unread_notifications: {},
+            state_after: {
+              events: [
+                {
+                  event_id: `$membership-${nextSyncToken}`,
+                  origin_server_ts: 1,
+                  sender: userId,
+                  state_key: userId,
+                  type: 'm.room.member',
+                  content: { membership },
+                },
+              ],
+            },
+            timeline: { events, prev_batch: prevBatch, limited: prevBatch !== null },
+          },
+        };
+      }
+      await api['processSyncResponse']({ oldSyncToken, nextSyncToken, catchingUp: false }, data);
+    };
+    return { mx, apply };
+  };
+
+  const prepare = async () => {
+    const { mx, apply } = makeSyncClient();
+    await apply('join', null, first, before);
+    const room = mx.getRoom(roomId)!;
+    const original = room.getLiveTimeline();
+    const resets = vi.fn();
+    room.on(RoomEvent.TimelineReset, resets);
+    const notifications = vi.spyOn(mx, 'resetNotifTimelineSet');
+    const liveIds = () =>
+      room
+        .getLiveTimeline()
+        .getEvents()
+        .map((event) => event.getId());
+    return { mx, room, apply, original, resets, notifications, liveIds };
+  };
+
+  it('resets on a disjoint limited leave and resumes that gap from a later limited join', async () => {
+    const { mx, room, apply, original, resets, notifications, liveIds } = await prepare();
+    const pendingHistory = deferred<{ chunk: (typeof before)[] }>();
+    const messages = vi
+      .spyOn(mx, 'createMessagesRequest')
+      .mockImplementation(() => pendingHistory.promise);
+    const scheduler = createBackfillScheduler({ mx });
+    const executor = createGapFillExecutor({
+      mx,
+      sessionId,
+      scheduler,
+      pageAllowance: () => 200,
+      reservePage: () => ({ limit: 200, settle: () => undefined }),
+      canSavePage: async () => true,
+    });
+    const engine = createSyncEngine({
+      mx,
+      gapTracker: createEngineGapTracker({ mx, sessionId, enqueueGapFill: executor.enqueue }),
+    });
+    onTestFinished(async () => {
+      executor.stop();
+      engine.stop();
+      scheduler.abortAll();
+      await deleteCacheStoreDb(sessionId);
+    });
+    expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [first, before])).toBe(true);
+    engine.start();
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null);
+
+    await apply('leave', 'before-leave', leftTail);
+    expect(room.getMyMembership()).toBe('leave');
+    expect(resets).toHaveBeenCalledTimes(1);
+    expect(notifications).toHaveBeenCalledTimes(1);
+    expect(liveIds()).toEqual(['$left-tail']);
+    expect(original.getEvents().map((event) => event.getId())).toEqual(['$first', '$before']);
+    expect(original.getPaginationToken(Direction.Forward)).toBe('batch-join-initial');
+    expect(room.getLiveTimeline().getPaginationToken(Direction.Backward)).toBe('before-leave');
+    const cachedIds = async () =>
+      (await loadLatestCachedRoomEvents(sessionId, roomId, 10)).events.map(
+        (event) => event.event_id
+      );
+    await vi.waitFor(async () => expect(await cachedIds()).toContain('$left-tail'));
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
+      prevBatch: 'before-leave',
+      overlapEventIds: ['$first', '$before'],
+    });
+
+    await apply('join', 'before-rejoin', rejoined);
+    // The fill waits while out of the room, so the first request follows the rejoin.
+    await vi.waitFor(() =>
+      expect(messages.mock.calls.map((call) => call[1])).toEqual(['before-rejoin'])
+    );
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
+      prevBatch: 'before-rejoin',
+      overlapEventIds: ['$first', '$before'],
+    });
+    pendingHistory.resolve({ chunk: [leftTail, missed, before] });
+    await vi.waitFor(async () => {
+      expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toBeUndefined();
+      expect(await cachedIds()).toContain('$missed');
+    });
+  });
+
+  it('resumes the saved leave gap after restarting and rejoining with overlap', async () => {
+    const { mx, apply } = await prepare();
+    const engine = createSyncEngine({ mx });
+    const { mx: restartedMx, apply: applyRestarted } = makeSyncClient();
+    const restartedEngine = createSyncEngine({
+      mx: restartedMx,
+      connection: {
+        getSnapshot: () => ({ connected: true, unmetered: true }),
+        subscribe: () => () => undefined,
+      },
+    });
+    onTestFinished(async () => {
+      engine.stop();
+      restartedEngine.stop();
+      await deleteCacheStoreDb(sessionId);
+    });
+
+    expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [first, before])).toBe(true);
+    engine.start();
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null);
+    await apply('leave', 'before-leave', leftTail);
+    const cachedIds = async () =>
+      (await loadLatestCachedRoomEvents(sessionId, roomId, 10)).events.map(
+        (event) => event.event_id
+      );
+    await vi.waitFor(async () => expect(await cachedIds()).toContain('$left-tail'));
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
+      prevBatch: 'before-leave',
+      overlapEventIds: ['$first', '$before'],
+    });
+    engine.stop();
+
+    const messages = vi
+      .spyOn(restartedMx, 'createMessagesRequest')
+      .mockImplementation(async (_room, from) => ({
+        start: from ?? '',
+        chunk: from === 'before-leave' ? [missed, before] : [],
+      }));
+    restartedEngine.start();
+    await applyRestarted(undefined, null);
+    restartedMx.emit(ClientEvent.Sync, SyncState.Prepared, null);
+    expect(restartedMx.getRoom(roomId)).toBeNull();
+    expect(messages).not.toHaveBeenCalled();
+
+    await applyRestarted('join', 'before-rejoin', leftTail, rejoined);
+    await vi.waitFor(() =>
+      expect(messages.mock.calls.map((call) => call[1])).toContain('before-leave')
+    );
+    await vi.waitFor(async () => {
+      expect(await cachedIds()).toContain('$missed');
+      expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toBeUndefined();
+    });
+  });
+
+  it.each([true, false])(
+    'opens and pages back after refused leave conversions (flushed while left: %s)',
+    async (flushWhileLeft) => {
+      const { mx, room, apply } = await prepare();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const root = room.findEventById(first.event_id)!;
+      const thread = room.createThread(first.event_id, root, [], false);
+      await thread.initialize();
+      const old = thread.liveTimeline;
+      const messages = vi
+        .spyOn(mx, 'createMessagesRequest')
+        .mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+
+      await apply('leave', 'before-leave', leftTail);
+      expect(messages.mock.calls.map(([, from, , direction]) => [from, direction])).toEqual([
+        ['before-leave', Direction.Forward],
+        ['batch-join-initial', Direction.Backward],
+      ]);
+      if (flushWhileLeft) await expect(thread.flushPendingTimelineReset()).resolves.toBeUndefined();
+      expect(thread.liveTimeline === old).toBe(!flushWhileLeft);
+
+      await apply('join', null, rejoined);
+      const reply = {
+        ...missed,
+        room_id: roomId,
+        content: {
+          ...missed.content,
+          'm.relates_to': { rel_type: THREAD_RELATION_TYPE.name, event_id: first.event_id },
+        },
+      };
+      const http = vi
+        .spyOn(mx.http, 'authedRequest')
+        .mockResolvedValue({ chunk: [reply], next_batch: 'older' });
+      const onBootstrap = vi.fn();
+      await expect(
+        runThreadOpenSdkBootstrap({
+          mx,
+          room,
+          threadId: thread.id,
+          isMounted: () => true,
+          onBootstrap,
+          debugTraceId: undefined,
+          shouldScrollToLatestOnOpen: true,
+          persistThreadEventCache: vi.fn(),
+          setSupplementalThreadEvents: vi.fn(),
+        })
+      ).resolves.toBe(true);
+      expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
+      const pages = http.mock.calls.map(([, path]) => new URL(path, baseUrl));
+      expect(pages.map(({ pathname }) => pathname)).toEqual([
+        expect.stringContaining('/relations/'),
+      ]);
+      expect(pages.map(({ searchParams }) => searchParams.get('from'))).toEqual(['before-leave']);
+      expect(thread.liveTimeline.getEvents().map((event) => event.getId())).toContain('$missed');
+      expect(old.getPaginationToken(Direction.Forward)).toBe('batch-join-initial');
+      expect(messages).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('appends only new events after the newest live overlap on a limited leave', async () => {
+    const { room, apply, original, resets, notifications, liveIds } = await prepare();
+    await apply('leave', 'before-leave', first, missed, before, leftTail);
+    expect(room.getMyMembership()).toBe('leave');
+    expect(room.getLiveTimeline()).toBe(original);
+    expect(liveIds()).toEqual(['$first', '$before', '$left-tail']);
+    expect(resets).not.toHaveBeenCalled();
+    expect(notifications).not.toHaveBeenCalled();
+  });
 });

@@ -171,24 +171,33 @@ describe('deferred thread sync gaps', () => {
     expect(http).not.toHaveBeenCalled();
   });
 
-  it('keeps conversions visible after insertion and cleans up a rejected conversion', async () => {
-    const { room, threads, messages, client, event } = fixture();
-    const conversion = deferred<any>();
-    messages.mockReturnValue(conversion.promise);
-    const http = vi
-      .spyOn(client.http, 'authedRequest')
-      .mockResolvedValue({ chunk: [], next_batch: 'more' });
-    room.resetLiveTimeline('back', 'forward');
-    threads[0]!.addEvent(event('$new'), false);
-    const request = client.paginateEventTimeline(threads[0]!.liveTimeline, { backwards: true });
-    expect(http).not.toHaveBeenCalled();
-    conversion.reject(new Error('conversion failed'));
-    await expect(request).rejects.toThrow('conversion failed');
-    expect(threads[0]!.flushPendingTimelineReset()).toBeUndefined();
-    await expect(
-      client.paginateEventTimeline(threads[0]!.liveTimeline, { backwards: true })
-    ).resolves.toBe(true);
-  });
+  it.each([true, false])(
+    'paginates from the sync token when conversion is refused (backwards=%s)',
+    async (backwards) => {
+      const { room, threads, messages, client, event } = fixture();
+      const thread = threads[0]!;
+      const old = thread.liveTimeline;
+      const conversion = deferred<Awaited<ReturnType<typeof client.createMessagesRequest>>>();
+      messages.mockReturnValue(conversion.promise);
+      const http = vi
+        .spyOn(client.http, 'authedRequest')
+        .mockResolvedValue({ chunk: [event('$history').event], next_batch: 'more' });
+      room.resetLiveTimeline('sync-back', 'sync-forward');
+      thread.addEvent(event('$new'), false);
+      const target = backwards ? thread.liveTimeline : old;
+      const request = client.paginateEventTimeline(target, { backwards });
+      expect(http).not.toHaveBeenCalled();
+
+      conversion.reject(new Error('conversion refused'));
+      await expect(request).resolves.toBe(true);
+      expect(messages).toHaveBeenCalledTimes(2);
+      expect(thread.flushPendingTimelineReset()).toBeUndefined();
+      expect(new URL(http.mock.calls[0]![1], 'https://example.org').searchParams.get('from')).toBe(
+        backwards ? 'sync-back' : 'sync-forward'
+      );
+      expect(target.getEvents().map((mEvent) => mEvent.getId())).toContain('$history');
+    }
+  );
 
   it('forks immediately while HTTP pagination is in flight and keeps its target registered', async () => {
     const { room, threads, client, event } = fixture();
