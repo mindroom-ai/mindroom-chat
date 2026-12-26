@@ -179,7 +179,6 @@ type UseThreadTurnFoldsOptions = {
   isQuietMarker: (event: MatrixEvent) => boolean;
   /** Rows that must stay in view (`ThreadTurnRules.pinnedIds`). */
   pinnedIds: ReadonlySet<string>;
-  selectionScroller?: HTMLElement | null;
   /** The thread's live background jobs, which work on its newest turn (`threadBackgroundJobs`). */
   backgroundState: ThreadBackgroundState | undefined;
 };
@@ -198,7 +197,6 @@ export const useThreadTurnFolds = ({
   isSkipped,
   isQuietMarker,
   pinnedIds,
-  selectionScroller,
   backgroundState,
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
@@ -246,26 +244,9 @@ export const useThreadTurnFolds = ({
   ]);
   // The turns the reader opened, by `ThreadTurnFold.key`.
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
-  // The list's native selection pinning schedules a render when the range changes. Only defer
-  // folds that would replace a mounted message in that range, not existing closed breaks.
-  const selection = folds.length ? selectionScroller?.ownerDocument.getSelection() : undefined;
-  const range =
-    selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : undefined;
-  const selectedIds = new Set<string>();
-  if (selectionScroller && range?.intersectsNode(selectionScroller)) {
-    for (const row of selectionScroller.querySelectorAll<HTMLElement>('[data-message-id]')) {
-      const id = row.dataset.messageId;
-      if (id && range.intersectsNode(row)) selectedIds.add(id);
-    }
-  }
-  const visibleFolds = selectedIds.size
-    ? folds.filter(
-        (fold) => openKeys.has(fold.key) || !fold.hiddenIds.some((id) => selectedIds.has(id))
-      )
-    : folds;
   const view = useMemo(
-    () => viewThreadTurnFolds(visibleFolds, (fold) => openKeys.has(fold.key)),
-    [visibleFolds, openKeys]
+    () => viewThreadTurnFolds(folds, (fold) => openKeys.has(fold.key)),
+    [folds, openKeys]
   );
   const toggle = useCallback((fold: ThreadTurnFold) => {
     setOpenKeys((keys) => {

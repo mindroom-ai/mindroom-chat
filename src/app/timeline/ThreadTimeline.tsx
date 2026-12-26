@@ -467,7 +467,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const feature = useTimelineMessageFeature({
     room,
     forkTargetRoom: crossRoomForkTarget,
-    selectionScroller: onAskOnTheSide ? scrollElement : undefined,
+    selectionEnabled: !!onAskOnTheSide,
     editor: props.editor,
     threadId,
     showThreadRepliesInRoom: false,
@@ -1036,7 +1036,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isSkipped: isTurnRowSkipped,
     isQuietMarker: isTurnQuietMarker,
     pinnedIds: pinnedRowIds,
-    selectionScroller: onAskOnTheSide ? scrollElement : undefined,
     backgroundState,
   });
   const closedBreakKeys = useMemo(
@@ -1900,7 +1899,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         <ThreadSelectionAction
           key={viewKey}
           scroller={scrollElement}
-          roomId={room.roomId}
+          room={room}
           phone={phone}
           onAsk={onAskOnTheSide}
         />

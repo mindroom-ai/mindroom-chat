@@ -13,7 +13,6 @@ import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
   getReaderScrollWait?: GetReaderScrollWait;
-  selectionScroller?: HTMLElement | null;
   /** The resolved replacement behind getContent, if any. */
   editedEvent?: MatrixEvent;
 };
@@ -40,16 +39,6 @@ const samePresentation = (before: LiveReplyContent, latest: LiveReplyContent): b
   );
 };
 
-const selectedReply = (scroller: HTMLElement, replyId: string): boolean => {
-  const selection = scroller.ownerDocument.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return false;
-  const range = selection.getRangeAt(0);
-  for (const row of scroller.querySelectorAll<HTMLElement>('[data-selection-event]')) {
-    if (row.dataset.selectionEvent === replyId && range.intersectsNode(row)) return true;
-  }
-  return false;
-};
-
 /**
  * Message content of an agent reply with its live reply frames (MSC2477 ephemeral events) laid
  * over the durable edit while the reply streams. URL previews wait for the final edit: a live
@@ -57,7 +46,6 @@ const selectedReply = (scroller: HTMLElement, replyId: string): boolean => {
  */
 export function LiveReplyMessageContent({
   getReaderScrollWait,
-  selectionScroller,
   editedEvent,
   ...props
 }: LiveReplyMessageContentProps) {
@@ -70,7 +58,7 @@ export function LiveReplyMessageContent({
   const roomId = mEvent?.getRoomId();
   const replyId = mEvent?.getId();
   const identity =
-    (getReaderScrollWait || selectionScroller) && roomId && replyId && !mEvent?.isRedacted()
+    getReaderScrollWait && roomId && replyId && !mEvent?.isRedacted()
       ? `${roomId}\0${replyId}`
       : undefined;
   const before = committed.current;
@@ -85,17 +73,7 @@ export function LiveReplyMessageContent({
     !isEditRedacted(mx, roomId, before.edit)
       ? rest
       : undefined;
-  // Any revision of a selected agent reply can collapse the native range, including the first
-  // edit after approval and the final edit if the displayed text is still from before approval.
-  const holdSelection =
-    selectionScroller &&
-    replyId &&
-    identity &&
-    before?.identity === identity &&
-    !samePresentation(before, latest) &&
-    !isEditRedacted(mx, roomId, before.edit) &&
-    selectedReply(selectionScroller, replyId);
-  const held = hold || holdSelection ? before : undefined;
+  const held = hold ? before : undefined;
   const { content, live } = held ?? latest;
   const edit = held ? held.edit : editedEvent;
   const deferred = !!held && !samePresentation(held, latest);
@@ -114,15 +92,6 @@ export function LiveReplyMessageContent({
       current = false;
     };
   }, [identity, content, live, edit, hold, deferred]);
-  useLayoutEffect(() => {
-    if (!holdSelection || !selectionScroller || !replyId) return undefined;
-    const doc = selectionScroller.ownerDocument;
-    const resume = () => {
-      if (!selectedReply(selectionScroller, replyId)) repaint();
-    };
-    doc.addEventListener('selectionchange', resume);
-    return () => doc.removeEventListener('selectionchange', resume);
-  }, [holdSelection, replyId, selectionScroller]);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (

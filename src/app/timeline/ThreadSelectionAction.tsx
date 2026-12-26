@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon, Text } from 'folds';
+import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import type { ThreadForkRef } from '../event-store/threads/threadFork';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { hasOpenOverlay } from '../lib/openOverlay';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { getEditedEvent } from '../matrix/room';
 import { ForkIcon } from '../messages/ForkIcon';
 import { Chip } from '../ui/glass/GlassPrimitives';
 import { ROOM_AREA_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
@@ -31,40 +34,35 @@ function isExcluded(element: Element | null): boolean {
   return false;
 }
 
-function quoteText(fragment: DocumentFragment): string {
+function quoteText(parent: ParentNode, pre = false): string {
   let text = '';
-  const lineBreak = () => {
-    if (text && !text.endsWith('\n')) text += '\n';
-  };
-  const read = (parent: ParentNode) => {
-    for (const node of parent.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        text += node.textContent ?? '';
-      } else if (node instanceof Element) {
-        const tag = node.localName;
-        const previous = node.previousElementSibling?.localName;
-        if (tag === 'br') {
-          text += '\n';
-          continue;
-        }
-        const cell = tag === 'td' || tag === 'th';
-        if (cell && (previous === 'td' || previous === 'th')) text += ' | ';
-        // The phone's table reader uses a definition list of label and value pairs.
-        if (tag === 'dd' && previous === 'dt') text += ': ';
-        const block = !cell && isFindBlock(tag);
-        if (block) lineBreak();
-        read(node);
-        if (block) lineBreak();
-      }
+  for (const node of parent.childNodes) {
+    if (!(node instanceof Element)) {
+      const value = node.textContent ?? '';
+      if (pre || !/^\s*\n\s*$/.test(value)) text += value;
+      continue;
     }
-  };
-  read(fragment);
-  return text.trim();
+    const tag = node.localName;
+    const previous = node.previousElementSibling?.localName;
+    const inner = quoteText(node, pre || tag === 'pre');
+    if (tag === 'br') text += '\n';
+    else if (tag === 'td' || tag === 'th') {
+      text += (previous === 'td' || previous === 'th' ? ' | ' : '') + inner.trim();
+    } else if (tag === 'dd' && previous === 'dt') text += `: ${inner}`;
+    else if (isFindBlock(tag) && inner) {
+      if (text && !text.endsWith('\n')) text += '\n';
+      text += inner.endsWith('\n') ? inner : `${inner}\n`;
+    } else text += inner;
+  }
+  return text;
 }
 
 /** Read selected message text in render order, regardless of drag direction. */
-export function readThreadSelection(scroller: HTMLElement, roomId: string) {
-  const selection = scroller.ownerDocument.getSelection();
+export function readThreadSelection(
+  scroller: HTMLElement,
+  roomId: string,
+  selection = scroller.ownerDocument.getSelection()
+) {
   if (selection?.rangeCount !== 1 || selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
   const { startContainer, endContainer, startOffset, endOffset } = range;
@@ -85,8 +83,10 @@ export function readThreadSelection(scroller: HTMLElement, roomId: string) {
   let owner: string | undefined;
   let target: ThreadForkRef | undefined;
   const fragments: string[] = [];
+  const sources = new Set<string>();
   for (const body of scroller.querySelectorAll(MESSAGE_TEXT)) {
-    if (!range.intersectsNode(body) || isExcluded(body)) continue;
+    const row = body.closest<HTMLElement>(ROW);
+    if (!row || !range.intersectsNode(body) || isExcluded(body)) continue;
     const part = range.cloneRange();
     part.selectNodeContents(body);
     if (body.contains(startContainer)) part.setStart(startContainer, startOffset);
@@ -98,14 +98,9 @@ export function readThreadSelection(scroller: HTMLElement, roomId: string) {
       details.replaceChildren(...(summary ? [summary] : []));
     }
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
-    const text = quoteText(fragment);
+    const text = quoteText(fragment).trim();
     if (!text) continue;
-    const row = body.closest<HTMLElement>(ROW);
-    const {
-      selectionEvent: eventId,
-      selectionThread: threadId,
-      selectionRoom,
-    } = row?.dataset ?? {};
+    const { selectionEvent: eventId, selectionThread: threadId, selectionRoom } = row.dataset;
     if (
       selectionRoom !== roomId ||
       !isConfirmedMatrixEventId(threadId) ||
@@ -113,10 +108,13 @@ export function readThreadSelection(scroller: HTMLElement, roomId: string) {
     )
       return undefined;
     owner = threadId;
-    if (isConfirmedMatrixEventId(eventId)) target = { threadId, eventId };
+    if (isConfirmedMatrixEventId(eventId)) {
+      target = { threadId, eventId };
+      sources.add(eventId);
+    }
     fragments.push(text);
   }
-  return target ? { target, text: fragments.join('\n\n'), range } : undefined;
+  return target ? { target, text: fragments.join('\n\n'), sources, range, selection } : undefined;
 }
 
 function floatingStyle(
@@ -141,91 +139,120 @@ function floatingStyle(
     : { ...inline, insetBlockStart: line.bottom - bounds.top + 6 };
 }
 
+type AskSelection = {
+  target: ThreadForkRef;
+  text: string;
+  sources: Set<string>;
+  selection: Selection;
+  position?: CSSProperties;
+};
+
 export function ThreadSelectionAction({
   scroller,
-  roomId,
+  room,
   phone,
   onAsk,
 }: {
   scroller: HTMLElement;
-  roomId: string;
+  room: Room;
   phone: boolean;
   onAsk: (target: ThreadForkRef, selectedText: string) => void;
 }) {
   const { t } = useTranslation();
-  const [action, setAction] = useState<{ position?: CSSProperties }>();
+  const [action, setAction] = useState<AskSelection>();
   const button = useRef<HTMLButtonElement>(null);
   const area = scroller.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`);
   useEffect(() => {
-    if (!area) return undefined;
     const doc = scroller.ownerDocument;
     const win = doc.defaultView;
+    if (!area || !win) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const capture = { capture: true, signal };
+    let previous: Range | undefined;
     let touch = phone;
-    let mouseDrag = false;
-    let pressing = false;
+    let dragging = false;
+    let keyboardMove = false;
     let frame = 0;
-    const refresh = () => {
-      if (pressing) return;
-      const selected = !mouseDrag && !hasOpenOverlay() && readThreadSelection(scroller, roomId);
-      const position =
-        selected && !touch ? floatingStyle(selected.range, scroller, area) : undefined;
-      setAction(selected && (touch || position) ? { position } : undefined);
+    const dismiss = () => {
+      keyboardMove = false;
+      win.cancelAnimationFrame(frame);
+      frame = 0;
+      setAction(undefined);
+    };
+    const settle = () => {
+      frame = 0;
+      const selection = doc.getSelection();
+      // DOM edits adjust the same Range; only input dismisses it or a new Range replaces it.
+      if (keyboardMove && selection?.isCollapsed) dismiss();
+      keyboardMove = false;
+      if (dragging || selection?.isCollapsed !== false || selection.getRangeAt(0) === previous)
+        return;
+      const picked = !hasOpenOverlay() && readThreadSelection(scroller, room.roomId, selection);
+      if (!picked) {
+        dismiss();
+        return;
+      }
+      const { range, ...quote } = picked;
+      previous = range;
+      for (const id of Array.from(quote.sources)) {
+        const event = room.findEventById(id);
+        const edit =
+          event &&
+          getEditedEvent(
+            id,
+            event,
+            event.getThread()?.timelineSet ?? room.getUnfilteredTimelineSet()
+          );
+        const editId = edit?.getId();
+        if (editId) quote.sources.add(editId);
+      }
+      setAction({ ...quote, position: touch ? undefined : floatingStyle(range, scroller, area) });
     };
     const schedule = () => {
-      if (!win || frame) return;
-      frame = win.requestAnimationFrame(() => {
-        frame = 0;
-        refresh();
-      });
+      if (!frame) frame = win.requestAnimationFrame(settle);
     };
     const begin = (event: PointerEvent) => {
-      pressing = event.target instanceof Node && !!button.current?.contains(event.target);
-      if (pressing) return;
-      if (event.target instanceof Node && scroller.contains(event.target)) {
-        touch = phone || event.pointerType !== 'mouse';
-        mouseDrag = event.pointerType === 'mouse' && event.button === 0;
+      if (!(event.target instanceof Node) || button.current?.contains(event.target)) return;
+      dismiss();
+      if (!scroller.contains(event.target)) return;
+      touch = phone || event.pointerType !== 'mouse';
+      dragging = !touch && event.button === 0;
+    };
+    const release = () => {
+      if (dragging) schedule();
+      dragging = false;
+    };
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss();
+      else if (previous && /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(event.key)) {
+        keyboardMove = doc.getSelection()?.isCollapsed === false;
+        if (keyboardMove) schedule();
       }
-      schedule();
     };
-    const end = () => {
-      mouseDrag = false;
-      pressing = false;
-      schedule();
-    };
-    doc.addEventListener('selectionchange', schedule);
-    doc.addEventListener('pointerdown', begin, true);
-    doc.addEventListener('pointerup', end, true);
-    doc.addEventListener('pointercancel', end, true);
-    // A replaced body or a changing event marker can invalidate the range without user input.
-    const edits = new MutationObserver(schedule);
+    doc.addEventListener('selectionchange', schedule, { signal });
+    doc.addEventListener('pointerdown', begin, capture);
+    for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, release, capture);
+    doc.addEventListener('keydown', keyDown, capture);
+
+    // After scrolling or changing the rendered rows, dock rather than float over another row.
+    const dock = () =>
+      setAction((current) => (current?.position ? { ...current, position: undefined } : current));
+    const edits = new MutationObserver(dock);
     edits.observe(scroller, {
       subtree: true,
       childList: true,
       characterData: true,
-      attributes: true,
-      attributeFilter: [
-        'data-selection-event',
-        'inert',
-        'hidden',
-        'aria-hidden',
-        'open',
-        'aria-pressed',
-      ],
+      attributeFilter: ['hidden', 'open'],
     });
-    scroller.addEventListener('scroll', schedule, { passive: true });
-    win?.addEventListener('resize', schedule);
-    schedule();
+    scroller.addEventListener('scroll', dock, { signal, passive: true });
+    win.addEventListener('resize', dock, { signal });
     return () => {
-      win?.cancelAnimationFrame(frame);
-      doc.removeEventListener('selectionchange', schedule);
-      doc.removeEventListener('pointerdown', begin, true);
-      doc.removeEventListener('pointerup', end, true);
-      doc.removeEventListener('pointercancel', end, true);
+      win.cancelAnimationFrame(frame);
+      controller.abort();
       edits.disconnect();
-      scroller.removeEventListener('scroll', schedule);
-      win?.removeEventListener('resize', schedule);
     };
-  }, [area, phone, roomId, scroller]);
+  }, [area, phone, room, scroller]);
 
   if (!area || !action) return null;
   // Mount beside the rows so Tab reaches the action before the composer takes the selection.
@@ -241,16 +268,10 @@ export function ThreadSelectionAction({
         variant="Surface"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          const selected = !hasOpenOverlay() && readThreadSelection(scroller, roomId);
-          if (!selected) {
-            setAction(undefined);
-            return;
-          }
-          onAsk(selected.target, selected.text);
-          const selection = scroller.ownerDocument.getSelection();
-          if (selection?.anchorNode && scroller.contains(selection.anchorNode))
-            selection.removeAllRanges();
           setAction(undefined);
+          action.selection.removeAllRanges();
+          if (!Array.from(action.sources).some((id) => isKnownRedactedEventId(room, id)))
+            onAsk(action.target, action.text);
         }}
       >
         <Icon src={ForkIcon} size="100" aria-hidden="true" />

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import parse from 'html-react-parser';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
@@ -16,6 +16,12 @@ import { useTimelineSelectionRange } from './timelineSelection';
 import { useThreadTurnFolds } from './useThreadTurnFolds';
 
 const roomId = '!reading:example.org';
+const viewerId = '@gardener:example.org';
+const room = new Room(
+  roomId,
+  createClient({ baseUrl: 'https://example.org', userId: viewerId }),
+  viewerId
+);
 const row = (
   threadId: string,
   eventId: string,
@@ -44,6 +50,11 @@ const select = (first: Node, last: Node, backwards = false) => {
 const bodies = (scroll: HTMLElement) => [
   ...scroll.querySelectorAll('[data-find-searchable="body"]'),
 ];
+const askName = { name: 'Ask on the side' };
+const selectionChanged = () => document.dispatchEvent(new Event('selectionchange'));
+const nextFrame = () =>
+  act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+const askButton = () => screen.findByRole('button', askName);
 
 afterEach(() => {
   cleanup();
@@ -64,10 +75,7 @@ it('uses the last original event in render order, excluding sender and control t
   });
 });
 
-it('preserves a quote across intermediate rows when the selected answer finishes streaming', async () => {
-  const viewerId = '@gardener:example.org';
-  const mx = createClient({ baseUrl: 'https://example.org', userId: viewerId });
-  const room = new Room(roomId, mx, viewerId);
+it('folds a finished turn and keeps its quote even after closing the reopened turn by keyboard', async () => {
   trustAgentsOfViewer(viewerId);
   const message = (
     id: string,
@@ -90,10 +98,11 @@ it('preserves a quote across intermediate rows when the selected answer finishes
   const streaming = [...prefix, message('$answer', 'The fern looks healthy.', 'streaming')];
   const finished = [...prefix, message('$answer', 'The fern looks healthy.', 'completed')];
 
+  const onAsk = vi.fn();
   function Timeline({ events }: { events: MatrixEvent[] }) {
-    const scroll = useRef<HTMLDivElement>(null);
+    const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
     const inner = useRef<HTMLDivElement>(null);
-    const { view } = useThreadTurnFolds({
+    const { view, toggle } = useThreadTurnFolds({
       room,
       threadId: '$owner',
       events,
@@ -103,41 +112,54 @@ it('preserves a quote across intermediate rows when the selected answer finishes
       isSkipped: () => false,
       isQuietMarker: () => false,
       pinnedIds: new Set(),
-      selectionScroller: scroll.current,
       backgroundState: undefined,
     });
     useTimelineSelectionRange({
       innerRef: inner,
-      getScrollElement: () => scroll.current,
+      getScrollElement: () => scroll,
       viewKey: '$owner',
       count: events.length,
       getItemKey: (index) => events[index]!.getId()!,
       minSelectableIndex: 0,
     });
     return (
-      <div ref={scroll} data-testid="timeline">
-        <div ref={inner}>
-          {events.map((event, index) => {
-            const id = event.getId()!;
-            if (view.hiddenIds.has(id)) return null;
-            return (
-              <div key={id} data-index={index}>
-                {view.breaks.has(id) ? (
-                  <button type="button">Show earlier messages</button>
-                ) : (
-                  <article
-                    data-message-id={id}
-                    data-selection-event={id}
-                    data-selection-room={roomId}
-                    data-selection-thread="$owner"
-                  >
-                    <div data-find-searchable="body">{event.getContent().body}</div>
-                  </article>
-                )}
-              </div>
-            );
-          })}
+      <div data-room-area="">
+        <div ref={setScroll}>
+          <div ref={inner}>
+            {events.map((event, index) => {
+              const id = event.getId()!;
+              const turn = view.breaks.get(id);
+              if (view.hiddenIds.has(id)) return null;
+              return (
+                <div key={id} data-index={index}>
+                  {turn && (
+                    <button
+                      type="button"
+                      aria-expanded={turn.open}
+                      onClick={() => toggle(turn.fold)}
+                      onKeyDown={(key) => {
+                        if (key.key === 'Enter') toggle(turn.fold);
+                      }}
+                    >
+                      Earlier messages
+                    </button>
+                  )}
+                  {(!turn || turn.open) && (
+                    <article
+                      data-message-id={id}
+                      data-selection-event={id}
+                      data-selection-room={roomId}
+                      data-selection-thread="$owner"
+                    >
+                      <div data-find-searchable="body">{event.getContent().body}</div>
+                    </article>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
+        {scroll && <ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />}
       </div>
     );
   }
@@ -145,21 +167,33 @@ it('preserves a quote across intermediate rows when the selected answer finishes
   const { rerender } = render(<Timeline events={streaming} />);
   const start = screen.getByText('Checking soil').firstChild!;
   const end = screen.getByText('The fern looks healthy.').firstChild!;
-  await act(async () => {
-    select(start, end);
-    document.dispatchEvent(new Event('selectionchange'));
-  });
+  select(start, end);
+  act(selectionChanged);
+  await askButton();
   rerender(<Timeline events={finished} />);
-  expect(readThreadSelection(screen.getByTestId('timeline'), roomId)).toMatchObject({
-    text: 'Checking soil\n\nChecking shade\n\nThe fern looks healthy.',
-    target: { threadId: '$owner', eventId: '$answer' },
-  });
-  await act(async () => {
-    document.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event('selectionchange'));
-  });
-  expect(screen.getByRole('button', { name: 'Show earlier messages' })).toBeTruthy();
+  const disclosure = screen.getByRole('button', { name: 'Earlier messages', expanded: false });
   expect(screen.queryByText('Checking soil')).toBeNull();
+  await nextFrame();
+  fireEvent.click(await askButton());
+  expect(onAsk).toHaveBeenLastCalledWith(
+    { threadId: '$owner', eventId: '$answer' },
+    'Checking soil\n\nChecking shade\n\nThe fern looks healthy.'
+  );
+
+  fireEvent.click(disclosure);
+  const note = screen.getByText('Checking soil').firstChild!;
+  select(note, note);
+  act(selectionChanged);
+  await askButton();
+  disclosure.focus();
+  fireEvent.keyDown(disclosure, { key: 'Enter' });
+  expect(screen.getByRole('button', { name: 'Earlier messages', expanded: false })).toBe(
+    disclosure
+  );
+  expect(screen.queryByText('Checking soil')).toBeNull();
+  await nextFrame();
+  fireEvent.click(await askButton());
+  expect(onAsk).toHaveBeenLastCalledWith({ threadId: '$owner', eventId: '$soil' }, 'Checking soil');
 });
 
 it('quotes the visible parts of a range spanning closed details and unrevealed spoilers', () => {
@@ -320,22 +354,120 @@ it.each([
   expect(readThreadSelection(scroll, roomId)).toBeUndefined();
 });
 
-it('removes the action when the selected body is replaced', async () => {
+it('keeps the settled quote across a streaming text replacement', async () => {
   const scroll = scroller(row('$owner', '$reply', 'First frame'));
   const onAsk = vi.fn();
-  render(<ThreadSelectionAction scroller={scroll} roomId={roomId} phone onAsk={onAsk} />);
+  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
   const [body] = bodies(scroll);
   select(body!.firstChild!, body!.firstChild!);
-  document.dispatchEvent(new Event('selectionchange'));
-  const button = await screen.findByRole('button', { name: 'Ask on the side' });
-  button.focus();
-  await act(async () => {
-    body!.textContent = 'Second frame';
-    // Even before the observer refreshes, activation cannot use the old quote.
-    fireEvent.click(button);
+  selectionChanged();
+  await askButton();
+  body!.textContent = 'Second frame';
+  selectionChanged();
+  await nextFrame();
+  expect(document.getSelection()?.isCollapsed).toBe(true);
+  expect(body!.textContent).toBe('Second frame');
+  fireEvent.click(await askButton());
+  expect(onAsk).toHaveBeenCalledExactlyOnceWith(
+    { threadId: '$owner', eventId: '$reply' },
+    'First frame'
+  );
+});
+
+it('accepts a docked tap after the browser clears the selection before activation', async () => {
+  const scroll = scroller(row('$owner', '$reply', 'Selected text'));
+  const onAsk = vi.fn();
+  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
+  const text = bodies(scroll)[0]!.firstChild!;
+  select(text, text);
+  selectionChanged();
+  const button = await askButton();
+  fireEvent.pointerDown(button, { pointerType: 'touch' });
+  document.getSelection()!.removeAllRanges();
+  selectionChanged();
+  fireEvent.pointerUp(button, { pointerType: 'touch' });
+  fireEvent.click(button);
+  expect(onAsk).toHaveBeenCalledExactlyOnceWith(
+    { threadId: '$owner', eventId: '$reply' },
+    'Selected text'
+  );
+});
+
+it.each(['outside press', 'Escape', 'ArrowLeft', 'thread exit'])(
+  'dismisses on %s',
+  async (input) => {
+    const scroll = scroller(row('$owner', '$reply', 'Selected text'));
+    const { rerender } = render(
+      <ThreadSelectionAction scroller={scroll} room={room} phone onAsk={vi.fn()} />
+    );
+    const text = bodies(scroll)[0]!.firstChild!;
+    select(text, text);
+    selectionChanged();
+    await askButton();
+    if (input === 'outside press') fireEvent.pointerDown(document.body);
+    else if (input === 'thread exit') rerender(<div />);
+    else {
+      fireEvent.keyDown(scroll, { key: input });
+      if (input === 'ArrowLeft') {
+        document.getSelection()!.collapse(text, 0);
+        selectionChanged();
+      }
+    }
+    await nextFrame();
+    expect(screen.queryByRole('button', askName)).toBeNull();
+  }
+);
+
+it('replaces the quote when a new selection settles', async () => {
+  const scroll = scroller(
+    row('$owner', '$before', 'Old text'),
+    row('$owner', '$after', 'New text')
+  );
+  const [before, after] = bodies(scroll).map((body) => body.firstChild!);
+  const onAsk = vi.fn();
+  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
+  select(before!, before!);
+  selectionChanged();
+  await askButton();
+  select(after!, after!);
+  selectionChanged();
+  await nextFrame();
+  fireEvent.click(await askButton());
+  expect(onAsk).toHaveBeenCalledExactlyOnceWith(
+    { threadId: '$owner', eventId: '$after' },
+    'New text'
+  );
+});
+
+it('skips an unowned file name between a caption and a reply', () => {
+  const scroll = scroller(
+    row('$owner', '$caption', 'Potting notes', { field: 'caption' }),
+    '<div data-find-searchable="body">garden-map.pdf</div>',
+    row('$owner', '$reply', 'Use clay pots.')
+  );
+  select(
+    scroll.querySelector('[data-find-searchable="caption"]')!.firstChild!,
+    bodies(scroll)[1]!.firstChild!
+  );
+  expect(readThreadSelection(scroll, roomId)).toMatchObject({
+    target: { threadId: '$owner', eventId: '$reply' },
+    text: 'Potting notes\n\nUse clay pots.',
   });
-  expect(onAsk).not.toHaveBeenCalled();
-  expect(screen.queryByRole('button', { name: 'Ask on the side' })).toBeNull();
+});
+
+it('keeps HTML block whitespace and table cell separators out of quote lines', () => {
+  const scroll = scroller(
+    row(
+      '$owner',
+      '$reply',
+      '<p>Plants</p>\n  <table><tr><td><p>Fern</p></td><td><p>12</p></td></tr></table>'
+    )
+  );
+  select(
+    scroll.querySelector('p')!.firstChild!,
+    scroll.querySelector('td:last-child p')!.firstChild!
+  );
+  expect(readThreadSelection(scroll, roomId)?.text).toBe('Plants\nFern | 12');
 });
 
 it('leaves the native selection and link alone until the docked action is pressed', async () => {
@@ -343,7 +475,7 @@ it('leaves the native selection and link alone until the docked action is presse
     row('$owner', '$reply', '<a href="https://example.org">Selected text</a>')
   );
   const onAsk = vi.fn();
-  render(<ThreadSelectionAction scroller={scroll} roomId={roomId} phone onAsk={onAsk} />);
+  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
   expect(screen.queryByRole('button', { name: 'Ask on the side' })).toBeNull();
   const text = scroll.querySelector('a')!.firstChild!;
   select(text, text);
@@ -370,7 +502,7 @@ it('does not clear the selection if an accepted ask has moved it to the composer
   render(
     <ThreadSelectionAction
       scroller={scroll}
-      roomId={roomId}
+      room={room}
       phone
       onAsk={() => select(draft, draft)}
     />,

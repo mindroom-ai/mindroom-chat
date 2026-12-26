@@ -155,7 +155,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   forkTargetRoom?: Room;
   editor: Editor;
   threadId?: string;
-  selectionScroller?: HTMLElement | null;
+  selectionEnabled?: boolean;
   onOpenThread?: (threadId: string) => void;
   showThreadRepliesInRoom: boolean;
   onStartEdit?: () => void;
@@ -461,7 +461,7 @@ const readQuietMarker = (
 export const useTimelineMessageFeature = ({
   room,
   forkTargetRoom,
-  selectionScroller,
+  selectionEnabled,
   editor,
   threadId,
   onOpenThread,
@@ -892,7 +892,7 @@ export const useTimelineMessageFeature = ({
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const selectionThreadId =
-        selectionScroller && !historicalActivity && !shelved ? rowThreadId : undefined;
+        selectionEnabled && !historicalActivity && !shelved ? rowThreadId : undefined;
       const selectionSourceFor = (original: MatrixEvent, owner: string) => {
         const target = forkTargetFor(original, room.roomId);
         return {
@@ -945,9 +945,9 @@ export const useTimelineMessageFeature = ({
             {...contentProps}
             {...(isAgentReply &&
               kind === 'message' &&
-              (selectionThreadId || (showThreadRepliesInRoom && !threadId)) && {
-                getReaderScrollWait: threadId ? undefined : getReaderScrollWait,
-                selectionScroller,
+              showThreadRepliesInRoom &&
+              !threadId && {
+                getReaderScrollWait,
                 editedEvent,
               })}
             hydrateLongText={hydrateLongText}
@@ -1271,7 +1271,7 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
-      selectionScroller,
+      selectionEnabled,
       showThreadRepliesInRoom,
       startFork,
       threadId,

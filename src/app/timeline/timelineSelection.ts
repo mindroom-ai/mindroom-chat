@@ -168,9 +168,7 @@ export const useTimelineSelectionRange = ({
     dispose: () => void;
   }>(undefined);
   const [revision, bump] = useState(0);
-  const reported = useRef<{ pinned?: Endpoints; dragging: boolean; selected?: boolean }>({
-    dragging: false,
-  });
+  const reported = useRef<{ pinned?: Endpoints; dragging: boolean }>({ dragging: false });
   const report = useCallback(() => {
     const list = committed.current;
     const selection = list?.inner.ownerDocument.getSelection() ?? null;
@@ -179,16 +177,13 @@ export const useTimelineSelectionRange = ({
       ? selectionPins(list, drag.current, selection)
       : { dragging: false };
     const prev = reported.current;
-    // Showing and collapsing a range inside the same tile can leave both pins unchanged.
-    const selected = !!pinned && selection?.isCollapsed === false;
     if (
       pinned?.anchor === prev.pinned?.anchor &&
       pinned?.focus === prev.pinned?.focus &&
-      dragging === prev.dragging &&
-      selected === (prev.selected ?? false)
+      dragging === prev.dragging
     )
       return;
-    reported.current = { pinned, dragging, selected };
+    reported.current = { pinned, dragging };
     bump((value) => value + 1);
   }, []);
 
