@@ -232,23 +232,26 @@ const mountRoomPagination = async (
   };
 };
 
-const makeSentinelWindow = (direction = Direction.Backward, filters?: RecalibrateFilterOpts) => {
+const makeSentinelWindow = (
+  direction = Direction.Backward,
+  filters?: RecalibrateFilterOpts,
+  onDispatch?: (back: boolean, shown: readonly (string | undefined)[]) => void
+) => {
   let reachEdge!: () => void;
   let shown: (string | undefined)[] = [];
   let bothInView = false;
   function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
-    const { linkedTimelines } = timeline;
+    const { linkedTimelines, rowsRevision } = timeline;
     const classic = filters?.showThreadRepliesInRoom;
     const liveLinked = !filters || linkedTimelines.includes(filters.room.getLiveTimeline());
-    const rows = React.useMemo(
-      () =>
-        filters
-          ? getRoomRowEntries(timeline.linkedTimelines, filters).renderableEventEntries.map(
-              ({ event }) => event
-            )
-          : timeline.linkedTimelines.flatMap((tl) => tl.getEvents()),
-      [timeline]
-    );
+    const rows = React.useMemo(() => {
+      void rowsRevision;
+      return filters
+        ? getRoomRowEntries(linkedTimelines, filters).renderableEventEntries.map(
+            ({ event }) => event
+          )
+        : linkedTimelines.flatMap((tl) => tl.getEvents());
+    }, [linkedTimelines, rowsRevision]);
     const rowsRef = useLatestRef(rows);
     const range = resolveTimelineWindow(timeline.window, rows, liveLinked, 50, classic);
     const back = direction === Direction.Backward;
@@ -284,7 +287,10 @@ const makeSentinelWindow = (direction = Direction.Backward, filters?: Recalibrat
       lastRoomTimelineRef: useLatestRef(linkedTimelines.at(-1)),
       scrollRef: useLatestRef(scroller as HTMLElement | null),
       setTimeline,
-      paginateRoom,
+      paginateRoom: (back) => {
+        onDispatch?.(back, shown);
+        return paginateRoom(back);
+      },
       suppressFocusPaginationRef: React.useRef(false),
       windowLimit: 50,
       getScrollElement: () => scroller,
@@ -677,18 +683,18 @@ describe('useRoomPaginationCommandController', () => {
     const filters = roomFilters(room);
     loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
     const forward = deferred<Awaited<ReturnType<MatrixClient['createMessagesRequest']>>>();
+    const shownAtBack: (readonly (string | undefined)[])[] = [];
     const { Window, reachEdge, showBothSentinels, shown } = makeSentinelWindow(
       Direction.Forward,
-      filters
+      filters,
+      (back, visible) => {
+        if (back) shownAtBack.push(visible);
+      }
     );
-    let shownAtBack: ReturnType<typeof shown> | undefined;
     const fetch = vi
       .spyOn(mx, 'createMessagesRequest')
       .mockReturnValueOnce(forward.promise)
-      .mockImplementation(async () => {
-        shownAtBack = shown();
-        throw new Error('offline');
-      });
+      .mockRejectedValue(new Error('offline'));
     const page = await mountRoomPagination(mx, room, initial, Window, filters);
     onTestFinished(page.unmount);
     act(reachEdge);
@@ -700,12 +706,39 @@ describe('useRoomPaginationCommandController', () => {
     });
 
     expect(shown()).toEqual(['$3', '$4']);
-    expect(shownAtBack).toEqual(['$3', '$4']);
+    expect(shownAtBack[0]).toEqual(['$3', '$4']);
     expect(page.view.timeline.window.followEnd).toBe(false);
     expect(fetch.mock.calls.map(([, , , direction]) => direction)).toEqual([
       Direction.Forward,
       Direction.Backward,
     ]);
+  });
+
+  it('does not retry a forward page after the reader opens an unrelated context', async () => {
+    const { mx, room, timelineSet, first, initial, message } = makePaginationRoom('detached');
+    first.setPaginationToken('after', Direction.Forward);
+    const filters = roomFilters(room);
+    const forward = deferred<Awaited<ReturnType<MatrixClient['createMessagesRequest']>>>();
+    const fetch = vi
+      .spyOn(mx, 'createMessagesRequest')
+      .mockReturnValueOnce(forward.promise)
+      .mockRejectedValue(new Error('offline'));
+    const { Window, reachEdge, shown } = makeSentinelWindow(Direction.Forward, filters);
+    const page = await mountRoomPagination(mx, room, initial, Window, filters);
+    onTestFinished(page.unmount);
+    act(reachEdge);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    const context = timelineSet.addTimeline();
+    timelineSet.addEventsToTimeline([message(10)], true, false, context, 'before-context');
+    page.show(anchored([context]));
+    // Give the new context a visible forward sentinel without firing the observer.
+    context.setPaginationToken('after-context', Direction.Forward);
+    await act(async () => forward.resolve({ start: 'after', end: 'more', chunk: [] }));
+
+    expect(first.getPaginationToken(Direction.Forward)).not.toBe('after');
+    expect(shown()).toEqual(['$10']);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it.each(['more', 'after'])(

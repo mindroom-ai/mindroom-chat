@@ -284,7 +284,8 @@ export const useRoomWindowPaginator = (o: {
       ) ?? undefined,
     [activeRangeRef, scrollRef]
   );
-  // Progress without a range change may leave a visible sentinel with no observer notification.
+  // Recheck a visible sentinel after a token-only page, a page entirely inside a closed fold,
+  // or a limited sync that replaced the chain while a back page was running.
   // A forward page keeps its old end anchor until the paginator widens the mounted window.
   const [settledRoomPage, setSettledRoomPage] = useState<SettledRoomPage>();
   // A back page shows its rows before it settles (it still saves them, and the Classic view
@@ -317,12 +318,13 @@ export const useRoomWindowPaginator = (o: {
           loadedEdgeEventId(edge, back) !== edgeEventBefore ||
           getHistoryReplyCount(edge) !== repliesBefore ||
           roomPageEdge(tail, Direction.Forward) !== forwardEdgeBefore;
+        const shown = (back ? firstRoomTimelineRef : lastRoomTimelineRef).current;
+        const sameChain = !!shown && getLinkedTimelines(shown).includes(edge);
         if (!back) {
-          if (progressed) setSettledRoomPage({ rowsBefore, forceRetry: direction });
+          if (sameChain && progressed) setSettledRoomPage({ rowsBefore, forceRetry: direction });
           return;
         }
-        const shown = firstRoomTimelineRef.current;
-        const chainReplaced = !!shown && !getLinkedTimelines(shown).includes(edge);
+        const chainReplaced = !!shown && !sameChain;
         const joined = !!backPage?.joined;
         if (!chainReplaced && !progressed && !joined) return;
         setSettledRoomPage({
