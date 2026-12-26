@@ -182,6 +182,7 @@ The end-to-end performance measurements are not available, so Keywords stays opt
 | `scripts/push-gate.sh`                                                                          | Pre-push verification gate on a commit archive: build + budget, `tsc`, `strict`, `lint`, `vitest`, secret scan, and 15 smoke specs |
 | `scripts/test-e2e-docker-matrix.sh`, `test-e2e-mindroom.sh`                                     | Convenience wrappers that provision accounts, seed the fixture room, and run Playwright                                            |
 | `scripts/license-check.mjs`, `watch/check_sdk_licenses.py`, `watch/e2e.py`, `reference/seed.py` | License allowlist checks (npm and Watch Rust SDK), Watch simulator E2E runner, and reference screenshot seeder                     |
+| `.github/workflows/meeting-recorder.yml`                                                        | On recorder PRs, verify that the native macOS helper records separate mic and app tones at mismatched device rates                 |
 
 ### Isolated slots (`scripts/e2e-slot.sh`)
 
