@@ -1,5 +1,6 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { loginWithPassword } from '../helpers/auth';
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { buildLoginPath } from '../env';
+import { activeAccountButton, loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -121,4 +122,64 @@ test('two tabs of one account both start (WebKit)', async ({ baseURL }) => {
   await onWebKitPage({ viewport: { width: 1024, height: 768 }, baseURL }, (page) =>
     bothTabsStart(page.context(), 'webkit')
   );
+});
+
+test.describe('first sign-in', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('one sign-in starts both tabs on a new device', async ({ context, page }) => {
+    const { username, userId } = await registerDisposableUser(`tts_first_${RUN}`, PASSWORD);
+    const tabs = [page, await context.newPage()];
+    const login = (tab: Page) => tab.getByRole('button', { name: 'Login', exact: true });
+    await Promise.all(tabs.map((tab) => tab.goto(buildLoginPath(HOMESERVER))));
+    await Promise.all(tabs.map((tab) => expect(login(tab)).toBeVisible()));
+    await page.locator('input[name="usernameInput"]').fill(username);
+    await page.locator('input[name="passwordInput"]').fill(PASSWORD);
+
+    let firstQuery: { route: Route; deviceId: string } | undefined;
+    await context.route('**/_matrix/client/*/keys/query', async (route): Promise<void> => {
+      const request = route.request();
+      if (firstQuery || request.method() !== 'POST') return route.continue();
+      const body = request.postDataJSON() as { device_keys?: Record<string, string[]> } | null;
+      const devices = body?.device_keys?.[userId];
+      if (devices?.length !== 1 || !devices[0]) return route.continue();
+      firstQuery = { route, deviceId: devices[0] };
+    });
+    let uploaded = false;
+    context.on('response', (response) => {
+      if (!firstQuery || !response.ok() || !response.url().endsWith('/keys/upload')) return;
+      const body = response.request().postDataJSON() as {
+        device_keys?: { device_id: string };
+      } | null;
+      uploaded ||= body?.device_keys?.device_id === firstQuery.deviceId;
+    });
+    await login(page).click();
+
+    // Let the other tab upload the device's keys (the race) or queue behind the same lock.
+    await expect
+      .poll(
+        async () => {
+          if (!firstQuery) return false;
+          if (uploaded) return true;
+          return page.evaluate(async (deviceId) => {
+            const { held, pending } = await navigator.locks.query();
+            return !!pending?.some(
+              ({ name }) => name?.includes(deviceId) && held?.some((lock) => lock.name === name)
+            );
+          }, encodeURIComponent(firstQuery.deviceId));
+        },
+        { timeout: 8_000, message: 'The other tab uploaded keys or queued for the device lock' }
+      )
+      .toBe(true);
+    await firstQuery?.route.continue();
+
+    const expectShell = async (tab: Page) => {
+      const lost = tab.getByRole('heading', { name: 'Encryption keys lost' });
+      await expect(activeAccountButton(tab).or(lost).first()).toBeVisible({ timeout: 30_000 });
+      expect(await lost.allTextContents()).toEqual([]);
+    };
+    await Promise.all(tabs.map(expectShell));
+    await Promise.all(tabs.map((tab) => tab.reload()));
+    await Promise.all(tabs.map(expectShell));
+  });
 });
