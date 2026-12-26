@@ -2675,6 +2675,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "正在检查模型可用性…",
         "useRoomModel": "使用房间模型",
         "currentChoiceUnknown": "此讨论串当前使用的模型尚不明确。",
         "effort": "推理强度",
@@ -2906,7 +2907,6 @@
     "replyInThread": "在讨论串中回复…",
     "newThread": "新话题…",
     "newThreadIn": "在 {{room}} 中新建讨论串…",
-    "modelChangeDraftEdited": "等待切换模型时，草稿已修改。请检查内容后重新发送。",
     "modelChangePending": "消息未发送。请等待模型切换完成后重新发送。",
     "modelChangeNotConfirmed": "由于无法确认模型已切换，消息未发送。",
     "modelChangeSending": "模型切换后发送…",
@@ -3784,7 +3784,7 @@
   },
   "recall": {
     "title": "搜索已下载的历史记录",
-    "description": "在搜索中查找旧消息和讨论串标题。只包含此账号在这台设备上可以访问的历史记录。",
+    "description": "关键词搜索默认开启。使用此设备上的历史记录，在“查找任何内容”中找到旧消息和话题标题。",
     "off": "关闭",
     "keywords": "关键词",
     "meaning": "关键词 + 语义",

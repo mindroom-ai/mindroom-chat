@@ -2859,6 +2859,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "A verificar a disponibilidade dos modelos…",
         "useRoomModel": "Usar o modelo da sala",
         "currentChoiceUnknown": "Ainda não se sabe qual modelo esta conversa está usando.",
         "effort": "Esforço",
@@ -3094,7 +3095,6 @@
     "replyInThread": "Responder no tópico…",
     "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
-    "modelChangeDraftEdited": "O rascunho foi alterado durante a mudança de modelo. Verifique o rascunho e envie novamente.",
     "modelChangePending": "Mensagem não enviada. Aguarde até que a mudança de modelo termine e envie novamente.",
     "modelChangeNotConfirmed": "A sua mensagem não foi enviada porque a mudança de modelo não foi confirmada.",
     "modelChangeSending": "Envio após a mudança de modelo…",
@@ -4036,7 +4036,7 @@
   },
   "recall": {
     "title": "Pesquisar no histórico baixado",
-    "description": "Encontre mensagens antigas e títulos de conversas na pesquisa. Só é incluído o histórico acessível a esta conta neste dispositivo.",
+    "description": "A pesquisa por palavras-chave está ativada por predefinição. Encontre mensagens antigas e títulos de tópicos em Encontrar qualquer coisa usando o histórico neste dispositivo.",
     "off": "Desativado",
     "keywords": "Palavras-chave",
     "meaning": "Palavras-chave + significado",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
+import { listSessions, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
@@ -185,7 +186,11 @@ export function RecallFeature() {
   const { runtime } = useRecallRuntime(mx);
   const enabled = settings.mode !== 'off';
   useEffect(() => {
-    if (!session || !enabled || isClientDeactivated(mx)) return;
+    const hasLogin = () =>
+      listSessions().some(
+        (login) => login.sessionId === session && login.deviceId === mx.getDeviceId()
+      );
+    if (!session || !enabled || isClientDeactivated(mx) || !hasLogin()) return;
     const history = startRecallHistory(
       mx,
       session,
@@ -202,7 +207,11 @@ export function RecallFeature() {
       notify(mx);
     };
     const unlisten = onClientDeactivate(mx, clear);
+    const unsubscribe = subscribeToSessionStore(() => {
+      if (!hasLogin()) clear();
+    });
     return () => {
+      unsubscribe();
       unlisten();
       clear();
     };

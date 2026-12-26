@@ -5,6 +5,7 @@ import type { RecallQuery } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
+import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';
 import type { CommandPaletteMessages } from './useCommandPaletteMessages';
 import type { CommandPalettePeople } from './useCommandPalettePeople';
 
@@ -717,6 +718,65 @@ describe('CommandPalette', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
+  const serverTitle = 'Harbor checklist';
+  const localExcerpt = 'Notes from the pier';
+  it.each([
+    ['uses the server thread for a local room hit', undefined, serverTitle, serverTitle],
+    ['uses an untitled server thread for a local room hit', undefined, '', 'Thread'],
+    ['uses the server title for an untitled local thread', '', serverTitle, serverTitle],
+    ['uses the server title over a local excerpt', localExcerpt, serverTitle, serverTitle],
+    ['keeps the local row when both labels are empty', '', '', 'Thread'],
+    ['keeps the local label when the server lacks a title', localExcerpt, '', localExcerpt],
+    ['keeps the local row when the server knows no thread', localExcerpt, undefined, localExcerpt],
+  ])('%s without moving the highlighted row', async (_case, localName, serverName, label) => {
+    const local = {
+      ...downloadedHit(1),
+      threadName: localName,
+      recallRank: { key: hit(1).id, start: 0, tier: 4, score: 0, ts: 1 },
+    };
+    const ahead = {
+      ...downloadedHit(2),
+      recallRank: { ...local.recallRank, key: hit(2).id, tier: 5, ts: 2 },
+    };
+    const server = {
+      ...messageHit(1),
+      threadName: serverName,
+      snippet: 'Server preview of the walrus',
+      recallRank: { ...local.recallRank, tier: 5, ts: 3 },
+    };
+    setMessages({ status: 'loading' });
+    const props = {
+      initialTab: 'messages' as const,
+      useRecall: ({ text }: RecallQuery) => (text ? { items: [local, ahead] } : undefined),
+    };
+    const view = renderPalette(props);
+    await type(view, 'walrus');
+    expect(optionIds(view)).toEqual([ahead.id, local.id]);
+    await press(view, 'ArrowDown');
+    expect(selectedId(view)).toBe(local.id);
+
+    setMessages({ status: 'done', items: [server] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([ahead.id, local.id, 'search-page']);
+    expect(selectedId(view)).toBe(local.id);
+    expect(
+      getOptions(view)[1]!
+        .findAllByType('bdi')
+        .map(({ children }) => children)
+    ).toContainEqual([label]);
+    const fromServer = localName === undefined;
+    const sections: CommandPaletteListSection[] =
+      view.root.findByType(CommandPaletteList).props.sections;
+    const row = sections
+      .find(({ id }) => id === 'messages')
+      ?.items.find(({ id }) => id === local.id);
+    const { snippet, recallRank } = fromServer ? server : local;
+    expect(row).toMatchObject({ snippet, recallRank });
+    await press(view, 'Enter');
+    expect(server.onSelect).toHaveBeenCalledTimes(fromServer ? 1 : 0);
+    expect(local.openRecall).toHaveBeenCalledTimes(fromServer ? 0 : 1);
+  });
+
   it('counts the matching reply once across history and server', async () => {
     const reply = { ...messageHit(1), threadName: 'Quarterly checklist', id: 'reply-1' };
     setMessages({ status: 'done', items: [reply] });
@@ -883,6 +943,54 @@ describe('CommandPalette', () => {
     );
     expect(optionIds(renderer)[0]).toBe('!general:example.org');
   });
+
+  it.each([
+    ['recall.partial', 'Some older messages are searchable only after a room download.', false],
+    ['recall.missingKeys', 'Some messages are waiting for encryption keys.', false],
+    ['recall.limited', 'History search limited on this device.', false],
+    ['recall.offline', 'Showing downloaded history', true],
+    ['recall.messageUnavailable', 'Message unavailable.', true],
+  ] as const)(
+    'shows %s with two hits and checks whether it stays with three',
+    async (note, text, stays) => {
+      const props = { initialTab: 'messages' as const, useRecall: () => ({ items: [], note }) };
+      const renderer = renderPalette(props);
+      setMessages({ status: 'done', items: [messageHit(1), messageHit(2)] });
+      await type(renderer, 'walrus');
+      const notes = () =>
+        renderer.root.findAllByProps({ 'data-note': 'messages-note' }).map(textOf);
+      expect(notes()).toEqual([text]);
+      setMessages({ items: [messageHit(1), messageHit(2), messageHit(3)] });
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(notes()).toEqual(stays ? [text] : []);
+    }
+  );
+
+  it.each([
+    ['done', 0, 'walrus', false, 'No results found for “walrus”'],
+    ['done', 0, 'walrus', true, undefined],
+    ['loading', 0, 'walrus', false, undefined],
+    ['done', 2, 'walrus', false, undefined],
+    ['done', 0, '"walrus"', false, 'No exact match in the first server results.'],
+  ] as const)(
+    'orders notes with status %s, %s hits, query %s and Recall busy=%s',
+    async (status, count, query, busy, empty) => {
+      const renderer = renderPalette({
+        initialTab: 'messages',
+        useRecall: () => ({ items: [], note: 'recall.partial', busy }),
+      });
+      setMessages({ status, items: Array.from({ length: count }, (_, i) => messageHit(i)) });
+      await type(renderer, query);
+      const reason = 'Some older messages are searchable only after a room download.';
+      const notes = renderer.root.findAll(
+        (node) => typeof node.type === 'string' && node.props['data-note']?.startsWith('messages-')
+      );
+      expect(notes.map(textOf)).toEqual(empty ? [empty, reason] : [reason]);
+      expect(notes.map((node) => node.props['data-note'])).toEqual(
+        empty ? ['messages-note', 'messages-reason'] : ['messages-note']
+      );
+    }
+  );
 
   it('says that encrypted rooms are not searched only when the user is in some', async () => {
     const renderer = renderPalette({ initialTab: 'messages' });

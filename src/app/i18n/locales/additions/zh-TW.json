@@ -2675,6 +2675,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "正在檢查模型可用性…",
         "useRoomModel": "使用房間模型",
         "currentChoiceUnknown": "這個討論串目前使用的模型尚未確認。",
         "effort": "推理強度",
@@ -2906,7 +2907,6 @@
     "replyInThread": "在討論串中回覆…",
     "newThread": "新討論串…",
     "newThreadIn": "在 {{room}} 中建立新討論串…",
-    "modelChangeDraftEdited": "等待切換模型時，草稿已變更。請確認內容後重新傳送。",
     "modelChangePending": "訊息未傳送。請等模型切換完成後再傳送。",
     "modelChangeNotConfirmed": "由於未能確認模型切換成功，訊息未傳送。",
     "modelChangeSending": "模型切換後傳送…",
@@ -3784,7 +3784,7 @@
   },
   "recall": {
     "title": "搜尋已下載的記錄",
-    "description": "在搜尋中尋找舊訊息和討論串標題。只包含此帳號在這部裝置上可以存取的記錄。",
+    "description": "關鍵字搜尋預設開啟。使用此裝置上的歷史記錄，在「尋找任何內容」中找到舊訊息和討論串標題。",
     "off": "關閉",
     "keywords": "關鍵字",
     "meaning": "關鍵字 + 語意",

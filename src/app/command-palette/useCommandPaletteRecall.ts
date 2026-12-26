@@ -1,3 +1,4 @@
+import { useStore } from 'jotai';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -10,6 +11,10 @@ import { recallMatchRanges, recallTextTier, type RecallQuery } from '../search/r
 import type { RecallRank, RecallWordRank } from '../search/recallIndex';
 import { recallTargetKey, splitRecallText } from '../search/recallSources';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from '../threads/cross-room/crossRoomThreadIndex';
 import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
 import { safeSnippetOffset, snippetLeadStart, touchesUnspacedScript } from './snippetLead';
 
@@ -17,7 +22,12 @@ export type CommandPaletteRecall = {
   items: ExecutableCommandPaletteItem[];
   ready?: boolean;
   busy?: boolean;
-  note?: 'recall.messageUnavailable' | 'recall.offline' | 'recall.partial' | 'recall.missingKeys';
+  note?:
+    | 'recall.messageUnavailable'
+    | 'recall.offline'
+    | 'recall.partial'
+    | 'recall.missingKeys'
+    | 'recall.limited';
 };
 export type UseCommandPaletteRecall = (
   parsed: RecallQuery,
@@ -47,6 +57,7 @@ const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled, titlesOnly) => {
   const mx = useMatrixClient();
+  const indexedThreads = useStore().get(crossRoomThreadIndexAtom).entries;
   const { runtime, revision } = useRecallRuntime(mx);
   const history = runtime?.history;
   const meaning = titlesOnly || parsed.strict ? undefined : runtime?.meaning;
@@ -56,7 +67,11 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const text = enabled ? parsed.text : '';
   const key = useMemo<QueryKey>(() => ({ text, history, titlesOnly }), [text, history, titlesOnly]);
   const scope = useMemo(() => ({ key, meaning }), [key, meaning]);
-  const [lexical, setLexical] = useState<{ key: QueryKey; ranks: RecallWordRank[] }>();
+  const [lexical, setLexical] = useState<{
+    key: QueryKey;
+    ranks: RecallWordRank[];
+    warming: boolean;
+  }>();
   const [vector, setVector] = useState<{ scope: typeof scope; value: Float32Array }>();
   const [semantic, setSemantic] = useState<{
     scope: typeof scope;
@@ -64,6 +79,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   }>();
   const refresh = useRef<() => void>(undefined);
   const latestRevision = useEffectEvent(() => revision);
+  const latestWarming = useEffectEvent(() => coverage?.warming ?? false);
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
@@ -94,6 +110,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   useEffect(() => {
     if (!history || !text) return;
     let current = true;
+    const warming = latestWarming();
     void history.worker.send({ action: 'search', query: parsed, titlesOnly }).then((result) => {
       if (current)
         setLexical((previous) => {
@@ -105,7 +122,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
               if (tier) ranks.set(hit.key, { ...hit, tier });
             }
           }
-          return { key, ranks: [...ranks.values()] };
+          return { key, ranks: [...ranks.values()], warming };
         });
     });
     return () => {
@@ -175,28 +192,31 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (byMeaning ? tier : !tier) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
+      let threadRootId = entry.threadRootId;
       let threadName: string | undefined;
-      if (entry.kind === 'message' && entry.threadRootId) {
-        const title = history.entries.get(
-          recallTargetKey('title', entry.roomId, entry.threadRootId)
-        );
+      if (entry.kind === 'message') {
+        const rootId = threadRootId ?? entry.eventId;
+        const title = history.entries.get(recallTargetKey('title', entry.roomId, rootId));
         if (title && history.current(title)) threadName = title.text;
-        else {
-          const root = history.entries.get(
-            recallTargetKey('message', entry.roomId, entry.threadRootId)
-          );
+        else if (rootId !== entry.eventId) {
+          const root = history.entries.get(recallTargetKey('message', entry.roomId, rootId));
           threadName =
             root && history.current(root)
               ? getSearchResultBodySnippet(root.text, [], SNIPPET_CHARS)
               : '';
+        } else {
+          const indexKey = getCrossRoomThreadIndexKey(entry.roomId, rootId);
+          if (threadRootId || room.getThread(rootId) || indexedThreads.has(indexKey))
+            threadName = '';
         }
+        if (threadName !== undefined) threadRootId = rootId;
       }
       const select = async () => {
         const opened = await open(
           entry.roomId,
           {
             mainEventId: entry.eventId,
-            threadRootId: entry.threadRootId,
+            threadRootId,
             ...(entry.kind === 'title' ? { threadTitle: true } : {}),
           },
           { knownTarget: true, authorize: () => history.current(entry) }
@@ -242,11 +262,13 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
           ? 'recall.partial'
           : coverage.missingKeys
             ? 'recall.missingKeys'
-            : undefined;
+            : coverage.limited
+              ? 'recall.limited'
+              : undefined;
   return {
     items,
     ready: lexical?.key === key,
-    busy: coverage.warming || lexical?.key !== key,
+    busy: coverage.warming || lexical?.key !== key || lexical.warming,
     note,
   };
 };

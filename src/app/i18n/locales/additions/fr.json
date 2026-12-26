@@ -2859,6 +2859,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Vérification de la disponibilité des modèles…",
         "useRoomModel": "Utiliser le modèle du salon",
         "currentChoiceUnknown": "Le modèle actuel de ce fil n’est pas encore connu.",
         "effort": "Effort",
@@ -3094,7 +3095,6 @@
     "replyInThread": "Répondre dans le fil…",
     "newThread": "Nouveau fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
-    "modelChangeDraftEdited": "Le brouillon a été modifié pendant le changement de modèle. Relisez-le, puis renvoyez-le.",
     "modelChangePending": "Message non envoyé. Attendez la fin du changement de modèle, puis renvoyez-le.",
     "modelChangeNotConfirmed": "Votre message n’a pas été envoyé, car le changement de modèle n’a pas été confirmé.",
     "modelChangeSending": "Envoi après le changement de modèle…",
@@ -4036,7 +4036,7 @@
   },
   "recall": {
     "title": "Rechercher dans l’historique téléchargé",
-    "description": "Retrouvez d’anciens messages et titres de fils dans la recherche. Seul l’historique accessible à ce compte sur cet appareil est inclus.",
+    "description": "La recherche par mots-clés est activée par défaut. Retrouvez les anciens messages et les titres de fils dans « Tout rechercher » à partir de l’historique sur cet appareil.",
     "off": "Désactivé",
     "keywords": "Mots-clés",
     "meaning": "Mots-clés + sens",

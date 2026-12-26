@@ -2767,6 +2767,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Modellverfügbarkeit wird geprüft…",
         "useRoomModel": "Raummodell verwenden",
         "currentChoiceUnknown": "Das aktuelle Modell dieses Threads ist noch nicht bekannt.",
         "effort": "Aufwand",
@@ -3000,7 +3001,6 @@
     "replyInThread": "Im Thread antworten…",
     "newThread": "Neuer Thread…",
     "newThreadIn": "Neuer Thread in {{room}}…",
-    "modelChangeDraftEdited": "Der Entwurf wurde während des Modellwechsels geändert. Prüfe ihn und sende ihn erneut.",
     "modelChangePending": "Nicht gesendet. Warte, bis der Modellwechsel abgeschlossen ist, und sende dann erneut.",
     "modelChangeNotConfirmed": "Deine Nachricht wurde nicht gesendet, weil der Modellwechsel nicht bestätigt wurde.",
     "modelChangeSending": "Senden nach Modellwechsel…",
@@ -3910,7 +3910,7 @@
   },
   "recall": {
     "title": "Heruntergeladenen Verlauf durchsuchen",
-    "description": "Finde alte Nachrichten und Threadtitel in der Suche. Erfasst wird nur der Verlauf, auf den dieses Konto auf diesem Gerät zugreifen kann.",
+    "description": "Die Stichwortsuche ist standardmäßig aktiviert. Suche in „Alles finden“ nach alten Nachrichten und Thread-Titeln im Verlauf auf diesem Gerät.",
     "off": "Aus",
     "keywords": "Schlüsselwörter",
     "meaning": "Schlüsselwörter + Bedeutung",

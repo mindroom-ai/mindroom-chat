@@ -3,24 +3,34 @@ import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
 import { BroadcastChannel } from 'node:worker_threads';
 import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
-import { act } from 'react';
+import { act, type PropsWithChildren } from 'react';
+import { renderHook } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi, type MockInstance } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { readCachedRedactedEventIds } from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import {
+  getSessionStore,
+  putSession,
+  removeSession,
+  SESSION_STORE_KEY,
+} from '../matrix/session/sessions';
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { parseRecallQuery, RecallIndex } from './recallIndex';
 import { setRecallSettings } from './recallSettings';
+import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
+import { createRecallWorker } from './recallWorkerClient';
 import type { RecallWorkInput } from './recall.worker';
 
 // jsdom does not run workers. Use the real keyword index in process.
 vi.mock('./recallWorkerClient', () => ({
-  createRecallWorker: () => {
+  createRecallWorker: vi.fn(() => {
     const index = new RecallIndex();
     return {
       stop: () => undefined,
@@ -31,7 +41,7 @@ vi.mock('./recallWorkerClient', () => ({
         return index.update(work.puts);
       },
     };
-  },
+  }),
 }));
 
 it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
@@ -44,7 +54,13 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const userId = '@reader:example.test';
     const roomId = `!unopened-${scenario.replaceAll(' ', '-')}:example.test`;
-    const mx = createClient({ baseUrl: 'https://gap.example.test', userId });
+    const login = {
+      baseUrl: 'https://gap.example.test',
+      userId,
+      deviceId: 'TEST',
+      accessToken: 'fixture',
+    };
+    const mx = createClient({ ...login });
     const room = new Room(roomId, mx, userId);
     mx.store.storeRoom(room);
     room.updateMyMembership(KnownMembership.Join);
@@ -146,7 +162,7 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         reply('$other', 'Original gull revision'),
       ]);
       await act(async () => {
-        setRecallSettings(sessionId, { mode: 'keywords' });
+        putSession(login);
         view.render(
           <MatrixClientProvider value={mx}>
             <RecallFeature />
@@ -205,21 +221,129 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         expect(entry()).toBeUndefined();
       }
       await act(async () => {
-        await vi.waitFor(async () => expect(await hits('walrus')).toHaveLength(1));
+        await vi.waitFor(async () => {
+          expect(await hits('walrus')).toHaveLength(1);
+          expect(await hits('narwhal')).toEqual([]);
+          expect(await hits('puffin')).toHaveLength(1);
+          const published = entry();
+          expect(published).toMatchObject({
+            text: original.content.body,
+            revision: original.event_id,
+          });
+          expect(runtime?.history.current(published!)).toBe(true);
+        });
       });
-      await settle();
-      expect(await hits('narwhal')).toEqual([]);
-      expect(await hits('puffin')).toHaveLength(1);
-      expect(entry()).toMatchObject({ text: original.content.body, revision: original.event_id });
       expect(displayed()).toBe(original.content.body);
     } finally {
       commit?.mockRestore();
       otherTab.close();
       await act(async () => view.unmount());
-      setRecallSettings(sessionId, { mode: 'off' });
+      removeSession(sessionId);
+      localStorage.clear();
       engine.stop();
       stopSyncedEdits();
       vi.unstubAllGlobals();
+    }
+  }
+);
+
+const mountRecall = (off = false) => {
+  const login = {
+    baseUrl: 'https://matrix.example.test',
+    userId: '@reader:example.test',
+    deviceId: 'TEST',
+    accessToken: 'fixture',
+  };
+  const mx = createClient({ ...login });
+  const { sessionId } = putSession(login);
+  if (off) setRecallSettings(sessionId, { mode: 'off' });
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <MatrixClientProvider value={mx}>
+      <RecallFeature />
+      {children}
+    </MatrixClientProvider>
+  );
+  const view = renderHook(() => useRecallRuntime(mx).runtime, { wrapper });
+  return {
+    mx,
+    login,
+    sessionId,
+    result: view.result,
+    cleanup: () => {
+      view.unmount();
+      localStorage.clear();
+    },
+  };
+};
+
+const notifyStorage = (key: string | null) => {
+  window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
+};
+
+it.each(['removed', 'replaced by a new device'] as const)(
+  'keeps this login’s Recall runtime when another stored account becomes active, but stops it when this login is %s',
+  (scenario) => {
+    const { login, sessionId, result, cleanup } = mountRecall();
+    try {
+      const running = result.current;
+      expect(running).toBeDefined();
+      const other = putSession({ ...login, userId: '@other:example.test' }, { setActive: false });
+      const store = { ...getSessionStore(), activeSessionId: other.sessionId };
+      const publishStore = () => {
+        localStorage.setItem(SESSION_STORE_KEY, JSON.stringify(store));
+        notifyStorage(SESSION_STORE_KEY);
+      };
+      act(publishStore);
+      expect(result.current).toBe(running);
+      store.sessions = store.sessions.flatMap((session) => {
+        if (session.sessionId !== sessionId) return [session];
+        return scenario === 'removed' ? [] : [{ ...session, deviceId: 'NEW' }];
+      });
+      act(publishStore);
+      expect(result.current).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  }
+);
+
+it.each(['same tab', 'record first', 'clear all'] as const)(
+  'does not start Recall when logging out after choosing Off (%s)',
+  (scenario) => {
+    vi.mocked(createRecallWorker).mockClear();
+    const { mx, sessionId, result, cleanup } = mountRecall(true);
+    const assertOff = () => {
+      expect(result.current).toBeUndefined();
+      expect(createRecallWorker).not.toHaveBeenCalled();
+    };
+    try {
+      assertOff();
+      if (scenario === 'same tab') {
+        act(() => {
+          markClientDeactivated(mx);
+          removeSession(sessionId);
+          clearRecallSettings(sessionId);
+        });
+      } else if (scenario === 'clear all') {
+        act(() => {
+          localStorage.clear();
+          notifyStorage(null);
+        });
+      } else {
+        act(() => {
+          localStorage.removeItem(SESSION_STORE_KEY);
+          notifyStorage(SESSION_STORE_KEY);
+        });
+        assertOff();
+        act(() => {
+          const key = recallSettingsKey(sessionId);
+          localStorage.removeItem(key);
+          notifyStorage(key);
+        });
+      }
+      assertOff();
+    } finally {
+      cleanup();
     }
   }
 );

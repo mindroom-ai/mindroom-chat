@@ -2767,6 +2767,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Beschikbaarheid van modellen controleren…",
         "useRoomModel": "Kamermodel gebruiken",
         "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
         "effort": "Inspanning",
@@ -3000,7 +3001,6 @@
     "replyInThread": "Antwoorden in thread…",
     "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
-    "modelChangeDraftEdited": "Het concept is gewijzigd tijdens het wachten op de modelwissel. Controleer het en verstuur het opnieuw.",
     "modelChangePending": "Niet verstuurd. Wacht tot het model is gewijzigd en verstuur het bericht daarna opnieuw.",
     "modelChangeNotConfirmed": "Je bericht is niet verstuurd omdat de modelwissel niet is bevestigd.",
     "modelChangeSending": "Versturen na modelwissel…",
@@ -3910,7 +3910,7 @@
   },
   "recall": {
     "title": "Doorzoek gedownloade geschiedenis",
-    "description": "Vind oude berichten en gesprekstitels in Zoeken. Alleen de geschiedenis die dit account op dit apparaat kan zien, telt mee.",
+    "description": "Zoeken op trefwoorden staat standaard aan. Zoek oude berichten en threadtitels in Alles vinden met de geschiedenis op dit apparaat.",
     "off": "Uit",
     "keywords": "Trefwoorden",
     "meaning": "Trefwoorden + betekenis",
