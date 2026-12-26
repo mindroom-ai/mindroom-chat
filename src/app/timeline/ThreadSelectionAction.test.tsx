@@ -9,6 +9,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
+import { PrismCode } from '../rich-text/code/ReactPrism';
 import { renderLive } from '../rich-text/markdown/markdownCore';
 import { renderAttachmentSendContent } from './message-rendering/renderAttachmentSendContent';
 import { readThreadSelection, ThreadSelectionAction } from './ThreadSelectionAction';
@@ -237,6 +238,20 @@ it('keeps Markdown table cells and rows, headings, and code lines separate', () 
   ]);
 });
 
+it('preserves indentation and line breaks when both endpoints are inside highlighted code', () => {
+  const source = '    if True:\n        pass\n    else:\n        pass';
+  const markup = renderToStaticMarkup(
+    <pre>
+      <PrismCode language="python" code={source} />
+    </pre>
+  );
+  const scroll = scroller(row('$owner', '$reply', markup));
+  const code = scroll.querySelector('code')!;
+  expect(code.querySelectorAll('.token.keyword').length).toBeGreaterThan(1);
+  select(code.firstChild!, code.lastElementChild!.firstChild!);
+  expect(readThreadSelection(scroll, roomId)?.text).toBe(source);
+});
+
 it('keeps a native table caption separate from the rows', () => {
   const scroll = scroller(
     row(
@@ -410,8 +425,11 @@ it.each(['outside press', 'Escape', 'ArrowLeft', 'thread exit'])(
     select(text, text);
     selectionChanged();
     await askButton();
-    if (input === 'outside press') fireEvent.pointerDown(document.body);
-    else if (input === 'thread exit') rerender(<div />);
+    if (input === 'outside press') {
+      fireEvent.pointerDown(document.body);
+      (text as Text).appendData(' keeps streaming');
+      selectionChanged();
+    } else if (input === 'thread exit') rerender(<div />);
     else {
       fireEvent.keyDown(scroll, { key: input });
       if (input === 'ArrowLeft') {
@@ -438,6 +456,33 @@ it('replaces the quote when a new selection settles', async () => {
   select(after!, after!);
   selectionChanged();
   await nextFrame();
+  fireEvent.click(await askButton());
+  expect(onAsk).toHaveBeenCalledExactlyOnceWith(
+    { threadId: '$owner', eventId: '$after' },
+    'New text'
+  );
+});
+
+it('replaces the quote after a mouse press when WebKit reuses the Range', async () => {
+  const scroll = scroller(
+    row('$owner', '$before', 'Old text'),
+    row('$owner', '$after', 'New text')
+  );
+  const [before, after] = bodies(scroll).map((body) => body.firstChild!);
+  const onAsk = vi.fn();
+  render(<ThreadSelectionAction scroller={scroll} room={room} onAsk={onAsk} />);
+  select(before!, before!);
+  const selection = document.getSelection()!;
+  const range = selection.getRangeAt(0);
+  selectionChanged();
+  await askButton();
+
+  fireEvent.pointerDown(after!.parentElement!, { pointerType: 'mouse', button: 0 });
+  range.setStart(after!, 0);
+  range.setEnd(after!, 'New text'.length);
+  expect(selection.getRangeAt(0)).toBe(range);
+  selectionChanged();
+  fireEvent.pointerUp(after!.parentElement!, { pointerType: 'mouse', button: 0 });
   fireEvent.click(await askButton());
   expect(onAsk).toHaveBeenCalledExactlyOnceWith(
     { threadId: '$owner', eventId: '$after' },

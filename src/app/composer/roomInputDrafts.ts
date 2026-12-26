@@ -915,12 +915,14 @@ export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new
 
 /**
  * Whether a composer holds something that only lives in memory, so a page reload would drop it:
- * a staged file, the message being replied to, or a voice message, recorded or being recorded.
- * Typed text is not one: every change is written to localStorage, and the reloaded composer
- * restores it.
+ * an unsent draft containing encrypted quote text, a staged file, a reply, or a recording.
+ * Other typed drafts are kept in localStorage.
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   hasPendingUploadWork(store) ||
+  [...roomIdToMsgDraftAtomFamily.getParams()].some((key) =>
+    store.get(roomIdToMsgDraftAtomFamily(key)).some(hasEncryptedText)
+  ) ||
   [...parkedUploadAtomFamily.getParams()].some(
     (key) => store.get(parkedUploadAtomFamily(key))?.items.length
   ) ||

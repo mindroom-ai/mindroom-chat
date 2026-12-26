@@ -87,6 +87,8 @@ export function readThreadSelection(
   // A triple click can end just beyond the text at the start of the next block.
   const endsIn = end?.closest(MESSAGE_TEXT);
   if (!endsIn && endOffset !== 0) return undefined;
+  const pre = start.closest('pre');
+  const inCode = pre !== null && pre === end?.closest('pre');
 
   let owner: string | undefined;
   let target: ThreadForkRef | undefined;
@@ -106,7 +108,8 @@ export function readThreadSelection(
       details.replaceChildren(...(summary ? [summary] : []));
     }
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
-    const text = quoteText(fragment).trim();
+    const quote = quoteText(fragment, inCode);
+    const text = inCode ? quote.trimEnd() : quote.trim();
     if (!text) continue;
     const {
       selectionEvent: eventId,
@@ -192,6 +195,7 @@ export function ThreadSelectionAction({
       if (!(event.target instanceof Node) || button.current?.contains(event.target)) return;
       dismiss();
       if (!scroller.contains(event.target)) return;
+      previous = undefined; // Older WebKit reuses the Range for a new drag.
       dragging = event.pointerType === 'mouse' && event.button === 0;
     };
     const release = () => {
