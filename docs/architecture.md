@@ -88,7 +88,8 @@ The statistics-only Darwin notification is system-wide, so other WebKit processe
 Whether WebContent answers on a release iPhone depends on the OS and is not verified.
 
 The eight newest non-debug readings are kept plus up to one older reading per two-minute age band, preferring richer evidence over periodic and post-shrink footprint lines.
-The first debug breakdown per one-minute age band is kept separately, up to ten, so debug samples do not crowd out warnings or relief readings.
+Up to ten debug breakdowns are kept separately, one per one-minute age band, so debug samples do not crowd out warnings or relief readings.
+The band closest to exit keeps its newest breakdown; older bands keep their earliest.
 Subtract each reading's `ageMs` from `webview.termination_reason`'s `monotonicMs` and each activity sample's `ageMs` from `webview.terminated`'s `monotonicMs` to line them up approximately on one timeline.
 `omittedCount` counts parsed readings dropped by this bound, not lines WebKit or OSLogStore did not provide.
 Each reading has a source and `ageMs` based on the log timestamp relative to the callback.
