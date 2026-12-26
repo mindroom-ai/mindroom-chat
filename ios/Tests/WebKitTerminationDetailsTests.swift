@@ -476,14 +476,15 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testHeaderlessSplitPressureDumpPreservesRecentFootprint() {
-        let state = details([
+        let logs = [
             log("WebContent[123] Websam state: active", at: -2, category: "MemoryPressure"),
             log("WebContent[123] phys_footprint_mb: 48", at: -1.75, category: "MemoryPressure"),
             log("WebContent[123] Websam state: inactive", at: -1, category: "MemoryPressure"),
             log("WebContent[123] javascript_gc_heap_capacity_mb: 12", at: -0.75, category: "MemoryPressure"),
-            log("WebContent[123] javascript_gc_heap_size_mb: 8", at: -0.5, category: "MemoryPressure"),
-            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
-        ])
+            log("WebContent[123] javascript_gc_heap_size_mb: 8", at: -0.5, category: "MemoryPressure")
+        ]
+        let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        let state = details(logs + [exit])
         XCTAssertEqual(state.webContentMemory?.readings, [
             .init(ageMs: 2_000, source: .pressure, metrics: ["phys_footprint_mb": 48]),
             .init(ageMs: 1_000, source: .pressure, metrics: ["javascript_gc_heap_capacity_mb": 12, "javascript_gc_heap_size_mb": 8])
@@ -491,6 +492,15 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(state.webContentFootprintMb, 48)
         XCTAssertNil(state.webContentJsHeapMb)
         XCTAssertEqual(state.webContentFootprintAgeMs, 2_000)
+
+        let dirtyWarning = log("WebContent[123] Dirty memory per VM tag at time of warning memory pressure notification:\n" +
+            "  bmalloc: 5 MB in 1 regions", at: -0.25, category: "MemoryPressure")
+        let withWarning = details(logs + [dirtyWarning, exit])
+        XCTAssertEqual(withWarning.webContentMemory?.readings.last, .init(ageMs: 1_000, source: .warning,
+            metrics: ["javascript_gc_heap_capacity_mb": 12, "javascript_gc_heap_size_mb": 8, "dirty_bmalloc_mb": 5]))
+        XCTAssertEqual(withWarning.webContentFootprintMb, 48)
+        XCTAssertNil(withWarning.webContentJsHeapMb)
+        XCTAssertEqual(withWarning.webContentFootprintAgeMs, 2_000)
     }
 
     func testMemoryTrendKeepsEarlierBreakdownThroughChurnAndDoesNotGuessPID() throws {

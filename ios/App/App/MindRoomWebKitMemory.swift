@@ -143,7 +143,6 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                     let dirty = header.1 == "Dirty memory per VM tag"
                     if dirty, active?.anchor == .websam, active?.reading.source == .pressure, active?.section == .stats {
                         active?.reading.source = source
-                        active?.anchor = .header
                         active?.section = .dirty
                     } else if !dirty || active?.reading.source != source || active?.section == .dirty {
                         finish()
