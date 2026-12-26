@@ -3,7 +3,8 @@ import {
   rankRecallVectors,
   type RecallRank,
   type RecallWordRank,
-  type RecallIndexPart,
+  type RecallPut,
+  type RecallQuery,
   type RecallVectorPart,
 } from './recallIndex';
 
@@ -11,10 +12,10 @@ export type RecallWorkInput =
   | {
       action: 'update';
       removes: string[];
-      puts: { key: string; parts: RecallIndexPart[]; ts: number }[];
+      puts: RecallPut[];
       budget?: number;
     }
-  | { action: 'search'; query: string; titlesOnly: boolean }
+  | { action: 'search'; query: RecallQuery; titlesOnly: boolean }
   | {
       action: 'score';
       query: Float32Array;

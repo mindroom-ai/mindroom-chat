@@ -159,20 +159,8 @@ export function MessageSearch({
     virtualItemCount: virtualItems.length,
   });
 
-  const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = search;
-  // Nothing loads by itself while an error shows, or a list too short to scroll would ask again at
-  // once. A failed next page of this search offers Retry; other errors show at the top.
-  const searchKey = JSON.stringify([term, rooms, order]);
-  const [failedPageOf, setFailedPageOf] = useState<string>();
-  const pageFailed = failedPageOf === searchKey && isError;
-  // Any success ends that failure; a later error is classified afresh.
-  useEffect(() => {
-    if (!isError) setFailedPageOf(undefined);
-  }, [isError]);
-  const loadNext = useCallback(async () => {
-    const result = await fetchNextPage({ cancelRefetch: false });
-    setFailedPageOf(result.isError ? searchKey : undefined);
-  }, [fetchNextPage, searchKey]);
+  const { hasNextPage, isFetchingNextPage, isError, fetchNextPage, isFetchNextPageError } = search;
+  const loadNext = useCallback(() => fetchNextPage({ cancelRefetch: false }), [fetchNextPage]);
   // The results there are: those shown once every page is in, else the server's total less
   // the hits the loaded pages left out.
   const serverCount = pages?.at(-1)?.count;
@@ -462,7 +450,7 @@ export function MessageSearch({
           {t('mindroomUi.message-search.messageSearch.searchDescription')}
         </Text>
       )}
-      {search.status === 'error' && !pageFailed && searchFailed}
+      {search.status === 'error' && !isFetchNextPageError && searchFailed}
       {term && search.status === 'success' && groups.length === 0 && !hasNextPage && (
         <Text size="T300" priority="300">
           {t('mindroomUi.message-search.messageSearch.noResultsFor', { term })}
@@ -504,9 +492,10 @@ export function MessageSearch({
             .map((row, index) => <React.Fragment key={row.key}>{renderRow(index)}</React.Fragment>)}
       </div>
 
-      {(pageFailed || (hasNextPage && !groups.length && !isFetchingNextPage && !isError)) && (
+      {(isFetchNextPageError ||
+        (hasNextPage && !groups.length && !isFetchingNextPage && !isError)) && (
         <Box gap="300" alignItems="Center">
-          {pageFailed && searchFailed}
+          {isFetchNextPageError && searchFailed}
           <Chip
             variant="Secondary"
             radii="400"
@@ -515,7 +504,7 @@ export function MessageSearch({
           >
             <Text size="B300">
               {t(
-                pageFailed
+                isFetchNextPageError
                   ? 'mindroomUi.message-search.messageSearch.retry'
                   : 'featureUi.agentAudit.loadMore'
               )}

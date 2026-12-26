@@ -75,20 +75,26 @@ export const getCommandPaletteHighlightIndex = (
   return Math.min(Math.max(previousIndex, 0), rowIds.length - 1);
 };
 
-/** Keep the order of surviving rows; only a new phrase can go above a weaker row. */
-export const holdPaletteOrder = (
+/** Keep surviving rows in place; a new phrase can go above the first weaker row. */
+export const holdPaletteRows = <T extends { id: string }>(
   shownIds: readonly string[],
-  ranked: readonly { id: string; lead?: boolean }[],
-  canLead: boolean,
-  canGrow: boolean
-): string[] => {
-  const current = new Map(ranked.map(({ id, lead }) => [id, lead]));
-  const kept = shownIds.filter((id) => current.has(id));
-  if (!canGrow) return kept;
-  const shown = new Set(kept);
-  const fresh = ranked.filter(({ id }) => !shown.has(id));
-  const at = kept.findIndex((id) => !current.get(id));
-  if (canLead && at >= 0)
-    kept.splice(at, 0, ...fresh.filter(({ lead }) => lead).map(({ id }) => id));
-  return [...kept, ...fresh.filter(({ lead }) => !canLead || at < 0 || !lead).map(({ id }) => id)];
+  ranked: readonly T[],
+  limit: number,
+  leads: (row: T) => boolean,
+  canGrow = true
+): T[] => {
+  const positions = new Map(shownIds.map((id, i) => [id, i]));
+  const kept: T[] = [];
+  const lead: T[] = [];
+  const tail: T[] = [];
+  for (const row of ranked) {
+    const at = positions.get(row.id);
+    if (at !== undefined) kept[at] = row;
+    else if (canGrow) (leads(row) ? lead : tail).push(row);
+  }
+  const rows = kept.filter(Boolean);
+  const at = rows.findIndex((row) => !leads(row));
+  const insert = at < 0 ? rows.length : at;
+  rows.splice(insert, 0, ...lead.slice(0, Math.max(0, limit - insert)));
+  return [...rows, ...tail.slice(0, Math.max(0, limit - rows.length))];
 };

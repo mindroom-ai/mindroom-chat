@@ -3,9 +3,9 @@ import {
   compareRecallWords,
   parseRecallQuery,
   PHRASE_TIER,
-  type RecallWordRank,
+  recallTextTier,
+  type RecallQuery,
 } from '../search/recallIndex';
-import { recallTargetKey } from '../search/recallSources';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
@@ -39,7 +39,8 @@ import {
   CommandPaletteList,
   countPaletteMatches,
   getCommandPaletteOptionId,
-  type CommandPaletteListNote,
+  getItemTitle,
+  getItemDescription,
   type CommandPaletteListSection,
 } from './CommandPaletteList';
 import * as css from './CommandPalette.css';
@@ -51,7 +52,7 @@ import {
   getCommandPaletteHighlightIndex,
   getCommandPaletteTabStep,
   getNextCommandPaletteTab,
-  holdPaletteOrder,
+  holdPaletteRows,
 } from './commandPaletteNavigation';
 import { getCommandPaletteShortcutLabel } from '../shortcuts/paletteShortcut';
 import {
@@ -88,96 +89,39 @@ const TAB_LABEL_KEYS = {
   actions: 'commandPalette.sections.actions',
 } as const satisfies Record<CommandPaletteTab, string>;
 
-/** The highlighted row by ID, and the index where it was, for when that row leaves. */
-type Highlight = { id?: string; index: number };
-
-/** An open page of choices, with the typed text and the highlighted row to go back to. */
-type OpenPage = { id: CommandPalettePageId; query: string; highlight: Highlight };
-
-// A page lists all of its choices.
+type Cursor = { id?: string; index: number; interacted?: boolean };
+type Snapshot = {
+  cursor: Cursor;
+  orders: Partial<Record<'messages' | 'related' | 'threads', string[]>>;
+  settled?: boolean;
+  messagesFirst?: boolean;
+};
+const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {} };
+type OpenPage = { id: CommandPalettePageId; query: string; snapshot: Snapshot };
 const PAGE_LIMIT = 50;
 
-const wordRank = (item: ExecutableCommandPaletteItem): RecallWordRank =>
-  item.recallRank ?? { key: '', tier: 0, score: 0, ts: 0, start: 0 };
+const isPhrase = (item: ExecutableCommandPaletteItem) =>
+  !!item.recallRank && item.recallRank.tier >= PHRASE_TIER;
 const isRelated = (item: ExecutableCommandPaletteItem) => item.kind === 'message' && item.related;
+const compareHits = (a: ExecutableCommandPaletteItem, b: ExecutableCommandPaletteItem) =>
+  a.recallRank && b.recallRank ? compareRecallWords(a.recallRank, b.recallRank) : 0;
 
-type Held = {
-  sections: Record<string, string[]>;
-  target?: string;
-  index: number;
-  settled?: boolean;
-};
-const holdRows = (
-  shown: string[],
-  items: ExecutableCommandPaletteItem[],
-  limit: number,
-  canLead = false,
-  canGrow = true
-) => {
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const kept = new Set(shown);
-  const ranked = items.map((item) => ({ id: item.id, lead: wordRank(item).tier === PHRASE_TIER }));
-  return holdPaletteOrder(shown, ranked, canLead, canGrow)
-    .filter((id, i) => i < limit || kept.has(id))
-    .map((id) => byId.get(id)!);
-};
-
-const buildMessageSection = (
+const messageNote = (
   messages: CommandPaletteMessages,
-  searchText: string,
-  tab: CommandPaletteTab,
-  t: TFunction,
-  listedTitles: ReadonlySet<string>,
-  local: ExecutableCommandPaletteItem[],
+  query: RecallQuery,
   recall: ReturnType<UseCommandPaletteRecall>,
-  shown: string[],
-  canLead: boolean,
-  canGrow: boolean,
-  ready: boolean
-): CommandPaletteListSection => {
-  const settled = messages.status === 'done' || messages.status === 'error';
-  const unique = new Map<string, ExecutableCommandPaletteItem>();
-  for (const item of [...local.filter((row) => !isRelated(row)), ...messages.items]) {
-    const id = item.recallKey ?? item.id;
-    if (!listedTitles.has(id) && !unique.has(id))
-      unique.set(id, id === item.id ? item : { ...item, id });
-  }
-  const ranked = [...unique.values()].sort((a, b) => compareRecallWords(wordRank(a), wordRank(b)));
-  const candidates = ranked.filter((item) => ready || wordRank(item).tier === PHRASE_TIER);
-  const items = holdRows(
-    shown,
-    candidates,
-    getCommandPaletteSectionLimit('messages', tab),
-    canLead,
-    canGrow
-  );
-  const notes: CommandPaletteListNote[] = [];
-  const add = (text: string) => notes.push({ id: 'messages-note', text });
-  if (!searchText) add(t('commandPalette.messageSearch.hint'));
-  else if (messages.status === 'error')
-    add(t('mindroomUi.message-search.messageSearch.searchFailed'));
-  else if (parseRecallQuery(searchText).strict && settled && ready && !ranked.length)
-    add(t('commandPalette.messageSearch.noExact'));
-  else if (recall?.note && (items.length < 3 || recall.note !== 'recall.partial'))
-    add(t(recall.note));
-  else if (messages.encryptedRooms) add(t('commandPalette.messageSearch.encrypted'));
-  else if (settled && ready && !ranked.length)
-    add(t('mindroomUi.message-search.messageSearch.noResultsFor', { term: searchText }));
-  if (searchText && settled && ready) {
-    items.push({
-      id: 'search-page',
-      kind: 'search-page',
-      term: searchText,
-      onSelect: () => messages.openSearchPage(searchText),
-    });
-  }
-  return {
-    id: 'messages',
-    title: t(TAB_LABEL_KEYS.messages),
-    items,
-    trailingNotes: notes,
-    busy: messages.status === 'loading' || recall?.busy,
-  };
+  count: number,
+  complete: boolean,
+  t: TFunction
+) => {
+  if (!query.text) return t('commandPalette.messageSearch.hint');
+  if (messages.status === 'error') return t('mindroomUi.message-search.messageSearch.searchFailed');
+  if (query.strict && complete && !count) return t('commandPalette.messageSearch.noExact');
+  if (recall?.note && (count < 3 || recall.note !== 'recall.partial')) return t(recall.note);
+  if (messages.encryptedRooms) return t('commandPalette.messageSearch.encrypted');
+  if (complete && !count)
+    return t('mindroomUi.message-search.messageSearch.noResultsFor', { term: query.text });
+  return undefined;
 };
 
 /**
@@ -192,7 +136,7 @@ const buildPeopleSection = (
   people: CommandPalettePeople,
   source: CommandPaletteSource,
   tab: CommandPaletteTab,
-  searchText: string,
+  query: RecallQuery,
   t: TFunction
 ): CommandPaletteListSection | undefined => {
   let { items, marks } = local;
@@ -207,7 +151,7 @@ const buildPeopleSection = (
     );
     const ranked = rankCommandPalettePeople(
       [...localPeople, ...found.filter((item) => !item.typedId)],
-      searchText
+      query
     ).slice(0, limit);
     items = [...ranked.map(({ item }) => item), ...found.filter((item) => item.typedId)];
     marks = new Map(ranked.map(({ item, marks: itemMarks }) => [item.id, itemMarks]));
@@ -354,14 +298,12 @@ export function CommandPalette({
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
-  // The highlighted row by ID, so rows that arrive later never move it; the index is where it
-  // was, for when that row leaves.
-  const [highlight, setHighlight] = useState<Highlight>({ index: 0 });
+  const [snapshot, setSnapshot] = useState(emptySnapshot);
+  const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
   const [page, setPage] = useState<OpenPage>();
   // Set while a chat is being started, so a second Enter cannot start another.
   const startingRef = useRef(false);
-  const held = useRef<Held>({ sections: {}, index: 0 });
   // True after the up or down arrow, until the person edits or moves the caret.
   const navigatingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -370,28 +312,54 @@ export function CommandPalette({
   const listId = useId();
   const panelId = `${listId}-panel`;
   const tabId = (id: CommandPaletteTab) => `${listId}-tab-${id}`;
-  const searchText = query.trim();
+  const parsed = useMemo(() => parseRecallQuery(query), [query]);
+  const searchText = parsed.text;
   const pageId = page?.id;
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
-  const messages = useMessages(query, !page && (tab === 'all' || tab === 'messages'));
+  const messages = useMessages(query, !page && (tab === 'all' || tab === 'messages'), parsed);
   const recall = useRecall(
     query,
     !page && !chatStart && (tab === 'all' || tab === 'messages' || tab === 'threads'),
-    tab === 'threads'
+    tab === 'threads',
+    parsed
   );
-  const strict = parseRecallQuery(searchText).strict;
-  const people = usePeople(query, !page && !strict && (tab === 'all' || tab === 'users'));
+  const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
   const settled = messages.status === 'done' || messages.status === 'error';
-  const prior = held.current; // Only the last committed rows, never a speculative render.
-  const interactive = !!highlight.id;
-  const resultSections = useMemo((): CommandPaletteListSection[] => {
+  const localSections = useMemo(
+    () => getCommandPaletteLocalSections({ source, tab, searchText }, parsed),
+    [source, tab, searchText, parsed]
+  );
+  const orders: Snapshot['orders'] = {};
+  let ordersChanged = false;
+  const hold = (
+    id: keyof Snapshot['orders'],
+    ranked: ExecutableCommandPaletteItem[],
+    limit: number,
+    lead = true,
+    grow = true
+  ) => {
+    const shown = snapshot.orders[id] ?? [];
+    const rows = holdPaletteRows(
+      shown,
+      ranked,
+      limit,
+      (row) => lead && !cursor.interacted && isPhrase(row),
+      grow
+    );
+    const ids = rows.map((row) => row.id);
+    orders[id] = ids;
+    ordersChanged ||= ids.length !== shown.length || ids.some((key, i) => key !== shown[i]);
+    return rows;
+  };
+  let messagesFirst = snapshot.messagesFirst;
+  const resultSections = (): CommandPaletteListSection[] => {
     if (pageId) {
       const { title, items } = source.pages[pageId];
       const choices = matchCommandPaletteSection({
         items,
-        query: searchText,
+        query: parsed,
         config: { ...commandPaletteSearchConfig.actions, limit: PAGE_LIMIT },
       });
       if (choices.length === 0) return [];
@@ -405,113 +373,116 @@ export function CommandPalette({
       ];
     }
     let directoryOnly: CommandPaletteListSection | undefined;
-    const sections = getCommandPaletteLocalSections({ source, tab, searchText }).flatMap(
-      (section): CommandPaletteListSection[] => {
-        if (section.id === 'users') {
-          const peopleSection = buildPeopleSection(section, people, source, tab, searchText, t);
-          if (tab === 'all' && searchText && !section.items.length) {
-            directoryOnly = peopleSection;
-            return [];
-          }
-          return peopleSection ? [peopleSection] : [];
+    const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
+      if (section.id === 'users') {
+        const peopleSection = buildPeopleSection(section, people, source, tab, parsed, t);
+        if (tab === 'all' && searchText && !section.items.length) {
+          directoryOnly = peopleSection;
+          return [];
         }
-        const recentVisits = getSectionRecentVisits(section, searchText, tab, t);
-        return [
-          {
-            ...section,
-            title: t(TAB_LABEL_KEYS[section.id]),
-            ...(recentVisits ? { recentVisits } : undefined),
-          },
-        ];
+        return peopleSection ? [peopleSection] : [];
       }
-    );
-    const found = new Set(
-      sections.flatMap((section) =>
-        section.items.flatMap((item) =>
-          item.kind === 'thread' ? [recallTargetKey('title', item.roomId, item.threadId)] : []
-        )
-      )
-    );
-    const local = (recall?.items ?? []).filter((item) => !found.has(item.recallKey ?? ''));
-    if (tab === 'threads' && local.length) {
-      const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
+      const recentVisits = getSectionRecentVisits(section, searchText, tab, t);
       return [
         {
-          ...threads,
-          items: [
-            ...threads.items,
-            ...holdRows(prior.sections.threads ?? [], local, 20, !interactive),
-          ],
+          ...section,
+          title: t(TAB_LABEL_KEYS[section.id]),
+          ...(recentVisits ? { recentVisits } : undefined),
         },
       ];
+    });
+    const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
+    const extra = (recall?.items ?? []).filter(({ id }) => !listed.has(id));
+    if (tab === 'threads') {
+      const rows = hold('threads', extra, 20);
+      if (!rows.length) return sections;
+      const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
+      return [{ ...threads, items: [...threads.items, ...rows] }];
     }
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
-    sections.push(
-      buildMessageSection(
-        messages,
-        searchText,
-        tab,
-        t,
-        found,
-        local,
-        recall,
-        prior.sections.messages ?? [],
-        !interactive,
-        !interactive || !prior.settled,
-        waited || (settled && recall?.ready !== false)
-      )
+    const ready = waited || (settled && recall?.ready !== false);
+    const ranked = new Map<string, ExecutableCommandPaletteItem>();
+    for (const row of [...extra, ...messages.items]) {
+      if (!listed.has(row.id) && !isRelated(row) && !ranked.has(row.id) && (ready || isPhrase(row)))
+        ranked.set(row.id, row);
+    }
+    const items = hold(
+      'messages',
+      [...ranked.values()].sort(compareHits),
+      getCommandPaletteSectionLimit('messages', tab),
+      true,
+      !cursor.interacted || !snapshot.settled
     );
-
-    const related = local.filter(isRelated);
-    if (related.length)
-      sections.push({
-        id: 'related',
-        title: t('recall.related'),
-        items: holdRows(prior.sections.related ?? [], related, tab === 'all' ? 3 : 20),
+    const note = messageNote(messages, parsed, recall, items.length, settled && ready, t);
+    if (
+      !messagesFirst &&
+      tab === 'all' &&
+      parsed.prefix &&
+      !cursor.interacted &&
+      items.some(isPhrase)
+    ) {
+      const localPhrase = localSections.some((section) =>
+        section.items.some((row) =>
+          [getItemTitle(row, t), getItemDescription(row, t)].some(
+            (text) => text && recallTextTier(parsed, text) >= PHRASE_TIER
+          )
+        )
+      );
+      messagesFirst = !localPhrase;
+    }
+    if (searchText && settled && ready)
+      items.push({
+        id: 'search-page',
+        kind: 'search-page',
+        term: searchText,
+        onSelect: () => messages.openSearchPage(searchText),
       });
+    const messageSection: CommandPaletteListSection = {
+      id: 'messages',
+      title: t(TAB_LABEL_KEYS.messages),
+      items,
+      trailingNotes: note ? [{ id: 'messages-note', text: note }] : undefined,
+      busy: messages.status === 'loading' || recall?.busy,
+    };
+    if (messagesFirst) sections.unshift(messageSection);
+    else sections.push(messageSection);
+    const related = hold(
+      'related',
+      settled && ready
+        ? extra.filter((item) => isRelated(item) && !items.some((row) => row.id === item.id))
+        : [],
+      tab === 'all' ? 3 : 20,
+      false
+    );
+    if (related.length)
+      sections.push({ id: 'related', title: t('recall.related'), items: related });
     if (directoryOnly) sections.push(directoryOnly);
     return sections;
-  }, [
-    interactive,
-    messages,
-    pageId,
-    people,
-    prior,
-    recall,
-    searchText,
-    settled,
-    source,
-    t,
-    tab,
-    waited,
-  ]);
-  const visibleSections = useMemo(
-    () => (chatStart ? [buildStartChatSection(chatStart, t)] : resultSections),
-    [chatStart, resultSections, t]
-  );
-  const visibleItems = useMemo(
-    () => visibleSections.flatMap((section) => section.items),
-    [visibleSections]
-  );
+  };
+  const visibleSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
+  const visibleItems = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
-  const target = highlight.id ?? (pin ? prior.target : undefined);
   const rowIds = visibleItems.map((item) => item.id);
   const selectedIndex =
-    pin && target
-      ? rowIds.indexOf(target)
-      : getCommandPaletteHighlightIndex(rowIds, target, highlight.index);
+    pin && cursor.id
+      ? rowIds.indexOf(cursor.id)
+      : getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index);
   const selectedItem = visibleItems[selectedIndex];
+  const target = cursor.id ?? selectedItem?.id;
+  const index = selectedIndex < 0 ? cursor.index : selectedIndex;
   useLayoutEffect(() => {
-    if (!pin) return;
-    held.current = {
-      sections: Object.fromEntries(
-        visibleSections.map(({ id, items }) => [id, items.map((item) => item.id)])
-      ),
-      target: prior.target ?? visibleItems[0]?.id,
-      index: selectedIndex < 0 ? prior.index : selectedIndex,
-      settled,
-    };
-  }, [pin, prior, selectedIndex, settled, visibleItems, visibleSections]);
+    if (
+      pin &&
+      (ordersChanged ||
+        target !== cursor.id ||
+        index !== cursor.index ||
+        settled !== snapshot.settled ||
+        messagesFirst !== snapshot.messagesFirst)
+    )
+      setSnapshot({ cursor: { ...cursor, id: target, index }, orders, settled, messagesFirst });
+  });
+  const chooseRow = (id: string | undefined, at: number) =>
+    setSnapshot({ ...snapshot, cursor: { id, index: at, interacted: true } });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -526,8 +497,7 @@ export function CommandPalette({
   useEffect(() => preview?.(), [preview]);
 
   const startOver = () => {
-    setHighlight({ index: 0 });
-    held.current = { sections: {}, index: 0 };
+    setSnapshot(emptySnapshot);
     if (resultsRef.current) resultsRef.current.scrollTop = 0;
   };
 
@@ -562,12 +532,12 @@ export function CommandPalette({
   };
 
   /** Opens a page with its choice in effect highlighted, keeping the text and `row` for Back. */
-  const openPage = (id: CommandPalettePageId, row: Highlight) => {
+  const openPage = (id: CommandPalettePageId, row: Cursor) => {
     const current = source.pages[id].items.find((choice) => choice.current === true);
-    setPage({ id, query, highlight: row });
+    setPage({ id, query, snapshot: { ...snapshot, cursor: row } });
     setQuery('');
     // Without a choice in effect, the index puts the highlight on the first one.
-    setHighlight({ id: current?.id, index: 0 });
+    setSnapshot({ ...emptySnapshot, cursor: { id: current?.id, index: 0 } });
     navigatingRef.current = false;
     if (resultsRef.current) resultsRef.current.scrollTop = 0;
   };
@@ -576,7 +546,7 @@ export function CommandPalette({
   const goBack = () => {
     if (!page) return;
     setQuery(page.query);
-    setHighlight(page.highlight);
+    setSnapshot(page.snapshot);
     setPage(undefined);
     navigatingRef.current = false;
   };
@@ -589,17 +559,17 @@ export function CommandPalette({
     if (item.kind === 'user' && item.startChat) {
       // The person gets an invite, so the palette asks first. Their row keeps the highlight for
       // when the person goes back.
-      setHighlight({ id: item.id, index: visibleItems.indexOf(item) });
+      chooseRow(item.id, visibleItems.indexOf(item));
       setChatStart({ person: item, state: 'asking' });
       return;
     }
     if (item.kind === 'action' && item.page) {
-      openPage(item.page, { id: item.id, index: visibleItems.indexOf(item) });
+      openPage(item.page, { id: item.id, index: visibleItems.indexOf(item), interacted: true });
       return;
     }
     if (item.kind === 'action' && (item.keepOpen || (page && item.current !== undefined))) {
       // The palette stays open on the row, which shows its new state or check mark.
-      setHighlight({ id: item.id, index: visibleItems.indexOf(item) });
+      chooseRow(item.id, visibleItems.indexOf(item));
       item.onSelect?.();
       return;
     }
@@ -643,9 +613,9 @@ export function CommandPalette({
       if (count === 0) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
       const from =
-        selectedIndex < 0 ? Math.min(prior.index, count) - Number(step > 0) : selectedIndex;
+        selectedIndex < 0 ? Math.min(cursor.index, count) - Number(step > 0) : selectedIndex;
       const next = (from + step + count) % count;
-      setHighlight({ id: visibleItems[next]?.id, index: next });
+      chooseRow(visibleItems[next]?.id, next);
       return;
     }
 
@@ -800,14 +770,12 @@ export function CommandPalette({
           id={listId}
           label={t('commandPalette.resultsLabel')}
           sections={visibleSections}
+          scrollRef={resultsRef}
           selectedItemId={selectedItem?.id}
           onHighlight={(itemId) => {
             // The question's row must not take the person's highlight away.
-            if (chatStart || highlight.id === itemId) return;
-            setHighlight({
-              id: itemId,
-              index: visibleItems.findIndex((item) => item.id === itemId),
-            });
+            if (chatStart || (cursor.interacted && cursor.id === itemId)) return;
+            chooseRow(itemId, rowIds.indexOf(itemId));
           }}
           onSelect={handleSelect}
         />

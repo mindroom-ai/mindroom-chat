@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { type InfiniteData, useInfiniteQuery } from '@tanstack/react-query';
 import {
   EventType,
@@ -31,6 +32,7 @@ type MessageSearchParams = {
   /** Undefined or blank keeps the search idle. */
   term?: string;
   order?: SearchOrderBy;
+  palette?: boolean;
   /** Rooms to search; undefined searches every room the user is in. */
   rooms?: string[];
   senders?: string[];
@@ -99,7 +101,7 @@ const bodyOf = (content: unknown): string => {
   return typeof body === 'string' ? body : '';
 };
 
-export const searchHitText = (event: IEventWithRoomId): string =>
+const searchHitText = (event: IEventWithRoomId): string =>
   event.unsigned?.redacted_because
     ? ''
     : trimReplyFromBody(bodyOf(getSearchResultEffectiveContent(event)));
@@ -173,16 +175,42 @@ export const useMessageSearch = ({
   order = SearchOrderBy.Recent,
   rooms,
   senders,
+  palette = false,
 }: MessageSearchParams) => {
   const mx = useMatrixClient();
   const searchTerm = term?.trim() ?? '';
+  const query = useMemo(
+    () => (palette ? undefined : parseRecallQuery(searchTerm)),
+    [palette, searchTerm]
+  );
+  const select = useCallback(
+    (data: InfiniteData<MessageSearchPage, string | undefined>) => {
+      // The palette filters titles after resolving what they say now.
+      if (!query) return data;
+      const pages = query.strict
+        ? data.pages.map((page) => {
+            const hits = page.groups.flatMap((group) => group.items);
+            const kept = hits.filter(
+              ({ event }) => recallTextTier(query, searchHitText(event)) > 0
+            );
+            return {
+              ...page,
+              groups: groupByRoom(kept),
+              hidden: page.hidden + hits.length - kept.length,
+            };
+          })
+        : data.pages;
+      return collapseThreadTitleHits({ ...data, pages });
+    },
+    [query]
+  );
 
   return useInfiniteQuery({
     queryKey: ['mindroom-message-search', mx.getUserId(), searchTerm, order, rooms, senders],
     enabled: searchTerm.length > 0,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: MessageSearchPage) => lastPage.nextToken,
-    select: collapseThreadTitleHits,
+    select,
     // A newer term replaces this query, which then has no observer and aborts its request.
     queryFn: async ({ pageParam, signal }): Promise<MessageSearchPage> => {
       const body: ISearchRequestBody = {
@@ -201,10 +229,7 @@ export const useMessageSearch = ({
       const response = await mx.search({ body, next_batch: pageParam }, signal);
       const roomEvents = response.search_categories.room_events;
       const results = roomEvents.results ?? [];
-      const query = parseRecallQuery(searchTerm);
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm).filter(
-        ({ result }) => !query.strict || recallTextTier(query, searchHitText(result)) > 0
-      );
+      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm);
       return {
         highlights: roomEvents.highlights ?? [],
         groups: groupByRoom(

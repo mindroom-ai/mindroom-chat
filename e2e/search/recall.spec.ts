@@ -187,14 +187,28 @@ for (const tab of ['All', 'Messages'] as const) {
         ready.getByRole('group', { name: 'Messages', exact: true }).locator('[data-kind="message"]')
       ).toHaveCount(27);
       await ready.getByRole('combobox').press('Escape');
-      const palette = await findInHistory(page, '“blue spark”', false, tab);
+      let releaseSearch = () => {};
+      const answer = new Promise<void>((resolve) => {
+        releaseSearch = resolve;
+      });
+      await page.route('**/_matrix/client/**/search', async (route) => {
+        await answer;
+        await route.fallback();
+      });
+      const palette = await findInHistory(page, 'blue spark', false, tab);
       const rows = palette
         .getByRole('group', { name: 'Messages', exact: true })
         .locator('[data-kind="message"]');
-      await expect(rows).toHaveCount(2);
-      await expect(rows.first()).toContainText('blue spark appeared');
-      await expect(rows.nth(1)).toContainText('blue spark shone');
-      await palette.getByRole('combobox').press('Enter');
+      try {
+        await expect(rows.first()).toContainText('blue spark shone');
+      } finally {
+        releaseSearch();
+      }
+      const serverOnly = rows.filter({ hasText: 'blue spark appeared' });
+      await expect(serverOnly).toBeVisible();
+      await expect(rows.nth(2)).toContainText('spark behind blue glass');
+      expect((await rows.allTextContents()).slice(0, 2).join(' ')).toContain('blue spark appeared');
+      await serverOnly.click();
       await expect(page.locator('[data-message-id="$server_phrase"]')).toHaveAttribute(
         'data-message-highlighted',
         'true'
@@ -320,6 +334,44 @@ for (const tab of ['All', 'Messages'] as const) {
         'data-message-highlighted',
         'true'
       );
+
+      const reopened = await findInHistory(page, query, false, tab);
+      const viewport = reopened.getByRole('tabpanel');
+      const reopenedRows = viewport
+        .getByRole('group', { name: 'Messages', exact: true })
+        .locator('[data-kind="message"]');
+      await expect(reopenedRows).toHaveCount(2);
+      const [firstBox, nextBox] = await Promise.all([
+        reopenedRows.first().boundingBox(),
+        reopenedRows.last().boundingBox(),
+      ]);
+      if (!firstBox || !nextBox) throw new Error('Missing reopened result bounds');
+      await viewport.evaluate((node, height) => {
+        node.style.maxHeight = `${height}px`;
+      }, firstBox.height + nextBox.height);
+      const first = await reopenedRows.first().boundingBox();
+      if (!first) throw new Error('Missing scrolled result bounds');
+      const wheelPoint = { x: first.x + first.width / 2, y: first.y + first.height / 2 };
+      await page.mouse.move(wheelPoint.x, wheelPoint.y);
+      const [beforeWheel, afterWheel] = await reopenedRows.evaluateAll((rows) =>
+        rows.map(({ id }) => id)
+      );
+      await page.mouse.wheel(0, nextBox.y - firstBox.y);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            ({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.id,
+            wheelPoint
+          )
+        )
+        .toBe(afterWheel);
+      await expect(reopened.getByRole('combobox')).toHaveAttribute(
+        'aria-activedescendant',
+        beforeWheel!
+      );
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(reopened).not.toBeVisible();
     } finally {
       await fixture.close();
     }

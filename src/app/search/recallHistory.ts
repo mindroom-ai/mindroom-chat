@@ -254,10 +254,8 @@ export function startRecallHistory(
     const updates = projected.map((entry) => ({
       key: entry.key,
       ts: entry.timestamp,
-      parts: splitRecallText(entry.text).map(({ start, end }) => ({
-        start,
-        text: entry.text.slice(start, end),
-      })),
+      text: entry.text,
+      starts: splitRecallText(entry.text).map(({ start }) => start),
     }));
     if (updates.length || removes.size) {
       const update = worker.send({

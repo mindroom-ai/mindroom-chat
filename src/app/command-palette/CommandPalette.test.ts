@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
@@ -255,7 +255,7 @@ const FIXTURE_SOURCE: CommandPaletteSource = {
   ]),
   threads: [
     {
-      id: '$thread-incident',
+      id: recallTargetKey('title', '!general:example.org', '$thread-incident'),
       kind: 'thread',
       roomId: '!general:example.org',
       threadId: '$thread-incident',
@@ -362,11 +362,15 @@ const paletteElement = (props: Partial<React.ComponentProps<typeof CommandPalett
     ...props,
   });
 
+const palettes: ReturnType<typeof create>[] = [];
+afterEach(() => act(() => palettes.splice(0).forEach((palette) => palette.unmount())));
+
 const renderPalette = (props: Partial<React.ComponentProps<typeof CommandPalette>> = {}) => {
   let renderer!: ReturnType<typeof create>;
   act(() => {
     renderer = create(paletteElement(props));
   });
+  palettes.push(renderer);
   return renderer;
 };
 
@@ -432,7 +436,7 @@ describe('CommandPalette', () => {
   it('opens on the tab it is given, such as Messages from the search shortcut', () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(selectedTab(renderer)).toBe('messages');
-    expect(useMessages).toHaveBeenLastCalledWith('', true);
+    expect(useMessages).toHaveBeenLastCalledWith('', true, expect.any(Object));
     expect(JSON.stringify(renderer.toJSON())).toContain(
       'Type to search messages in all your rooms.'
     );
@@ -592,14 +596,14 @@ describe('CommandPalette', () => {
   it('asks the server only while messages are on screen', async () => {
     const renderer = renderPalette();
     await type(renderer, 'walrus');
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', true);
+    expect(useMessages).toHaveBeenLastCalledWith('walrus', true, expect.any(Object));
     await press(renderer, 'Tab');
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', false);
+    expect(useMessages).toHaveBeenLastCalledWith('walrus', false, expect.any(Object));
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     expect(selectedTab(renderer)).toBe('messages');
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', true);
+    expect(useMessages).toHaveBeenLastCalledWith('walrus', true, expect.any(Object));
   });
 
   it('shows local results at once, with a spinner beside Messages', async () => {
@@ -657,28 +661,29 @@ describe('CommandPalette', () => {
     const title = {
       ...messageHit(1),
       snippet: 'Investigate login incident',
-      recallKey: recallTargetKey('title', '!general:example.org', '$thread-incident'),
+      id: recallTargetKey('title', '!general:example.org', '$thread-incident'),
     };
     // Someone saying the same words is a message, never folded into the thread.
     const said = {
       ...messageHit(2),
       snippet: 'Investigate login incident',
-      recallKey: recallTargetKey('message', '!general:example.org', '$hit2'),
+      id: recallTargetKey('message', '!general:example.org', '$hit2'),
     };
     setMessages({ status: 'done', items: [title, said] });
     const all = renderPalette();
     await type(all, 'login incident');
-    expect(optionIds(all).filter((id) => id.includes('incident') || id === said.recallKey)).toEqual(
-      ['$thread-incident', said.recallKey]
-    );
+    expect(optionIds(all).filter((id) => id.includes('incident') || id === said.id)).toEqual([
+      recallTargetKey('title', '!general:example.org', '$thread-incident'),
+      said.id,
+    ]);
     const messages = renderPalette({ initialTab: 'messages' });
     await type(messages, 'login incident');
-    expect(optionIds(messages)).toEqual([title.recallKey, said.recallKey, 'search-page']);
+    expect(optionIds(messages)).toEqual([title.id, said.id, 'search-page']);
   });
 
   it('keeps independent local replies and only removes displayed server duplicates', async () => {
-    const reply = { ...messageHit(1), recallKey: 'reply-1' };
-    const other = { ...messageHit(2), recallKey: 'reply-2' };
+    const reply = { ...messageHit(1), id: 'reply-1' };
+    const other = { ...messageHit(2), id: 'reply-2' };
     const openRecall = vi.fn(async () => false);
     const requestClose = vi.fn();
     setMessages({ status: 'done', items: [reply, other] });
@@ -688,16 +693,16 @@ describe('CommandPalette', () => {
       useRecall: (query) =>
         query
           ? {
-              items: [{ ...reply, id: 'history:reply-1', openRecall }],
+              items: [{ ...reply, openRecall }],
             }
           : undefined,
     });
     await type(renderer, 'walrus');
-    expect(optionIds(renderer)).toEqual([reply.recallKey, other.recallKey, 'search-page']);
+    expect(optionIds(renderer)).toEqual([reply.id, other.id, 'search-page']);
     await press(renderer, 'Enter');
     expect(openRecall).toHaveBeenCalledOnce();
     expect(requestClose).not.toHaveBeenCalled();
-    expect(selectedId(renderer)).toBe(reply.recallKey);
+    expect(selectedId(renderer)).toBe(reply.id);
     await press(renderer, 'ArrowDown');
     await press(renderer, 'Enter');
     expect(other.onSelect).toHaveBeenCalledOnce();
@@ -705,19 +710,19 @@ describe('CommandPalette', () => {
   });
 
   it('counts the matching reply once across history and server', async () => {
-    const reply = { ...messageHit(1), threadName: 'Quarterly checklist', recallKey: 'reply-1' };
+    const reply = { ...messageHit(1), threadName: 'Quarterly checklist', id: 'reply-1' };
     setMessages({ status: 'done', items: [reply] });
     const renderer = renderPalette({
       initialTab: 'messages',
       useRecall: (query) =>
         query
           ? {
-              items: [{ ...reply, id: 'history:reply-1' }],
+              items: [reply],
             }
           : undefined,
     });
     await type(renderer, 'walrus');
-    expect(optionIds(renderer)).toEqual([reply.recallKey, 'search-page']);
+    expect(optionIds(renderer)).toEqual([reply.id, 'search-page']);
     expect(renderer.root.findByProps({ role: 'status' }).children).toEqual(['1 result']);
     const row = getOptions(renderer)[0]!;
     expect(row.findAllByType('bdi').map(({ children }) => children)).toContainEqual([
@@ -730,7 +735,7 @@ describe('CommandPalette', () => {
     async (initialTab) => {
       const phrase = {
         ...messageHit(0),
-        recallKey: 'phrase',
+        id: 'phrase',
         recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 },
       };
       const items = Array.from({ length: 25 }, (_, i) => ({
@@ -744,7 +749,7 @@ describe('CommandPalette', () => {
         useRecall: (query) => (query ? { items } : undefined),
       });
       await type(renderer, 'blue spark');
-      expect(optionIds(renderer)[0]).toBe(phrase.recallKey);
+      expect(optionIds(renderer)[0]).toBe(phrase.id);
       await press(renderer, 'Enter');
       expect(phrase.onSelect).toHaveBeenCalledOnce();
     }
@@ -800,7 +805,7 @@ describe('CommandPalette', () => {
     await type(renderer, 'walrus');
     await press(renderer, 'Enter');
     expect(selectedId(renderer)).toBeUndefined();
-    expect(useMessages).toHaveBeenLastCalledWith('walrus', false);
+    expect(useMessages).toHaveBeenLastCalledWith('walrus', false, expect.any(Object));
     expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
   });
 
@@ -1280,13 +1285,11 @@ describe('CommandPalette people from the server', () => {
 
 const hover = async (renderer: ReturnType<typeof create>, itemId: string) =>
   act(async () =>
-    renderer.root
-      .findByProps({ role: 'option', 'data-item-id': itemId })
-      .props.onPointerMove({
-        pointerType: 'mouse',
-        clientX: 10,
-        clientY: optionIds(renderer).indexOf(itemId) * 20,
-      })
+    renderer.root.findByProps({ role: 'option', 'data-item-id': itemId }).props.onPointerMove({
+      pointerType: 'mouse',
+      clientX: 10,
+      clientY: optionIds(renderer).indexOf(itemId) * 20,
+    })
   );
 
 const findChips = (renderer: ReturnType<typeof create>) =>
@@ -1632,13 +1635,13 @@ describe('CommandPalette pages and rows that keep it open', () => {
   it('messages and people are not asked in a page', async () => {
     const renderer = renderPalette();
     await type(renderer, 'theme');
-    expect(useMessages).toHaveBeenLastCalledWith('theme', true);
+    expect(useMessages).toHaveBeenLastCalledWith('theme', true, expect.any(Object));
     expect(usePeople).toHaveBeenLastCalledWith('theme', true);
     await openThemePage(renderer);
-    expect(useMessages).toHaveBeenLastCalledWith('', false);
+    expect(useMessages).toHaveBeenLastCalledWith('', false, expect.any(Object));
     expect(usePeople).toHaveBeenLastCalledWith('', false);
     await type(renderer, 'drac');
-    expect(useMessages).toHaveBeenLastCalledWith('drac', false);
+    expect(useMessages).toHaveBeenLastCalledWith('drac', false, expect.any(Object));
     expect(usePeople).toHaveBeenLastCalledWith('drac', false);
   });
 });
@@ -1671,7 +1674,9 @@ describe('CommandPalette recent visit sub-headers', () => {
       ['other', 'Other rooms'],
     ]);
     expect(sectionSubgroups(all, 'actions')).toEqual([]);
-    expect(selectedId(all)).toBe('$thread-incident');
+    expect(selectedId(all)).toBe(
+      recallTargetKey('title', '!general:example.org', '$thread-incident')
+    );
     await press(all, 'ArrowDown');
     expect(selectedId(all)).toBe('$thread-release');
 
@@ -1708,7 +1713,7 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
     const hit = messageHit(n);
     return {
       ...hit,
-      recallKey: `target-${n}`,
+      id: `target-${n}`,
       recallRank: { key: `target-${n}`, ts: n, tier, score: 0, start: 0 },
     };
   };
@@ -1724,20 +1729,15 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
   setMessages({ status: 'done', items: [first] });
   const view = renderPalette(props);
   await type(view, 'blue spark');
-  expect(optionIds(view)).not.toContain(first.recallKey);
+  expect(optionIds(view)).not.toContain(first.id);
   ready = true;
   await act(async () => view.update(paletteElement(props)));
-  expect(selectedId(view)).toBe(first.recallKey);
-  local = { ...first, id: 'history:one' };
+  expect(selectedId(view)).toBe(first.id);
+  local = { ...first };
   setMessages({ items: [other, phrase, first] });
   await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)).toEqual([
-    phrase.recallKey,
-    first.recallKey,
-    other.recallKey,
-    'search-page',
-  ]);
-  expect(selectedId(view)).toBe(first.recallKey);
+  expect(optionIds(view)).toEqual([phrase.id, first.id, other.id, 'search-page']);
+  expect(selectedId(view)).toBe(first.id);
   local = undefined;
   setMessages({ items: [other, phrase] });
   await act(async () => view.update(paletteElement(props)));
@@ -1745,40 +1745,61 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
   await press(view, 'Enter');
   expect(other.onSelect).not.toHaveBeenCalled();
   await press(view, 'ArrowDown');
-  expect(selectedId(view)).toBe(other.recallKey);
+  expect(selectedId(view)).toBe(other.id);
 });
 
+it.each(['done', 'error'] as const)(
+  'waits for %s before showing Related and excludes shown Messages',
+  async (status) => {
+    const duplicate = messageHit(1);
+    const other = messageHit(2);
+    const items = [
+      { ...duplicate, related: true },
+      { ...other, related: true },
+    ];
+    const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'blue spark');
+    const related = () => view.root.findAllByProps({ 'data-section': 'related' });
+    expect(related()).toHaveLength(0);
+    setMessages({ status, items: status === 'done' ? [duplicate] : [] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(
+      related()[0]
+        ?.findAllByProps({ role: 'option' })
+        .map((row) => row.props['data-item-id'])
+    ).toEqual(status === 'done' ? [other.id] : [duplicate.id, other.id]);
+  }
+);
 
-it.each(['done', 'error'] as const)('waits for %s before showing Related and excludes shown Messages', async (status) => {
-  const duplicate = messageHit(1);
-  const other = messageHit(2);
-  const items = [{ ...duplicate, related: true }, { ...other, related: true }];
-  const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
-  setMessages({ status: 'loading' });
-  const view = renderPalette(props);
-  await type(view, 'blue spark');
-  const related = () => view.root.findAllByProps({ 'data-section': 'related' });
-  expect(related()).toHaveLength(0);
-  setMessages({ status, items: status === 'done' ? [duplicate] : [] });
-  await act(async () => view.update(paletteElement(props)));
-  expect(related()[0]?.findAllByProps({ role: 'option' }).map((row) => row.props['data-item-id']))
-    .toEqual(status === 'done' ? [other.id] : [duplicate.id, other.id]);
-});
-
-it.each([false, true])('puts a late exact message before partial local titles only before interaction (%s)', async (interacted) => {
-  const local = { id: 'local-thread', kind: 'thread' as const, roomId: '!local:example.org', threadId: '$local', summaryText: 'Spark behind blue glass', roomName: 'Studio' };
-  const phrase = { ...messageHit(1), recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 } };
-  const props = { source: { ...FIXTURE_SOURCE, threads: [local] } };
-  setMessages({ status: 'loading' });
-  const view = renderPalette(props);
-  await type(view, 'blue spark');
-  expect(optionIds(view)).toEqual([local.id]);
-  if (interacted) await press(view, 'ArrowDown');
-  setMessages({ status: 'done', items: [phrase] });
-  await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)[0]).toBe(interacted ? local.id : phrase.id);
-  expect(selectedId(view)).toBe(local.id);
-  setMessages({ items: [] });
-  await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)[0]).toBe(interacted ? local.id : 'search-page');
-});
+it.each([false, true])(
+  'puts a late exact message before partial local titles only before interaction (%s)',
+  async (interacted) => {
+    const local = {
+      id: 'local-thread',
+      kind: 'thread' as const,
+      roomId: '!local:example.org',
+      threadId: '$local',
+      summaryText: 'Spark behind blue glass',
+      roomName: 'Studio',
+    };
+    const phrase = {
+      ...messageHit(1),
+      recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 },
+    };
+    const props = { source: { ...FIXTURE_SOURCE, threads: [local] } };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'blue spark');
+    expect(optionIds(view)).toEqual([local.id]);
+    if (interacted) await press(view, 'ArrowDown');
+    setMessages({ status: 'done', items: [phrase] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)[0]).toBe(interacted ? local.id : phrase.id);
+    expect(selectedId(view)).toBe(local.id);
+    setMessages({ items: [] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)[0]).toBe(interacted ? local.id : 'search-page');
+  }
+);

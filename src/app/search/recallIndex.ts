@@ -2,7 +2,6 @@ import { mergeRanges, originalRanges, type TextRange } from '../lib/fuzzyMatch';
 
 export type RecallRank = { key: string; start: number };
 export type RecallWordRank = RecallRank & { ts: number; tier: number; score: number };
-export type RecallIndexPart = { start: number; text: string };
 export type QuantizedRecallVector = { vector: Int8Array; scale: number };
 export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: string };
 
@@ -63,20 +62,17 @@ const tokenize = (
 export const recallTerms = (text: string) => tokenize(text).terms;
 export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) =>
   tokenize(passage, terms, title).ranges;
-export const recallQueryTerms = (text: string) =>
-  [...new Set(recallTerms(text.slice(0, 2000)))].slice(0, 40);
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
 const isTitle = (key: string) => key.startsWith('["title",');
-type Put = { key: string; parts: RecallIndexPart[]; ts: number };
+export type RecallPut = { key: string; text: string; starts: number[]; ts: number };
 type Document = { text: string; offsets: number[]; starts: number[]; size: number; ts: number };
 
 export const PHRASE_TIER = 4;
 const phraseFinder = (words: string[], whole: boolean) => {
   const phrase = words.join(' ');
-  if (!phrase) return () => -1;
-  if (!cjk.test(phrase)) return (text: string) => text.indexOf(` ${phrase}${whole ? ' ' : ''}`);
+  if (!cjk.test(phrase)) return ` ${phrase}${whole ? ' ' : ''}`;
   // Allow different word boundaries within runs of unspaced script, not within Latin words.
   const pattern = phrase.replace(
     /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) ?(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu,
@@ -84,17 +80,17 @@ const phraseFinder = (words: string[], whole: boolean) => {
   );
   const start = cjk.test([...phrase][0] ?? '') ? '' : ' ';
   const end = whole && !cjk.test([...phrase].at(-1) ?? '') ? ' ' : '';
-  const re = new RegExp(start + pattern + end, 'u');
-  return (text: string) => text.search(re);
+  return new RegExp(start + pattern + end, 'u');
 };
 
 export const parseRecallQuery = (query: string) => {
-  const text = query.slice(0, 2000);
-  const required = [...text.matchAll(/"([^"“”]*)"|“([^"“”]*)”/gu)]
+  const text = query.trim();
+  const sample = text.slice(0, 2000);
+  const required = [...sample.matchAll(/"([^"“”]*)"|“([^"“”]*)”/gu)]
     .map((m) => recallTerms(m[1] ?? m[2] ?? ''))
     .filter((phrase) => phrase.length)
     .map((phrase) => phraseFinder(phrase, true));
-  const words = recallTerms(text);
+  const words = recallTerms(sample);
   const terms = [...new Set(words)].slice(0, 40).map((term) => ({
     needle: cjk.test(term) ? ` ${term} ` : ` ${term}`,
     exact: ` ${term} `,
@@ -103,21 +99,27 @@ export const parseRecallQuery = (query: string) => {
       : Array.from({ length: Math.max(0, term.length - 3) }, (_, i) => ` ${term.slice(0, i + 3)} `),
   }));
   return {
+    text,
     terms,
     strict: required.length > 0,
     required,
-    phrase: words.length > 1 ? phraseFinder(words, false) : undefined,
+    whole: words.length > 1 ? phraseFinder(words, true) : undefined,
+    prefix: words.length > 1 ? phraseFinder(words, false) : undefined,
   };
 };
-type RecallQuery = ReturnType<typeof parseRecallQuery>;
+export type RecallQuery = ReturnType<typeof parseRecallQuery>;
 const folded = (text: string) => ` ${recallTerms(text).join(' ')} `;
 const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uint8Array) => {
-  const phrase = query.required[0]?.(text) ?? query.phrase?.(text) ?? -1;
-  if (query.strict && (phrase < 0 || query.required.some((find) => find(text) < 0)))
+  const find = (pattern: string | RegExp | undefined) =>
+    typeof pattern === 'string' ? text.indexOf(pattern) : pattern ? text.search(pattern) : -1;
+  const whole = find(query.required[0] ?? query.whole);
+  if (query.strict && (whole < 0 || query.required.some((pattern) => find(pattern) < 0)))
     return { tier: 0, at: 0 };
-  if (phrase >= 0) return { tier: PHRASE_TIER, at: phrase };
+  if (whole >= 0) return { tier: PHRASE_TIER + 1, at: whole };
+  const prefix = find(query.prefix);
+  if (prefix >= 0) return { tier: PHRASE_TIER, at: prefix };
   let coverage = 0;
-  let whole = 0;
+  let exact = 0;
   let best = 0;
   let at = 0;
   query.terms.forEach(({ needle, exact, reverse }, i) => {
@@ -128,14 +130,14 @@ const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uin
     const strength = exactAt >= 0 ? 3 : found >= 0 ? 2 : short ? 1 : 0;
     if (strengths) strengths[i] = strength;
     coverage += Number(strength > 0);
-    whole += Number(strength === 3);
+    exact += Number(strength === 3);
     if (strength > best) {
       best = strength;
       at = exactAt >= 0 ? exactAt : found >= 0 ? found : text.indexOf(short!);
     }
   });
   const all = coverage === query.terms.length;
-  return { tier: !coverage ? 0 : all ? 2 + Number(whole === coverage) : 1, at };
+  return { tier: !coverage ? 0 : all ? 2 + Number(exact === coverage) : 1, at };
 };
 export const recallTextTier = (query: RecallQuery, text: string, title = false) =>
   match(query, folded(text), title).tier;
@@ -158,20 +160,10 @@ export class RecallIndex {
     this.docs.delete(key);
   }
 
-  put(key: string, parts: RecallIndexPart[], ts = 0) {
-    return this.update([{ key, parts, ts }]).admitted.length > 0;
-  }
-
-  update(puts: Put[], budget = this.budget) {
+  update(puts: RecallPut[], budget = this.budget) {
     this.budget = budget;
-    for (const { key, parts, ts } of puts) {
+    for (const { key, text: raw, starts, ts } of puts) {
       this.remove(key);
-      const raw = parts.reduce(
-        (body, part) =>
-          body.padEnd(part.start) + part.text.slice(Math.max(0, body.length - part.start)),
-        ''
-      );
-      const starts = parts.map((part) => part.start);
       const offsets: number[] = [];
       let offset = 0;
       const terms = tokenize(raw, undefined, false, (term, at) => {
@@ -191,7 +183,7 @@ export class RecallIndex {
         .filter(([key]) => !isTitle(key))
         .sort(([a, x], [b, y]) => x.ts - y.ts || order(a, b));
       for (const [key] of oldest) {
-        if (this.bytes <= budget) break;
+        if (this.bytes <= budget * 0.95) break;
         this.remove(key);
         evicted.push(key);
       }
@@ -199,8 +191,7 @@ export class RecallIndex {
     return { admitted: puts.flatMap(({ key }) => (this.docs.has(key) ? [key] : [])), evicted };
   }
 
-  search(text: string, titlesOnly = false): RecallWordRank[] {
-    const query = parseRecallQuery(text);
+  search(query: RecallQuery, titlesOnly = false): RecallWordRank[] {
     if (!query.terms.length) return [];
     const frequencies = new Uint32Array(query.terms.length);
     const strengths = new Uint8Array(query.terms.length);
@@ -215,7 +206,7 @@ export class RecallIndex {
       if (!tier) continue;
       if (!query.strict) {
         for (let i = 0; i < frequencies.length; i++) {
-          if (tier === PHRASE_TIER || strengths[i]) frequencies[i] = frequencies[i]! + 1;
+          if (tier >= PHRASE_TIER || strengths[i]) frequencies[i] = frequencies[i]! + 1;
         }
       }
       const start = doc.starts[doc.offsets.findLastIndex((offset) => offset <= at)] ?? 0;

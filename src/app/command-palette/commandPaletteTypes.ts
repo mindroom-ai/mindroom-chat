@@ -21,7 +21,6 @@ type CommandPaletteBaseItem = {
   id: string;
   boost?: number;
   sortRank?: number;
-  recallKey?: string;
   recallRank?: RecallWordRank;
 };
 

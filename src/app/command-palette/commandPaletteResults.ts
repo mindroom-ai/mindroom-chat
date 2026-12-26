@@ -1,3 +1,4 @@
+import { parseRecallQuery, type RecallQuery } from '../search/recallIndex';
 import type { CommandPaletteSource, ExecutableCommandPaletteItem } from './commandPaletteItems';
 import {
   getCommandPaletteSectionLimit,
@@ -30,6 +31,7 @@ export type CommandPaletteLocalSection = {
 type Source = Pick<CommandPaletteSource, 'actions' | 'commands' | 'rooms' | 'threads' | 'getUsers'>;
 
 type Options = { source: Source; tab: CommandPaletteTab; searchText: string };
+type SearchOptions = Omit<Options, 'searchText'> & { query: RecallQuery };
 
 // The actions and the commands as the one list typed text searches, for as long as both lists
 // keep their identity, so its search index is kept too.
@@ -48,24 +50,24 @@ const getSearchedActions = ({ actions, commands }: Source): Source['actions'] =>
 
 const matchSection = (
   sectionId: LocalSectionId,
-  { source, tab, searchText }: Options,
+  { source, tab, query }: SearchOptions,
   representedDmRooms: ReadonlySet<string> = new Set()
 ): CommandPaletteMatch<ExecutableCommandPaletteItem>[] => {
   const limit = getCommandPaletteSectionLimit(sectionId, tab);
-  const typed = searchText.length > 0;
+  const typed = query.text.length > 0;
   switch (sectionId) {
     case 'actions':
       return matchCommandPaletteSection({
         // Settings and the pages' choices only show for typed text, ranked with the actions.
         items: typed ? getSearchedActions(source) : source.actions,
-        query: searchText,
+        query,
         config: { ...commandPaletteSearchConfig.actions, limit },
       });
     case 'threads':
       return matchCommandPaletteSection({
         items: source.threads,
         historyFirst: tab === 'threads',
-        query: searchText,
+        query,
         config: { ...commandPaletteSearchConfig.threads, limit },
       });
     case 'rooms': {
@@ -77,7 +79,7 @@ const matchSection = (
             ? source.rooms.filter((item) => item.kind === 'room')
             : source.rooms,
         historyFirst: tab === 'rooms',
-        query: searchText,
+        query,
         config: { ...commandPaletteSearchConfig.rooms, limit: limit + representedDmRooms.size },
       });
       return matches
@@ -95,7 +97,7 @@ const matchSection = (
               ({ existingDmRoomId }) => !representedDmRooms.has(`room:${existingDmRoomId}`)
             )
           : people,
-        query: searchText,
+        query,
         config: { ...commandPaletteSearchConfig.users, limit },
       });
     }
@@ -125,8 +127,11 @@ const gradeOf = (matches: readonly CommandPaletteMatch<ExecutableCommandPaletteI
  * Only local rows decide the order, so a section never moves when the server answers. Empty
  * sections are left out, except People for typed text, which the server's directory may still fill.
  */
-export const getCommandPaletteLocalSections = (options: Options): CommandPaletteLocalSection[] => {
-  const { tab, searchText } = options;
+export const getCommandPaletteLocalSections = (
+  { tab, searchText, source }: Options,
+  query = parseRecallQuery(searchText)
+): CommandPaletteLocalSection[] => {
+  const options = { tab, source, query };
   const typed = searchText.length > 0;
   // Blank All leads with room history. Typed All keeps the People hit when both rows open
   // the same chat. Only matches that fit in the preferred section can displace the other row.
@@ -167,7 +172,7 @@ export const getCommandPaletteLocalSections = (options: Options): CommandPalette
  */
 export const rankCommandPalettePeople = <T extends CommandPaletteUserItem>(
   people: readonly T[],
-  query: string
+  query: string | RecallQuery
 ): CommandPaletteMatch<T>[] =>
   matchCommandPaletteSection({
     items: people,

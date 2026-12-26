@@ -1,5 +1,5 @@
 import { Avatar, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
-import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import { UnreadBadge } from '../ui/UnreadBadge';
@@ -32,7 +32,6 @@ import * as css from './CommandPalette.css';
 export type CommandPaletteListNote = {
   id: string;
   text: string;
-  busy?: boolean;
 };
 
 export type CommandPaletteListSection = {
@@ -41,8 +40,6 @@ export type CommandPaletteListSection = {
   items: CommandPaletteItem[];
   /** What to mark in each row that matched typed text, by row ID. */
   marks?: ReadonlyMap<string, CommandPaletteMarks>;
-  /** Lines between the title and the rows. */
-  notes?: CommandPaletteListNote[];
   /** Lines after the rows, so rows already shown stay where they are when one appears. */
   trailingNotes?: CommandPaletteListNote[];
   /** More rows may still arrive: a spinner beside the title. */
@@ -59,6 +56,7 @@ type CommandPaletteListProps = {
   label: string;
   sections: readonly CommandPaletteListSection[];
   selectedItemId?: string;
+  scrollRef?: RefObject<HTMLDivElement | null>;
   onSelect: (item: CommandPaletteItem) => void;
   onHighlight: (itemId: string) => void;
 };
@@ -66,7 +64,7 @@ type CommandPaletteListProps = {
 export const getCommandPaletteOptionId = (listId: string, itemId: string): string =>
   listId + '-' + encodeURIComponent(itemId);
 
-const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
+export const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
   switch (item.kind) {
     case 'action':
       return item.title;
@@ -88,7 +86,7 @@ const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
   }
 };
 
-const getItemDescription = (item: CommandPaletteItem, t: TFunction): string | undefined => {
+export const getItemDescription = (item: CommandPaletteItem, t: TFunction): string | undefined => {
   switch (item.kind) {
     case 'action':
       return item.description;
@@ -246,7 +244,6 @@ function PersonAvatar({ item }: { item: PersonItem }) {
 function SectionNote({ note }: { note: CommandPaletteListNote }) {
   return (
     <div className={css.Note} role="presentation" data-note={note.id}>
-      {note.busy && <Spinner size="50" variant="Secondary" />}
       {note.text}
     </div>
   );
@@ -407,14 +404,51 @@ export function CommandPaletteList({
   label,
   sections,
   selectedItemId,
+  scrollRef,
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
-  const mouse = useRef<{ id: string; x: number; y: number }>(undefined);
+  const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedItemId]);
+
+  useEffect(() => {
+    const viewport = scrollRef?.current;
+    if (!viewport) return undefined;
+    let wheel: ReturnType<typeof setTimeout> | undefined;
+    const forgetRow = () => {
+      // Keep the coordinates so a scroll cannot make the resting mouse move the highlight.
+      if (mouse.current) mouse.current.id = undefined;
+    };
+    const end = () => {
+      if (wheel === undefined) return;
+      clearTimeout(wheel);
+      wheel = undefined;
+      forgetRow();
+    };
+    const waitForEnd = () => {
+      clearTimeout(wheel);
+      wheel = setTimeout(end, 150);
+    };
+    const onWheel = () => {
+      forgetRow();
+      waitForEnd();
+    };
+    const onScroll = () => {
+      if (wheel !== undefined) waitForEnd();
+    };
+    viewport.addEventListener('wheel', onWheel, { passive: true });
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    viewport.addEventListener('scrollend', end);
+    return () => {
+      clearTimeout(wheel);
+      viewport.removeEventListener('wheel', onWheel);
+      viewport.removeEventListener('scroll', onScroll);
+      viewport.removeEventListener('scrollend', end);
+    };
+  }, [scrollRef]);
 
   return (
     <div id={id} role="listbox" aria-label={label}>
@@ -441,9 +475,6 @@ export function CommandPaletteList({
               )}
               {section.busy && <Spinner size="50" variant="Secondary" />}
             </div>
-            {section.notes?.map((note) => (
-              <SectionNote key={note.id} note={note} />
-            ))}
             {recentVisits && (
               <div
                 id={recentSubgroupId}
@@ -491,9 +522,10 @@ export function CommandPaletteList({
                     if (
                       event?.detail &&
                       (!pointer || pointer === 'mouse') &&
-                      at?.x === event.clientX &&
-                      at?.y === event.clientY &&
-                      at?.id !== item.id
+                      at?.id &&
+                      at.id !== item.id &&
+                      at.x === event.clientX &&
+                      at.y === event.clientY
                     )
                       return;
                     onSelect(item);

@@ -377,7 +377,6 @@ export function createRecallMeaning(
                 previous: best.filter(({ key }) => eligible(key)),
               })
             )?.scores ?? best;
-        best = best.filter(({ key }) => eligible(key));
       };
       const resident = [...hot.values()];
       const seen = new Set(resident.map((row) => row.key));
@@ -385,22 +384,20 @@ export function createRecallMeaning(
         // eslint-disable-next-line no-await-in-loop
         await score(resident.slice(start, start + 256));
       }
-      if (cacheLimited) {
-        if (allowed()) publish(best);
-        return;
-      }
-      const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
       try {
-        for (const roomId of rooms) {
-          let after: string | undefined;
-          do {
-            if (!allowed() || cacheLimited) return;
-            // eslint-disable-next-line no-await-in-loop
-            const page = await readRecallVectorBlock(session, roomId, after);
-            // eslint-disable-next-line no-await-in-loop
-            await score(page.rows.filter((row) => !seen.has(row.key)));
-            after = page.next;
-          } while (after);
+        if (!cacheLimited) {
+          const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
+          for (const roomId of rooms) {
+            let after: string | undefined;
+            do {
+              if (!allowed() || cacheLimited) return;
+              // eslint-disable-next-line no-await-in-loop
+              const page = await readRecallVectorBlock(session, roomId, after);
+              // eslint-disable-next-line no-await-in-loop
+              await score(page.rows.filter((row) => !seen.has(row.key)));
+              after = page.next;
+            } while (after);
+          }
         }
       } catch {
         if (allowed()) limitCache();

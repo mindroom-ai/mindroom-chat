@@ -129,7 +129,7 @@ describe('CommandPaletteList', () => {
     const first = ROOM_SECTION.items[0]!;
     const second = { ...first, id: '!replacement:example.org' };
     const viewport = new EventTarget();
-    const scroll = { scrollRef: { current: viewport as HTMLDivElement } };
+    const scroll = { scrollRef: { current: viewport as unknown as HTMLDivElement } };
     const renderer = renderList({
       ...scroll,
       selectedItemId: first.id,
@@ -256,7 +256,7 @@ describe('CommandPaletteList', () => {
         {
           id: 'messages',
           title: 'Messages',
-          notes: [{ id: 'encrypted', text: "The server can't search encrypted rooms." }],
+          trailingNotes: [{ id: 'encrypted', text: "The server can't search encrypted rooms." }],
           items: [
             {
               id: 'message:!ops:example.org:$hit',
@@ -284,7 +284,7 @@ describe('CommandPaletteList', () => {
     expect(place.props.dir).toBeUndefined();
     expect(hit.findByType('mark').children).toEqual(['walrus']);
     expect(hit.findByType('time').children).toEqual(['compact:1700000000000']);
-    // The note sits under the title; the count leaves out See all results.
+    // The note follows the rows; the count leaves out See all results.
     expect(renderer.root.findByProps({ 'data-note': 'encrypted' }).children).toContain(
       "The server can't search encrypted rooms."
     );

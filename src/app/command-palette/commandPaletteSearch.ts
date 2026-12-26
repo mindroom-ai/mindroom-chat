@@ -1,5 +1,5 @@
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
-import { parseRecallQuery, recallTextTier } from '../search/recallIndex';
+import { parseRecallQuery, recallTextTier, type RecallQuery } from '../search/recallIndex';
 import {
   MATCH_SCORE,
   foldText,
@@ -69,7 +69,7 @@ export type CommandPaletteMatch<T> = { item: T; score: number; marks: CommandPal
 
 type MatchCommandPaletteSectionOptions<T extends SearchableCommandPaletteItem> = {
   items: readonly T[];
-  query: string;
+  query: string | RecallQuery;
   config: CommandPaletteSearchConfig<T>;
   /**
    * The rows come in an order worth keeping (the server's people after the local ones): equal
@@ -366,8 +366,9 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   ordered = false,
   historyFirst = false,
 }: MatchCommandPaletteSectionOptions<T>): CommandPaletteMatch<T>[] => {
-  const literal = parseRecallQuery(query);
-  const words = typedWords(literal.strict ? query.replace(/["“”]/gu, '') : query, config.word);
+  const literal = typeof query === 'string' ? parseRecallQuery(query) : query;
+  const { text } = literal;
+  const words = typedWords(literal.strict ? text.replace(/["“”]/gu, '') : text, config.word);
   const unmarked = (item: T): CommandPaletteMatch<T> => ({ item, score: 0, marks: {} });
 
   if (words.length === 0) {

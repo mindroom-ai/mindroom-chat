@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -8,7 +8,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRecallRuntime } from '../search/RecallFeature';
 import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
-import { RecallIndex } from '../search/recallIndex';
+import { parseRecallQuery, RecallIndex } from '../search/recallIndex';
 import { documentKey } from '../search/recallSources';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
@@ -56,7 +56,7 @@ const renderRecall = (
   room.name = 'Field notes';
   mx.store.storeRoom(room);
   const index = new RecallIndex();
-  index.put(hit.key, [{ start: 0, text: hit.text }]);
+  index.update([{ key: hit.key, text: hit.text, starts: [0], ts: 0 }]);
   const history: RecallHistory = {
     entries: new Map([hit, ...candidates].map((entry) => [entry.key, entry])),
     current: (entry) => !stale.has(entry),
@@ -88,7 +88,12 @@ const renderRecall = (
   );
   const { result, rerender } = renderHook(
     (text) => ({
-      recall: useCommandPaletteRecall(text, true, false),
+      recall: useCommandPaletteRecall(
+        text,
+        true,
+        false,
+        useMemo(() => parseRecallQuery(text), [text])
+      ),
       location: useLocation(),
     }),
     { wrapper, initialProps: query }
@@ -284,7 +289,7 @@ it('retains an earlier rank until its current text stops matching', async () => 
   index.remove(reply.key);
   vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 1 });
   await act(async () => rerender());
-  expect(result.current.recall?.items[0]?.recallKey).toBe(reply.key);
+  expect(result.current.recall?.items[0]?.id).toBe(reply.key);
   history.entries.set(reply.key, { ...reply, stamp: 'edit', text: 'A different message.' });
   vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 2 });
   rerender();

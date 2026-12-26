@@ -1,4 +1,3 @@
-import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 import { useCallback, useState } from 'react';
 import { useAtom } from 'jotai';
@@ -111,7 +110,6 @@ function PaletteDialog({ mobile, initialTab, requestClose, onLogout }: PaletteDi
  * only while it is open. Logging out from it asks for confirmation first.
  */
 export function CommandPaletteRenderer() {
-  const sessionId = useActiveSession()?.sessionId;
   const [openTab, setOpenTab] = useAtom(commandPaletteOpenAtom);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
@@ -128,7 +126,6 @@ export function CommandPaletteRenderer() {
     <>
       {openTab !== undefined && (
         <PaletteDialog
-          key={sessionId}
           mobile={mobile}
           initialTab={openTab}
           requestClose={close}
