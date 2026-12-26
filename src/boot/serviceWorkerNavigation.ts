@@ -66,45 +66,42 @@ export const navigationFallbackExcludePathPattern = (path: string): RegExp => {
   return new RegExp(`^${escapedPath}(?:/|\\?|$)`);
 };
 
-/** The entry script Vite writes into index.html, whose hashed name identifies the build. */
-const moduleEntry = (html: string): string | undefined =>
-  /<script type="module"[^>]*\ssrc="([^"]+)"/.exec(html)?.[1];
+type NavigationShell = {
+  load: () => Promise<Response | undefined>;
+  isStale: () => Promise<boolean>;
+  setStale: (stale: boolean) => Promise<void>;
+};
 
-type LoadShell = () => Promise<Response | undefined>;
-
-const fetchNewVersionNavigation = async (
+const fetchServerFirstNavigation = async (
   request: Request,
-  loadCachedShell: LoadShell,
-  forgetCachedShell?: () => Promise<void>
+  shell: NavigationShell
 ): Promise<Response> => {
-  const cachedShell = loadCachedShell().catch(() => undefined);
+  const cachedShell = shell.load().catch(() => undefined);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), NETWORK_NAVIGATION_TIMEOUT_MS);
   try {
     const response = await fetch(request, { cache: 'no-store', signal: controller.signal });
     if (response.status >= 500 && response.status < 600) {
-      const shell = await cachedShell;
-      if (shell?.ok) {
+      const cached = await cachedShell;
+      if (cached?.ok) {
         controller.abort();
-        return shell;
+        return cached;
       }
     }
     // Buffer a clone within the deadline, leaving the original response intact for the browser.
     const body = response.body ? await response.clone().text() : '';
     clearTimeout(timeout);
-    const entry = response.ok ? moduleEntry(body) : undefined;
-    if (entry && forgetCachedShell) {
+    if (response.ok) {
       await cachedShell
-        .then(async (shell) => {
-          const previous = shell?.ok ? moduleEntry(await shell.text()) : undefined;
-          if (previous && previous !== entry) await forgetCachedShell();
+        .then(async (cached) => {
+          if (cached?.ok) await shell.setStale(body !== (await cached.text()));
         })
         .catch(() => undefined); // Unavailable cache storage must not block a successful reload.
     }
     return response;
   } catch (error) {
-    const shell = await cachedShell;
-    if (shell?.ok) return shell;
+    const cached = await cachedShell;
+    if (cached?.ok) return cached;
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -113,8 +110,7 @@ const fetchNewVersionNavigation = async (
 
 export const fetchNavigationWithShellFallback = async (
   request: Request,
-  loadCachedShell: LoadShell,
-  forgetCachedShell?: () => Promise<void>
+  shell: NavigationShell
 ): Promise<Response> => {
   if (isAuthenticationRecoveryNavigation(request.url)) {
     const controller = new AbortController();
@@ -125,7 +121,7 @@ export const fetchNavigationWithShellFallback = async (
       return await fetch(request, { cache: 'no-store', signal: controller.signal });
     } catch (error) {
       try {
-        const cachedShell = await loadCachedShell();
+        const cachedShell = await shell.load();
         if (cachedShell?.ok) return cachedShell;
       } catch {
         // Preserve the navigation failure if the precache is unavailable.
@@ -136,12 +132,15 @@ export const fetchNavigationWithShellFallback = async (
     }
   }
 
-  if (new URL(request.url).searchParams.get(NEW_VERSION_NAVIGATION_PARAM) === '1') {
-    return fetchNewVersionNavigation(request, loadCachedShell, forgetCachedShell);
+  if (
+    new URL(request.url).searchParams.get(NEW_VERSION_NAVIGATION_PARAM) === '1' ||
+    (await shell.isStale().catch(() => false))
+  ) {
+    return fetchServerFirstNavigation(request, shell);
   }
 
   try {
-    const cachedShell = await loadCachedShell();
+    const cachedShell = await shell.load();
     if (cachedShell?.ok) return cachedShell;
   } catch {
     // A missing precache falls through to the network navigation.

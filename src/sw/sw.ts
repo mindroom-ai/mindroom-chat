@@ -1,10 +1,10 @@
 // The service worker: precaches the app shell and what a signed-in start needs for offline and
 // installed starts, keeps the build's other files the first time a page loads them, keeps the
 // language catalogs and overlays the pages use, and adds the access token to authenticated media
-// requests, which an <img> cannot send itself. Ordinary navigations use the cached shell if
-// present. A reload for a new version goes to the server, with the shell as a fallback on timeout,
-// transport failure or a 5xx. A successful HTML response with a different module entry retires
-// only this worker's own shell, so later navigations reach the server even without a replacement.
+// requests, which an <img> cannot send itself. Reload for a new version tries the server first,
+// as do ordinary navigations while the cached shell is marked stale. A successful server response
+// sets the mark if its body differs and clears it if it matches. The shell stays cached for offline
+// use and is returned on a network failure, timeout or 5xx.
 //
 // Session handshake with the page (src/sw/swSession.ts): the page posts
 // `{ type: 'setSession', accessToken, baseUrl, userId }` (an empty token signs the tab out). When a media
@@ -177,34 +177,37 @@ const navigationFallbackDenylist = [
   ),
 ];
 
-const precachesAppShell = precacheManifest.some(
-  (entry) => (typeof entry === 'string' ? entry : entry.url) === 'index.html'
-);
+const shellKey = precacheController.getCacheKeyForURL('index.html');
 
-// Navigation is registered first so app routes get the shell; the shell lookup stays cache-only
-// so a miss falls through to the original network navigation. The shell carries index.html's
-// framing headers, so the pairing page gets its own back.
-if (precachesAppShell) {
+// Navigation is registered before the precache route. The shell lookup stays cache-only, so a
+// miss falls through to the network. The pairing and invite pages get their own framing headers.
+if (shellKey) {
+  // This entry belongs to this revision of the shell, but is not in any precache manifest.
+  // Workbox's activate cleanup removes it when a replacement worker takes over.
+  const staleKey = `${shellKey}${shellKey.includes('?') ? '&' : '?'}mindroom-shell-stale=1`;
+  const openPrecache = () => caches.open(precacheController.strategy.cacheName);
+  const shell = {
+    load: () => precacheController.matchPrecache('index.html'),
+    isStale: async () => Boolean(await (await openPrecache()).match(staleKey)),
+    setStale: async (stale: boolean) => {
+      const cache = await openPrecache();
+      if (stale) await cache.put(staleKey, new Response());
+      else await cache.delete(staleKey);
+    },
+  };
   registerRoute(
     new NavigationRoute(
       ({ request }) =>
-        fetchNavigationWithShellFallback(
-          request,
-          () => precacheController.matchPrecache('index.html'),
-          async () => {
-            const key = precacheController.getCacheKeyForURL('index.html');
-            if (!key) return;
-            const cache = await caches.open(precacheController.strategy.cacheName);
-            await cache.delete(key);
-          }
-        ).then((response) => withPageFraming(request.url, response)),
+        fetchNavigationWithShellFallback(request, shell).then((response) =>
+          withPageFraming(request.url, response)
+        ),
       { denylist: navigationFallbackDenylist }
     )
   );
 }
 // The development worker precaches nothing; it keeps what it serves for offline starts instead:
 // app pages (not the paths the shell never answers) and every file but the backends' answers.
-if (!precachesAppShell) {
+if (!shellKey) {
   registerRoute(
     ({ request, url }) =>
       request.method === 'GET' &&
@@ -217,7 +220,7 @@ if (!precachesAppShell) {
 }
 registerRoute(new PrecacheRoute(precacheController));
 // A build precaches only what a signed-in start needs; its other files are kept on first use.
-if (precachesAppShell) {
+if (shellKey) {
   registerRoute(
     ({ request }) => isBuildAssetRequest(request, self.location.href),
     ({ event }) => fetchBuildAsset(event)

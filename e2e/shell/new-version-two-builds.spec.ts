@@ -95,17 +95,20 @@ const shot = async (page: Page, name: string) => {
 
 /** Serves the first build, then `deploy()` puts the second in its place. */
 const withDeployment = async (
-  run: (origin: string, deploy: () => void) => Promise<void>,
+  run: (origin: string, deploy: () => void, disconnect: () => Promise<void>) => Promise<void>,
   options?: Parameters<typeof serveBuild>[1]
 ): Promise<void> => {
   let served = FIRST!;
   const server = await serveBuild(() => served, options);
+  let closing: Promise<void> | undefined;
+  const disconnect = () => (closing ??= server.close());
+  const deploy = () => {
+    served = second!;
+  };
   try {
-    await run(server.origin, () => {
-      served = second!;
-    });
+    await run(server.origin, deploy, disconnect);
   } finally {
-    await server.close();
+    await disconnect();
   }
 };
 
@@ -254,7 +257,7 @@ const reloadsPastStalledWorker = async (
   let deployed = false;
   let sawStall = false;
   await withDeployment(
-    (origin, deploy) =>
+    (origin, deploy, disconnect) =>
       onPage(origin, async (page) => {
         await page.clock.install();
         await deployToOpenPage(page, `${name}-stalled-${held.replace('.', '-')}`, () => {
@@ -272,11 +275,17 @@ const reloadsPastStalledWorker = async (
         const firstVersion = `version=${encodeURIComponent(versionOf(FIRST!))}`;
         expect(await controllerScript(page)).toContain(firstVersion);
 
-        // The old worker still controls this page, but has retired its stale shell.
+        // The old worker still controls this page, but goes to the server first.
         await page.reload();
         await expect.poll(() => runningEntry(page)).toBe(entryOf(second!));
         await expectSignedIn(page);
         expect(await controllerScript(page)).toContain(firstVersion);
+
+        // Cut off the build server itself: WebKit offline mode can fail before reaching the worker.
+        await disconnect();
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect.poll(() => runningEntry(page)).toBe(entryOf(FIRST!));
+        await expectSignedIn(page);
       }),
     {
       intercept: (request, _response, url) => {

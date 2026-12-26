@@ -102,6 +102,13 @@ describe('MindRoom runtime pages on a shared origin', () => {
   });
 });
 
+type LoadShell = Parameters<typeof fetchNavigationWithShellFallback>[1]['load'];
+const freshShell = (load: LoadShell) => ({
+  load,
+  isStale: vi.fn(async () => false),
+  setStale: vi.fn(async () => undefined),
+});
+
 describe('service worker navigation responses', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -119,9 +126,9 @@ describe('service worker navigation responses', () => {
     const loadCachedShell = vi.fn().mockResolvedValue(cachedResponse);
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchNavigationWithShellFallback(request, loadCachedShell)).resolves.toBe(
-      cachedResponse
-    );
+    await expect(
+      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell))
+    ).resolves.toBe(cachedResponse);
     expect(loadCachedShell).toHaveBeenCalledOnce();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -135,9 +142,9 @@ describe('service worker navigation responses', () => {
     const fetchMock = vi.fn().mockResolvedValue(redirectResponse);
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchNavigationWithShellFallback(request, loadCachedShell)).resolves.toBe(
-      redirectResponse
-    );
+    await expect(
+      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell))
+    ).resolves.toBe(redirectResponse);
     expect(fetchMock).toHaveBeenCalledWith(request, { cache: 'no-store' });
   });
 
@@ -148,13 +155,15 @@ describe('service worker navigation responses', () => {
     const redirectResponse = { ok: false, type: 'opaqueredirect' } as Response;
     const loadCachedShell = vi.fn().mockResolvedValue(new Response('cached shell'));
     const fetchMock = vi.fn().mockResolvedValue(redirectResponse);
+    const shell = freshShell(loadCachedShell);
+    shell.isStale.mockResolvedValue(true);
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchNavigationWithShellFallback(request, loadCachedShell)).resolves.toBe(
-      redirectResponse
-    );
+    await expect(fetchNavigationWithShellFallback(request, shell)).resolves.toBe(redirectResponse);
     expect(isAuthenticationRecoveryNavigation(request.url)).toBe(true);
-    expect(loadCachedShell).not.toHaveBeenCalled();
+    expect(shell.load).not.toHaveBeenCalled();
+    expect(shell.isStale).not.toHaveBeenCalled();
+    expect(shell.setStale).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledWith(request, {
       cache: 'no-store',
       signal: expect.any(AbortSignal),
@@ -177,9 +186,12 @@ describe('service worker navigation responses', () => {
     );
     const cachedShell = new Response('cached shell');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
-    await expect(fetchNavigationWithShellFallback(request, async () => cachedShell)).resolves.toBe(
-      cachedShell
-    );
+    await expect(
+      fetchNavigationWithShellFallback(
+        request,
+        freshShell(async () => cachedShell)
+      )
+    ).resolves.toBe(cachedShell);
   });
 
   it('keeps a cached shell available when the marked navigation stalls', async () => {
@@ -200,7 +212,10 @@ describe('service worker navigation responses', () => {
             })
         )
       );
-      const result = fetchNavigationWithShellFallback(request, async () => cachedShell);
+      const result = fetchNavigationWithShellFallback(
+        request,
+        freshShell(async () => cachedShell)
+      );
       await vi.advanceTimersByTimeAsync(5_000);
       await expect(result).resolves.toBe(cachedShell);
     } finally {
@@ -215,27 +230,30 @@ describe('service worker navigation responses', () => {
     const denied = new Response('Sign in required', { status: 403 });
     const loadCachedShell = vi.fn().mockResolvedValue(new Response('cached shell'));
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(denied));
-    await expect(fetchNavigationWithShellFallback(request, loadCachedShell)).resolves.toBe(denied);
+    await expect(
+      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell))
+    ).resolves.toBe(denied);
     expect(loadCachedShell).not.toHaveBeenCalled();
   });
 });
 
-describe('new-version navigations', () => {
+describe('server-first navigations', () => {
   const url = 'https://chat.example.com/home/room';
-  const markedRequest = new Request(`${url}?${NEW_VERSION_NAVIGATION_PARAM}=1`);
-  const oldEntry = '<script type="module" crossorigin src="/assets/index-old.js"></script>';
-  const newEntry = '<script type="module" crossorigin src="/assets/index-new.js"></script>';
-  const html = (body: string) =>
-    new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-  let shell: Response | undefined;
-  const loadCachedShell = async () => shell;
-  const forgetCachedShell = vi.fn(async () => {
-    shell = undefined;
-  });
+  const plain = new Request(url);
+  const marked = new Request(`${url}?${NEW_VERSION_NAVIGATION_PARAM}=1`);
+  let stale: boolean;
+  const shell = {
+    load: vi.fn<LoadShell>(),
+    isStale: vi.fn(async () => stale),
+    setStale: vi.fn(async (next: boolean) => {
+      stale = next;
+    }),
+  };
 
   beforeEach(() => {
-    shell = html(oldEntry);
-    forgetCachedShell.mockClear();
+    stale = false;
+    vi.clearAllMocks();
+    shell.load.mockImplementation(async () => new Response('old shell'));
   });
 
   afterEach(() => {
@@ -243,80 +261,82 @@ describe('new-version navigations', () => {
     vi.unstubAllGlobals();
   });
 
-  it('returns the new module entry and evicts the stale shell before a later plain navigation', async () => {
-    const updated = html(newEntry);
-    const fetchMock = vi.fn().mockResolvedValue(updated);
+  it('tries the server on later plain navigations, but keeps the old shell available offline', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('new shell'))
+      .mockResolvedValueOnce(new Response('new shell'))
+      .mockRejectedValueOnce(new TypeError('Offline'));
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await fetchNavigationWithShellFallback(
-      markedRequest,
-      loadCachedShell,
-      forgetCachedShell
-    );
-    expect(result).toBe(updated);
-    expect(await result.text()).toBe(newEntry);
-    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(markedRequest, {
+    expect(await (await fetchNavigationWithShellFallback(marked, shell)).text()).toBe('new shell');
+    expect(stale).toBe(true);
+    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('new shell');
+    expect(fetchMock).toHaveBeenNthCalledWith(2, plain, {
       cache: 'no-store',
       signal: expect.any(AbortSignal),
     });
-    expect(forgetCachedShell).toHaveBeenCalledOnce();
-    await fetchNavigationWithShellFallback(new Request(url), loadCachedShell, forgetCachedShell);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(stale).toBe(true);
   });
 
-  it.each([
-    ['the old module entry in changed HTML', () => html(`<title>New title</title>${oldEntry}`)],
-    ['a sign-in page', () => html('<script src="/signin.js"></script>')],
-    ['JSON', () => Response.json({ html: newEntry })],
-  ])('keeps the offline shell when the server sends %s', async (_label, respond) => {
-    const response = respond();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
-    await expect(
-      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
-    ).resolves.toBe(response);
-    expect(forgetCachedShell).not.toHaveBeenCalled();
+  it('returns to cache-first when the server sends the cached shell again', async () => {
+    stale = true;
+    const response = new Response('old shell');
+    const fetchMock = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchNavigationWithShellFallback(plain, shell)).resolves.toBe(response);
+    expect(stale).toBe(false);
+    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('does not turn a successful response into an error when cache storage refuses deletion', async () => {
-    const updated = html(newEntry);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(updated));
-    forgetCachedShell.mockRejectedValueOnce(new Error('Cache storage unavailable'));
-    await expect(
-      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
-    ).resolves.toBe(updated);
-    expect(forgetCachedShell).toHaveBeenCalledOnce();
+  it('serves the stale shell on a 502 without clearing the mark', async () => {
+    stale = true;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 })));
+
+    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(shell.setStale).not.toHaveBeenCalled();
   });
 
-  it('keeps the shell on a 502 or a transport failure', async () => {
+  it('still serves the cached shell if the staleness record cannot be read', async () => {
+    shell.isStale.mockRejectedValueOnce(new Error('Cache storage unavailable'));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns successful responses even when cache storage cannot read the shell or write the mark', async () => {
+    shell.load.mockRejectedValueOnce(new Error('Cache storage unavailable'));
+    shell.setStale.mockRejectedValueOnce(new Error('Cache storage unavailable'));
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response('Bad gateway', { status: 502 }))
-        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      vi.fn(async () => new Response('new shell'))
     );
-    await expect(
-      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
-    ).resolves.toBe(shell);
-    await expect(
-      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
-    ).resolves.toBe(shell);
-    expect(forgetCachedShell).not.toHaveBeenCalled();
+
+    expect(await (await fetchNavigationWithShellFallback(marked, shell)).text()).toBe('new shell');
+    expect(shell.setStale).not.toHaveBeenCalled();
+    expect(await (await fetchNavigationWithShellFallback(marked, shell)).text()).toBe('new shell');
+    expect(shell.setStale).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it.each([
     new Response('Sign in required', { status: 403 }),
     { ok: false, status: 0, type: 'opaqueredirect', body: null } as Response,
-  ])('passes through a denial or redirect without evicting the shell', async (response) => {
+  ])('passes through a denial or redirect without changing the mark', async (response) => {
+    stale = true;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
-    await expect(
-      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
-    ).resolves.toBe(response);
-    expect(forgetCachedShell).not.toHaveBeenCalled();
+    await expect(fetchNavigationWithShellFallback(plain, shell)).resolves.toBe(response);
+    expect(shell.setStale).not.toHaveBeenCalled();
   });
 
   it.each(['headers', 'body'])('falls back when the network %s stall', async (stall) => {
     vi.useFakeTimers();
+    stale = true;
     vi.stubGlobal(
       'fetch',
       vi.fn((_request: Request, { signal }: RequestInit) => {
@@ -338,34 +358,23 @@ describe('new-version navigations', () => {
         );
       })
     );
-    const result = fetchNavigationWithShellFallback(
-      markedRequest,
-      loadCachedShell,
-      forgetCachedShell
-    );
+    const result = fetchNavigationWithShellFallback(plain, shell);
     await vi.advanceTimersByTimeAsync(NETWORK_NAVIGATION_TIMEOUT_MS);
-    await expect(result).resolves.toBe(shell);
-    expect(forgetCachedShell).not.toHaveBeenCalled();
+    expect(await (await result).text()).toBe('old shell');
+    expect(shell.setStale).not.toHaveBeenCalled();
   });
 
-  it('passes through the result or failure when there is no shell', async () => {
-    shell = undefined;
-    const ok = html(newEntry);
+  it('passes through a server error or transport failure when there is no shell', async () => {
+    shell.load.mockResolvedValue(undefined);
     const unavailable = new Response('Bad gateway', { status: 502 });
     const offline = new TypeError('Failed to fetch');
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(ok)
-        .mockResolvedValueOnce(unavailable)
-        .mockRejectedValueOnce(offline)
+      vi.fn().mockResolvedValueOnce(unavailable).mockRejectedValueOnce(offline)
     );
-    const navigate = () =>
-      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell);
-    await expect(navigate()).resolves.toBe(ok);
-    await expect(navigate()).resolves.toBe(unavailable);
-    await expect(navigate()).rejects.toBe(offline);
-    expect(forgetCachedShell).not.toHaveBeenCalled();
+
+    await expect(fetchNavigationWithShellFallback(marked, shell)).resolves.toBe(unavailable);
+    await expect(fetchNavigationWithShellFallback(marked, shell)).rejects.toBe(offline);
+    expect(shell.setStale).not.toHaveBeenCalled();
   });
 });
