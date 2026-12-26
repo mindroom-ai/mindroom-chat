@@ -301,7 +301,7 @@ const setMessages = (change: Partial<CommandPaletteMessages>) => {
   messageState.current = { ...messageState.current, ...change };
 };
 
-const messageHit = (n: number) => ({
+const hit = (n: number) => ({
   id: `message:!general:example.org:$hit${n}`,
   kind: 'message' as const,
   senderName: 'Alice',
@@ -309,8 +309,9 @@ const messageHit = (n: number) => ({
   snippet: `walrus sighting number ${n}`,
   highlights: ['walrus'],
   timestamp: 1_700_000_000_000 + n,
-  openRecall: vi.fn(async () => true),
 });
+const messageHit = (n: number) => ({ ...hit(n), onSelect: vi.fn() });
+const downloadedHit = (n: number) => ({ ...hit(n), openRecall: vi.fn(async () => true) });
 
 // What the user directory reports, changed the same way.
 const peopleState: { current: CommandPalettePeople } = { current: { status: 'idle', items: [] } };
@@ -648,17 +649,20 @@ describe('CommandPalette', () => {
   });
 
   it('highlights the first hit when results arrive on an empty Messages tab', async () => {
-    const renderer = renderPalette({ initialTab: 'messages' });
+    const requestClose = vi.fn();
+    const props = { initialTab: 'messages' as const, requestClose };
+    const renderer = renderPalette(props);
     setMessages({ status: 'loading' });
     await type(renderer, 'walrus');
     expect(getOptions(renderer)).toHaveLength(0);
     expect(getInput(renderer).props['aria-activedescendant']).toBeUndefined();
 
     setMessages({ status: 'done', items: [messageHit(1), messageHit(2)] });
-    await act(async () => renderer.update(paletteElement({ initialTab: 'messages' })));
+    await act(async () => renderer.update(paletteElement(props)));
     expect(selectedId(renderer)).toBe('message:!general:example.org:$hit1');
     await press(renderer, 'Enter');
-    expect(messageState.current.items[0]?.openRecall).toHaveBeenCalledOnce();
+    expect(messageState.current.items[0]?.onSelect).toHaveBeenCalledOnce();
+    expect(requestClose).toHaveBeenCalledOnce();
   });
 
   it('lists a thread once on a tab: All drops its title hit beside its row, Messages keeps it', async () => {
@@ -709,7 +713,7 @@ describe('CommandPalette', () => {
     expect(selectedId(renderer)).toBe(reply.id);
     await press(renderer, 'ArrowDown');
     await press(renderer, 'Enter');
-    expect(other.openRecall).toHaveBeenCalledOnce();
+    expect(other.onSelect).toHaveBeenCalledOnce();
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
@@ -755,7 +759,7 @@ describe('CommandPalette', () => {
       await type(renderer, 'blue spark');
       expect(optionIds(renderer)[0]).toBe(phrase.id);
       await press(renderer, 'Enter');
-      expect(phrase.openRecall).toHaveBeenCalledOnce();
+      expect(phrase.onSelect).toHaveBeenCalledOnce();
     }
   );
 
@@ -804,7 +808,7 @@ describe('CommandPalette', () => {
   );
 
   it.each([false, true])('pins See all results only when chosen (%s)', async (chosen) => {
-    const reply = messageHit(1);
+    const reply = downloadedHit(1);
     let items: (typeof reply)[] = [];
     const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
     setMessages({ status: 'done' });
@@ -823,7 +827,7 @@ describe('CommandPalette', () => {
   it.each([false, true])(
     'gives Related Enter unless See all results was chosen (%s)',
     async (chosen) => {
-      const reply = { ...messageHit(1), related: true };
+      const reply = { ...downloadedHit(1), related: true };
       let items: (typeof reply)[] = [];
       const props = { initialTab: 'messages' as const, useRecall: () => ({ items, ready: true }) };
       setMessages({ status: 'done' });
@@ -1523,7 +1527,7 @@ describe('CommandPalette pages and rows that keep it open', () => {
   it('shows slow downloaded hits after going back, without stealing Enter from the action', async () => {
     vi.useFakeTimers();
     try {
-      const reply = { ...messageHit(1), snippet: 'new theme for the release' };
+      const reply = { ...downloadedHit(1), snippet: 'new theme for the release' };
       let ready = true;
       const props = {
         useRecall: ({ text }: RecallQuery, enabled: boolean) =>
@@ -1877,7 +1881,7 @@ it('inserts a late whole phrase above a longer word without stealing Enter', asy
     recallRank: { key: 'whole', ts: 1, tier: 5, score: 0, start: 0 },
   };
   const prefix = {
-    ...messageHit(2),
+    ...downloadedHit(2),
     snippet: 'blue sparkle',
     recallRank: { key: 'prefix', ts: 2, tier: 4, score: 0, start: 0 },
   };
@@ -1928,7 +1932,7 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
   await act(async () => view.update(paletteElement(props)));
   expect(selectedId(view)).toBeUndefined();
   await press(view, 'Enter');
-  expect(other.openRecall).not.toHaveBeenCalled();
+  expect(other.onSelect).not.toHaveBeenCalled();
   await press(view, 'ArrowDown');
   expect(selectedId(view)).toBe(other.id);
 });

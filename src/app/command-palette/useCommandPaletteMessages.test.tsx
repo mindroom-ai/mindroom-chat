@@ -436,6 +436,53 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
   });
 
+  it.each(['Blue spark', 'New harbor'])(
+    'matches %s against the newest title revision',
+    async (query) => {
+      const titleContent = (summary: string) => ({
+        msgtype: 'm.notice',
+        body: summary,
+        'io.mindroom.thread_summary': { version: 1, summary },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+      const title = hitOf('$notice', 'Blue spark', titleContent('Blue spark'));
+      storeThreadSummaryInState('test-session', ROOM, '$root', {
+        summaryText: 'Old harbor',
+        eventId: '$known',
+        eventTs: title.result.origin_server_ts + 1,
+      });
+      const edited = hitOf('$notice', 'Blue spark', title.result.content, {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$title-edit',
+            sender: title.result.sender,
+            origin_server_ts: title.result.origin_server_ts + 2,
+            content: { 'm.new_content': titleContent('New harbor') },
+          },
+        },
+      });
+      const { result } = renderMessages(`"${query}"`);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(edited)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
+        query === 'New harbor' ? [query] : []
+      );
+      if (query === 'New harbor') {
+        result.current.items[0]?.onSelect();
+        expect(openResult).toHaveBeenCalledWith(
+          ROOM,
+          { mainEventId: '$notice', threadRootId: '$root', threadTitle: true },
+          { authorize: expect.any(Function) }
+        );
+        const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
+        expect(authorize()).toBe(true);
+        act(() => recordRedaction('$title-edit'));
+        expect(authorize()).toBe(false);
+      }
+    }
+  );
+
   it('resolves sync/async m.replace replies, negative-caches standalone edits, and retries 503s', async () => {
     setIndex(
       [makeEntry('$rA', 'Loaded'), makeEntry('$rB', 'Indexed'), makeEntry('$rC', 'Fetched')],
@@ -461,7 +508,7 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(client.fetchRoomEvent).toHaveBeenCalledTimes(2));
     const names = (h: typeof first) => h.result.current.items.map((i) => i.threadName);
     expect(names(first)).toEqual(['Loaded', 'Indexed', undefined, undefined]);
-    await first.result.current.items[0]?.openRecall();
+    first.result.current.items[0]?.onSelect();
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$repA', threadRootId: '$rA' },
@@ -485,7 +532,7 @@ describe('useCommandPaletteMessages', () => {
     );
     await waitFor(() => expect(result.current.items).toHaveLength(2));
     expect(result.current.items.map((i) => i.threadName)).toEqual(['Harbor roadmap', '']);
-    await result.current.items[1]?.openRecall();
+    result.current.items[1]?.onSelect();
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$rU', threadRootId: '$rU' },
@@ -633,6 +680,48 @@ it('filters a cached server copy when a redaction arrives for an unloaded event'
   await waitFor(() => expect(view.result.current.items).toHaveLength(1));
   act(() => recordRedaction('$vanished'));
   expect(view.result.current.items).toHaveLength(0);
+});
+
+it('withdraws and revokes a server title, but not a reply, when its root is redacted', async () => {
+  const rootId = '$removed-title-root';
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+  const { result } = await searchHits(
+    responseOf(
+      hitOf('$notice', 'Walrus title', {
+        ...relation,
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1 },
+      }),
+      hitOf('$reply', 'Walrus reply', relation)
+    )
+  );
+  const titleId = recallTargetKey('title', ROOM, rootId);
+  const replyId = recallTargetKey('message', ROOM, '$reply');
+  const ids = () => result.current.items.map(({ id }) => id);
+  await waitFor(() => expect(ids()).toEqual([titleId, replyId]));
+  const checks = result.current.items.map((row) => {
+    row.onSelect();
+    return openResult.mock.lastCall?.[2].authorize as () => boolean;
+  });
+  expect(checks.map((authorize) => authorize())).toEqual([true, true]);
+  act(() => recordRedaction(rootId));
+  expect(ids()).toEqual([replyId]);
+  expect(checks.map((authorize) => authorize())).toEqual([false, true]);
+});
+
+it('starts opening a server hit without waiting for the event fetch', async () => {
+  openResult.mockReturnValueOnce(new Promise<boolean>(() => {}));
+  const { result } = await searchHits(responseWith('$slow', 'Walrus reply'));
+  await waitFor(() => expect(result.current.items).toHaveLength(1));
+  const row = result.current.items[0]!;
+  expect(row).toMatchObject({ onSelect: expect.any(Function) });
+  expect(row).not.toHaveProperty('openRecall');
+  expect(row.onSelect()).toBeUndefined();
+  expect(openResult).toHaveBeenCalledWith(
+    ROOM,
+    { mainEventId: '$slow' },
+    { authorize: expect.any(Function) }
+  );
 });
 
 it('withdraws the text of a bundled edit when the edit is redacted', async () => {

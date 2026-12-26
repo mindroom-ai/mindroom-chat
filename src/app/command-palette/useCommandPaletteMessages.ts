@@ -107,7 +107,7 @@ export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
 export type CommandPaletteMessages = {
   status: CommandPaletteMessageStatus;
   /** The first page of hits for the current text, newest first; never an older text's hits. */
-  items: (CommandPaletteMessageItem & { openRecall: () => Promise<boolean> })[];
+  items: (CommandPaletteMessageItem & { onSelect: () => void })[];
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
   /** Opens the full message search page for `term`. */
@@ -205,6 +205,20 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
             seen.set(editKey, fetchIdx);
           }
         }
+        const { content, edit } = getSearchResultRevision(event);
+        let cached: { title?: string; tier: number; snippet: string } | undefined;
+        const preview = (title?: string) => {
+          if (cached && cached.title === title) return cached;
+          const body = typeof content?.body === 'string' ? trimReplyFromBody(content.body) : '';
+          const tier = recallTextTier(query, title || body, title !== undefined);
+          const anchors =
+            findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : page.highlights;
+          const snippet =
+            title ||
+            (tier || !query.strict ? getPlainSnippet(event, content, body, anchors, t) : '');
+          cached = { title, tier, snippet };
+          return cached;
+        };
         return {
           roomId,
           room,
@@ -214,12 +228,14 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           sync,
           fetchIdx,
           editedAway,
-          ...getSearchResultRevision(event),
+          content,
+          edit,
+          preview,
         };
       });
     });
     return { syncHits: hits, editFetches: fetches };
-  }, [client, page, sessionId, summaryMaps, threadIndex]);
+  }, [client, page, query, sessionId, summaryMaps, t, threadIndex]);
 
   const editData = useQueries({
     queries: editFetches.map(([roomId, eventId]) => ({
@@ -259,27 +275,26 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       content,
       edit,
       editedAway,
+      preview,
     } of syncHits) {
       if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) continue;
+      const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
+      const rootId = sync.threadRootId ?? placement?.threadRootId;
+      const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
       const authorize = () =>
         recallRoomVisible(client, room) &&
         !client.isUserIgnored(event.sender) &&
         !event.unsigned?.redacted_because &&
         !edit?.unsigned?.redacted_because &&
-        ![event.event_id, target.mainEventId, edit?.event_id].some(
+        ![event.event_id, target.mainEventId, edit?.event_id, isTitle ? rootId : undefined].some(
           (id) =>
             id &&
             (isKnownRedactedEventId(room, id) ||
               (sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)))
         );
-      if (!authorize()) continue;
-      const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
-      const rootId = sync.threadRootId ?? placement?.threadRootId;
-      const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
-      if (editedAway && !isTitle) continue;
+      if ((editedAway && !isTitle) || !authorize()) continue;
       const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
       const entry = key ? threadIndex.entries.get(key) : undefined;
-      const info = entry?.threadRecord.presentation.summaryInfo;
       const title =
         rootId && key
           ? resolveSearchThreadTitle(
@@ -287,30 +302,26 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
               rootHits.get(key),
               rootId,
               summaries,
-              info,
-              isTitle ? event : undefined
+              entry?.threadRecord.presentation.summaryInfo,
+              isTitle ? { ...event, content } : undefined
             )
           : '';
       const { mainEventId: id } = target;
       const openTarget: SearchResultOpenTarget = rootId
         ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
         : target;
-      const rowId = recallTargetKey(
-        isTitle && rootId ? 'title' : 'message',
-        roomId,
-        isTitle && rootId ? rootId : id
-      );
+      const rowId =
+        isTitle && rootId
+          ? recallTargetKey('title', roomId, rootId)
+          : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
-      const body = typeof content?.body === 'string' ? trimReplyFromBody(content.body) : '';
-      const text = (isTitle && title) || body;
-      const tier = recallTextTier(query, text, isTitle);
+      const { tier, snippet } = preview(isTitle ? (title ?? '') : undefined);
       if (query.strict && !tier) continue;
-      const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',
         recallRank: { key: rowId, start: 0, ts: event.origin_server_ts, tier, score: 0 },
-        openRecall: () => open(roomId, openTarget, { authorize }),
+        onSelect: () => void open(roomId, openTarget, { authorize }),
         senderName:
           getMemberDisplayName(room, event.sender) ??
           getMxIdLocalPart(event.sender) ??
@@ -320,7 +331,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           rootId && !isTitle
             ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
             : undefined,
-        snippet: (isTitle && title) || getPlainSnippet(event, content, body, anchors, t),
+        snippet,
         highlights,
         timestamp: event.origin_server_ts,
       });
