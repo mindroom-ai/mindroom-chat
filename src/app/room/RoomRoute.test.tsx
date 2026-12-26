@@ -10,7 +10,7 @@ import { useRoom } from '../matrix/hooks/useRoom';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH } from '../routes/paths';
-import { getDirectRoomPath, getHomeRoomPath } from '../routes/pathUtils';
+import { getDirectRoomPath, getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { RoomRoute } from './RoomRoute';
 
@@ -180,8 +180,8 @@ describe('RoomRoute', () => {
 
   it('binds a pending destination to the server-resolved room without changing its source', async () => {
     const store = createStore();
-    const path = getHomeRoomPath(ALIAS);
     const params = { room: ALIAS, thread: '$addressed' };
+    const path = withSearchParam(getHomeRoomPath(ALIAS), { threadId: params.thread });
     const source = { roomId: '!origin:example.org', threadId: '$draft' };
     const destination = resolveDestination('room/dialog/invite', params);
     if (!destination.ok) throw new Error(destination.code);

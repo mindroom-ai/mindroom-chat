@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { ClientConfig } from '../config/useClientConfig';
 import { isRecord } from '../lib/isRecord';
 import { isPluginEnabled } from './pluginDeploymentConfig';
-import { pluginNamespace } from './pluginTranslations';
+import { pluginLabelResolver, pluginNamespace } from './pluginTranslations';
 import type { RegisteredPlugin } from './registry';
 
 export type PluginRailTabState = {
@@ -63,17 +63,11 @@ export const usePluginRailTabs = (
   // A new `t` with each change of language and each plugin's strings that arrive.
   const { t, i18n } = useTranslation(enabled.map(({ id }) => pluginNamespace(id)) as never);
   return useMemo(() => {
-    const translate = t as unknown as (key: string, options: never) => unknown;
     return enabled.flatMap(({ id, tag, railTabs, pages }) => {
-      const options = { ns: pluginNamespace(id), nsSeparator: false, returnObjects: true } as never;
-      // Look up the key first so fallback text is not evaluated as an i18next template.
-      const resolveText = (key: string): string => {
-        const text = i18n.exists(key, options) && translate(key, options);
-        return typeof text === 'string' ? text : key;
-      };
+      const resolveText = pluginLabelResolver(id, i18n, t);
       return railTabs.map((tab): RegisteredRailTab => {
         const path = tab.path ?? '';
-        const page = pages?.find((entry) => entry.path === path);
+        const page = pages.find((entry) => entry.path === path);
         const destination = page && getPluginPageDestination(id, page);
         return {
           destination: destination ? { id: destination } : { excluded: 'ephemeral' },

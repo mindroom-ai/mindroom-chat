@@ -1,28 +1,7 @@
-import { useSettingValue } from '../preferences/useSettingValue';
-import {
-  pendingRoomDestinationAtom,
-  destinationNoticeAtom,
-  useDestinationNavigator,
-  type RoomDestinationHost,
-} from '../navigation/destinationContext';
-import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
-import {
-  openRoomDestinationDialog,
-  roomDestinationDialogAtom,
-} from '../navigation/roomDestinationDialogs';
-import { RoomDestinationDialogs } from './RoomDestinationDialogs';
-import {
-  destinationReasonKey,
-  type DestinationBinding,
-  type DestinationRequest,
-  type ResolvedDestination,
-} from '../destinations/destinationRegistry';
-import { chatUiActionToDestination, readChatUiAction } from '../matrix/protocol/chatUiProtocol';
-import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
-import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
-import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
-import { useOffersSubRooms } from '../matrix/state/subRooms';
-import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
+import { pendingRoomDestinationAtom, useDestinationNavigator } from '../navigation/destinationContext';
+import { destinationReasonKey, type DestinationBinding } from '../destinations/destinationRegistry';
+import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
+import { useRoomDestinations } from './useRoomDestinations';
 import {
   type CSSProperties,
   type ReactNode,
@@ -115,11 +94,7 @@ import { useRoomAgentServers } from '../computer/useAgentServers';
 import { useRoomComputer } from '../computer/useRoomComputer';
 import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
 import { UnsavedAnswersContext, createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
-import {
-  useComputerShown,
-  useConversationCanvases,
-  useOpenCanvasById,
-} from '../canvas/canvasIndex';
+import { useComputerShown, useConversationCanvases } from '../canvas/canvasIndex';
 import { ChatUiActionContext, useChatUiActions } from '../ui-actions/ChatUiActionProvider';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import type { RoomViewHeaderProps } from './RoomViewHeader';
@@ -393,7 +368,6 @@ function RoomContent() {
     navigateRoom(roomId, undefined, { replace: true });
   }, [navigatePath, navigateRoom, roomId]);
   const destinations = useDestinationNavigator();
-  const { registerRoom } = destinations;
   const desktopAccessAvailable = isDesktopAccessAvailable();
   const offersMacApp = useOffersMacApp();
   const candidateMembers = useMemo(
@@ -1153,160 +1127,39 @@ function RoomContent() {
   const controlling = computerOpen && computer.interaction.locked;
   const controlledAgent = computer.interaction.agentUserId;
   const powerLevels = usePowerLevels(room);
-  const permissions = useRoomPermissions(useRoomCreators(room), powerLevels);
-  const subRoomRefusal = useListRoomsRefusal(room);
-  const offersSubRooms = useOffersSubRooms(room);
-  const developerTools = useSettingValue(settingsAtom, 'developerTools');
-  const pinCount = usePinnedEventIds(room).length;
-  const findComputer = (target: ResolvedDestination, intent: DestinationRequest) => {
-    const name = intent.initiator === 'agent' ? intent.senderAgentUserId : target.params.agent;
-    if (!name) return computerTarget.agents[0];
-    return computerTarget.agents.find(
-      (agent) =>
-        agent.userId === name ||
-        agent.userId.split(':')[0] === `@${name}` ||
-        agent.userId.split(':')[0] === `@mindroom_${name}`
-    );
-  };
-  const canvasId = (target: ResolvedDestination) =>
-    target.params.eventId ?? conversationCanvases[0]?.canvasId;
-  const validCanvas = (id: string | undefined, event: MatrixEvent | undefined) =>
-    event &&
-    event.getId() === id &&
-    readChatUiAction(event, ownUserId, room)?.action === 'show_canvas';
-  // Discard a late canvas fetch if another conversation or panel has taken its place.
-  const panelContext = [
-    conversation,
-    openCanvasId ?? '',
-    secondShown ?? '',
-    ...panels.filter((panel) => panel.open).map((panel) => panel.id),
-  ].join('\n');
-  const loadCanvas = useOpenCanvasById(
-    client,
+  const destinationDialog = useRoomDestinations({
     room,
-    panelContext,
-    (event, intent: DestinationRequest) => {
-      if (event) destinations.open({ ...intent, canvasEvent: event });
-      else store.set(destinationNoticeAtom, 'unavailable');
-    }
-  );
-  const findPlugin = (target: ResolvedDestination) =>
-    target.plugin &&
-    pluginPanels.find((panel) => {
-      const binding = getRoomSidePanelBinding(panel);
-      return 'id' in binding && binding.id === target.id;
-    });
-  const evaluate: RoomDestinationHost['evaluate'] = (target, intent) => {
-    if (target.id === 'room/panel/computer' && !findComputer(target, intent)) return 'unavailable';
-    if (
-      target.id === 'room/panel/canvas' &&
-      (!canvasEnabled ||
-        inCall ||
-        !canvasId(target) ||
-        (intent.canvasEvent && !validCanvas(canvasId(target), intent.canvasEvent)))
-    )
-      return 'unavailable';
-    if (target.id === 'room/panel/workflow' && !workflowPanel.run) return 'unavailable';
-    if (target.id === 'room/panel/subagents' && !hasMindroomAgents) return 'unavailable';
-    if (target.definition.kind === 'plugin_panel' && !findPlugin(target))
-      return 'pluginUnavailable';
-    if (
-      (target.id === 'room/settings/mindroom' ||
-        target.id === 'room/dialog/triggers' ||
-        target.id === 'room/dialog/schedules') &&
-      !hasMindroomAgents
-    )
-      return 'unavailable';
-    if (target.id === 'room/settings/developer-tools' && !developerTools) return 'unavailable';
-    if (target.id === 'room/dialog/pins' && !pinCount) return 'unavailable';
-    if (target.id === 'room/dialog/invite' && !permissions.action('invite', ownUserId))
-      return 'permission';
-    if (target.id === 'room/dialog/new-sub-room' && (!offersSubRooms || subRoomRefusal))
-      return 'permission';
-    return undefined;
-  };
-  const open: RoomDestinationHost['open'] = (target, intent) => {
-    if (
-      openRoomSettingsDestination(store, roomId, target) ||
-      openRoomDestinationDialog(store, roomId, target, intent.opener)
-    )
-      return;
-    if (target.definition.kind === 'plugin_panel') {
-      const panel = findPlugin(target);
-      if (panel) openPluginPanel(panel.id, undefined);
-      return;
-    }
-    switch (target.id) {
-      case 'room/panel/members':
-        request('members', () => setMembersOpen(true));
-        break;
-      case 'room/panel/computer': {
-        const agent = findComputer(target, intent);
-        if (intent.initiator !== 'agent' && !target.params.agent) {
-          if (!computer.open) request('computer', toggleComputer);
-        } else if (agent) request('computer', () => showComputer(agent.userId));
-        break;
-      }
-      case 'room/panel/subagents':
-        request('subagents', subagents.show);
-        break;
-      case 'room/panel/canvas': {
-        const id = canvasId(target);
-        if (intent.canvasEvent) showCanvas(intent.canvasEvent, intent.fillCanvas);
-        else if (id) loadCanvas(id, { ...intent, params: { ...target.params, eventId: id } });
-        break;
-      }
-      case 'room/panel/workflow':
-        setLayout('workflow', 'beside');
-        break;
-      default:
-        store.set(destinationNoticeAtom, 'unavailable');
-    }
-  };
-  const handlers = useLatestRef({ evaluate, open });
-  useLayoutEffect(
-    () =>
-      registerRoom({
-        roomId,
-        threadId,
-        controlling,
-        controlledAgent,
-        evaluate: (target, intent) => handlers.current.evaluate(target, intent),
-        open: (target, intent) => handlers.current.open(target, intent),
-      }),
-    [registerRoom, roomId, threadId, controlling, controlledAgent, handlers]
-  );
-  const pendingDestination = useAtomValue(pendingRoomDestinationAtom);
-  useEffect(() => {
-    if (!routeReady || !pendingDestination || !('destination' in pendingDestination)) return;
-    // A route to another thread of the mounted room may not have committed yet.
-    if (pendingDestination.roomId !== roomId || pendingDestination.threadId !== routedThreadId)
-      return;
-    if (store.get(pendingRoomDestinationAtom) !== pendingDestination) return;
-    store.set(pendingRoomDestinationAtom, undefined);
-    const denial =
-      pendingDestination.threadId !== threadId
-        ? 'roomUnavailable'
-        : destinations.evaluate(pendingDestination.request);
-    if (denial) store.set(destinationNoticeAtom, denial);
-    else handlers.current.open(pendingDestination.destination, pendingDestination.request);
-  }, [
-    destinations,
-    handlers,
-    pendingDestination,
-    roomId,
-    routeReady,
-    routedThreadId,
-    store,
     threadId,
-  ]);
-  useEffect(
-    () => () => {
-      if (store.get(roomDestinationDialogAtom)?.roomId === roomId)
-        store.set(roomDestinationDialogAtom, undefined);
+    routedThreadId,
+    routeReady,
+    hasMindroomAgents,
+    classic: viewMode === 'classic',
+    powerLevels,
+    panels,
+    request,
+    showWorkflow: workflowPanel.run ? () => setLayout('workflow', 'beside') : undefined,
+    computer: {
+      agents: computerTarget.agents,
+      open: computer.open,
+      controlling,
+      controlledAgent,
+      toggle: toggleComputer,
+      show: showComputer,
     },
-    [store, roomId]
-  );
+    canvas: {
+      enabled: canvasEnabled,
+      inCall,
+      firstId: conversationCanvases[0]?.canvasId,
+      // A later panel or conversation choice wins over any late canvas fetch.
+      loadContext: [
+        conversation,
+        openCanvasId ?? '',
+        secondShown ?? '',
+        ...panels.filter((panel) => panel.open).map((panel) => panel.id),
+      ].join('\n'),
+      show: showCanvas,
+    },
+  });
 
   const unavailable = useCallback(
     (action: ChatUiAction): string | undefined => {
@@ -1712,7 +1565,7 @@ function RoomContent() {
 
   return (
     <PowerLevelsContextProvider value={powerLevels}>
-      <RoomDestinationDialogs room={room} threadId={threadId} />
+      {destinationDialog}
       <ChatUiActionContext value={timelineUiActions}>
         <PluginPanelControlsContext value={pluginPanelControls}>
           <SecondThreadContext value={secondThread}>

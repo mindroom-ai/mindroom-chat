@@ -34,18 +34,13 @@ export function RoomMindroomPage({
   const renderTile = (definition: RoomSettingDefinition) => {
     switch (definition.kind) {
       case 'choice':
-        return <RoomChoiceSettingTile key={definition.key} room={room} definition={definition} />;
+        return <RoomChoiceSettingTile room={room} definition={definition} />;
       case 'model':
         return (
-          <RoomModelSettingTile
-            key={definition.key}
-            room={room}
-            definition={definition}
-            catalog={catalog}
-          />
+          <RoomModelSettingTile room={room} definition={definition} catalog={catalog} />
         );
       case 'text':
-        return <RoomTextSettingTile key={definition.key} room={room} definition={definition} />;
+        return <RoomTextSettingTile room={room} definition={definition} />;
     }
   };
 

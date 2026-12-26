@@ -21,7 +21,7 @@ import { Room } from 'matrix-js-sdk';
 import { type Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import * as threadIndicatorCss from '../messages/ThreadIndicator.css';
-import { useOpenDestination } from '../navigation/destinationContext';
+import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { TriggersIcon } from '../triggers/TriggersIcon';
 import {
@@ -511,7 +511,7 @@ export function ThreadContextBanner({
   // A compact banner leaves the tags and the pin to More, so the whole title has the room.
   const hasTags = !compact && headerModel.displayTags.length > 0;
   const hasScheduled = !!(headerModel.bannerScheduledText && headerModel.scheduledLabel);
-  const openDestination = useOpenDestination();
+  const openTriggers = useOpenRoomTriggers();
   const { triggers } = useRoomTriggers(room);
   const triggerNow = useSnoozeNow(
     activeThreadTriggerExpiryTimes(triggers, room.roomId, threadRootId)
@@ -800,15 +800,11 @@ export function ThreadContextBanner({
                           title={triggerLabel}
                           aria-label={t('thread.triggers.openDialog', { triggers: triggerLabel })}
                           onClick={(event) =>
-                            openDestination({
-                              destination: 'room/dialog/triggers',
-                              source: { roomId: room.roomId },
-                              params:
-                                activeTriggers.length === 1
-                                  ? { triggerId: activeTriggers[0]!.triggerId }
-                                  : undefined,
-                              opener: event.currentTarget,
-                            })
+                            openTriggers(
+                              room.roomId,
+                              event.currentTarget,
+                              activeTriggers.length === 1 ? activeTriggers[0]?.triggerId : undefined
+                            )
                           }
                         >
                           <Icon size="50" src={TriggersIcon} aria-hidden="true" />

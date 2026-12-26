@@ -79,7 +79,20 @@ export function RoomRoute({
       if ('destination' in pending) store.set(destinationNoticeAtom, 'roomUnavailable');
     } else if ('destination' in pending) {
       if (roomId && pending.roomId === roomIdOrAlias && roomId !== roomIdOrAlias) {
-        store.set(pendingRoomDestinationAtom, { ...pending, roomId });
+        // Use the address that actually mounted for both the open and its revalidation.
+        // The originating room/thread, including authenticated agent scope, does not change.
+        store.set(pendingRoomDestinationAtom, {
+          ...pending,
+          roomId,
+          destination: {
+            ...pending.destination,
+            params: { ...pending.destination.params, room: roomId },
+          },
+          request: {
+            ...pending.request,
+            params: { ...pending.request.params, room: roomId },
+          },
+        });
       } else if (pending.roomId !== roomId) store.set(pendingRoomDestinationAtom, undefined);
     }
   }, [key, resolving, showsRoom, store, roomId, roomIdOrAlias]);

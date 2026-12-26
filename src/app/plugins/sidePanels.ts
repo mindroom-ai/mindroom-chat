@@ -6,7 +6,7 @@ import type { ClientConfig } from '../config/useClientConfig';
 import { isRecord } from '../lib/isRecord';
 import { PLACEMENTS, type HeaderAction } from './headerActions';
 import { isPluginEnabled } from './pluginDeploymentConfig';
-import { pluginNamespace } from './pluginTranslations';
+import { pluginLabelResolver, pluginNamespace } from './pluginTranslations';
 import type { RegisteredPlugin } from './registry';
 
 /** The placements a plugin may give a side panel's toggle: a header action's, `row` and `none`. */
@@ -132,20 +132,14 @@ export const usePluginSidePanels = (
   // A new `t` with each change of language and each plugin's strings that arrive.
   const { t, i18n } = useTranslation(enabled.map(({ id }) => pluginNamespace(id)) as never);
   return useMemo(() => {
-    // The app's typed keys and namespaces cover its own catalog only.
-    const translate = t as unknown as (key: string, options: never) => unknown;
     return enabled.flatMap(({ id, tag, sidePanels }) => {
-      // Only the plugin's own strings: a label's `:` names no other namespace, and a group of
-      // strings comes back as such.
-      const options = { ns: pluginNamespace(id), nsSeparator: false, returnObjects: true } as never;
+      const resolveText = pluginLabelResolver(id, i18n, t);
       return sidePanels.map((panel) => {
-        // Looked up first, as i18next would read a label that is no key as a template (`$t(…)`).
-        const text = i18n.exists(panel.label, options) && translate(panel.label, options);
         return {
           ...panel,
           id: `${id}/${panel.id}`,
           tag,
-          label: typeof text === 'string' ? text : panel.label,
+          label: resolveText(panel.label),
         };
       });
     });

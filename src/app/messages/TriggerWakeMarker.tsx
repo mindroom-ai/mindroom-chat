@@ -47,7 +47,7 @@ import {
   makeMentionCustomProps,
   renderMatrixMention,
 } from './html/react-custom-html-parser';
-import { useOpenDestination } from '../navigation/destinationContext';
+import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
 import { getRenderableLongTextSource } from './content/renderableLongText';
 import { useResolvedMessageContent } from './content/useResolvedMessageContent';
@@ -269,7 +269,7 @@ export function TriggerWakeDetails({
   const client = useOptionalMatrixClient();
   const currentRoom = useRoomOptionally();
   const inRouter = useInRouterContext();
-  const openDestination = useOpenDestination();
+  const openTriggers = useOpenRoomTriggers();
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
@@ -287,12 +287,7 @@ export function TriggerWakeDetails({
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
           onClick={(event) =>
-            openDestination({
-              destination: 'room/dialog/triggers',
-              source: { roomId },
-              params: { triggerId },
-              opener: event.currentTarget,
-            })
+            openTriggers(roomId, event.currentTarget, triggerId)
           }
         >
           {label}

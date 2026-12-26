@@ -30,7 +30,7 @@ import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
-import { useOffersSubRooms, useParentRooms } from '../matrix/state/subRooms';
+import { useParentRooms } from '../matrix/state/subRooms';
 import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
 import { knownPreviewName } from '../rooms/roomPreviewName';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
@@ -53,6 +53,13 @@ import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
 import { useMindroomDeploymentRoute } from '../computer/useMindroomDeploymentRoute';
 import { hasJoinedRoutingAgent } from '../computer/useRoomMindroomServer';
 import { TakeOffParentEntry } from './TakeOffParentEntry';
+import {
+  openRoomActionDestination,
+  ROOM_ACTION_DIALOGS,
+  type RoomActionDialogId,
+  useNewSubRoomAvailability,
+  useRoomInviteAllowed,
+} from './roomActionDialogs';
 import type { RoomActionDialog } from './useRoomActionDialog';
 
 // Each room row has a menu: its dialogs load the first time someone opens one.
@@ -67,8 +74,10 @@ export type RoomActionProps = {
   spaceId?: string;
   /** The immediate space listing this row in the sidebar; offers `Remove from <space>` when permitted. */
   removeFromSpaceId?: string;
-  /** The thread open in the room (the room header's menu), which Jump to Time stays in. */
+  /** The thread whose header owns this menu, so Jump to Time stays in that conversation. */
   threadId?: string;
+  /** The menu button, if the menu was opened from a button. */
+  opener?: HTMLButtonElement;
   /** The side an entry's own menu opens on (the notification modes), away from the screen edge. */
   submenuSide: 'Left' | 'Right';
   /** Closes the room menu. */
@@ -164,47 +173,43 @@ function ToolCallsEntry({ room }: RoomActionProps) {
   );
 }
 
-function InviteEntry({ room, threadId, close }: RoomActionProps) {
-  const openDestination = useOpenDestination();
+function openMenuDialog(
+  id: RoomActionDialogId,
+  { close, showDialog, room, spaceId, threadId, opener }: RoomActionProps
+) {
+  return (event: React.MouseEvent<HTMLButtonElement>) => {
+    const trigger = opener ?? event.currentTarget;
+    close();
+    openRoomActionDestination(id, { room, spaceId, threadId, opener: trigger }, showDialog);
+  };
+}
+
+function InviteEntry(props: RoomActionProps) {
+  const { room } = props;
   const { t } = useTranslation();
   const client = useMatrixClient();
-  const permissions = useRoomPermissions(useRoomCreators(room), usePowerLevels(room));
-  const allowed = permissions.action('invite', client.getSafeUserId());
+  const allowed = useRoomInviteAllowed(room, client.getSafeUserId(), usePowerLevels(room));
   return (
     <MenuEntry
       icon={Icons.UserPlus}
       label={t('mindroomUi.threads.mindroomRoomViewHeader.invite')}
       disabledReason={allowed ? undefined : t('featureUi.roomActions.noInvitePermission')}
-      onSelect={() => {
-        close();
-        openDestination({
-          destination: 'room/dialog/invite',
-          source: { roomId: room.roomId, threadId },
-        });
-      }}
+      onSelect={openMenuDialog(ROOM_ACTION_DIALOGS.invite, props)}
     />
   );
 }
 
 /** Opens New Sub-room in a room that takes sub-rooms. */
-function NewSubRoomEntry({ room, threadId, close }: RoomActionProps) {
-  const openDestination = useOpenDestination();
+function NewSubRoomEntry(props: RoomActionProps) {
   const { t } = useTranslation();
-  const refusal = useListRoomsRefusal(room);
-  const offered = useOffersSubRooms(room);
+  const { offered, refusal } = useNewSubRoomAvailability(props.room);
   if (!offered) return null;
   return (
     <MenuEntry
       icon={Icons.Plus}
       label={t('featureUi.subRooms.newSubRoom')}
       disabledReason={refusal}
-      onSelect={() => {
-        close();
-        openDestination({
-          destination: 'room/dialog/new-sub-room',
-          source: { roomId: room.roomId, threadId },
-        });
-      }}
+      onSelect={openMenuDialog(ROOM_ACTION_DIALOGS.newSubRoom, props)}
     />
   );
 }
@@ -450,20 +455,13 @@ function SearchEntry({ room, spaceId, close }: RoomActionProps) {
   );
 }
 
-function JumpToTimeEntry({ room, threadId, close }: RoomActionProps) {
-  const openDestination = useOpenDestination();
+function JumpToTimeEntry(props: RoomActionProps) {
   const { t } = useTranslation();
   return (
     <MenuEntry
       icon={Icons.RecentClock}
       label={t('featureUi.room.jumpToTime.jumpToTime')}
-      onSelect={() => {
-        close();
-        openDestination({
-          destination: 'room/dialog/jump-to-time',
-          source: { roomId: room.roomId, threadId },
-        });
-      }}
+      onSelect={openMenuDialog(ROOM_ACTION_DIALOGS.jumpToTime, props)}
     />
   );
 }
@@ -502,15 +500,15 @@ export const ROOM_ACTIONS: readonly RoomActionGroup[] = [
     actions: [
       { id: 'markRead', destination: { excluded: 'mutation' }, Entry: MarkReadEntry },
       { id: 'search', destination: { id: 'page/search' }, Entry: SearchEntry },
-      { id: 'jumpToTime', destination: { id: 'room/dialog/jump-to-time' }, Entry: JumpToTimeEntry },
+      { id: 'jumpToTime', destination: { id: ROOM_ACTION_DIALOGS.jumpToTime }, Entry: JumpToTimeEntry },
     ],
   },
   {
     id: 'room',
     labelKey: 'featureUi.roomActions.roomSection',
     actions: [
-      { id: 'invite', destination: { id: 'room/dialog/invite' }, Entry: InviteEntry },
-      { id: 'newSubRoom', destination: { id: 'room/dialog/new-sub-room' }, Entry: NewSubRoomEntry },
+      { id: 'invite', destination: { id: ROOM_ACTION_DIALOGS.invite }, Entry: InviteEntry },
+      { id: 'newSubRoom', destination: { id: ROOM_ACTION_DIALOGS.newSubRoom }, Entry: NewSubRoomEntry },
       { id: 'copyLink', destination: { excluded: 'mutation' }, Entry: CopyLinkEntry },
       {
         id: 'transcribeMeeting',

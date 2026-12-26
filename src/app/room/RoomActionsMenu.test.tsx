@@ -17,6 +17,7 @@ import { registerPluginTranslations } from '../plugins/pluginTranslations';
 import type { RegisteredPlugin } from '../plugins/registry';
 import type { PluginRoomAction } from '../plugins/roomActions';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { ROOM_ACTIONS } from './roomActions';
 import { RoomActionsMenu } from './RoomActionsMenu';
 import { useRoomActionDialog } from './useRoomActionDialog';
@@ -185,7 +186,7 @@ function Harness(props: {
 }) {
   const { dialog, showDialog } = useRoomActionDialog();
   return (
-    <>
+    <DestinationTestProvider navigate={state.navigate}>
       <RoomActionsMenu
         room={room}
         submenuSide="Right"
@@ -197,7 +198,7 @@ function Harness(props: {
         roomEntries={props.roomEntries}
       />
       {dialog}
-    </>
+    </DestinationTestProvider>
   );
 }
 

@@ -1,6 +1,6 @@
 import { getRoomSidePanelBinding } from '../plugins/sidePanels';
-import { useOpenDestination } from '../navigation/destinationContext';
 import {
+  openRoomDestinationDialog,
   roomDestinationDialogAtom,
   roomSchedulesDialogAtom,
 } from '../navigation/roomDestinationDialogs';
@@ -46,6 +46,7 @@ import { nameInitials } from '../lib/common';
 import { getDirectPartnerId } from '../matrix/room';
 import { useParentRooms } from '../matrix/state/subRooms';
 import { RoomPinMenu } from '../messages/pins/RoomPinMenu';
+import { ActionDialog } from '../ui/ActionDialog';
 import { subagentConversation, useRoomSubagentCounts } from '../messages/live/subagentRunStore';
 import { SubagentsIcon } from '../subagents/SubagentsIcon';
 import {
@@ -59,7 +60,7 @@ import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverla
 import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom, useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
 import { MenuEntry } from '../ui/MenuEntry';
@@ -293,30 +294,37 @@ export function RoomViewHeader({
   // waits.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const focusedAction = useRef<HTMLElement>(undefined);
-  const openDestination = useOpenDestination();
-  const source = { roomId: room.roomId, threadId: openThreadId };
+  const conversationThreadId = threadId ?? openThreadId;
   const [schedules, setSchedules] = useAtom(roomSchedulesDialogAtom);
-  const schedulesOpen = !passive && !!hasMindroomAgents && schedules?.roomId === room.roomId;
+  const scheduleHere =
+    schedules?.roomId === room.roomId && schedules.threadId === conversationThreadId;
+  const schedulesOpen = !passive && !!hasMindroomAgents && scheduleHere;
   const openSchedules = (opener?: HTMLButtonElement) =>
-    openDestination({ destination: 'room/dialog/schedules', source, opener });
+    openRoomDestinationDialog(
+      store,
+      room.roomId,
+      { id: 'room/dialog/schedules', params: {} },
+      opener,
+      conversationThreadId
+    );
   const pendingSchedules = usePendingRoomSchedules(room);
   const displayedScheduleCount = getRoomScheduleCount(
     pendingSchedules,
-    mobile ? openThreadId : undefined
+    mobile ? conversationThreadId : undefined
   );
   useEffect(() => {
-    if (!passive && schedules?.roomId === room.roomId && !hasMindroomAgents)
-      setSchedules(undefined);
-  }, [hasMindroomAgents, schedules, setSchedules, room.roomId, passive]);
+    if (!passive && scheduleHere && !hasMindroomAgents)
+      setSchedules((current) => (current === schedules ? undefined : current));
+  }, [hasMindroomAgents, passive, scheduleHere, schedules, setSchedules]);
   const roomTriggers = useRoomTriggers(room);
   const { refetch: refetchRoomTriggers } = roomTriggers;
   const triggersDialog = useAtomValue(roomTriggersDialogAtom);
   const triggersOpen = !passive && triggersDialog?.roomId === room.roomId;
-  const openTriggers = (opener?: HTMLButtonElement) => {
-    openDestination({ destination: 'room/dialog/triggers', source, opener });
-  };
+  const openRoomTriggers = useOpenRoomTriggers();
+  const openTriggers = (opener?: HTMLButtonElement) => openRoomTriggers(room.roomId, opener);
   const closeTriggers = (dismissed?: boolean) => {
-    store.set(roomTriggersDialogAtom, undefined);
+    if (store.get(roomTriggersDialogAtom) === triggersDialog)
+      store.set(roomTriggersDialogAtom, undefined);
     restoreOverlayFocus(triggersDialog?.opener, dismissed);
   };
   useEffect(() => {
@@ -330,6 +338,14 @@ export function RoomViewHeader({
       }
     };
   }, [passive, room.roomId, store]);
+  useLayoutEffect(() => {
+    if (passive) return undefined;
+    return () => {
+      const current = store.get(roomSchedulesDialogAtom);
+      if (current?.roomId === room.roomId && current.threadId === conversationThreadId)
+        store.set(roomSchedulesDialogAtom, undefined);
+    };
+  }, [conversationThreadId, passive, room.roomId, store]);
   // The dialogs open from an entry of the menu, which is gone once they close; lib/overlayFocus.ts
   // then gives focus back to the menu's button.
   const { dialog, showDialog } = useRoomActionDialog();
@@ -385,7 +401,7 @@ export function RoomViewHeader({
   // can still be hidden.
   const { total: keptSubagents, active: activeSubagents } = useRoomSubagentCounts(
     room.roomId,
-    subagentConversation(openThreadId, viewMode === 'classic')
+    subagentConversation(conversationThreadId, viewMode === 'classic')
   );
   const subagentsVisible = shownPanel === 'subagents';
   const subagentsLabel = subagentsVisible
@@ -423,14 +439,19 @@ export function RoomViewHeader({
   const needsCanvasChooser = canvasesHere.length > 1;
   const menu = useHeaderPopup(restoreFocusAfterDismiss);
   const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);
-  const pinsOpener =
-    !passive && roomDialog?.id === 'room/dialog/pins' && roomDialog.roomId === room.roomId
-      ? roomDialog.opener
-      : undefined;
+  const pinsHere = !passive && roomDialog?.roomId === room.roomId ? roomDialog : undefined;
   const closePins = useCallback(() => {
-    setRoomDialog((current) => (current === roomDialog ? undefined : current));
-  }, [roomDialog, setRoomDialog]);
+    setRoomDialog((current) => (current === pinsHere ? undefined : current));
+  }, [pinsHere, setRoomDialog]);
+  const pinsOpener = pinsHere?.opener;
   const pins = useAnchoredHeaderPopup(pinsOpener, closePins, restoreFocusAfterDismiss);
+  useEffect(() => {
+    if (passive) return undefined;
+    return () => {
+      if (store.get(roomDestinationDialogAtom)?.roomId === room.roomId)
+        store.set(roomDestinationDialogAtom, undefined);
+    };
+  }, [passive, room.roomId, store]);
   const canvasMenu = useHeaderPopup(restoreFocusAfterDismiss, needsCanvasChooser);
 
   const forgetActionFocus = ({ target, relatedTarget }: FocusEvent<HTMLElement>) => {
@@ -661,7 +682,8 @@ export function RoomViewHeader({
       placement: 'auto',
       popup: 'dialog',
       expanded: openedFromRow(pinsOpener),
-      run: (opener) => openDestination({ destination: 'room/dialog/pins', source, opener }),
+      run: (opener) =>
+        openRoomDestinationDialog(store, room.roomId, { id: 'room/dialog/pins', params: {} }, opener),
     },
     {
       id: 'members',
@@ -884,6 +906,11 @@ export function RoomViewHeader({
           </FocusTrap>
         }
       />
+      {pinsHere && !pinsHere.opener && (
+        <ActionDialog label={t('featureUi.destinations.pins')} busy={false} onClose={closePins}>
+          <RoomPinMenu room={room} requestClose={closePins} />
+        </ActionDialog>
+      )}
       <PopOut
         anchor={menu.anchor}
         position="Bottom"
@@ -895,6 +922,7 @@ export function RoomViewHeader({
               room={room}
               spaceId={space?.roomId}
               threadId={threadId}
+              opener={menu.opener}
               submenuSide="Left"
               close={menu.close}
               showDialog={showDialog}
@@ -920,9 +948,9 @@ export function RoomViewHeader({
           roomId={room.roomId}
           headerRef={headerRef}
           tasks={pendingSchedules}
-          openThreadId={openThreadId}
+          openThreadId={conversationThreadId}
           onClose={(dismissed) => {
-            setSchedules(undefined);
+            setSchedules((current) => (current === schedules ? undefined : current));
             restoreOverlayFocus(schedules?.opener, dismissed);
           }}
           onOpenThread={openScheduledThread}
@@ -933,7 +961,7 @@ export function RoomViewHeader({
         <RoomDialogOverlay headerRef={headerRef} onClose={closeTriggers}>
           <RoomTriggersDialog
             roomId={room.roomId}
-            openThreadId={openThreadId}
+            openThreadId={conversationThreadId}
             triggers={roomTriggers.triggers}
             loading={roomTriggers.loading}
             loadFailed={roomTriggers.loadFailed}
