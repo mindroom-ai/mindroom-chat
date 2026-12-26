@@ -2,7 +2,7 @@
 import { Capacitor } from '@capacitor/core';
 import { type RefObject } from 'react';
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1001,6 +1001,8 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
 
   it.each([
     'valid',
+    'collapsed',
+    'summary',
     'current thread first',
     'left',
     'deleted',
@@ -1015,21 +1017,34 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
     const { page } = mountPhoneStage('Thread B');
     const previousRoom = Object.assign(roomHolding(ROOM_ID, ['$a']), { name: 'Room A' });
-    if (status === 'valid') {
+    const hasChrome = ['valid', 'collapsed', 'summary'].includes(status);
+    const collapsed = status === 'collapsed';
+    const summary = status === 'summary';
+    if (summary) {
+      const event = new MatrixEvent({
+        event_id: '$title',
+        room_id: ROOM_ID,
+        type: 'm.room.message',
+        content: { msgtype: 'm.notice', body: 'Summary A', 'io.mindroom.thread_summary': {} },
+      });
+      vi.spyOn(previousRoom, 'getThread').mockReturnValue({ events: [event] } as unknown as Thread);
+    }
+    if (hasChrome) {
       page.innerHTML = `
-        <div data-room-header><header><h1 id="room-title">Room B</h1></header></div>
-        <div data-thread-context-banner>
-          <div class="${bannerCss.TitleRow}">
-            <button data-testid="live-back">Back</button>
-            <div><span data-thread-context-root-title title="Thread B">Thread B</span></div>
+        <div data-room-header><header><h1 id="room-title" dir="auto" data-own-direction="">Room B</h1></header></div>
+        <div data-thread-context-banner class="${collapsed ? bannerCss.Collapsed : ''}">
+          <div class="${collapsed ? '' : bannerCss.TitleRow}">
+            <button data-testid="live-back" aria-label="thread.back">Back</button>
+            ${
+              collapsed
+                ? ''
+                : `<span class="${summary ? bannerCss.PhoneRootTitle : bannerCss.PhoneTitle}"
+              ${summary ? 'data-thread-context-root-title' : 'data-thread-context-summary'} title="Thread B">Thread B</span>`
+            }
             <div class="${bannerCss.RowActions}"><button>Linked threads: 4</button></div>
           </div>
         </div>
         <div data-room-footer><div><div data-editor-layout>Unsent draft</div></div></div>`;
-      const banner = page.querySelector('[data-thread-context-banner]')!;
-      vi.spyOn(banner, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 56, 366, 80));
-      const editor = page.querySelector('[data-editor-layout]')!.parentElement!;
-      vi.spyOn(editor, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 788, 358, 48));
     }
     const membership = vi.spyOn(previousRoom, 'getMyMembership');
     if (status === 'left') membership.mockReturnValue('leave');
@@ -1060,7 +1075,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       { threadId: '$a' }
     );
     const frame = { ...target, path, state: withRoomThreadExitTargetState(null, target) };
-    const usable = status === 'valid' || status === 'current thread first';
+    const usable = hasChrome || status === 'current thread first';
     const { current, store } = mountThreadState({
       threadId: '$b',
       threadBodySwipeWithin: status === 'not filling' ? undefined : { current: page },
@@ -1078,13 +1093,26 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     const [fallback, , options] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
     const scene = options?.begin?.({ dirSign: 1, axisSign: 1 });
     const preview = document.querySelector('[data-thread-swipe-preview]');
-    if (status === 'valid') {
-      expect(preview?.querySelector('[data-preview-part="room"]')?.textContent).toBe('Room A');
-      expect(preview?.querySelector('[data-preview-part="thread"]')?.textContent).toBe('BackRoot');
+    if (hasChrome) {
+      const name = preview?.querySelector('[data-preview-part="room"] h1');
+      const bar = preview?.querySelector('[data-preview-part="thread"]');
+      expect(name?.textContent).toBe('Room A');
+      expect(name?.getAttribute('data-own-direction')).toBe('');
+      expect(bar?.textContent).toBe(collapsed ? 'Back' : summary ? 'BackSummary A' : 'BackRoot');
+      if (collapsed) {
+        expect(bar?.classList.contains(bannerCss.Collapsed)).toBe(true);
+        expect(preview?.querySelector('[data-preview-part="composer"]')).toBeTruthy();
+        expect(preview?.querySelector('[data-preview-part="avatar"]')).toBeTruthy();
+      } else {
+        const title = bar?.querySelector(
+          `.${summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle}`
+        );
+        expect(title?.getAttribute('data-own-direction')).toBe('block');
+      }
       expect(preview?.innerHTML).not.toMatch(/Room B|Thread B|Linked threads|Unsent draft/);
       expect(
         preview?.querySelector(
-          '[id], [data-testid], [data-room-header], [data-thread-context-banner]'
+          '[id], [data-testid], [data-room-header], [data-thread-context-banner], [data-editor-layout]'
         )
       ).toBeNull();
       expect(preview?.getAttribute('aria-hidden')).toBe('true');

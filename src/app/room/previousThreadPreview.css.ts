@@ -1,16 +1,11 @@
 import { style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { ReadingLayout } from '../messages/layout/layout.css';
-import { roomArea } from '../ui/styles/roomArea.css';
-import {
-  THREAD_BANNER_BOTTOM_MARGIN,
-  THREAD_HEADER_BOTTOM_GAP,
-} from '../ui/styles/threadHeaderSpacing';
+import { composerGutter } from '../ui/styles/RoomOverlay.css';
+import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
 
 export const Preview = style({
   selectors: { '&&': { backgroundColor: color.Surface.Container } },
-  containerName: roomArea,
-  containerType: 'size',
   display: 'flex',
   flexDirection: 'column',
   overflow: 'clip',
@@ -22,7 +17,7 @@ export const Messages = style({
   overflow: 'clip',
   paddingInline: config.space.S400,
   // The remaining S200 is the message row and avatar's own top padding.
-  paddingBlockStart: `calc(${THREAD_HEADER_BOTTOM_GAP} + ${THREAD_BANNER_BOTTOM_MARGIN} + ${config.space.S200})`,
+  paddingBlockStart: `calc(${THREAD_HEADER_BOTTOM_GAP} + ${config.space.S200})`,
 });
 export const Message = style([
   ReadingLayout,
@@ -36,4 +31,14 @@ export const Mark = style({
     '&:first-child': { aspectRatio: '1', blockSize: 'auto', borderRadius: config.radii.R400 },
     '&:nth-child(n+3)': { gridColumn: '1 / -1' },
   },
+});
+
+export const Title = style({
+  fontSize: config.fontSize.T300,
+  lineHeight: config.lineHeight.T300,
+  letterSpacing: config.letterSpacing.T300,
+});
+export const Composer = style({
+  marginInline: composerGutter,
+  blockSize: `max(48px, 1.625rem + ${config.lineHeight.T400})`,
 });
