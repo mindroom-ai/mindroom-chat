@@ -234,6 +234,25 @@ describe('dropEditedAwayResults', () => {
     expect(getEventIds(dropEditedAwayResults(results, 'be'))).toEqual([]);
   });
 
+  it.each([
+    ['驳回', '我给你驳回了', '已经驳回了', '请补充材料'],
+    ['修复bug', '请修复这个bug了', '已经修复好了', '请debug并补充材料'],
+  ])(
+    'compares edited hits for %s by CJK substring and spaced word',
+    (term, body, kept, dropped) => {
+      const hit = (eventId: string, latest: string) =>
+        withLatestEdit(
+          makeSearchResult({ eventId, ts: 100, content: { body, msgtype: 'm.text' } }),
+          `${eventId}-edit`,
+          latest
+        );
+
+      expect(
+        getEventIds(dropEditedAwayResults([hit('$drop', dropped), hit('$keep', kept)], term))
+      ).toEqual(['$keep']);
+    }
+  );
+
   it('keeps a hit whose bundled edit another sender made', () => {
     const results = [
       withLatestEdit(
