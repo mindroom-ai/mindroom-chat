@@ -53,11 +53,13 @@ import {
 import {
   currentHistoryLocation,
   historyPageOf,
+  isRoomDestinationState,
   isSpaceThreadsPage,
   isThreadOverviewPage,
   previousHistoryOrigin,
   requestOverviewCardReturn,
   RETURN_TO_ROOM_STATE,
+  ROOM_DESTINATION_STATE,
   roomFocusEventOf,
   showsRoom,
   type HistoryPage,
@@ -258,6 +260,10 @@ export const useRoomViewThreadState = ({
   const navigationType = locationContext?.navigationType;
   const locationKey = location?.key;
   const locationState: unknown = location?.state;
+  // Replacing a thread's address with its canonical room or root is still the same visit.
+  const destinationState = isRoomDestinationState(locationState)
+    ? ROOM_DESTINATION_STATE
+    : undefined;
 
   const resolveThreadExit = useCallback(
     (rendering = false) => {
@@ -489,6 +495,7 @@ export const useRoomViewThreadState = ({
         navigateRoomThread(threadRoom.roomId, failedThreadId, eventId, {
           replace: true,
           preserveOverviewOrigin: true,
+          ...(destinationState && { state: destinationState }),
         });
         return;
       }
@@ -498,7 +505,7 @@ export const useRoomViewThreadState = ({
         })
         .catch(() => setMissingThreadId(failedThreadId));
     },
-    [eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
+    [destinationState, eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
   );
 
   const handleOpenThread = useCallback(
@@ -782,12 +789,14 @@ export const useRoomViewThreadState = ({
         rekeyRoomThreadExitTarget(historyExitTarget, effectiveThreadId)
       );
     }
+    if (destinationState) replacementState = { ...replacementState, ...destinationState };
 
     navigateRoomThread(roomId, effectiveThreadId, eventId, {
       replace: true,
       ...(replacementState !== undefined ? { state: replacementState } : {}),
     });
   }, [
+    destinationState,
     effectiveThreadId,
     eventId,
     location,

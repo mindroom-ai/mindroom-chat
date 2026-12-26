@@ -48,6 +48,7 @@ import { type PanelFrame, usePanelFrame } from '../ui/panels/panelFrameContext';
 import { AttachmentDockContext, describeAttachment } from '../messages/viewers/attachmentDock';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
+import { ChatUiActionButton } from '../ui-actions/ChatUiActionButton';
 import { makeUiEvent } from '../ui-actions/testUtils';
 
 // The room's side panels (the computer, a canvas, the call, its live transcript, the sub-agents, the
@@ -234,8 +235,9 @@ vi.mock('../computer/useAgentServers', () => ({
   useRoomAgentServers: () => state.servers,
   useBindsOpenIdTokens: () => state.bindsOpenIdTokens,
 }));
+const navigateRoomThread = vi.hoisted(() => vi.fn());
 vi.mock('../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread: () => undefined }),
+  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread }),
 }));
 const { bumpRecentRoom } = vi.hoisted(() => ({ bumpRecentRoom: vi.fn() }));
 vi.mock('../navigation/recentRooms', () => ({ bumpRecentRoom }));
@@ -504,6 +506,7 @@ describe('the side panels of a room', () => {
     state.roomId = room.roomId;
     state.threadId = '$thread';
     state.routeState = undefined;
+    navigateRoomThread.mockClear();
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
     sketchSeen.fills = 0;
@@ -551,6 +554,30 @@ describe('the side panels of a room', () => {
     await showRoom(room.roomId, '$thread');
     expect(state.view?.viewOverride?.viewMode).toBe('threaded');
     expect(getStoredRoomViewMode(session, room.roomId)).toBe('threaded');
+  });
+
+  it.each([
+    { action: 'open_destination', destination: 'room/panel/members' },
+    { action: 'open_panel', panel: 'members' },
+  ])('opens a trusted $action notice from Classic without changing preferences', async (notice) => {
+    const session = createSessionId(mx.getHomeserverUrl(), state.userId);
+    store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+    state.threadId = null;
+    const event = makeUiEvent(notice);
+    state.inView = <ChatUiActionButton event={event} />;
+    const showRoom = await renderRoom();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Members', exact: true }));
+    expect(navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread', undefined, {
+      state: { roomDestination: true },
+    });
+    expect(getStoredRoomViewMode(session, room.roomId)).toBe('classic');
+
+    state.routeState = { roomDestination: true };
+    await showRoom(room.roomId, '$thread');
+    expect(shown()).toEqual(['members']);
+    expect(state.view?.viewOverride?.viewMode).toBe('threaded');
+    expect(getStoredRoomViewMode(session, room.roomId)).toBe('classic');
   });
 
   it.each([

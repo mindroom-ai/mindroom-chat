@@ -2,7 +2,7 @@
 import { useLayoutEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { KnownMembership, MatrixClient, MemoryStore, Room } from 'matrix-js-sdk';
+import { KnownMembership, MatrixClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
@@ -20,7 +20,7 @@ import { settingsModalAtom } from '../navigation/settingsModal';
 import { roomSettingsAtom } from '../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
 import { useHistoryStackRecorder } from '../routes/historyStack';
-import { getHomeRoomPath } from '../routes/pathUtils';
+import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 
 vi.mock('../settings/useSettingsContext', () => ({ useSettingsContext: () => ({}) }));
@@ -30,8 +30,11 @@ const roomId = '!first:example.org';
 const other = '!other:example.org';
 const threadId = '$thread';
 const viewer = '@test:example.org';
+const alias = '#other:example.org';
 const start = `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(threadId)}`;
-const otherRoom = getHomeRoomPath(other);
+const otherRoom = getHomeRoomPath(alias);
+const otherThread = withSearchParam(getHomeRoomPath(alias), { threadId });
+const roomDestination = `room/panel/members?room=${encodeURIComponent(alias)}&thread=${encodeURIComponent(threadId)}`;
 const openInRoom = vi.fn();
 let visit = 0;
 
@@ -63,8 +66,15 @@ function Journey() {
         {location.pathname}
         {location.search}
       </output>
+      <output aria-label="Router state">{JSON.stringify(location.state)}</output>
       <button type="button" onClick={() => void navigate(-1)}>
         Back
+      </button>
+      <button type="button" onClick={() => void navigate(1)}>
+        Forward
+      </button>
+      <button type="button" onClick={() => void navigate(`/ui/${roomDestination}`)}>
+        Enter room Share URL
       </button>
       <button
         type="button"
@@ -101,6 +111,9 @@ function Journey() {
         >
           Other members
         </CheckedMessageLink>
+        <CheckedMessageLink href={`mindroom://ui/${roomDestination}`}>
+          Members in an aliased room thread
+        </CheckedMessageLink>
         <CheckedMessageLink href="mindroom://ui/settings/appearance">Appearance</CheckedMessageLink>
         <CheckedMessageLink href="mindroom://ui/page/usage">Usage</CheckedMessageLink>
       </MessageDestinationSourceContext>
@@ -118,6 +131,16 @@ function mount(path = start, afterSync = false) {
   const addRoom = (id: string) => {
     const room = new Room(id, mx, viewer);
     room.updateMyMembership(KnownMembership.Join);
+    if (id === other) {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: 'm.room.canonical_alias',
+          state_key: '',
+          room_id: id,
+          content: { alias },
+        }),
+      ]);
+    }
     mx.store.storeRoom(room);
   };
   if (!afterSync) [roomId, other].forEach(addRoom);
@@ -160,6 +183,8 @@ function mount(path = start, afterSync = false) {
 const link = (name: string) => fireEvent.click(screen.getByRole('link', { name, exact: true }));
 const button = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
 const path = () => screen.getByRole('status', { name: 'App route' }).textContent;
+const routeState = (): unknown =>
+  JSON.parse(screen.getByRole('status', { name: 'Router state' }).textContent ?? 'null');
 
 it('binds ordinary links to their source room and hands an explicit other room to its route', () => {
   const store = mount();
@@ -205,6 +230,31 @@ it('replaces a cold Share URL rather than returning to it', () => {
   button('Back');
   expect(path()).toBe('/usage/');
 });
+
+it.each(['passive', 'warm', 'cold'] as const)(
+  'marks a %s room destination visit independently of the pending request',
+  (entry) => {
+    const store = mount(entry === 'cold' ? `/ui/${roomDestination}` : start);
+    if (entry === 'passive') link('Members in an aliased room thread');
+    if (entry === 'warm') button('Enter room Share URL');
+    expect(path()).toBe(otherThread);
+    expect(routeState()).toMatchObject({
+      roomDestination: true,
+      ...(entry === 'cold' ? { openedFromOutside: true } : { returnToOrigin: true }),
+    });
+    expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: other, threadId });
+    if (entry === 'cold') return;
+
+    button('Back');
+    expect(path()).toBe(start);
+    expect(routeState()).toBeNull();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    button('Forward');
+    expect(path()).toBe(otherThread);
+    expect(routeState()).toMatchObject({ roomDestination: true });
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  }
+);
 
 it('waits for room membership to load on cold URL entry before leaving ingress', () => {
   const ingress = `/ui/room/panel/members?room=${encodeURIComponent(other)}`;

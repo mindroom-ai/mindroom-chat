@@ -36,6 +36,7 @@ import { isSettingsPageRequest, type SettingsContext } from '../preferences/sett
 import {
   DESTINATION_RETURN_STATE,
   OPENED_FROM_OUTSIDE_STATE,
+  ROOM_DESTINATION_STATE,
   historyAt,
   isDestinationReturnActive,
 } from '../routes/historyStack';
@@ -228,7 +229,7 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
             destination: target,
             request,
           });
-          void navigate(path, options);
+          void navigate(path, { replace, state: { ...state, ...ROOM_DESTINATION_STATE } });
         }
         return;
       }

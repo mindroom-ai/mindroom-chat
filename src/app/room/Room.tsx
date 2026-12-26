@@ -114,7 +114,11 @@ import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/thre
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
-import { isReturnToRoom } from '../routes/historyStack';
+import {
+  isReturnToRoom,
+  isRoomDestinationState,
+  ROOM_DESTINATION_STATE,
+} from '../routes/historyStack';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
 import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
@@ -252,6 +256,7 @@ const useRoomRoute = () => {
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
+    entryRoomDestination: isRoomDestinationState(location.state),
     sameRoomForkAt: getSameRoomForkAt(search),
     forkRoom: search.get('forkRoom') ?? undefined,
     forkThread: search.get('forkThread') ?? undefined,
@@ -287,6 +292,7 @@ function RoomContent() {
     entryKey,
     entryPushed,
     entryReturned,
+    entryRoomDestination,
     sameRoomForkAt,
     forkRoom,
     forkThread,
@@ -352,8 +358,9 @@ function RoomContent() {
     ? 'threaded'
     : focusedRoomViewMode(chosenViewMode, roomTimelineFocus);
   useEffect(() => {
-    if (threadLinkInFullView) setViewMode('threaded');
-  }, [setViewMode, threadLinkInFullView]);
+    // The entry outlives the queued action, including when revisited with Forward.
+    if (threadLinkInFullView && !entryRoomDestination) setViewMode('threaded');
+  }, [entryRoomDestination, setViewMode, threadLinkInFullView]);
   // The URL may name a reply; panels and agent requests belong to the thread's root.
   const threadId = useThreadRootEvent(room, routedThreadId);
   const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate({
@@ -1180,17 +1187,16 @@ function RoomContent() {
     [destinations, roomId]
   );
 
-  // The Full view shows no thread routes, so an action from a thread brings the threads back.
   const showConversation = useCallback(
     (target: string | undefined) => {
       if (!target) {
         navigateRoom(roomId);
         return;
       }
-      if (viewMode === 'classic') setViewMode('threaded');
-      navigateRoomThread(roomId, target);
+      // A trusted notice can enter its thread before the dispatcher opens the destination.
+      navigateRoomThread(roomId, target, undefined, { state: ROOM_DESTINATION_STATE });
     },
-    [navigateRoom, navigateRoomThread, roomId, setViewMode, viewMode]
+    [navigateRoom, navigateRoomThread, roomId]
   );
 
   // With canvases off, a canvas asks for a text version in its thread's draft, never over work.

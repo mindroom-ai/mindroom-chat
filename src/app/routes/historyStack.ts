@@ -52,6 +52,12 @@ export const isDestinationReturnState = (state: unknown): boolean =>
 
 export const OPENED_FROM_OUTSIDE_STATE = { openedFromOutside: true } as const;
 
+/** A destination handoff shows its thread without changing the room's saved view. */
+export const ROOM_DESTINATION_STATE = { roomDestination: true } as const;
+
+export const isRoomDestinationState = (state: unknown): boolean =>
+  isRecord(state) && state.roomDestination === true;
+
 /**
  * The navigation state of a room page the app's Back put in its thread's place (where it does not
  * step back in history: the iOS app): a return to the room as it was left, not a new visit.

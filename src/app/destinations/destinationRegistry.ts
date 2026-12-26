@@ -139,13 +139,15 @@ function resolvePlugin(parts: readonly string[]) {
   return undefined;
 }
 
-export function isConnectionsServerOrigin(value: string): boolean {
-  if (!/^https?:\/\/[^\s/@?#\\]+\/?$/.test(value)) return false;
+function connectionsServerOrigin(value: string): string | undefined {
+  if (!/^https?:\/\/[^\s/@?#\\]+\/?$/.test(value)) return undefined;
   try {
     const url = new URL(value);
-    return !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+    return !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
+      ? url.origin
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -177,11 +179,11 @@ export function resolveDestination(
       return { ok: false, code: 'invalid' };
     }
   }
-  if (params.server !== undefined && !isConnectionsServerOrigin(params.server))
-    return { ok: false, code: 'invalid' };
+  const server = params.server === undefined ? undefined : connectionsServerOrigin(params.server);
+  if (params.server !== undefined && server === undefined) return { ok: false, code: 'invalid' };
   const view = CONNECTIONS_VIEWS.find((candidate) => id === `connections/${candidate}`);
   const path = view
-    ? getConnectionsPath(view, { server: params.server, agent: params.agent })
+    ? getConnectionsPath(view, { server, agent: params.agent })
     : definition.path &&
       withSearchParam(
         definition.path,

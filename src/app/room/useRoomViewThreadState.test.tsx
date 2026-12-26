@@ -345,12 +345,19 @@ describe('useRoomViewThreadState', () => {
     expect(bumpRecentThread).toHaveBeenCalledTimes(2);
   });
 
-  it('rekeys a permalink once its canonical root is known without bumping it', () => {
-    const { rerender } = mountThreadState({ threadId: '$reply' });
+  it('rekeys a destination permalink without bumping it or losing its temporary view', () => {
+    const { rerender } = mountThreadState({
+      threadId: '$reply',
+      locationState: { roomDestination: true },
+    });
     resolvedThreadRoot.current = '$root';
     rerender();
     expect(bumpRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', undefined, 'Root');
     expect(rekeyRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', '$root');
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM_ID, '$root', undefined, {
+      replace: true,
+      state: { roomDestination: true },
+    });
   });
 
   it('remembers no thread another joined room holds', () => {
@@ -375,6 +382,24 @@ describe('useRoomViewThreadState', () => {
       { replace: true, preserveOverviewOrigin: true }
     );
     expect(current().threadNotFound).toBe(false);
+  });
+
+  it('keeps the temporary view on a destination redirected to the room that holds its thread', () => {
+    const other = roomHolding('!other:example.org', ['$elsewhere']);
+    joinedRooms.list = [room, other];
+    const { current } = mountThreadState({
+      threadId: '$elsewhere',
+      locationState: { roomDestination: true },
+    });
+
+    act(() => current().handleThreadLoadError('$elsewhere'));
+
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(
+      '!other:example.org',
+      '$elsewhere',
+      undefined,
+      { replace: true, preserveOverviewOrigin: true, state: { roomDestination: true } }
+    );
   });
 
   it('shows a thread that no joined room holds and the cache holds nothing of as not found', async () => {
