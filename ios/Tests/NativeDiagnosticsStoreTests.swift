@@ -1,5 +1,5 @@
 import Capacitor
-import Darwin
+import CoreFoundation
 import Foundation
 import WebKit
 import XCTest
@@ -154,26 +154,30 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         let store = makeStore(directory: try temporaryDirectory(), sessionId: firstSession)
         let recorder = MindRoomDiagnosticsRecorder(store: store)
         let webView = WKWebView()
-        let start = expectation(description: "Start posts a WebKit statistics request")
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let name = CFNotificationName("com.apple.WebKit.logMemStats" as CFString)
+        func observe(_ check: XCTestExpectation, during exercise: () -> Void) async {
+            let context = Unmanaged.passUnretained(check).toOpaque()
+            CFNotificationCenterAddObserver(center, context, { _, context, _, _, _ in
+                if let context { Unmanaged<XCTestExpectation>.fromOpaque(context).takeUnretainedValue().fulfill() }
+            }, name.rawValue, nil, .deliverImmediately)
+            defer { CFNotificationCenterRemoveObserver(center, context, name, nil) }
+            exercise()
+            await fulfillment(of: [check], timeout: check.isInverted ? 0.4 : 3)
+        }
+        func sample(_ reason: String) -> [String: Any] { ["reason": reason, "gauges": ["dom_nodes": 1]] }
+        await observe(expectation(description: "Start posts a WebKit statistics request")) {
+            XCTAssertTrue(recorder.recordResourceSample(sample("start"), from: webView))
+        }
         let extra = expectation(description: "Immediate interval and hidden do not post")
         extra.isInverted = true
-        var first = true
-        var token: Int32 = 0
-        let status = notify_register_dispatch("com.apple.WebKit.logMemStats", &token, .main) { _ in
-            if first { first = false; start.fulfill() } else { extra.fulfill() }
+        await observe(extra) {
+            XCTAssertTrue(recorder.recordResourceSample(sample("interval"), from: webView))
+            // Seed a valid hidden sample without starting the recorder's throttle.
+            let unthrottled = MindRoomDiagnosticsRecorder(store: store)
+            XCTAssertTrue(unthrottled.resourceHistory.recordSample(sample("start"), from: webView))
+            XCTAssertTrue(unthrottled.recordResourceSample(sample("hidden"), from: webView))
         }
-        guard status == 0 else { return XCTFail("Could not observe Darwin notifications: \(status)") }
-        defer { notify_cancel(token) }
-        func sample(_ reason: String) -> [String: Any] { ["reason": reason, "gauges": ["dom_nodes": 1]] }
-        XCTAssertTrue(recorder.recordResourceSample(sample("start"), from: webView))
-        await fulfillment(of: [start], timeout: 3)
-        XCTAssertTrue(recorder.recordResourceSample(sample("interval"), from: webView))
-
-        // Seed a valid hidden sample without starting the recorder's throttle.
-        let unthrottled = MindRoomDiagnosticsRecorder(store: store)
-        XCTAssertTrue(unthrottled.resourceHistory.recordSample(sample("start"), from: webView))
-        XCTAssertTrue(unthrottled.recordResourceSample(sample("hidden"), from: webView))
-        await fulfillment(of: [extra], timeout: 0.4)
     }
 
     // The rollback reader ignores additive fields, but rejects empty resources and unknown v1 gauges.
