@@ -140,9 +140,17 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
     event.returnValue = '';
   };
 
+  const attach = () => {
+    detached = false;
+    inFlightChecks.add(hasWorkInFlight);
+    globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
+  };
+
   const onEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (event, room) => {
-    if (SENDING_STATUSES.has(event.status)) sending.add(event);
-    else sending.delete(event);
+    if (SENDING_STATUSES.has(event.status)) {
+      sending.add(event);
+      if (detached) attach();
+    } else sending.delete(event);
     if (stopping) detachWhenIdle();
     const txnId = event.getTxnId() ?? txnIds.get(event);
     if (!txnId || !isKeptMessage(event)) return;
@@ -198,13 +206,11 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
     globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
   };
 
-  // Keep listening on the client so late acknowledgements clear storage and late send failures
-  // after an upload are still saved. Removing beforeunload releases the global reference to the
-  // client; the listener on the client itself does not keep it alive.
+  // Keep listening on the client for late sends and their results, even after an upload settles.
+  // The page-wide check and beforeunload listener are both removed once the stopped client is idle.
   mx.on(RoomEvent.LocalEchoUpdated, onEcho);
   mx.on(ClientEvent.Sync, onSync);
-  inFlightChecks.add(hasWorkInFlight);
-  globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
+  attach();
   return () => {
     if (stopping) return;
     stopping = true;

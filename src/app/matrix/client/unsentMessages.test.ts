@@ -125,7 +125,9 @@ describe('keepUnsentMessages', () => {
     room.updatePendingEvent(echo, EventStatus.NOT_SENT);
     expect(leave()).toBe(false);
     stop();
-    sendEcho(room, 'txn-2', text('after stop'));
+    const lateEcho = sendEcho(room, 'txn-2', text('after stop'));
+    expect(leave()).toBe(true);
+    room.updatePendingEvent(lateEcho, EventStatus.SENT, '$late');
     expect(leave()).toBe(false);
   });
 
@@ -157,8 +159,6 @@ describe('keepUnsentMessages', () => {
     // Don't catch the upload's rejection here: Vitest reports it if left unhandled.
     await nextTurn();
     expect(leave()).toBe(false);
-    sendEcho(room, 'txn-after-upload', text('after upload'));
-    expect(leave()).toBe(false);
   });
 
   it('warns until the send settles but still handles late send results', () => {
@@ -184,8 +184,8 @@ describe('keepUnsentMessages', () => {
       'io.mindroom.long_text': { version: 2 },
     };
     const lateEcho = sendEcho(room, 'txn-after-upload', content);
-    expect(leave()).toBe(false);
     room.updatePendingEvent(lateEcho, EventStatus.NOT_SENT);
+    expect(leave()).toBe(false);
     expect(stored()).toMatchObject([{ roomId, txnId: 'txn-after-upload', content }]);
 
     const reopened = setup();
@@ -210,6 +210,39 @@ describe('keepUnsentMessages', () => {
     expect.soft(reloadWouldLoseWork(store, undefined)).toBe(true);
 
     room.updatePendingEvent(edit, EventStatus.SENT, '$edited');
+    expect(leave()).toBe(false);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
+  });
+
+  it('blocks reload for a late edit whose upload settled after stop', async () => {
+    const { mx, room, stop } = setup();
+    const store = createStore();
+    let finishUpload!: (response: UploadResponse) => void;
+    const promise = new Promise<UploadResponse>((resolve) => {
+      finishUpload = resolve;
+    });
+    const uploads = vi
+      .spyOn(mx, 'getCurrentUploads')
+      .mockReturnValue([{ promise, loaded: 0, total: 0, abortController: new AbortController() }]);
+
+    stop();
+    expect(leave()).toBe(true);
+    uploads.mockReturnValue([]);
+    finishUpload({ content_uri: 'mxc://example.org/sidecar' });
+    await nextTurn();
+    expect(leave()).toBe(false);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
+
+    const edit = sendEcho(room, 'txn-late-edit', {
+      ...text('* revised'),
+      'm.new_content': text('revised'),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+    });
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect.soft(leave()).toBe(true);
+    expect.soft(reloadWouldLoseWork(store, undefined)).toBe(true);
+
+    room.updatePendingEvent(edit, EventStatus.SENT, '$late-edit');
     expect(leave()).toBe(false);
     expect(reloadWouldLoseWork(store, undefined)).toBe(false);
   });
