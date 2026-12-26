@@ -194,7 +194,8 @@ The rail's account menu names the signed-in account, shows its status when the s
 Log out asks for confirmation first.
 With more than one account on the device, the menu lists each other account for quick switching and offers Manage accounts to open the Accounts dialog, where an inactive account can be removed.
 On desktop, Manage accounts is always available and lets you open and edit separate apps.
-Choose Open as a separate app next to another account to open its own app, then sign in and verify both devices to remove the old sign-in.
+Choose Open as a separate app next to another account to open its own app, then sign in and verify both devices.
+If the old app has no local message keys for that account, it removes the old sign-in once you switch to another account.
 Once an account lives in another app, the account menu opens that app instead of switching this one.
 
 Thirteen more preferences follow the account to every device: Markdown, Enter for a new line, hiding membership changes, hiding profile changes, Show Tool Calls, Show usage details, link previews in unencrypted rooms, hiding typing and read receipts, the 24-hour clock, the date format, what Send does while an agent replies, Media compression, and Compress large files (.zip). Settings labels each of them "Your account (all devices)".

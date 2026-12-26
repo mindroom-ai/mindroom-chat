@@ -18,7 +18,8 @@ export type DesktopShellEvent =
   | { type: 'open-desktop-access-settings' }
   | { type: 'meeting-capture'; event: MeetingCaptureEvent }
   | { type: 'profiles-changed' }
-  | { type: 'open-profiles' };
+  | { type: 'open-profiles' }
+  | { type: 'open-account-login'; path: string };
 export type DesktopResult<T> =
   { ok: true; value: T } | { ok: false; code: string; message?: string };
 export const DESKTOP_PROFILE_PRESETS = [
@@ -42,7 +43,7 @@ export type DesktopProfileRecord = {
   icon: { kind: 'preset'; preset: DesktopProfilePreset } | { kind: 'custom'; fileName: string };
   openOnLaunch?: boolean;
   account?: DesktopProfileAccount;
-  moving?: DesktopAccountIdentity & { from: string };
+  moving?: DesktopAccountIdentity & { from: string; sourceLoginId?: string };
 };
 export type DesktopProfilePreview = { stageToken: string; previewDataUrl: string };
 type DesktopProfileFields = {
@@ -67,7 +68,7 @@ export type DesktopProfilesBridge = {
   >;
   open: (id: string) => Promise<DesktopResult<void>>;
   openAccount: (
-    input: DesktopAccountIdentity & { name: string; iconPng?: Uint8Array }
+    input: DesktopAccountIdentity & { sourceLoginId: string; name: string; iconPng?: Uint8Array }
   ) => Promise<DesktopResult<void>>;
   reportAccount: (account: DesktopProfileAccount | null) => Promise<DesktopResult<void>>;
   finishMove: (id: string) => Promise<DesktopResult<void>>;

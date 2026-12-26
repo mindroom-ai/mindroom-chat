@@ -16,6 +16,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../lib/hooks/useScreenSize';
+import { getActiveSession } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
@@ -66,11 +67,14 @@ function DesktopProfilesGate({
   // Subscribe before the desktop-only modal chunk loads. An early native menu action waits in the atom.
   useLayoutEffect(
     () =>
-      bridge.onShellEvent(({ type }) => {
-        if (type === 'open-profiles') {
+      bridge.onShellEvent((event) => {
+        if (event.type === 'open-profiles') {
           void import('../desktop-profiles/desktopProfilesModal')
             .then(({ openDesktopProfiles }) => openDesktopProfiles())
             .catch(() => undefined);
+        } else if (event.type === 'open-account-login' && !getActiveSession()) {
+          const { pathname, search } = window.location;
+          if (pathname + search !== event.path) window.location.replace(event.path);
         }
       }),
     [bridge]

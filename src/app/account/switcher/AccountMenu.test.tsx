@@ -12,6 +12,11 @@ import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { desktopProfilesModalAtom } from '../../desktop-profiles/desktopProfilesModal';
 import { AccountMenu, type AccountMenuAccount } from './AccountMenu';
 
+vi.mock('../../matrix/session/sessions', async (original) => ({
+  ...(await original<typeof import('../../matrix/session/sessions')>()),
+  bindDesktopMoveLogin: () => 'fixture-login-id',
+}));
+
 vi.mock('./separateAppAvatar', () => ({ separateAppAvatar: async () => undefined }));
 
 vi.mock('react-i18next', async () => {
@@ -408,6 +413,7 @@ it('shows one row for a stored account and opens reported accounts that only liv
     userId: BOB.session.userId,
     baseUrl: BOB.session.baseUrl,
     name: 'Bob',
+    sourceLoginId: 'fixture-login-id',
     iconPng: undefined,
   });
 });

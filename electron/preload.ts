@@ -113,7 +113,12 @@ const bridge = {
       if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;
       if (payload.type === 'shell-approval-status' && !hasShellApproval) return;
       if (payload.type === 'meeting-capture') return; // Use the separate, gated SDK subscription.
-      if ((payload.type === 'profiles-changed' || payload.type === 'open-profiles') && !hasProfiles)
+      if (
+        !hasProfiles &&
+        (payload.type === 'profiles-changed' ||
+          payload.type === 'open-profiles' ||
+          payload.type === 'open-account-login')
+      )
         return;
       listener(payload);
     };

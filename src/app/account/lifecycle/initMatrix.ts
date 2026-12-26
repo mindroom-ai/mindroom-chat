@@ -141,6 +141,7 @@ export const logoutStoredSession = async (
     if (
       stored?.deviceId !== session.deviceId ||
       stored.lastUsedAt !== session.lastUsedAt ||
+      stored.desktopMoveLoginId !== session.desktopMoveLoginId ||
       getActiveSession()?.sessionId === session.sessionId
     ) {
       throw new Error('Account changed while checking the move');

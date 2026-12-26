@@ -9,7 +9,7 @@ import {
 import { openDesktopProfiles } from '../../desktop-profiles/desktopProfilesModal';
 import { SeparateAppsList } from '../../desktop-profiles/SeparateAppsList';
 import { useDesktopProfiles } from '../../desktop-profiles/useDesktopProfiles';
-import type { StoredSession } from '../../matrix/session/sessions';
+import { bindDesktopMoveLogin, type StoredSession } from '../../matrix/session/sessions';
 import { TooltipProvider } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
@@ -25,6 +25,8 @@ async function openSeparateApp(
   session: StoredSession,
   name: string
 ) {
+  const sourceLoginId = bindDesktopMoveLogin(session);
+  if (!sourceLoginId) return { ok: false, code: 'ACCOUNT_CHANGED' } as const;
   const { userId, baseUrl } = session;
   const iconPng = await import('./separateAppAvatar')
     .then(({ separateAppAvatar }) => separateAppAvatar(session))
@@ -32,6 +34,7 @@ async function openSeparateApp(
   return profiles.openAccount({
     userId,
     baseUrl,
+    sourceLoginId,
     name: name.trim().slice(0, 80) || userId.slice(0, 80),
     iconPng,
   });

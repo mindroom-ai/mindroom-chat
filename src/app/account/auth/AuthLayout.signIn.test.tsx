@@ -12,6 +12,8 @@ import {
 } from '../../routes/afterLoginRedirectPath';
 import { getActiveSession, removeSession } from '../../matrix/session/sessions';
 import { followRouterSignalsInNode } from '../../../test/utils/nodeSignalRequests';
+import { useAutoDiscoveryInfo } from '../../matrix/hooks/useAutoDiscoveryInfo';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../lib/desktopBridge';
 import { getLoginPath } from '../../routes/pathUtils';
 import { LOGIN_PATH } from '../../routes/paths';
 import { AuthLayout } from './AuthLayout';
@@ -91,6 +93,7 @@ afterEach(() => {
   if (session) removeSession(session.sessionId);
   deleteAfterLoginRedirectPath();
   discovered.length = 0;
+  vi.stubGlobal('mindroomDesktop', undefined);
   config.homeserverList = ['example.org'];
   config.allowCustomHomeservers = true;
   window.history.replaceState(null, '', '/');
@@ -160,6 +163,54 @@ describe('the server a sign-in page names', () => {
     router.dispose();
   });
 });
+
+function ResolvedServer() {
+  return <p>{useAutoDiscoveryInfo()['m.homeserver'].base_url}</p>;
+}
+
+it.each(['stored move', 'unmatched move', 'locked deployment'])(
+  'only bypasses discovery for an authorized desktop route: %s',
+  async (mode) => {
+    const userId = '@alice:example.org';
+    const baseUrl = 'https://delegated.example.org/api';
+    const list = vi.fn(async () => ({
+      ok: true,
+      value: {
+        profiles: [
+          {
+            id: 'secondary',
+            moving: { baseUrl, userId: mode === 'unmatched move' ? '@other:example.org' : userId },
+          },
+        ],
+      },
+    }));
+    vi.stubGlobal('mindroomDesktop', { profiles: { currentId: 'secondary', list } });
+    config.allowCustomHomeservers = mode !== 'locked deployment';
+    window.history.replaceState(
+      null,
+      '',
+      `${getLoginPath(baseUrl)}?${new URLSearchParams({ [DESKTOP_ACCOUNT_LOGIN_PARAM]: userId })}`
+    );
+    const router = createBrowserRouter([
+      { element: <AuthLayout />, children: [{ path: LOGIN_PATH, element: <ResolvedServer /> }] },
+    ]);
+    render(<RouterProvider router={router} />);
+    if (mode === 'stored move') {
+      await screen.findByText(baseUrl);
+      expect(discovered).toEqual([]);
+      const input = screen.getByLabelText<HTMLInputElement>('Server');
+      fireEvent.change(input, { target: { value: 'other.example.org' } });
+      await act(() => fireEvent.blur(input));
+      expect(discovered).toEqual(['other.example.org']);
+      expect(router.state.location.search).toBe('');
+    } else {
+      await screen.findByText('https://example.org');
+      expect(discovered).toEqual([mode === 'locked deployment' ? 'example.org' : baseUrl]);
+      if (mode === 'locked deployment') expect(list).not.toHaveBeenCalled();
+    }
+    router.dispose();
+  }
+);
 
 describe('signing in on the sign-in pages', () => {
   it('opens the page the person asked for before signing in', async () => {

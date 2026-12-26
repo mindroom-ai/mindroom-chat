@@ -7,22 +7,25 @@ import type {
 } from '../../lib/desktopBridge';
 import type { ProfileRow } from '../../desktop-profiles/useDesktopProfiles';
 import {
+  bindDesktopMoveLogin,
   getActiveSession,
+  listSessions,
   putSession,
   removeSession,
   setActiveSession,
 } from '../../matrix/session/sessions';
 import { watchDesktopAccountMoves } from './AccountMoves';
-import { createSessionRequestClient, logoutStoredSession } from './initMatrix';
+import { logoutStoredSession } from './initMatrix';
+import { canRemoveMovedSession } from './movedSessionSafety';
 
-const query = vi.hoisted(() => vi.fn());
+vi.mock('./movedSessionSafety', () => ({ canRemoveMovedSession: vi.fn() }));
 vi.mock('./initMatrix', () => ({
-  createSessionRequestClient: vi.fn(() => ({ downloadKeysForUsers: query })),
   logoutStoredSession: vi.fn(async (session: { sessionId: string }) => {
     removeSession(session.sessionId);
   }),
 }));
 
+const checkSafety = vi.mocked(canRemoveMovedSession);
 const account = { userId: '@opal:matrix.example', baseUrl: 'https://matrix.example' };
 const other = {
   userId: '@jade:matrix.example',
@@ -34,34 +37,33 @@ const old = { ...account, deviceId: 'OLD', accessToken: 'example' };
 const fresh = { ...account, deviceId: 'NEW' };
 const ok = { ok: true, value: undefined } as const;
 
-function keys(devices: string[], crossSigning = true) {
-  const signatures = { [account.userId]: { 'ed25519:self': 'reported-signature' } };
-  return {
-    self_signing_keys: crossSigning
-      ? { [account.userId]: { keys: { 'ed25519:self': 'self' } } }
-      : {},
-    device_keys: {
-      [account.userId]: Object.fromEntries(devices.map((device) => [device, { signatures }])),
-    },
-  };
-}
-
 let stop: (() => void) | undefined;
 afterEach(() => {
   stop?.();
   localStorage.clear();
   vi.clearAllMocks();
-  query.mockReset();
+  checkSafety.mockReset();
 });
 
-function setup(patch?: Partial<ProfileRow>) {
+const putSource = () => {
+  const { sessionId } = putSession(old);
+  const read = () => listSessions().find((session) => session.sessionId === sessionId)!;
+  bindDesktopMoveLogin(read());
+  return read();
+};
+
+function setup(patch?: Partial<ProfileRow>, start = true) {
   let row: ProfileRow = {
     id: 'studio',
     name: 'Studio',
     running: true,
     previewDataUrl: '',
     account: fresh,
-    moving: { ...account, from: 'default' },
+    moving: {
+      ...account,
+      from: 'default',
+      sourceLoginId: listSessions().find(({ userId }) => userId === old.userId)?.desktopMoveLoginId,
+    },
     ...patch,
   };
   let emit!: (event: DesktopShellEvent) => void;
@@ -80,10 +82,15 @@ function setup(patch?: Partial<ProfileRow>) {
       return ok;
     }),
   };
-  stop = watchDesktopAccountMoves(bridge, profiles as unknown as DesktopProfilesBridge);
+  const restart = () => {
+    stop?.();
+    stop = watchDesktopAccountMoves(bridge, profiles as unknown as DesktopProfilesBridge);
+  };
+  if (start) restart();
   return {
     ...profiles,
-    emit,
+    emit: (event: DesktopShellEvent) => emit(event),
+    restart,
     setAccount: (next: ProfileRow['account']) => {
       row = { ...row, account: next };
     },
@@ -101,41 +108,41 @@ it.each([
   ],
   ['the move belongs to another source', { moving: { ...account, from: 'other' } }],
 ])('leaves the account alone when %s', async (_description, patch) => {
-  putSession(old);
+  putSource();
   putSession(other);
   const { finishMove } = setup(patch);
   await drain();
-  expect(query).not.toHaveBeenCalled();
+  expect(checkSafety).not.toHaveBeenCalled();
   expect(logoutStoredSession).not.toHaveBeenCalled();
   expect(finishMove).not.toHaveBeenCalled();
 });
 
-it.each([
-  ['new device unverified', keys(['OLD'])],
-  ['old device unverified', keys(['NEW'])],
-  ['no cross-signing', keys(['OLD', 'NEW'], false)],
-  ['request failure', undefined],
-])('does not remove the source with %s', async (_description, response) => {
-  const source = putSession(old);
-  putSession(other);
-  if (response) query.mockResolvedValue(response);
-  else query.mockRejectedValue(new Error('Unavailable'));
-  const { finishMove } = setup();
-  await drain();
-  expect(createSessionRequestClient).toHaveBeenCalledWith(source, 10_000);
-  expect(query).toHaveBeenCalledExactlyOnceWith([source.userId]);
-  expect(logoutStoredSession).not.toHaveBeenCalled();
-  expect(finishMove).not.toHaveBeenCalled();
-});
+it.each(['unsafe', 'request failure'])(
+  'keeps the original login when the move check is %s',
+  async (outcome) => {
+    putSource();
+    putSession(other);
+    if (outcome === 'unsafe') checkSafety.mockResolvedValue(false);
+    else checkSafety.mockRejectedValue(new Error('Unavailable'));
+    const { finishMove } = setup();
+    await drain();
+    expect(checkSafety).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining(old),
+      fresh.deviceId
+    );
+    expect(logoutStoredSession).not.toHaveBeenCalled();
+    expect(finishMove).not.toHaveBeenCalled();
+  }
+);
 
 it('waits until the source is inactive, then clears the move and never removes a re-added login', async () => {
   putSession(other);
-  const source = putSession(old);
-  query.mockResolvedValue(keys(['OLD', 'NEW', 'READDED']));
+  const source = putSource();
+  checkSafety.mockResolvedValue(true);
   const { emit, finishMove, reportAccount } = setup();
   await drain();
   expect(reportAccount).toHaveBeenCalledExactlyOnceWith({ ...account, deviceId: 'OLD' });
-  expect(query).not.toHaveBeenCalled();
+  expect(checkSafety).not.toHaveBeenCalled();
   putSession(other);
   await drain();
   expect(reportAccount).toHaveBeenLastCalledWith({
@@ -157,15 +164,15 @@ it('finishes a matching move with no source and reports null when signed out', a
   const { finishMove, reportAccount } = setup();
   await drain();
   expect(reportAccount).toHaveBeenCalledExactlyOnceWith(null);
-  expect(query).not.toHaveBeenCalled();
+  expect(checkSafety).not.toHaveBeenCalled();
   expect(finishMove).toHaveBeenCalledExactlyOnceWith('studio');
 });
 
 it('serializes checks and rechecks the destination after a key request', async () => {
-  const source = putSession(old);
+  const source = putSource();
   putSession(other);
-  let respond!: (value: ReturnType<typeof keys>) => void;
-  query.mockImplementationOnce(
+  let respond!: (value: boolean) => void;
+  checkSafety.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         respond = resolve;
@@ -176,13 +183,34 @@ it('serializes checks and rechecks the destination after a key request', async (
   emit({ type: 'profiles-changed' });
   emit({ type: 'window-focus', focused: true });
   await drain();
-  expect(query).toHaveBeenCalledOnce();
+  expect(checkSafety).toHaveBeenCalledOnce();
   setAccount({ ...fresh, userId: other.userId });
   setActiveSession(source.sessionId);
   await drain();
   expect(reportAccount).toHaveBeenLastCalledWith({ ...account, deviceId: 'OLD' });
-  respond(keys(['OLD', 'NEW']));
+  respond(true);
   await drain();
   expect(logoutStoredSession).not.toHaveBeenCalled();
-  expect(query).toHaveBeenCalledOnce();
+  expect(checkSafety).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])(
+  'does not remove a re-added source with the same device ID (restart: %s)',
+  async (restart) => {
+    const source = putSource();
+    putSession(other);
+    const controls = setup({ account: undefined }, !restart);
+    if (!restart) await drain();
+    removeSession(source.sessionId);
+    putSession(old, { setActive: false });
+    if (restart) controls.restart();
+    await drain();
+    expect(controls.finishMove).toHaveBeenCalledExactlyOnceWith('studio');
+    controls.setAccount(fresh);
+    controls.emit({ type: 'profiles-changed' });
+    await drain();
+    expect(checkSafety).not.toHaveBeenCalled();
+    expect(logoutStoredSession).not.toHaveBeenCalled();
+    expect(listSessions()).toContainEqual(expect.objectContaining(old));
+  }
+);

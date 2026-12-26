@@ -13,6 +13,7 @@ import {
 
 export const PRIMARY_PROFILE = 'default';
 export const QUIT_PROFILE = '--mindroom-profile-quit';
+export const OPEN_PROFILE_ACCOUNT = '--mindroom-profile-open-account';
 export const validProfileId = (id: unknown): id is string =>
   typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id);
 export const validPreset = (preset: unknown): preset is (typeof DESKTOP_PROFILE_PRESETS)[number] =>
@@ -33,9 +34,13 @@ export function validAccountIdentity(value: unknown): value is DesktopAccountIde
 }
 export const validProfileAccount = (value: unknown): value is DesktopProfileAccount =>
   validAccountIdentity(value) && bounded((value as DesktopProfileAccount).deviceId, 255);
-const validMove = (value: unknown): boolean =>
-  validAccountIdentity(value) &&
-  validProfileId((value as NonNullable<DesktopProfileRecord['moving']>).from);
+export const validMoveLoginId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
+const validMove = (value: unknown): boolean => {
+  if (!validAccountIdentity(value)) return false;
+  const { from, sourceLoginId } = value as NonNullable<DesktopProfileRecord['moving']>;
+  return validProfileId(from) && (sourceLoginId === undefined || validMoveLoginId(sourceLoginId));
+};
 
 export const missing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
@@ -354,10 +359,12 @@ type LaunchOptions = {
 export function profileCommand(
   options: LaunchOptions,
   id: string,
-  quit: boolean
+  quit: boolean,
+  openAccount = false
 ): [string, string[]] {
   const args = id === PRIMARY_PROFILE ? [] : [`--profile=${id}`];
   if (quit) args.push(QUIT_PROFILE);
+  else if (openAccount) args.push(OPEN_PROFILE_ACCOUNT);
   if (!options.packaged) return [options.execPath, [options.appPath, ...args]];
   if (options.platform === 'darwin') {
     const bundle = path.resolve(options.execPath, '../../..');
@@ -373,9 +380,10 @@ export function profileCommand(
 export async function spawnProfile(
   options: LaunchOptions,
   id: string,
-  quit: boolean
+  quit: boolean,
+  openAccount?: boolean
 ): Promise<void> {
-  const [command, args] = profileCommand(options, id, quit);
+  const [command, args] = profileCommand(options, id, quit, openAccount);
   if (options.platform === 'darwin' && options.packaged) {
     // `open` can start successfully but fail to resolve or launch the app bundle.
     await promisify(execFile)(command, args);

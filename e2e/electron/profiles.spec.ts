@@ -14,8 +14,14 @@ import {
 } from '@playwright/test';
 import { atomicWrite, createProfileRegistry } from '../../electron/main/profiles';
 import { createSessionId, type StoredSession } from '../../src/app/matrix/session/sessions';
-import { readSessionStore } from '../helpers/accounts';
+import type { IDownloadKeyResult } from 'matrix-js-sdk';
+import { logoutActiveAccount, readSessionStore } from '../helpers/accounts';
 import { activeAccountButton, waitForLoggedInShell } from '../helpers/auth';
+import {
+  seedMoveDestination,
+  seedMoveSource,
+  serveProfileMoveCrypto,
+} from '../helpers/profileMoveCrypto';
 import { startMockMatrixServer } from '../helpers/mockMatrixServer';
 import {
   assertNoUnexpectedViolations,
@@ -391,6 +397,8 @@ async function inspectLaunchedApp(app: ElectronApplication) {
           return spawn(command, args, options ?? {});
         const noSandbox =
           process.platform === 'linux' && process.env.MINDROOM_E2E_NO_SANDBOX === '1';
+        if ((globalThis as { testProfileChild?: ChildProcess }).testProfileChild)
+          return spawn(command, [...(noSandbox ? ['--no-sandbox'] : []), ...args], options ?? {});
         const child = spawn(
           command,
           ['--remote-debugging-port=0', ...(noSandbox ? ['--no-sandbox'] : []), ...args],
@@ -432,10 +440,21 @@ async function dismissWelcomeOverlays(page: Page) {
   await page.addLocatorHandler(tourDismiss, () => tourDismiss.click());
 }
 
-for (const verifyNewDevice of [true, false]) {
-  test(`opens another account as an app and ${verifyNewDevice ? 'moves it once verified' : 'keeps it while unverified'}`, async () => {
+for (const state of [
+  'verified',
+  'unsigned',
+  'invalid signature',
+  'unsigned source',
+  'no cross-signing',
+  'no backup',
+  'incomplete backup',
+] as const) {
+  test(`opens another account as an app: ${state}`, async () => {
     test.setTimeout(90_000);
-    let newDeviceVerified = false;
+    let checkAfterVerification = false;
+    let loginAsWrongAccount = state === 'verified';
+    let deviceKeys: IDownloadKeyResult | undefined;
+    let backup: Awaited<ReturnType<typeof seedMoveSource>>['backup'];
     let queries = 0;
     let logouts = 0;
     const oldToken = 'opal-original';
@@ -452,8 +471,8 @@ for (const verifyNewDevice of [true, false]) {
           res
             .writeHead(200, { ...cors, 'Content-Type': 'application/json' })
             .end(JSON.stringify(body));
-        if (url.pathname === '/.well-known/matrix/client') {
-          res.writeHead(404, cors).end();
+        if (url.pathname.endsWith('/.well-known/matrix/client')) {
+          res.writeHead(url.pathname.startsWith('/matrix-api/') ? 503 : 404, cors).end();
           return true;
         }
         if (url.pathname.endsWith('/login') && req.method === 'GET') {
@@ -461,7 +480,15 @@ for (const verifyNewDevice of [true, false]) {
           return true;
         }
         if (url.pathname.endsWith('/login') && req.method === 'POST') {
-          json({ user_id: OPAL, device_id: 'OPAL_NEW', access_token: 'opal-separate' });
+          json(
+            loginAsWrongAccount
+              ? { user_id: JADE, device_id: 'JADE_OTHER', access_token: 'jade-separate' }
+              : { user_id: OPAL, device_id: 'OPAL_NEW', access_token: 'opal-separate' }
+          );
+          return true;
+        }
+        if (url.pathname.endsWith('/room_keys/version') && backup) {
+          json(backup);
           return true;
         }
         if (req.headers.authorization !== `Bearer ${oldToken}`) return false;
@@ -473,17 +500,22 @@ for (const verifyNewDevice of [true, false]) {
         }
         if (url.pathname.endsWith('/keys/query')) {
           queries += 1;
-          const signatures = { [OPAL]: { 'ed25519:self': 'signed' } };
-          json({
-            failures: {},
-            device_keys: {
-              [OPAL]: {
-                OPAL_OLD: { signatures },
-                OPAL_NEW: newDeviceVerified ? { signatures } : {},
-              },
-            },
-            self_signing_keys: { [OPAL]: { keys: { 'ed25519:self': 'self' } } },
-          });
+          const keys = structuredClone(deviceKeys);
+          if (!keys) throw new Error('Expected fixture keys');
+          const selfKey = Object.keys(keys.self_signing_keys?.[OPAL]?.keys ?? {})[0]!;
+          const fixtureDevices = keys.device_keys[OPAL]!;
+          const destinationSignatures = fixtureDevices.OPAL_NEW?.signatures?.[OPAL];
+          if (!checkAfterVerification || state === 'unsigned')
+            delete destinationSignatures?.[selfKey];
+          if (state === 'unsigned source')
+            delete fixtureDevices.OPAL_OLD?.signatures?.[OPAL]?.[selfKey];
+          if (checkAfterVerification && state === 'invalid signature' && destinationSignatures) {
+            const signature = destinationSignatures[selfKey]!;
+            destinationSignatures[selfKey] =
+              `${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`;
+          }
+          if (state === 'no cross-signing') delete keys.self_signing_keys;
+          json(keys);
           return true;
         }
         if (url.pathname.endsWith('/logout')) {
@@ -494,6 +526,7 @@ for (const verifyNewDevice of [true, false]) {
         return false;
       },
     });
+    const cryptoFixture = serveProfileMoveCrypto();
     const primary = await launchDesktop();
     const child = await inspectLaunchedApp(primary.app);
     let browser: Browser | undefined;
@@ -502,7 +535,7 @@ for (const verifyNewDevice of [true, false]) {
     try {
       await dismissWelcomeOverlays(page);
       await expect(page.locator('input[name="serverInput"]')).toBeVisible();
-      const baseUrl = mock.baseUrl;
+      const baseUrl = `${mock.baseUrl}/matrix-api`;
       const storeSessions = [
         {
           userId: JADE,
@@ -523,6 +556,12 @@ for (const verifyNewDevice of [true, false]) {
         sessionId: createSessionId(baseUrl, session.userId),
         lastUsedAt: 2 - index,
       }));
+      const source = await seedMoveSource(page, cryptoFixture.url, storeSessions[1]!, {
+        hasRoomKey: state === 'no backup' || state === 'incomplete backup',
+        incompleteBackup: state === 'incomplete backup',
+      });
+      deviceKeys = source.keys;
+      backup = source.backup;
       await page.evaluate((sessions) => {
         localStorage.setItem(
           'mindroom_multi_account_store',
@@ -552,10 +591,42 @@ for (const verifyNewDevice of [true, false]) {
       await dismissWelcomeOverlays(secondary);
       await expect(secondary.locator('input[name="serverInput"]')).toHaveValue(baseUrl);
       await expect(secondary.locator('input[name="usernameInput"]')).toHaveValue(OPAL);
+      const movingApp = () => registry.read().profiles.find(({ name }) => name === 'Opal');
+      if (loginAsWrongAccount) {
+        await secondary.locator('input[name="passwordInput"]').fill('invented-password');
+        await secondary.locator('input[name="passwordInput"]').press('Enter');
+        await waitForLoggedInShell(secondary);
+        await expect.poll(() => movingApp()?.account?.userId).toBe(JADE);
+        expect(logouts).toBe(0);
+        await logoutActiveAccount(secondary);
+        await expect(secondary.locator('input[name="serverInput"]')).not.toHaveValue(baseUrl);
+        await expect.poll(() => movingApp()?.account).toBeUndefined();
+        const signedOutUrl = secondary.url();
+        await page.evaluate((id) => window.mindroomDesktop?.profiles?.open(id), movingApp()!.id);
+        await expect(secondary).toHaveURL(signedOutUrl);
+        loginAsWrongAccount = false;
+        await accountButton.click();
+        await separate.click();
+        await expect(secondary.locator('input[name="usernameInput"]')).toHaveValue(OPAL);
+        await expect(secondary.locator('input[name="serverInput"]')).toHaveValue(baseUrl);
+        await secondary.locator('input[name="passwordInput"]').fill('keep-my-input');
+        await accountButton.click();
+        await separate.click();
+        await expect(secondary.locator('input[name="passwordInput"]')).toHaveValue('keep-my-input');
+      }
+      deviceKeys.device_keys[OPAL]!.OPAL_NEW = await seedMoveDestination(
+        secondary,
+        cryptoFixture.url,
+        {
+          sessionId: storeSessions[1]!.sessionId,
+          userId: OPAL,
+          deviceId: 'OPAL_NEW',
+        },
+        source
+      );
       await secondary.locator('input[name="passwordInput"]').fill('invented-password');
       await secondary.locator('input[name="passwordInput"]').press('Enter');
       await waitForLoggedInShell(secondary);
-      const movingApp = () => registry.read().profiles.find(({ name }) => name === 'Opal');
       expect(sharpPortrait).toBe(true);
       expect(movingApp()?.icon.kind).toBe('custom');
       await expect
@@ -591,10 +662,10 @@ for (const verifyNewDevice of [true, false]) {
       await manageAccounts.getByRole('button', { name: 'Close' }).click();
 
       const initialQueries = queries;
-      newDeviceVerified = verifyNewDevice;
+      checkAfterVerification = true;
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
       await expect.poll(() => queries).toBeGreaterThan(initialQueries);
-      if (verifyNewDevice) {
+      if (state === 'verified') {
         await expect.poll(() => logouts).toBe(1);
         await expect.poll(() => movingApp()?.moving).toBeUndefined();
         expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toEqual([JADE]);
@@ -602,6 +673,15 @@ for (const verifyNewDevice of [true, false]) {
         await expect(menu.getByRole('menuitem', { name: `Opal ${OPAL}` })).toBeVisible();
         await expect(switchToOpal).toBeHidden();
       } else {
+        // A subsequent query can only begin after the in-flight removal decision is done.
+        const checked = queries;
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]?.webContents.send('desktop:shell-event', {
+            type: 'window-focus',
+            focused: true,
+          })
+        );
+        await expect.poll(() => queries).toBeGreaterThan(checked);
         expect(movingApp()?.moving?.from).toBe('default');
         expect(logouts).toBe(0);
         expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toContain(OPAL);
@@ -611,6 +691,7 @@ for (const verifyNewDevice of [true, false]) {
       await child.stop();
       await primary.close();
       await mock.close();
+      cryptoFixture.close();
     }
   });
 }

@@ -326,19 +326,29 @@ function register(activeId: string) {
   };
 }
 
+const sourceLoginId = '964fadbb-47ac-4efa-b66c-e64425e282d3';
+
 it('reuses secondary apps by reported account or pending move and does not overwrite their branding', async () => {
   const source = register('default');
   const work = register('work');
   try {
     await work.invoke('report-account', { ...studio, deviceId: 'WORK' });
-    await expect(source.invoke('open-account', { ...studio, name: 'Opal' })).resolves.toEqual(ok);
-    expect(source.launch).toHaveBeenCalledExactlyOnceWith('work', false);
+    await expect(
+      source.invoke('open-account', { ...studio, sourceLoginId, name: 'Opal' })
+    ).resolves.toEqual(ok);
+    expect(source.launch).toHaveBeenCalledExactlyOnceWith('work', false, true);
     await work.invoke('report-account', null);
-    await expect(source.invoke('open-account', { ...studio, name: 'Opal' })).resolves.toEqual(ok);
-    expect(source.launch).toHaveBeenLastCalledWith('work', false);
+    await expect(
+      source.invoke('open-account', { ...studio, sourceLoginId, name: 'Opal' })
+    ).resolves.toEqual(ok);
+    expect(source.launch).toHaveBeenLastCalledWith('work', false, true);
     expect(registry.read().profiles).toEqual([
       expect.objectContaining({ id: 'default' }),
-      expect.objectContaining({ id: 'work', name: 'Work', moving: { ...studio, from: 'default' } }),
+      expect.objectContaining({
+        id: 'work',
+        name: 'Work',
+        moving: { ...studio, from: 'default', sourceLoginId },
+      }),
     ]);
   } finally {
     source.close();
@@ -353,19 +363,29 @@ it('creates a distinct app if only the primary or caller matches, even with an i
     await primary.invoke('report-account', { ...studio, deviceId: 'PRIMARY' });
     await source.invoke('report-account', { ...studio, deviceId: 'WORK' });
     await expect(
-      source.invoke('open-account', { ...studio, userId: 'not a matrix id', name: 'Studio' })
+      source.invoke('open-account', {
+        ...studio,
+        sourceLoginId,
+        userId: 'not a matrix id',
+        name: 'Studio',
+      })
     ).resolves.toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
     await expect(
-      source.invoke('open-account', { ...studio, name: 'Studio', iconPng: Uint8Array.of(0) })
+      source.invoke('open-account', {
+        ...studio,
+        sourceLoginId,
+        name: 'Studio',
+        iconPng: Uint8Array.of(0),
+      })
     ).resolves.toEqual(ok);
     const created = registry.read().profiles[2]!;
     expect(created.id).not.toMatch(/^(?:default|work)$/);
     expect(created).toMatchObject({
       name: 'Studio',
       icon: { kind: 'preset', preset: 'cobalt' },
-      moving: { ...studio, from: 'work' },
+      moving: { ...studio, from: 'work', sourceLoginId },
     });
-    expect(source.launch).toHaveBeenCalledExactlyOnceWith(created.id, false);
+    expect(source.launch).toHaveBeenCalledExactlyOnceWith(created.id, false, true);
   } finally {
     source.close();
     primary.close();
@@ -382,7 +402,7 @@ it('reports only for the caller, preserves both fields across saves, and only le
     const revision = registry.read().revision;
     await expect(work.invoke('report-account', account)).resolves.toEqual(ok);
     expect(registry.read().revision).toBe(revision);
-    await source.invoke('open-account', { ...studio, name: 'Opal' });
+    await source.invoke('open-account', { ...studio, sourceLoginId, name: 'Opal' });
     await source.invoke('save', { id: 'work', name: 'Renamed' });
     await work.invoke('finish-move', 'work');
     await expect(source.invoke('list')).resolves.toMatchObject({
@@ -392,7 +412,7 @@ it('reports only for the caller, preserves both fields across saves, and only le
           expect.objectContaining({
             name: 'Renamed',
             account,
-            moving: { ...studio, from: 'default' },
+            moving: { ...studio, from: 'default', sourceLoginId },
           }),
         ],
       },

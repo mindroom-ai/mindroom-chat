@@ -3,27 +3,20 @@ import { createSessionRequestClient } from './initMatrix';
 
 export type EncryptionRisk = 'none' | 'unverified-device' | 'no-verification';
 
-/** Checks which devices the account's self-signing key signed without opening its crypto store. */
+export const downloadSessionDeviceKeys = (session: StoredSession, timeout?: number) =>
+  createSessionRequestClient(session, timeout).downloadKeysForUsers([session.userId]);
+
+/** A warning heuristic for manual logout, not proof that a device is verified. */
 export async function getStoredSessionEncryptionRisk(
-  session: StoredSession,
-  otherDeviceId?: string
+  session: StoredSession
 ): Promise<EncryptionRisk> {
   const { userId, deviceId } = session;
   try {
-    const keys = await createSessionRequestClient(
-      session,
-      otherDeviceId === undefined ? undefined : 10_000
-    ).downloadKeysForUsers([userId]);
+    const keys = await downloadSessionDeviceKeys(session);
     const signingKeys = Object.keys(keys.self_signing_keys?.[userId]?.keys ?? {});
     if (!signingKeys.length) return 'no-verification';
-    const signatures = (id: string) => keys.device_keys[userId]?.[id]?.signatures?.[userId] ?? {};
-    return signingKeys.some(
-      (key) =>
-        key in signatures(deviceId) &&
-        (otherDeviceId === undefined || key in signatures(otherDeviceId))
-    )
-      ? 'none'
-      : 'unverified-device';
+    const signatures = keys.device_keys[userId]?.[deviceId]?.signatures?.[userId] ?? {};
+    return signingKeys.some((key) => key in signatures) ? 'none' : 'unverified-device';
   } catch {
     return 'no-verification';
   }

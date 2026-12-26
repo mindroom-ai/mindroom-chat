@@ -77,7 +77,7 @@ const getFallbackAppOwnedIndexedDbNames = (sessions: SessionCleanupContext[]): s
     ])
   );
 
-const isSessionRustCryptoDbName = (name: string, sessionId: string): boolean => {
+export const isSessionRustCryptoDbName = (name: string, sessionId: string): boolean => {
   const escapedSessionId = escapeRegExp(sessionId);
   const pattern = new RegExp(
     `^matrix-js-sdk::${escapedSessionId}(?:::.*)?::matrix-sdk-crypto(?:-meta)?$`

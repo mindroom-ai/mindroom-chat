@@ -17,6 +17,7 @@ import {
   missing,
   PRIMARY_PROFILE,
   validAccountIdentity,
+  validMoveLoginId,
   validPreset,
   validProfileAccount,
   validProfileId,
@@ -32,12 +33,16 @@ const validName = (name: unknown): name is string =>
 function parseOpenAccount([input, ...extra]: unknown[]):
   Parameters<DesktopProfilesBridge['openAccount']>[0] | undefined {
   if (extra.length || !validAccountIdentity(input)) return undefined;
-  const { userId, baseUrl, name, iconPng } = input as Parameters<
+  const { userId, baseUrl, sourceLoginId, name, iconPng } = input as Parameters<
     DesktopProfilesBridge['openAccount']
   >[0];
-  if (!validName(name) || (iconPng !== undefined && !(iconPng instanceof Uint8Array)))
+  if (
+    !validMoveLoginId(sourceLoginId) ||
+    !validName(name) ||
+    (iconPng !== undefined && !(iconPng instanceof Uint8Array))
+  )
     return undefined;
-  return { userId, baseUrl, name: name.trim(), iconPng };
+  return { userId, baseUrl, sourceLoginId, name: name.trim(), iconPng };
 }
 function parseReportAccount([input, ...extra]: unknown[]) {
   if (extra.length) return undefined;
@@ -72,7 +77,7 @@ function parseSave(args: unknown[]): DesktopProfileSave | undefined {
 export function createDesktopProfiles(
   registry: ProfileRegistry,
   activeId: string,
-  launch: (id: string, quit: boolean) => Promise<void>,
+  launch: (id: string, quit: boolean, openAccount?: boolean) => Promise<void>,
   onChange: () => void
 ) {
   const icons = createProfileIcons(registry.dir, path.join(__dirname, 'icon.png'));
@@ -214,12 +219,17 @@ export function createDesktopProfiles(
           target = { id, name: input.name, icon };
           profiles.push(target);
         }
-        target.moving = { userId: input.userId, baseUrl: input.baseUrl, from: activeId };
+        target.moving = {
+          userId: input.userId,
+          baseUrl: input.baseUrl,
+          from: activeId,
+          sourceLoginId: input.sourceLoginId,
+        };
         registry.write(latest);
         return target.id;
       });
       refresh();
-      await launch(id, false);
+      await launch(id, false, true);
       return { ok: true, value: undefined };
     });
     const updateRecord = (id: string, update: (record: DesktopProfileRecord) => boolean) => {

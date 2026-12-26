@@ -24,6 +24,8 @@ export type StoredSession = {
   userId: string;
   deviceId: string;
   accessToken: string;
+  /** Assigned only when this login requests a desktop account move. */
+  desktopMoveLoginId?: string;
   refreshToken?: string;
   /** Lifetime of `accessToken` as the homeserver reported it at login or refresh. */
   expiresInMs?: number;
@@ -54,7 +56,12 @@ export type SessionStore = {
 };
 
 type SessionInput = Pick<StoredSession, 'baseUrl' | 'userId' | 'deviceId' | 'accessToken'> &
-  Partial<Omit<StoredSession, 'sessionId' | 'baseUrl' | 'userId' | 'deviceId' | 'accessToken'>>;
+  Partial<
+    Omit<
+      StoredSession,
+      'sessionId' | 'baseUrl' | 'userId' | 'deviceId' | 'accessToken' | 'desktopMoveLoginId'
+    >
+  >;
 
 type PutSessionOptions = {
   /** Make the account active (the default). An inactive account keeps the current one active. */
@@ -139,6 +146,7 @@ export const getLegacySessionRustCryptoStoreNames = (
 
 const OPTIONAL_STRING_FIELDS = [
   'refreshToken',
+  'desktopMoveLoginId',
   'deviceIdentityKey',
   'lastKnownPath',
   'lastKnownDisplayName',
@@ -373,6 +381,7 @@ export const putSession = (
     sessionId,
     baseUrl,
     lastUsedAt: input.lastUsedAt ?? lastUsedAt,
+    desktopMoveLoginId: undefined,
   };
   if (existing && existing.deviceId !== session.deviceId) {
     if (!('cryptoStoreInitialized' in input)) session.cryptoStoreInitialized = undefined;
@@ -410,6 +419,17 @@ const updateSession = (
     storage
   );
   return next;
+};
+
+/** Binds a move to this particular login, not the account ID or a rotating token. */
+export const bindDesktopMoveLogin = (session: StoredSession): string | undefined => {
+  const current = listSessions().find(({ sessionId }) => session.sessionId === sessionId);
+  if (current !== session) return undefined;
+  if (current.desktopMoveLoginId) return current.desktopMoveLoginId;
+  return updateSession(current.sessionId, (stored) => ({
+    ...stored,
+    desktopMoveLoginId: crypto.randomUUID(),
+  }))?.desktopMoveLoginId;
 };
 
 // Cached metadata and rotated tokens are saved when storage allows; a refused write leaves the

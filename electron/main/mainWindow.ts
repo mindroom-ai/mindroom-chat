@@ -107,6 +107,18 @@ export const updateWindowTitle = (): void => {
   );
 };
 
+const accountLoginPath = (moving: NonNullable<WindowProfile['moving']>): string =>
+  `${LOGIN_PATH.replace(':server?', encodeURIComponent(moving.baseUrl))}?${new URLSearchParams({ [DESKTOP_ACCOUNT_LOGIN_PARAM]: moving.userId })}`;
+
+export const openMovingAccountLogin = (): void => {
+  const moving = profile?.().moving;
+  if (moving)
+    getMainWindow()?.webContents.send('desktop:shell-event', {
+      type: 'open-account-login',
+      path: accountLoginPath(moving),
+    });
+};
+
 export const showMainWindow = (): BrowserWindow => {
   const existing = getMainWindow();
   if (existing) {
@@ -321,9 +333,7 @@ export const showMainWindow = (): BrowserWindow => {
   });
 
   const moving = !active?.account && active?.moving;
-  const route = moving
-    ? `${LOGIN_PATH.replace(':server?', encodeURIComponent(moving.baseUrl))}?${new URLSearchParams({ [DESKTOP_ACCOUNT_LOGIN_PARAM]: moving.userId })}`
-    : '/';
+  const route = moving ? accountLoginPath(moving) : '/';
   void win.loadURL(`${APP_ORIGIN}${route}`);
   return win;
 };

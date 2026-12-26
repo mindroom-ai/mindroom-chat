@@ -377,6 +377,7 @@ it('validates optional account and move metadata without requiring either on old
     { account: { ...account, baseUrl: `https://matrix.example/${'x'.repeat(2048)}` } },
     { moving: { ...moving, from: '../default' } },
     { moving: { ...moving, baseUrl: 'https://' } },
+    { moving: { ...moving, sourceLoginId: '../unsafe' } },
     { moving: null },
   ]) {
     registry.write({

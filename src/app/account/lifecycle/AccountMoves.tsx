@@ -11,7 +11,7 @@ import {
   subscribeToSessionStore,
 } from '../../matrix/session/sessions';
 import { logoutStoredSession } from './initMatrix';
-import { getStoredSessionEncryptionRisk } from './storedSessionEncryptionRisk';
+import { canRemoveMovedSession } from './movedSessionSafety';
 
 const moveTarget = ({ account, moving }: ProfileRow, from: string) =>
   moving?.from === from && account && sameDesktopAccount(account, moving) ? account : undefined;
@@ -22,12 +22,6 @@ export function watchDesktopAccountMoves(bridge: DesktopBridge, profiles: Deskto
   let requested = false;
   let reported = '';
   let previousCount = listSessions().length;
-  const removedLocally = new Set<string>();
-  const finish = async (id: string) => {
-    // If clearing the move fails, retry only that write, not the removal of a re-added login.
-    removedLocally.add(id);
-    if ((await profiles.finishMove(id)).ok) removedLocally.delete(id);
-  };
   const report = () => {
     const session = getActiveSession();
     const account = session
@@ -50,23 +44,30 @@ export function watchDesktopAccountMoves(bridge: DesktopBridge, profiles: Deskto
     const result = await profiles.list();
     if (stopped || !result.ok) return;
     for (const row of result.value.profiles) {
+      const { moving } = row;
+      if (moving?.from !== profiles.currentId) continue;
+      const source = listSessions().find((stored) => sameDesktopAccount(stored, moving));
+      if (!source || (moving.sourceLoginId && source.desktopMoveLoginId !== moving.sourceLoginId)) {
+        await profiles.finishMove(row.id);
+        continue;
+      }
       const target = moveTarget(row, profiles.currentId);
       if (!target) continue;
-      const source = listSessions().find((stored) => sameDesktopAccount(stored, target));
-      if (!source || removedLocally.has(row.id)) {
-        await finish(row.id);
+      // Older pending moves were not bound to a login and cannot authorize removal.
+      if (!moving.sourceLoginId) {
+        await profiles.finishMove(row.id);
         continue;
       }
       if (source.sessionId === getActiveSession()?.sessionId || source.deviceId === target.deviceId)
         continue;
-      if ((await getStoredSessionEncryptionRisk(source, target.deviceId)) !== 'none' || stopped)
-        continue;
+      if (!(await canRemoveMovedSession(source, target.deviceId)) || stopped) continue;
       // The other app may have signed out or switched accounts while the request was pending.
       const latest = await profiles.list();
       if (stopped || !latest.ok) continue;
       const current = latest.value.profiles.find(({ id }) => id === row.id);
       const currentTarget = current && moveTarget(current, profiles.currentId);
       if (
+        current?.moving?.sourceLoginId !== moving.sourceLoginId ||
         !currentTarget ||
         !sameDesktopAccount(currentTarget, target) ||
         currentTarget.deviceId !== target.deviceId
@@ -77,11 +78,10 @@ export function watchDesktopAccountMoves(bridge: DesktopBridge, profiles: Deskto
       } finally {
         if (
           !listSessions().some(
-            ({ sessionId, deviceId }) =>
-              sessionId === source.sessionId && deviceId === source.deviceId
+            ({ desktopMoveLoginId }) => desktopMoveLoginId === moving.sourceLoginId
           )
         ) {
-          await finish(row.id);
+          await profiles.finishMove(row.id);
         }
       }
     }
