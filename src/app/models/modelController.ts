@@ -1311,7 +1311,9 @@ export class ModelController {
         error: undefined,
       });
       if (!catalog && scope.listeners.size) this.refreshScope(scope);
+      this.revalidateAfterCommand(scope);
     } else {
+      this.revalidateAfterCommand(scope);
       this.publish(scope, {
         pending: !!scope.send,
         error: result.error ?? 'Model selection rejected. Retry or use !model.',
@@ -1330,6 +1332,7 @@ export class ModelController {
     if (mayHaveSent) scope.needsRefresh = 'mutation';
     const forgetOfferChoice = mayHaveSent && !scope.catalogs.size;
     if (forgetOfferChoice) this.updateThreadOverrides(scope, [[command.runtime.id, null]], false);
+    this.revalidateAfterCommand(scope);
     this.publish(scope, {
       ...(forgetOfferChoice && { override: null, reasoning: null, selectionUnknown: true }),
       pending: !!scope.send,
@@ -1338,8 +1341,24 @@ export class ModelController {
     this.refresh(scope.room, scope.threadId);
   }
 
+  private revalidateAfterCommand(scope: Scope): void {
+    if (
+      [...scope.catalogs.values()].some(
+        (catalog) => !everyAgentJoined(this.mx, scope.room, roomCatalogOf(catalog))
+      )
+    ) {
+      // Membership revalidation must not revoke the confirmation a queued send is about to use.
+      this.invalidateAndRefresh(scope, true, true, scope.mutation);
+    }
+  }
+
   /** Drops what the scope verified; `shown` keeps an old button up, unable to mutate, meanwhile. */
-  private invalidate(scope: Scope, shown?: ModelPickerSnapshot, keepDraft = false): void {
+  private invalidate(
+    scope: Scope,
+    shown?: ModelPickerSnapshot,
+    keepDraft = false,
+    confirmedMutation?: symbol
+  ): void {
     this.cancelQuery(scope);
     clearTimeout(scope.retry);
     scope.generation += 1;
@@ -1347,7 +1366,7 @@ export class ModelController {
     // or revalidate a thread selection we previously learned from discovery.
     if (scope.send || scope.command?.eventId) scope.needsRefresh = 'mutation';
     else if (scope.catalogs.size) scope.needsRefresh ??= 'catalog';
-    scope.mutation = undefined;
+    scope.mutation = confirmedMutation;
     if (scope.command) {
       clearTimeout(scope.command.timer);
       scope.command.settleConfirmation();
@@ -1449,7 +1468,12 @@ export class ModelController {
   };
 
   /** `keepUnshown`: a membership change, after which a thread no composer shows keeps its button. */
-  private invalidateAndRefresh(scope: Scope, keepUnshown = false, keepDraft = keepUnshown): void {
+  private invalidateAndRefresh(
+    scope: Scope,
+    keepUnshown = false,
+    keepDraft = keepUnshown,
+    confirmedMutation?: symbol
+  ): void {
     const command = scope.command;
     if (
       keepUnshown &&
@@ -1471,7 +1495,8 @@ export class ModelController {
     this.invalidate(
       scope,
       keep ? { ...scope.snapshot, ...(!intact && { inherited: [] }) } : undefined,
-      keepDraft
+      keepDraft,
+      confirmedMutation
     );
     if (keep) scope.kept = kept;
     if (

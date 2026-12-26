@@ -1129,7 +1129,7 @@ describe('sending after a thread model pick', () => {
     expect(send).toHaveBeenCalledTimes(4);
   });
 
-  it('consumes reply A when queued and leaves the timeline’s next reply B alone', async () => {
+  it('sends to captured reply A and leaves the timeline’s next reply B alone', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const store = createStore();
     const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
@@ -1144,7 +1144,7 @@ describe('sending after a thread model pick', () => {
     await mountComposer(followUpDraft, { room, store });
     controller.selectModel(room, modelThread, 'new', 'high');
     await pressEnter();
-    const previewAfterEnter = renderer!.root.findAllByType(RoomInputReplyPreview);
+    expect(renderer!.root.findByType(RoomInputReplyPreview).props.replyDraft).toEqual(replyA);
     act(() => store.set(replyAtom, replyB));
     await act(async () => ack());
     expect(send).toHaveBeenCalledTimes(2);
@@ -1160,8 +1160,96 @@ describe('sending after a thread model pick', () => {
       expect.any(String)
     );
     expect(renderer!.root.findByType(RoomInputReplyPreview).props.replyDraft).toEqual(replyB);
-    expect(previewAfterEnter).toHaveLength(0);
   });
+
+  it.each([
+    ['cancel', 'mounted'],
+    ['cancel', 'away'],
+    ['rejection', 'mounted'],
+    ['rejection', 'away'],
+    ['timeout', 'mounted'],
+    ['timeout', 'away'],
+  ])('restores the Classic timeline reply on %s while %s', async (outcome, where) => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
+    const reply = {
+      userId: '@ren:example.org',
+      eventId: '$reply-a',
+      body: 'Review the first sketch',
+      relation: { rel_type: RelationType.Thread, event_id: modelThread },
+    };
+    store.set(replyAtom, reply);
+    await mountComposer(followUpDraft, { room, store });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    const pending = queuedRow();
+    if (where === 'away') leaveComposer();
+    await act(async () => {
+      if (outcome === 'cancel') {
+        pending.cancel();
+        ack();
+      } else if (outcome === 'rejection') {
+        ack({ status: 'rejected', override: undefined });
+      } else {
+        await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+      }
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    const draft = store.get(
+      roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(state.client!.getUserId()!, room.roomId))
+    );
+    expect(draft).toEqual(followUpDraft);
+    expect(store.get(replyAtom)).toEqual(reply);
+
+    if (where === 'away') await mountComposer(draft, { room, store });
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.lastCall?.[1]).toMatchObject({
+      body: modelFollowUp,
+      'm.relates_to': {
+        event_id: modelThread,
+        'm.in_reply_to': { event_id: reply.eventId },
+      },
+    });
+    expect(store.get(replyAtom)).toBeUndefined();
+  });
+
+  it.each(['unmounted', 'moved to another room'])(
+    'clears the original reply on delivery when the composer is %s',
+    async (where) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
+      const reply = {
+        userId: '@ren:example.org',
+        eventId: '$reply-a',
+        body: 'Review the first sketch',
+        relation: { rel_type: RelationType.Thread, event_id: modelThread },
+      };
+      store.set(replyAtom, reply);
+      await mountComposer(followUpDraft, { room, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      const other = new Room('!sketches:example.org', state.client!, state.client!.getUserId()!);
+      const otherAtom = roomIdToReplyDraftAtomFamily(other.roomId);
+      const otherReply = { ...reply, eventId: '$other-reply', relation: undefined };
+      store.set(otherAtom, otherReply);
+      if (where === 'unmounted') leaveComposer();
+      else await mountComposer([], { room: other, store });
+      expect(store.get(replyAtom)).toEqual(reply);
+      await act(async () => ack());
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.lastCall?.[1]).toMatchObject({
+        'm.relates_to': {
+          event_id: modelThread,
+          'm.in_reply_to': { event_id: reply.eventId },
+        },
+      });
+      expect(store.get(replyAtom)).toBeUndefined();
+      expect(store.get(otherAtom)).toEqual(otherReply);
+    }
+  );
 
   it('clears the detached not-sent notice after a later successful sticker send', async () => {
     const { room, controller, send, ack } = await setupModelChange();

@@ -3045,6 +3045,54 @@ describe('model mutation acknowledgement', () => {
     expect(h.snapshot().override).toBe('fast');
     expect(h.snapshot('$other').override).toBeNull();
   });
+  it.each(['applied', 'rejected', 'timed out'])(
+    'revalidates a thread catalog with a departed agent after its pick is %s',
+    async (outcome) => {
+      const h = setup();
+      const spruce = '@mindroom_spruce:test';
+      h.member(spruce);
+      await h.discover({
+        agent_user_ids: [helper, spruce],
+        selection: {
+          override: null,
+          inherited: [
+            { entity: 'helper', model: 'fast' },
+            { entity: 'spruce', model: 'reset' },
+          ],
+        },
+      });
+      const asked = h.sent.length;
+      expect(h.snapshot().inherited.map(({ entity }) => entity)).toContain('spruce');
+      h.controller.selectModel(h.room, '$root', 'fast');
+      const change = h.controller.pendingThreadChange(h.room.roomId, '$root')!;
+      await flush();
+      expect(h.send).toHaveBeenCalledTimes(1);
+      h.member(spruce, 'leave');
+      h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(spruce)!, 'join');
+      await flush();
+      expect(h.snapshot().pending).toBe(true);
+      expect(h.sent).toHaveLength(asked);
+
+      if (outcome === 'timed out') await vi.advanceTimersByTimeAsync(12000);
+      else if (outcome === 'rejected') h.ack({ status: 'rejected', override: undefined });
+      else h.ack();
+      await change.settled;
+      expect(change.isApplied()).toBe(outcome === 'applied');
+      await flush();
+      expect(h.snapshot().inherited.map(({ entity }) => entity)).not.toContain('spruce');
+      expect(h.sent).toHaveLength(asked + 1);
+      h.response(h.request(), {
+        selection: {
+          override: outcome === 'applied' ? 'fast' : null,
+          inherited: [{ entity: 'helper', model: 'fast' }],
+        },
+      });
+      await flush();
+      expect(h.snapshot().inherited.map(({ entity }) => entity)).toEqual(['helper']);
+      expect(change.isApplied()).toBe(outcome === 'applied');
+    }
+  );
+
   it.each(['one agent leaves', 'last agent leaves'])(
     'revalidates a pending room offer when %s',
     async (exit) => {

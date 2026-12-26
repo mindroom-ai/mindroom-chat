@@ -1239,13 +1239,9 @@ export function RoomInput({
           saveDraft();
           sendTypingStatus(false);
         }
-        if (modelChange) {
-          // The pending row owns the press-time reply, not the next draft.
-          if (replyDraft) clearReplyDraft({ roomId, replyDraft });
-          if (textContent) {
-            dismissLostFiles();
-            dismissLostPastes();
-          }
+        if (modelChange && textContent) {
+          dismissLostFiles();
+          dismissLostPastes();
         }
         if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
         try {
