@@ -9,6 +9,7 @@ import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { getEditedEvent } from '../matrix/room';
 import { ForkIcon } from '../messages/ForkIcon';
 import { Chip } from '../ui/glass/GlassPrimitives';
+import { floatingChipSurface } from '../ui/glass/Surface.css';
 import { ROOM_AREA_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { isFindBlock } from './find/timelineFindText';
 import * as css from './ThreadSelectionAction.css';
@@ -18,7 +19,7 @@ const ROW = '[data-selection-thread]';
 const EXCLUDED =
   '[inert], [hidden], [aria-hidden="true"], [data-slate-editor], [data-find-ignore], button, [data-mx-spoiler][aria-pressed="true"]';
 const CLOSED_DETAILS = 'details:not([open])';
-const elementOf = (node: Node) => (node instanceof Element ? node : node.parentElement);
+const elementOf = (node: Node | null) => (node instanceof Element ? node : node?.parentElement);
 const firstSummary = (details: Element) => details.querySelector(':scope > summary');
 
 function isExcluded(element: Element | null): boolean {
@@ -38,8 +39,15 @@ function quoteText(parent: ParentNode, pre = false): string {
   let text = '';
   for (const node of parent.childNodes) {
     if (!(node instanceof Element)) {
+      if (node.nodeType !== Node.TEXT_NODE) continue;
       const value = node.textContent ?? '';
       if (pre || !/^\s*\n\s*$/.test(value)) text += value;
+      else if (
+        text &&
+        !/\s$/.test(text) &&
+        !isFindBlock(elementOf(node.nextSibling)?.localName ?? '')
+      )
+        text += ' ';
       continue;
     }
     const tag = node.localName;
@@ -263,9 +271,9 @@ export function ThreadSelectionAction({
     >
       <Chip
         ref={button}
-        className={css.Action}
+        className={`${css.Action} ${floatingChipSurface()}`}
         radii="Pill"
-        variant="Surface"
+        outlined
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           setAction(undefined);

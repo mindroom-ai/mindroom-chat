@@ -460,14 +460,15 @@ it('keeps HTML block whitespace and table cell separators out of quote lines', (
     row(
       '$owner',
       '$reply',
-      '<p>Plants</p>\n  <table><tr><td><p>Fern</p></td><td><p>12</p></td></tr></table>'
+      '<p>Plants <em>by</em>\n<strong>the window</strong><!-- hidden note --></p>\n  ' +
+        '<table><tr><td><p>Fern</p></td>\n<td><p>12</p></td></tr></table>'
     )
   );
   select(
     scroll.querySelector('p')!.firstChild!,
     scroll.querySelector('td:last-child p')!.firstChild!
   );
-  expect(readThreadSelection(scroll, roomId)?.text).toBe('Plants\nFern | 12');
+  expect(readThreadSelection(scroll, roomId)?.text).toBe('Plants by the window\nFern | 12');
 });
 
 it('leaves the native selection and link alone until the docked action is pressed', async () => {

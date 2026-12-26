@@ -153,7 +153,8 @@ test('asks in the main column while the parent stays live beside it', async ({ p
 
   const sent = page.waitForResponse(
     (response) =>
-      response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/')
+      response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/'),
+    { timeout: 10_000 }
   );
   await page.keyboard.insertText(question);
   await page.keyboard.press('Enter');
@@ -170,9 +171,10 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   const answerId = await agentMessage(replyTo(forkId, answer));
   await expect(body(parent(page), answerId)).toHaveText(answer);
   await expect(body(side(page), answerId)).toHaveCount(0);
-  await side(page).getByRole('button', { name: 'Swap sides' }).click();
+  await expect(body(side(page), replyId)).toHaveText(finished);
+  await side(page).getByRole('button', { name: 'Expand', exact: true }).click({ timeout: 10_000 });
   await expect(body(parent(page), replyId)).toHaveText(finished);
-  await expect(body(side(page), answerId)).toHaveText(answer);
+  await expect(side(page)).toHaveCount(0);
 });
 
 test('keeps the quote through an automatic fold and a keyboard close', async ({ page }) => {

@@ -13,7 +13,7 @@ import { threadForkDraftId } from '../event-store/threads/threadFork';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { RoomProvider } from '../matrix/hooks/useRoom';
+import { RoomProvider, useRoom } from '../matrix/hooks/useRoom';
 import {
   overviewSecondThreadStorageKey,
   secondThreadStorageKey,
@@ -22,6 +22,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
+import { useStartThreadFork } from '../threads/fork/useStartThreadFork';
 import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import { Room } from './Room';
 
@@ -31,6 +32,7 @@ const REF = { threadId: '$greenhouse', eventId: '$reply' };
 const NEXT_REPLY = '$potting-notes';
 const NEXT_ASK = 'Ask about the potting notes';
 const OTHER = '$orchard';
+const SENT_FORK = '$new-fork';
 const QUOTE = 'The fern needs shade.\nMist the leaves.';
 
 vi.mock('../event-store/engine/engineContext', () => ({
@@ -46,11 +48,19 @@ vi.mock('../navigation/useRoomViewMode', () => ({
 }));
 vi.mock('./RoomViewHeader', () => ({ RoomViewHeader: () => null }));
 vi.mock('../timeline/RoomMessageAnnouncer', () => ({ RoomMessageAnnouncer: () => null }));
-vi.mock('../timeline/RoomTimeline', () => ({
-  RoomTimeline: ({ threadId, forkAt, threadHeader, onAskOnTheSide }: RoomTimelineProps) => (
+vi.mock('../timeline/RoomTimeline', () => ({ RoomTimeline: TestTimeline }));
+
+function TestTimeline({ threadId, forkAt, threadHeader, onAskOnTheSide }: RoomTimelineProps) {
+  const startFork = useStartThreadFork(useRoom());
+  return (
     <>
       {threadHeader}
       {threadId && <p data-testid={forkAt ? 'fork-timeline' : 'live-timeline'}>{threadId}</p>}
+      {threadId === REF.threadId && !forkAt && (
+        <button type="button" onClick={() => startFork(REF)}>
+          Fork from here
+        </button>
+      )}
       {threadId && onAskOnTheSide && (
         <>
           <button
@@ -75,8 +85,8 @@ vi.mock('../timeline/RoomTimeline', () => ({
         </>
       )}
     </>
-  ),
-}));
+  );
+}
 
 function Page() {
   useHistoryStackRecorder(undefined);
@@ -97,7 +107,11 @@ async function openRoom({
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
-    fetchFn: async () => Response.json({ chunk: [] }),
+    accessToken: 'room-test-access-token',
+    fetchFn: async (input, init) =>
+      init?.method === 'PUT' && String(input).includes('/send/m.room.message/')
+        ? Response.json({ event_id: SENT_FORK })
+        : Response.json({ chunk: [] }),
   });
   const room = new MatrixRoom(ROOM, mx, ME);
   room.currentState.setStateEvents([
@@ -159,6 +173,7 @@ async function openRoom({
   ]);
   const nextRouter = createBrowserRouter([
     { path: '/home/:roomIdOrAlias/:eventId?', element: <Page /> },
+    { path: '/threads/', element: <h1>All threads</h1> },
   ]);
   router = nextRouter;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -296,5 +311,35 @@ it.each([false, true])(
     const search = new URLSearchParams(window.location.search);
     expect(search.has('forkAt')).toBe(false);
     expect(search.get('focusEvent')).toBe('1');
+  }
+);
+
+it.each([
+  { width: 480, phone: false },
+  { width: 390, phone: true },
+])(
+  'returns to the room after the first send without a side pane (phone: $phone)',
+  async (layout) => {
+    for (const action of ['Fork from here', 'Ask on the side']) {
+      await openRoom({ ...layout, overview: true });
+      const main = screen.getByTestId('thread-column');
+      await act(async () => fireEvent.click(within(main).getByRole('button', { name: action })));
+      expect(screen.queryByTestId('second-thread-panel')).toBeNull();
+      await act(async () =>
+        fireEvent.click(within(main).getByRole('button', { name: 'Send message', exact: true }))
+      );
+      await waitFor(() =>
+        expect(new URLSearchParams(window.location.search).get('threadId')).toBe(SENT_FORK)
+      );
+      await act(async () =>
+        fireEvent.click(within(main).getByRole('button', { name: 'Back', exact: true }))
+      );
+      await waitFor(() => {
+        expect(window.location.pathname).toMatch(/^\/home\//);
+        expect(new URLSearchParams(window.location.search).has('threadId')).toBe(false);
+      });
+      cleanup();
+      router?.dispose();
+    }
   }
 );
