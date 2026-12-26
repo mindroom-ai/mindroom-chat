@@ -750,6 +750,32 @@ describe('CommandPalette', () => {
     }
   );
 
+  it('does not report no exact match with a downloaded phrase', async () => {
+    const found = {
+      ...messageHit(1),
+      snippet: 'blue spark',
+      recallRank: { key: 'phrase', start: 0, tier: 4, score: 0, ts: 1 },
+    };
+    setMessages({ status: 'done' });
+    const renderer = renderPalette({
+      initialTab: 'messages',
+      useRecall: (text) => (text ? { items: [found], ready: true } : undefined),
+    });
+    await type(renderer, '"blue spark"');
+    expect(optionIds(renderer)).toContain(found.id);
+    expect(renderer.root.findAllByProps({ 'data-note': 'messages-note' })).toHaveLength(0);
+  });
+
+  it('reports no results beside the link to full search', async () => {
+    setMessages({ status: 'done' });
+    const renderer = renderPalette({ initialTab: 'messages' });
+    await type(renderer, 'walrus');
+    expect(renderer.root.findByProps({ 'data-note': 'messages-note' }).children.join('')).toMatch(
+      /no results/i
+    );
+    expect(optionIds(renderer)).toEqual(['search-page']);
+  });
+
   it.each(['done', 'error'] as const)(
     'opens full search on Enter when Messages settles %s without a hit',
     async (status) => {
@@ -1256,7 +1282,11 @@ const hover = async (renderer: ReturnType<typeof create>, itemId: string) =>
   act(async () =>
     renderer.root
       .findByProps({ role: 'option', 'data-item-id': itemId })
-      .props.onPointerMove({ pointerType: 'mouse' })
+      .props.onPointerMove({
+        pointerType: 'mouse',
+        clientX: 10,
+        clientY: optionIds(renderer).indexOf(itemId) * 20,
+      })
   );
 
 const findChips = (renderer: ReturnType<typeof create>) =>

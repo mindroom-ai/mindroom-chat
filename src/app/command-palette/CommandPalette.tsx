@@ -384,7 +384,7 @@ export function CommandPalette({
   const people = usePeople(query, !page && !strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
   const settled = messages.status === 'done' || messages.status === 'error';
-  const prior = held.current;
+  const prior = held.current; // Only the last committed rows, never a speculative render.
   const interactive = !!highlight.id;
   const resultSections = useMemo((): CommandPaletteListSection[] => {
     if (pageId) {
@@ -803,7 +803,7 @@ export function CommandPalette({
           selectedItemId={selectedItem?.id}
           onHighlight={(itemId) => {
             // The question's row must not take the person's highlight away.
-            if (chatStart) return;
+            if (chatStart || highlight.id === itemId) return;
             setHighlight({
               id: itemId,
               index: visibleItems.findIndex((item) => item.id === itemId),

@@ -86,6 +86,7 @@ vi.mock('./commandPaletteItems', () => ({
 }));
 
 vi.mock('./useCommandPaletteMessages', () => ({
+  useSettledText: () => '',
   useCommandPaletteMessages: () => ({
     status: 'idle',
     items: [],

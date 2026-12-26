@@ -311,7 +311,15 @@ for (const tab of ['All', 'Messages'] as const) {
       await page.mouse.down();
       await page.mouse.up();
       await expect(palette).toBeVisible();
+      await input.press('Enter');
+      await expect(palette).toBeVisible();
       await expect(page.locator('[data-message-highlighted="true"]')).toHaveCount(0);
+      await input.press('ArrowDown');
+      await input.press('Enter');
+      await expect(page.locator('[data-message-id="$kept"]')).toHaveAttribute(
+        'data-message-highlighted',
+        'true'
+      );
     } finally {
       await fixture.close();
     }
