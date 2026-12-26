@@ -138,7 +138,13 @@ const readRoomRowsPlace = (
 };
 
 export type ThreadReadingPlace = { eventId: string; offset: number };
-export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
+export type ThreadReadingMemory = {
+  place?: ThreadReadingPlace;
+  openTurnKeys?: ReadonlySet<string>;
+  /** Seed only the first timeline mount after a swipe return, not a kept-thread handoff. */
+  recalledTurnKeys?: ReadonlySet<string>;
+  capture?: () => void;
+};
 
 /** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
 export const useInitialThreadReadingPlace = (

@@ -25,9 +25,10 @@ and the meaning of individual marks.
 
 With Deep trace on, iOS keeps the most recent 24 resource samples from the current page in native app memory.
 They reuse the existing sampling points: tracing starts, once a minute while visible, the page hides, a thread opens, or a plugin panel opens or closes.
+On iOS an interval sample also runs immediately when the traced page becomes visible again.
 Up to seven coarse checkpoints keep the baseline and some earlier samples after the recent trail rolls over.
 The checkpoint spacing starts at one minute and doubles when full, keeping every other checkpoint and always the first.
-There are no additional DOM or heap scans and no per-sample native disk writes.
+All activity samples use the same gauge readers and make no per-sample native disk writes.
 
 A separate native RAM trail keeps the last 32 allowlisted thread milestones, independent of IndexedDB.
 It uses a new page-local ordinal for each open attempt, including a retarget to another permalink in the same thread, and at most one count per milestone.
@@ -48,7 +49,7 @@ Recent samples in both fields use the same native timestamp and reason, but a ro
 This keeps the original journal readable by older shells, which ignore the new activity field.
 **Clear trace** removes the live and archived JavaScript samples, checkpoints and milestones across journal sessions, waits for the journal write, and leaves exit metadata, host pressure and OSLog observations intact.
 With tracing still enabled, the next sample becomes the new checkpoint baseline.
-Previous exits remain subject to the same 128-event and 64 KiB journal limits.
+Previous exits remain subject to the 128-event and 96 KiB journal limits.
 Nothing is uploaded by the recorder, and browser-only sessions keep their existing export behavior.
 
 The trail also holds up to 16 host memory pressure transitions observed since app launch or the previous WebContent exit, even without Deep trace.
@@ -74,14 +75,22 @@ Media and Wasm estimates in the native trail are rounded to whole MiB; absent ga
 
 ### WebContent memory observations on iOS
 
-`data.webContentMemory` on `webview.termination_reason` is from the existing post-exit OSLogStore scan, not continuous polling.
+`data.webContentMemory` on `webview.termination_reason` comes from the post-exit OSLogStore scan.
 It contains only entries matched to the best-effort PID of the terminated WebContent, within the preceding ten minutes and no later than the earliest matched exit or callback, whichever comes first.
 It is absent if no PID could be associated; an empty `readings` array means the PID was associated but no usable memory lines were visible.
+Because the notification is system-wide, breakdowns identified as debug are excluded even from the legacy scalar fields when no exit PID can be associated.
 Markers at or before the prior callback in the correlation window can veto stale PIDs even if the prior scan failed, without shortening the lookback for a newly identified process.
 OSLogStore is scoped to the app process, and WebKit version, forwarding, retention and redaction affect which lines are visible.
 A gap, absent metric, or absence of pressure logs is not evidence of zero usage or no pressure.
 
-The eight newest readings are kept plus up to one older reading per two-minute age band, preferring richer evidence over periodic and post-shrink footprint lines.
+While Deep trace is on and the app is in the foreground, iOS uses its start and interval activity samples to ask WebKit for a breakdown, at most about once a minute.
+The statistics-only Darwin notification is system-wide, so other WebKit processes may also log a breakdown; it does not request garbage collection or memory relief.
+Whether WebContent answers on a release iPhone depends on the OS and is not verified.
+
+The eight newest non-debug readings are kept plus up to one older reading per two-minute age band, preferring richer evidence over periodic and post-shrink footprint lines.
+Up to ten debug breakdowns are kept separately, one per one-minute age band, so debug samples do not crowd out warnings or relief readings.
+The band closest to exit keeps its newest breakdown; older bands keep their earliest.
+Subtract each reading's `ageMs` from `webview.termination_reason`'s `monotonicMs` and each activity sample's `ageMs` from `webview.terminated`'s `monotonicMs` to line them up approximately on one timeline.
 `omittedCount` counts parsed readings dropped by this bound, not lines WebKit or OSLogStore did not provide.
 Each reading has a source and `ageMs` based on the log timestamp relative to the callback.
 Current and post-shrink footprints use whole MiB, post-load measurements have bytes, and Total relief reports both before and after resident-plus-swap bytes.

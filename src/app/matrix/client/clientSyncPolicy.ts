@@ -4,7 +4,7 @@ import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { readCachedSpecVersions } from '../cachedSpecVersions';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { getSafeLocalStorage, removeStorageItemSafe } from '../../lib/safeLocalStorage';
-import { isClientClosed, onClientClose } from './closeClient';
+import { isClientClosed, onClientClose, onClientDeactivate } from './closeClient';
 import { dropRoomsForgottenElsewhere } from './roomsForgottenElsewhere';
 import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
 import { keepNewerEditsOnMappedCopies } from './mappedCopyEdits';
@@ -14,6 +14,7 @@ import { keepRoomMembersFresh } from './roomMemberGaps';
 import { relistThreadsAfterGaps } from './threadListGaps';
 import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
+import { watchUnreadMentionThreads } from './unreadMentionThreads';
 import { keepSyncedEdits } from './syncedEdits';
 import { emptySupersededJobsState } from './supersededJobsState';
 import { keepUnsentMessages } from './unsentMessages';
@@ -119,6 +120,7 @@ export const startClient = async (
     emptySupersededJobsState(mx);
     onClientClose(mx, keepUnthreadedReceiptEvents(mx));
     onClientClose(mx, keepEncryptedRoomCounts(mx));
+    onClientDeactivate(mx, watchUnreadMentionThreads(mx));
     // Unsent messages listen for beforeunload on globalThis.
     onClientClose(mx, keepUnsentMessages(mx));
     // Before the first sync, whose rings may come before the pages that watch for them load.

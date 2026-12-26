@@ -2,13 +2,20 @@ import {
   RecallIndex,
   rankRecallVectors,
   type RecallRank,
-  type RecallIndexPart,
+  type RecallWordRank,
+  type RecallPut,
+  type RecallQuery,
   type RecallVectorPart,
 } from './recallIndex';
 
 export type RecallWorkInput =
-  | { action: 'update'; removes: string[]; puts: { key: string; parts: RecallIndexPart[] }[] }
-  | { action: 'search'; query: string; titlesOnly: boolean }
+  | {
+      action: 'update';
+      removes: string[];
+      puts: RecallPut[];
+      budget?: number;
+    }
+  | { action: 'search'; query: RecallQuery; titlesOnly: boolean }
   | {
       action: 'score';
       query: Float32Array;
@@ -19,7 +26,8 @@ export type RecallWork = RecallWorkInput & { id: number };
 export type RecallWorkResult = {
   id: number;
   admitted?: string[];
-  ranks?: RecallRank[];
+  evicted?: string[];
+  ranks?: RecallWordRank[];
   scores?: (RecallRank & { score: number })[];
 };
 
@@ -28,10 +36,7 @@ self.onmessage = ({ data }: MessageEvent<RecallWork>) => {
   let result: RecallWorkResult;
   if (data.action === 'update') {
     data.removes.forEach((key) => index.remove(key));
-    const admitted = data.puts
-      .filter(({ key, parts }) => index.put(key, parts))
-      .map(({ key }) => key);
-    result = { id: data.id, admitted };
+    result = { id: data.id, ...index.update(data.puts, data.budget) };
   } else if (data.action === 'score') {
     result = { id: data.id, scores: rankRecallVectors(data.query, data.block, data.previous) };
   } else {

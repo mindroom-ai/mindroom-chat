@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createClient, EventType, MsgType, RelationType, type MatrixClient } from 'matrix-js-sdk';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -30,20 +30,52 @@ const cases = [
 test.describe.configure({ timeout: 120_000 });
 test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
 
+const messageContent = (body: string, root?: string, mentionedUser?: string) => ({
+  msgtype: MsgType.Text as const,
+  body,
+  ...(mentionedUser && { 'm.mentions': { user_ids: [mentionedUser] } }),
+  ...(root && {
+    'm.relates_to': {
+      rel_type: RelationType.Thread as const,
+      event_id: root,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: root },
+    },
+  }),
+});
+
+const createFixture = async (encrypted = false) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
+  const token = randomUUID().slice(0, 12);
+  const account = (role: string) => registerDisposableUser(`activity_${role}_${token}`, PASSWORD);
+  const [reader, writer] = await Promise.all([account('reader'), account('writer')]);
+  const roomId = await createRoom(HOMESERVER, writer.accessToken, {
+    name: `Activity gap ${token}`,
+    invite: [reader.userId],
+    encrypted,
+  });
+  await joinRoom(HOMESERVER, reader.accessToken, roomId);
+  return { reader, writer, roomId };
+};
+
+const openActivity = async (page: Page) => {
+  await page.goto('/activity/');
+  const list = page.getByRole('navigation', { name: 'Activity', exact: true });
+  const tab = (name: string) => list.getByRole('tab', { name, exact: true });
+  const threadColumn = page
+    .getByTestId('thread-column')
+    .or(page.getByTestId('second-thread-panel'));
+  const row = (root: string) =>
+    list.locator(`[data-motion-row$=${JSON.stringify(root)}] [data-activity-row]`);
+  await expect(list).toBeVisible();
+  return { tab, threadColumn, row };
+};
+
 for (const { encrypted, latestHeld, roomOpen } of cases) {
   test(`${encrypted ? 'encrypted' : 'clear'} mention outside sync, latest reply ${latestHeld ? 'inside' : 'outside'}${roomOpen ? ' with the room open on reconnect' : ''}`, async ({
     page,
   }) => {
-    test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
-    const token = randomUUID().slice(0, 12);
-    const account = (role: string) => registerDisposableUser(`activity_${role}_${token}`, PASSWORD);
-    const [reader, writer] = await Promise.all([account('reader'), account('writer')]);
-    const roomId = await createRoom(HOMESERVER, writer.accessToken, {
-      name: `Activity gap ${token}`,
-      invite: [reader.userId],
-      encrypted,
-    });
-    await joinRoom(HOMESERVER, reader.accessToken, roomId);
+    const { reader, writer, roomId } = await createFixture(encrypted);
     const releaseReader = deferred<void>();
     let readerRequested = false;
     if (roomOpen) {
@@ -58,17 +90,9 @@ for (const { encrypted, latestHeld, roomOpen } of cases) {
     }
     await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
     if (roomOpen) await seedRoomOverviewState({ page, roomId, userId: reader.userId });
-    await page.goto('/activity/');
-    const list = page.getByRole('navigation', { name: 'Activity', exact: true });
-    const tab = (name: string) => list.getByRole('tab', { name, exact: true });
-    const threadColumn = page
-      .getByTestId('thread-column')
-      .or(page.getByTestId('second-thread-panel'));
+    const { tab, threadColumn, row } = await openActivity(page);
     const roomUrl = (url: URL) =>
       decodeURIComponent(url.pathname).replace(/\/$/, '') === `/home/${roomId}` && !url.search;
-    const row = (root: string) =>
-      list.locator(`[data-motion-row$=${JSON.stringify(root)}] [data-activity-row]`);
-    await expect(list).toBeVisible();
 
     let sender: MatrixClient | undefined;
     try {
@@ -84,19 +108,7 @@ for (const { encrypted, latestHeld, roomOpen } of cases) {
         await expect.poll(() => sender?.isInitialSyncComplete()).toBe(true);
       }
       const send = async (body: string, root?: string, mention = false) => {
-        const content = {
-          msgtype: MsgType.Text as const,
-          body,
-          ...(mention && { 'm.mentions': { user_ids: [reader.userId] } }),
-          ...(root && {
-            'm.relates_to': {
-              rel_type: RelationType.Thread as const,
-              event_id: root,
-              is_falling_back: true,
-              'm.in_reply_to': { event_id: root },
-            },
-          }),
-        };
+        const content = messageContent(body, root, mention ? reader.userId : undefined);
         if (!sender) return sendRoomMessage(HOMESERVER, writer.accessToken, roomId, content);
         return (await sender.sendEvent(roomId, root ?? null, EventType.RoomMessage, content))
           .event_id;
@@ -222,3 +234,66 @@ for (const { encrypted, latestHeld, roomOpen } of cases) {
     }
   });
 }
+
+test('shows a clear mention outside the newest 30 threads after reload', async ({ page }) => {
+  const { reader, writer, roomId } = await createFixture();
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  const { tab, row, threadColumn } = await openActivity(page);
+  await tab('Mentions').click();
+  const send = (body: string, root?: string, mentionedUser?: string) =>
+    sendRoomMessage(
+      HOMESERVER,
+      writer.accessToken,
+      roomId,
+      messageContent(body, root, mentionedUser)
+    );
+  const root = await send('Library volunteer schedule');
+  const mention = await send('Can you cover the Saturday shift?', root, reader.userId);
+  const followUp = await send('The library opens at ten.', root);
+  await expect(row(root)).toBeVisible();
+  for (let i = 0; i < 40; i += 1) {
+    // eslint-disable-next-line no-await-in-loop -- keep the original thread oldest
+    const newer = await send(`Newer thread ${i}`);
+    // eslint-disable-next-line no-await-in-loop -- register each root as a thread
+    await send('No mention here', newer);
+  }
+  const first = await matrixFetch<{ chunk: { event_id: string }[] }>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/threads?dir=b&limit=30&include=all`,
+    { accessToken: reader.accessToken, apiVersion: 'v1' }
+  );
+  expect(first.chunk).toHaveLength(30);
+  expect(first.chunk.map((event) => event.event_id)).not.toContain(root);
+
+  await page.reload();
+  await tab('Mentions').click();
+  const fence = deferred<string>();
+  const sync = page.waitForResponse(
+    async (response) => {
+      if (!response.ok() || !new URL(response.url()).pathname.endsWith('/sync')) return false;
+      const joined = (await response.json()).rooms?.join?.[roomId] as
+        | {
+            timeline?: { events: { event_id: string }[] };
+            unread_thread_notifications?: Record<string, { highlight_count?: number }>;
+          }
+        | undefined;
+      const ids = joined?.timeline?.events.map((event) => event.event_id);
+      if (!ids?.includes(await fence.promise)) return false;
+      expect(ids).not.toContain(root);
+      expect(ids).not.toContain(mention);
+      expect(ids).not.toContain(followUp);
+      expect(joined?.unread_thread_notifications?.[root]?.highlight_count).toBe(1);
+      return true;
+    },
+    { timeout: 50_000 }
+  );
+  fence.resolve(await send('The front desk has the updated calendar.'));
+  await sync;
+  await expect(row(root), 'the server-highlighted thread appears without being opened').toBeVisible(
+    {
+      timeout: 25_000,
+    }
+  );
+  await expect(row(root)).toHaveAttribute('data-activity-row', 'mention');
+  await expect(threadColumn).toBeHidden();
+});

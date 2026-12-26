@@ -31,7 +31,7 @@ public final class MindRoomDiagnosticsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func recordResourceSample(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [self] in
             guard let webView = bridge?.webView,
-                  recorder.resourceHistory.recordSample(call.jsObjectRepresentation, from: webView) else {
+                  recorder.recordResourceSample(call.jsObjectRepresentation, from: webView) else {
                 call.reject("Invalid resource sample")
                 return
             }

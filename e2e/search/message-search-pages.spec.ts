@@ -434,14 +434,16 @@ const checkPlaceholderHits = async (page: Page, shot: string) => {
   for (let n = 0; n < 4; n += 1) await paletteField(page).press('Tab');
   await expect(palette(page).getByRole('tab', { selected: true })).toHaveText('Messages');
   await paletteField(page).fill('Thinking');
-  await expect(palette(page).locator('[data-note="loading"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(
+    palette(page).getByRole('group', { name: 'Messages', exact: true })
+  ).not.toHaveAttribute('aria-busy', { timeout: 15_000 });
   console.log(`${shot}: server pages ${pages.length}`);
   await shoot(page, `${shot}-palette`);
   const rows = messageOptions(page);
   // The human message and the reply that still says it; not the reply whose final text dropped it.
   await expect(rows).toHaveCount(2);
-  await expect(palette(page).locator(`[data-item-id$="${changedReply}"]`)).toHaveCount(0);
-  const kept = palette(page).locator(`[data-item-id$="${keptReply}"]`);
+  await expect(palette(page).locator(`[data-item-id*="${changedReply}"]`)).toHaveCount(0);
+  const kept = palette(page).locator(`[data-item-id*="${keptReply}"]`);
   await expect(kept).toContainText(
     'I was thinking about the launch plan: start with the checklist.'
   );

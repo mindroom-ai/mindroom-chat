@@ -555,7 +555,10 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 ## Search downloaded history
 
 In **Settings > Storage & offline**, **Keywords** adds downloaded messages and thread titles to **Find anything** without sending message text to an embedding provider.
-This setting is off by default, and existing title and server search remain available independently.
+This setting is off by default; title and server search still work when it is off.
+**Messages** combines server and downloaded hits, keeps one row per message, and ranks a phrase above the same words in a different order.
+Put a phrase in straight or curly double quotes to require the complete phrase in **Find anything** and **Message Search**.
+Meaning-only matches appear below **See all results** in **Related** and are not searched for quoted phrases.
 Use the room's offline download to include older events that are not on the device yet.
 Messages already saved in the device's cache are searchable while you are joined to the room.
 
