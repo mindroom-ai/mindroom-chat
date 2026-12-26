@@ -510,7 +510,7 @@ for (const existing of [false, true]) {
       });
       const primary = await launchDesktop();
       const child = await inspectLaunchedApp(primary.app);
-      const { page, app } = primary;
+      const { page } = primary;
       const registry = createProfileRegistry(primary.userData);
       let browser: Browser | undefined;
       try {
