@@ -2108,6 +2108,24 @@ it('ranks a local whole phrase before more recent and stronger partial thread ti
   expect(ids[0]).toBe('thread-5');
 });
 
+it('shows a shortened local thread title above Messages with both words on All', async () => {
+  const local = {
+    ...FIXTURE_SOURCE.threads[0]!,
+    id: 'local-thread',
+    summaryText: 'Cam conf sheet',
+  };
+  const items = [3, 2, 1].map((n) => ({
+    ...messageHit(n),
+    snippet: `Adjust the camera before saving config (note ${n})`,
+    highlights: ['camera', 'config'],
+    recallRank: { key: `note-${n}`, start: 11, tier: 3, score: 0, ts: n },
+  }));
+  setMessages({ status: 'done', items });
+  const view = renderPalette({ source: { ...FIXTURE_SOURCE, threads: [local] } });
+  await type(view, 'camera config');
+  expect(optionIds(view)).toEqual([local.id, ...items.map(({ id }) => id), 'search-page']);
+});
+
 it.each(['blue spar', 'blue spark'])(
   'keeps a local phrase above Messages at "%s"',
   async (text) => {
