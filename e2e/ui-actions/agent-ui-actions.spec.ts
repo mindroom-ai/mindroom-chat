@@ -175,16 +175,17 @@ test('agent requests open the active conversation and leave passive history butt
   await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
 
   await sendAction(otherRoot, { action: 'open_settings', section: 'about' }, 'Open About settings');
-  const about = page.getByRole('banner').getByText('About', { exact: true });
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const about = settings.getByRole('banner').getByText('About', { exact: true });
   await expect(about).toBeVisible();
-  const account = page.getByRole('banner').getByText('Account', { exact: true });
+  const account = settings.getByRole('banner').getByText('Account', { exact: true });
   await sendAction(
     otherRoot,
     { action: 'open_settings', section: 'account' },
     'Open Account settings'
   );
   await expect(account).toBeVisible();
-  await page.getByRole('button', { name: 'About', exact: true }).click();
+  await settings.getByRole('button', { name: 'About', exact: true }).click();
   await expect(about).toBeVisible();
   await sendAction(
     otherRoot,
@@ -205,9 +206,7 @@ test('agent requests open the active conversation and leave passive history butt
     },
     'Open Message spacing'
   );
-  const spacing = page
-    .getByRole('dialog', { name: 'Settings' })
-    .locator('[data-setting-id="messageSpacing"]');
+  const spacing = settings.locator('[data-setting-id="messageSpacing"]');
   await expect(spacing).toHaveAttribute('data-settings-highlight', '');
   await page.keyboard.press('Escape');
   await expect(spacing).toHaveCount(0);
