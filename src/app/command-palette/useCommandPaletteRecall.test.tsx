@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from 'react';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRecallRuntime } from '../search/RecallFeature';
 import type { RecallEntry, RecallHistory } from '../search/recallHistory';
@@ -63,9 +63,10 @@ const renderRecall = (
   mx.store.storeRoom(room);
   const index = new RecallIndex();
   index.update([{ key: hit.key, text: hit.text, starts: [0], ts: 0 }]);
+  const entries = new Map([hit, ...candidates].map((entry) => [entry.key, entry]));
   const history: RecallHistory = {
-    entries: new Map([hit, ...candidates].map((entry) => [entry.key, entry])),
-    current: (entry) => !stale.has(entry),
+    entries,
+    current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),
     coverage: () => ({
       rooms: 1,
       titles: 0,
@@ -126,45 +127,106 @@ const renderRecall = (
 
 const filler = 'plonvek '.repeat(48);
 
-it('marks a meaning-only title as related and ranks new vectors without re-embedding', async () => {
+describe('Related refresh', () => {
   const late = makeEntry('message', '$late-vector', 'Field notes on harbor currents.');
-  const meaning: RecallMeaning = {
-    requestConnection: vi.fn(),
-    ready: vi.fn(),
-    failure: vi.fn(),
-    put: vi.fn(),
-    remove: vi.fn(),
-    stop: vi.fn(),
-    status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
-    query: vi.fn(async () => Float32Array.of(1)),
-    rank: vi
-      .fn<RecallMeaning['rank']>(async (_, __, publish) =>
-        publish([
-          { key: title.key, start: 0 },
-          { key: late.key, start: 0 },
-        ])
-      )
-      .mockImplementationOnce(async (_, __, publish) => publish([{ key: title.key, start: 0 }])),
-  };
-  vi.useFakeTimers();
-  try {
+  const renderRelated = () => {
+    const scans: { signal: AbortSignal; finish: (...entries: RecallEntry[]) => void }[] = [];
+    const meaning: RecallMeaning = {
+      requestConnection: vi.fn(),
+      ready: vi.fn(),
+      failure: vi.fn(),
+      put: vi.fn(),
+      remove: vi.fn(),
+      stop: vi.fn(),
+      status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
+      query: vi.fn(async () => Float32Array.of(1)),
+      rank: (_, signal, publish) =>
+        new Promise<void>((resolve) =>
+          scans.push({
+            signal,
+            finish: (...entries) => {
+              publish(entries.map(({ key }) => ({ key, start: 0 })));
+              resolve();
+            },
+          })
+        ),
+    };
     const { history, result, rerender } = renderRecall([late], undefined, { hit: title, meaning });
+    return {
+      history,
+      result,
+      scans,
+      query: meaning.query,
+      rerender,
+      ids: () => result.current.recall?.items.map(({ id }) => id),
+      revise: async (revision: number) => {
+        vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision });
+        await act(async () => rerender());
+      },
+    };
+  };
+  const embedQuery = async () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(250);
     });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('publishes a slow scan and follows several revisions with exactly one more scan', async () => {
+    const { ids, query, result, revise, scans } = renderRelated();
+    await embedQuery();
+    expect(scans).toHaveLength(1);
+    await revise(1);
+    await revise(2);
+    await revise(3);
+    expect(scans[0]?.signal.aborted).toBe(false);
+    expect(scans).toHaveLength(1);
+
+    await act(async () => scans[0]?.finish(title));
     expect(result.current.recall?.items).toMatchObject([
       { id: title.key, kind: 'thread', related: true },
     ]);
-    vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision: 1 });
-    await act(async () => rerender());
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
-    expect(result.current.recall?.items.map(({ id }) => id)).toEqual([title.key, late.key]);
-    expect(meaning.query).toHaveBeenCalledOnce();
-  } finally {
-    vi.useRealTimers();
-  }
+    expect(scans).toHaveLength(2);
+    await act(async () => scans[1]?.finish(title, late));
+    expect(ids()).toEqual([title.key, late.key]);
+    await embedQuery();
+    expect(scans).toHaveLength(2);
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it('aborts on a different query and ignores a late reply from the old scan', async () => {
+    const { ids, rerender, scans } = renderRelated();
+    await embedQuery();
+    await act(async () => rerender('lighthouse'));
+    expect(scans[0]?.signal.aborted).toBe(true);
+    await embedQuery();
+    expect(scans).toHaveLength(2);
+    await act(async () => scans[1]?.finish(late));
+    expect(ids()).toEqual([late.key]);
+    await act(async () => scans[0]?.finish(title));
+    expect(ids()).toEqual([late.key]);
+  });
+
+  it('retains a current row omitted by the next scan, but drops it on removal', async () => {
+    const { history, ids, revise, scans } = renderRelated();
+    await embedQuery();
+    await act(async () => scans[0]?.finish(title));
+    expect(ids()).toEqual([title.key]);
+    await revise(1);
+    await act(async () => scans[1]?.finish(late));
+    expect(ids()).toContain(title.key);
+    expect(ids()).toContain(late.key);
+
+    history.entries.delete(title.key);
+    await revise(2);
+    expect(ids()).toEqual([late.key]);
+  });
 });
 
 const expectExcerpt = async (

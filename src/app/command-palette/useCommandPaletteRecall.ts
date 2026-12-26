@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
@@ -55,17 +55,15 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const ready = status?.ready;
   const text = enabled ? parsed.text : '';
   const key = useMemo<QueryKey>(() => ({ text, history, titlesOnly }), [text, history, titlesOnly]);
+  const scope = useMemo(() => ({ key, meaning }), [key, meaning]);
   const [lexical, setLexical] = useState<{ key: QueryKey; ranks: RecallWordRank[] }>();
-  const [vector, setVector] = useState<{
-    key: QueryKey;
-    vector: Float32Array;
-    provider: typeof meaning;
-  }>();
+  const [vector, setVector] = useState<{ scope: typeof scope; value: Float32Array }>();
   const [semantic, setSemantic] = useState<{
-    key: QueryKey;
-    ranks: RecallRank[];
-    provider: typeof meaning;
+    scope: typeof scope;
+    ranks: Map<string, RecallRank & { entry?: RecallEntry }>;
   }>();
+  const refresh = useRef<() => void>(undefined);
+  const latestRevision = useEffectEvent(() => revision);
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
@@ -124,31 +122,54 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void meaning.query(text, controller.signal).then((value) => {
-        if (value && !controller.signal.aborted)
-          setVector({ key, vector: value, provider: meaning });
+        if (value && !controller.signal.aborted) setVector({ scope, value });
       });
     }, 250);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, meaning, ready, text]);
+  }, [meaning, ready, scope, text]);
   useEffect(() => {
-    if (!meaning || vector?.key !== key || vector.provider !== meaning || status?.state) return;
+    if (!history || !meaning || vector?.scope !== scope || status?.state) return;
     const controller = new AbortController();
-    void meaning.rank(vector.vector, controller.signal, (ranks) =>
-      setSemantic({ key, ranks, provider: meaning })
-    );
-    return () => controller.abort();
-  }, [key, meaning, revision, status?.state, vector]);
+    let scanned: number | undefined;
+    let running: Promise<void> | undefined;
+    const scan = () => {
+      if (running || controller.signal.aborted || scanned === latestRevision()) return;
+      scanned = latestRevision();
+      running = meaning
+        .rank(vector.value, controller.signal, (ranks) => {
+          if (controller.signal.aborted) return;
+          const hits = ranks.map(
+            (hit) => [hit.key, { ...hit, entry: history.entries.get(hit.key) }] as const
+          );
+          setSemantic((previous) => {
+            const prior = previous?.scope === scope ? previous.ranks : [];
+            const kept = [...prior].filter(([, { entry }]) => entry && history.current(entry));
+            return { scope, ranks: new Map([...kept, ...hits]) };
+          });
+        })
+        .finally(() => {
+          running = undefined;
+          scan();
+        });
+    };
+    refresh.current = scan;
+    scan();
+    return () => {
+      controller.abort();
+      refresh.current = undefined;
+    };
+  }, [history, meaning, scope, status?.state, vector]);
+  useEffect(() => refresh.current?.(), [revision]);
   if (!history || !text || !coverage) return undefined;
   const words = lexical?.key === key ? lexical.ranks : [];
-  const related =
-    !status?.state && semantic?.key === key && semantic.provider === meaning ? semantic.ranks : [];
+  const related = !status?.state && semantic?.scope === scope ? semantic.ranks.values() : [];
   const items = [...words, ...related].flatMap(
-    ({ key: id, start, ...rank }: RecallRank | RecallWordRank): ExecutableCommandPaletteItem[] => {
+    ({ key: id, start, ...rank }): ExecutableCommandPaletteItem[] => {
       const byMeaning = !('tier' in rank);
-      const entry = history.entries.get(id);
+      const entry = byMeaning ? rank.entry : history.entries.get(id);
       if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
       const { tier, preview } = read(entry);
       if (byMeaning ? tier : !tier) return [];
