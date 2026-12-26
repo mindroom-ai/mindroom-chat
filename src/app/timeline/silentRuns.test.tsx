@@ -227,7 +227,7 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       mx,
       onStoreThreadSummary: vi.fn(),
       paginatingBackRef: roomPaginatingBackRef,
-      roomTimeline: timeline,
+      roomTimelines: timeline.linkedTimelines,
       scrollRef: { current: null },
       scrollToBottomRef,
       setTimeline,
@@ -251,7 +251,7 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       )
         committedRows.push(shown);
     });
-    useCommitRoomWindow(timeline, rows, range, true, false, setTimeline);
+    useCommitRoomWindow(timeline, rows, range, range, true, false, setTimeline);
     return { paginate, timeline, setTimeline, shown };
   });
   return { ...hook, committedRows, setUnreadInfo, markExpansion, scrollToBottomRef };

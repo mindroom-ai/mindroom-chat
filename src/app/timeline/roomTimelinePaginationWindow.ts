@@ -28,10 +28,9 @@ import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive'
 import {
   anchorTimelineWindow,
   committedTimelineWindow,
-  repaintTimelineRows,
   resolveTimelineWindow,
   sameTimelines,
-  sameTimelineWindow,
+  shownTimelineWindows,
   type RecalibrateFilterOpts,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -54,6 +53,7 @@ import { isSilentRunAuditCandidate } from '../matrix/protocol/silentScheduleRun'
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
 type SettledRoomPage = { rowsBefore: number; forceRetry?: Direction };
+const sameRange = (a: ItemRange, b: ItemRange) => a.start === b.start && a.end === b.end;
 
 const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
   edge?.getPaginationToken(direction) ?? edge?.getNeighbouringTimeline(direction);
@@ -72,6 +72,7 @@ export const useCommitRoomWindow = (
   shown: Timeline,
   rows: MatrixEvent[],
   range: ItemRange | undefined,
+  resolved: ItemRange,
   liveLinked: boolean,
   classic: boolean,
   setTimeline: SetTimeline
@@ -89,27 +90,16 @@ export const useCommitRoomWindow = (
         : []);
     const awaitingAudits = awaiting.filter(needsRoomAuditKey);
     if (awaitingAudits.length) window.awaitingAudits = awaitingAudits;
-    if (sameTimelineWindow(shown.window, window)) return;
-    const { liveAppend } = shown.window;
-    if (
-      liveAppend &&
-      window.followEnd &&
-      previous.classic === window.classic &&
-      previous.anchors.length > 0 &&
-      previous.anchors.length < window.anchors.length &&
-      previous.anchors.every((row, index) => row === window.anchors[index])
-    ) {
-      // These rows already rendered. Save survivors for the next resolution without a repaint.
-      liveAppend.current = window;
-      return;
-    }
+    shownTimelineWindows.set(shown.window, window);
+    // Only fold widening changes the window already shown enough to require a state update.
+    if (sameRange(range, resolved)) return;
     setTimeline((current) =>
       current.window === shown.window &&
       sameTimelines(current.linkedTimelines, shown.linkedTimelines)
         ? { ...current, window }
         : current
     );
-  }, [classic, liveLinked, range, rows, setTimeline, shown]);
+  }, [classic, liveLinked, range, resolved, rows, setTimeline, shown]);
 };
 
 /**
@@ -262,19 +252,15 @@ export const useRoomWindowPaginator = (o: {
     setTimeline((current) => {
       if (!measured) return { ...current, window };
       if (sameTimelines(current.linkedTimelines, timeline.linkedTimelines)) {
-        if (sameTimelineWindow(current.window, timeline.window)) return { ...current, window };
-        const range = resolveTimelineWindow(
-          current.window,
-          loadedRows,
-          liveTimelineLinked,
-          windowLimit,
-          classic
-        );
-        if (range.start === measured.start && range.end === measured.end)
+        if (current.window === timeline.window) return { ...current, window };
+        const resolve = (source: Timeline['window']) =>
+          resolveTimelineWindow(source, loadedRows, liveTimelineLinked, windowLimit, classic);
+        const range = resolve(current.window);
+        if (sameRange(range, measured) || sameRange(range, resolve(timeline.window)))
           return { ...current, window };
       }
       // Still commit a render so the rejected step releases the paginator's latch.
-      return repaintTimelineRows(current);
+      return { ...current };
     });
   };
   const getRoomRowElement = useCallback(

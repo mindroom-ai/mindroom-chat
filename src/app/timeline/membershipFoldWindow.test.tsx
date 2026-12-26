@@ -267,7 +267,15 @@ function RoomWindow({
     handles.rowRange = rowRange;
     handles.roomRowIds = roomRows.map((event) => event.getId());
   });
-  useCommitRoomWindow(timeline, loaded, loadedRange, liveTimelineLinked, false, setTimeline);
+  useCommitRoomWindow(
+    timeline,
+    loaded,
+    loadedRange,
+    stateRange,
+    liveTimelineLinked,
+    false,
+    setTimeline
+  );
   const { paginator, settledRoomPage } = useRoomWindowPaginator({
     alive: () => true,
     roomRows,

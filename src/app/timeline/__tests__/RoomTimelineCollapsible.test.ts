@@ -1336,7 +1336,7 @@ describe('RoomTimeline collapsible wiring', () => {
     }).toEqual({ derivations: 1, renders: 1 });
   });
 
-  it('reuses the derived room rows for a jump and window widening in the same chain', async () => {
+  it('derives the room rows once each for a jump and window widening', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const room = makeRoom({ liveEvents: [makeEvent('$first'), makeEvent('$latest')] });
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -1350,9 +1350,10 @@ describe('RoomTimeline collapsible wiring', () => {
     act(() => onRoomRangeChange({ start: 0, end: 1 }));
     expect(findCollapseModeForEvent(renderer, '$first')).toBe('default');
     expect(() => findCollapseModeForEvent(renderer, '$latest')).toThrow();
+    expect(deriveRoomRows).toHaveBeenCalledTimes(1);
     act(() => onRoomRangeChange({ start: 0, end: 2 }));
     expect(findCollapseModeForEvent(renderer, '$latest')).toBe('default');
-    expect(deriveRoomRows).not.toHaveBeenCalled();
+    expect(deriveRoomRows).toHaveBeenCalledTimes(2);
   });
 
   it('uses initially-expanded mode for visible live messages and consumes it after mount', async () => {

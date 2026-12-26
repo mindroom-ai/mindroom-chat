@@ -17,7 +17,6 @@ import {
 } from '../event-store/cache/cachedHistoryReplies';
 import {
   adoptLinkedTimelines,
-  repaintTimelineRows,
   sameTimelines,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -128,7 +127,7 @@ export const useRoomPaginationCommandController = ({
           firstTimeline.setPaginationToken(null, Direction.Backward);
           setTimeline((currentTimeline) =>
             sameTimelines(currentLinkedTimelines, currentTimeline.linkedTimelines)
-              ? repaintTimelineRows(currentTimeline)
+              ? { ...currentTimeline }
               : currentTimeline
           );
         }
@@ -234,7 +233,8 @@ export const useRoomPaginationCommandController = ({
       // Even a failed or empty page can have deferred a removal.
       if (removedDuringBackRef?.current) {
         removedDuringBackRef.current = false;
-        if (alive() && roomIdRef.current === room.roomId) setTimeline(repaintTimelineRows);
+        if (alive() && roomIdRef.current === room.roomId)
+          setTimeline((current) => ({ ...current }));
       }
     }
   }, [

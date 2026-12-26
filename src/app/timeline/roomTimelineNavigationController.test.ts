@@ -60,7 +60,6 @@ describe('useRoomTimelineNavigationController', () => {
     ];
     const previous: Timeline = {
       linkedTimelines: [room.getLiveTimeline()],
-      rowsRevision: 2,
       window: anchorTimelineWindow(rows, { start: 0, end: 2 }, true, true),
     };
     let jumped = previous;
@@ -74,8 +73,7 @@ describe('useRoomTimelineNavigationController', () => {
 
     controller.handleJumpToLatest();
 
-    expect(jumped.linkedTimelines).toBe(previous.linkedTimelines);
-    expect(jumped.rowsRevision).toBe(previous.rowsRevision);
+    expect(jumped.window).not.toBe(previous.window);
     const placed = resolveTimelineWindow(jumped.window, rows, true, 3, true);
     expect(rows.slice(placed.start, placed.end).map((event) => event.getId())).toEqual([
       '$root',

@@ -86,6 +86,7 @@ type RoomWindowProps = {
   scroller: ReturnType<typeof fakeRoomScroller>;
   commits: Committed[];
   handles: Handles;
+  loadedRangeOf?: (range: ItemRange) => ItemRange;
 };
 
 /** The room view's window as the room timeline wires it: kept at the newest row, and paged. */
@@ -96,6 +97,7 @@ function RoomWindow({
   scroller,
   commits,
   handles,
+  loadedRangeOf = (range) => range,
 }: RoomWindowProps) {
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: [],
@@ -117,7 +119,15 @@ function RoomWindow({
     ];
     if (!commits.at(-1)?.every((value, i) => visible[i] === value)) commits.push(visible);
   });
-  useCommitRoomWindow(timeline, rows, activeTimelineRange, true, false, setTimeline);
+  useCommitRoomWindow(
+    timeline,
+    rows,
+    activeTimelineRange,
+    activeTimelineRange,
+    true,
+    false,
+    setTimeline
+  );
   const { paginator } = useRoomWindowPaginator({
     alive: () => true,
     roomRows: rows,
@@ -127,7 +137,7 @@ function RoomWindow({
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
-    loadedRangeOfRef: useRef((rowRange: ItemRange) => rowRange),
+    loadedRangeOfRef: useLatestRef(loadedRangeOf),
     firstRoomTimelineRef,
     lastRoomTimelineRef,
     scrollRef,
@@ -146,6 +156,7 @@ function RoomWindow({
 
 type MountOptions = {
   windowLimit?: number;
+  loadedRangeOf?: RoomWindowProps['loadedRangeOf'];
   /** Where the reader is while nothing scrolls the content. */
   reader?: 'bottom' | 'top';
 };
@@ -153,7 +164,7 @@ type MountOptions = {
 const mountRoomWindow = (
   rowCount: number,
   initialRange: ItemRange,
-  { windowLimit = 200, reader = 'bottom' }: MountOptions = {}
+  { windowLimit = 200, reader = 'bottom', loadedRangeOf }: MountOptions = {}
 ) => {
   const scroller = fakeRoomScroller(reader);
   const commits: Committed[] = [];
@@ -169,6 +180,7 @@ const mountRoomWindow = (
       scroller,
       commits,
       handles,
+      loadedRangeOf,
     });
   };
   act(() => {
@@ -198,9 +210,17 @@ it('does not commit boundaries measured against a different source chain', () =>
   const replacement = { ...shown, linkedTimelines: [other] };
   let committed: Timeline = replacement;
   function Host() {
-    useCommitRoomWindow(shown, rows, { start: 0, end: 3 }, true, false, (write) => {
-      if (typeof write === 'function') committed = write(committed);
-    });
+    useCommitRoomWindow(
+      shown,
+      rows,
+      { start: 0, end: 3 },
+      { start: 1, end: 3 },
+      true,
+      false,
+      (write) => {
+        if (typeof write === 'function') committed = write(committed);
+      }
+    );
     return null;
   }
   act(() => {
@@ -221,13 +241,22 @@ describe('the room window paginator', () => {
     ]);
   });
 
-  it('applies a page towards newer rows when no other window was set after its render', () => {
+  it('accepts an equivalent window object even if a fold widened the measured forward step', () => {
     // A window that stops short of the newest rows (the room opened at an event), its front
     // sentinel in view.
-    const { commits, handles, renderWith } = mountRoomWindow(60, { start: 10, end: 50 });
+    const { commits, handles, renderWith } = mountRoomWindow(
+      60,
+      { start: 10, end: 50 },
+      {
+        // A closed fold at the boundary extends the measured range beyond its original anchors.
+        loadedRangeOf: (range) => (range.end === 50 ? { ...range, end: 51 } : range),
+      }
+    );
     renderWith(60, () => {
-      // A repaint that keeps the window (a new range object with the same rows) is no newer.
-      handles.setTimeline?.((current) => ({ ...current, window: { ...current.window } }));
+      handles.setTimeline?.((current) => ({
+        ...current,
+        window: { ...current.window, anchors: [...current.window.anchors] },
+      }));
       handles.paginator?.retryPagination();
     });
     // The page lands: the next window reaches the newest row.

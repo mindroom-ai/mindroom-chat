@@ -37,8 +37,6 @@ import {
 } from '../event-store/timeline/roomTimelineViewState';
 import {
   getInitialTimeline,
-  repaintTimelineRows,
-  resetTimelineWindow,
   getLiveTimeline,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -168,7 +166,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
 
   const { overviewRefreshCounter, setOverviewRefreshCounter, overviewChanges } =
     useThreadOverviewRefreshCounter(room, undefined, listenedOverview);
-  const rederiveRoomRows = useCallback(() => setTimeline(repaintTimelineRows), [setTimeline]);
+  const rederiveRoomRows = useCallback(
+    () => setTimeline((current) => ({ ...current })),
+    [setTimeline]
+  );
   useRoomThreadDeleted(room, rederiveRoomRows);
   useCachedRoomPermalinkRecovery(
     room,
@@ -348,7 +349,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         rowsTimelineMounted &&
         !isRoomTimelineAtLiveEnd(liveTimelineLinked, stateRange.end >= loadedRoomRows.length)
       ) {
-        setTimeline(resetTimelineWindow(room));
+        setTimeline(buildInitialTimeline());
       }
     }
     if (!rowsTimelineMounted) {
@@ -356,11 +357,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       opensAtLatestRef.current = true;
     }
   }, [
+    buildInitialTimeline,
     committedView,
     eventId,
     liveTimelineLinked,
     loadedRoomRows.length,
-    room,
+    room.roomId,
     rowsTimelineMounted,
     sameRoomViewChanged,
     setFocusItem,
@@ -628,7 +630,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     onStoreThreadSummary: props.onStoreThreadSummary,
     paginatingBackRef: roomPaginatingBackRef,
     room,
-    roomTimeline: timeline,
+    roomTimelines: timeline.linkedTimelines,
     scrollRef,
     scrollToBottomRef,
     setTimeline,

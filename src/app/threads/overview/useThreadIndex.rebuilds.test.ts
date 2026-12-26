@@ -19,7 +19,6 @@ import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/c
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import {
-  repaintTimelineRows,
   type RecalibrateFilterOpts,
   type Timeline,
 } from '../../event-store/timeline/timelinePagination';
@@ -196,7 +195,7 @@ describe('useThreadIndex record builds', () => {
     expect(record()).toMatchObject({ presentation: { latestReplyPreviewText: 'Photo' } });
 
     expect(keepHistoryReplies(room, timelinePart, [text, file])).toEqual([text, file]);
-    rerender(repaintTimelineRows(timeline));
+    rerender({ ...timeline });
     expect(record()).toMatchObject({
       foldedAttachmentReplies: 1,
       presentation: { latestReplyPreviewText: 'Text reply', messageCount: 2 },

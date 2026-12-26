@@ -11,14 +11,12 @@ export type TimelineRange = {
   end: number;
 };
 
-type TimelineAnchors = {
+export type TimelineWindow = {
   /** First and last rows, with intervening rows retained as ordered fallback anchors. */
   anchors: readonly MatrixEvent[];
   followEnd: boolean;
   classic?: boolean;
   awaitingAudits?: readonly MatrixEvent[];
-  /** The one row beyond a live-linked window, if it stops just short of live. */
-  after?: MatrixEvent;
   /** Pending status at commit, before echoes can clear it on the same event objects. */
   pending?: readonly MatrixEvent[];
   /** Stable outside neighbors of pending boundaries. */
@@ -26,28 +24,19 @@ type TimelineAnchors = {
   afterPendingEnd?: MatrixEvent;
 };
 
-export type TimelineWindow = TimelineAnchors & {
-  /** A tail append changes the fallback snapshot, not which window to render. */
-  liveAppend?: { current?: TimelineAnchors };
-};
+/** Last shown anchors belong to this window only, not to a subsequent page or jump. */
+export const shownTimelineWindows = new WeakMap<TimelineWindow, TimelineWindow>();
 
-export const committedTimelineWindow = (window: TimelineWindow): TimelineAnchors =>
-  window.liveAppend?.current ?? window;
+export const committedTimelineWindow = (window: TimelineWindow): TimelineWindow =>
+  shownTimelineWindows.get(window) ?? window;
 
 /** The linked chain the room view renders from, and the window of it that is mounted. */
 export type Timeline = {
   linkedTimelines: EventTimeline[];
   window: TimelineWindow;
-  /** Explicit invalidation for SDK mutations that do not change the chain. */
-  rowsRevision?: number;
   /** A single saved row for an explicit address, not an SDK context chain. */
   cachedPermalinkEventId?: string;
 };
-
-export const repaintTimelineRows = (timeline: Timeline): Timeline => ({
-  ...timeline,
-  rowsRevision: (timeline.rowsRevision ?? 0) + 1,
-});
 
 type VisibilityFlag = 'hideMembershipEvents' | 'hideNickAvatarEvents' | 'showHiddenEvents';
 
@@ -105,24 +94,8 @@ export const getLinkedTimelinesEventAbsoluteIndex = (
   return undefined;
 };
 
-const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
-  a === b || (a.length === b.length && a.every((item, index) => item === b[index]));
-
-export const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean => sameItems(a, b);
-export const sameTimelineWindow = (first: TimelineWindow, second: TimelineWindow): boolean => {
-  const a = committedTimelineWindow(first);
-  const b = committedTimelineWindow(second);
-  return (
-    a.followEnd === b.followEnd &&
-    a.classic === b.classic &&
-    a.after === b.after &&
-    a.beforePendingStart === b.beforePendingStart &&
-    a.afterPendingEnd === b.afterPendingEnd &&
-    sameItems(a.anchors, b.anchors) &&
-    sameItems(a.pending ?? [], b.pending ?? []) &&
-    sameItems(a.awaitingAudits ?? [], b.awaitingAudits ?? [])
-  );
-};
+export const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean =>
+  a === b || (a.length === b.length && a.every((timeline, index) => timeline === b[index]));
 
 export const anchorTimelineWindow = (
   rows: MatrixEvent[],
@@ -137,35 +110,14 @@ export const anchorTimelineWindow = (
     while (rows[i]?.status) i += step;
     return rows[i];
   };
-  const followEnd = isRoomTimelineAtLiveEnd(liveLinked, range.end >= rows.length);
   return {
     anchors,
-    followEnd,
-    liveAppend: followEnd ? {} : undefined,
-    after: isRoomTimelineAtLiveEnd(liveLinked, range.end === rows.length - 1)
-      ? rows[range.end]
-      : undefined,
+    followEnd: isRoomTimelineAtLiveEnd(liveLinked, range.end >= rows.length),
     pending: pendingStart || pendingEnd ? anchors.filter((row) => row.status) : undefined,
     beforePendingStart: pendingStart ? stableNeighbor(range.start - 1, -1) : undefined,
     afterPendingEnd: pendingEnd ? stableNeighbor(range.end, 1) : undefined,
     classic: classic || undefined,
   };
-};
-
-/** The row just beyond a live-linked window may leave before the next commit. */
-export const roomWindowFollowsEnd = (
-  window: TimelineWindow,
-  rows: MatrixEvent[],
-  liveLinked: boolean
-): boolean => {
-  const after = window.after;
-  const afterId = after?.getId();
-  return isRoomTimelineAtLiveEnd(
-    liveLinked,
-    window.followEnd ||
-      (!!after &&
-        !rows.some((row) => row === after || (afterId !== undefined && row.getId() === afterId)))
-  );
 };
 
 /** Resolve in chain order, never in sent-time order. */
@@ -180,7 +132,7 @@ export const resolveTimelineWindow = (
   const { anchors, pending, beforePendingStart, afterPendingEnd } = window;
   const latest = () => ({ start: Math.max(rows.length - limit, 0), end: rows.length });
   if (!anchors.length || (classic && !window.classic)) return latest();
-  const follows = roomWindowFollowsEnd(window, rows, liveLinked);
+  const follows = isRoomTimelineAtLiveEnd(liveLinked, window.followEnd);
   const withRevealedAudits = (start: number) => {
     // Reveal startup audits adjoining the opening edge, not history beyond them.
     while (start > 0 && window.awaitingAudits?.includes(rows[start - 1]!)) start -= 1;
@@ -248,16 +200,6 @@ export const getInitialTimeline = (room: Room): Timeline => ({
   linkedTimelines: getLinkedTimelines(getLiveTimeline(room)),
   window: { anchors: [], followEnd: true },
 });
-
-/** Jump to the live window without rereading an unchanged source chain. */
-export const resetTimelineWindow =
-  (room: Room) =>
-  (current: Timeline): Timeline => {
-    const next = getInitialTimeline(room);
-    return sameTimelines(current.linkedTimelines, next.linkedTimelines)
-      ? { ...current, window: next.window, cachedPermalinkEventId: undefined }
-      : next;
-  };
 
 /** Adopt newly linked segments, provided the view still shows this chain. */
 export const adoptLinkedTimelines = (

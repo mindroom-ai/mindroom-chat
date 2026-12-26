@@ -443,64 +443,97 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     act(() => renderer.unmount());
   });
 
-  it.each([
-    { batched: false, atEdge: true },
-    { batched: true, atEdge: true },
-    { batched: true, atEdge: false },
-  ])(
-    'follows arrivals after the last row beyond a permalink disappears ($batched, $atEdge)',
-    async ({ batched, atEdge }) => {
-      const { isTimelineAtLiveEnd } = await vi.importActual<
-        typeof import('../../event-store/timeline/timelineScrollUtils')
-      >('../../event-store/timeline/timelineScrollUtils');
-      isTimelineAtLiveEndMock.mockImplementation(isTimelineAtLiveEnd);
-      const scrollElement = {
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
-        querySelector: () => null,
-        querySelectorAll: () => [],
-        scrollHeight: 2000,
-        clientHeight: 600,
-        scrollTop: 1400,
-        scrollTo: vi.fn(),
-        style: {},
-      };
-      const events = makeEvents(230);
-      const [target] = events.splice(29, 1);
-      const live = makeTimeline(events);
-      matrixClientMock.getEventTimeline.mockImplementationOnce(async () => {
-        events.splice(29, 0, target!);
-        return live;
-      });
-      const { renderer, room, emit } = await renderRoom(live, 'classic', {
-        eventId: '$e29',
-        scrollElement,
-      });
-      expect(edges(renderer)).toEqual(['$e0', '$e228']);
-      const remove = () => removeFromTimeline(emit, room, live, events[229]!);
-      if (!batched) {
-        act(remove);
-        expect(edges(renderer)).toEqual(['$e0', '$e228']);
-      }
-      const pin = roomTimelineVirtualizerState.scrollToIndexMock;
-      pin.mockClear();
-      if (!atEdge) scrollElement.scrollTop = 1100;
-      const arrival = makeEvent('$arrival', { ts: 40 });
-      act(() => {
-        if (batched) remove();
-        events.push(arrival);
-        emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
-      });
-      expect(edges(renderer)).toEqual(['$e0', '$arrival']);
-      if (atEdge) {
-        expect(pin).toHaveBeenCalledWith(roomTimelineVirtualizerState.lastOptions!.count - 1, {
-          align: 'end',
+  it.each(['Jump to Latest', 'widening the window'])(
+    'shows a backfilled Classic thread reply after %s',
+    async (action) => {
+      const root = makeEvent('$root', { ts: 1 });
+      const live = makeTimeline([root, ...makeEvents(250), makeEvent('$tail', { ts: 300 })]);
+      const room = makeRoom({ liveTimeline: live });
+      room.threadsTimelineSets = [];
+      const known = makeEvent('$known', { ts: 280, threadRootId: '$root' });
+      const thread = room.createThread('$root', root, [known]);
+      const set = thread.getUnfilteredTimelineSet();
+      const threadTimeline = set.getLiveTimeline();
+      thread.liveTimeline = threadTimeline;
+      const { renderer, emit } = await renderRoom(live, 'classic', { room });
+      expect(getRenderedEventIds(renderer)).toContain('$known');
+      act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end: 150 }));
+      expect(getRenderedEventIds(renderer)).not.toContain('$tail');
+
+      const backfill = makeEvent('$backfill', { ts: 270, threadRootId: '$root' });
+      await act(async () => {
+        set.addEventsToTimeline([backfill], true, false, threadTimeline, null);
+        emit(RoomEvent.Timeline, backfill, room, true, false, {
+          timeline: threadTimeline,
+          liveEvent: false,
         });
-      } else expect(pin).not.toHaveBeenCalled();
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer)).not.toContain('$backfill');
+
+      const { TimelineViewport } = await import('../TimelineViewport');
+      await act(async () => {
+        if (action === 'Jump to Latest') {
+          const viewport = renderer.root.findByType(TimelineViewport);
+          const { onJumpToLatest } = viewport.props as { onJumpToLatest: () => void };
+          onJumpToLatest();
+        } else {
+          virtualPaginatorState.lastOptions?.onRangeChange(
+            { start: 0, end: 253 },
+            { start: 0, end: 150 }
+          );
+        }
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer)).toContain('$backfill');
       act(() => renderer.unmount());
     }
   );
+
+  it('follows an arrival after a separate removal reaches the live end', async () => {
+    const { isTimelineAtLiveEnd } = await vi.importActual<
+      typeof import('../../event-store/timeline/timelineScrollUtils')
+    >('../../event-store/timeline/timelineScrollUtils');
+    isTimelineAtLiveEndMock.mockImplementation(isTimelineAtLiveEnd);
+    const scrollElement = {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      scrollHeight: 2000,
+      clientHeight: 600,
+      scrollTop: 1400,
+      scrollTo: vi.fn(),
+      style: {},
+    };
+    const events = makeEvents(230);
+    const [target] = events.splice(29, 1);
+    const live = makeTimeline(events);
+    matrixClientMock.getEventTimeline.mockImplementationOnce(async () => {
+      events.splice(29, 0, target!);
+      return live;
+    });
+    const { renderer, room, emit } = await renderRoom(live, 'classic', {
+      eventId: '$e29',
+      scrollElement,
+    });
+    expect(edges(renderer)).toEqual(['$e0', '$e228']);
+    act(() => removeFromTimeline(emit, room, live, events[229]!));
+    expect(edges(renderer)).toEqual(['$e0', '$e228']);
+    const pin = roomTimelineVirtualizerState.scrollToIndexMock;
+    pin.mockClear();
+    const arrival = makeEvent('$arrival', { ts: 40 });
+    act(() => {
+      events.push(arrival);
+      emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(edges(renderer)).toEqual(['$e0', '$arrival']);
+    expect(pin).toHaveBeenCalledWith(roomTimelineVirtualizerState.lastOptions!.count - 1, {
+      align: 'end',
+    });
+    act(() => renderer.unmount());
+  });
 
   it('opens a fresh bounded window when the mounted room gets a limited reset', async () => {
     const history = makeEvents(220);

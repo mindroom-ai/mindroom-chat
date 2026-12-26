@@ -22,7 +22,7 @@ import {
   getEarliestLoadedRoomEvent,
   loadRoomCachedBackStateSnapshot,
 } from '../event-store/cache/eventRepository';
-import { repaintTimelineRows, type Timeline } from '../event-store/timeline/timelinePagination';
+import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { logTimelineDebug } from '../diagnostics/timelineDebug';
 
 export const useRoomCachedBackState = ({
@@ -68,7 +68,7 @@ export const useRoomCachedBackState = ({
       firstTimeline.setPaginationToken(null, Direction.Backward);
       setTimeline((currentTimeline) =>
         currentTimeline.linkedTimelines === currentLinkedTimelines
-          ? repaintTimelineRows(currentTimeline)
+          ? { ...currentTimeline }
           : currentTimeline
       );
     };

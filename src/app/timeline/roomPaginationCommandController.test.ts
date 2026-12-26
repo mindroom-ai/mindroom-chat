@@ -241,17 +241,18 @@ const makeSentinelWindow = (
   let shown: (string | undefined)[] = [];
   let bothInView = false;
   function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
-    const { linkedTimelines, rowsRevision } = timeline;
+    const { linkedTimelines } = timeline;
     const classic = filters?.showThreadRepliesInRoom;
     const liveLinked = !filters || linkedTimelines.includes(filters.room.getLiveTimeline());
-    const rows = React.useMemo(() => {
-      void rowsRevision;
-      return filters
-        ? getRoomRowEntries(linkedTimelines, filters).renderableEventEntries.map(
-            ({ event }) => event
-          )
-        : linkedTimelines.flatMap((tl) => tl.getEvents());
-    }, [linkedTimelines, rowsRevision]);
+    const rows = React.useMemo(
+      () =>
+        filters
+          ? getRoomRowEntries(timeline.linkedTimelines, filters).renderableEventEntries.map(
+              ({ event }) => event
+            )
+          : timeline.linkedTimelines.flatMap((tl) => tl.getEvents()),
+      [timeline]
+    );
     const rowsRef = useLatestRef(rows);
     const range = resolveTimelineWindow(timeline.window, rows, liveLinked, 50, classic);
     const back = direction === Direction.Backward;

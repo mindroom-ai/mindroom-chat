@@ -86,10 +86,7 @@ import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptio
 import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
-import {
-  repaintTimelineRows,
-  type TimelineRange,
-} from '../event-store/timeline/timelinePagination';
+import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { listTopSentinelStyle, TopActions } from './RoomTimelineOverlays';
 import {
   TimelineViewport,
@@ -235,7 +232,7 @@ export function RoomRowsTimeline({
     wasGroupingRef.current = groupRenderersEnabled;
     if (!groupRenderersEnabled) return undefined;
     // A wake may have decrypted while this listener was off.
-    if (!wasGrouping) setTimeline(repaintTimelineRows);
+    if (!wasGrouping) setTimeline((current) => ({ ...current }));
     // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
@@ -250,7 +247,7 @@ export function RoomRowsTimeline({
             room.findEventById?.(id) === event ||
             getHistoryReplies(linkedTimelinesRef.current).includes(event)))
       ) {
-        setTimeline(repaintTimelineRows);
+        setTimeline((current) => ({ ...current }));
       }
     };
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
@@ -287,17 +284,12 @@ export function RoomRowsTimeline({
   const rowDataRevision = useMemo(
     () =>
       [
-        state.renderableEvents,
+        state.timeline,
         feature.rowRepaintRevision,
         state.overviewRefreshCounter,
         decryptRevision,
       ] as const,
-    [
-      state.renderableEvents,
-      feature.rowRepaintRevision,
-      state.overviewRefreshCounter,
-      decryptRevision,
-    ]
+    [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter, decryptRevision]
   );
   // Outside Find, a transcript stays readable when its voice message is outside the window.
   const voiceEvents = findSearching ? loadedRoomRows : state.loadedWindowRows;
@@ -675,6 +667,7 @@ export function RoomRowsTimeline({
     timeline,
     loadedRoomRows,
     threadIndex.roomThreadFilterActive ? undefined : loadedRange,
+    stateRange,
     state.liveTimelineLinked,
     showThreadRepliesInRoom,
     setTimeline
