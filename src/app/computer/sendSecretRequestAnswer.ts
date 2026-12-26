@@ -15,45 +15,17 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
+import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
 import {
   secretRequestPath,
   type SecretKeep,
   type SecretRequest,
 } from '../matrix/protocol/secretRequest';
 import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
-import { clientSessions, type ClientSessions } from './clientSessions';
-import {
-  CLIENT_SESSION_HEALTH_PATH,
-  notifyDirectOriginRecovered,
-  PROBE_TIMEOUT_MS,
-} from './mindroomTransportLifecycle';
+import { isLoopbackOrigin } from './agentServer';
+import { clientSessions } from './clientSessions';
+import { checkProbe, notifyDirectOriginRecovered } from './mindroomTransportLifecycle';
 import { readSecretRequestPins } from './secretRequestPins';
-
-/** No request body or client-session token is sent by the reachability check. */
-const directReachable = async (sessions: ClientSessions, stop: AbortSignal) => {
-  const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
-  try {
-    // An old deployment may not have the health route, so the probe need not return 200.
-    const response = await sessions.probe(CLIENT_SESSION_HEALTH_PATH, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: deadline.signal,
-    });
-    void response.body?.cancel().catch(() => undefined);
-    const { status } = response;
-    if (response.type === 'opaqueredirect' || (status >= 300 && status < 400))
-      throw new MindroomServerError('MindRoom redirected the reachability check.', 403);
-    if (status === 401 || status === 403 || status === 511)
-      throw new MindroomServerError('MindRoom refused direct access.', status);
-    return status < 500;
-  } catch (error) {
-    stop.throwIfAborted();
-    if (error instanceof MindroomServerError && error.status === 0) return false;
-    throw error;
-  } finally {
-    deadline.stop();
-  }
-};
 
 const unknownAnswer = () =>
   new MindroomServerError('The server did not confirm the answer.', 0, undefined, {
@@ -125,57 +97,6 @@ export const useSecretAnswerPendingState = (
   return useSyncExternalStore(subscribe, snapshot, () => undefined);
 };
 
-const classifyAnswer = async (response: Response, signal: AbortSignal) => {
-  const { status } = response;
-  if (status >= 500 || (response.ok && status !== 204)) throw unknownAnswer();
-  const body: unknown =
-    status === 403 || status === 404 || status === 422
-      ? await untilAborted(response.json(), signal).catch(() => undefined)
-      : undefined;
-  return {
-    status,
-    detail: isRecord(body) && typeof body.detail === 'string' ? body.detail : undefined,
-  };
-};
-
-const sendDirect = async (
-  sessions: ClientSessions,
-  path: string,
-  body: string,
-  allowed: DispatchAuthority,
-  signal: AbortSignal,
-  beforeDispatch: () => void
-) => {
-  const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
-  let dispatched = false;
-  try {
-    const response = await sessions.send(
-      path,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        signal: deadline.signal,
-      },
-      undefined,
-      allowed,
-      {
-        retryUnauthorized: false,
-        beforeDispatch: () => {
-          beforeDispatch();
-          dispatched = true;
-        },
-      }
-    );
-    return await classifyAnswer(response, deadline.signal);
-  } catch (error) {
-    if (dispatched) throw unknownAnswer();
-    throw error;
-  } finally {
-    deadline.stop();
-  }
-};
-
 /** Only unreachability before the POST permits using Matrix. Returns text only for refusals. */
 export const sendSecretRequestAnswer = async (
   mx: MatrixClient,
@@ -187,7 +108,6 @@ export const sendSecretRequestAnswer = async (
   authorize: DispatchAuthority
 ) => {
   const path = secretRequestPath(roomId, request.requestId);
-  const body = JSON.stringify(answer);
   const viewer = mx.getUserId();
   if (!viewer || viewer !== request.requesterId) throw noAnswer('Not the requester.');
   const storage = getSafeLocalStorage();
@@ -214,53 +134,52 @@ export const sendSecretRequestAnswer = async (
     clearMarker = true;
     changed(key);
   };
-  const sendOffline = async () => {
-    assertDispatchAuthorized(allowed);
-    if (!origin.startsWith('https:')) throw noAnswer('Direct MindRoom server is unreachable.');
-    const currentPins = () => readSecretRequestPins(viewer, origin);
-    const pins = currentPins().filter((pin) => pin.user_id === agentUserId);
-    if (!pins.length) throw new SecretRequestPinsMissingError();
-    const { sendPinnedSecretRequest } = await import('../matrix/pinnedSecretRequest');
-    return sendPinnedSecretRequest(
-      mx,
-      roomId,
-      agentUserId,
-      request.requestId,
-      body,
-      pins,
-      (pin) =>
-        allowed() &&
-        currentPins().some(
-          (current) =>
-            current.user_id === pin.user_id &&
-            current.device_id === pin.device_id &&
-            current.ed25519 === pin.ed25519 &&
-            current.curve25519 === pin.curve25519
-        ),
-      signal,
-      beforeDispatch
-    );
-  };
+  let matrix: ReturnType<typeof lazyMatrixHttpCarrier> | undefined;
+  let deadline: ReturnType<typeof abortDeadline> | undefined;
   try {
     assertDispatchAuthorized(allowed);
     const sessions = clientSessions(mx, origin);
-    const reachable = await directReachable(sessions, signal);
+    const probe = await checkProbe(sessions, signal);
+    signal.throwIfAborted();
     assertDispatchAuthorized(allowed);
-    const { status, detail } = reachable
-      ? await sendDirect(sessions, path, body, allowed, signal, beforeDispatch)
-      : await classifyAnswer(await sendOffline(), signal);
+    if (probe === 'refused') throw new MindroomServerError('MindRoom refused direct access.', 403);
+    if (probe === 'unreachable') {
+      if (!origin.startsWith('https:') || isLoopbackOrigin(origin))
+        throw noAnswer('Direct MindRoom server is unreachable.');
+      const pins = () => (allowed() ? readSecretRequestPins(viewer, origin) : []);
+      if (!pins().some((pin) => pin.user_id === agentUserId))
+        throw new SecretRequestPinsMissingError();
+      matrix = lazyMatrixHttpCarrier(mx, {
+        scope: 'agent',
+        roomId,
+        agentUserId,
+        pinned: { pins, beforeDispatch },
+      });
+    } else deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
+    const init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(answer),
+      signal: deadline?.signal ?? signal,
+    };
+    const response = matrix
+      ? await matrix.send(path, init, allowed)
+      : await sessions.send(path, init, undefined, allowed, {
+          retryUnauthorized: false,
+          beforeDispatch,
+        });
+    const { status } = response;
+    if (status >= 500 || (response.ok && status !== 204)) throw unknownAnswer();
+    const body: unknown = [403, 404, 422].includes(status)
+      ? await untilAborted(response.json(), init.signal).catch(() => undefined)
+      : undefined;
+    const detail = isRecord(body) && typeof body.detail === 'string' ? body.detail : undefined;
+    const receipt = 'decline' in answer ? 'declined' : 'saved';
     const inactive = status === 404 && detail === 'This request is no longer active.';
-    const confirmed =
-      status === 204
-        ? 'decline' in answer
-          ? 'declined'
-          : 'saved'
-        : inactive
-          ? 'inactive'
-          : undefined;
+    const confirmed = status === 204 ? receipt : inactive ? 'inactive' : undefined;
     if (!confirmed)
       return status === 403 || status === 422 ? (detail?.trim().slice(0, 300) ?? '') : '';
-    if (reachable && status === 204 && origin.startsWith('https:'))
+    if (!matrix && status === 204 && origin.startsWith('https:'))
       notifyDirectOriginRecovered(mx, origin);
     // An edit or sign-out may already have removed the lock while the write was in flight.
     if (clearMarker && !isClientDeactivated(mx) && read() === 'unknown') {
@@ -269,11 +188,15 @@ export const sendSecretRequestAnswer = async (
     clearMarker = false;
     return undefined;
   } catch (error) {
-    if (error instanceof MindroomServerError && error.outcomeUnknown) clearMarker = false;
-    throw error;
+    const unconfirmedDirect = deadline && clearMarker;
+    if (unconfirmedDirect || (error instanceof MindroomServerError && error.outcomeUnknown))
+      clearMarker = false;
+    throw unconfirmedDirect ? unknownAnswer() : error;
   } finally {
     if (clearMarker && !isClientDeactivated(mx) && read() === 'unknown')
       removeStorageItemSafe(storage, key);
+    matrix?.dispose();
+    deadline?.stop();
     unregister();
     attempts.delete(key);
     changed(key);

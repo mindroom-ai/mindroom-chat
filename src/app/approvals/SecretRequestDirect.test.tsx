@@ -253,10 +253,12 @@ it.each([
   expect(net.post).not.toHaveBeenCalled();
 
   if (failure === 'exchange offline') {
+    expect(t.sdkSend).not.toHaveBeenCalled();
     net.link.offline = true;
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved, waiting for the agent');
-    expect(t.put).toHaveBeenCalledTimes(2);
+    expect(t.put).toHaveBeenCalledOnce();
+    expect(t.sdkSend).toHaveBeenCalledOnce();
     expect(net.post).not.toHaveBeenCalled();
   }
 });

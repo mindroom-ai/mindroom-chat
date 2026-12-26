@@ -1,8 +1,9 @@
+import { validHttpPath } from './matrixHttpFields';
+
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const isHttpMethod = (method: string) => METHODS.includes(method);
 
-// Only generic Matrix client HTTP API routes are admitted. Secret cards have a separate
-// HTTPS-pinned sender; admin and other direct-only routes are never admitted here.
+// The generic allowlist never admits secret answers or direct-only routes.
 export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   const verb = method.toUpperCase();
   if (!isHttpMethod(verb)) return false;
@@ -23,3 +24,8 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
     path
   );
 };
+
+export const isPinnedSecretRequestRoute = (route: string, method: string) =>
+  method === 'POST' &&
+  validHttpPath(route) &&
+  /^\/api\/rooms\/[^/]+\/secret-requests\/[\w-]{1,128}$/.test(route);

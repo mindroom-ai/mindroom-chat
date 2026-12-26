@@ -16,6 +16,7 @@ import { P2_RESPONSE } from '../matrix/matrixHttp.testFixtures';
 import {
   HTTP_HELLO_REQUEST_TYPE,
   HTTP_HELLO_RESPONSE_TYPE,
+  HTTP_REQUEST_TYPE,
   HTTP_RESPONSE_TYPE,
   type HelloResponse,
 } from '../matrix/matrixHttpProtocol';
@@ -145,29 +146,47 @@ export const setup = () => {
         senderVerified: false,
       },
     });
-  const matrix = async (url: RequestInfo | URL, init?: RequestInit) => {
-    expect(String(url)).toContain('/sendToDevice/m.room.encrypted/');
-    expect(init).toMatchObject({ method: 'PUT', redirect: 'error', cache: 'no-store' });
-    expect(String(init?.body)).not.toContain(SAMPLE);
-    const { messages } = JSON.parse(String(init?.body)) as {
-      messages: Record<string, Record<string, { ciphertext: Record<string, { body: string }> }>>;
-    };
-    expect(Object.keys(messages)).toEqual([AGENT]);
-    expect(Object.keys(messages[AGENT]!)).toEqual([pin.device_id]);
-    const ciphertext = messages[AGENT]![pin.device_id]!.ciphertext;
+  const answer = (payload: unknown, expectedType: string) => {
+    expect(JSON.stringify(payload)).not.toContain(SAMPLE);
+    const { ciphertext } = payload as { ciphertext: Record<string, { body: string }> };
     expect(Object.keys(ciphertext)).toEqual([pin.curve25519]);
     const index = Number(ciphertext[pin.curve25519]!.body.split('-')[1]);
     const { type, envelope } = outbound[index]!;
+    expect(type).toBe(expectedType);
     const hello = type === HTTP_HELLO_REQUEST_TYPE;
+    if (hello)
+      expect(envelope).toEqual({
+        v: 1,
+        request_id: expect.any(String),
+        scope: 'agent',
+        room_id: ROOM,
+      });
     deliver(hello ? HTTP_HELLO_RESPONSE_TYPE : HTTP_RESPONSE_TYPE, {
       v: 1,
       epoch: P2_RESPONSE.epoch,
       ...(hello ? { ...replies.hello, server_time_ms: Date.now() } : replies.post),
       request_id: envelope.request_id,
     });
-    return Response.json({});
   };
-  put.mockImplementation(matrix);
+  const hello: typeof mx.sendToDevice = async (type, messages) => {
+    expect(type).toBe('m.room.encrypted');
+    expect([...messages.keys()]).toEqual([AGENT]);
+    expect([...messages.get(AGENT)!.keys()]).toEqual([pin.device_id]);
+    answer(messages.get(AGENT)!.get(pin.device_id), HTTP_HELLO_REQUEST_TYPE);
+    return {};
+  };
+  sdkSend.mockImplementation(hello);
+  put.mockImplementation(async (url, init) => {
+    expect(String(url)).toContain('/sendToDevice/m.room.encrypted/');
+    expect(init).toMatchObject({ method: 'PUT', redirect: 'error', cache: 'no-store' });
+    const { messages } = JSON.parse(String(init?.body)) as {
+      messages: Record<string, Record<string, unknown>>;
+    };
+    expect(Object.keys(messages)).toEqual([AGENT]);
+    expect(Object.keys(messages[AGENT]!)).toEqual([pin.device_id]);
+    answer(messages[AGENT]![pin.device_id], HTTP_REQUEST_TYPE);
+    return Response.json({});
+  });
   return {
     mx,
     publish,
@@ -176,7 +195,7 @@ export const setup = () => {
     encrypt,
     outbound,
     put,
-    matrix,
+    hello,
     queue,
     sdkSend,
     upload,

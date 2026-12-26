@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixError, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { readSecretRequestPins } from '../computer/secretRequestPins';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
+import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
 import { HTTP_HELLO_REQUEST_TYPE, HTTP_REQUEST_TYPE } from '../matrix/matrixHttpProtocol';
 import {
   VIEWER,
@@ -38,6 +39,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+it.each(['route', 'size', 'epoch'] as const)(
+  'enforces the pinned carrier policy for %s',
+  async (failure) => {
+    const t = setup();
+    const carrier = new MatrixHttpCarrier(t.mx, {
+      scope: 'agent',
+      roomId: ROOM,
+      agentUserId: AGENT,
+      pinned: { pins: () => [pin], beforeDispatch: () => undefined },
+    });
+    t.replies.post = { error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } };
+    try {
+      const init = {
+        method: 'POST',
+        body: 'x'.repeat(failure === 'size' ? 24_577 : 1),
+        idempotent: true,
+      };
+      if (failure === 'route')
+        expect((await carrier.send('/api/reminders', init)).status).toBe(404);
+      else
+        await expect(carrier.send(PATH, init)).rejects.toMatchObject({
+          status: failure === 'size' ? 413 : 409,
+        });
+      expect(t.sdkSend).toHaveBeenCalledTimes(failure === 'route' ? 0 : 1);
+      expect(t.put).toHaveBeenCalledTimes(failure === 'epoch' ? 1 : 0);
+      expect(t.upload).not.toHaveBeenCalled();
+    } finally {
+      carrier.dispose();
+    }
+  }
+);
 
 it.each([
   [keyRequest, 'Save', { secret: SAMPLE }, 'Saved, waiting for the agent'],
@@ -75,9 +108,9 @@ it.each([
     expect(JSON.parse(new TextDecoder().decode(decodeBase64(envelope?.body_b64, 100)))).toEqual(
       body
     );
-    expect(offline.put).toHaveBeenCalledTimes(2);
+    expect(offline.put).toHaveBeenCalledOnce();
     expect(offline.queue).not.toHaveBeenCalled();
-    expect(offline.sdkSend).not.toHaveBeenCalled();
+    expect(offline.sdkSend).toHaveBeenCalledOnce();
     expect(offline.upload).not.toHaveBeenCalled();
     expect(JSON.stringify(localStorage)).not.toContain(SAMPLE);
     card.rerender(
@@ -109,6 +142,7 @@ it.each([{}, 'unavailable', () => undefined] as const)(
     expect(net.health).not.toHaveBeenCalled();
     expect(net.readPins).not.toHaveBeenCalled();
     expect(t.put).not.toHaveBeenCalled();
+    expect(t.sdkSend).not.toHaveBeenCalled();
 
     card.rerender(view(t, request, undefined, true, authority));
     await act(async () => {});
@@ -121,7 +155,8 @@ it.each([{}, 'unavailable', () => undefined] as const)(
       net.link.offline = true;
       await answerCard('Decline');
       await screen.findByText('Declined, waiting for the agent');
-      expect(t.put).toHaveBeenCalledTimes(2);
+      expect(t.put).toHaveBeenCalledOnce();
+      expect(t.sdkSend).toHaveBeenCalledOnce();
     }
     expect(net.post).not.toHaveBeenCalled();
   }
@@ -142,6 +177,7 @@ it.each(['timeout', 521] as const)(
       fireEvent.click(decline);
       await act(() => vi.advanceTimersByTimeAsync(1999));
       expect(t.put).not.toHaveBeenCalled();
+      expect(t.sdkSend).not.toHaveBeenCalled();
       await act(() => vi.advanceTimersByTimeAsync(1));
       vi.useRealTimers();
     } else {
@@ -154,7 +190,8 @@ it.each(['timeout', 521] as const)(
       HTTP_HELLO_REQUEST_TYPE,
       HTTP_REQUEST_TYPE,
     ]);
-    expect(t.put).toHaveBeenCalledTimes(2);
+    expect(t.put).toHaveBeenCalledOnce();
+    expect(t.sdkSend).toHaveBeenCalledOnce();
   }
 );
 
@@ -251,7 +288,8 @@ it.each(['batch', 'curve', 'rotation', 'pin cleared'] as const)(
     net.link.offline = true;
     await answerCard('Save');
     await screen.findByRole('alert');
-    expect(t.put).toHaveBeenCalledTimes(1);
+    expect(t.put).not.toHaveBeenCalled();
+    expect(t.sdkSend).toHaveBeenCalledOnce();
     expect(net.post).not.toHaveBeenCalled();
   }
 );
@@ -281,33 +319,40 @@ it.each([4097, 3800])(
   }
 );
 
-it.each([1, 2])(
-  'permits a manual retry after an explicit homeserver rate limit on PUT %i',
-  async (put) => {
+it.each(['hello', 'answer'] as const)(
+  'automatically retries a rate-limited hello but not a rate-limited answer (%s)',
+  async (step) => {
     const net = network();
     const t = setup();
     const request = keyRequest();
     render(view(t, request));
     await warmed();
     net.link.offline = true;
-    if (put === 2) t.put.mockImplementationOnce(t.matrix);
-    t.put.mockResolvedValueOnce(
-      Response.json({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, { status: 429 })
-    );
+    const limit = { errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1 };
+    if (step === 'hello') {
+      t.sdkSend.mockRejectedValueOnce(new MatrixError(limit, 429));
+      await answerCard('Save');
+      await screen.findByText('Saved, waiting for the agent');
+      expect(t.sdkSend).toHaveBeenCalledTimes(2);
+      expect(t.sdkSend.mock.calls[0]?.[1]).toEqual(t.sdkSend.mock.calls[1]?.[1]);
+      expect(t.put).toHaveBeenCalledOnce();
+    } else {
+      t.put.mockResolvedValueOnce(Response.json(limit, { status: 429 }));
+      await answerCard('Save');
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'Too many requests. Wait a moment and try again.'
+      );
+      expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
+      expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+      expect(t.put).toHaveBeenCalledOnce();
+      expect(t.sdkSend).toHaveBeenCalledOnce();
 
-    await answerCard('Save');
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'Too many requests. Wait a moment and try again.'
-    );
-    expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
-    expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
-    expect(t.put).toHaveBeenCalledTimes(put);
-    expect(net.post).not.toHaveBeenCalled();
-
-    // Once the homeserver accepts writes again, the next click is a fresh attempt.
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Saved, waiting for the agent');
-    expect(t.put).toHaveBeenCalledTimes(put + 2);
+      // Once the homeserver accepts writes again, the next click is a fresh attempt.
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await screen.findByText('Saved, waiting for the agent');
+      expect(t.put).toHaveBeenCalledTimes(2);
+      expect(t.sdkSend).toHaveBeenCalledTimes(2);
+    }
     expect(net.post).not.toHaveBeenCalled();
   }
 );
@@ -327,12 +372,9 @@ it.each([
   net.link.offline = result.startsWith('Matrix');
   if (result === 'direct refusal') net.post.mockResolvedValue(new Response(null, { status: 403 }));
   if (result === 'direct loss') net.post.mockRejectedValue(new TypeError('Response lost'));
-  if (result === 'Matrix PUT loss')
-    t.put.mockImplementationOnce(t.matrix).mockRejectedValueOnce(new TypeError('Response lost'));
+  if (result === 'Matrix PUT loss') t.put.mockRejectedValueOnce(new TypeError('Response lost'));
   if (result === 'Matrix unclassified 429')
-    t.put
-      .mockImplementationOnce(t.matrix)
-      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    t.put.mockResolvedValueOnce(new Response(null, { status: 429 }));
   if (result === 'Matrix MXC reply')
     t.replies.post = { status: 200, headers: {}, body_mxc: P6_MXC };
   await answerCard('Save');
@@ -348,9 +390,11 @@ it.each([
       expect((await screen.findByRole('alert')).textContent).toContain('Wait for the agent');
       fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
       expect(reloaded.put).not.toHaveBeenCalled();
+      expect(reloaded.sdkSend).not.toHaveBeenCalled();
     }
   }
-  expect(t.put).toHaveBeenCalledTimes(net.link.offline ? 2 : 0);
+  expect(t.put).toHaveBeenCalledTimes(net.link.offline ? 1 : 0);
+  expect(t.sdkSend).toHaveBeenCalledTimes(net.link.offline ? 1 : 0);
   expect(net.post).toHaveBeenCalledTimes(net.link.offline ? 0 : 1);
   expect(screen.queryByText('Saved, waiting for the agent')).toBeNull();
 });
@@ -366,14 +410,13 @@ it.each(['direct', 'matrix'] as const)(
     if (carrier === 'direct') net.post.mockImplementation(() => new Promise(() => undefined));
     else {
       net.link.offline = true;
-      first.put
-        .mockImplementationOnce(first.matrix)
-        .mockImplementationOnce(() => new Promise(() => undefined));
+      first.put.mockImplementationOnce(() => new Promise(() => undefined));
     }
     await answerCard('Save');
     await waitFor(() => {
       expect(net.post).toHaveBeenCalledTimes(carrier === 'direct' ? 1 : 0);
-      expect(first.put).toHaveBeenCalledTimes(carrier === 'matrix' ? 2 : 0);
+      expect(first.put).toHaveBeenCalledTimes(carrier === 'matrix' ? 1 : 0);
+      expect(first.sdkSend).toHaveBeenCalledTimes(carrier === 'matrix' ? 1 : 0);
     });
     expect(JSON.stringify(localStorage)).not.toContain(SAMPLE);
     expect(isSecretAnswerUnconfirmed('@another:example.org', ROOM, request.requestId)).toBe(false);
@@ -386,6 +429,7 @@ it.each(['direct', 'matrix'] as const)(
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
     expect(net.post).toHaveBeenCalledTimes(carrier === 'direct' ? 1 : 0);
     expect(reloaded.put).not.toHaveBeenCalled();
+    expect(reloaded.sdkSend).not.toHaveBeenCalled();
 
     vi.spyOn(Date, 'now').mockReturnValue(request.expiresAt + 1);
     card.rerender(view(reloaded, { ...request }));
@@ -484,18 +528,19 @@ it.each([
       });
     else {
       net.link.offline = true;
-      t.put.mockImplementationOnce(async (...args) => {
+      t.sdkSend.mockImplementationOnce(async (...args) => {
         await resume.promise;
-        return t.matrix(...args);
+        return t.hello(...args);
       });
     }
     await answerCard('Save');
-    await waitFor(() => expect(step === 'probe' ? net.health : t.put).toHaveBeenCalledOnce());
+    await waitFor(() => expect(step === 'probe' ? net.health : t.sdkSend).toHaveBeenCalledOnce());
     card.rerender(view(t, undefined, revoked ? { apiUrl: ELSEWHERE } : undefined));
     await act(async () => resume.resolve());
     await waitFor(() => {
       expect(net.post).toHaveBeenCalledTimes(!revoked && step === 'probe' ? 1 : 0);
-      expect(t.put).toHaveBeenCalledTimes(step === 'probe' ? 0 : revoked ? 1 : 2);
+      expect(t.sdkSend).toHaveBeenCalledTimes(step === 'hello' ? 1 : 0);
+      expect(t.put).toHaveBeenCalledTimes(step === 'hello' && !revoked ? 1 : 0);
       expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
     });
   }

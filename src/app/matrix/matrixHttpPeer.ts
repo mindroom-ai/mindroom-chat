@@ -6,7 +6,7 @@ import {
   MindroomServerError,
   untilAborted,
 } from '../lib/mindroomRequestError';
-import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
+import type { MatrixDevicePin, MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { refreshStaleMembers } from './client/roomMemberGaps';
@@ -14,6 +14,8 @@ import { ErrorCode } from './cs-errorcode';
 import {
   isCurrentModelRuntime,
   joinedModelCandidates,
+  matchesLiveDevicePin,
+  modelRuntime,
   parseOlmToDeviceResponse,
   signedModelDevices,
   type ModelRuntime,
@@ -37,7 +39,8 @@ import {
   type HelloResponse,
 } from './matrixHttpProtocol';
 
-export type HttpPeer = { runtime: ModelRuntime; hello: HelloResponse; clockOffset: number };
+type HttpRuntime = ModelRuntime & { pin?: MatrixDevicePin };
+export type HttpPeer = { runtime: HttpRuntime; hello: HelloResponse; clockOffset: number };
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
 
@@ -53,24 +56,39 @@ export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string)
 export const currentHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
-  runtime: ModelRuntime
-) =>
-  candidates(mx, target).includes(runtime.userId) &&
-  (await isCurrentModelRuntime(mx, runtime)) &&
-  candidates(mx, target).includes(runtime.userId);
+  runtime: HttpRuntime
+) => {
+  const joined = () => candidates(mx, target).includes(runtime.userId);
+  if (!joined()) return false;
+  const { pinned } = target;
+  if (!pinned) return (await isCurrentModelRuntime(mx, runtime)) && joined();
+  const { pin } = runtime;
+  if (!pin) return false;
+  const current = () =>
+    pinned
+      .pins()
+      .some(
+        (p) =>
+          p.user_id === pin.user_id &&
+          p.device_id === pin.device_id &&
+          p.curve25519 === pin.curve25519 &&
+          p.ed25519 === pin.ed25519
+      );
+  return current() && (await matchesLiveDevicePin(mx, pin)) && current() && joined();
+};
 
-export const waitForHttpReply = <T>(
+const waitForHttpReply = <T>(
   mx: MatrixClient,
   eventType: string,
   parse: (value: unknown) => T | undefined,
-  devices: ModelRuntime[],
+  devices: HttpRuntime[],
   signal: AbortSignal,
   match: (response: T) => boolean,
   send: () => Promise<unknown>
 ) => {
   signal.throwIfAborted();
   let onMessage: (message: ReceivedToDeviceMessage) => void;
-  const result = new Promise<{ response: T; runtime: ModelRuntime }>((resolve, reject) => {
+  const result = new Promise<{ response: T; runtime: HttpRuntime }>((resolve, reject) => {
     onMessage = (message) => {
       const decoded = parseOlmToDeviceResponse(message, eventType, parse, {
         requireSenderDevice: true,
@@ -128,7 +146,7 @@ const admitBackgroundHellos = (mx: MatrixClient, wanted: number) => {
   return count;
 };
 
-export const withinHelloWindow = async <T>(
+const withinHelloWindow = async <T>(
   stop: AbortSignal,
   run: (signal: AbortSignal) => Promise<T>
 ) => {
@@ -150,6 +168,15 @@ export const discoverHttpPeer = async (
 ): Promise<HttpPeer> => {
   const devicesForRoom = async (signal: AbortSignal) => {
     refreshStaleMembers(mx.getRoom(target.roomId));
+    if (target.scope === 'agent' && target.pinned) {
+      for (const pin of target.pinned.pins()) {
+        if (pin.user_id !== target.agentUserId) continue;
+        const runtime = { ...modelRuntime(pin.user_id, pin.device_id, pin.curve25519), pin };
+        if (await untilAborted(currentHttpPeer(mx, target, runtime), signal))
+          return { first: [runtime], remaining: [] };
+      }
+      throw cannotReachPeer();
+    }
     const devices = await untilAborted(signedModelDevices(mx, candidates(mx, target)), signal);
     const eligible = candidates(mx, target);
     const active = devices.filter((device) => eligible.includes(device.userId));
@@ -158,7 +185,7 @@ export const discoverHttpPeer = async (
     return { first: active.filter(hinted), remaining: active.filter((device) => !hinted(device)) };
   };
 
-  const probe = async (first: ModelRuntime[], remaining: ModelRuntime[], signal: AbortSignal) => {
+  const probe = async (first: HttpRuntime[], remaining: HttpRuntime[], signal: AbortSignal) => {
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
@@ -174,6 +201,7 @@ export const discoverHttpPeer = async (
         undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
+          recheck: target.pinned ? () => currentHttpPeer(mx, target, active[0]!) : undefined,
           admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
         }
       );
@@ -236,7 +264,7 @@ export const discoverHttpPeer = async (
   }
 };
 
-export const encryptHttpToDevice = async (
+const encryptHttpToDevice = async (
   mx: MatrixClient,
   eventType: string,
   runtime: ModelRuntime,
@@ -267,7 +295,7 @@ export const encryptHttpToDevice = async (
 };
 
 /** Only a definitive homeserver refusal leaves a pinned secret answer safe to retry. */
-export const pinnedRateLimitError = (error: unknown) =>
+const pinnedRateLimitError = (error: unknown) =>
   error instanceof MatrixError &&
   error.httpStatus === 429 &&
   error.errcode === ErrorCode.M_LIMIT_EXCEEDED
@@ -282,7 +310,8 @@ export const dispatchHttpRequest = async (
   signal: AbortSignal,
   checkPeer: () => Promise<void>,
   markAmbiguous: (sent: boolean) => void,
-  once = false
+  once = false,
+  beforeDispatch?: () => void
 ) => {
   const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal, once);
   const txnId = mx.makeTxnId();
@@ -298,6 +327,7 @@ export const dispatchHttpRequest = async (
     async () => {
       for (let attempt = 1; ; attempt += 1) {
         await checkPeer();
+        beforeDispatch?.();
         try {
           const sending = sendEncryptedToDeviceOnce(mx, chunk, txnId, signal);
           markAmbiguous(true);

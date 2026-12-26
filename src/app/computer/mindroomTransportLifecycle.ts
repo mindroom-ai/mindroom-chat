@@ -22,8 +22,8 @@ import type { ClientSessions } from './clientSessions';
 import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
 
-export const PROBE_TIMEOUT_MS = 2_000;
-export const CLIENT_SESSION_HEALTH_PATH = '/api/client-sessions/health';
+const PROBE_TIMEOUT_MS = 2_000;
+const CLIENT_SESSION_HEALTH_PATH = '/api/client-sessions/health';
 const RESUME_MIN_HIDDEN_MS = 2_000;
 const HEADER_WATCHDOG_MS = 1_500;
 const DIRECT_FRESH_MS = 2_000;
@@ -154,24 +154,42 @@ type DirectCarrierState =
       unverified: boolean;
     };
 
-const checkProbe = async (direct: ClientSessions, stop: AbortSignal): Promise<boolean> => {
+/** No request body or client-session token is sent by the reachability check. */
+export const checkProbe = async (
+  direct: ClientSessions,
+  stop: AbortSignal,
+  redirect: 'manual' | 'error' = 'manual'
+): Promise<'healthy' | 'refused' | 'reachable' | 'unreachable'> => {
   const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
   let response: Response | undefined;
   try {
     response = await direct.probe(CLIENT_SESSION_HEALTH_PATH, {
       method: 'GET',
-      redirect: 'error',
+      redirect,
       signal: deadline.signal,
     });
-    if (response.status !== 200 || deadline.signal.aborted) return false;
+    const { status, type } = response;
+    if (
+      type === 'opaqueredirect' ||
+      (status >= 300 && status < 400) ||
+      [401, 403, 511].includes(status)
+    )
+      return 'refused';
+    if (status >= 500 || deadline.signal.aborted) return 'unreachable';
     const contentType = response.headers.get('content-type')?.split(';', 1)[0];
-    if (contentType?.trim().toLowerCase() !== 'application/json') return false;
-    const json: unknown = await untilAborted(response.json(), deadline.signal);
-    return isRecord(json) && json.status === 'ok' && json.service === 'mindroom';
+    if (status === 200 && contentType?.trim().toLowerCase() === 'application/json') {
+      const json: unknown = await untilAborted(response.json(), deadline.signal).catch(
+        () => undefined
+      );
+      if (deadline.signal.aborted) return 'unreachable';
+      if (isRecord(json) && json.status === 'ok' && json.service === 'mindroom') return 'healthy';
+    }
+    // Older deployments may not have the health route.
+    return 'reachable';
   } catch {
-    return false;
+    return 'unreachable';
   } finally {
-    // Abort reaches a real fetch even while JSON parsing holds the body's reader.
+    // An unread health body cannot keep the probe open.
     if (response?.body && !response.body.locked && !response.bodyUsed)
       void response.body.cancel().catch(() => undefined);
     deadline.stop();
@@ -316,7 +334,8 @@ export class DirectOriginHealth {
     const stop = new AbortController();
     const promise = (async () => {
       try {
-        const ok = await checkProbe(direct, stop.signal);
+        // Shared health does not need to distinguish a redirect from unreachability.
+        const ok = (await checkProbe(direct, stop.signal, 'error')) === 'healthy';
         if (stop.signal.aborted) return false;
         if (ok) this.recordDirectOk(generation);
         else this.demoteToMatrix(generation, 'unreachable');
