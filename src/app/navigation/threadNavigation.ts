@@ -459,7 +459,7 @@ export const navigateToRoomThread = ({
           : withPreviousThreads(state, frames);
     } else if (
       sameRoom &&
-      (routerOpts?.replace || preserveOverviewOrigin) &&
+      (routerOpts?.replace || preserveOverviewOrigin || preserveRoomOrigin) &&
       (currentThreadId ?? routedId) === threadId
     ) {
       const exit = matchingThreadExit(overviewRoute, roomId, sessionId);

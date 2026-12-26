@@ -249,6 +249,7 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
   const location = useLocation();
   const threadId = new URLSearchParams(location.search).get('threadId');
   const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const openPin = useOpenPin(OTHER_ROOM);
   const swipe = () => {
     const frame =
       threadId &&
@@ -272,6 +273,8 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
           : undefined
       ),
     'Open B fresh': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD),
+    'Pin B reply': () => openPin(REPLY, OTHER_THREAD),
+    'Pin C reply': () => openPin(REPLY, THIRD_THREAD),
     'Link within B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, internalLink),
     'Replace with C': () =>
       navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, { replace: true }),
@@ -381,6 +384,7 @@ describe('native iOS thread link history', () => {
 
   it.each([
     ['Link to B', 'Replace with C'],
+    ['Link to B', 'Pin C reply'],
     ['Link to B', 'Open B ID in A room'],
     ['Link to B reply', 'Open B ID in A room'],
     ['Link to B reply', 'Open B fresh'],
@@ -388,6 +392,22 @@ describe('native iOS thread link history', () => {
     const previous = openHops('ios');
     click(link);
     click(open);
+    expect(previous()).toEqual([]);
+  });
+
+  it('can swipe back after the first pin jump within a linked thread', () => {
+    const previous = openHops('ios', ScreenSize.Mobile, '/threads/');
+    click('Link to B');
+    const index = window.history.state.idx;
+    click('Pin B reply');
+    expect(window.history.state).toMatchObject({ idx: index + 1 });
+    expect(location.pathname).toBe(getHomeRoomPath(OTHER_ROOM, REPLY));
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    click('Link to B');
+    click('Pin B reply');
+    click('Open B fresh');
     expect(previous()).toEqual([]);
   });
 

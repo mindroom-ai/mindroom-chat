@@ -24,7 +24,7 @@ import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeC
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import type { ThreadDragData } from '../navigation/secondThread';
 import { isNativeIOS } from '../native/nativeSso';
-import type { ThreadReadingMemory, ThreadReadingPlace } from '../timeline/roomTimelineScroll';
+import type { ThreadReadingMemory } from '../timeline/roomTimelineScroll';
 
 type Store = ReturnType<typeof useStore>;
 const identity = (roomId: string, rootId: string) =>
@@ -32,12 +32,14 @@ const identity = (roomId: string, rootId: string) =>
 
 // Reading memory has only presentation leases, unlike the unsent work on the same handle.
 const readings = new WeakMap<AppThreadDraft, ThreadReadingMemory>();
-const recentReadings = new WeakMap<MatrixClient, Map<string, ThreadReadingPlace>>();
+type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnKeys'>;
+const recentReadings = new WeakMap<MatrixClient, Map<string, ReadingSnapshot>>();
 const rememberReading = (mx: MatrixClient, key: string, memory?: ThreadReadingMemory) => {
   if (!memory || !isNativeIOS()) return;
-  const places = recentReadings.get(mx) ?? new Map<string, ThreadReadingPlace>();
+  const { place, openTurnKeys } = memory;
+  const places = recentReadings.get(mx) ?? new Map<string, ReadingSnapshot>();
   places.delete(key);
-  if (memory.place) places.set(key, memory.place);
+  if (place || openTurnKeys?.size) places.set(key, { place, openTurnKeys });
   if (places.size > 20) places.delete(places.keys().next().value!);
   recentReadings.set(mx, places);
 };
@@ -182,13 +184,16 @@ export const useAppThreadDraft = (
       ? existing
       : createDraft(mx, store, room, rootId, `${viewId}:${key}`);
   }, [enabled, key, mx, room, rootId, store, viewId]);
-  const place = restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
+  const recalled = restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
   useLayoutEffect(() => draft?.mount(), [draft]);
   useLayoutEffect(() => {
-    if (draft && place) recentReadings.get(mx)?.delete(key);
-  }, [draft, key, mx, place]);
+    if (draft && recalled) recentReadings.get(mx)?.delete(key);
+  }, [draft, key, mx, recalled]);
   if (!draft) return undefined;
-  const reading = readings.get(draft) ?? { place };
+  const reading: ThreadReadingMemory = readings.get(draft) ?? {
+    place: recalled?.place,
+    recalledTurnKeys: recalled?.openTurnKeys,
+  };
   readings.set(draft, reading);
   return { view: draft.view, reading, getDraftKey: draft.getDraftKey };
 };

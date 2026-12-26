@@ -239,20 +239,9 @@ const followLinkAndBack = async (
       return;
     }
     await expectOpenedThread(page, sourceRootId, what);
-    // A fresh open starts at Latest, so the first reply may not be rendered yet.
-    await expect
-      .poll(
-        async () => {
-          if (await link.count()) return true;
-          await scrollport.evaluate((node) => {
-            node.scrollTop = 0;
-            node.dispatchEvent(new Event('scroll', { bubbles: true }));
-          });
-          return (await link.count()) > 0;
-        },
-        { timeout: 30_000 }
-      )
-      .toBe(true);
+    // The finished turn folds its earlier messages, and the first of them holds the link.
+    await scrollport.getByRole('button', { name: 'earlier messages' }).tap();
+    await expect(link).toBeAttached({ timeout: 30_000 });
     await link.scrollIntoViewIfNeeded();
   };
   await openSource();
