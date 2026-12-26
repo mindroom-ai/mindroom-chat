@@ -42,6 +42,7 @@ import { useMessageSearch } from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { getCommandPaletteSearchPagePath } from './commandPaletteActions';
 import type { CommandPaletteMessageItem } from './commandPaletteTypes';
+import { snippetLeadStart } from './snippetLead';
 
 /** How long typing has to pause before the server is asked. */
 export const COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS = 250;
@@ -51,8 +52,6 @@ const SNIPPET_CHARS = 120;
 // The part of a long message around its first match that loses its Markdown syntax.
 const PLAIN_SOURCE_CHARS = 2000;
 const PLAIN_TEXT_TYPES: readonly unknown[] = [MsgType.Text, MsgType.Notice, MsgType.Emote];
-// A phone's row shows about 40 characters of a snippet before its ellipsis.
-const MATCH_LEAD_CHARS = 20;
 
 const collectQueryData = <T>(results: UseQueryResult<T>[]) => results.map((r) => r.data);
 
@@ -62,16 +61,14 @@ const getRootPreview = (room: Room | null | undefined, rootId: string, fallback?
 };
 
 /**
- * The snippet from a few words before its first match, after an ellipsis, when the match comes
- * later: a short message is not cut around its match, and in either direction the row's ending
- * ellipsis would hide a match far from the start.
+ * Start a few words or unspaced characters before a late match, so the row's ending ellipsis
+ * does not hide it.
  */
 const leadToFirstMatch = (snippet: string, highlights: string[]): string => {
   const first = findFirstHighlight(snippet, highlights);
-  if (first <= MATCH_LEAD_CHARS) return snippet;
-  // From the first word that starts in the lead, so no word is cut.
-  const space = snippet.indexOf(' ', first - MATCH_LEAD_CHARS);
-  return `…${snippet.slice(space >= 0 && space < first ? space + 1 : first)}`;
+  if (first < 0) return snippet;
+  const start = snippetLeadStart(snippet, first);
+  return start === 0 ? snippet : `…${snippet.slice(start)}`;
 };
 
 /**

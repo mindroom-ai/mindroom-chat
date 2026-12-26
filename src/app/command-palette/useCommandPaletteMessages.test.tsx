@@ -246,6 +246,29 @@ describe('useCommandPaletteMessages', () => {
     expect(snippet.indexOf('WALRUS')).toBeLessThan(21);
   });
 
+  it('keeps a short, surrogate-safe lead before a late CJK substring match', async () => {
+    const term = '我给你驳回';
+    const context = '𠮷请稍等片刻再看';
+    const late = `${context}${term}了需要补充材料`;
+    const early = `先${term}了需要补充材料`;
+    const { result } = renderMessages(term);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const response = responseOf(
+      hitOf('$late', `${'请稍等片刻'.repeat(40)}${late}`),
+      hitOf('$early', early),
+      hitOf('$unmarked', '请稍等片刻再看')
+    );
+    response.search_categories.room_events.highlights = [term];
+    await act(async () => pending[0]?.resolve(response));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+
+    expect(result.current.items.map((item) => item.snippet)).toEqual([
+      `…${late}`,
+      early,
+      '请稍等片刻再看',
+    ]);
+  });
+
   it('leads to the first whole-word match, not to the word inside a longer one', async () => {
     const { result } = renderMessages('walrus');
     await waitFor(() => expect(pending).toHaveLength(1));
