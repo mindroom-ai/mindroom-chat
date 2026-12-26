@@ -54,8 +54,7 @@ const useQuotedContent = (room: Room, replyDraft: IReplyDraft): Record<string, u
 type RoomInputReplyPreviewProps = {
   room: Room;
   replyDraft: IReplyDraft;
-  /** Whether the reply is being sent, optionally with a visible status label. */
-  submitPending: boolean | string;
+  submitPending: boolean;
   onCancel: () => void;
 };
 

@@ -258,8 +258,6 @@ export type StartRoomInputSendSessionOptions = {
   explicitMidTurnMode?: boolean;
   rootModel?: ThreadModelContent | null;
   batch?: AttachmentBatch;
-  /** False admits only this batch, without retrying an earlier session’s failed files. */
-  retryExistingFailures?: boolean;
   context?: RoomInputSendContext;
   completeWithinCall?: boolean;
   capturedDraft?: SendDraftSnapshot;
@@ -1154,7 +1152,6 @@ export const useRoomInputSendSessionController = ({
         rootModel,
         pending,
         batch = pending?.batch,
-        retryExistingFailures = true,
         context,
         completeWithinCall = false,
         capturedDraft,
@@ -1257,12 +1254,7 @@ export const useRoomInputSendSessionController = ({
         restoreResetFallback();
         throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
       }
-      if (
-        existingSession &&
-        retryExistingFailures &&
-        hasRoomInputSendFailures(existingSession) &&
-        !composerAlreadyReset
-      ) {
+      if (existingSession && hasRoomInputSendFailures(existingSession) && !composerAlreadyReset) {
         // Send again: the attachments whose send failed go out again; text being sent stays
         // in the composer meanwhile. An explicit menu pick overrides the session's saved mode.
         if (explicitMidTurnMode && resolvedMidTurnMode) {
@@ -1349,7 +1341,6 @@ export const useRoomInputSendSessionController = ({
             pending,
             // An implicit follow-up is text only. Do not pick up a later board.
             batch: batch ?? attachments.claim([]),
-            retryExistingFailures,
             context: nextContext,
             capturedDraft: draft,
             composerContext: targetComposerContext,
