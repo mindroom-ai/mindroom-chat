@@ -22,9 +22,8 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberDisplayName, trimReplyFromBody } from '../matrix/room';
 import { stripPreviewMarkdown } from '../event-store/threads/threadMessagePreview';
 import {
-  ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
-  subscribeToThreadSummaryState,
+  useThreadSummaryStateMaps,
 } from '../event-store/threads/threadSummaryState';
 import { getVisibleThreadEventBodyPreviewText } from '../event-store/threads/threadUtils';
 import {
@@ -157,7 +156,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   // While the text has not settled no query is observed, so an older one still in flight aborts.
   const search = useMessageSearch({
     term: enabled && settled === term ? term : undefined,
-    palette: true,
   });
 
   let status: CommandPaletteMessageStatus = 'done';
@@ -168,19 +166,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   const page = status === 'done' ? search.data?.pages[0] : undefined;
   const pageRoomIds = useMemo(() => [...new Set(page?.groups.map((g) => g.roomId))], [page]);
   useLoadedRoomMembers(client, pageRoomIds);
-  const [summaryMaps, setSummaryMaps] =
-    useState<ReadonlyMap<string, ReturnType<typeof getThreadSummaryStateSnapshot>>>();
-  useEffect(() => {
-    if (!sessionId || !pageRoomIds.length) return undefined;
-    const update = () =>
-      setSummaryMaps(
-        new Map(pageRoomIds.map((id) => [id, getThreadSummaryStateSnapshot(sessionId, id)]))
-      );
-    const unsubs = pageRoomIds.map((id) => subscribeToThreadSummaryState(sessionId, id, update));
-    update();
-    pageRoomIds.forEach((id) => void ensureThreadSummaryStateLoaded(sessionId, id));
-    return () => unsubs.forEach((stop) => stop());
-  }, [pageRoomIds, sessionId]);
+  const summaryMaps = useThreadSummaryStateMaps(sessionId, pageRoomIds);
 
   const { syncHits, editFetches } = useMemo(() => {
     const seen = new Map<string, number>();
@@ -188,8 +174,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     if (!page) return { syncHits: [], editFetches: fetches };
     const hits = page.groups.flatMap(({ roomId, items: groupHits }) => {
       const room = client.getRoom(roomId);
-      const summaries =
-        summaryMaps?.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId);
+      const summaries = summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId);
       return groupHits.map(({ event, editedAway }) => {
         const target = getSearchResultOpenTarget(event);
         const { mainEventId: id } = target;

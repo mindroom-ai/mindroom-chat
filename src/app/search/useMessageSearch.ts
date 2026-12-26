@@ -1,5 +1,4 @@
-import { useCallback, useMemo } from 'react';
-import { type InfiniteData, useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import {
   EventType,
   type IEventWithRoomId,
@@ -10,12 +9,13 @@ import {
   RelationType,
   SearchOrderBy,
 } from 'matrix-js-sdk';
+import type { ThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
-import { parseRecallQuery, recallTextTier, type RecallQuery } from './recallIndex';
+import { recallTextTier, type RecallQuery } from './recallIndex';
 import { trimReplyFromBody } from '../matrix/room';
 import { splitSearchTerms } from './searchWords';
 
@@ -35,7 +35,6 @@ type MessageSearchParams = {
   /** Undefined or blank keeps the search idle. */
   term?: string;
   order?: SearchOrderBy;
-  palette?: boolean;
   /** Rooms to search; undefined searches every room the user is in. */
   rooms?: string[];
   senders?: string[];
@@ -157,30 +156,32 @@ export const projectMessageSearchPage = (
 /**
  * One title per thread over all pages: each retitle is a notice of its own, so a word in every
  * title listed the thread once per title. The first stays where the server ranked it; the rest
- * count as hidden. What people and agents wrote stays one hit per message.
+ * count as hidden. What people and agents wrote stays one hit per message. Quotes have to be in
+ * the title the thread has now (`titles`), which is the one shown.
  */
 export const collapseThreadTitleHits = (
-  data: InfiniteData<MessageSearchPage, string | undefined>,
-  query?: RecallQuery
-): InfiniteData<MessageSearchPage, string | undefined> => {
+  pages: readonly MessageSearchPage[],
+  query: RecallQuery,
+  titles: ThreadSummaryStateMaps
+): MessageSearchPage[] => {
   const listed = new Set<string>();
   const keep = ({ event, editedAway }: ResultItem) => {
     if (editedAway) return false;
-    if (query?.strict && !recallTextTier(query, searchHitText(event))) return false;
-    const { threadTitle, threadRootId } = getSearchResultOpenTarget(event);
+    const { threadTitle, threadRootId = '' } = getSearchResultOpenTarget(event);
+    const current = threadTitle && titles.get(event.room_id)?.get(threadRootId)?.summaryText;
+    if (query.strict && !recallTextTier(query, current || searchHitText(event))) return false;
     const key = `${event.room_id}\u0000${threadRootId}`;
     if (!threadTitle) return true;
     const first = !listed.has(key);
     listed.add(key);
     return first;
   };
-  const pages = data.pages.map((page) => {
+  return pages.map((page) => {
     const items = page.groups.flatMap((group) => group.items);
     const kept = items.filter(keep);
     const dropped = items.length - kept.length;
     return dropped ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped } : page;
   });
-  return { ...data, pages };
 };
 
 /** Server-side message search (`POST /search`), one page at a time. */
@@ -189,27 +190,15 @@ export const useMessageSearch = ({
   order = SearchOrderBy.Recent,
   rooms,
   senders,
-  palette = false,
 }: MessageSearchParams) => {
   const mx = useMatrixClient();
   const searchTerm = term?.trim() ?? '';
-  const query = useMemo(
-    () => (palette ? undefined : parseRecallQuery(searchTerm)),
-    [palette, searchTerm]
-  );
-  // The palette filters titles after resolving what they say now.
-  const select = useCallback(
-    (data: InfiniteData<MessageSearchPage, string | undefined>) =>
-      query ? collapseThreadTitleHits(data, query) : data,
-    [query]
-  );
 
   return useInfiniteQuery({
     queryKey: ['mindroom-message-search', mx.getUserId(), searchTerm, order, rooms, senders],
     enabled: searchTerm.length > 0,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: MessageSearchPage) => lastPage.nextToken,
-    select,
     // A newer term replaces this query, which then has no observer and aborts its request.
     queryFn: async ({ pageParam, signal }): Promise<MessageSearchPage> => {
       const body: ISearchRequestBody = {

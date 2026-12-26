@@ -57,6 +57,8 @@ type CommandPaletteListProps = {
   sections: readonly CommandPaletteListSection[];
   selectedItemId?: string;
   scrollRef?: RefObject<HTMLDivElement | null>;
+  /** What the person asked to list; another one lets a resting mouse click its new row. */
+  listed?: string;
   onSelect: (item: CommandPaletteItem) => void;
   onHighlight: (itemId: string) => void;
 };
@@ -405,6 +407,7 @@ export function CommandPaletteList({
   sections,
   selectedItemId,
   scrollRef,
+  listed,
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
@@ -413,6 +416,9 @@ export function CommandPaletteList({
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedItemId]);
+  useEffect(() => {
+    if (mouse.current) mouse.current.id = undefined;
+  }, [listed]);
 
   useEffect(() => {
     const viewport = scrollRef?.current;

@@ -757,6 +757,7 @@ export function CommandPalette({
           label={t('commandPalette.resultsLabel')}
           sections={visibleSections}
           scrollRef={resultsRef}
+          listed={[tab, pageId, chatStart?.person.id, query].join()}
           selectedItemId={selectedItem?.id}
           onHighlight={(itemId) => {
             // The question's row must not take the person's highlight away.

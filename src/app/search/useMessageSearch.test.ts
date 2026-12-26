@@ -208,12 +208,10 @@ describe('edits in the message search page', () => {
 
   const visible = (results: ISearchResult[], term: string) =>
     collapseThreadTitleHits(
-      {
-        pages: [projectMessageSearchPage({ results, count: results.length }, term)],
-        pageParams: [undefined],
-      },
-      parseRecallQuery(term)
-    ).pages.flatMap(({ groups }) =>
+      [projectMessageSearchPage({ results, count: results.length }, term)],
+      parseRecallQuery(term),
+      new Map()
+    ).flatMap(({ groups }) =>
       groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
     );
 
@@ -334,7 +332,12 @@ describe('collapseThreadTitleHits', () => {
   const inThread = (rootId: string) => ({
     'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
   });
-  const title = (eventId: string, rootId: string, roomId = '!a:example.org'): ResultItem => {
+  const title = (
+    eventId: string,
+    rootId: string,
+    roomId = '!a:example.org',
+    text = 'Roadmap for the beta'
+  ): ResultItem => {
     const { result, rank, context } = makeSearchResult({
       eventId,
       roomId,
@@ -342,8 +345,8 @@ describe('collapseThreadTitleHits', () => {
       sender: '@mindroom_helper:example.org',
       content: {
         msgtype: 'm.notice',
-        body: 'Roadmap for the beta',
-        'io.mindroom.thread_summary': { version: 1, summary: 'Roadmap for the beta' },
+        body: text,
+        'io.mindroom.thread_summary': { version: 1, summary: text },
         ...inThread(rootId),
       },
     });
@@ -370,7 +373,7 @@ describe('collapseThreadTitleHits', () => {
     hidden: 0,
   });
   const collapse = (...pages: MessageSearchPage[]) =>
-    collapseThreadTitleHits({ pages, pageParams: pages.map(() => undefined) }).pages.map(
+    collapseThreadTitleHits(pages, parseRecallQuery('roadmap'), new Map()).map(
       ({ groups, hidden }) => ({
         groups: groups.map((group) => [group.roomId, group.items.map((i) => i.event.event_id)]),
         hidden,
@@ -396,5 +399,25 @@ describe('collapseThreadTitleHits', () => {
         hidden: 0,
       },
     ]);
+  });
+
+  it('checks quotes against the title a thread has now', () => {
+    const room = '!a:example.org';
+    const pages = [
+      page([
+        title('$old', '$root', room, 'Roadmap sketch'),
+        title('$new', '$root', room, 'Launch'),
+      ]),
+    ];
+    const now = new Map([
+      [room, new Map([['$root', { summaryText: 'Launch plan', messageCount: 2 }]])],
+    ]);
+    const shown = (term: string, titles = now) =>
+      collapseThreadTitleHits(pages, parseRecallQuery(term), titles).flatMap(({ groups }) =>
+        groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
+      );
+    expect(shown('"roadmap sketch"')).toEqual([]);
+    expect(shown('"launch plan"')).toEqual(['$old']);
+    expect(shown('"roadmap sketch"', new Map())).toEqual(['$old']);
   });
 });

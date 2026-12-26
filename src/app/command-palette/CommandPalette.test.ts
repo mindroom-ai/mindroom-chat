@@ -1439,6 +1439,23 @@ const openThemePage = async (renderer: ReturnType<typeof create>, text = '') => 
   await press(renderer, 'Enter');
 };
 
+describe('CommandPalette resting mouse', () => {
+  it.each([
+    ['text', (renderer: ReturnType<typeof create>) => type(renderer, 'product')],
+    ['tab', (renderer: ReturnType<typeof create>) => press(renderer, 'Tab')],
+  ])('opens the row clicked without a move after another %s was asked for', async (_, ask) => {
+    const requestClose = vi.fn();
+    const renderer = renderPalette({ initialTab: 'rooms', requestClose });
+    await hover(renderer, '!general:example.org');
+    await ask(renderer);
+    const [row] = getOptions(renderer);
+    expect(row!.props['data-item-id']).not.toBe('!general:example.org');
+    const nativeEvent = { pointerType: 'mouse' };
+    await act(async () => row!.props.onClick({ clientX: 10, clientY: 0, detail: 1, nativeEvent }));
+    expect(requestClose).toHaveBeenCalledOnce();
+  });
+});
+
 describe('CommandPalette pages and rows that keep it open', () => {
   it('Enter on a page row opens the page', async () => {
     const requestClose = vi.fn();

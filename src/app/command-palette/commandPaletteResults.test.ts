@@ -88,6 +88,18 @@ describe('getCommandPaletteLocalSections', () => {
     expect(sections('dark').map(([id]) => id)).toEqual(['actions', 'threads', 'rooms', 'users']);
   });
 
+  it('puts a name that holds the phrase above names that only hold its words on All', () => {
+    const source = {
+      ...SOURCE,
+      threads: [thread('thread:apart', 'Spark Blue')],
+      rooms: [room('room:phrase', 'Blue Spark Launch')],
+    };
+    expect(sections('blue spark', 'all', source)[0]).toEqual(['rooms', 'room:phrase']);
+    expect(sections('blue spa', 'all', source)[0]).toEqual(['rooms', 'room:phrase']);
+    const half = { ...source, threads: [thread('thread:half', 'Blue sparkler')] };
+    expect(sections('blue spark', 'all', half)[0]).toEqual(['rooms', 'room:phrase']);
+  });
+
   it.each([
     ['Cedar Lab threads', 'threads', getSpaceThreadsPath],
     ['overview Cedar Lab', 'overview', getSpaceLobbyPath],

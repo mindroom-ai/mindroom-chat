@@ -20,7 +20,9 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { ChoiceMenu } from '../ui/ChoiceMenu';
 import { RoomAvatar } from '../avatars/RoomAvatar';
 import { ScrollTopContainer } from '../ui/ScrollTopContainer';
+import { useThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { makeHighlightRegex } from './highlightRegex';
@@ -32,7 +34,8 @@ import { getMessageSearchRenderState } from './messageSearchRenderState';
 import { areMessageSearchRoomsEqual, normalizeMessageSearchRooms } from './messageSearchScope';
 import { SearchResultItem } from './SearchResultItem';
 import { SearchRoomPicker } from './MessageSearchFilters';
-import { useMessageSearch } from './useMessageSearch';
+import { parseRecallQuery } from './recallIndex';
+import { collapseThreadTitleHits, useMessageSearch } from './useMessageSearch';
 import { useOpenSearchResult } from './useOpenSearchResult';
 import * as css from './MessageSearch.css';
 
@@ -120,28 +123,33 @@ export function MessageSearch({
   if (global) rooms = undefined;
 
   const search = useMessageSearch({ term, rooms, order });
-  const pages = search.data?.pages;
+  const found = search.data?.pages;
+  const roomIds = useMemo(
+    () => [...new Set(found?.flatMap(({ groups }) => groups.map(({ roomId }) => roomId)))],
+    [found]
+  );
+  const titles = useThreadSummaryStateMaps(useActiveSession()?.sessionId, roomIds);
+  const pages = useMemo(
+    () => collapseThreadTitleHits(found ?? [], parseRecallQuery(term), titles),
+    [found, term, titles]
+  );
   // Every loaded page contributes its room groups and the terms the server matched.
   const { groups, rows, highlights, highlightRegex, shownCount, hiddenCount } = useMemo(() => {
-    const loaded = pages ?? [];
-    const allGroups = loaded.flatMap((page) => page.groups);
-    const matchedTerms = [...new Set(loaded.flatMap((page) => page.highlights))];
+    const allGroups = pages.flatMap((page) => page.groups);
+    const matchedTerms = [...new Set(pages.flatMap((page) => page.highlights))];
     return {
       groups: allGroups,
       rows: flattenMessageSearchRows(allGroups),
       highlights: matchedTerms,
       highlightRegex: makeHighlightRegex(matchedTerms),
       shownCount: allGroups.reduce((sum, group) => sum + group.items.length, 0),
-      hiddenCount: loaded.reduce((sum, page) => sum + page.hidden, 0),
+      hiddenCount: pages.reduce((sum, page) => sum + page.hidden, 0),
     };
   }, [pages]);
 
   // Senders are named from their rooms' members, loaded here for rooms the user has not opened;
   // rows render again as each list arrives.
-  useLoadedRoomMembers(
-    client,
-    groups.map((group) => group.roomId)
-  );
+  useLoadedRoomMembers(client, roomIds);
 
   const virtualizer = useVirtualizer({
     overscan: 4,
@@ -163,7 +171,7 @@ export function MessageSearch({
   const loadNext = useCallback(() => fetchNextPage({ cancelRefetch: false }), [fetchNextPage]);
   // The results there are: those shown once every page is in, else the server's total less
   // the hits the loaded pages left out.
-  const serverCount = pages?.at(-1)?.count;
+  const serverCount = pages.at(-1)?.count;
   let total: number | undefined;
   if (!hasNextPage) total = shownCount;
   else if (serverCount !== undefined) total = Math.max(serverCount - hiddenCount, shownCount);

@@ -107,16 +107,17 @@ const matchSection = (
 
 /**
  * How well a section's first row matches: an exact name, then an exact scoped command, then a
- * word-start or initials match, then a substring or typo, then an abbreviation. A section
- * without rows comes last.
+ * name that holds the typed phrase, then a word-start or initials match, then a substring or
+ * typo, then an abbreviation. A section without rows comes last.
  */
 const gradeOf = (matches: readonly CommandPaletteMatch<ExecutableCommandPaletteItem>[]): number => {
   const first = matches[0];
   if (!first) return -1;
-  const { item, score } = first;
+  const { item, score, phrase } = first;
   // The localized All threads command takes precedence over a room or thread of that name.
   if (score >= MATCH_SCORE.exact) return item.id === 'go-threads' ? 5 : 4;
   if (item.kind === 'action' && item.spaceName && score === EXACT_SPACE_COMMAND_SCORE) return 3;
+  if (phrase) return 2 + phrase / 10;
   if (score >= MATCH_SCORE.strong) return 2;
   return score >= MATCH_SCORE.close ? 1 : 0;
 };
