@@ -242,6 +242,7 @@ export type CountHelpers = {
 type Recovery = ReturnType<typeof import('./threadMentionRecovery').recoverThreadMentions>;
 type Recover = (
   room: Room,
+  threadId: string,
   thread: Thread | undefined,
   unread: boolean,
   eligible: boolean
@@ -271,9 +272,9 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
     const fromServer = serverCountsOf(
       threadId ? room.serverThreadUnreadNotifications?.[threadId] : room.serverUnreadNotifications
     );
+    const unread = (fromServer?.total ?? 0) > 0;
     const recovered =
-      thread &&
-      recover(room, thread, (fromServer?.total ?? 0) > 0, readTs < since && local.highlight === 0);
+      threadId && recover(room, threadId, thread, unread, readTs < since && local.highlight === 0);
     // A room history page can make the total local without filling the thread's gap.
     if (recovered) local.highlight = Math.max(local.highlight, recovered);
     if (readTs >= since || !fromServer) return local;
@@ -292,7 +293,7 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
     const fromServer = serverCountsOf(counts);
     if (fromServer && !room.getThread(threadId)) {
       setCounts(room, threadId, fromServer);
-      recover(room, undefined, fromServer.total > 0, true);
+      recover(room, threadId, undefined, fromServer.total > 0, true);
     }
   });
 };
@@ -340,12 +341,31 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
         loading = undefined;
       });
   };
-  const recover: Recover = (room, thread, unread, eligible) => {
-    if (unread && eligible && attempts === undefined) {
+  // Room history can cross the read point before the thread's missing replies arrive.
+  const threadGaps = new Set<string>();
+  const recover: Recover = (room, threadId, thread, unread, eligible) => {
+    if (!unread) threadGaps.delete(threadId);
+    else if (eligible) threadGaps.add(threadId);
+    const hasGap = threadGaps.has(threadId);
+    if (hasGap && attempts === undefined) {
       attempts = 0;
       loadRecovery();
     }
-    return thread && recovery?.highlight(room, thread, unread, eligible);
+    return thread && recovery?.highlight(room, thread, unread, hasGap);
+  };
+  const onSync = () => {
+    // A count-only sync can clear a gap before the reader or thread exists.
+    if (threadGaps.size) {
+      const rooms = mx.getRooms();
+      for (const id of threadGaps)
+        if (
+          !rooms.some(
+            (room) => (room.serverThreadUnreadNotifications?.[id]?.notification_count ?? 0) > 0
+          )
+        )
+          threadGaps.delete(id);
+    }
+    loadRecovery();
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
@@ -360,7 +380,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   }, mx);
 
   // An event can reach its thread after the sync announced it, so a timeline change counts too.
-  mx.on(ClientEvent.Sync, loadRecovery);
+  mx.on(ClientEvent.Sync, onSync);
   mx.on(ClientEvent.Event, onEvent);
   mx.on(MatrixEventEvent.Decrypted, onEvent);
   mx.on(RoomEvent.Timeline, onEvent);
@@ -372,7 +392,8 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     unsubscribeProof();
     unsubscribeTrust();
     queued.clear();
-    mx.removeListener(ClientEvent.Sync, loadRecovery);
+    threadGaps.clear();
+    mx.removeListener(ClientEvent.Sync, onSync);
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onEvent);
     mx.removeListener(RoomEvent.Timeline, onEvent);

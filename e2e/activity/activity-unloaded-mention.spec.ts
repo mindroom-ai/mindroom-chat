@@ -8,20 +8,30 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { joinRoom, matrixFetch, postReadReceipt, sendRoomMessage } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  postReadReceipt,
+  seedRoomOverviewState,
+  sendRoomMessage,
+} from '../helpers/matrix';
+import { deferred, settlePaint } from '../helpers/threadHistory';
 
 const PASSWORD = 'activity-gap-e2e-password';
+const HISTORY_MARKER = 'Before the reader’s read point';
 const cases = [
   { encrypted: false, latestHeld: false },
   { encrypted: true, latestHeld: true },
   { encrypted: true, latestHeld: false },
+  // On reconnect the server counts this thread before the room history page registers it.
+  { encrypted: true, latestHeld: false, roomOpen: true },
 ];
 
 test.describe.configure({ timeout: 120_000 });
 test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
 
-for (const { encrypted, latestHeld } of cases) {
-  test(`${encrypted ? 'encrypted' : 'clear'} mention outside sync, latest reply ${latestHeld ? 'inside' : 'outside'}`, async ({
+for (const { encrypted, latestHeld, roomOpen } of cases) {
+  test(`${encrypted ? 'encrypted' : 'clear'} mention outside sync, latest reply ${latestHeld ? 'inside' : 'outside'}${roomOpen ? ' with the room open on reconnect' : ''}`, async ({
     page,
   }) => {
     test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
@@ -34,10 +44,25 @@ for (const { encrypted, latestHeld } of cases) {
       encrypted,
     });
     await joinRoom(HOMESERVER, reader.accessToken, roomId);
+    const releaseReader = deferred<void>();
+    let readerRequested = false;
+    if (roomOpen) {
+      await page.route('**/assets/threadMentionRecovery-*.js', async (route) => {
+        readerRequested = true;
+        await releaseReader.promise;
+        await route.continue();
+      });
+    }
     await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    if (roomOpen) await seedRoomOverviewState({ page, roomId, userId: reader.userId });
     await page.goto('/activity/');
     const list = page.getByRole('navigation', { name: 'Activity', exact: true });
     const tab = (name: string) => list.getByRole('tab', { name, exact: true });
+    const threadColumn = page
+      .getByTestId('thread-column')
+      .or(page.getByTestId('second-thread-panel'));
+    const roomUrl = (url: URL) =>
+      decodeURIComponent(url.pathname).replace(/\/$/, '') === `/home/${roomId}` && !url.search;
     const row = (root: string) =>
       list.locator(`[data-motion-row$=${JSON.stringify(root)}] [data-activity-row]`);
     await expect(list).toBeVisible();
@@ -82,7 +107,27 @@ for (const { encrypted, latestHeld } of cases) {
         await postReadReceipt(HOMESERVER, reader.accessToken, roomId, reply, warm);
         await expect(row(warm)).toBeHidden({ timeout: 30_000 });
       }
+      if (roomOpen) {
+        await page.getByRole('button', { name: 'Home', exact: true }).click();
+        await page
+          .getByRole('navigation', { name: 'Home', exact: true })
+          .locator(`[data-room-id=${JSON.stringify(roomId)}]`)
+          .getByRole('link')
+          .click();
+        await expect(page).toHaveURL(roomUrl);
+        await expect(threadColumn).toBeHidden();
+        expect(readerRequested, 'the lazy reader was not needed before going offline').toBe(false);
+        await expect(page.getByTestId('room-virtual-inner')).toBeVisible();
+      }
       await page.context().setOffline(true);
+      let boundary: { older: string; readPoint: string } | undefined;
+      if (roomOpen) {
+        // The earlier unthreaded receipt is the read boundary for the unloaded thread.
+        const older = await send(HISTORY_MARKER);
+        const readPoint = await send('Reader read point');
+        await postReadReceipt(HOMESERVER, reader.accessToken, roomId, readPoint);
+        boundary = { older, readPoint };
+      }
       const root = await send('Thread with an earlier mention');
       const mention = await send('Earlier reply mentioning the reader', root, true);
       await send('Follow-up without a mention', root);
@@ -108,6 +153,22 @@ for (const { encrypted, latestHeld } of cases) {
         },
         { timeout: 50_000 }
       );
+      const history =
+        boundary &&
+        page.waitForResponse(
+          async (response) => {
+            const url = new URL(response.url());
+            if (
+              !response.ok() ||
+              !decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/messages`) ||
+              url.searchParams.get('dir') !== 'b'
+            )
+              return false;
+            const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
+            return chunk.some((event) => event.event_id === boundary.readPoint);
+          },
+          { timeout: 25_000 }
+        );
       await page.context().setOffline(false);
       await sync;
       const ids = timeline?.events.map((event) => event.event_id);
@@ -116,17 +177,44 @@ for (const { encrypted, latestHeld } of cases) {
       expect(ids).not.toContain(mention);
       expect(ids?.includes(latest)).toBe(latestHeld);
 
-      await expect(row(root), 'unloaded unread mention before opening the room').toBeVisible({
+      if (history && boundary) {
+        expect(ids).not.toContain(boundary.readPoint);
+        expect(ids).not.toContain(boundary.older);
+        const response = await history;
+        const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
+        expect(chunk.map((event) => event.event_id)).toContain(boundary.older);
+        expect(await response.finished()).toBeNull();
+        // No scrolling: the open room pages on reconnect, while the Vite reader chunk is held.
+        await expect.poll(() => readerRequested, { timeout: 10_000 }).toBe(true);
+        await expect(
+          page.getByTestId('room-virtual-inner').getByText(HISTORY_MARKER, { exact: true })
+        ).toBeAttached();
+        await settlePaint(page);
+        releaseReader.resolve();
+        await expect(page).toHaveURL(roomUrl);
+        await expect(threadColumn).toBeHidden();
+        const bell = page.getByRole('button', { name: /^Activity(?:,|$)/ });
+        await bell.click();
+        await expect(page.getByRole('dialog', { name: 'Activity' })).toBeVisible();
+        await bell.click();
+        await expect(page).toHaveURL(/\/activity\/?$/);
+        await tab('Mentions').click();
+      }
+      await expect(row(root), 'unloaded unread mention without opening the thread').toBeVisible({
         timeout: 25_000,
       });
+      await expect(row(root)).toHaveAttribute('data-activity-row', 'mention');
+      await expect(row(root).locator('button b')).toBeVisible();
       await tab('All').click();
       await expect(row(root)).toBeVisible();
       await tab('Mentions').click();
       // The API login is a separate device from the browser login above.
       await postReadReceipt(HOMESERVER, reader.accessToken, roomId, latest, root);
       await expect(row(root)).toBeHidden({ timeout: 25_000 });
-      await expect(page).toHaveURL(/\/activity\/$/);
+      await expect(page).toHaveURL(/\/activity\/?$/);
+      await expect(threadColumn).toBeHidden();
     } finally {
+      releaseReader.resolve();
       sender?.stopClient();
     }
   });

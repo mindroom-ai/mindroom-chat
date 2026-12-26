@@ -1469,6 +1469,24 @@ const unreadGap = async (saved?: ReturnType<typeof savedGap>) => {
   return { ...f, fetchPage, decryptCopy, hidden, unread, start, highlight };
 };
 
+const pagePastJoin = async ({ mx, room }: Awaited<ReturnType<typeof unreadGap>>) => {
+  const joinedRoom = room();
+  const timeline = joinedRoom.getLiveTimeline();
+  const thread = joinedRoom.getThread(ROOT);
+  const heldReplies = thread?.events.map((event) => event.getId());
+  expect(thread?.liveTimeline.getPaginationToken(Direction.Backward) ?? null).toBeNull();
+  expect(timeline.getEvents()[0]!.getTs()).toBeGreaterThan(1);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValueOnce({
+    start: 'before-1',
+    end: 'before-page',
+    chunk: [encrypted('$before-join', AGENT, 0)],
+  });
+  // The room page crosses the reader's join at ts=1 without filling the thread's gap.
+  expect(await paginateRoomHistory(mx, joinedRoom, timeline, true, 20, false)).toBe(true);
+  expect(timeline.getEvents()[0]?.getId()).toBe('$before-join');
+  expect(thread?.events.map((event) => event.getId())).toEqual(heldReplies);
+};
+
 const redactionOf = (id: string): IEvent => ({
   ...encrypted('$redaction', AGENT, 40),
   type: 'm.room.redaction',
@@ -1721,27 +1739,197 @@ describe('unloaded encrypted thread mentions', () => {
     await vi.waitFor(() => expect(f.highlight()).toBe(1));
     expect(f.threadCount()).toBe(4);
 
-    const room = f.room();
-    const thread = room.getThread(ROOT)!;
-    const heldReplies = thread.events.map((event) => event.getId());
-    const timeline = room.getLiveTimeline();
-    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBeNull();
-    expect(timeline.getEvents()[0]?.getTs()).toBe(2);
-    vi.spyOn(f.mx, 'createMessagesRequest').mockResolvedValueOnce({
-      start: 'before-1',
-      end: 'before-page',
-      chunk: [encrypted('$before-join', AGENT, 0)],
-    });
-    // The room page crosses the reader's join at ts=1 without filling the thread's gap.
-    expect(await paginateRoomHistory(f.mx, room, timeline, true, 20, false)).toBe(true);
-    expect(timeline.getEvents()[0]?.getId()).toBe('$before-join');
-    expect(thread.events.map((event) => event.getId())).toEqual(heldReplies);
+    await pagePastJoin(f);
     expect(f.threadCount()).toBe(1);
     expect(f.highlight()).toBe(1);
 
     await f.deliver([], [threadReceipt(REPLY)], { counts: f.unread.counts, state: false });
     expect(f.highlight()).toBe(0);
     expect(f.threadCount()).toBe(1);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('recovers after a room page lands before the reader chunk loads', async () => {
+    const loading = vi.fn();
+    let load!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    vi.doMock('./threadMentionRecovery', async (original) => {
+      loading();
+      await gate;
+      return original();
+    });
+    try {
+      const f = await unreadGap();
+      f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      });
+      await f.start();
+      await vi.waitFor(() => expect(loading).toHaveBeenCalledOnce());
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      await pagePastJoin(f);
+      load();
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+
+      await f.deliver([], [threadReceipt('$tail')], {
+        counts: { room: 0, threads: { [ROOT]: 0 } },
+        state: false,
+      });
+      expect(f.highlight()).toBe(0);
+      await f.deliver([encrypted('$new-reply', AGENT, 60, inThread)], [], {
+        counts: f.unread.counts,
+        state: false,
+      });
+      // Unread again, but with no new gap, so the old eligibility must not start another read.
+      expect(f.threadCount()).toBe(1);
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+    } finally {
+      load();
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it.each([
+    { registered: true, counts: undefined },
+    { registered: false, counts: { room: 0, threads: { [ROOT]: 0 } } },
+    { registered: false, counts: undefined },
+  ])(
+    'forgets a gap on count-only sync before the reader loads (%j)',
+    async ({ registered, counts }) => {
+      const recover = vi.fn(recoveryModule.recoverThreadMentions);
+      let load!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        load = resolve;
+      });
+      vi.doMock('./threadMentionRecovery', async () => {
+        await gate;
+        return { recoverThreadMentions: recover };
+      });
+      try {
+        const f = await unreadGap();
+        f.fetchPage.mockResolvedValue({ chunk: [] });
+        const events = registered ? gapTail() : [encrypted('$room-tail', ME, 30)];
+        await f.deliver(events, [], f.unread);
+        expect(f.threadCount()).toBe(4);
+        expect(Boolean(f.room().getThread(ROOT))).toBe(registered);
+        await pagePastJoin(f);
+        await f.deliver([], [], { counts, state: false });
+        expect(f.room().serverThreadUnreadNotifications?.[ROOT]?.notification_count ?? 0).toBe(0);
+        // Unread again before the reader loads, with the room still past the read point.
+        f.serverHolds([encrypted(ROOT, ME, 2)]);
+        await f.deliver([encrypted('$new-reply', AGENT, 60, inThread)], [], {
+          counts: f.unread.counts,
+          state: false,
+        });
+        expect(f.room().getThread(ROOT)).not.toBeNull();
+        expect(f.threadCount()).toBe(registered ? 2 : 1);
+        load();
+        await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce());
+        await settle();
+        expect(f.fetchPage).not.toHaveBeenCalled();
+      } finally {
+        load();
+        vi.doUnmock('./threadMentionRecovery');
+      }
+    }
+  );
+
+  it('recovers after a room page lands while another thread holds the reader queue', async () => {
+    const f = await unreadGap();
+    const unblock = holdRelationsPage(f);
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    const other = '$other';
+    try {
+      await f.deliver(
+        [
+          ...gapTail(),
+          encrypted(other, ME, 31),
+          encrypted('$other-tail', AGENT, 50, { rel_type: 'm.thread', event_id: other }),
+        ],
+        [],
+        { ...f.unread, counts: { room: 0, threads: { [ROOT]: 4, [other]: 2 } } }
+      );
+      await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+      expect(f.fetchPage.mock.calls[0]?.[1]).toBe(other);
+      await pagePastJoin(f);
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+      unblock({ chunk: [] });
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      expect(f.fetchPage.mock.calls.map(([, id]) => id)).toEqual([other, ROOT]);
+    } finally {
+      unblock({ chunk: [] });
+    }
+  });
+
+  it('recovers after a room page for a thread previously known only from its server count', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    await f.deliver([encrypted('$room-tail', ME, 30)], [], f.unread);
+    const room = f.room();
+    expect(room.getThread(ROOT)).toBeNull();
+    expect(room.findEventById(ROOT)).toBeUndefined();
+    expect(f.threadCount()).toBe(4);
+    await pagePastJoin(f);
+    expect(f.fetchPage).not.toHaveBeenCalled();
+    room.createThread(ROOT, new MatrixEvent(encrypted(ROOT, ME, 2)), [], false);
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('finds the older hidden mention after a room page and redaction of the newer hit', async () => {
+    const f = await unreadGap();
+    const newer = encrypted('$newer-mention', AGENT, 20, inThread);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [newer, f.hidden] })
+      .mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY || copy.getId() === newer.event_id)
+        await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await pagePastJoin(f);
+    await f.deliver([redactionOf(newer.event_id)], [], { counts: f.unread.counts, state: false });
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await f.deliver([], [threadReceipt(REPLY)], { counts: f.unread.counts, state: false });
+    expect(f.highlight()).toBe(0);
+  });
+
+  it('does not count a stale recovered copy once the thread holds the reply with an ordinary edit', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await pagePastJoin(f);
+    f.decryptCopy.mockResolvedValue(undefined);
+    const edit = encrypted('$edit', AGENT, 20, editsReply);
+    const held = {
+      ...encrypted(REPLY, AGENT, 10, inThread),
+      unsigned: { 'm.relations': { 'm.replace': edit } },
+    };
+    await f.deliver([held], [], { counts: f.unread.counts, state: false });
+    const threadReply = f.room().getThread(ROOT)?.findEventById(REPLY);
+    expect(threadReply).toBe(f.find(REPLY));
+    const replacement = threadReply?.replacingEvent();
+    expect(replacement?.getId()).toBe('$edit');
+    await f.decrypt(replacement!, ordinaryEdit(false));
+    await f.decrypt(threadReply!, earlierMention);
+    expect(threadReply?.getContent().body).toBe(regularReply.body);
+    expect(f.mx.getPushActionsForEvent(threadReply!)?.tweaks?.highlight).toBe(false);
+    expect(f.highlight()).toBe(0);
     expect(f.fetchPage).toHaveBeenCalledOnce();
   });
 
