@@ -2077,7 +2077,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         room.roomId,
         firstThread.getId(),
         undefined,
-        { replace: true }
+        { replace: true, resolvingRoomEventRoute: true }
       );
     });
 

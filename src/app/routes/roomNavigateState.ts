@@ -3,6 +3,7 @@ import { isRecord } from '../lib/isRecord';
 import { decodeRouteParam } from './pathUtils';
 
 export const ROOM_THREAD_EXIT_TARGET_STATE_KEY = '__roomThreadExitTarget';
+const PREVIOUS_THREADS_STATE_KEY = '__previousThreads';
 const PENDING_THREAD_ORIGIN_STATE_KEY = '__pendingThreadOrigin';
 const ROOM_THREAD_EXIT_TARGET_STORAGE_PREFIX = 'mindroom.roomThreadExitTarget:';
 
@@ -11,6 +12,8 @@ export type RoomThreadExitTarget = {
   threadId: string;
   exitPath?: string;
   useHistoryBack?: boolean;
+  /** A swipe restored this visit in a different history slot. Its recorded path wins. */
+  useRecordedExit?: true;
   /** The account that opened the thread; a target recorded before accounts were named has none. */
   sessionId?: string;
   /** Whether leaving this thread should return to its origin page (e.g., Space All threads). */
@@ -19,6 +22,32 @@ export type RoomThreadExitTarget = {
   overviewHistoryIndex?: number;
   /** The opening overview card's scroll-anchor key, which includes the room. */
   overviewCard?: string;
+};
+
+export type PreviousThreadFrame = {
+  roomId: string;
+  threadId: string;
+  path: string;
+  sessionId: string;
+  state: unknown;
+};
+
+const isPreviousThreadFrame = (frame: unknown): frame is PreviousThreadFrame =>
+  isRecord(frame) &&
+  typeof frame.roomId === 'string' &&
+  typeof frame.threadId === 'string' &&
+  typeof frame.sessionId === 'string' &&
+  typeof frame.path === 'string' &&
+  /^\/(?![\\/])/.test(frame.path);
+
+export const getPreviousThreads = (state: unknown): PreviousThreadFrame[] => {
+  const frames = isRecord(state) ? state[PREVIOUS_THREADS_STATE_KEY] : undefined;
+  return Array.isArray(frames) ? frames.filter(isPreviousThreadFrame) : [];
+};
+
+export const withPreviousThreads = (state: unknown, frames: PreviousThreadFrame[]) => {
+  const { [PREVIOUS_THREADS_STATE_KEY]: _frames, ...rest } = isRecord(state) ? state : {};
+  return frames.length ? { ...rest, [PREVIOUS_THREADS_STATE_KEY]: frames.slice(0, 20) } : rest;
 };
 
 /** Carries the overview only while a room event URL is being resolved. Never cached. */
@@ -72,6 +101,7 @@ const readRoomThreadExitTarget = (value: unknown): RoomThreadExitTarget | undefi
     exitPath: typeof value.exitPath === 'string' ? value.exitPath : undefined,
     useHistoryBack: typeof value.useHistoryBack === 'boolean' ? value.useHistoryBack : true,
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
+    ...(value.useRecordedExit === true ? { useRecordedExit: true } : {}),
     ...(value.returnToOrigin === true ? { returnToOrigin: true } : {}),
     ...readOverviewHistoryIndex(value),
     ...(typeof value.overviewCard === 'string' && { overviewCard: value.overviewCard }),

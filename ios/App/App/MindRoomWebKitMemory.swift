@@ -7,7 +7,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
 
     struct Reading: Codable, Equatable {
         let ageMs: Int
-        let source: Source
+        var source: Source
         var metrics: [String: Int] = [:]
 
         var footprint: Int? {
@@ -34,12 +34,14 @@ struct MindRoomWebKitMemory: Codable, Equatable {
     static let windowSeconds: TimeInterval = 600
     private static let recentLimit = 8
     private static let bucketCount = 5
+    private static let debugBucketCount = 10
+    private static let debugBucketMs = Int(windowSeconds * 1_000) / debugBucketCount
 
     let readings: [Reading]
     let omittedCount: Int
 
     var isValid: Bool {
-        readings.count <= Self.recentLimit + Self.bucketCount &&
+        readings.count <= Self.recentLimit + Self.bucketCount + Self.debugBucketCount &&
             (0...MindRoomDiagnosticsStore.maximumSafeInteger).contains(omittedCount) &&
             (!readings.isEmpty || omittedCount == 0) &&
             zip(readings, readings.dropFirst()).allSatisfy { $0.0.ageMs >= $0.1.ageMs } &&
@@ -76,16 +78,24 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         var active: (pid: Int, reading: Reading, anchor: Anchor, section: Section)?
         var recent: [Reading] = []
         var older: [Int: Reading] = [:]
+        var debug: [Int: Reading] = [:]
         var total = 0
         var summary: Reading?
 
         func keep(_ reading: Reading, headered: Bool = false) {
-            guard !reading.metrics.isEmpty else { return }
-            // A Websam-only anchor groups readings but is not enough for heap to replace a nearby footprint.
+            guard !reading.metrics.isEmpty, reading.source != .debug || evidence.isAttributed else { return }
+            // Partial debug and Websam-only dumps cannot replace a nearby footprint.
             let nearFootprint = summary.map { $0.footprint != nil && $0.ageMs - reading.ageMs <= 2_000 } ?? false
-            if reading.footprint != nil || (reading.heap != nil && (headered || !nearFootprint)) { summary = reading }
+            let canUseHeap = !nearFootprint || (headered && reading.source != .debug)
+            if reading.footprint != nil || (reading.heap != nil && canUseHeap) { summary = reading }
             guard evidence.isAttributed else { return }
             total += 1
+            if reading.source == .debug {
+                // Keep the closest debug dump to exit in band zero, and the earliest in older bands.
+                let bucket = min(debugBucketCount - 1, reading.ageMs / debugBucketMs)
+                if bucket == 0 || debug[bucket] == nil { debug[bucket] = reading }
+                return
+            }
             recent.append(reading)
             if recent.count > recentLimit {
                 let row = recent.removeFirst()
@@ -132,7 +142,10 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                     #/(WebKit memory usage statistics|Dirty memory per VM tag) at time of ([a-z ]+):/#),
                     let source = pressureSources[header.2] {
                     let dirty = header.1 == "Dirty memory per VM tag"
-                    if !dirty || active?.reading.source != source || active?.section == .dirty {
+                    if dirty, active?.anchor == .websam, active?.reading.source == .pressure, active?.section == .stats {
+                        active?.reading.source = source
+                        active?.section = .dirty
+                    } else if !dirty || active?.reading.source != source || active?.section == .dirty {
                         finish()
                         active = (logPID, Reading(ageMs: ageMs, source: source), .header, dirty ? .dirty : .awaitingWebsam)
                     } else {
@@ -165,7 +178,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
             if active?.anchor == .entry { finish() }
         }
         finish()
-        let retained = older.keys.sorted(by: >).compactMap { older[$0] } + recent
+        let retained = (older.values + recent + debug.values).sorted { $0.ageMs > $1.ageMs }
         return (evidence.isAttributed ? Self(readings: retained, omittedCount: total - retained.count) : nil, summary)
     }
 

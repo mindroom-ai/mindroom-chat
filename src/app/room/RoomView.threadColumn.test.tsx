@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
+import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
+import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
 import { useEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -17,6 +20,7 @@ import {
   createLiveBackSwipeScene,
   isLiveHandoffActive,
   isLiveSlideActive,
+  PHONE_PAGE,
   PHONE_STAGE,
   skipActiveLiveSlide,
   SWIPE_OVER_THREAD,
@@ -1346,6 +1350,66 @@ it('keeps the room timeline through a phone push, a cancelled peek and a committ
   expect(screen.getByTestId('room-header').dataset.passive).toBe('false');
   scene!.cleanup(true);
 });
+
+it.each([false, true])(
+  'releases the static thread preview when the destination column commits (remount: %s)',
+  (remount) => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const otherRoom = new Room('!studio:example.org', mx, mx.getSafeUserId());
+    const phoneTree = (returned = false) => {
+      const targetRoom = returned && remount ? otherRoom : room;
+      const location = {
+        pathname: `/home/${encodeURIComponent(targetRoom.roomId)}`,
+        search: returned ? '?threadId=%24a' : '?threadId=%24b',
+        hash: '',
+        key: returned ? 'a' : 'b',
+        state: returned
+          ? withRoomThreadExitTargetState(null, {
+              roomId: targetRoom.roomId,
+              threadId: '$a',
+              useRecordedExit: true,
+            })
+          : null,
+      };
+      return (
+        <div {...{ [PHONE_STAGE]: '' }}>
+          <div {...{ [PHONE_PAGE]: '' }}>
+            <UNSAFE_LocationContext
+              key={targetRoom.roomId}
+              value={{ location, navigationType: NavigationType.Replace }}
+            >
+              {tree({ room: targetRoom }, ScreenSize.Mobile)}
+            </UNSAFE_LocationContext>
+          </div>
+        </div>
+      );
+    };
+    state.thread = '$b';
+    const { container, rerender } = render(phoneTree());
+    const scene = createLiveBackSwipeScene({
+      enterLiveUnder: () => null,
+      onCommit: () => {
+        state.thread = '$a';
+      },
+      fillBackdrop: (el) => {
+        el.textContent = 'Sample destination';
+      },
+    });
+    scene!.commit();
+    expect(isLiveHandoffActive()).toBe(true);
+    expect(container.querySelector('[data-swipe-backdrop]')?.textContent).toBe(
+      'Sample destination'
+    );
+    // Change the RoomView key too, as the shell does on cross-room navigation.
+    rerender(phoneTree(true));
+    expect(state.viewMounts).toBe(remount ? 2 : 1);
+    expect(screen.getByTestId('thread-column')).toBeDefined();
+    expect(container.querySelector('[data-swipe-backdrop]')).toBeNull();
+    expect(isLiveHandoffActive()).toBe(false);
+    scene!.cleanup(true);
+  }
+);
 
 it('keeps a thread read in the overview after closing its full-page view without a close mark', () => {
   const id = '$thread';

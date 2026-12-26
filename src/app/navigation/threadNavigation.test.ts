@@ -2,12 +2,54 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { NavigateOptions } from 'react-router-dom';
 import {
+  getHomeRoomReveal,
+  getPreviousThreads,
   getRoomThreadExitTargetFromHistoryState,
   ROOM_THREAD_EXIT_TARGET_STATE_KEY,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
 import { isReturnToRoom } from '../routes/historyStack';
-import { navigateToRoomThread, type NavigateRoomThreadDirect } from './threadNavigation';
+import { threadListOrderAt, withThreadListOrder } from './threadListOrder';
+import {
+  navigateToRoomThread,
+  recordPreviousThread,
+  type NavigateRoomThreadDirect,
+} from './threadNavigation';
+
+it('saves the exit, sidebar intent and list visit without copying unrelated history state', () => {
+  const roomId = '!room:example.org';
+  const threadId = '$thread';
+  const sessionId = 'sample-session';
+  const mx = { getRoom: () => null } as unknown as MatrixClient;
+  const exit = { roomId, threadId, sessionId, exitPath: '/home/!room:example.org' };
+  const order = [{ roomId, threadId }];
+  const sourceState = withThreadListOrder(
+    mx,
+    { homeRoomReveal: 'preserve', unrelated: { sample: true } },
+    order
+  );
+  const state = recordPreviousThread(
+    {
+      mx,
+      roomToParents: new Map(),
+      directRooms: new Set(),
+      location: {
+        pathname: exit.exitPath,
+        search: '?threadId=%24thread',
+        hash: '',
+        key: 'sample',
+        state: withRoomThreadExitTargetState(sourceState, exit),
+      },
+    },
+    sessionId,
+    null
+  );
+  const [previous] = getPreviousThreads(state);
+  expect(getRoomThreadExitTargetFromHistoryState({ usr: previous?.state })).toMatchObject(exit);
+  expect(getHomeRoomReveal(previous?.state)).toBe('preserve');
+  expect(threadListOrderAt(mx, previous?.state)).toBe(order);
+  expect(previous?.state).not.toHaveProperty('unrelated');
+});
 
 describe('navigateToRoomThread', () => {
   it('seeds pushed thread opens with an exit target and persists it after navigation', () => {
