@@ -236,8 +236,8 @@ export function createDesktopProfiles(
       throw new Error('Could not request secondary shutdown', { cause: failed.reason });
     return registry.runningSecondaries().length === 0;
   };
-  const reopenSecondaries = async (afterHandoff = false): Promise<void> => {
-    if (afterHandoff && reopenIds.length) registry.takeReopenAfterUpdate();
+  const reopenSecondaries = async (): Promise<void> => {
+    if (reopenIds.length) registry.takeReopenAfterUpdate();
     await Promise.all(
       reopenIds.splice(0).map(async (id) => {
         try {

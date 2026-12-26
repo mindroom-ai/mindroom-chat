@@ -278,7 +278,7 @@ function createUpdates({
     onInstallFailed: () => {
       setQuitting(false);
       cancelUpdateHud();
-      void profiles?.reopenSecondaries(true);
+      void profiles?.reopenSecondaries();
     },
   });
   if (typeof nativeAutoUpdater?.on === 'function') {

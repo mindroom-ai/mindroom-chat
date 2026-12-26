@@ -238,7 +238,7 @@ export function createProfileRegistry(primaryDir: string) {
   const write = (registry: Registry): void => {
     atomicWrite(file, JSON.stringify({ ...registry, revision: registry.revision + 1 }));
   };
-  const takeReopenAfterUpdate = (): Set<string> => {
+  const takeReopenAfterUpdate = (): Set<unknown> => {
     try {
       checkDirectory(dir);
       let value: unknown;
@@ -247,7 +247,7 @@ export function createProfileRegistry(primaryDir: string) {
       } finally {
         fs.unlinkSync(reopenFile);
       }
-      return new Set(Array.isArray(value) ? value.filter(isSecondaryId) : []);
+      return new Set<unknown>(Array.isArray(value) ? value : []);
     } catch (error) {
       if (!missing(error) && !(error instanceof SyntaxError))
         console.warn('[desktop profiles] Could not consume update restart record:', error);
@@ -369,7 +369,7 @@ export async function autoLaunchProfiles(options: {
   testOrHeadless: boolean;
   optIn: boolean;
   registry: ProfileRegistry;
-  reopenAfterUpdate?: ReadonlySet<string>;
+  reopenAfterUpdate?: ReadonlySet<unknown>;
   open: (id: string) => Promise<boolean>;
   isQuitting: () => boolean;
 }): Promise<void> {
