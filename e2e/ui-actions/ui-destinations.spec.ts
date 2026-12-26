@@ -7,7 +7,14 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { createThreadFixture, joinRoom, sendRoomMessage, threadRelation } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  createThreadFixture,
+  joinRoom,
+  sendRoomMessage,
+  setDirectAccountData,
+  threadRelation,
+} from '../helpers/matrix';
 import { leaveCompactView } from '../helpers/roomViewSwitch';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
@@ -128,6 +135,92 @@ test('ordinary agent and human destination links open only on activation and pre
   await expect(page).toHaveURL(roomPath);
   await expect(composer).toContainText('Keep my unsent draft');
   expect(context.pages()).toHaveLength(1);
+});
+
+test.describe('phone section destinations', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  for (const [destination, listName] of [
+    ['home', 'Home'],
+    ['direct', 'Direct Messages'],
+  ] as const) {
+    test(`opens ${listName} inline from a message or cold link, not on ordinary entry`, async ({
+      page,
+    }) => {
+      test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+      const password = randomUUID();
+      const suffix = randomUUID().slice(0, 8);
+      const viewer = await registerDisposableUser(`dest_section_${suffix}`, password);
+      const sourceName = 'Section link source';
+      const dmName = 'Section destination DM';
+      const sourceId = await createRoom(HOMESERVER, viewer.accessToken, { name: sourceName });
+      if (destination === 'direct') {
+        const other = await registerDisposableUser(`dest_contact_${suffix}`, password);
+        const dmId = await createPrivateRoom(HOMESERVER, viewer.accessToken, {
+          name: dmName,
+          invite: [other.userId],
+          isDirect: true,
+        });
+        await joinRoom(HOMESERVER, other.accessToken, dmId);
+        await setDirectAccountData(HOMESERVER, viewer.accessToken, viewer.userId, other.userId, dmId);
+      }
+      const href = `mindroom://ui/page/${destination}`;
+      const linkText = `Open ${listName} here`;
+      const eventId = await sendRoomMessage(HOMESERVER, viewer.accessToken, sourceId, {
+        msgtype: 'm.text',
+        body: `[${linkText}](${href})`,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<a href="${href}">${linkText}</a>`,
+      });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+      await page.goto('/home/');
+      const drawer = page.locator('#phone-nav-drawer');
+      await drawer.getByRole('link', { name: sourceName, exact: true }).tap();
+      const message = page.locator(`[data-message-id="${eventId}"]`);
+      await expect(message).toBeVisible();
+      const sourceUrl = page.url();
+      const composer = page.locator('[data-editable-name="RoomInput"]');
+      const draft = 'Unsent in the source room';
+      await composer.fill(draft);
+
+      const topBar = page.locator('[data-phone-top-bar]');
+      const back = topBar.getByRole('button', { name: 'Back', exact: true });
+      const menu = topBar.getByRole('button', { name: 'Navigation', exact: true });
+      const inline = page.getByRole('main').getByRole('navigation', { name: listName, exact: true });
+      const rowName = destination === 'home' ? sourceName : dmName;
+      const expectInlineList = async () => {
+        await expect(page).toHaveURL((url) => url.pathname === `/${destination}/`);
+        await expect(inline.getByRole('link', { name: rowName, exact: true })).toBeVisible();
+        await expect(page.locator(`nav[aria-label="${listName}"]`)).toHaveCount(1);
+        await expect(drawer).not.toHaveAttribute('data-open');
+      };
+
+      await message.getByRole('link', { name: linkText }).tap();
+      await expectInlineList();
+      await back.tap();
+      await expect(page).toHaveURL(sourceUrl);
+      await expect(composer).toContainText(draft);
+
+      await page.goto(`/ui/page/${destination}`);
+      await expectInlineList();
+      await expect(back).toHaveCount(0);
+      await expect(menu).toHaveAttribute('aria-expanded', 'false');
+      // Opening the menu on a cold visit still offers the rail, with no second copy of the list.
+      await menu.tap();
+      await expect(menu).toHaveAttribute('aria-expanded', 'true');
+      await expect(drawer.getByRole('navigation', { name: listName, exact: true })).toHaveCount(0);
+
+      await page.goto(`/${destination}/`);
+      await expect(menu).toHaveAttribute('aria-expanded', 'true');
+      await expect(inline).toHaveCount(0);
+      await expect(
+        drawer
+          .getByRole('navigation', { name: listName, exact: true })
+          .getByRole('link', { name: rowName, exact: true })
+      ).toBeVisible();
+    });
+  }
 });
 
 const swipeBack = async (page: Page) => {

@@ -1,24 +1,12 @@
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { useLocation } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
-import { isDestinationReturnActive } from '../routes/historyStack';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
-import { ActivityNav } from './ActivityNav';
 
 /** The Activity section with no thread open: where the thread a row opens will show. */
 export function ActivityEmpty() {
   const { t } = useTranslation();
-  const location = useLocation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  // A destination opens Activity itself, not the drawer that ordinarily holds the list.
-  if (phone && isDestinationReturnActive(location)) {
-    return (
-      <Page>
-        <ActivityNav />
-      </Page>
-    );
-  }
   return (
     <Page>
       <PageHeroSection>

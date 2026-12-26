@@ -152,7 +152,7 @@ export function CollapsibleSidebarNav() {
 }
 
 type SectionPageRootProps = {
-  nav: ReactElement;
+  nav?: ReactElement;
   children: ReactNode;
 };
 
@@ -179,7 +179,7 @@ export function SectionPageRoot({
     if (opening && !collapsed) opened();
   }, [collapsed, opened, opening]);
   return (
-    <PageRoot main nav={shownNav}>
+    <PageRoot main nav={nav && shownNav}>
       {navId && <RememberSectionPath navId={navId} />}
       {children}
     </PageRoot>

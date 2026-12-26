@@ -320,14 +320,20 @@ export const createRouter = (clientConfig: ClientConfig) => {
         ))}
         {/* A mailed invitation link. Its own route, or it would open as a space named "invite". */}
         <Route path={INVITE_PATH} element={<InvitePage />} />
-        <Route path={HOME_PATH} element={<SectionPage navId="home" nav={<Home />} />}>
+        <Route
+          path={HOME_PATH}
+          element={<SectionPage indexPath={HOME_PATH} navId="home" nav={<Home />} />}
+        >
           <Route index element={<SectionIndex page={<WelcomePage />} />} />
           <Route path={HOME_CREATE_PATH} element={<CreateRoomPage />} />
           <Route path={HOME_JOIN_PATH} element={<JoinAddressPage />} />
           <Route path={HOME_SEARCH_PATH} element={<HomeSearchPage />} />
           <Route path={HOME_ROOM_PATH} element={<RoomPage />} />
         </Route>
-        <Route path={DIRECT_PATH} element={<SectionPage navId="direct" nav={<Direct />} />}>
+        <Route
+          path={DIRECT_PATH}
+          element={<SectionPage indexPath={DIRECT_PATH} navId="direct" nav={<Direct />} />}
+        >
           <Route index element={<SectionIndex page={<WelcomePage />} />} />
           <Route path={DIRECT_CREATE_PATH} element={<DirectCreate />} />
           <Route path={DIRECT_ROOM_PATH} element={<RoomPage />} />
@@ -373,7 +379,10 @@ export const createRouter = (clientConfig: ClientConfig) => {
             </PageMain>
           }
         />
-        <Route path={EXPLORE_PATH} element={<SectionPage nav={<ExploreNav />} />}>
+        <Route
+          path={EXPLORE_PATH}
+          element={<SectionPage indexPath={EXPLORE_PATH} nav={<ExploreNav />} />}
+        >
           <Route index element={<SectionIndex page={<FeaturedRooms />} />} />
           <Route path={EXPLORE_FEATURED_PATH} element={<FeaturedRooms />} />
           <Route path={EXPLORE_SERVER_PATH} element={<PublicRooms />} />
@@ -384,7 +393,10 @@ export const createRouter = (clientConfig: ClientConfig) => {
           <Route index element={<PluginPageRoute />} />
           <Route path="*" element={<PluginPageRoute />} />
         </Route>
-        <Route path={ACTIVITY_PATH} element={<SectionPage nav={<ActivityNav />} />}>
+        <Route
+          path={ACTIVITY_PATH}
+          element={<SectionPage indexPath={ACTIVITY_PATH} nav={<ActivityNav />} />}
+        >
           <Route index element={<SectionIndex page={<ActivityEmpty />} />} />
           <Route path={ACTIVITY_INVITES_PATH} element={<Invites />} />
           <Route path={ACTIVITY_ROOM_PATH} element={<RoomPage />} />

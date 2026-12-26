@@ -70,6 +70,10 @@ export const isReturnToRoom = (state: unknown): boolean =>
 const isOpenedFromOutside = (state: unknown): boolean =>
   isRecord(state) && state.openedFromOutside === true;
 
+/** A cold destination shows the requested page without offering an in-app Back. */
+export const isColdDestinationPageState = (state: unknown): boolean =>
+  isRecord(state) && state.openedFromOutside === true && state.phoneNavDrawerClosed === true;
+
 /**
  * The stack after the router moved to `entry` by `action`, which `openedFromOutside` says came
  * from outside the app.

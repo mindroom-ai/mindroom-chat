@@ -2,7 +2,7 @@ import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack
 import { ReactNode, Suspense } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { NavigationProvider, SectionPageRoot, CollapsibleSidebarNav } from '../sidebar/Navigation';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
@@ -12,7 +12,8 @@ import { getJoinedHomeRoomPath } from '../rooms/join/joinAddress';
 import { Page } from '../ui/page/Page';
 import { PhonePageHeader } from '../ui/page/PhonePageHeader';
 import { HOME_PATH } from '../routes/paths';
-import { getHomeRoomPath } from '../routes/pathUtils';
+import { getHomeRoomPath, matchesIndexPath } from '../routes/pathUtils';
+import { isColdDestinationPageState, isDestinationReturnActive } from '../routes/historyStack';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
@@ -119,11 +120,28 @@ export function SignedInChrome() {
   );
 }
 
-/** A section with its navigation; `navId` names the section whose open page is remembered. */
-export function SectionPage({ nav, navId }: { nav: ReactNode; navId?: string }) {
+/** A section with one list, which fills its index when opened as a destination on a phone. */
+export function SectionPage({
+  indexPath,
+  nav,
+  navId,
+}: {
+  indexPath: string;
+  nav: ReactNode;
+  navId?: string;
+}) {
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const location = useLocation();
+  const inline =
+    phone &&
+    matchesIndexPath(location.pathname, indexPath) &&
+    (isColdDestinationPageState(location.state) || isDestinationReturnActive(location));
   return (
-    <SectionPageRoot navId={navId} nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}>
-      <Outlet />
+    <SectionPageRoot
+      navId={navId}
+      nav={inline ? undefined : <CollapsiblePageNav>{nav}</CollapsiblePageNav>}
+    >
+      {inline ? <Page>{nav}</Page> : <Outlet />}
     </SectionPageRoot>
   );
 }
