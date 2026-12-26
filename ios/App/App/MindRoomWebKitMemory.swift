@@ -7,7 +7,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
 
     struct Reading: Codable, Equatable {
         let ageMs: Int
-        let source: Source
+        var source: Source
         var metrics: [String: Int] = [:]
 
         var footprint: Int? {
@@ -141,7 +141,11 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                     #/(WebKit memory usage statistics|Dirty memory per VM tag) at time of ([a-z ]+):/#),
                     let source = pressureSources[header.2] {
                     let dirty = header.1 == "Dirty memory per VM tag"
-                    if !dirty || active?.reading.source != source || active?.section == .dirty {
+                    if dirty, active?.anchor == .websam, active?.reading.source == .pressure, active?.section == .stats {
+                        active?.reading.source = source
+                        active?.anchor = .header
+                        active?.section = .dirty
+                    } else if !dirty || active?.reading.source != source || active?.section == .dirty {
                         finish()
                         active = (logPID, Reading(ageMs: ageMs, source: source), .header, dirty ? .dirty : .awaitingWebsam)
                     } else {

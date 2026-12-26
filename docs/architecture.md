@@ -78,6 +78,7 @@ Media and Wasm estimates in the native trail are rounded to whole MiB; absent ga
 `data.webContentMemory` on `webview.termination_reason` comes from the post-exit OSLogStore scan.
 It contains only entries matched to the best-effort PID of the terminated WebContent, within the preceding ten minutes and no later than the earliest matched exit or callback, whichever comes first.
 It is absent if no PID could be associated; an empty `readings` array means the PID was associated but no usable memory lines were visible.
+Because the notification is system-wide, debug breakdowns are excluded even from the legacy scalar fields when no exit PID can be associated.
 Markers at or before the prior callback in the correlation window can veto stale PIDs even if the prior scan failed, without shortening the lookback for a newly identified process.
 OSLogStore is scoped to the app process, and WebKit version, forwarding, retention and redaction affect which lines are visible.
 A gap, absent metric, or absence of pressure logs is not evidence of zero usage or no pressure.

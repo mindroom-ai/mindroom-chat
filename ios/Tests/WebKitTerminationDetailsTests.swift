@@ -538,6 +538,26 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertNil(state.webContentJsHeapMb)
     }
 
+    func testDirtyDebugHeaderRecoversTheMissingStatsHeaderWithoutDisplacingRelief() throws {
+        let category = "MemoryPressure"
+        let logs = [
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: -300, category: category),
+            log("WebContent[123] Websam state: active", at: -290, category: category),
+            log("WebContent[123] javascript_gc_heap_size_mb: 40", at: -289.8, category: category),
+            log("WebContent[123] Dirty memory per VM tag at time of debug notification:", at: -289.6, category: category),
+            log("WebContent[123]   bmalloc: 70 MB in 1 regions", at: -289.4, category: category)
+        ] + (1...8).map { log("WebContent[123] Current memory footprint: 100 MB", at: Double(-$0), category: category) }
+        let state = details(logs + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        let trail = try XCTUnwrap(state.webContentMemory)
+        XCTAssertEqual(Array(trail.readings.prefix(2)), [
+            .init(ageMs: 300_000, source: .relief, metrics: ["res_swap_before_bytes": 5, "res_swap_after_bytes": 4]),
+            .init(ageMs: 290_000, source: .debug, metrics: ["javascript_gc_heap_size_mb": 40, "dirty_bmalloc_mb": 70])
+        ])
+        XCTAssertEqual(trail.readings.count, 10)
+        XCTAssertEqual(trail.omittedCount, 0)
+    }
+
     func testMinuteDebugBreakdownsDoNotDisplaceTheExistingExitTrail() throws {
         let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
         let warning = log("WebContent[123] WebKit memory usage statistics at time of warning memory pressure notification:\n" +
