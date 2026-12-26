@@ -25,6 +25,10 @@ test('opens the eligible room’s Mac download dialog in a browser without a des
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
 
   const downloadUrl = 'https://example.test/MindRoom-Chat.dmg';
+  const provisioningHeaders = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'X-Matrix-OpenID-Token',
+  };
   await context.addInitScript(() => {
     Object.defineProperties(navigator, {
       userAgentData: { value: { platform: 'macOS', mobile: false } },
@@ -32,14 +36,18 @@ test('opens the eligible room’s Mac download dialog in a browser without a des
     });
   });
   await context.route(`${HOMESERVER}/v1/local-mindroom/connections`, (route) =>
-    route.fulfill({ json: { connections: [{ namespace: suffix, client_name: 'Studio Mac' }] } })
+    route.fulfill({
+      headers: provisioningHeaders,
+      json: { connections: [{ namespace: suffix, client_name: 'Studio Mac' }] },
+    })
   );
   await context.route(`${HOMESERVER}/v1/desktop/owned-agents`, (route) =>
-    route.fulfill({ json: { owned_agents: [] } })
+    route.fulfill({ headers: provisioningHeaders, json: { owned_agents: [] } })
   );
   await context.route('**/config.json', async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ json: { ...(await response.json()), macApp: { offer: true, downloadUrl } } });
+    const config = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({ json: { ...config, macApp: { offer: true, downloadUrl } } });
   });
 
   await page.setViewportSize({ width: 1600, height: 1000 });

@@ -37,11 +37,12 @@ const overlayBindings = {
   },
   desktopAccessModalAtom: {
     destination: 'dialog/desktop-access',
-    // Settings can resume an in-progress local permission flow.
+    // Settings can resume a local flow, and the Room action can offer browser pairing or download.
     owners: [
       runner,
       'desktop-access/ThisMacDesktopAccessSections.tsx',
       'desktop-access/DesktopAccessModalDialog.tsx',
+      'room/Room.tsx',
     ],
   },
   roomDestinationDialogAtom: {
@@ -56,7 +57,10 @@ const overlayBindings = {
     destination: 'room/dialog/triggers',
     owners: ['navigation/roomDestinationDialogs.ts'],
   },
-  subagentsPanelAtom: { destination: 'room/panel/subagents', owners: ['navigation/subagentsPanel.ts'] },
+  subagentsPanelAtom: {
+    destination: 'room/panel/subagents',
+    owners: ['navigation/subagentsPanel.ts'],
+  },
   workflowRunPanelAtom: {
     destination: 'room/panel/workflow',
     owners: ['navigation/workflowPanel.ts'],

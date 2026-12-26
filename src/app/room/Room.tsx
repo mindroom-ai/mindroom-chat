@@ -38,6 +38,7 @@ import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useOffersMacApp } from '../native/macApp';
+import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { isMobileTouchPlatform } from '../native/nativeSso';
 import { accessibleAgents, useAgentOwnership } from '../desktop-access/agentOwnership';
 import { useRegisteredMacDevices } from '../desktop-access/browserPairRelay';
@@ -424,9 +425,11 @@ function RoomContent() {
         findPairedController(desktopAccessSnapshot, agent.userId, requesterId) !== undefined
     );
   }, [client, desktopAccessAvailable, desktopAccessSnapshot, roomAgents]);
+  const setDesktopAccessModal = useSetAtom(desktopAccessModalAtom);
   const onOpenMacAccess = useCallback(() => {
-    destinations.open({ destination: 'dialog/desktop-access', source: { roomId } });
-  }, [roomId, destinations]);
+    // The room can offer browser pairing or download even without the local desktop bridge.
+    if (canGiveMacAccess) setDesktopAccessModal({ roomId });
+  }, [canGiveMacAccess, roomId, setDesktopAccessModal]);
 
   const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
   const panePaused = usePanePaused();
