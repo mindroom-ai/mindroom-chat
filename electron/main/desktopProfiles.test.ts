@@ -154,6 +154,33 @@ it('defers updates when a restored registry omits a running secondary', async ()
   }
 });
 
+it('reopens only the stopped secondary when another refuses to quit', async () => {
+  const latest = registry.read();
+  registry.write({
+    ...latest,
+    profiles: [...latest.profiles, { ...latest.profiles[1]!, id: 'busy' }],
+  });
+  registry.markRunning('work');
+  registry.markRunning('busy');
+  const launch = vi.fn(async (id: string, quit: boolean) => {
+    if (quit && id === 'work') {
+      fs.writeFileSync(
+        registry.runningFile(id),
+        JSON.stringify({ pid: 2_147_483_647, startId: 'old' })
+      );
+    }
+  });
+  const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
+  try {
+    await expect(profiles.closeSecondaries()).resolves.toBe(false);
+    await profiles.reopenSecondaries();
+    await profiles.reopenSecondaries();
+    expect(launch.mock.calls.filter(([, quit]) => !quit)).toEqual([['work', false]]);
+  } finally {
+    profiles.close();
+  }
+});
+
 it('waits for the profile launch result before reporting success over IPC', async () => {
   const launch = vi.fn(async () => {
     throw new Error('AppImage not found');

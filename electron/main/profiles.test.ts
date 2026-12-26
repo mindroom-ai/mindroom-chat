@@ -324,3 +324,38 @@ it('autolaunches only opted-in stopped secondaries, from the primary', async () 
   await autoLaunchProfiles({ ...options, optIn: true });
   expect(open).toHaveBeenCalledExactlyOnceWith('work');
 });
+
+it('consumes a restart record once, merging it with open-on-launch profiles', async () => {
+  add(record('work'), record('automatic', true), record('running'), record('closed'));
+  registry.markRunning('running');
+  const pending = path.join(registry.dir, '.reopen-after-update.json');
+  fs.writeFileSync(
+    pending,
+    JSON.stringify(['work', 'work', 'automatic', 'running', 'deleted', '../bad', 'default'])
+  );
+  const open = vi.fn(async () => true);
+  const options = {
+    registry,
+    open,
+    isPrimary: true,
+    testOrHeadless: false,
+    optIn: false,
+    isQuitting: () => false,
+  };
+  await autoLaunchProfiles({ ...options, isPrimary: false });
+  expect(fs.existsSync(pending)).toBe(true);
+  const launch = () => {
+    const reopenAfterUpdate = registry.takeReopenAfterUpdate();
+    expect(fs.existsSync(pending)).toBe(false);
+    return autoLaunchProfiles({ ...options, reopenAfterUpdate });
+  };
+  await launch();
+  expect(open.mock.calls).toEqual([['work'], ['automatic']]);
+  open.mockClear();
+  await launch();
+  expect(open).toHaveBeenCalledExactlyOnceWith('automatic');
+  open.mockClear();
+  fs.writeFileSync(pending, 'invalid JSON');
+  await launch();
+  expect(open.mock.calls).toEqual([['automatic']]);
+});
