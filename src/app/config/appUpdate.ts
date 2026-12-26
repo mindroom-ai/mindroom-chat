@@ -24,7 +24,7 @@ import {
 } from './serviceWorkerRegistration';
 import { isBundledApp, runIfMeetingCaptureIdle } from '../lib/nativeShell';
 import { leavePage } from '../../boot/inviteFragment';
-import { clearRecoveryMarker, reloadWithNavigationMarker } from '../../boot/navigationReload';
+import { clearNavigationMarkers, reloadWithNavigationMarker } from '../../boot/navigationReload';
 import {
   NETWORK_NAVIGATION_TIMEOUT_MS,
   NEW_VERSION_NAVIGATION_PARAM,
@@ -267,6 +267,6 @@ export const reloadForNewVersion = async ({
     await new Promise((resolve) => setTimeout(resolve, PAGE_RELOAD_TIMEOUT_MS));
     throw new Error('The page did not reload for its update');
   } finally {
-    if (marked) clearRecoveryMarker();
+    if (marked) clearNavigationMarkers();
   }
 };

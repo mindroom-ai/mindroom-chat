@@ -15,7 +15,7 @@ export const reloadWithNavigationMarker = (marker: NavigationMarker, reload = le
 };
 
 /** The worker has seen the markers; keep them out of the router's initial location. */
-export const clearRecoveryMarker = (): void => {
+export const clearNavigationMarkers = (): void => {
   const url = new URL(window.location.href);
   const markers = [AUTHENTICATION_RECOVERY_NAVIGATION_PARAM, NEW_VERSION_NAVIGATION_PARAM];
   if (!markers.some((marker) => url.searchParams.has(marker))) return;

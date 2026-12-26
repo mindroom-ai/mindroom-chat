@@ -127,7 +127,7 @@ describe('service worker navigation responses', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(
-      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell))
+      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell), vi.fn())
     ).resolves.toBe(cachedResponse);
     expect(loadCachedShell).toHaveBeenCalledOnce();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -143,7 +143,7 @@ describe('service worker navigation responses', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(
-      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell))
+      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell), vi.fn())
     ).resolves.toBe(redirectResponse);
     expect(fetchMock).toHaveBeenCalledWith(request, { cache: 'no-store' });
   });
@@ -159,7 +159,9 @@ describe('service worker navigation responses', () => {
     shell.isStale.mockResolvedValue(true);
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchNavigationWithShellFallback(request, shell)).resolves.toBe(redirectResponse);
+    await expect(fetchNavigationWithShellFallback(request, shell, vi.fn())).resolves.toBe(
+      redirectResponse
+    );
     expect(isAuthenticationRecoveryNavigation(request.url)).toBe(true);
     expect(shell.load).not.toHaveBeenCalled();
     expect(shell.isStale).not.toHaveBeenCalled();
@@ -189,7 +191,8 @@ describe('service worker navigation responses', () => {
     await expect(
       fetchNavigationWithShellFallback(
         request,
-        freshShell(async () => cachedShell)
+        freshShell(async () => cachedShell),
+        vi.fn()
       )
     ).resolves.toBe(cachedShell);
   });
@@ -214,7 +217,8 @@ describe('service worker navigation responses', () => {
       );
       const result = fetchNavigationWithShellFallback(
         request,
-        freshShell(async () => cachedShell)
+        freshShell(async () => cachedShell),
+        vi.fn()
       );
       await vi.advanceTimersByTimeAsync(5_000);
       await expect(result).resolves.toBe(cachedShell);
@@ -231,7 +235,7 @@ describe('service worker navigation responses', () => {
     const loadCachedShell = vi.fn().mockResolvedValue(new Response('cached shell'));
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(denied));
     await expect(
-      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell))
+      fetchNavigationWithShellFallback(request, freshShell(loadCachedShell), vi.fn())
     ).resolves.toBe(denied);
     expect(loadCachedShell).not.toHaveBeenCalled();
   });
@@ -248,6 +252,15 @@ describe('server-first navigations', () => {
     setStale: vi.fn(async (next: boolean) => {
       stale = next;
     }),
+  };
+  /** The answer, once the work the worker stays alive for is done too. */
+  const navigate = async (request: Request) => {
+    const work: Promise<unknown>[] = [];
+    const response = await fetchNavigationWithShellFallback(request, shell, (promise) =>
+      work.push(promise)
+    );
+    await Promise.all(work);
+    return response;
   };
 
   beforeEach(() => {
@@ -269,14 +282,14 @@ describe('server-first navigations', () => {
       .mockRejectedValueOnce(new TypeError('Offline'));
     vi.stubGlobal('fetch', fetchMock);
 
-    expect(await (await fetchNavigationWithShellFallback(marked, shell)).text()).toBe('new shell');
+    expect(await (await navigate(marked)).text()).toBe('new shell');
     expect(stale).toBe(true);
-    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('new shell');
+    expect(await (await navigate(plain)).text()).toBe('new shell');
     expect(fetchMock).toHaveBeenNthCalledWith(2, plain, {
       cache: 'no-store',
       signal: expect.any(AbortSignal),
     });
-    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(await (await navigate(plain)).text()).toBe('old shell');
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(stale).toBe(true);
   });
@@ -287,9 +300,9 @@ describe('server-first navigations', () => {
     const fetchMock = vi.fn().mockResolvedValue(response);
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchNavigationWithShellFallback(plain, shell)).resolves.toBe(response);
+    await expect(navigate(plain)).resolves.toBe(response);
     expect(stale).toBe(false);
-    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(await (await navigate(plain)).text()).toBe('old shell');
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -297,7 +310,7 @@ describe('server-first navigations', () => {
     stale = true;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 })));
 
-    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(await (await navigate(plain)).text()).toBe('old shell');
     expect(shell.setStale).not.toHaveBeenCalled();
   });
 
@@ -306,7 +319,7 @@ describe('server-first navigations', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    expect(await (await fetchNavigationWithShellFallback(plain, shell)).text()).toBe('old shell');
+    expect(await (await navigate(plain)).text()).toBe('old shell');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -318,10 +331,24 @@ describe('server-first navigations', () => {
       vi.fn(async () => new Response('new shell'))
     );
 
-    expect(await (await fetchNavigationWithShellFallback(marked, shell)).text()).toBe('new shell');
+    expect(await (await navigate(marked)).text()).toBe('new shell');
     expect(shell.setStale).not.toHaveBeenCalled();
-    expect(await (await fetchNavigationWithShellFallback(marked, shell)).text()).toBe('new shell');
+    expect(await (await navigate(marked)).text()).toBe('new shell');
     expect(shell.setStale).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('answers without waiting for cache storage that hangs', async () => {
+    const hang = new Promise<never>(() => {});
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('new shell'))
+    );
+    const answer = () => fetchNavigationWithShellFallback(marked, shell, () => undefined);
+
+    shell.setStale.mockReturnValueOnce(hang);
+    expect(await (await answer()).text()).toBe('new shell');
+    shell.load.mockReturnValueOnce(hang);
+    expect(await (await answer()).text()).toBe('new shell');
   });
 
   it.each([
@@ -330,7 +357,7 @@ describe('server-first navigations', () => {
   ])('passes through a denial or redirect without changing the mark', async (response) => {
     stale = true;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
-    await expect(fetchNavigationWithShellFallback(plain, shell)).resolves.toBe(response);
+    await expect(navigate(plain)).resolves.toBe(response);
     expect(shell.setStale).not.toHaveBeenCalled();
   });
 
@@ -358,7 +385,7 @@ describe('server-first navigations', () => {
         );
       })
     );
-    const result = fetchNavigationWithShellFallback(plain, shell);
+    const result = navigate(plain);
     await vi.advanceTimersByTimeAsync(NETWORK_NAVIGATION_TIMEOUT_MS);
     expect(await (await result).text()).toBe('old shell');
     expect(shell.setStale).not.toHaveBeenCalled();
@@ -373,8 +400,8 @@ describe('server-first navigations', () => {
       vi.fn().mockResolvedValueOnce(unavailable).mockRejectedValueOnce(offline)
     );
 
-    await expect(fetchNavigationWithShellFallback(marked, shell)).resolves.toBe(unavailable);
-    await expect(fetchNavigationWithShellFallback(marked, shell)).rejects.toBe(offline);
+    await expect(navigate(marked)).resolves.toBe(unavailable);
+    await expect(navigate(marked)).rejects.toBe(offline);
     expect(shell.setStale).not.toHaveBeenCalled();
   });
 });

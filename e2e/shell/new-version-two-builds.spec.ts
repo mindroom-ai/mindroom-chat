@@ -136,6 +136,7 @@ const reloadsIntoSecondBuild = async (page: Page) => {
   await page.waitForTimeout(2_000);
   await expect(announcement(page)).toHaveCount(0);
   // A plain reload stays on it.
+  expect(page.url()).not.toContain('new-version-navigation');
   await page.reload();
   await expect.poll(() => runningEntry(page), { timeout: 60_000 }).toBe(entryOf(second!));
 };
@@ -276,6 +277,7 @@ const reloadsPastStalledWorker = async (
         expect(await controllerScript(page)).toContain(firstVersion);
 
         // The old worker still controls this page, but goes to the server first.
+        expect(page.url()).not.toContain('new-version-navigation');
         await page.reload();
         await expect.poll(() => runningEntry(page)).toBe(entryOf(second!));
         await expectSignedIn(page);
@@ -318,6 +320,37 @@ for (const held of ['install', 'sw.js'] as const) {
     await reloadsPastStalledWorker(held, 'webkit', onWebKitPhone);
   });
 }
+
+test('Reload starts the next build from the files its waiting worker already has (Chromium)', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  let refuseAssets = false;
+  let refusedEntries = 0;
+  await withChromiumDeployment(
+    browser,
+    async (page, deploy) => {
+      await deployToOpenPage(page, 'staged-files', deploy);
+      await expect
+        .poll(() => waitingScript(page), { timeout: 60_000 })
+        .toContain(`version=${encodeURIComponent(versionOf(second!))}`);
+      await expect(reloadButton(page)).toBeEnabled({ timeout: 30_000 });
+      refuseAssets = true;
+      await reloadsIntoSecondBuild(page);
+      expect(refusedEntries).toBe(0);
+    },
+    {
+      // Without the HTTP cache every file has to come from the worker or the server.
+      immutable: () => false,
+      intercept: (_request, response, url) => {
+        if (!refuseAssets || !url.pathname.startsWith('/assets/')) return false;
+        if (url.pathname === entryOf(second!)) refusedEntries += 1;
+        response.writeHead(502).end();
+        return true;
+      },
+    }
+  );
+});
 
 test('a 502 during Reload keeps the old build usable and Reload works when the server recovers (Chromium)', async ({
   browser,

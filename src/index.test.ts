@@ -552,11 +552,15 @@ describe('application bootstrap', () => {
         // Exercise the real worker navigation handler with an older cached shell.
         const { fetchNavigationWithShellFallback } = await import('./boot/serviceWorkerNavigation');
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('new build')));
-        const response = await fetchNavigationWithShellFallback(new Request(destination), {
-          load: async () => new Response('old build'),
-          isStale: async () => false,
-          setStale: async () => undefined,
-        });
+        const response = await fetchNavigationWithShellFallback(
+          new Request(destination),
+          {
+            load: async () => new Response('old build'),
+            isStale: async () => false,
+            setStale: async () => undefined,
+          },
+          vi.fn()
+        );
         expect(await response.text()).toBe('new build');
       } finally {
         replaceState.mockRestore();

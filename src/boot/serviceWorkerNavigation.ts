@@ -72,9 +72,13 @@ type NavigationShell = {
   setStale: (stale: boolean) => Promise<void>;
 };
 
+/** Keeps the worker running until work that must not delay the answer is done. */
+type KeepAlive = (work: Promise<unknown>) => void;
+
 const fetchServerFirstNavigation = async (
   request: Request,
-  shell: NavigationShell
+  shell: NavigationShell,
+  keepAlive: KeepAlive
 ): Promise<Response> => {
   const cachedShell = shell.load().catch(() => undefined);
   const controller = new AbortController();
@@ -90,13 +94,15 @@ const fetchServerFirstNavigation = async (
     }
     // Buffer a clone within the deadline, leaving the original response intact for the browser.
     const body = response.body ? await response.clone().text() : '';
-    clearTimeout(timeout);
     if (response.ok) {
-      await cachedShell
-        .then(async (cached) => {
-          if (cached?.ok) await shell.setStale(body !== (await cached.text()));
-        })
-        .catch(() => undefined); // Unavailable cache storage must not block a successful reload.
+      // Cache storage that fails or hangs must not hold up a successful reload.
+      keepAlive(
+        cachedShell
+          .then(async (cached) => {
+            if (cached?.ok) await shell.setStale(body !== (await cached.text()));
+          })
+          .catch(() => undefined)
+      );
     }
     return response;
   } catch (error) {
@@ -110,7 +116,8 @@ const fetchServerFirstNavigation = async (
 
 export const fetchNavigationWithShellFallback = async (
   request: Request,
-  shell: NavigationShell
+  shell: NavigationShell,
+  keepAlive: KeepAlive
 ): Promise<Response> => {
   if (isAuthenticationRecoveryNavigation(request.url)) {
     const controller = new AbortController();
@@ -136,7 +143,7 @@ export const fetchNavigationWithShellFallback = async (
     new URL(request.url).searchParams.get(NEW_VERSION_NAVIGATION_PARAM) === '1' ||
     (await shell.isStale().catch(() => false))
   ) {
-    return fetchServerFirstNavigation(request, shell);
+    return fetchServerFirstNavigation(request, shell, keepAlive);
   }
 
   try {

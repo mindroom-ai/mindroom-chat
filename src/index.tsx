@@ -58,7 +58,7 @@ import { appUrl } from './app/lib/basePath';
 import { isAuxiliaryWindowPath } from './app/routes/pathUtils';
 import { installErrorCapture } from './app/bug-reports/error-reporting/errorReporting';
 import { leavePage } from './boot/inviteFragment';
-import { clearRecoveryMarker, reloadWithNavigationMarker } from './boot/navigationReload';
+import { clearNavigationMarkers, reloadWithNavigationMarker } from './boot/navigationReload';
 import { markPageStartup } from './app/lib/startupTimeline';
 import { desktopBridge, isDesktopApp, markDesktopShell } from './app/lib/nativeShell';
 import { isMacOS } from './app/lib/user-agent';
@@ -298,9 +298,9 @@ runSafely('app update watch', () => {
   // An update the Mac app downloaded itself offers the same card (src/app/native/nativeUpdate.ts).
   watchNativeUpdate();
 });
-// The proxy and worker have already seen the navigation. Keep its marker out of the router's
+// The proxy and worker have already seen the navigation. Keep its markers out of the router's
 // initial location, even when cached config renders immediately.
-runSafely('recovery marker', clearRecoveryMarker);
+runSafely('navigation markers', clearNavigationMarkers);
 
 const rootElement = document.getElementById('root');
 if (rootElement) {

@@ -70,6 +70,9 @@ const loadWorker = async (
         }),
       };
     }),
+    match: vi.fn(async (request: Request) =>
+      [...stores.values()].some((urls) => urls.has(request.url)) ? new Response('kept') : undefined
+    ),
     delete: vi.fn(async (name: string) => {
       order.push(`delete ${name}`);
       return stores.delete(name);
@@ -152,6 +155,18 @@ describe('service worker build assets', () => {
     };
     expect(await (await route.handle({ event })).text()).toBe('chunk source');
     expect(kept).toHaveLength(1);
+  });
+
+  it("serves the next build's files from the precache its waiting worker filled", async () => {
+    await loadWorker([{ url: 'index.html', revision: '1' }], {
+      kept: { 'workbox-precache-v2': [`${ORIGIN}/assets/index-next.js`] },
+    });
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetchMock);
+    const event = { request: new Request(`${ORIGIN}/assets/index-next.js`), waitUntil: vi.fn() };
+    const answer = await callbackRoutes()[0]?.handle({ event });
+    expect(await answer?.text()).toBe('kept');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('leaves the development worker, which precaches nothing, to its own cache', async () => {

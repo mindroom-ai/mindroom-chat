@@ -197,9 +197,9 @@ if (shellKey) {
   };
   registerRoute(
     new NavigationRoute(
-      ({ request }) =>
-        fetchNavigationWithShellFallback(request, shell).then((response) =>
-          withPageFraming(request.url, response)
+      ({ event, request }) =>
+        fetchNavigationWithShellFallback(request, shell, (work) => event.waitUntil(work)).then(
+          (response) => withPageFraming(request.url, response)
         ),
       { denylist: navigationFallbackDenylist }
     )
