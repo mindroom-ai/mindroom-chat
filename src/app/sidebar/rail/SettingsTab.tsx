@@ -32,7 +32,7 @@ import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
-import { openReportedAccountApp } from '../../lib/desktopBridge';
+import { openReportedAccountApp } from '../../desktop-profiles/openReportedAccountApp';
 import { desktopBridge, runIfMeetingCaptureIdle } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
 

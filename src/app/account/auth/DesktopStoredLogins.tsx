@@ -4,7 +4,8 @@ import { useMatch, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { getMxIdLocalPart } from '../../lib/matrixIds';
-import { openReportedAccountApp, type DesktopProfilesBridge } from '../../lib/desktopBridge';
+import type { DesktopProfilesBridge } from '../../lib/desktopBridge';
+import { openReportedAccountApp } from '../../desktop-profiles/openReportedAccountApp';
 import { setActiveSession, type StoredSession } from '../../matrix/session/sessions';
 import { useSessionStore } from '../../matrix/session/useSessionStore';
 import { LOGIN_PATH } from '../../routes/paths';
