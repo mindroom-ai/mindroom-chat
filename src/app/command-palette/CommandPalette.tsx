@@ -401,11 +401,15 @@ export function CommandPalette({
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...extra, ...messages.items]) {
+      if (listed.has(row.id) || isRelated(row)) continue;
+      const previous = ranked.get(row.id);
       if (
-        !listed.has(row.id) &&
-        !isRelated(row) &&
-        !ranked.has(row.id) &&
-        (ready || phraseTier(row))
+        previous
+          ? previous.kind === 'message' &&
+            row.kind === 'message' &&
+            previous.threadName === undefined &&
+            row.threadName !== undefined
+          : ready || phraseTier(row)
       )
         ranked.set(row.id, row);
     }

@@ -315,6 +315,30 @@ it('keeps the section spinner on while indexing after a hit', async () => {
   expect(result.current.recall?.busy).toBe(true);
 });
 
+it('stays busy until the first answer requested after warming', async () => {
+  const { history, result, rerender } = renderRecall([], undefined, {
+    query: 'lighthouse',
+    warming: true,
+  });
+  await waitFor(() => expect(result.current.recall).toMatchObject({ ready: true, items: [] }));
+  expect(result.current.recall?.busy).toBe(true);
+
+  let finish!: () => void;
+  const pending = new Promise<Awaited<ReturnType<typeof history.worker.send>>>((resolve) => {
+    finish = () => resolve({ id: 2, ranks: [] });
+  });
+  const send = vi.spyOn(history.worker, 'send').mockReturnValueOnce(pending);
+  vi.spyOn(history, 'coverage').mockReturnValue({ ...history.coverage(), warming: false });
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 1 });
+  await act(async () => rerender());
+  expect(send).toHaveBeenCalledOnce();
+  expect(result.current.recall).toMatchObject({ ready: true, busy: true, items: [] });
+
+  await act(async () => finish());
+  expect(result.current.recall).toMatchObject({ ready: true, busy: false, items: [] });
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it('centers the excerpt on the accented match and highlights it as written', async () => {
   const hit = makeEntry('message', '$reply', `${filler}Zévrulik`);
   const { result, rerender } = renderRecall([], undefined, { query: 'zevrulik', hit });

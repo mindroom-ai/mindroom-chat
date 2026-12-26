@@ -67,7 +67,11 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const text = enabled ? parsed.text : '';
   const key = useMemo<QueryKey>(() => ({ text, history, titlesOnly }), [text, history, titlesOnly]);
   const scope = useMemo(() => ({ key, meaning }), [key, meaning]);
-  const [lexical, setLexical] = useState<{ key: QueryKey; ranks: RecallWordRank[] }>();
+  const [lexical, setLexical] = useState<{
+    key: QueryKey;
+    ranks: RecallWordRank[];
+    warming: boolean;
+  }>();
   const [vector, setVector] = useState<{ scope: typeof scope; value: Float32Array }>();
   const [semantic, setSemantic] = useState<{
     scope: typeof scope;
@@ -75,6 +79,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   }>();
   const refresh = useRef<() => void>(undefined);
   const latestRevision = useEffectEvent(() => revision);
+  const latestWarming = useEffectEvent(() => coverage?.warming ?? false);
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
@@ -105,6 +110,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   useEffect(() => {
     if (!history || !text) return;
     let current = true;
+    const warming = latestWarming();
     void history.worker.send({ action: 'search', query: parsed, titlesOnly }).then((result) => {
       if (current)
         setLexical((previous) => {
@@ -116,7 +122,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
               if (tier) ranks.set(hit.key, { ...hit, tier });
             }
           }
-          return { key, ranks: [...ranks.values()] };
+          return { key, ranks: [...ranks.values()], warming };
         });
     });
     return () => {
@@ -262,7 +268,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   return {
     items,
     ready: lexical?.key === key,
-    busy: coverage.warming || lexical?.key !== key,
+    busy: coverage.warming || lexical?.key !== key || lexical.warming,
     note,
   };
 };

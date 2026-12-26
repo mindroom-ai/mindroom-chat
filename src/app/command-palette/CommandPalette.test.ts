@@ -717,6 +717,55 @@ describe('CommandPalette', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [
+      'uses the server thread for a local room hit',
+      undefined,
+      'Harbor checklist',
+      'Harbor checklist',
+    ],
+    ['uses an untitled server thread for a local room hit', undefined, '', 'Thread'],
+    ['keeps the local thread when both rows know it', '', 'Harbor checklist', 'Thread'],
+  ])('%s without moving the highlighted row', async (_case, localName, serverName, label) => {
+    const local = {
+      ...downloadedHit(1),
+      threadName: localName,
+      recallRank: { key: hit(1).id, start: 0, tier: 4, score: 0, ts: 1 },
+    };
+    const ahead = {
+      ...downloadedHit(2),
+      recallRank: { ...local.recallRank, key: hit(2).id, tier: 5, ts: 2 },
+    };
+    const server = {
+      ...messageHit(1),
+      threadName: serverName,
+      recallRank: { ...local.recallRank, tier: 5, ts: 3 },
+    };
+    setMessages({ status: 'loading' });
+    const props = {
+      initialTab: 'messages' as const,
+      useRecall: ({ text }: RecallQuery) => (text ? { items: [local, ahead] } : undefined),
+    };
+    const view = renderPalette(props);
+    await type(view, 'walrus');
+    expect(optionIds(view)).toEqual([ahead.id, local.id]);
+    await press(view, 'ArrowDown');
+    expect(selectedId(view)).toBe(local.id);
+
+    setMessages({ status: 'done', items: [server] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([ahead.id, local.id, 'search-page']);
+    expect(selectedId(view)).toBe(local.id);
+    expect(
+      getOptions(view)[1]!
+        .findAllByType('bdi')
+        .map(({ children }) => children)
+    ).toContainEqual([label]);
+    await press(view, 'Enter');
+    expect(server.onSelect).toHaveBeenCalledTimes(localName === undefined ? 1 : 0);
+    expect(local.openRecall).toHaveBeenCalledTimes(localName === undefined ? 0 : 1);
+  });
+
   it('counts the matching reply once across history and server', async () => {
     const reply = { ...messageHit(1), threadName: 'Quarterly checklist', id: 'reply-1' };
     setMessages({ status: 'done', items: [reply] });
