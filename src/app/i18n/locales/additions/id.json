@@ -2672,6 +2672,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Memeriksa ketersediaan model…",
         "useRoomModel": "Gunakan model ruangan",
         "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",
@@ -2903,7 +2904,6 @@
     "replyInThread": "Balas di utas…",
     "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
-    "modelChangeDraftEdited": "Draf berubah saat menunggu pergantian model. Periksa draf lalu kirim lagi.",
     "modelChangePending": "Pesan tidak terkirim. Tunggu hingga pergantian model selesai, lalu kirim lagi.",
     "modelChangeNotConfirmed": "Pesan Anda tidak terkirim karena pergantian model tidak dikonfirmasi.",
     "modelChangeSending": "Dikirim setelah model berganti…",
@@ -3781,7 +3781,7 @@
   },
   "recall": {
     "title": "Cari riwayat yang diunduh",
-    "description": "Temukan pesan lama dan judul utas dalam pencarian. Hanya riwayat yang dapat diakses akun ini di perangkat ini yang disertakan.",
+    "description": "Pencarian kata kunci aktif secara bawaan. Temukan pesan lama dan judul utas di Cari apa saja menggunakan riwayat di perangkat ini.",
     "off": "Nonaktif",
     "keywords": "Kata kunci",
     "meaning": "Kata kunci + makna",

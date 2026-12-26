@@ -2,7 +2,7 @@
 import { Capacitor } from '@capacitor/core';
 import { type RefObject } from 'react';
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -63,6 +63,7 @@ import {
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { getCrossRoomThreadIndexKey } from '../threads/cross-room/crossRoomThreadIndexKey';
 import { getCompactRoomSectionsAtom } from '../threads/overview/compactRoomSections';
+import * as bannerCss from '../threads/ThreadContextBanner.css';
 import {
   useRoomViewThreadState,
   type LiveRoomPeekFocus,
@@ -1000,6 +1001,8 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
 
   it.each([
     'valid',
+    'collapsed',
+    'summary',
     'current thread first',
     'left',
     'deleted',
@@ -1013,7 +1016,36 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
     const { page } = mountPhoneStage('Thread B');
-    const previousRoom = roomHolding(ROOM_ID, ['$a']);
+    const previousRoom = Object.assign(roomHolding(ROOM_ID, ['$a']), { name: 'Room A' });
+    const hasChrome = ['valid', 'collapsed', 'summary'].includes(status);
+    const collapsed = status === 'collapsed';
+    const summary = status === 'summary';
+    if (summary) {
+      const event = new MatrixEvent({
+        event_id: '$title',
+        room_id: ROOM_ID,
+        type: 'm.room.message',
+        content: { msgtype: 'm.notice', body: 'Summary A', 'io.mindroom.thread_summary': {} },
+      });
+      vi.spyOn(previousRoom, 'getThread').mockReturnValue({ events: [event] } as unknown as Thread);
+    }
+    if (hasChrome) {
+      page.innerHTML = `
+        <div data-room-header><header><h1 id="room-title" dir="auto" data-own-direction="">Room B</h1></header></div>
+        <div data-thread-context-banner class="${collapsed ? bannerCss.Collapsed : ''}">
+          <div class="${collapsed ? '' : bannerCss.TitleRow}${summary ? ` ${bannerCss.NarrowPhoneTitleRow}` : ''}">
+            <button data-testid="live-back" aria-label="thread.back">Back</button>
+            <div class="${bannerCss.RowActions}"><button>Linked threads: 4</button></div>
+            ${
+              collapsed
+                ? ''
+                : `<span class="${summary ? bannerCss.PhoneRootTitle : bannerCss.PhoneTitle}"
+              ${summary ? 'data-thread-context-root-title' : 'data-thread-context-summary'} title="Thread B">Thread B</span>`
+            }
+          </div>
+        </div>
+        <div data-room-footer><div><div data-editor-layout>Unsent draft</div></div></div>`;
+    }
     const membership = vi.spyOn(previousRoom, 'getMyMembership');
     if (status === 'left') membership.mockReturnValue('leave');
     if (status === 'deleted') {
@@ -1043,7 +1075,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       { threadId: '$a' }
     );
     const frame = { ...target, path, state: withRoomThreadExitTargetState(null, target) };
-    const usable = status === 'valid' || status === 'current thread first';
+    const usable = hasChrome || status === 'current thread first';
     const { current, store } = mountThreadState({
       threadId: '$b',
       threadBodySwipeWithin: status === 'not filling' ? undefined : { current: page },
@@ -1061,7 +1093,39 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     const [fallback, , options] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
     const scene = options?.begin?.({ dirSign: 1, axisSign: 1 });
     const preview = document.querySelector('[data-thread-swipe-preview]');
-    expect(preview?.textContent).toBe(usable || status.endsWith('mid-swipe') ? 'Root' : undefined);
+    if (hasChrome) {
+      const name = preview?.querySelector('[data-preview-part="room"] h1');
+      const bar = preview?.querySelector('[data-preview-part="thread"]');
+      expect(name?.textContent).toBe('Room A');
+      expect(name?.getAttribute('data-own-direction')).toBe('');
+      expect(bar?.textContent).toBe(collapsed ? 'Back' : summary ? 'BackSummary A' : 'BackRoot');
+      if (collapsed) {
+        expect(bar?.classList.contains(bannerCss.Collapsed)).toBe(true);
+        expect(preview?.querySelector('[data-preview-part="composer"]')).toBeTruthy();
+        expect(preview?.querySelector('[data-preview-part="avatar"]')).toBeTruthy();
+      } else {
+        const title = bar?.querySelector(
+          `.${summary ? bannerCss.PhoneTitle : bannerCss.PhoneRootTitle}`
+        );
+        expect(title?.getAttribute('data-own-direction')).toBe('block');
+        const row = bar?.querySelector(`.${bannerCss.PhoneTitleRow}`);
+        const actions = row?.querySelector(`.${bannerCss.RowActions}`);
+        expect(row?.classList.contains(bannerCss.NarrowPhoneTitleRow)).toBe(summary);
+        expect(actions?.nextElementSibling?.classList.contains(bannerCss.TitleColumn)).toBe(true);
+        expect(actions?.children).toHaveLength(2);
+      }
+      expect(preview?.innerHTML).not.toMatch(/Room B|Thread B|Linked threads|Unsent draft/);
+      expect(
+        preview?.querySelector(
+          '[id], [data-testid], [data-room-header], [data-thread-context-banner], [data-editor-layout]'
+        )
+      ).toBeNull();
+      expect(preview?.getAttribute('aria-hidden')).toBe('true');
+    } else {
+      expect(preview?.textContent).toBe(
+        usable || status.endsWith('mid-swipe') ? 'Root' : undefined
+      );
+    }
     if (status === 'left mid-swipe') membership.mockReturnValue('leave');
     if (status === 'deleted in cache mid-swipe') {
       vi.mocked(isAllThreadsEventRemoved).mockImplementation(

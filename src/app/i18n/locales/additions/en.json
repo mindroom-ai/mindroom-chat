@@ -2764,6 +2764,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Checking model availability…",
         "useRoomModel": "Use room model",
         "currentChoiceUnknown": "This thread’s current model is not known yet.",
         "effort": "Effort",
@@ -2997,7 +2998,6 @@
     "replyInThread": "Reply in thread…",
     "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
-    "modelChangeDraftEdited": "The draft changed while waiting for the model. Review it and send again.",
     "modelChangePending": "Not sent. Wait for the model change to finish, then send again.",
     "modelChangeNotConfirmed": "Your message wasn’t sent because the model change wasn’t confirmed.",
     "modelChangeSending": "Sending after model change…",
@@ -3907,7 +3907,7 @@
   },
   "recall": {
     "title": "Search downloaded history",
-    "description": "Find old messages and thread titles in Find anything. Only history available to this account on this device is included.",
+    "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
     "off": "Off",
     "keywords": "Keywords",
     "meaning": "Keywords + meaning",

@@ -102,7 +102,7 @@ const isRelated = (item: ExecutableCommandPaletteItem) => item.related;
 const compareHits = (a: ExecutableCommandPaletteItem, b: ExecutableCommandPaletteItem) =>
   a.recallRank && b.recallRank ? compareRecallWords(a.recallRank, b.recallRank) : 0;
 
-const messageNote = (
+const messageNotes = (
   messages: CommandPaletteMessages,
   query: RecallQuery,
   recall: ReturnType<UseCommandPaletteRecall>,
@@ -110,14 +110,21 @@ const messageNote = (
   complete: boolean,
   t: TFunction
 ) => {
-  if (!query.text) return t('commandPalette.messageSearch.hint');
-  if (messages.status === 'error') return t('mindroomUi.message-search.messageSearch.searchFailed');
-  if (query.strict && complete && !count) return t('commandPalette.messageSearch.noExact');
-  if (recall?.note && (count < 3 || recall.note !== 'recall.partial')) return t(recall.note);
-  if (messages.encryptedRooms) return t('commandPalette.messageSearch.encrypted');
-  if (complete && !count)
-    return t('mindroomUi.message-search.messageSearch.noResultsFor', { term: query.text });
-  return undefined;
+  if (!query.text) return [t('commandPalette.messageSearch.hint')];
+  if (messages.status === 'error')
+    return [t('mindroomUi.message-search.messageSearch.searchFailed')];
+  const notes = [];
+  if (complete && !count && !recall?.busy)
+    notes.push(
+      query.strict
+        ? t('commandPalette.messageSearch.noExact')
+        : t('mindroomUi.message-search.messageSearch.noResultsFor', { term: query.text })
+    );
+  const note = recall?.note;
+  if (note && (count < 3 || note === 'recall.offline' || note === 'recall.messageUnavailable'))
+    notes.push(t(note));
+  else if (messages.encryptedRooms) notes.push(t('commandPalette.messageSearch.encrypted'));
+  return notes;
 };
 
 /** Rank directory people with local matches on People, or alone in All's trailing section. */
@@ -394,13 +401,15 @@ export function CommandPalette({
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...extra, ...messages.items]) {
-      if (
-        !listed.has(row.id) &&
-        !isRelated(row) &&
-        !ranked.has(row.id) &&
-        (ready || phraseTier(row))
-      )
-        ranked.set(row.id, row);
+      if (listed.has(row.id) || isRelated(row)) continue;
+      const previous = ranked.get(row.id);
+      if (!previous) {
+        if (ready || phraseTier(row)) ranked.set(row.id, row);
+      } else if (previous.kind === 'message' && row.kind === 'message') {
+        if (previous.threadName === undefined && row.threadName !== undefined)
+          ranked.set(row.id, row);
+        else if (row.threadName) ranked.set(row.id, { ...previous, threadName: row.threadName });
+      }
     }
     const items = hold(
       'messages',
@@ -408,7 +417,7 @@ export function CommandPalette({
       getCommandPaletteSectionLimit('messages', tab),
       !cursor.interacted || !snapshot.settled
     );
-    const note = messageNote(messages, parsed, recall, items.length, complete, t);
+    const notes = messageNotes(messages, parsed, recall, items.length, complete, t);
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
       messagesFirst =
         Math.max(0, ...items.map(phraseTier)) >
@@ -424,7 +433,10 @@ export function CommandPalette({
       id: 'messages',
       title: t(TAB_LABEL_KEYS.messages),
       items,
-      trailingNotes: note ? [{ id: 'messages-note', text: note }] : undefined,
+      trailingNotes: notes.map((text, i) => ({
+        id: i ? 'messages-reason' : 'messages-note',
+        text,
+      })),
       busy: messages.status === 'loading' || recall?.busy,
     };
     if (messagesFirst) sections.unshift(messageSection);

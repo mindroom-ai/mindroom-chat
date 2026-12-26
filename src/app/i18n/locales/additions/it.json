@@ -2856,6 +2856,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Verifica della disponibilità dei modelli…",
         "useRoomModel": "Usa il modello della stanza",
         "currentChoiceUnknown": "Il modello attuale di questa discussione non è ancora noto.",
         "effort": "Impegno",
@@ -3091,7 +3092,6 @@
     "replyInThread": "Rispondi nel thread…",
     "newThread": "Nuovo thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
-    "modelChangeDraftEdited": "La bozza è stata modificata durante il cambio di modello. Controllala e inviala di nuovo.",
     "modelChangePending": "Messaggio non inviato. Attendi che il cambio di modello sia completato, poi invia di nuovo il messaggio.",
     "modelChangeNotConfirmed": "Il tuo messaggio non è stato inviato perché il cambio di modello non è stato confermato.",
     "modelChangeSending": "Invio dopo il cambio di modello…",
@@ -4033,7 +4033,7 @@
   },
   "recall": {
     "title": "Cerca nella cronologia scaricata",
-    "description": "Trova vecchi messaggi e titoli delle discussioni nella ricerca. È inclusa solo la cronologia disponibile per questo account su questo dispositivo.",
+    "description": "La ricerca per parole chiave è attiva per impostazione predefinita. Trova vecchi messaggi e titoli delle discussioni in Trova qualsiasi cosa usando la cronologia su questo dispositivo.",
     "off": "Disattivata",
     "keywords": "Parole chiave",
     "meaning": "Parole chiave + significato",

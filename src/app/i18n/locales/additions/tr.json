@@ -2764,6 +2764,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Model kullanılabilirliği kontrol ediliyor…",
         "useRoomModel": "Odanın modelini kullan",
         "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",
@@ -2997,7 +2998,6 @@
     "replyInThread": "Konuda yanıtla…",
     "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
-    "modelChangeDraftEdited": "Model değişikliği beklenirken taslak değişti. Taslağı gözden geçirip yeniden gönderin.",
     "modelChangePending": "Mesaj gönderilmedi. Model değişikliği tamamlanınca yeniden gönderin.",
     "modelChangeNotConfirmed": "Model değişikliği onaylanmadığı için mesajınız gönderilmedi.",
     "modelChangeSending": "Model değişince gönderilecek…",
@@ -3907,7 +3907,7 @@
   },
   "recall": {
     "title": "İndirilen geçmişte ara",
-    "description": "Aramada eski iletileri ve konu başlıklarını bul. Yalnızca bu hesabın bu cihazda erişebildiği geçmiş dahil edilir.",
+    "description": "Anahtar kelime araması varsayılan olarak açıktır. Bu cihazdaki geçmişi kullanarak Her şeyi bul’da eski mesajları ve konu başlıklarını bulun.",
     "off": "Kapalı",
     "keywords": "Anahtar kelimeler",
     "meaning": "Anahtar kelimeler + anlam",
