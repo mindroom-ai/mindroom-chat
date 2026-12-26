@@ -75,13 +75,6 @@ it('does not revive a deleted thread while its server highlight persists', async
   );
   expect(room.getThread(root)).toBeNull();
   sync();
-  sync();
   expect(room.getThread(root)).toBeNull();
   expect(mx.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(room.roomId, root, expect.anything());
-
-  room.serverThreadUnreadNotifications = {};
-  sync();
-  room.serverThreadUnreadNotifications = { [root]: { highlight_count: 1 } };
-  sync();
-  expect(room.getThread(root)).not.toBeNull();
 });

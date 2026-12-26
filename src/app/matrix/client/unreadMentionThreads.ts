@@ -1,24 +1,18 @@
-import { ClientEvent, SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 
-// Activity needs a registered thread, but a stale server highlight must not revive it on every sync.
+// Activity only lists loaded threads, but the server can count mentions in other threads.
+// Register each one once so a stale highlight cannot bring back a deleted thread.
 export const watchUnreadMentionThreads = (mx: MatrixClient): (() => void) => {
-  const attempts = new WeakMap<Room, Set<string>>();
+  const registered = new Set<string>();
   const onSync = (state: SyncState) => {
     if (state !== SyncState.Syncing) return;
     for (const room of mx.getRooms()) {
       if (room.getMyMembership() !== 'join') continue;
       const unread = room.serverThreadUnreadNotifications;
-      let attempted = attempts.get(room);
-      if (attempted) {
-        for (const id of attempted) {
-          if ((unread?.[id]?.highlight_count ?? 0) <= 0) attempted.delete(id);
-        }
-      }
       for (const id in unread) {
-        if ((unread[id]?.highlight_count ?? 0) <= 0 || room.getThread(id) || attempted?.has(id))
+        if ((unread[id]?.highlight_count ?? 0) <= 0 || registered.has(id) || room.getThread(id))
           continue;
-        if (!attempted) attempts.set(room, (attempted = new Set()));
-        attempted.add(id);
+        registered.add(id);
         room.createThread(id, undefined, [], false);
       }
     }
