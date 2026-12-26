@@ -11,7 +11,14 @@ vi.mock('workbox-precaching', () => ({
   PrecacheController: class PrecacheController {
     activate = precache.activate;
 
-    addToCacheList = vi.fn();
+    private urls: string[] = [];
+
+    addToCacheList = (entries: Array<{ url: string }>) => {
+      this.urls = entries.map(({ url }) => url);
+    };
+
+    getCacheKeyForURL = (url: string) =>
+      this.urls.includes(url) ? `https://app.example/${url}?__WB_REVISION__=1` : undefined;
 
     install = precache.install;
 
