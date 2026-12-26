@@ -569,7 +569,7 @@ for (const existing of [false, true]) {
           await expect(accountButton).toBeFocused();
         }
         await expect.poll(child.endpoint).toMatch(/^ws:\/\//);
-        browser = await chromium.connectOverCDP((await child.endpoint())!);
+        browser = await chromium.connectOverCDP((await child.endpoint())!, { noDefaults: true });
         const secondary = browser.contexts()[0]!.pages()[0]!;
         await primary.watchPage(secondary);
         await dismissWelcomeOverlays(secondary);
@@ -602,15 +602,33 @@ for (const existing of [false, true]) {
         await serverInput.press('Enter');
         await signIn(secondary, 'opal');
         await expect.poll(() => separate()?.account).toEqual({ userId: OPAL, baseUrl });
-        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
         await secondary.evaluate(() => {
           window.mindroomDesktop?.onShellEvent((event) => {
             if (event.type === 'window-focus')
               document.documentElement.dataset.testRefocused = event.focused ? 'yes' : 'no';
           });
         });
+        const secondaryRoot = secondary.locator('html');
+        const backgroundSeparateApp = async () => {
+          await secondary.evaluate(() => delete document.documentElement.dataset.testRefocused);
+          await child.backgroundWindow();
+          // Xvfb has no window manager to minimize a window, but hiding it works there.
+          await expect
+            .poll(child.windowState)
+            .toMatchObject(
+              process.platform === 'darwin' ? { minimized: true } : { visible: false }
+            );
+          await expect(secondaryRoot).toHaveAttribute('data-test-refocused', 'no');
+        };
+        const expectSeparateAppRestored = async () => {
+          await expect
+            .poll(child.windowState, { message: 'separate app window restored and focused' })
+            .toEqual({ visible: true, minimized: false, focused: true });
+          await expect(secondaryRoot).toHaveAttribute('data-test-refocused', 'yes');
+        };
+        await backgroundSeparateApp();
         await chooseFromAccountMenu(page, switchToOpal);
-        await expect(secondary.locator('html')).toHaveAttribute('data-test-refocused', 'yes');
+        await expectSeparateAppRestored();
         await expectActiveStoredUsername(page, 'jade');
         expect(registry.read().profiles).toHaveLength(2);
         if (existing) return;
@@ -643,10 +661,9 @@ for (const existing of [false, true]) {
         await expect(page.locator('input[name="serverInput"]')).toBeVisible();
         expect((await readSessionStore(page)).activeSessionId).toBeUndefined();
         expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
-        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
-        await expect(secondary.locator('html')).toHaveAttribute('data-test-refocused', 'no');
+        await backgroundSeparateApp();
         await page.getByRole('button', { name: switchToOpal }).click();
-        await expect(secondary.locator('html')).toHaveAttribute('data-test-refocused', 'yes');
+        await expectSeparateAppRestored();
         await expect(page.locator('input[name="serverInput"]')).toBeVisible();
         expect((await readSessionStore(page)).activeSessionId).toBeUndefined();
         await logoutAndReload(secondary);
