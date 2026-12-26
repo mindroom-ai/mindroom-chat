@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useClientConfig } from '../config/useClientConfig';
+import { parseHttpUrl } from '../lib/httpUrl';
 import { isMacOS } from '../lib/user-agent';
 import { isNativeApp } from './nativeSso';
 
@@ -64,15 +65,24 @@ export const resetMacAppDownloadUrlForTests = () => {
   resolved = undefined;
 };
 
+const useDeploymentMacAppDownloadUrl = (): string | undefined => {
+  const url = parseHttpUrl(useClientConfig().macApp?.downloadUrl);
+  return url?.protocol === 'https:' ? url.href : undefined;
+};
+
+/** Whether Mac app links point to the public app, regardless of where they are shown. */
+export const usePublicMacAppDownload = (): boolean =>
+  useDeploymentMacAppDownloadUrl() === undefined;
+
 /**
- * The link to the Mac app's disk image: the releases page until the newest release that has one is
- * known, and for good when it cannot be (offline, rate limited). It asks GitHub only while
- * `enabled`, so only where the app is offered.
+ * The deployment's disk image, or the public disk image. For the public app, it asks GitHub only
+ * while `enabled` and falls back to the releases page until it knows the link (or if it cannot).
  */
 export const useMacAppDownloadUrl = (enabled = true): string => {
+  const deploymentUrl = useDeploymentMacAppDownloadUrl();
   const [url, setUrl] = useState(() => resolved);
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || deploymentUrl) return undefined;
     let live = true;
     void resolveMacAppDownloadUrl().then((found) => {
       if (live) setUrl(found);
@@ -80,8 +90,8 @@ export const useMacAppDownloadUrl = (enabled = true): string => {
     return () => {
       live = false;
     };
-  }, [enabled]);
-  return url ?? MAC_APP_RELEASES_URL;
+  }, [enabled, deploymentUrl]);
+  return deploymentUrl ?? url ?? MAC_APP_RELEASES_URL;
 };
 
 /** Installs the Mac app with Homebrew, from MindRoom's tap. */

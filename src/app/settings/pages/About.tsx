@@ -21,7 +21,12 @@ import type { DesktopUpdateCheckOutcome } from '../../lib/desktopBridge';
 import { isNativeApp } from '../../native/nativeSso';
 import { checkNativeUpdate, isNativeUpdateAvailable } from '../../native/nativeUpdate';
 import { MacAppIcon } from '../../native/MacAppIcon';
-import { MAC_APP_BREW_COMMAND, useMacAppDownloadUrl, useOffersMacApp } from '../../native/macApp';
+import {
+  MAC_APP_BREW_COMMAND,
+  useMacAppDownloadUrl,
+  useOffersMacApp,
+  usePublicMacAppDownload,
+} from '../../native/macApp';
 import { saveFile } from '../../native/nativeFileSave';
 import { getFlightRecorderStatus } from '../../diagnostics/flightRecorder';
 import {
@@ -408,14 +413,14 @@ function AppUpdateSetting() {
 }
 
 /**
- * The Mac app, in a browser on a Mac: its disk image, and the Homebrew command that installs it,
- * with a button that copies it. A phone's tile has no room beside its text for the download, which
- * goes under the command there.
+ * The Mac app's disk image and, for the public app, a copyable Homebrew command.
+ * On a phone the download goes under the description and any command.
  */
 function MacAppSetting() {
   const { t } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const downloadUrl = useMacAppDownloadUrl();
+  const publicApp = usePublicMacAppDownload();
   // Undefined until a copy was tried; copyToClipboard resolves false when every clipboard failed.
   const [copied, setCopied] = useState<boolean>();
   const copyStatus =
@@ -454,51 +459,55 @@ function MacAppSetting() {
       wrapAfter={!phone}
       after={phone ? undefined : download}
     >
-      <Box direction="Column" alignItems="Start" gap="200">
-        <Box
-          alignItems="Center"
-          gap="200"
-          style={{
-            maxWidth: '100%',
-            paddingInlineStart: config.space.S300,
-            paddingInlineEnd: config.space.S100,
-            paddingBlock: config.space.S100,
-            borderRadius: config.radii.R300,
-            backgroundColor: color.Background.Container,
-          }}
-        >
-          <Text
-            as="code"
-            size="T200"
-            className="selectable"
-            style={{ fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere' }}
-          >
-            {MAC_APP_BREW_COMMAND}
-          </Text>
-          <IconButton
-            size="300"
-            radii="300"
-            variant="Background"
-            fill="None"
-            aria-label={t('featureUi.macApp.copyCommand')}
-            data-mac-app-copy-brew=""
-            onClick={copy}
-          >
-            {copied ? <CheckIcon /> : <CopyIcon />}
-          </IconButton>
-          {/* Always there, so a screen reader hears what a copy did; empty until one is tried. */}
-          <Text
-            as="span"
-            size="T200"
-            aria-live="polite"
-            data-mac-app-copy-status=""
-            style={copied === false ? { color: color.Critical.Main } : undefined}
-          >
-            {copyStatus}
-          </Text>
+      {(publicApp || phone) && (
+        <Box direction="Column" alignItems="Start" gap="200">
+          {publicApp && (
+            <Box
+              alignItems="Center"
+              gap="200"
+              style={{
+                maxWidth: '100%',
+                paddingInlineStart: config.space.S300,
+                paddingInlineEnd: config.space.S100,
+                paddingBlock: config.space.S100,
+                borderRadius: config.radii.R300,
+                backgroundColor: color.Background.Container,
+              }}
+            >
+              <Text
+                as="code"
+                size="T200"
+                className="selectable"
+                style={{ fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere' }}
+              >
+                {MAC_APP_BREW_COMMAND}
+              </Text>
+              <IconButton
+                size="300"
+                radii="300"
+                variant="Background"
+                fill="None"
+                aria-label={t('featureUi.macApp.copyCommand')}
+                data-mac-app-copy-brew=""
+                onClick={copy}
+              >
+                {copied ? <CheckIcon /> : <CopyIcon />}
+              </IconButton>
+              {/* Always there, so a screen reader hears what a copy did; empty until one is tried. */}
+              <Text
+                as="span"
+                size="T200"
+                aria-live="polite"
+                data-mac-app-copy-status=""
+                style={copied === false ? { color: color.Critical.Main } : undefined}
+              >
+                {copyStatus}
+              </Text>
+            </Box>
+          )}
+          {phone && download}
         </Box>
-        {phone ? download : null}
-      </Box>
+      )}
     </SettingTile>
   );
 }
