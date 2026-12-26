@@ -35,8 +35,12 @@ export type ScrollToElement = ScrollAction<HTMLElement>;
 /** Scrolls to the item at an index, moving the window there first when it is outside it. */
 export type ScrollToItem = ScrollAction<number>;
 
-/** `preserveAnchorIndex` keeps that item at its place on screen while the window changes. */
-export type RetryPaginationOptions = { preserveAnchorIndex?: number };
+export type RetryPaginationOptions = {
+  /** Keep this item at its place on screen while the window changes. */
+  preserveAnchorIndex?: number;
+  /** Check the front sentinel first after loading newer history. */
+  preferForward?: boolean;
+};
 
 /** How the paginator finds the scroll container and the items inside it. */
 type PaginatorDom = {
@@ -294,17 +298,18 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
     [changeRange, firstNotAboveView, lastNotBelowView]
   );
 
-  /** Paginates towards the first sentinel in view, history first; false when none is. */
+  /** Paginates towards the first sentinel in view, history first by default. */
   const paginateVisibleAnchor = useCallback(
     (opts?: RetryPaginationOptions): boolean => {
       const { getScrollElement, shouldSuppressPagination, readAhead } = optionsRef.current;
       if (shouldSuppressPagination?.()) return false;
       const root = getScrollElement();
       if (!root) return false;
-      if (isAnchorVisible(root, root.querySelector(anchorSelector(BACK_ANCHOR)), readAhead))
-        return paginate(true, opts);
-      if (isAnchorVisible(root, root.querySelector(anchorSelector(FRONT_ANCHOR)), readAhead))
-        return paginate(false, opts);
+      const order = opts?.preferForward ? [FRONT_ANCHOR, BACK_ANCHOR] : [BACK_ANCHOR, FRONT_ANCHOR];
+      for (const anchor of order) {
+        if (isAnchorVisible(root, root.querySelector(anchorSelector(anchor)), readAhead))
+          return paginate(anchor === BACK_ANCHOR, opts);
+      }
       return false;
     },
     [paginate]
@@ -321,9 +326,9 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
 
   /** Runs automatic pagination now, unless the automatic fill phase takes it over. */
   const runAutomatic = useCallback(
-    (run: () => void) => {
+    (run: () => void, retry = retryAutomatic) => {
       const { deferAutomaticPagination } = optionsRef.current;
-      if (deferAutomaticPagination?.(retryAutomatic)) return;
+      if (deferAutomaticPagination?.(retry)) return;
       run();
     },
     [retryAutomatic]
@@ -511,8 +516,10 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
     steppedFromRef.current = undefined;
     if (previous.start === range.start && previous.end === range.end) {
       anchorRef.current = undefined;
-      if (previousForwardEdge && forwardEdge && previousForwardEdge !== forwardEdge)
-        runAutomatic(() => paginateVisibleAnchor());
+      if (previousForwardEdge && forwardEdge && previousForwardEdge !== forwardEdge) {
+        const retry = () => paginateVisibleAnchor({ preferForward: true });
+        runAutomatic(retry, retry);
+      }
       return;
     }
     previousRangeRef.current = range;
@@ -537,15 +544,14 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
       return;
     }
 
-    runAutomatic(() => {
-      paginateVisibleAnchor();
-    });
+    runAutomatic(retryAutomatic);
   }, [
     range,
     forwardEdge,
     options.stepRevision,
     runAutomatic,
     paginateVisibleAnchor,
+    retryAutomatic,
     scrollToElement,
   ]);
 

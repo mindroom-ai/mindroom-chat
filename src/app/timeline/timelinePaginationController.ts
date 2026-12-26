@@ -18,6 +18,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { decryptAllTimelineEvent } from '../matrix/room';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
+import { getHistoryReplyCount } from '../event-store/timeline/classicHistoryReplies';
 import {
   getEventIdAbsoluteIndex,
   adoptLinkedTimelines,
@@ -279,6 +280,7 @@ export const useTimelinePagination = (
       pageInFlight = true;
       try {
         const before = getLinkedTimelines(edge).flatMap((part) => part.getEvents());
+        const repliesBefore = getHistoryReplyCount(edge);
         const answered = await requestPage(mx, edge, backwards, limit, filterOptsRef.current);
         if (!answered || !alive()) return;
         const chainAfter = getLinkedTimelines(edge);
@@ -287,8 +289,11 @@ export const useTimelinePagination = (
           sameTimelines(chainAfter, chain) &&
           before.length === after.length &&
           before.every((event, i) => event === after[i])
-        )
+        ) {
+          // Classic replies are already decrypted and kept outside the SDK room chain.
+          if (getHistoryReplyCount(edge) !== repliesBefore) adopt();
           return;
+        }
         await Promise.all(
           timelinesFrom(chainAfter, edge, backwards).map((filled) => decryptQuietly(mx, filled))
         );

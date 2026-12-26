@@ -18,7 +18,12 @@ import {
 } from 'matrix-js-sdk';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { firstThreadWindowEventIndex } from './threadScrollRange';
-import { useVirtualPaginator, type ItemRange } from './useVirtualPaginator';
+import {
+  useVirtualPaginator,
+  type ItemRange,
+  type RetryPaginationOptions,
+} from './useVirtualPaginator';
+import { getHistoryReplyCount } from '../event-store/timeline/classicHistoryReplies';
 import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive';
 import {
   anchorTimelineWindow,
@@ -46,6 +51,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
  */
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
+type SettledRoomPage = { rowsBefore: number; forceRetry?: Direction };
 
 const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
   edge?.getPaginationToken(direction) ?? edge?.getNeighbouringTimeline(direction);
@@ -253,24 +259,9 @@ export const useRoomWindowPaginator = (o: {
       ) ?? undefined,
     [activeRangeRef, scrollRef]
   );
-  // A page that moves the room's back token but adds no rows (the server only moved its token,
-  // or reached the room's start) leaves the window as it was: nothing else would show the room's
-  // start or drop the sentinel, and the paginator, which follows window changes, would not ask
-  // again while it stays in view. Each such page renders again and checks the sentinel once more.
-  // So does a page that loaded events and left its token: a page from the cache that has no
-  // token of its own keeps the room's, and its events can all go into the closed fold the rows
-  // start with, which stays one row.
-  // So does a page whose chain a limited sync replaced while it ran: the page asked for the new
-  // chain meanwhile waited for it instead of running, and the new chain may hold only hidden
-  // events, which leaves the room blank.
-  // A page of newer events that adds no row to the room's rows leaves the window as it was, too:
-  // one that only moved the room's forward token, or one whose events all went into the closed
-  // fold the rows end with, which stays one row. Its sentinel is checked once more as well.
-  // A page without progress or a change of chain is not retried by itself.
-  const [settledRoomPage, setSettledRoomPage] = useState<{
-    rowsBefore: number;
-    recheck: boolean;
-  }>();
+  // Progress without a range change may leave a visible sentinel with no observer notification.
+  // A forward page keeps its old end anchor until the paginator widens the mounted window.
+  const [settledRoomPage, setSettledRoomPage] = useState<SettledRoomPage>();
   // A back page shows its rows before it settles (it still saves them, and the Classic view
   // looks for cached thread replies), and a request made meanwhile joins it. The page's own
   // request answers for it: when one joined, the paginator looks at the sentinel again once the
@@ -282,6 +273,7 @@ export const useRoomWindowPaginator = (o: {
       const direction = back ? Direction.Backward : Direction.Forward;
       const tokenBefore = edge?.getPaginationToken(direction);
       const edgeEventBefore = edge && loadedEdgeEventId(edge, back);
+      const repliesBefore = edge && getHistoryReplyCount(edge);
       // A live reset can change the forward edge while leaving a back page's edge untouched.
       const tail = back ? lastRoomTimelineRef.current : undefined;
       const forwardEdgeBefore = roomPageEdge(tail, Direction.Forward);
@@ -298,9 +290,10 @@ export const useRoomWindowPaginator = (o: {
         const progressed =
           edge.getPaginationToken(direction) !== tokenBefore ||
           loadedEdgeEventId(edge, back) !== edgeEventBefore ||
+          getHistoryReplyCount(edge) !== repliesBefore ||
           roomPageEdge(tail, Direction.Forward) !== forwardEdgeBefore;
         if (!back) {
-          if (progressed) setSettledRoomPage({ rowsBefore, recheck: true });
+          if (progressed) setSettledRoomPage({ rowsBefore, forceRetry: direction });
           return;
         }
         const shown = firstRoomTimelineRef.current;
@@ -309,7 +302,7 @@ export const useRoomWindowPaginator = (o: {
         if (!chainReplaced && !progressed && !joined) return;
         setSettledRoomPage({
           rowsBefore: joined ? roomRowsRef.current.length : rowsBefore,
-          recheck: chainReplaced,
+          forceRetry: chainReplaced ? direction : undefined,
         });
       });
     },
@@ -342,20 +335,17 @@ export const useRoomWindowPaginator = (o: {
   };
 };
 
-/**
- * A page that added no row to the room's rows, or a back page that went to a chain the room no
- * longer shows, asks the paginator again; one with rows moved the window.
- */
+/** Recheck after the page renders if automatic pagination could not follow a range change. */
 export const useRetryAfterPageWithoutRows = (
-  settledRoomPage: { rowsBefore: number; recheck: boolean } | undefined,
+  settledRoomPage: SettledRoomPage | undefined,
   roomRowsRef: MutableRefObject<MatrixEvent[]>,
-  retryPagination: () => void
+  retryPagination: (opts?: RetryPaginationOptions) => void
 ) => {
   useLayoutEffect(() => {
     if (!settledRoomPage) return;
-    // A page that added rows moved the window, and the paginator carries on from there.
-    if (settledRoomPage.recheck || roomRowsRef.current.length === settledRoomPage.rowsBefore)
-      retryPagination();
+    const { forceRetry, rowsBefore } = settledRoomPage;
+    if (forceRetry || roomRowsRef.current.length === rowsBefore)
+      retryPagination(forceRetry === Direction.Forward ? { preferForward: true } : undefined);
   }, [retryPagination, settledRoomPage, roomRowsRef]);
 };
 

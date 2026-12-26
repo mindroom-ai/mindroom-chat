@@ -42,6 +42,7 @@ import {
   useRoomWindowPaginator,
 } from './roomTimelinePaginationWindow';
 import type { ItemRange } from './useVirtualPaginator';
+import { getRoomRowEntries } from './roomTimelineClassicRows';
 import { ids as timelineIds } from './test-utils/matrixSdkContextTimelineFixture';
 import { deferred } from '../threads/open/test-utils/deferred';
 
@@ -144,6 +145,16 @@ const makePaginationRoom = (seed?: 'live' | 'detached') => {
   return { mx, room, message, timelineSet, live, first, loaded, initial, cacheHit };
 };
 
+const roomFilters = (room: Room, classic = false): RecalibrateFilterOpts => ({
+  room,
+  threadId: undefined,
+  ignoredUsersSet: new Set(),
+  showHiddenEvents: false,
+  hideMembershipEvents: false,
+  hideNickAvatarEvents: false,
+  showThreadRepliesInRoom: classic,
+});
+
 const deferCacheSnapshot = () => {
   const { promise, resolve } = deferred<unknown>();
   loadRoomCachedPaginationSnapshotMock.mockReturnValueOnce(promise);
@@ -221,33 +232,50 @@ const mountRoomPagination = async (
   };
 };
 
-const makeSentinelWindow = (direction = Direction.Backward) => {
+const makeSentinelWindow = (direction = Direction.Backward, filters?: RecalibrateFilterOpts) => {
   let reachEdge!: () => void;
+  let shown: (string | undefined)[] = [];
+  let bothInView = false;
   function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
     const { linkedTimelines } = timeline;
-    const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
+    const classic = filters?.showThreadRepliesInRoom;
+    const liveLinked = !filters || linkedTimelines.includes(filters.room.getLiveTimeline());
+    const rows = React.useMemo(
+      () =>
+        filters
+          ? getRoomRowEntries(timeline.linkedTimelines, filters).renderableEventEntries.map(
+              ({ event }) => event
+            )
+          : timeline.linkedTimelines.flatMap((tl) => tl.getEvents()),
+      [timeline]
+    );
     const rowsRef = useLatestRef(rows);
-    const range = resolveTimelineWindow(timeline.window, rows, true, 50);
-    // The requested sentinel, if mounted, stays in view without any further scroll.
+    const range = resolveTimelineWindow(timeline.window, rows, liveLinked, 50, classic);
     const back = direction === Direction.Backward;
-    const show = back
-      ? range.start > 0 || canPageRoom(linkedTimelines[0], direction)
-      : range.end < rows.length || canPageRoom(linkedTimelines.at(-1), direction);
+    const isBackVisible = () =>
+      (back || bothInView) &&
+      (range.start > 0 || canPageRoom(linkedTimelines[0], Direction.Backward));
+    const isFrontVisible = () =>
+      (!back || bothInView) &&
+      (range.end < rows.length || canPageRoom(linkedTimelines.at(-1), Direction.Forward));
     const scroller = {
       scrollTop: 0,
       offsetHeight: 720,
       getBoundingClientRect: () => ({ top: 0, bottom: 720, height: 720 }),
-      querySelector: (selector: string) =>
-        show && selector.includes(`data-paginator-anchor="${back ? 'B' : 'F'}"`)
-          ? { getBoundingClientRect: () => ({ top: 1, bottom: 2 }) }
-          : null,
+      querySelector: (selector: string) => {
+        const visible = selector.includes('data-paginator-anchor="B"')
+          ? isBackVisible()
+          : selector.includes('data-paginator-anchor="F"') && isFrontVisible();
+        return visible ? { getBoundingClientRect: () => ({ top: 1, bottom: 2 }) } : null;
+      },
     } as unknown as HTMLElement;
     const { paginator, settledRoomPage } = useRoomWindowPaginator({
       alive: () => true,
       roomRows: rows,
       loadedRows: rows,
       timeline,
-      liveTimelineLinked: true,
+      liveTimelineLinked: liveLinked,
+      classic,
       roomRowsRef: rowsRef,
       activeTimelineRange: range,
       activeRangeRef: useLatestRef(range),
@@ -265,9 +293,17 @@ const makeSentinelWindow = (direction = Direction.Backward) => {
     });
     useRetryAfterPageWithoutRows(settledRoomPage, rowsRef, paginator.retryPagination);
     reachEdge = paginator.retryPagination;
+    shown = paginator.getItems().map((index) => rows[index]?.getId());
     return null;
   }
-  return { Window, reachEdge: () => reachEdge() };
+  return {
+    Window,
+    reachEdge: () => reachEdge(),
+    showBothSentinels: () => {
+      bothInView = true;
+    },
+    shown: () => shown,
+  };
 };
 
 describe('useRoomPaginationCommandController', () => {
@@ -444,15 +480,7 @@ describe('useRoomPaginationCommandController', () => {
     };
     await saveThreadEventsToCache('session', room.roomId, '$1', [reply], root);
     onTestFinished(() => deleteCacheStoreDb('session'));
-    const page = await mountRoomPagination(mx, room, initial, undefined, {
-      room,
-      threadId: undefined,
-      ignoredUsersSet: new Set(),
-      showHiddenEvents: false,
-      hideMembershipEvents: false,
-      hideNickAvatarEvents: false,
-      showThreadRepliesInRoom: true,
-    });
+    const page = await mountRoomPagination(mx, room, initial, undefined, roomFilters(room, true));
     onTestFinished(page.unmount);
     const finish = deferCacheSnapshot();
     const pending = deferred<void>();
@@ -640,6 +668,86 @@ describe('useRoomPaginationCommandController', () => {
       } finally {
         await unmount();
       }
+    }
+  );
+
+  it('shows a detached forward page before asking a still-visible back sentinel', async () => {
+    const { mx, room, message, first, initial } = makePaginationRoom('detached');
+    first.setPaginationToken('after', Direction.Forward);
+    const filters = roomFilters(room);
+    loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
+    const forward = deferred<Awaited<ReturnType<MatrixClient['createMessagesRequest']>>>();
+    const { Window, reachEdge, showBothSentinels, shown } = makeSentinelWindow(
+      Direction.Forward,
+      filters
+    );
+    let shownAtBack: ReturnType<typeof shown> | undefined;
+    const fetch = vi
+      .spyOn(mx, 'createMessagesRequest')
+      .mockReturnValueOnce(forward.promise)
+      .mockImplementation(async () => {
+        shownAtBack = shown();
+        throw new Error('offline');
+      });
+    const page = await mountRoomPagination(mx, room, initial, Window, filters);
+    onTestFinished(page.unmount);
+    act(reachEdge);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    showBothSentinels();
+
+    await act(async () => {
+      forward.resolve({ start: 'after', end: 'more', chunk: [message(4).event as IRoomEvent] });
+    });
+
+    expect(shown()).toEqual(['$3', '$4']);
+    expect(shownAtBack).toEqual(['$3', '$4']);
+    expect(page.view.timeline.window.followEnd).toBe(false);
+    expect(fetch.mock.calls.map(([, , , direction]) => direction)).toEqual([
+      Direction.Forward,
+      Direction.Backward,
+    ]);
+  });
+
+  it.each(['more', 'after'])(
+    'shows a reply-only Classic forward page (next token: %s)',
+    async (end) => {
+      const { mx, room, message, first, initial } = makePaginationRoom('detached');
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      first.setPaginationToken('after', Direction.Forward);
+      const filters = roomFilters(room, true);
+      const reply = {
+        ...(message(4).event as IRoomEvent),
+        content: {
+          msgtype: 'm.text',
+          body: 'Reply',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$3' },
+        },
+      };
+      const fetch = vi
+        .spyOn(mx, 'createMessagesRequest')
+        .mockResolvedValueOnce({ start: 'after', end, chunk: [reply] })
+        .mockResolvedValueOnce({ start: end, end, chunk: [reply] })
+        .mockRejectedValue(new Error('offline'));
+      const { Window, reachEdge, shown } = makeSentinelWindow(Direction.Forward, filters);
+      const page = await mountRoomPagination(
+        mx,
+        room,
+        {
+          ...initial,
+          window: { ...initial.window, classic: true },
+        },
+        Window,
+        filters
+      );
+      onTestFinished(page.unmount);
+      expect(shown()).toEqual(['$3']);
+
+      await act(async () => reachEdge());
+
+      expect(timelineIds(first)).toEqual(['$3']);
+      expect(getHistoryReplies([first]).map((event) => event.getId())).toEqual(['$4']);
+      expect(shown()).toEqual(['$3', '$4']);
+      expect(fetch).toHaveBeenCalledTimes(2);
     }
   );
 
