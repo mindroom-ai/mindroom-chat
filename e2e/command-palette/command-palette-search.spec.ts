@@ -310,6 +310,8 @@ const shoot = async (target: Page | Locator, name: string) => {
 // tab row and the results must still fit.
 test.use({
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  // The delayed search must go through page.route even after the service worker claims the page.
+  serviceWorkers: 'block',
 });
 
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
