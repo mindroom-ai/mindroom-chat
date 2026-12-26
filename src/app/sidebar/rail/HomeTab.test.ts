@@ -1,4 +1,5 @@
 import React from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -218,10 +219,10 @@ describe('HomeTab', () => {
       let renderer!: ReturnType<typeof create>;
       act(() => {
         renderer = create(
-          React.createElement(DestinationTestProvider, {
+          jsx(DestinationTestProvider, {
             navigate,
             children: React.createElement(HomeTab, { onSelect }),
-          })
+          } satisfies React.ComponentProps<typeof DestinationTestProvider>)
         );
       });
       await act(() => renderer.root.findByType('button').props.onClick());
@@ -247,10 +248,10 @@ describe('HomeTab', () => {
       let renderer!: ReturnType<typeof create>;
       act(() => {
         renderer = create(
-          React.createElement(DestinationTestProvider, {
+          jsx(DestinationTestProvider, {
             navigate,
             children: React.createElement(HomeTab),
-          })
+          } satisfies React.ComponentProps<typeof DestinationTestProvider>)
         );
       });
       await act(() => renderer.root.findByType('button').props.onClick());

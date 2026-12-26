@@ -519,7 +519,7 @@ describe('useContextualTip', () => {
     vi.mocked(useSelectedRoom).mockReturnValue(undefined);
 
     const wrapper = ({ children }: { children: React.ReactNode }) =>
-      createElement(Provider, { store }, createElement(DestinationTestProvider, { children }));
+      createElement(Provider, { store }, createElement(DestinationTestProvider, null, children));
 
     vi.mocked(useMatrixClient).mockReturnValue(
       alice.client as unknown as ReturnType<typeof useMatrixClient>

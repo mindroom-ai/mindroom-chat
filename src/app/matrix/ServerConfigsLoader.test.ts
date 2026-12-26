@@ -1,4 +1,5 @@
 import React from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { act, create } from 'react-test-renderer';
 import { createClient, type Capabilities, type MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
@@ -127,13 +128,13 @@ describe('ServerConfigsLoader', () => {
     const nextClient = clientWithCapabilities(() => Promise.resolve({}));
     const configsShown: ServerConfigs[] = [];
     const show = (mx: MatrixClient) =>
-      React.createElement(ServerConfigsLoader, {
+      jsx(ServerConfigsLoader, {
         mx,
         children: (configs) => {
           configsShown.push(configs);
           return null;
         },
-      });
+      } satisfies React.ComponentProps<typeof ServerConfigsLoader>);
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
       renderer = create(show(oldClient));

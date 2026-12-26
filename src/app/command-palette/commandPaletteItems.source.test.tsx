@@ -89,7 +89,11 @@ afterEach(cleanup);
 
 function RoutedDestinations({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  return <DestinationTestProvider navigate={navigate}>{children}</DestinationTestProvider>;
+  return (
+    <DestinationTestProvider navigate={(path) => void navigate(path)}>
+      {children}
+    </DestinationTestProvider>
+  );
 }
 
 const renderSource = (

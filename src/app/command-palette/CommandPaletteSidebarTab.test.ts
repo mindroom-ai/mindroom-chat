@@ -75,9 +75,11 @@ const renderSearchTab = (open = false) => {
       React.createElement(
         Provider,
         { store },
-        React.createElement(DestinationTestProvider, {
-          children: React.createElement(CommandPaletteSidebarTab),
-        })
+        React.createElement(
+          DestinationTestProvider,
+          null,
+          React.createElement(CommandPaletteSidebarTab)
+        )
       )
     );
   });

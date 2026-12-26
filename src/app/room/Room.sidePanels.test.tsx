@@ -74,9 +74,10 @@ const { mx, room, state } = vi.hoisted(() => {
     { membership: 'join', userId: '@mindroom_helper:example.org', name: 'Helper' },
     { membership: 'join', userId: '@alice:example.org', name: 'Alice' },
   ];
-  const route: { roomId: string; threadId: string | null } = {
+  const route: { roomId: string; threadId: string | null; routeState: unknown } = {
     roomId: '!room:example.org',
     threadId: '$thread',
+    routeState: undefined,
   };
   return {
     state: {
@@ -96,7 +97,6 @@ const { mx, room, state } = vi.hoisted(() => {
       /** How many times the conversation mounted. */
       mounts: 0,
       loadedEvents: new Map<string, MatrixEvent>(),
-      routeState: undefined as unknown,
     },
     mx: {
       getSafeUserId: () => state.userId,

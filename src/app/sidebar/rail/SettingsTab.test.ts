@@ -266,7 +266,7 @@ const renderSettingsTab = (sessions: StoredSession[] = [activeSession, inactiveS
       React.createElement(
         Provider,
         { store },
-        React.createElement(DestinationTestProvider, { children: React.createElement(SettingsTab) })
+        React.createElement(DestinationTestProvider, null, React.createElement(SettingsTab))
       )
     );
   });

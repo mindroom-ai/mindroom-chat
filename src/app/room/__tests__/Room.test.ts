@@ -56,90 +56,93 @@ type MockComputerPanelProps = {
 };
 
 const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, room, roomState } =
-  vi.hoisted(() => ({
-    navigateRoomMock: vi.fn(),
-    navigateRoomThreadMock: vi.fn(),
-    removeRecentThreadMock: vi.fn(),
-    mx: {
-      getUserId: () => '@alice:example.org',
-      getSafeUserId: () => '@alice:example.org',
-      getHomeserverUrl: () => 'https://example.org',
-      getRoom: (id: string) => roomState.rooms.get(id) ?? null,
-      relations: vi.fn(),
-      isInitialSyncComplete: () => true,
-      getSyncState: () => 'SYNCING',
-      on: (name: string, handler: (...args: unknown[]) => void) =>
-        roomState.mxListeners.set(name, handler),
-      removeListener: (name: string) => roomState.mxListeners.delete(name),
-    },
-    room: {
-      roomId: '!room:example.org',
-      isSpaceRoom: () => false,
-      myUserId: '@alice:example.org',
-      hasEncryptionStateEvent: () => roomState.roomEncrypted,
-      getMembers: () => roomState.members,
-      getMember: (userId: string) => roomState.members.find((member) => member.userId === userId),
-      getThread: () => undefined,
-      findTimelineEventById: (eventId: string) => roomState.loadedEvents.get(eventId),
-      findEventById: (eventId: string) =>
-        roomState.loadedEvents.get(eventId) ??
-        (eventId === roomState.routedEvent?.getId() ? roomState.routedEvent : undefined),
-      on: (name: string, handler: (...args: unknown[]) => void) =>
-        roomState.listeners.set(name, handler),
-      removeListener: (name: string) => roomState.listeners.delete(name),
-    },
-    roomState: {
-      viewMode: 'threaded',
-      locationState: null as unknown,
-      setViewMode: vi.fn((mode: string) => {
-        roomState.viewMode = mode;
-      }),
-      activateUiAction: undefined as undefined | ((event: MatrixEvent) => void),
-      uiProbe: undefined as React.ComponentType | undefined,
-      mxListeners: new Map<string, (...args: unknown[]) => void>(),
-      listeners: new Map<string, (...args: unknown[]) => void>(),
-      drawer: false,
-      screenSize: 'Desktop',
-      panelDisposals: 0,
-      computerPanelThreads: [] as Array<string | undefined>,
-      routedEvent: undefined as
-        undefined | { getId: () => string; threadRootId?: string; isSending: () => boolean },
-      clientConfig: { mindroom: {} },
-      computerPanelProps: undefined as MockComputerPanelProps | undefined,
-      canvasPanelProps: undefined as
-        | undefined
-        | {
-            event: MatrixEvent;
-            onClose: () => void;
-          },
-      workflowPanelProps: undefined as
-        | undefined
-        | {
-            run: string;
-            threadId?: string | null;
-            readOnly?: boolean;
-          },
-      eventId: undefined as string | undefined,
-      members: [] as Array<{ membership: string; userId: string }>,
-      search: '',
-      roomEncrypted: false,
-      rooms: new Map<string, unknown>(),
-      loadedEvents: new Map<string, MatrixEvent>(),
-      conversationCanvases: [] as CanvasListEntry[],
-      conversationCanvasesFor: [] as unknown[][],
-      computerShown: false,
-      computerShownFor: [] as unknown[][],
-      mindroomServers: [] as Array<{
-        agentUserId: string;
-        apiUrl: string;
-        computer: boolean;
-        ts: number;
-      }>,
-      bindsOpenIdTokens: false,
-      roomViewProps: undefined as MockRoomViewProps | undefined,
-      setPeopleDrawer: vi.fn(),
-    },
-  }));
+  vi.hoisted(() => {
+    const locationState: unknown = null;
+    return {
+      navigateRoomMock: vi.fn(),
+      navigateRoomThreadMock: vi.fn(),
+      removeRecentThreadMock: vi.fn(),
+      mx: {
+        getUserId: () => '@alice:example.org',
+        getSafeUserId: () => '@alice:example.org',
+        getHomeserverUrl: () => 'https://example.org',
+        getRoom: (id: string) => roomState.rooms.get(id) ?? null,
+        relations: vi.fn(),
+        isInitialSyncComplete: () => true,
+        getSyncState: () => 'SYNCING',
+        on: (name: string, handler: (...args: unknown[]) => void) =>
+          roomState.mxListeners.set(name, handler),
+        removeListener: (name: string) => roomState.mxListeners.delete(name),
+      },
+      room: {
+        roomId: '!room:example.org',
+        isSpaceRoom: () => false,
+        myUserId: '@alice:example.org',
+        hasEncryptionStateEvent: () => roomState.roomEncrypted,
+        getMembers: () => roomState.members,
+        getMember: (userId: string) => roomState.members.find((member) => member.userId === userId),
+        getThread: () => undefined,
+        findTimelineEventById: (eventId: string) => roomState.loadedEvents.get(eventId),
+        findEventById: (eventId: string) =>
+          roomState.loadedEvents.get(eventId) ??
+          (eventId === roomState.routedEvent?.getId() ? roomState.routedEvent : undefined),
+        on: (name: string, handler: (...args: unknown[]) => void) =>
+          roomState.listeners.set(name, handler),
+        removeListener: (name: string) => roomState.listeners.delete(name),
+      },
+      roomState: {
+        viewMode: 'threaded',
+        locationState,
+        setViewMode: vi.fn((mode: string) => {
+          roomState.viewMode = mode;
+        }),
+        activateUiAction: undefined as undefined | ((event: MatrixEvent) => void),
+        uiProbe: undefined as React.ComponentType | undefined,
+        mxListeners: new Map<string, (...args: unknown[]) => void>(),
+        listeners: new Map<string, (...args: unknown[]) => void>(),
+        drawer: false,
+        screenSize: 'Desktop',
+        panelDisposals: 0,
+        computerPanelThreads: [] as Array<string | undefined>,
+        routedEvent: undefined as
+          undefined | { getId: () => string; threadRootId?: string; isSending: () => boolean },
+        clientConfig: { mindroom: {} },
+        computerPanelProps: undefined as MockComputerPanelProps | undefined,
+        canvasPanelProps: undefined as
+          | undefined
+          | {
+              event: MatrixEvent;
+              onClose: () => void;
+            },
+        workflowPanelProps: undefined as
+          | undefined
+          | {
+              run: string;
+              threadId?: string | null;
+              readOnly?: boolean;
+            },
+        eventId: undefined as string | undefined,
+        members: [] as Array<{ membership: string; userId: string }>,
+        search: '',
+        roomEncrypted: false,
+        rooms: new Map<string, unknown>(),
+        loadedEvents: new Map<string, MatrixEvent>(),
+        conversationCanvases: [] as CanvasListEntry[],
+        conversationCanvasesFor: [] as unknown[][],
+        computerShown: false,
+        computerShownFor: [] as unknown[][],
+        mindroomServers: [] as Array<{
+          agentUserId: string;
+          apiUrl: string;
+          computer: boolean;
+          ts: number;
+        }>,
+        bindsOpenIdTokens: false,
+        roomViewProps: undefined as MockRoomViewProps | undefined,
+        setPeopleDrawer: vi.fn(),
+      },
+    };
+  });
 
 // Render the member drawer inline in the room's DOM-free renderer.
 vi.mock('folds', async (importOriginal) => ({
@@ -399,8 +402,7 @@ const getTestRoom = async () => {
   const { Room } = await import('../Room');
   const { DestinationTestProvider } =
     await import('../../navigation/test-utils/DestinationTestProvider');
-  return () =>
-    React.createElement(DestinationTestProvider, { children: React.createElement(Room) });
+  return () => React.createElement(DestinationTestProvider, null, React.createElement(Room));
 };
 
 const deliverUiAction = (event: MatrixEvent) => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import React from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
@@ -597,10 +598,10 @@ const homeTree = (store: ReturnType<typeof createStore>) =>
   React.createElement(
     Provider,
     { store },
-    React.createElement(DestinationTestProvider, {
+    jsx(DestinationTestProvider, {
       navigate,
       children: React.createElement(Home),
-    })
+    } satisfies React.ComponentProps<typeof DestinationTestProvider>)
   );
 
 const renderHome = (
