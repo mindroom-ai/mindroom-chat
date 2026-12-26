@@ -76,7 +76,7 @@ const rootBodies = (room: Room) =>
   getRoomStandaloneRoots(room).map((root) => root.getContent<{ body?: string }>().body);
 
 it.each(['ack first', 'echo first', 'cancelled'] as const)(
-  'hides a pending reaction withdrawal immediately and commits it only on acceptance (%s)',
+  'hides a pending reaction withdrawal immediately and commits it only on confirmation (%s)',
   async (order) => {
     const { mx, room } = makeRoom();
     const engine = makeEngine(mx);
@@ -133,8 +133,14 @@ it.each(['ack first', 'echo first', 'cancelled'] as const)(
       };
       if (order === 'ack first') {
         room.updatePendingEvent(pending, EventStatus.SENT, '$confirmed');
-        await vi.waitFor(expectPersisted);
+        await room.addLiveEvents([new MatrixEvent(text('$ack-barrier', 'Write barrier', 104))], {
+          addToState: false,
+        });
+        await vi.waitFor(async () => expect(await load('$ack-barrier')).toBeDefined());
         expect(pending.status).toBe(EventStatus.SENT);
+        expect(isAllThreadsEventRemoved(sessionId, roomId, '$reaction')).toBe(false);
+        expect(await load('$reaction')).toEqual(cached);
+        expect(await load('$confirmed')).toBeUndefined();
       }
       const confirmed = redaction('$confirmed', '$reaction', author, 104);
       confirmed.setUnsigned({ transaction_id: 'withdraw' });
@@ -155,39 +161,6 @@ it.each(['ack first', 'echo first', 'cancelled'] as const)(
     }
   }
 );
-
-it('persists an echo-first redaction of a cached target the SDK does not hold', async () => {
-  const { mx, room } = makeRoom();
-  const engine = makeEngine(mx);
-  const { sessionId } = engine;
-  await saveRoomEventsToCache(sessionId, roomId, [text('$target', 'Saved but not loaded', 100)]);
-  const load = (id: string) => loadCachedRoomEvent(sessionId, roomId, id);
-  expect(room.findEventById('$target')).toBeUndefined();
-  const pending = redaction('~withdraw', '$target', author, 105);
-  pending.setTxnId('withdraw');
-  pending.setStatus(EventStatus.SENDING);
-  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction, RoomEvent.LocalEchoUpdated]);
-  engine.start();
-  mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
-  try {
-    room.addPendingEvent(pending, 'withdraw');
-    const echo = redaction('$withdraw', '$target', author, 105);
-    echo.setUnsigned({ transaction_id: 'withdraw' });
-    await room.addLiveEvents([echo], { addToState: false });
-    mx.emit(ClientEvent.Event, echo);
-    expect(pending.status).toBeNull();
-    await vi.waitFor(async () => {
-      expect((await load('$withdraw'))?.event_id).toBe('$withdraw');
-      expect((await load('$target'))?.unsigned?.redacted_because?.event_id).toBe('$withdraw');
-      expect(await load('~withdraw')).toBeUndefined();
-    });
-    room.updatePendingEvent(pending, EventStatus.SENT, '$withdraw');
-    expect(pending.status).toBeNull();
-  } finally {
-    engine.stop();
-    await deleteCacheStoreDb(sessionId);
-  }
-});
 
 it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
   '%s keeps an unauthorized detached root redaction out of the cache',

@@ -1,5 +1,4 @@
-import type { EventTimelineSet, IEvent, MatrixEvent, Room } from 'matrix-js-sdk';
-import { RelationType } from 'matrix-js-sdk';
+import { EventTimelineSet, IEvent, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { Relations } from 'matrix-js-sdk/lib/models/relations';
 import {
   cloneRawEvent,
@@ -10,7 +9,6 @@ import { getLatestEdit, isEventOrderedAfter } from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { countCacheProbe } from './cacheProbe';
 import {
-  awaitsRedactionEcho,
   collectKnownRedactedEventIds,
   createIsKnownRedacted,
   stripRedactedRelationsFromRawEvent,
@@ -107,10 +105,6 @@ export const collectRedactedRelationTargetsFromLookup = (
 const mayRedact = (room: Room, redaction: MatrixEvent, target: MatrixEvent): boolean =>
   (room.findEventById(redaction.getId() ?? '') ?? redaction).getAssociatedId() === target.getId();
 
-const isPendingRedaction = (room: Room, event: MatrixEvent) =>
-  event.isRedaction() &&
-  (event.status || awaitsRedactionEcho(room, event.getAssociatedId(), event.getId()));
-
 export const applyCachedRedactions = (
   room: Room,
   events: MatrixEvent[]
@@ -125,7 +119,7 @@ export const applyCachedRedactions = (
       eventById.set(eventId, mEvent);
     }
 
-    if (!mEvent.isRedaction() || isPendingRedaction(room, mEvent)) return;
+    if (!mEvent.isRedaction()) return;
     const targetEventId = mEvent.getAssociatedId();
     if (!targetEventId) return;
 
@@ -363,9 +357,7 @@ export const hydrateCachedEvents = ({
   seenRelationEventIds?: Set<string>;
 }): RedactedRelationTarget[] => {
   const redactedRelationTargets = applyCachedRedactions(room, events);
-  const rawEvents = events
-    .filter((event) => !isPendingRedaction(room, event))
-    .map((event) => event.event);
+  const rawEvents = events.map((event) => event.event);
   // `applyCachedRedactions` has already applied every in-batch redaction, so
   // `collectKnownRedactedEventIds` now sees the same `unsigned.redacted_because`
   // that a manual `events.forEach(event.isRedacted())` pass would surface, plus

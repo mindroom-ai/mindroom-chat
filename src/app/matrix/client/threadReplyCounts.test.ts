@@ -28,9 +28,8 @@ import {
   loadCachedThreadEvent,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
-import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
+import { persistRoomChunkWithPreferLive } from '../../event-store/cache/eventRepository';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
-import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
@@ -199,11 +198,16 @@ const fixture = ({ replies, saved, cachedVersions = true }: FixtureOptions) => {
   }
 
   /** Answers the client's next /sync with these room events, as the server sends them. */
-  const deliver = async (events: IEvent[]) => {
+  const deliver = async (
+    events: IEvent[],
+    timeline?: Partial<ReturnType<typeof joinedRoom>['timeline']>
+  ) => {
+    const joined = joinedRoom(events);
+    Object.assign(joined.timeline, timeline);
     batch += 1;
     const response = {
       next_batch: `batch-${batch}`,
-      rooms: { join: { [roomId]: joinedRoom(events) } },
+      rooms: { join: { [roomId]: joined } },
     };
     const waiting = waitingSyncs.shift();
     if (waiting) waiting(json(response));
@@ -453,25 +457,15 @@ describe('thread reply counts', () => {
         }
         response.resolve(json({ event_id: echo.event_id }));
         await send;
+        if (order === 'ack first') {
+          expect(target.event).toEqual(original);
+          expect(f.shownCount()).toBe(3);
+          await deliverEcho();
+        }
         await vi.waitFor(async () =>
           expect((await cached())?.unsigned?.redacted_because?.event_id).toBe(echo.event_id)
         );
         expect((await cached())?.content?.body).toBeUndefined();
-        if (order === 'ack first') {
-          await saveThreadEventsToCache(sessionId, roomId, rootId, [reply(1)]);
-          expect((await cached())?.content?.body).toBeUndefined();
-          const saved = defined(await cached(), 'saved tombstone');
-          const room = f.room();
-          const reread = createPreferLiveEventMapper(
-            room,
-            f.mx.getEventMapper({ decrypt: false })
-          )(saved);
-          hydrateCachedEvents({ room, events: [reread, new MatrixEvent(echo)] });
-          expect.soft(target.event).toEqual(original);
-          expect.soft(f.thread().length).toBe(3);
-          expect.soft(f.shownCount()).toBe(3);
-          await deliverEcho();
-        }
         expect.soft(f.thread().length).toBe(2);
         expect(f.shownCount()).toBe(2);
       } finally {
@@ -480,6 +474,45 @@ describe('thread reply counts', () => {
       }
     }
   );
+
+  it('applies a server-page redaction when limited sync skipped the echo', async () => {
+    const replies = [reply(1), reply(2), reply(3)];
+    const f = fixture({ replies });
+    await f.start();
+    await f.deliver([summarizedRoot(replies), ...replies]);
+    await f.thread().initialize();
+    const engine = createSyncEngine({
+      mx: f.mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    });
+    const { sessionId } = engine;
+    const room = f.room();
+    const targetId = '$reply-1';
+    const echo = { ...redaction(1, 200), unsigned: { transaction_id: 'withdraw' } };
+    await saveThreadEventsToCache(sessionId, roomId, rootId, replies, summarizedRoot(replies));
+    engine.start();
+    try {
+      expect(f.shownCount()).toBe(3);
+      f.server.redact = Promise.resolve(json({ event_id: echo.event_id }));
+      await f.mx.redactEvent(roomId, targetId, 'withdraw');
+      f.server.replies.shift();
+      await f.deliver([message('$new', 300)], { limited: true, prev_batch: 'gap' });
+      await persistRoomChunkWithPreferLive({
+        mx: f.mx,
+        sessionId,
+        room,
+        chunk: [message('$gap', 210), echo],
+        roomTailLoaded: true,
+        beforeTokenForEarliest: 'older',
+      });
+      expect(room.getEventForTxnId('withdraw')?.status).toBe(EventStatus.SENT);
+      expect.soft(room.findEventById(targetId)?.isRedacted()).toBe(true);
+      expect(f.shownCount()).toBe(2);
+    } finally {
+      engine.stop();
+      await deleteCacheStoreDb(sessionId);
+    }
+  });
 
   it('lowers the count and the summary when a reply is redacted', async () => {
     const replies = [reply(1), reply(2), reply(3)];
