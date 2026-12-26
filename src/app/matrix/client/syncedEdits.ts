@@ -133,6 +133,17 @@ const readSynced = <T>(
     ? read(event.getWireContent())
     : undefined);
 
+/** A reply's first event while MindRoom streams it; the server counts only its terminal edit. */
+export const isStreamedReply = (event: MatrixEvent): boolean => {
+  const wire = getStreamStatusFromContent(event.getWireContent());
+  const status =
+    wire ??
+    (event.isDecryptionFailure()
+      ? undefined
+      : getStreamStatusFromContent(event.getOriginalContent()));
+  return !!status && !TERMINAL_STREAM_STATUSES.has(status);
+};
+
 /** Unread accounting follows the server's wire status regardless of the sender's UI trust. */
 const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const wire = edit.getWireContent?.() ?? {};
@@ -196,9 +207,16 @@ export const getLatestSyncedReplyRevision = (
  * of one edit, the readable one: the server's copy bundled with the reply stays encrypted until the
  * reply is shown, while the SDK decrypts the copy the sync brought.
  */
-export const getFinishingEdit = (reply: MatrixEvent): MatrixEvent | undefined => {
+export const getFinishingEdit = (
+  reply: MatrixEvent,
+  bundled?: MatrixEvent
+): MatrixEvent | undefined => {
   const replyId = reply.getId();
-  const candidates = [reply.replacingEvent?.(), replyId ? finishingEdits.get(replyId) : undefined];
+  const candidates = [
+    bundled,
+    reply.replacingEvent?.(),
+    replyId ? finishingEdits.get(replyId) : undefined,
+  ];
   return candidates.reduce<MatrixEvent | undefined>((newest, edit) => {
     if (!edit || edit.getSender() !== reply.getSender() || !isFinishingEdit(edit)) return newest;
     return !newest || isNewerEditCopy(edit, newest) ? edit : newest;

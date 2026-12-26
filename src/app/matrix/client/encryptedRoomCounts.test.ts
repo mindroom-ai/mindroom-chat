@@ -5,8 +5,11 @@ import {
   EventType,
   MatrixEvent,
   MatrixEventEvent,
+  MatrixError,
   MemoryStore,
   NotificationCountType,
+  RoomEvent,
+  SyncState,
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -15,14 +18,18 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { closeClient } from './closeClient';
+import { closeClient, onClientClose } from './closeClient';
+import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
+import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
-import { keepSyncedEdits } from './syncedEdits';
+import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
+import * as recoveryModule from './threadMentionRecovery';
+import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
@@ -196,11 +203,13 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
+  const relations = vi.fn(() => json({ chunk: [] }));
   let batch = 0;
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
     accessToken: 'token',
+    timelineSupport: true,
     store: new MemoryStore(),
     fetchFn: async (input) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
@@ -208,6 +217,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
       if (path.endsWith('/pushrules/')) return json(pushRules);
       if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
       if (path.endsWith('/capabilities')) return json({ capabilities: {} });
+      if (path.includes('/relations/')) return relations();
       if (path.endsWith('/sync')) {
         const next = pendingSyncs.shift();
         if (next) return json(next);
@@ -240,10 +250,32 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   (mx as MatrixClient & { serverVersionsPromise?: Promise<unknown> }).serverVersionsPromise =
     Promise.resolve({ versions: ['v1.4'], unstable_features: {} });
   if (keep) {
-    keepSyncedEdits(mx);
+    stopCounts.push(keepSyncedEdits(mx));
     stopCounts.push(keepUnthreadedReceiptEvents(mx));
-    stopCounts.push(keepEncryptedRoomCounts(mx));
+    const stop = keepEncryptedRoomCounts(mx);
+    const offClose = onClientClose(mx, stop);
+    stopCounts.push(() => {
+      offClose();
+      stop();
+    });
   }
+
+  const deliverSync = async (response: unknown) => {
+    const waiting = waitingSyncs.shift();
+    if (waiting) waiting(json(response));
+    else pendingSyncs.push(response);
+    await settle();
+  };
+  const failSync = () => {
+    const waiting = waitingSyncs.shift();
+    if (!waiting) throw new Error('The client is not waiting for /sync');
+    waiting(new Response(null, { status: 503 }));
+  };
+  const deliverPushRules = (content: unknown) =>
+    deliverSync({
+      next_batch: `batch-${++batch}`,
+      account_data: { events: [{ type: 'm.push_rules', content }] },
+    });
 
   /**
    * Answers the client's next /sync with these events of the room; `limited` when the server left
@@ -252,7 +284,11 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   const deliver = async (
     events: IEvent[],
     ephemeral: unknown[] = [],
-    { limited = false, counts }: { limited?: boolean; counts?: ServerCounts } = {}
+    {
+      limited = false,
+      counts,
+      state = true,
+    }: { limited?: boolean; counts?: ServerCounts; state?: boolean } = {}
   ) => {
     batch += 1;
     events.forEach((event) => serverEvents.set(event.event_id, event));
@@ -261,7 +297,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
       rooms: {
         join: {
           [ROOM]: {
-            state: { events: [encryption, member(ME), member(AGENT)] },
+            state: { events: state ? [encryption, member(ME), member(AGENT)] : [] },
             timeline: { events, prev_batch: `before-${batch}`, limited },
             ephemeral: { events: ephemeral },
             account_data: { events: [] },
@@ -280,10 +316,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
         },
       },
     };
-    const waiting = waitingSyncs.shift();
-    if (waiting) waiting(json(response));
-    else pendingSyncs.push(response);
-    await settle();
+    await deliverSync(response);
   };
 
   void mx.startClient({ threadSupport: true });
@@ -318,7 +351,19 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   /** Events the server holds that no sync brought, as after a gap. */
   const serverHolds = (events: IEvent[]) =>
     events.forEach((event) => serverEvents.set(event.event_id, event));
-  return { mx, deliver, serverHolds, room, find, decrypt, threadCount, totalCount };
+  return {
+    mx,
+    deliver,
+    deliverPushRules,
+    failSync,
+    serverHolds,
+    room,
+    find,
+    decrypt,
+    threadCount,
+    totalCount,
+    relations,
+  };
 };
 
 /** The reader opened the thread and read the reply's start. */
@@ -1374,5 +1419,1036 @@ describe('unread counts of an encrypted room', () => {
     await f.decrypt(f.find('$done'), finishedContent(REPLY));
     await f.decrypt(f.find('$title'), titleNotice);
     expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
+  });
+});
+
+const earlierMention = { msgtype: 'm.text', body: 'A mention', 'm.mentions': { user_ids: [ME] } };
+const regularReply = { msgtype: 'm.text', body: 'A reply' };
+const ordinaryEdit = (mention: boolean) => ({
+  ...regularReply,
+  'm.new_content': mention ? earlierMention : regularReply,
+  'm.relates_to': editsReply,
+});
+const terminalMention = {
+  ...editContent('completed'),
+  'm.new_content': { ...earlierMention, 'io.mindroom.stream_status': 'completed' },
+};
+const threadReceipt = (id: string) => ({
+  type: 'm.receipt',
+  content: { [id]: { 'm.read': { [ME]: { ts: 900, thread_id: ROOT } } } },
+});
+
+const gapTail = () => [encrypted(ROOT, ME, 2), encrypted('$tail', AGENT, 30, inThread)];
+
+const savedGap = () => {
+  const saved = new SyncAccumulator();
+  saved.accumulate({
+    next_batch: 'saved',
+    rooms: {
+      join: {
+        [ROOM]: {
+          state: { events: [encryption, member(ME), member(AGENT)] },
+          timeline: { events: gapTail(), prev_batch: 'older', limited: true },
+          unread_thread_notifications: { [ROOT]: { notification_count: 4, highlight_count: 0 } },
+        },
+      },
+    },
+  } as unknown as ISyncResponse);
+  return saved.getJSON();
+};
+
+const unreadGap = async (saved?: ReturnType<typeof savedGap>) => {
+  const f = await fixture(true, saved);
+  const fetchPage = vi.spyOn(f.mx, 'fetchRelations');
+  const decryptCopy = vi.spyOn(f.mx, 'decryptEventIfNeeded');
+  const hidden = encrypted(REPLY, AGENT, 10, inThread);
+  const unread = { limited: true, counts: { room: 0, threads: { [ROOT]: 4 } } };
+  const start = (receipts: unknown[] = [], options = unread) =>
+    f.deliver(gapTail(), receipts, options);
+  const highlight = () =>
+    f.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight);
+  return { ...f, fetchPage, decryptCopy, hidden, unread, start, highlight };
+};
+
+const pagePastJoin = async ({ mx, room }: Awaited<ReturnType<typeof unreadGap>>) => {
+  const joinedRoom = room();
+  const timeline = joinedRoom.getLiveTimeline();
+  const thread = joinedRoom.getThread(ROOT);
+  const heldReplies = thread?.events.map((event) => event.getId());
+  expect(thread?.liveTimeline.getPaginationToken(Direction.Backward) ?? null).toBeNull();
+  expect(timeline.getEvents()[0]!.getTs()).toBeGreaterThan(1);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValueOnce({
+    start: 'before-1',
+    end: 'before-page',
+    chunk: [encrypted('$before-join', AGENT, 0)],
+  });
+  // The room page crosses the reader's join at ts=1 without filling the thread's gap.
+  expect(await paginateRoomHistory(mx, joinedRoom, timeline, true, 20, false)).toBe(true);
+  expect(timeline.getEvents()[0]?.getId()).toBe('$before-join');
+  expect(thread?.events.map((event) => event.getId())).toEqual(heldReplies);
+};
+
+const redactionOf = (id: string): IEvent => ({
+  ...encrypted('$redaction', AGENT, 40),
+  type: 'm.room.redaction',
+  redacts: id,
+  content: { redacts: id },
+});
+
+const holdRelationsPage = ({ fetchPage }: Awaited<ReturnType<typeof unreadGap>>) => {
+  type Page = Awaited<ReturnType<MatrixClient['fetchRelations']>>;
+  let complete!: (page: Page) => void;
+  fetchPage.mockReturnValueOnce(
+    new Promise<Page>((resolve) => {
+      complete = resolve;
+    })
+  );
+  return complete;
+};
+
+// Hold just this Retry-After timer, without changing the SDK's sync or the other test timers.
+const holdRetryDelay = (ms: number) => {
+  const timeout = globalThis.setTimeout;
+  const resume: (() => void)[] = [];
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    if (delay !== ms) return timeout(callback, delay, ...args);
+    const handle = timeout(() => undefined, delay);
+    resume.push(() => {
+      clearTimeout(handle);
+      callback(...args);
+    });
+    return handle;
+  });
+  return resume;
+};
+
+describe('unloaded encrypted thread mentions', () => {
+  afterEach(() => {
+    clearThreadReceiptTargets(ME);
+    stopCounts.splice(0).forEach((stop) => stop());
+    clients.splice(0).forEach((mx) => mx.stopClient());
+    vi.restoreAllMocks();
+  });
+
+  it('starts recovery only once an encrypted thread needs it', async () => {
+    const recover = vi.spyOn(recoveryModule, 'recoverThreadMentions');
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [] });
+    await f.start([], { limited: true, counts: { room: 0, threads: { [ROOT]: 0 } } });
+    expect(recover).not.toHaveBeenCalled();
+    await f.deliver([encrypted('$new-tail', AGENT, 40, inThread)], [], {
+      counts: f.unread.counts,
+      state: false,
+    });
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
+  it('does not install recovery if the client closes during the import', async () => {
+    const loaded = vi.fn();
+    const recover = vi.fn();
+    let finish!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.doMock('./threadMentionRecovery', async () => {
+      loaded();
+      await loading;
+      return { recoverThreadMentions: recover };
+    });
+    try {
+      const f = await unreadGap();
+      f.fetchPage.mockResolvedValue({ chunk: [] });
+      await f.start();
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
+      closeClient(f.mx);
+      finish();
+      await settle();
+      expect(recover).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it('retries a failed import on count-only reconnect after a cached start', async () => {
+    const attempted = vi.fn();
+    vi.doMock('./threadMentionRecovery', () => {
+      attempted();
+      throw new Error('chunk not available');
+    });
+    try {
+      const f = await unreadGap(savedGap());
+      expect(f.mx.getSyncState()).toBe(SyncState.Prepared);
+      f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      });
+      const roomEvent = vi.fn();
+      f.mx.on(ClientEvent.Event, roomEvent);
+      f.mx.on(RoomEvent.Timeline, roomEvent);
+      const countsOnly = { counts: f.unread.counts, state: false };
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledOnce());
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      f.failSync();
+      await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Reconnecting));
+      vi.doUnmock('./threadMentionRecovery');
+      f.mx.retryImmediately();
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Syncing));
+      expect(roomEvent).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    } finally {
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it('installs recovery after its import resolves during a stop and restart', async () => {
+    const loaded = vi.fn();
+    let finish!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.doMock('./threadMentionRecovery', async (original) => {
+      loaded();
+      await loading;
+      return original();
+    });
+    try {
+      const f = await unreadGap();
+      f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      });
+      await f.start();
+      await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
+      f.mx.stopClient();
+      f.failSync();
+      finish();
+      await settle();
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      await f.mx.startClient({ threadSupport: true });
+      await f.deliver([], [], { counts: f.unread.counts, state: false });
+      await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Syncing));
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      expect(loaded).toHaveBeenCalledOnce();
+    } finally {
+      finish();
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it('stops trying the import after three syncing failures', async () => {
+    const attempted = vi.fn();
+    vi.doMock('./threadMentionRecovery', () => {
+      attempted();
+      throw new Error('chunk not available');
+    });
+    try {
+      const f = await unreadGap();
+      await f.start();
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledOnce());
+      const countsOnly = { counts: f.unread.counts, state: false };
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledTimes(2));
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledTimes(3));
+      await f.deliver([], [], countsOnly);
+      await f.deliver([], [], countsOnly);
+      expect(attempted).toHaveBeenCalledTimes(3);
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      expect(f.threadCount()).toBe(4);
+      expect(f.highlight()).toBe(0);
+    } finally {
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it('probes the first unread thread registered after sync without another room event', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [] });
+    await f.deliver([encrypted(ROOT, ME, 2)], [], f.unread);
+    expect(f.room().getThread(ROOT)).toBeNull();
+    expect(f.fetchPage).not.toHaveBeenCalled();
+    f.room().createThread(ROOT, f.find(ROOT), [], false);
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+  });
+
+  it.each([false, true])('bounds the probe (read point on page one: %s)', async (read) => {
+    const f = await unreadGap();
+    f.decryptCopy.mockResolvedValue(undefined);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [f.hidden], next_batch: 'second' })
+      .mockResolvedValueOnce({ chunk: [], next_batch: 'third' })
+      .mockResolvedValueOnce({ chunk: [], next_batch: 'fourth' })
+      .mockResolvedValue({ chunk: [] });
+    await f.start(read ? [threadReceipt(REPLY)] : []);
+    expect(f.fetchPage.mock.calls.map(([, , , , options]) => options?.from)).toEqual(
+      read ? [undefined] : [undefined, 'second', 'third']
+    );
+  });
+
+  it('waits for live sync before loading recovery for a thread from saved sync', async () => {
+    const recover = vi.spyOn(recoveryModule, 'recoverThreadMentions');
+    const f = await fixture(true, savedGap());
+    expect(recover).not.toHaveBeenCalled();
+    expect(f.threadCount()).toBeGreaterThan(0);
+    expect(f.relations).not.toHaveBeenCalled();
+    await f.deliver([], [], { counts: { room: 0, threads: { [ROOT]: 4 } }, state: false });
+    await vi.waitFor(() => expect(f.relations).toHaveBeenCalledOnce());
+  });
+
+  it('recovers a mention privately, leaves the total alone, and clears on another device’s receipt', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden], next_batch: 'older' });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    const announced = vi.fn();
+    f.mx.on(MatrixEventEvent.Decrypted, announced);
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    expect(f.fetchPage).toHaveBeenCalledExactlyOnceWith(ROOM, ROOT, 'm.thread', null, {
+      dir: Direction.Backward,
+      limit: 100,
+      localTimeoutMs: 8000,
+      abortSignal: expect.any(AbortSignal),
+    });
+    expect(f.threadCount()).toBe(4);
+    expect(f.room().findEventById(REPLY)).toBeUndefined();
+    expect(f.room().getThread(ROOT)?.findEventById(REPLY)).toBeUndefined();
+    expect(f.decryptCopy.mock.calls.find(([event]) => event.getId() === REPLY)?.[0].event).not.toBe(
+      f.hidden
+    );
+    expect(announced.mock.calls.every(([event]) => event.getId() !== REPLY)).toBe(true);
+    expect(f.hidden.type).toBe('m.room.encrypted');
+    expect(f.hidden.content).not.toHaveProperty('body');
+    await f.deliver([], [threadReceipt(REPLY)], { counts: f.unread.counts });
+    expect(f.highlight()).toBe(0);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a recovered mention after paging back past the read point until a threaded receipt', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    expect(f.threadCount()).toBe(4);
+
+    await pagePastJoin(f);
+    expect(f.threadCount()).toBe(1);
+    expect(f.highlight()).toBe(1);
+
+    await f.deliver([], [threadReceipt(REPLY)], { counts: f.unread.counts, state: false });
+    expect(f.highlight()).toBe(0);
+    expect(f.threadCount()).toBe(1);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('recovers after a room page lands before the reader chunk loads', async () => {
+    const loading = vi.fn();
+    let load!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    vi.doMock('./threadMentionRecovery', async (original) => {
+      loading();
+      await gate;
+      return original();
+    });
+    try {
+      const f = await unreadGap();
+      f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      });
+      await f.start();
+      await vi.waitFor(() => expect(loading).toHaveBeenCalledOnce());
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      await pagePastJoin(f);
+      load();
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+
+      await f.deliver([], [threadReceipt('$tail')], {
+        counts: { room: 0, threads: { [ROOT]: 0 } },
+        state: false,
+      });
+      expect(f.highlight()).toBe(0);
+      await f.deliver([encrypted('$new-reply', AGENT, 60, inThread)], [], {
+        counts: f.unread.counts,
+        state: false,
+      });
+      // Unread again, but with no new gap, so the old eligibility must not start another read.
+      expect(f.threadCount()).toBe(1);
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+    } finally {
+      load();
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it.each([
+    { registered: true, counts: undefined },
+    { registered: false, counts: { room: 0, threads: { [ROOT]: 0 } } },
+    { registered: false, counts: undefined },
+  ])(
+    'forgets a gap on count-only sync before the reader loads (%j)',
+    async ({ registered, counts }) => {
+      const recover = vi.fn(recoveryModule.recoverThreadMentions);
+      let load!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        load = resolve;
+      });
+      vi.doMock('./threadMentionRecovery', async () => {
+        await gate;
+        return { recoverThreadMentions: recover };
+      });
+      try {
+        const f = await unreadGap();
+        f.fetchPage.mockResolvedValue({ chunk: [] });
+        const events = registered ? gapTail() : [encrypted('$room-tail', ME, 30)];
+        await f.deliver(events, [], f.unread);
+        expect(f.threadCount()).toBe(4);
+        expect(Boolean(f.room().getThread(ROOT))).toBe(registered);
+        await pagePastJoin(f);
+        await f.deliver([], [], { counts, state: false });
+        expect(f.room().serverThreadUnreadNotifications?.[ROOT]?.notification_count ?? 0).toBe(0);
+        // Unread again before the reader loads, with the room still past the read point.
+        f.serverHolds([encrypted(ROOT, ME, 2)]);
+        await f.deliver([encrypted('$new-reply', AGENT, 60, inThread)], [], {
+          counts: f.unread.counts,
+          state: false,
+        });
+        expect(f.room().getThread(ROOT)).not.toBeNull();
+        expect(f.threadCount()).toBe(registered ? 2 : 1);
+        load();
+        await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce());
+        await settle();
+        expect(f.fetchPage).not.toHaveBeenCalled();
+      } finally {
+        load();
+        vi.doUnmock('./threadMentionRecovery');
+      }
+    }
+  );
+
+  it('recovers after a room page lands while another thread holds the reader queue', async () => {
+    const f = await unreadGap();
+    const unblock = holdRelationsPage(f);
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    const other = '$other';
+    try {
+      await f.deliver(
+        [
+          ...gapTail(),
+          encrypted(other, ME, 31),
+          encrypted('$other-tail', AGENT, 50, { rel_type: 'm.thread', event_id: other }),
+        ],
+        [],
+        { ...f.unread, counts: { room: 0, threads: { [ROOT]: 4, [other]: 2 } } }
+      );
+      await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+      expect(f.fetchPage.mock.calls[0]?.[1]).toBe(other);
+      await pagePastJoin(f);
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+      unblock({ chunk: [] });
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      expect(f.fetchPage.mock.calls.map(([, id]) => id)).toEqual([other, ROOT]);
+    } finally {
+      unblock({ chunk: [] });
+    }
+  });
+
+  it('recovers after a room page for a thread previously known only from its server count', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    await f.deliver([encrypted('$room-tail', ME, 30)], [], f.unread);
+    const room = f.room();
+    expect(room.getThread(ROOT)).toBeNull();
+    expect(room.findEventById(ROOT)).toBeUndefined();
+    expect(f.threadCount()).toBe(4);
+    await pagePastJoin(f);
+    expect(f.fetchPage).not.toHaveBeenCalled();
+    room.createThread(ROOT, new MatrixEvent(encrypted(ROOT, ME, 2)), [], false);
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('finds the older hidden mention after a room page and redaction of the newer hit', async () => {
+    const f = await unreadGap();
+    const newer = encrypted('$newer-mention', AGENT, 20, inThread);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [newer, f.hidden] })
+      .mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY || copy.getId() === newer.event_id)
+        await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await pagePastJoin(f);
+    await f.deliver([redactionOf(newer.event_id)], [], { counts: f.unread.counts, state: false });
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await f.deliver([], [threadReceipt(REPLY)], { counts: f.unread.counts, state: false });
+    expect(f.highlight()).toBe(0);
+  });
+
+  it.each([
+    { streamed: false, forked: true },
+    { streamed: true, forked: true },
+    { streamed: true, forked: false },
+  ])(
+    'recovers a pre-gap reply’s mention (streamed: $streamed, forked: $forked)',
+    async ({ streamed, forked }) => {
+      const f = await unreadGap();
+      if (streamed) f.hidden.content['io.mindroom.stream_status'] = 'pending';
+      const content = streamed ? clear[REPLY] : earlierMention;
+      await f.deliver([encrypted(ROOT, ME, 2), f.hidden]);
+      const original = f.find(REPLY);
+      await f.decrypt(original, content);
+      const thread = f.room().getThread(ROOT)!;
+      const before = thread.liveTimeline;
+      expect(thread.events).toContain(original);
+      expect(f.highlight()).toBe(streamed ? 0 : 1);
+
+      // The streaming reply finishes while offline; only the detached read brings the bundled edit.
+      const finish = encrypted('$finish', AGENT, 20, editsReply);
+      finish.content['io.mindroom.stream_status'] = 'completed';
+      const recovered = streamed
+        ? { ...f.hidden, unsigned: { 'm.relations': { 'm.replace': finish } } }
+        : f.hidden;
+      f.fetchPage.mockResolvedValue({ chunk: [recovered] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, content);
+        if (copy.getId() === finish.event_id) await f.decrypt(copy, terminalMention);
+      });
+      const roomBefore = f.room().getLiveTimeline();
+      const latest = encrypted('$after-gap-reply', AGENT, 41, inThread);
+      const unrelated = encrypted('$after-gap-message', AGENT, 40);
+      await f.deliver(forked ? [unrelated, latest] : [unrelated], [], {
+        ...f.unread,
+        state: false,
+      });
+      expect(f.room().getLiveTimeline()).not.toBe(roomBefore);
+      if (forked) {
+        const liveReply = f.find(latest.event_id);
+        await f.decrypt(liveReply, regularReply);
+        expect(thread.liveTimeline).not.toBe(before);
+        expect(thread.events).toContain(liveReply);
+        expect(thread.events.map((event) => event.getId())).not.toContain(REPLY);
+      } else {
+        expect(thread.liveTimeline).toBe(before);
+        expect(thread.events).toContain(original);
+        expect(getFinishingEdit(original)).toBeUndefined();
+      }
+      expect(thread.findEventById(REPLY)).toBe(original);
+      await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    }
+  );
+
+  it.each([false, true])('uses a bundled terminal edit (already read: %s)', async (read) => {
+    const f = await unreadGap();
+    const finish = encrypted('$finish', AGENT, 20, editsReply);
+    f.hidden.unsigned = { 'm.relations': { 'm.replace': finish } };
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, clear[REPLY]);
+      if (copy.getId() === '$finish')
+        await f.decrypt(copy, {
+          ...editContent('completed'),
+          'm.new_content': { ...earlierMention, 'io.mindroom.stream_status': 'completed' },
+        });
+    });
+    await f.start(read ? [threadReceipt('$finish')] : []);
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    await settle();
+    expect(f.highlight()).toBe(read ? 0 : 1);
+    if (!read) {
+      await f.deliver([], [threadReceipt('$finish')], { counts: f.unread.counts });
+      expect(f.highlight()).toBe(0);
+    }
+  });
+
+  it.each([false, true])(
+    'replaces a redacted mention (redaction targets a terminal edit: %s)',
+    async (streamed) => {
+      const f = await unreadGap();
+      const finish = encrypted('$finish', AGENT, 20, editsReply);
+      if (streamed) f.hidden.unsigned = { 'm.relations': { 'm.replace': finish } };
+      f.fetchPage.mockResolvedValueOnce({ chunk: [f.hidden] }).mockResolvedValue({ chunk: [] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, streamed ? clear[REPLY] : earlierMention);
+        if (copy.getId() === '$finish')
+          await f.decrypt(copy, {
+            ...editContent('completed'),
+            'm.new_content': { ...earlierMention, 'io.mindroom.stream_status': 'completed' },
+          });
+      });
+      await f.start();
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      await f.deliver([redactionOf(streamed ? '$finish' : REPLY)], [], { counts: f.unread.counts });
+      await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(2));
+      expect(f.highlight()).toBe(0);
+      await f.deliver([encrypted('$next', AGENT, 50, inThread)], [], { counts: f.unread.counts });
+      expect(f.fetchPage).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('ignores a stale reply in a relations response after its redaction syncs', async () => {
+    const f = await unreadGap();
+    const complete = holdRelationsPage(f);
+    const decrypted = vi.fn();
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() !== REPLY) return;
+      await f.decrypt(copy, earlierMention);
+      decrypted();
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    await f.deliver([redactionOf(REPLY)], [], { counts: f.unread.counts });
+    complete({ chunk: [f.hidden] });
+    await vi.waitFor(() => expect(decrypted).toHaveBeenCalledOnce());
+    expect(f.highlight()).toBe(0);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('drops a hit on a count-only sync that omits the thread', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await f.deliver([], [], { state: false });
+    expect(f.highlight()).toBe(0);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('aborts recovery on live sync after the SDK unregisters a thread', async () => {
+    const f = await unreadGap();
+    const finish = holdRelationsPage(f);
+    try {
+      await f.start();
+      await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+      const signal = f.fetchPage.mock.calls[0]?.[4]?.abortSignal;
+      expect(signal?.aborted).toBe(false);
+      const room = f.room();
+      expect(room.getThread(ROOT)).not.toBeNull();
+      // The SDK no longer lists or returns a thread once it unregisters it.
+      vi.spyOn(room, 'getThreads').mockReturnValue([]);
+      vi.spyOn(room, 'getThread').mockReturnValue(null);
+      await f.deliver([], [], { state: false });
+      expect(signal?.aborted).toBe(true);
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+    } finally {
+      finish({ chunk: [] });
+      await settle();
+    }
+  });
+
+  it('recovers a new mention after the thread is read and its room has another sync gap', async () => {
+    const f = await unreadGap();
+    const later = encrypted('$later-mention', AGENT, 50, inThread);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [f.hidden] })
+      .mockResolvedValueOnce({ chunk: [later] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY || copy.getId() === '$later-mention')
+        await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await f.deliver([], [threadReceipt('$tail')], { counts: { room: 0, threads: { [ROOT]: 0 } } });
+    expect(f.highlight()).toBe(0);
+    expect(f.threadCount()).toBe(0);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+    await f.deliver([encrypted('$later-tail', AGENT, 60, inThread)], [], f.unread);
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    expect(f.fetchPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks a detached copy when its key arrives, without a second request', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, undefined);
+    });
+    await f.start();
+    const getCopy = () => f.decryptCopy.mock.calls.find(([event]) => event.getId() === REPLY)?.[0];
+    await vi.waitFor(() => expect(getCopy()?.isDecryptionFailure()).toBe(true));
+    expect(f.highlight()).toBe(0);
+    await f.decrypt(getCopy()!, earlierMention);
+    expect(f.highlight()).toBe(1);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])(
+    'recovers a late terminal mention (server count reached zero: %s)',
+    async (read) => {
+      const f = await unreadGap();
+      const readReply = encrypted('$read-reply', AGENT, 20, inThread);
+      f.fetchPage.mockResolvedValue({ chunk: read ? [readReply, f.hidden] : [f.hidden] });
+      let detached: MatrixEvent | undefined;
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() !== REPLY) return;
+        detached = copy;
+        await f.decrypt(copy, clear[REPLY]);
+      });
+      await f.start();
+      await vi.waitFor(() => expect(detached?.getClearContent()).toBeTruthy());
+      expect(f.highlight()).toBe(0);
+
+      if (read) {
+        await f.decrypt(f.find('$tail'), { ...regularReply, msgtype: 'm.notice' });
+        await f.deliver([], [threadReceipt(readReply.event_id)], {
+          counts: { room: 0, threads: { [ROOT]: 0 } },
+          state: false,
+        });
+        expect(f.threadCount()).toBe(0);
+        expect(f.fetchPage).toHaveBeenCalledOnce();
+      }
+
+      const finish = encrypted('$finish', AGENT, 40, editsReply);
+      finish.content['io.mindroom.stream_status'] = 'completed';
+      await f.deliver([finish], [], { counts: f.unread.counts, state: false });
+      expect(f.room().findEventById(REPLY)).toBeUndefined();
+      expect(f.room().getThread(ROOT)?.findEventById(REPLY)).toBeUndefined();
+      expect(getFinishingEdit(detached!)).toBe(f.find('$finish'));
+      expect(f.highlight()).toBe(0);
+      await f.decrypt(f.find('$finish'), terminalMention);
+      expect(f.highlight()).toBe(1);
+      expect(f.fetchPage).toHaveBeenCalledTimes(read ? 2 : 1);
+      await f.deliver([], [threadReceipt('$finish')], { counts: f.unread.counts, state: false });
+      expect(f.highlight()).toBe(0);
+      expect(f.fetchPage).toHaveBeenCalledTimes(read ? 2 : 1);
+    }
+  );
+
+  it('keeps the newest effective mention on a page after a partial receipt', async () => {
+    const f = await unreadGap();
+    f.hidden.unsigned = {
+      'm.relations': { 'm.replace': encrypted('$finish', AGENT, 25, editsReply) },
+    };
+    const ordinary = encrypted('$ordinary', AGENT, 20, inThread);
+    f.fetchPage.mockResolvedValue({ chunk: [ordinary, f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, clear[REPLY]);
+      if (copy.getId() === '$ordinary') await f.decrypt(copy, earlierMention);
+      if (copy.getId() === '$finish') await f.decrypt(copy, terminalMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    await f.deliver([], [threadReceipt('$ordinary')], { counts: f.unread.counts, state: false });
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+    expect(f.highlight()).toBe(1);
+    await f.deliver([], [threadReceipt('$finish')], { counts: f.unread.counts, state: false });
+    expect(f.highlight()).toBe(0);
+  });
+
+  it.each([false, true])(
+    'observes push actions after an ordinary edit of a held reply (initial mention: %s)',
+    async (initialMention) => {
+      const f = await fixture(true);
+      stopCounts.push(keepUnopenedThreadEditsShown(f.mx));
+      const highlight = () =>
+        f.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight);
+      await f.deliver([encrypted(ROOT, ME, 2), encrypted(REPLY, AGENT, 10, inThread)]);
+      await f.decrypt(f.find(REPLY), initialMention ? earlierMention : regularReply);
+      expect(highlight()).toBe(Number(initialMention));
+      await f.deliver([encrypted('$edit', AGENT, 20, editsReply)], [], { state: false });
+      await f.decrypt(f.find('$edit'), ordinaryEdit(!initialMention));
+      expect(f.find(REPLY).getContent().body).toBe(
+        initialMention ? regularReply.body : earlierMention.body
+      );
+      expect(highlight()).toBe(Number(initialMention));
+    }
+  );
+
+  it.each([false, true])(
+    'uses an ordinary bundled edit like a freshly decrypted held reply (initial mention: %s)',
+    async (initialMention) => {
+      const content = initialMention ? earlierMention : regularReply;
+      const edit = encrypted('$edit', AGENT, 20, editsReply);
+      const bundle = { 'm.relations': { 'm.replace': edit } };
+      const held = await fixture(true);
+      const original = { ...encrypted(REPLY, AGENT, 10, inThread), unsigned: bundle };
+      await held.deliver([encrypted(ROOT, ME, 2), original]);
+      const applied = held.find(REPLY).replacingEvent();
+      expect(applied?.getId()).toBe('$edit');
+      await held.decrypt(applied!, ordinaryEdit(!initialMention));
+      await held.decrypt(held.find(REPLY), content);
+      const expected = Number(!initialMention);
+      expect(
+        held.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight)
+      ).toBe(expected);
+
+      const detached = await unreadGap();
+      detached.hidden.unsigned = bundle;
+      detached.fetchPage.mockResolvedValue({ chunk: [detached.hidden] });
+      detached.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await detached.decrypt(copy, content);
+        if (copy.getId() === '$edit') await detached.decrypt(copy, ordinaryEdit(!initialMention));
+      });
+      await detached.start();
+      await vi.waitFor(() => expect(detached.fetchPage).toHaveBeenCalledOnce());
+      await settle();
+      expect(detached.room().findEventById(REPLY)).toBeUndefined();
+      expect(detached.highlight()).toBe(expected);
+    }
+  );
+
+  it('finds an older mention behind a provisional hit that an edit removes', async () => {
+    const f = await unreadGap();
+    f.hidden.unsigned = {
+      'm.relations': { 'm.replace': encrypted('$edit', AGENT, 20, editsReply) },
+    };
+    const older = encrypted('$older', AGENT, 5, inThread);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [f.hidden], next_batch: 'older' })
+      .mockResolvedValue({ chunk: [older] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === '$edit') await f.decrypt(copy, undefined);
+      if (copy.getId() === REPLY || copy.getId() === '$older')
+        await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    const edit = f.decryptCopy.mock.calls.find(([copy]) => copy.getId() === '$edit')![0];
+    await f.decrypt(edit, ordinaryEdit(false));
+    expect(f.highlight()).toBe(1);
+    expect(f.fetchPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears a detached mention when its ordinary replacement decrypts later', async () => {
+    const f = await unreadGap();
+    const edit = encrypted('$edit', AGENT, 20, editsReply);
+    f.hidden.unsigned = { 'm.relations': { 'm.replace': edit } };
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      if (copy.getId() === '$edit') await f.decrypt(copy, undefined);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    const copyOf = (id: string) =>
+      f.decryptCopy.mock.calls.find(([event]) => event.getId() === id)![0];
+    expect(copyOf(REPLY).getPushActions()?.tweaks?.highlight).toBe(true);
+    expect(copyOf('$edit').isDecryptionFailure()).toBe(true);
+
+    await f.decrypt(copyOf('$edit'), ordinaryEdit(false));
+    expect(copyOf(REPLY).getContent().body).toBe(regularReply.body);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+    expect(f.highlight()).toBe(0);
+  });
+
+  it('bounds a relations request and retries the SDK local timeout', async () => {
+    const f = await unreadGap();
+    const resume = holdRetryDelay(1000);
+    f.fetchPage
+      .mockRejectedValueOnce(new DOMException('Timed out', 'AbortError'))
+      .mockResolvedValue({ chunk: [] });
+    await f.start();
+    await vi.waitFor(() => expect(resume).toHaveLength(1));
+    expect(f.fetchPage.mock.calls[0]?.[4]).toMatchObject({
+      localTimeoutMs: 8000,
+      abortSignal: expect.any(AbortSignal),
+    });
+    resume[0]!();
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(2));
+  });
+
+  it('retains at most one pending copy when a later page fails and retries', async () => {
+    const f = await unreadGap();
+    const waiting = new Set<MatrixEvent>();
+    vi.spyOn(f.mx, 'getCrypto').mockReturnValue({
+      eventDecryptor: {
+        getEventsPendingRoomKey: () => [...waiting],
+        removeEventFromPendingList: (copy: MatrixEvent) => waiting.delete(copy),
+      },
+    } as unknown as NonNullable<ReturnType<MatrixClient['getCrypto']>>);
+    const rateLimit = new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 5 }, 429);
+    let older = 0;
+    f.fetchPage.mockImplementation(async (_room, _thread, _relation, _type, options) => {
+      if (!options?.from) return { chunk: [f.hidden], next_batch: 'older' };
+      if (++older < 3) throw rateLimit;
+      return { chunk: [] };
+    });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() !== REPLY) return;
+      waiting.add(copy);
+      await f.decrypt(copy, undefined);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(older).toBe(3));
+    expect(waiting.size).toBe(1);
+    const [latest] = waiting;
+    expect(latest?.isDecryptionFailure()).toBe(true);
+    if (latest) await f.decrypt(latest, earlierMention);
+    expect(f.highlight()).toBe(1);
+  });
+
+  it('grows the wait for transient failures and stops retrying until a timeline reset', async () => {
+    const f = await unreadGap();
+    const waits: number[] = [];
+    const timeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      if (delay !== undefined && [1000, 2000, 4000, 8000].includes(delay)) {
+        waits.push(delay);
+        return timeout(callback, 10, ...args);
+      }
+      return timeout(callback, delay, ...args);
+    });
+    f.fetchPage.mockRejectedValue(new MatrixError({ errcode: 'M_UNKNOWN' }, 503));
+    await f.start();
+    await vi.waitFor(() => expect(f.fetchPage.mock.calls.length).toBeGreaterThanOrEqual(4));
+    expect(waits.slice(0, 3)).toEqual([1000, 2000, 4000]);
+    await f.deliver([], [], { counts: f.unread.counts, state: false });
+    expect(f.fetchPage).toHaveBeenCalledTimes(4);
+    f.fetchPage.mockResolvedValue({ chunk: [] });
+    await f.deliver([encrypted('$new-tail', AGENT, 50, inThread)], [], f.unread);
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(5));
+  });
+
+  it('does not fetch in a muted room, even with a stale server count', async () => {
+    const f = await unreadGap();
+    await f.mx.getPushRules();
+    f.mx.pushRules?.global.override?.unshift({
+      rule_id: ROOM,
+      default: false,
+      enabled: true,
+      ...roomMuteRule(ROOM),
+    });
+    await f.start();
+    expect(f.highlight()).toBe(0);
+    expect(f.fetchPage).not.toHaveBeenCalled();
+  });
+
+  it.each(['muted', 'deleted'])('does not retry after the room is %s', async (change) => {
+    const f = await unreadGap();
+    const delay = 1379;
+    const resume = holdRetryDelay(delay);
+    f.fetchPage
+      .mockRejectedValueOnce(
+        new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: delay }, 429)
+      )
+      .mockResolvedValue({ chunk: [] });
+    await f.start();
+    await vi.waitFor(() => expect(resume).toHaveLength(1));
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+
+    if (change === 'muted') {
+      const rule = { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) };
+      await f.deliverPushRules({
+        global: { ...pushRules.global, override: [rule, ...pushRules.global.override] },
+      });
+      expect(isRoomMuted(f.mx.pushRules, ROOM)).toBe(true);
+    } else {
+      f.mx.store.removeRoom(ROOM);
+      f.mx.emit(ClientEvent.DeleteRoom, ROOM);
+    }
+    resume[0]!();
+    await settle();
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('uses one request across streaming edits, then one more after a room timeline reset', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [] });
+    await f.start();
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    for (const i of [1, 2, 3]) {
+      const edit = encrypted(`$stream-${i}`, AGENT, 30 + i, { ...editsReply, event_id: '$tail' });
+      edit.content['io.mindroom.stream_status'] = 'streaming';
+      // eslint-disable-next-line no-await-in-loop -- edits arrive in separate syncs
+      await f.deliver([edit], [], { counts: { room: 0, threads: { [ROOT]: 4 + i } } });
+    }
+    expect(f.fetchPage).toHaveBeenCalledTimes(1);
+    await f.deliver([encrypted('$new-tail', AGENT, 50, inThread)], [], f.unread);
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(2));
+  });
+
+  it('honors a rate limit before any queued thread or retry starts', async () => {
+    const f = await unreadGap();
+    f.fetchPage
+      .mockRejectedValueOnce(
+        new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 600 }, 429)
+      )
+      .mockResolvedValue({ chunk: [] });
+    const second = '$second';
+    await f.deliver(
+      [
+        encrypted(ROOT, ME, 2),
+        encrypted(second, ME, 3),
+        encrypted('$second-tail', AGENT, 20, { rel_type: 'm.thread', event_id: second }),
+        encrypted('$tail', AGENT, 30, inThread),
+      ],
+      [],
+      { ...f.unread, counts: { room: 0, threads: { [ROOT]: 4, [second]: 2 } } }
+    );
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    expect(f.fetchPage.mock.calls[0]?.[1]).toBe(ROOT);
+    f.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    await settle();
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(3), 2000);
+  });
+
+  it('holds the client queue on a rate limit that exhausts the failing thread', async () => {
+    const f = await unreadGap();
+    const delay = 1379;
+    const resume = holdRetryDelay(delay);
+    const second = '$second';
+    let tries = 0;
+    f.fetchPage.mockImplementation(async (_room, thread) => {
+      if (thread !== ROOT) return { chunk: [] };
+      throw new MatrixError(
+        { errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: ++tries === 4 ? delay : 5 },
+        429
+      );
+    });
+    await f.deliver(
+      [
+        encrypted(ROOT, ME, 2),
+        encrypted(second, ME, 3),
+        encrypted('$second-tail', AGENT, 20, { rel_type: 'm.thread', event_id: second }),
+        encrypted('$tail', AGENT, 30, inThread),
+      ],
+      [],
+      { ...f.unread, counts: { room: 0, threads: { [ROOT]: 4, [second]: 2 } } }
+    );
+    await vi.waitFor(() => expect(tries).toBe(4));
+    const requested = () => f.fetchPage.mock.calls.map(([, thread]) => thread);
+    expect(requested()).toEqual([ROOT, ROOT, ROOT, ROOT]);
+    expect(resume).toHaveLength(1);
+    resume[0]!();
+    await vi.waitFor(() => expect(requested()).toEqual([ROOT, ROOT, ROOT, ROOT, second]));
+  });
+
+  it('discards an in-flight response on client close', async () => {
+    const f = await unreadGap();
+    const finish = holdRelationsPage(f);
+    await f.start();
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    closeClient(f.mx);
+    expect(f.fetchPage.mock.calls[0]?.[4]?.abortSignal?.aborted).toBe(true);
+    finish({ chunk: [f.hidden] });
+    await settle();
+    expect(f.decryptCopy.mock.calls.every(([event]) => event.getId() !== REPLY)).toBe(true);
+    expect(f.highlight()).toBe(0);
   });
 });
