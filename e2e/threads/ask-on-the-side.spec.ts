@@ -9,6 +9,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { bounds, expectPageZoom } from '../helpers/hitAreas';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
   allowActiveRunsState,
   allowBackgroundJobsState,
@@ -160,6 +161,7 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   const askAction = action(page);
   await expect(askAction).toBeVisible();
   await shot(page, 'desktop-light-action');
+  await yieldShot(page, 'desktop');
   if (process.env.ASK_SIDE_SHOTS) {
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(page.locator('[data-theme-kind="dark"]').first()).toBeVisible();
@@ -478,6 +480,155 @@ test('keeps an encrypted fork draft in memory until reload', async ({ page }) =>
   expect(await stored()).toContain('An ordinary follow-up');
 });
 
+const yieldShot = async (page: Page, name: string) => {
+  const dir = process.env.ASK_SIDE_YIELD_SHOTS;
+  if (dir) await page.screenshot({ path: join(dir, `${name}.png`) });
+};
+
+// The English pill misses Ask by 1px at 100%; 110% is the next Page Zoom step.
+for (const [locale, zoom, lessLabel, fullLabel, askLabel, jumpLabel] of [
+  ['en', 110, 'Show less', 'Show full message', 'Ask on the side', 'Jump to Latest'],
+  [
+    'fr',
+    100,
+    'Afficher moins',
+    'Afficher le message complet',
+    'Poser une question dans un chat à côté',
+    'Accéder au plus récent',
+  ],
+] as const) {
+  test.describe(`sticky Show less (${locale}, ${zoom}%)`, () => {
+    test.use({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+    test('yields while Ask shows and folds after dismissal', async ({ page }) => {
+      test.setTimeout(240_000);
+      const { owner, roomId, rootId, replyId, agentMessage } = await setup(page, false, () =>
+        page.evaluate(
+          ({ locale, zoom }) => {
+            localStorage.setItem('i18nextLng', locale);
+            const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+            localStorage.setItem('settings', JSON.stringify({ ...settings, pageZoom: zoom }));
+          },
+          { locale, zoom }
+        )
+      );
+      if (zoom === 100) await expect(page.locator('html')).toHaveCSS('font-size', '16px');
+      else await expectPageZoom(page, zoom);
+      const tall = await sendRoomMessage(
+        homeserver,
+        owner.accessToken,
+        roomId,
+        replyTo(
+          rootId,
+          Array.from(
+            { length: 24 },
+            (_, i) => `Note ${i + 1}: Check the moisture in every pot before watering.`
+          ).join('\n\n')
+        )
+      );
+      const latest = await agentMessage(replyTo(rootId, 'Check the shade screens.'));
+      const thread = parent(page);
+      await expect(body(thread, latest)).toBeInViewport();
+      const more = row(thread, tall).getByRole('button', { name: fullLabel, exact: true });
+      const less = row(thread, tall).locator('[data-message-disclosure-toggle]');
+      await more.tap({ timeout: 10_000 });
+      const scroller = thread.locator('[data-message-scrollport]');
+      await scroller.evaluate((el) => el.scrollTo(0, 0));
+      const jump = thread.getByRole('button', { name: jumpLabel, exact: true });
+      await expect(jump).toBeVisible();
+      await expect(thread.locator('[data-room-dock]')).toHaveText('');
+      await expect(less).toHaveAccessibleName(lessLabel);
+      await expect(less).toBeInViewport();
+      const initial = await bounds(less);
+      const ask = thread.getByRole('button', { name: askLabel, exact: true });
+      await selectBody(body(thread, replyId));
+      await expect(ask).toBeVisible();
+      const [askBox, lessBox, jumpBox] = await Promise.all([
+        bounds(ask),
+        bounds(less),
+        bounds(jump),
+      ]);
+      console.log(`sticky ${locale} ${zoom}%`, { ask: askBox, less: lessBox, jump: jumpBox });
+      expect(jumpBox.left).toBeGreaterThan(270);
+      expect(lessBox).toEqual(initial);
+      const left = Math.max(askBox.left, lessBox.left);
+      const right = Math.min(askBox.right, lessBox.right);
+      const top = Math.max(askBox.top, lessBox.top);
+      const bottom = Math.min(askBox.bottom, lessBox.bottom);
+      expect(left).toBeLessThan(right);
+      expect(top).toBeLessThan(bottom);
+      expect(
+        await less.evaluate(
+          (button, { x, y }) =>
+            document.elementsFromPoint(x, y).some((hit) => button.contains(hit)),
+          { x: (left + right) / 2, y: (top + bottom) / 2 }
+        ),
+        'the sticky pill must not be hit-testable under Ask'
+      ).toBe(false);
+      await expect(less).toBeHidden();
+      if (locale === 'en' && process.env.ASK_SIDE_YIELD_SHOTS) {
+        await yieldShot(page, 'phone-light');
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await expect(page.locator('[data-theme-kind="dark"]').first()).toBeVisible();
+        await yieldShot(page, 'phone-dark');
+        await page.emulateMedia({ colorScheme: 'light' });
+      }
+      // Dismiss by tapping outside Ask; Escape has its own focus-composer shortcut.
+      await body(thread, tall).tap({ position: { x: 160, y: 80 }, timeout: 10_000 });
+      await expect(ask).toHaveCount(0);
+      await expect(less).toBeVisible();
+      expect(await bounds(less)).toEqual(initial);
+      if (locale === 'en') await yieldShot(page, 'show-less-restored');
+      await less.tap({ timeout: 10_000 });
+      await expect(more).toBeVisible();
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+    });
+  });
+}
+
+test.describe('in a landscape keyboard pane', () => {
+  test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+  test('keeps Ask inside the 98px keyboard band', async ({ context, page }) => {
+    test.setTimeout(240_000);
+    await standInVisualViewport(context);
+    // With its details collapsed, the banner leaves the center of this keyboard band free.
+    const { replyId } = await setup(page, false, () =>
+      page.evaluate(() => {
+        const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+        localStorage.setItem(
+          'settings',
+          JSON.stringify({ ...settings, threadBannerCollapsed: true })
+        );
+      })
+    );
+    const thread = parent(page);
+    const area = thread.locator('[data-room-area]');
+    await composer(thread).tap();
+    await expect(composer(thread)).toBeFocused();
+    await selectBody(body(thread, replyId));
+    const ask = action(page);
+    await expect(ask).toBeVisible();
+    await page.evaluate(() => window.__setKeyboardViewport?.(98, 0, 'resize'));
+    await expect.poll(async () => (await bounds(area)).height).toBe(98);
+    const [pane, box, editor, banner] = await Promise.all([
+      bounds(area),
+      bounds(ask),
+      bounds(composer(thread)),
+      bounds(thread.locator('[data-thread-header-banner]')),
+    ]);
+    console.log('keyboard', { pane, ask: box, editor, banner });
+    const touchReach = Math.max(0, (44 - box.height) / 2);
+    expect(box.top - touchReach, 'Ask starts inside the keyboard pane').toBeGreaterThanOrEqual(
+      pane.top
+    );
+    expect(box.bottom + touchReach).toBeLessThanOrEqual(pane.bottom);
+    expect(box.left).toBeGreaterThanOrEqual(pane.left);
+    expect(box.right).toBeLessThanOrEqual(pane.right);
+    await ask.tap({ timeout: 10_000 });
+    await expect(page).toHaveURL((url) => url.searchParams.get('forkAt') === replyId);
+    await expect(composer(thread).locator('blockquote')).toHaveText(streamText);
+  });
+});
+
 async function setupScrollableThread(page: Page, prepare?: () => Promise<void>) {
   const fixture = await setup(page, false, prepare);
   let latest = fixture.replyId;
@@ -499,6 +650,49 @@ async function setupScrollableThread(page: Page, prepare?: () => Promise<void>) 
   };
   return { ...fixture, thread, latest, selectOlder };
 }
+
+test('lets expanded jobs take a hit through the Ask lane', async ({ page }) => {
+  test.setTimeout(240_000);
+  const { owner, agent, roomId, rootId, thread, selectOlder } = await setupScrollableThread(page);
+  await allowBackgroundJobsState(homeserver, owner.accessToken, roomId);
+  await sendStateEvent(
+    homeserver,
+    agent.accessToken,
+    roomId,
+    'io.mindroom.background_jobs',
+    agent.userId,
+    {
+      jobs: Array.from({ length: 6 }, (_, i) => ({
+        job_id: `watering-${i}`,
+        thread_id: rootId,
+        kind: 'tool',
+        tool: `water_ferns_${i}`,
+        status: 'running',
+        requester_id: owner.userId,
+        started_at: new Date().toISOString(),
+      })),
+    }
+  );
+  const jobs = thread.locator('[data-jobs-bar]');
+  await jobs.getByRole('button', { name: /6 background jobs/ }).click();
+  await expect(jobs).toHaveAttribute('data-jobs-bar', 'expanded');
+  await selectOlder();
+  const ask = action(page);
+  await expect(ask).toBeVisible();
+  const [box, bar] = await Promise.all([bounds(ask), bounds(jobs)]);
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  console.log('jobs stacking', { ask: box, bar });
+  expect(y).toBeGreaterThan(bar.top);
+  expect(y).toBeLessThan(bar.bottom);
+  expect(
+    await jobs.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), {
+      x,
+      y,
+    }),
+    'jobs must take the overlapping hit'
+  ).toBe(true);
+});
 
 async function expectSeparate(ask: Locator, jump: Locator, phone: boolean) {
   const [a, j] = await Promise.all([ask.boundingBox(), jump.boundingBox()]);
@@ -540,7 +734,8 @@ for (const phone of [false, true]) {
         await setupScrollableThread(page);
       const jump = thread.getByRole('button', { name: 'Jump to Latest', exact: true });
       const ask = action(page);
-      const press = (control: Locator) => (phone ? control.tap() : control.click());
+      const press = (control: Locator) =>
+        phone ? control.tap({ timeout: 10_000 }) : control.click({ timeout: 10_000 });
       const showBoth = async () => {
         await selectOlder();
         await expect(jump).toBeVisible();
@@ -569,7 +764,9 @@ for (const phone of [false, true]) {
         await page.screenshot({ path: join(shots, 'desktop-jump-hidden.png') });
       }
 
-      // Full-width jobs lift the jump control back into the center, including on a phone.
+      // Full-width jobs lift Jump into the center. Park the mouse away from the new
+      // bar so it stays folded; the expanded bar intentionally takes overlapping hits.
+      if (!phone) await page.mouse.move(0, 0);
       await allowBackgroundJobsState(homeserver, owner.accessToken, roomId);
       await sendStateEvent(
         homeserver,
@@ -591,7 +788,9 @@ for (const phone of [false, true]) {
           ],
         }
       );
-      await expect(thread.locator('[data-jobs-bar]')).toBeVisible();
+      const jobs = thread.locator('[data-jobs-bar]');
+      await expect(jobs).toBeVisible();
+      await expect(jobs).toHaveAttribute('data-jobs-bar', '');
       await showBoth();
       await expectSeparate(ask, jump, phone);
       await press(ask);
