@@ -567,7 +567,7 @@ describe('the side panels of a room', () => {
     state.inView = <ChatUiActionButton event={event} />;
     const showRoom = await renderRoom();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Members', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Members' }));
     expect(navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread', undefined, {
       state: { roomDestination: true },
     });

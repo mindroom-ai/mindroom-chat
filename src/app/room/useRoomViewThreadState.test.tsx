@@ -348,7 +348,7 @@ describe('useRoomViewThreadState', () => {
   it('rekeys a destination permalink without bumping it or losing its temporary view', () => {
     const { rerender } = mountThreadState({
       threadId: '$reply',
-      locationState: { roomDestination: true },
+      locationState: { roomDestination: true, returnToOrigin: true },
     });
     resolvedThreadRoot.current = '$root';
     rerender();
@@ -356,7 +356,7 @@ describe('useRoomViewThreadState', () => {
     expect(rekeyRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', '$root');
     expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM_ID, '$root', undefined, {
       replace: true,
-      state: { roomDestination: true },
+      state: { roomDestination: true, returnToOrigin: true, phoneNavDrawerClosed: true },
     });
   });
 
@@ -389,7 +389,7 @@ describe('useRoomViewThreadState', () => {
     joinedRooms.list = [room, other];
     const { current } = mountThreadState({
       threadId: '$elsewhere',
-      locationState: { roomDestination: true },
+      locationState: { roomDestination: true, openedFromOutside: true },
     });
 
     act(() => current().handleThreadLoadError('$elsewhere'));
@@ -398,7 +398,11 @@ describe('useRoomViewThreadState', () => {
       '!other:example.org',
       '$elsewhere',
       undefined,
-      { replace: true, preserveOverviewOrigin: true, state: { roomDestination: true } }
+      {
+        replace: true,
+        preserveOverviewOrigin: true,
+        state: { roomDestination: true, openedFromOutside: true },
+      }
     );
   });
 
@@ -999,6 +1003,21 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     expect(enterLiveRoomPeek).not.toHaveBeenCalled();
     expect(navigation.navigatePath).not.toHaveBeenCalled();
     expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the destination room when a restored link has no recorded source', () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    vi.spyOn(historyStack, 'historyAt').mockReturnValue(historyStack.emptyHistoryStack);
+    const { current } = mountThreadState({
+      threadId: '$thread',
+      locationState: { roomDestination: true, returnToOrigin: true },
+    });
+
+    act(() => current().handleExitThread());
+    expect(back).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomFocusEvent).toHaveBeenCalledWith(ROOM_ID, '$thread', {
+      replace: true,
+    });
   });
 
   it('cancelled back and forward drags leave route navigation and lastExitedThreadAtom untouched', async () => {

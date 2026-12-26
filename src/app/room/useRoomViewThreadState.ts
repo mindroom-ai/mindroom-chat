@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UNSAFE_LocationContext } from 'react-router-dom';
+import { isRecord } from '../lib/isRecord';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
@@ -52,10 +53,14 @@ import {
 } from '../routes/roomNavigateState';
 import {
   currentHistoryLocation,
+  DESTINATION_RETURN_STATE,
+  historyAt,
   historyPageOf,
+  isDestinationReturnState,
   isRoomDestinationState,
   isSpaceThreadsPage,
   isThreadOverviewPage,
+  OPENED_FROM_OUTSIDE_STATE,
   previousHistoryOrigin,
   requestOverviewCardReturn,
   RETURN_TO_ROOM_STATE,
@@ -254,16 +259,23 @@ export const useRoomViewThreadState = ({
   // back to that entry (on native iOS and in the iOS home screen app, the origin
   // path replaces the thread instead); from anywhere else (Activity, search, another room's link),
   // `toRoom` puts the room in the thread's place, so the browser's back still returns to where the
-  // thread was opened from.
+  // thread was opened from. An explicit destination return instead restores the source entry.
   const locationContext = useContext(UNSAFE_LocationContext);
   const location = locationContext?.location;
   const navigationType = locationContext?.navigationType;
   const locationKey = location?.key;
   const locationState: unknown = location?.state;
   // Replacing a thread's address with its canonical room or root is still the same visit.
-  const destinationState = isRoomDestinationState(locationState)
-    ? ROOM_DESTINATION_STATE
-    : undefined;
+  const destinationState = useMemo(() => {
+    if (!isRoomDestinationState(locationState)) return undefined;
+    return {
+      ...ROOM_DESTINATION_STATE,
+      ...(isDestinationReturnState(locationState) && DESTINATION_RETURN_STATE),
+      ...(isRecord(locationState) &&
+        locationState.openedFromOutside === true &&
+        OPENED_FROM_OUTSIDE_STATE),
+    };
+  }, [locationState]);
 
   const resolveThreadExit = useCallback(
     (rendering = false) => {
@@ -276,10 +288,17 @@ export const useRoomViewThreadState = ({
       const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
       const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
       const activeSessionId = getActiveSession()?.sessionId;
+      const account = activeSessionId ?? sessionId;
+      const stack =
+        location && destinationState && isDestinationReturnState(destinationState)
+          ? historyAt(location, account, navigationType)
+          : undefined;
+      const source = stack?.entries[stack.index - 1];
+      const returnsToDestinationSource = !!source && source.sessionId === account;
       const validateTarget = (target?: RoomThreadExitTarget) =>
         target?.roomId === roomId &&
         threadIds.includes(target.threadId) &&
-        (target.sessionId === undefined || target.sessionId === (activeSessionId ?? sessionId))
+        (target.sessionId === undefined || target.sessionId === account)
           ? target
           : undefined;
       const currentTarget = validateTarget(historyExitTarget);
@@ -341,15 +360,27 @@ export const useRoomViewThreadState = ({
         returnsToRoom,
         returnsToOverview,
         returnsToSpaceThreads,
+        returnsToDestinationSource,
       };
     },
-    [effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
+    [destinationState, effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
   );
 
   const leaveThread = useCallback(
     (toRoom: () => void, byKey?: true) => {
-      const { exitTarget, origin, originPath, returnsToRoom, returnsToOverview } =
-        resolveThreadExit();
+      const {
+        exitTarget,
+        origin,
+        originPath,
+        returnsToDestinationSource,
+        returnsToRoom,
+        returnsToOverview,
+      } = resolveThreadExit();
+      if (returnsToDestinationSource) {
+        // Keep the original entry's URL, state, and composer rather than reconstructing a route.
+        window.history.back();
+        return;
+      }
       // The room itself (with no thread open in it) or the All Threads overview that opened it.
       if (!originPath || (!returnsToRoom && !returnsToOverview)) {
         toRoom();
@@ -412,8 +443,15 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originPeekFocus, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
-      resolveThreadExit();
+    const {
+      originPeekFocus,
+      returnsToDestinationSource,
+      returnsToRoom,
+      returnsToOverview,
+      returnsToSpaceThreads,
+    } = resolveThreadExit();
+    // The destination's live timeline is not the source; use the neutral swipe backdrop.
+    if (returnsToDestinationSource) return null;
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }
@@ -557,6 +595,7 @@ export const useRoomViewThreadState = ({
 
   const previousThreadForSwipe = () => {
     if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
+    if (resolveThreadExit().returnsToDestinationSource) return undefined;
     const session = getActiveSession()?.sessionId ?? sessionId;
     const frame = resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, session);
     if (frame && isAllThreadsEventRemoved(session, frame.roomId, frame.threadId)) return undefined;

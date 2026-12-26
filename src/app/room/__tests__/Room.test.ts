@@ -6,7 +6,8 @@ import { Capacitor } from '@capacitor/core';
 import type { ClientConfig } from '../../config/useClientConfig';
 import type { CanvasListEntry } from '../../canvas/canvasIndexStore';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
-import { ROOM_VIEW_MODES } from '../../navigation/roomViewMode';
+import { isRecord } from '../../lib/isRecord';
+import { ROOM_VIEW_MODES, type RoomViewMode } from '../../navigation/roomViewMode';
 import { markRoomAndThreadsAsRead, markThreadAsRead } from '../../notifications/readReceipts';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -24,6 +25,7 @@ type MockRoomViewProps = {
   eventId?: string;
   focusEventInRoom?: boolean;
   threadId?: string;
+  viewOverride?: { viewMode: RoomViewMode };
   forkAt?: string;
   crossRoomFork?: { sourceRoom: { roomId: string }; threadId: string; forkAt: string };
   onThreadLoadError?: (threadId: string) => void;
@@ -88,6 +90,7 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
     },
     roomState: {
       viewMode: 'threaded',
+      locationState: null as unknown,
       setViewMode: vi.fn((mode: string) => {
         roomState.viewMode = mode;
       }),
@@ -232,7 +235,7 @@ vi.mock('react-router-dom', () => ({
     search: roomState.search,
     hash: '',
     key: 'entry',
-    state: null,
+    state: roomState.locationState,
   }),
   useSearchParams: () => [new URLSearchParams(roomState.search)],
 }));
@@ -414,6 +417,7 @@ describe('Room', { timeout: 30_000 }, () => {
 
   afterEach(() => {
     roomState.viewMode = 'threaded';
+    roomState.locationState = null;
     roomState.setViewMode.mockClear();
     roomState.activateUiAction = undefined;
     roomState.uiProbe = undefined;
@@ -1648,7 +1652,7 @@ describe('Room', { timeout: 30_000 }, () => {
     await act(async () => renderer!.unmount());
   });
 
-  it('opens a historical UI action from classic view in its originating thread', async () => {
+  it('opens a historical UI action in its thread without persisting a change from Classic', async () => {
     roomState.viewMode = 'classic';
     roomState.clientConfig = {
       mindroom: { computers: { apiUrl: 'https://computer.example.org' } },
@@ -1669,12 +1673,21 @@ describe('Room', { timeout: 30_000 }, () => {
       renderer = create(testRoom());
     });
     await act(async () => roomState.activateUiAction?.(makeUiEvent()));
-    expect(roomState.setViewMode).toHaveBeenCalledWith('threaded');
-    expect(navigateRoomThreadMock).toHaveBeenCalledWith(room.roomId, '$thread');
+    expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(
+      room.roomId,
+      '$thread',
+      undefined,
+      { state: { roomDestination: true } }
+    );
+    const navigation: unknown = navigateRoomThreadMock.mock.lastCall?.[3];
+    if (!isRecord(navigation)) throw new Error('Expected thread navigation options');
+    roomState.locationState = navigation.state;
     roomState.search = '?threadId=%24thread';
     roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
     await act(async () => renderer!.update(testRoom()));
     expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(roomState.roomViewProps?.viewOverride?.viewMode).toBe('threaded');
+    expect(roomState.setViewMode).not.toHaveBeenCalled();
     expect(roomState.computerPanelProps).toMatchObject({
       requestedAgent: { userId: '@mindroom_helper:example.org' },
       threadId: '$thread',

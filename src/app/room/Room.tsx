@@ -1,4 +1,7 @@
-import { pendingRoomDestinationAtom, useDestinationNavigator } from '../navigation/destinationContext';
+import {
+  pendingRoomDestinationAtom,
+  useDestinationNavigator,
+} from '../navigation/destinationContext';
 import { destinationReasonKey, type DestinationBinding } from '../destinations/destinationRegistry';
 import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
 import { useRoomDestinations } from './useRoomDestinations';
@@ -16,7 +19,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
-import { useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box } from 'folds';
@@ -1123,7 +1126,8 @@ function RoomContent() {
     const panel = panels.find((candidate) => candidate.id === id);
     if (!panel?.show) return;
     if (shown?.id !== id) {
-      if ('id' in panel.destination)
+      // The header already gates sub-agents; incoming destinations still check conversation runs.
+      if (id !== 'subagents' && 'id' in panel.destination)
         destinations.open({ destination: panel.destination.id, source: { roomId, threadId } });
       else request(id, panel.show);
     } else if (folded) setLayout(id, 'beside');
