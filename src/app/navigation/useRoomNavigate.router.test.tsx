@@ -281,7 +281,13 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
     'Open B ID in A room': () => navigateRoomThread(ROOM, OTHER_THREAD, REPLY, { replace: true }),
     'Resolve B with A ID': () => navigateRoomThread(OTHER_ROOM, THREAD, REPLY, { replace: true }),
     'Link to B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, internalLink),
+    'Link to room message': () => navigateRoom(OTHER_ROOM, '$plain-message', internalLink),
+    'Link to B root by event': () => navigateRoom(OTHER_ROOM, OTHER_THREAD, internalLink),
     'Link to B reply': () => navigateRoom(OTHER_ROOM, REPLY, internalLink),
+    'Resolve B root': () =>
+      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true }),
+    'Jump to B reply from room': () =>
+      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, { replace: true }),
     'Resolve B reply': () =>
       navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, {
         replace: true,
@@ -375,8 +381,8 @@ describe('native iOS thread link history', () => {
     expect(getRoomThreadExitTargetFromHistoryState(window.history.state)?.exitPath).toBe(
       getHomeRoomPath(ROOM)
     );
-    click('Link to B reply');
-    click('Resolve B reply');
+    click('Link to B root by event');
+    click('Resolve B root');
     expect(previous()[0]?.threadId).toBe(THREAD);
     click('Open B fresh');
     expect(previous()).toEqual([]);
@@ -388,6 +394,7 @@ describe('native iOS thread link history', () => {
     ['Link to B', 'Open B ID in A room'],
     ['Link to B reply', 'Open B ID in A room'],
     ['Link to B reply', 'Open B fresh'],
+    ['Link to room message', 'Jump to B reply from room'],
   ])('does not carry a link visit through %s then %s', (link, open) => {
     const previous = openHops('ios');
     click(link);

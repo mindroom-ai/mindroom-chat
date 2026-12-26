@@ -51,7 +51,10 @@ import {
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
-import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
+import {
+  isAllThreadsEventRemoved,
+  loadLatestCachedThreadEvents,
+} from '../event-store/cache/eventRepository';
 import {
   bumpRecentThread,
   rekeyRecentThread,
@@ -108,6 +111,7 @@ vi.mock('../threads/useThreadRootEvent', () => ({
 // What this room's event cache holds of a thread: its root and its rows.
 const cachedPage = vi.hoisted(() => ({ rootEvent: undefined, events: [] as unknown[] }));
 vi.mock('../event-store/cache/eventRepository', () => ({
+  isAllThreadsEventRemoved: vi.fn(() => false),
   loadLatestCachedThreadEvents: vi.fn(async () => ({ ...cachedPage })),
 }));
 const viewMode = vi.hoisted(() => ({ current: 'compact' }));
@@ -151,6 +155,7 @@ afterEach(() => {
   document.body.replaceChildren();
   resolvedThreadRoot.current = undefined;
   summaries.clear();
+  vi.mocked(isAllThreadsEventRemoved).mockReset();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -1003,6 +1008,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     'not a Space',
     'not filling',
     'left mid-swipe',
+    'deleted in cache mid-swipe',
   ])('handles a previous thread that is %s', async (status) => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
@@ -1055,8 +1061,14 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     const [fallback, , options] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
     const scene = options?.begin?.({ dirSign: 1, axisSign: 1 });
     const preview = document.querySelector('[data-thread-swipe-preview]');
-    expect(preview?.textContent).toBe(usable || status === 'left mid-swipe' ? 'Root' : undefined);
+    expect(preview?.textContent).toBe(usable || status.endsWith('mid-swipe') ? 'Root' : undefined);
     if (status === 'left mid-swipe') membership.mockReturnValue('leave');
+    if (status === 'deleted in cache mid-swipe') {
+      vi.mocked(isAllThreadsEventRemoved).mockImplementation(
+        (sessionId, roomId, threadId) =>
+          sessionId === target.sessionId && roomId === target.roomId && threadId === target.threadId
+      );
+    }
     act(() => scene!.commit());
     scene!.cleanup(true);
     completeLiveSlideHandoff();

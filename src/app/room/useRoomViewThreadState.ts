@@ -92,7 +92,10 @@ import {
   isConfirmedMatrixEventId,
   isLocalEchoEventId,
 } from '../event-store/threads/threadRouteUtils';
-import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
+import {
+  isAllThreadsEventRemoved,
+  loadLatestCachedThreadEvents,
+} from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -547,8 +550,10 @@ export const useRoomViewThreadState = ({
 
   const previousThreadForSwipe = () => {
     if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
-    const activeSession = getActiveSession()?.sessionId ?? sessionId;
-    return resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, activeSession);
+    const session = getActiveSession()?.sessionId ?? sessionId;
+    const frame = resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, session);
+    if (frame && isAllThreadsEventRemoved(session, frame.roomId, frame.threadId)) return undefined;
+    return frame;
   };
   const swipeBack = (fallback = handleExitThread) => {
     const previous = previousThreadForSwipe();

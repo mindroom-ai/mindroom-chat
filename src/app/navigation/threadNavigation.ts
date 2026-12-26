@@ -449,7 +449,9 @@ export const navigateToRoomThread = ({
     const sessionId = getSessionId();
     let state: unknown = nextOpts?.state;
     const previous = frames[0];
-    if (sameRoom && routerOpts?.replace && !routedId && previous) {
+    const routedEventId = decodeRouteParam(source.pathname.split('/')[3] ?? '');
+    const settlesEvent = !!routedEventId && routedEventId === (eventId ?? threadId);
+    if (sameRoom && routerOpts?.replace && !routedId && previous && settlesEvent) {
       // A room-event link records its source before knowing whether it was a reply jump.
       state =
         previous.roomId === roomId &&
