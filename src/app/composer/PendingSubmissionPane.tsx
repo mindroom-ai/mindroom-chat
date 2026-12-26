@@ -154,6 +154,7 @@ export function PendingSubmissionPane({
         className={classNames(
           css.Pane,
           css.RowPane,
+          items.length > 0 ? css.FileRowPane : css.TextRowPane,
           uploadCss.UploadBoard,
           inline && uploadCss.UploadBoardInline
         )}

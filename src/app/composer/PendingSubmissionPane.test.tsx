@@ -43,6 +43,7 @@ describe('PendingSubmissionPane', () => {
         [
           css.Pane,
           css.RowPane,
+          css.TextRowPane,
           uploadCss.UploadBoard,
           ...(inline ? [uploadCss.UploadBoardInline] : []),
         ].join(' ')
