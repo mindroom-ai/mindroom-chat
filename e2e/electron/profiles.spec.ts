@@ -137,6 +137,69 @@ test('the Separate apps dialog keeps Close and New separate app in view at 150% 
   }
 });
 
+test('Manage accounts keeps its actions reachable at 150% zoom', async () => {
+  const mock = await startMockMatrixServer([], { userId: JADE, otherUserId: OPAL });
+  const desktop = await launchDesktop();
+  const { app, page } = desktop;
+  try {
+    const registry = createProfileRegistry(desktop.userData);
+    const baseUrl = mock.baseUrl;
+    const sessions = [JADE, OPAL, '@ruby:localhost'].map((userId, i): StoredSession => ({
+      userId,
+      baseUrl,
+      sessionId: createSessionId(baseUrl, userId),
+      deviceId: 'E2EDEVICE',
+      accessToken: `account-${i}`,
+      lastUsedAt: 3 - i,
+    }));
+    registry.locked(() => {
+      const data = registry.read();
+      sessions.slice(1).forEach(({ userId }, i) => {
+        data.profiles.push({
+          id: `app-${i}`,
+          name: `App ${i + 1}`,
+          icon: { kind: 'preset', preset: 'teal' },
+          openOnLaunch: false,
+          account: { userId, baseUrl },
+        });
+      });
+      registry.write(data);
+    });
+    await page.evaluate((sessions) => {
+      localStorage.setItem(
+        'mindroom_multi_account_store',
+        JSON.stringify({ version: 1, sessions, activeSessionId: sessions[0]?.sessionId })
+      );
+    }, sessions);
+    await dismissWelcomeOverlays(page);
+    await page.reload();
+    await waitForLoggedInShell(page);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(700, 480);
+    });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '150%';
+    });
+    await chooseFromAccountMenu(page, 'Manage accounts');
+    const dialog = page.getByRole('dialog', { name: 'Accounts', exact: true });
+    const separateApps = dialog.getByRole('button', { name: 'Separate apps…' });
+    const close = dialog.getByRole('button', { name: 'Close' });
+    const warning = dialog.getByText(/check its encrypted messages before removing this copy/);
+    await expect(warning).toHaveCount(2);
+    await expect(separateApps).toBeInViewport({ ratio: 1 });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await expect(warning.last()).not.toBeInViewport({ ratio: 1 });
+    await warning.last().scrollIntoViewIfNeeded();
+    await expect(warning.last()).toBeInViewport({ ratio: 1 });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await expect(separateApps).toBeInViewport({ ratio: 1 });
+    await separateApps.click();
+    await expect(page.getByRole('dialog', { name: 'Separate apps' })).toBeVisible();
+  } finally {
+    await desktop.close().finally(() => mock.close());
+  }
+});
+
 test('Manage Accounts opens during same-document navigation', async () => {
   const { app, page, close } = await launchDesktop({ offline: true });
   try {

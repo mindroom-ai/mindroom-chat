@@ -1,5 +1,7 @@
+import { Fragment } from 'react';
 import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { SheetScrollArea } from '../../ui/DialogChrome';
 import { KitButton } from '../../ui/kit/Button';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -26,6 +28,12 @@ type AccountSwitcherProps = {
   onAddAccount?: () => void;
   onClose: () => void;
 };
+
+const buttonLabel = (label: string) => (
+  <Text as="span" size="B300">
+    {label}
+  </Text>
+);
 
 function AccountRow({
   account,
@@ -72,21 +80,15 @@ function AccountRow({
       <Box gap="200" wrap="Wrap">
         {active ? (
           <KitButton onClick={onOpenSettings}>
-            <Text as="span" size="B300">
-              {t('accountSwitcher.openSettings')}
-            </Text>
+            {buttonLabel(t('accountSwitcher.openSettings'))}
           </KitButton>
         ) : (
           <>
             <KitButton tone="primary" fill="Soft" onClick={() => onSwitchAccount(session)}>
-              <Text as="span" size="B300">
-                {t('accountSwitcher.switch')}
-              </Text>
+              {buttonLabel(t('accountSwitcher.switch'))}
             </KitButton>
             <KitButton tone="critical" fill="None" onClick={() => onRemoveAccount(session)}>
-              <Text as="span" size="B300">
-                {t('accountSwitcher.removeFromDevice')}
-              </Text>
+              {buttonLabel(t('accountSwitcher.removeFromDevice'))}
             </KitButton>
           </>
         )}
@@ -104,43 +106,47 @@ function AccountRow({
 export function AccountSwitcher({
   accounts,
   error,
-  onOpenSettings,
-  onSwitchAccount,
-  onRemoveAccount,
   onAddAccount,
   onClose,
+  ...accountActions
 }: AccountSwitcherProps) {
   const { t } = useTranslation();
-  const { profiles, list } = useDesktopProfiles(desktopBridge());
+  const desktop = desktopBridge();
+  const { profiles, list } = useDesktopProfiles(desktop);
+  const ScrollArea = desktop ? SheetScrollArea : Fragment;
+  const maxBlockSize = desktop
+    ? 'calc(100dvb - 2rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))'
+    : undefined;
   return (
-    <Box direction="Column" gap="200" style={{ padding: config.space.S400 }}>
-      {/* The heading names the dialog. */}
-      <Text as="h2" size="H4" style={{ margin: 0 }}>
-        {t('accountSwitcher.title')}
-      </Text>
-      <Text size="T300" priority="300">
-        {t('accountSwitcher.description')}
-      </Text>
-      {error && (
-        <Text size="T200" role="alert">
-          {error}
-        </Text>
-      )}
-      {accounts.map((account) => (
-        <AccountRow
-          key={account.session.sessionId}
-          account={account}
-          accountNote={
-            profiles && desktopAccountApp(list?.profiles, profiles.currentId, account.session)
-              ? t('featureUi.desktopProfiles.accountCopy')
-              : undefined
-          }
-          onOpenSettings={onOpenSettings}
-          onSwitchAccount={onSwitchAccount}
-          onRemoveAccount={onRemoveAccount}
-        />
-      ))}
-      <Box gap="200" wrap={profiles ? 'Wrap' : undefined} justifyContent="End">
+    <Box direction="Column" gap="200" style={{ padding: config.space.S400, maxBlockSize }}>
+      <ScrollArea>
+        <Box direction="Column" gap="200">
+          <Text as="h2" size="H4" style={{ margin: 0 }}>
+            {t('accountSwitcher.title')}
+          </Text>
+          <Text size="T300" priority="300">
+            {t('accountSwitcher.description')}
+          </Text>
+          {error && (
+            <Text size="T200" role="alert">
+              {error}
+            </Text>
+          )}
+          {accounts.map((account) => (
+            <AccountRow
+              key={account.session.sessionId}
+              account={account}
+              accountNote={
+                profiles && desktopAccountApp(list?.profiles, profiles.currentId, account.session)
+                  ? t('featureUi.desktopProfiles.accountCopy')
+                  : undefined
+              }
+              {...accountActions}
+            />
+          ))}
+        </Box>
+      </ScrollArea>
+      <Box gap="200" wrap={profiles ? 'Wrap' : undefined} justifyContent="End" shrink="No">
         {profiles && (
           <KitButton onClick={({ currentTarget }) => openDesktopProfiles(currentTarget)}>
             {t('featureUi.desktopProfiles.manage')}
@@ -148,16 +154,10 @@ export function AccountSwitcher({
         )}
         {onAddAccount && (
           <KitButton tone="primary" onClick={onAddAccount}>
-            <Text as="span" size="B300">
-              {t('accountSwitcher.addAccount')}
-            </Text>
+            {buttonLabel(t('accountSwitcher.addAccount'))}
           </KitButton>
         )}
-        <KitButton onClick={onClose}>
-          <Text as="span" size="B300">
-            {t('accountSwitcher.close')}
-          </Text>
-        </KitButton>
+        <KitButton onClick={onClose}>{buttonLabel(t('accountSwitcher.close'))}</KitButton>
       </Box>
     </Box>
   );
