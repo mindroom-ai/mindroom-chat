@@ -23,7 +23,7 @@ type TimelineWindow = {
   followEnd: boolean;
   classic?: boolean;
   awaitingAudits?: readonly MatrixEvent[];
-  /** Pending status at commit, before echoes can clear it on the same event objects. */
+  /** Rows still pending when read, before echoes can clear that on the same event objects. */
   pending?: readonly MatrixEvent[];
   /** Stable outside neighbors of pending boundaries. */
   beforePendingStart?: MatrixEvent;
