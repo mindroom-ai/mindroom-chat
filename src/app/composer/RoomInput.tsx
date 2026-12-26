@@ -1458,7 +1458,8 @@ export function RoomInput({
       }
       if (matchesHotkey(sendHotkey, keyEvent)) {
         event.preventDefault();
-        void handleSend();
+        // A held key may have activated a button before focus moved to the composer.
+        if (!keyEvent.repeat) void handleSend();
       }
     },
     [autocompleteMenuOpen, editor, handleSend, isComposing, onAiEditKeyDown, sendHotkey]

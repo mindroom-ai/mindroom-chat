@@ -10,6 +10,7 @@ import {
 } from '../helpers/disposableAccounts';
 import { matrixFetch, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
+import { deferred } from '../helpers/threadHistory';
 
 const PLUGIN = resolve('src/app/plugins/__fixtures__/example-plugin');
 const PANEL_LINK = 'https://example.org/panel-items/composer-example';
@@ -74,9 +75,14 @@ test('a plugin appends to the main thread draft without sending and loses access
     const append = panel.getByRole('button', { name: 'Append review notes' });
     await expect(append).toBeVisible();
     await append.focus();
-    await page.keyboard.press('Enter');
-    await expect(panel.getByRole('status')).toHaveText('Notes added to the draft');
-    await expect(composer).toBeFocused();
+    await page.keyboard.down('Enter');
+    try {
+      await expect(panel.getByRole('status')).toHaveText('Notes added to the draft');
+      await expect(composer).toBeFocused();
+      await page.keyboard.down('Enter');
+    } finally {
+      await page.keyboard.up('Enter');
+    }
     await expect(paragraphs).toHaveText([DRAFT, ...NOTES]);
     await expect
       .poll(() =>
@@ -100,8 +106,8 @@ test('a plugin appends to the main thread draft without sending and loses access
     };
     expect(await messages()).toHaveLength(2);
     // The local echo owns the earlier text even while its request is still pending.
-    const submitted = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
+    const submitted = deferred<void>();
+    const release = deferred<void>();
     await page.route(
       '**/send/m.room.message/**',
       async (route) => {
