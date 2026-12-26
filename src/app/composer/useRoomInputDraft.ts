@@ -1,6 +1,7 @@
 import { useStore } from 'jotai';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { createEditor, Editor, Transforms } from 'slate';
+import { HistoryEditor } from 'slate-history';
 import {
   createParagraphElement,
   isEmptyEditor,
@@ -8,7 +9,8 @@ import {
   resetEditorHistory,
   withInlineElements,
 } from '../editor/utils';
-import { restoreTextToDraft, roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
+import { getSafeLocalStorage } from '../lib/safeLocalStorage';
+import { getMsgDraftStorageKey, roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
 
 // The drafts mounted composers show, each counted once per composer.
 const shownDrafts = new Map<string, number>();
@@ -85,10 +87,25 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
     (text: string) => {
       if (activeRef.current?.editor !== editor || activeRef.current.atom !== draftAtom)
         return false;
-      // Slate's change notification can still be queued for the latest typing.
+      // The mounted atom does not see another tab's writes. Check before saving anything.
+      const saved = store.get(draftAtom);
+      try {
+        const stored = getSafeLocalStorage()?.getItem(getMsgDraftStorageKey(draftKey));
+        if (stored !== (saved.length ? JSON.stringify(saved) : null)) return false;
+      } catch {
+        return false;
+      }
+      const paragraphs = text.split(/\r\n?|\n/).map(createParagraphElement);
+      const insert = () =>
+        Editor.withoutNormalizing(editor, () => {
+          if (editor.children.length && isEmptyEditor(editor))
+            Transforms.removeNodes(editor, { at: [0] });
+          Transforms.insertNodes(editor, paragraphs, { at: [editor.children.length] });
+          Transforms.select(editor, Editor.end(editor, []));
+        });
+      if (HistoryEditor.isHistoryEditor(editor)) HistoryEditor.withNewBatch(editor, insert);
+      else insert();
       saveDraft();
-      restoreTextToDraft(store, draftKey, text.split(/\r\n?|\n/).map(createParagraphElement));
-      Transforms.select(editor, Editor.end(editor, []));
       return true;
     },
     [draftAtom, draftKey, editor, saveDraft, store]

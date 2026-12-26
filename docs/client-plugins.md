@@ -75,8 +75,8 @@ It is undefined outside the room page or without a confirmed, writable main thre
 It does not target a kept thread or a thread shown inside a plugin.
 Call it in response to a user action.
 It appends the text as paragraphs, preserving newlines and code fences without converting `@room` or user IDs into mentions.
-It never sends the draft; the user can edit it and send it through the normal composer.
-A callback for a thread, room, or session that is no longer current returns `false`, as does a call with blank text or while the composer cannot safely accept text (for example, during dictation, an AI edit, or a send in progress).
+It never sends the draft; the user can undo the append, edit the draft, and send it through the normal composer.
+A callback for a thread, room, or session that is no longer current returns `false`, as does a call with blank text or while the composer cannot safely accept text (for example, during dictation, an AI edit, or if another tab changed the saved draft).
 
 #### Thread titles and resolution
 

@@ -973,6 +973,8 @@ export function RoomInput({
     sessions,
   });
 
+  // A normal Send may wait for paste files before it reads the live editor.
+  const awaitingSendPastes = useRef(new Set<{ draft: string }>());
   const submit = useCallback(
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       if (passive) return;
@@ -1137,7 +1139,13 @@ export function RoomInput({
       if (voiceOnly) return;
       if (settled !== true) {
         if (modelChange) return refuseModelSend();
-        if (!(await settled)) return;
+        const wait = { draft: textKey };
+        awaitingSendPastes.current.add(wait);
+        try {
+          if (!(await settled)) return;
+        } finally {
+          awaitingSendPastes.current.delete(wait);
+        }
       }
       if (
         approvedDraftChanged() ||
@@ -1385,24 +1393,18 @@ export function RoomInput({
   // rejects for a caller that awaits it. Without a mode picked from the Send button's menu, the
   // message takes the one the Chats settings name. `waited`: held for its thread's root till now.
   const askBlocked = !!ask && !ask.canSend();
-  // A press may await paste preparation or delegation before the pending Send UI appears.
-  const sendsInFlight = useRef(new Set<{ draft: string }>());
   const handleSend = useCallback(
     (explicitMode?: MidTurnMode, waited = false, options?: SubmitOptions) => {
       if (ask && !ask.canSend()) return Promise.resolve();
       clearAiEdit();
-      const send = { draft: textKey };
-      sendsInFlight.current.add(send);
-      const sending = submit(explicitMode, waited, options).finally(() => {
-        sendsInFlight.current.delete(send);
-      });
+      const sending = submit(explicitMode, waited, options);
       sending.catch((error: unknown) => {
         // eslint-disable-next-line no-console
         console.warn('[room-input] could not send the message', error);
       });
       return sending;
     },
-    [ask, clearAiEdit, submit, textKey]
+    [ask, clearAiEdit, submit]
   );
 
   const canAppendNow = useLatestRef(
@@ -1414,9 +1416,8 @@ export function RoomInput({
       !aiEdit.isActive() &&
       !submitPending &&
       !sessions.joinedSendPending &&
-      !sessions.hasInFlightSend() &&
       !store.get(pendingUploadSendsAtom).has(textKey) &&
-      ![...sendsInFlight.current].some((send) => send.draft === textKey)
+      ![...awaitingSendPastes.current].some((wait) => wait.draft === textKey)
   );
   useImperativeHandle(
     draftAppendRef,

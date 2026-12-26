@@ -154,7 +154,7 @@ export const useShownThread = (): string | undefined =>
  * Appends plain text to the main thread's draft, with the caret at the end, without sending it.
  * Undefined without a confirmed, writable main thread composer, including during a fork draft.
  * The callback returns false without changing the draft if its target is no longer current,
- * the composer is busy, or the text is blank.
+ * the composer cannot safely accept text, or the text is blank.
  */
 export const useAppendToShownThread = (): ((text: string) => boolean) | undefined =>
   useContext(PluginPanelControlsContext)?.appendToShownThread;

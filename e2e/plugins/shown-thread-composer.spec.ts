@@ -66,6 +66,7 @@ test('a plugin appends to the main thread draft without sending and loses access
     await page.goto(`${roomPath}?threadId=${encodeURIComponent(root)}`);
     const column = page.getByTestId('thread-column');
     const composer = column.locator('[data-editable-name="RoomInput"]');
+    const paragraphs = composer.locator(':scope > [data-slate-node="element"]');
     const panel = page.getByRole('region', { name: 'Example panel', exact: true });
     await expect(composer).toBeVisible({ timeout: 60_000 });
     await composer.fill(DRAFT);
@@ -76,10 +77,7 @@ test('a plugin appends to the main thread draft without sending and loses access
     await page.keyboard.press('Enter');
     await expect(panel.getByRole('status')).toHaveText('Notes added to the draft');
     await expect(composer).toBeFocused();
-    await expect(composer.locator(':scope > [data-slate-node="element"]')).toHaveText([
-      DRAFT,
-      ...NOTES,
-    ]);
+    await expect(paragraphs).toHaveText([DRAFT, ...NOTES]);
     await expect
       .poll(() =>
         composer.evaluate((el) => {
@@ -101,7 +99,7 @@ test('a plugin appends to the main thread draft without sending and loses access
       return chunk.filter(({ type }) => type === 'm.room.message').map(({ content }) => content);
     };
     expect(await messages()).toHaveLength(2);
-    // The submit keeps ownership of this draft until its request settles.
+    // The local echo owns the earlier text even while its request is still pending.
     const submitted = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await page.route(
@@ -116,8 +114,10 @@ test('a plugin appends to the main thread draft without sending and loses access
     try {
       await column.getByRole('button', { name: 'Send message', exact: true }).click();
       await submitted.promise;
+      await expect(composer.locator('[data-slate-string]')).toHaveCount(0);
       await append.click();
-      await expect(panel.getByRole('status')).toHaveText('Draft append refused');
+      await expect(panel.getByRole('status')).toHaveText('Notes added to the draft');
+      await expect(paragraphs).toHaveText(NOTES);
     } finally {
       release.resolve();
     }
@@ -132,8 +132,8 @@ test('a plugin appends to the main thread draft without sending and loses access
       expect.objectContaining({ body: 'Plan a moss garden' }),
     ]);
 
-    const unsent = 'Leave this draft alone.';
-    await composer.fill(unsent);
+    await expect(paragraphs).toHaveText(NOTES);
+
     await panel.getByRole('button', { name: 'Hold draft callback' }).click();
     await expect(panel.getByRole('status')).toHaveCount(0);
     // Tombstone the room without navigating away, so the plugin still holds the old command.
@@ -150,14 +150,13 @@ test('a plugin appends to the main thread draft without sending and loses access
     expect(await messages()).toHaveLength(3);
     // The retained thread draft must not have changed while no composer was mounted.
     const stored = await page.evaluate(
-      (text) =>
-        Object.keys(localStorage)
-          .filter((key) => key.startsWith('roomInputDraft:'))
-          .map((key) => localStorage.getItem(key))
-          .filter((value) => value?.includes(text)),
-      unsent
+      ({ userId, roomId, root }) =>
+        localStorage.getItem(`roomInputDraft:${JSON.stringify([userId, roomId, root])}`),
+      { userId: user.userId, roomId, root }
     );
-    expect(stored).toEqual([JSON.stringify([{ type: 'paragraph', children: [{ text: unsent }] }])]);
+    expect(stored).toBe(
+      JSON.stringify(NOTES.map((text) => ({ type: 'paragraph', children: [{ text }] })))
+    );
   } finally {
     await context.close();
     await server.close();

@@ -1,8 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
-import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { canSendMessageInRoom } from '../matrix/room';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -20,7 +18,6 @@ export const useShownThreadComposer = (room: Room, threadId: string | undefined)
   const client = useMatrixClient();
   const sessionId = useActiveSession()?.sessionId;
   const userId = client.getSafeUserId();
-  const roomMode = useRoomThreadMode(room.roomId, !!threadId);
   const [mounted, setMounted] = useState<{ owner: object; append: Append }>();
   const mainThreadDraftRef = useCallback(
     (append: Append | null) => {
@@ -34,7 +31,6 @@ export const useShownThreadComposer = (room: Room, threadId: string | undefined)
           getActiveSession()?.sessionId === sessionId &&
           client.getUserId() === userId &&
           isJoinedRoom(room) &&
-          getRoomThreadMode(room) !== 'room' &&
           canSendMessageInRoom(room, userId) &&
           isThreadRouteReady(room, threadId) &&
           resolveCanonicalThreadRootId(room, threadId) === threadId &&
@@ -53,7 +49,6 @@ export const useShownThreadComposer = (room: Room, threadId: string | undefined)
     !!threadId &&
     !!sessionId &&
     sessionId === createSessionId(client.getHomeserverUrl(), userId) &&
-    roomMode !== 'room' &&
     isJoinedRoom(room) &&
     canSendMessageInRoom(room, userId) &&
     !isPendingLocalEchoThreadRoot(room, threadId);

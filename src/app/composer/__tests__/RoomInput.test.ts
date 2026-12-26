@@ -306,6 +306,8 @@ vi.mock('slate', async (importOriginal) => {
 vi.mock('slate-react', () => ({
   ReactEditor: {
     focus: vi.fn(),
+    isMounted: () => true,
+    isComposing: () => false,
   },
 }));
 
@@ -1266,6 +1268,7 @@ const createRoomInputTree = (
     sdkLifetime?: boolean;
     passive?: boolean;
     fileDropContainerRef?: React.RefObject<HTMLElement | null>;
+    draftAppendRef?: React.ComponentProps<typeof RoomInput>['draftAppendRef'];
   }
 ) => {
   const input = React.createElement(RoomInput, {
@@ -1286,6 +1289,7 @@ const createRoomInputTree = (
     onRestoreDestination: props?.onRestoreDestination,
     top: props?.top,
     ask: props?.ask,
+    draftAppendRef: props?.draftAppendRef,
   });
   const composer = props?.pendingPane
     ? React.createElement(PendingRoomInput, { context: props.pendingPane.context, input })
@@ -4436,6 +4440,37 @@ describe('RoomInput', () => {
     });
 
     renderer.unmount();
+  });
+
+  it('can append to the next draft while the previous reply is awaiting the server', async () => {
+    stubDraftStorage();
+    const editor = createSlateEditor();
+    const draftAppendRef = createRef<(text: string) => boolean>();
+    const { renderer, store } = await renderRoomInput(createStore(), {
+      threadId: '$thread',
+      editor: editor as never,
+      draftAppendRef,
+    });
+    const send = createDeferred<{ event_id: string }>();
+    mxState.sendMessage.mockReturnValueOnce(send.promise);
+    editorOutputState.plainText = 'Earlier reply';
+    editor.children = [{ type: 'paragraph', children: [{ text: 'Earlier reply' }] }];
+    editorMocks.resetEditor.mockImplementationOnce(() => {
+      editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
+    });
+    await submitComposer();
+
+    editor.children = [{ type: 'paragraph', children: [{ text: 'Next reply' }] }];
+    editorOutputState.emptyEditor = false;
+    await act(async () => expect(draftAppendRef.current?.('Next review note')).toBe(true));
+    await act(async () => send.resolve({ event_id: '$sent' }));
+    expect(sentBodies()).toEqual(['Earlier reply']);
+    const atom = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, '$thread'));
+    expect(store.get(atom)).toEqual([
+      { type: 'paragraph', children: [{ text: 'Next reply' }] },
+      { type: 'paragraph', children: [{ text: 'Next review note' }] },
+    ]);
+    act(() => renderer.unmount());
   });
 
   it('keeps newer composer text and reply context when an earlier send succeeds', async () => {

@@ -644,7 +644,7 @@ describe('the main thread composer command', () => {
     expect(append).toBeUndefined();
   });
 
-  it.each(['fork draft', 'tombstone', 'power level', 'membership', 'room-only mode'])(
+  it.each(['fork draft', 'tombstone', 'power level', 'membership'] as const)(
     'revokes a captured command on %s without touching the parent draft',
     async (change) => {
       await renderRoom('$thread');
@@ -666,11 +666,6 @@ describe('the main thread composer command', () => {
         case 'membership':
           state.membership = 'leave';
           break;
-        default:
-          state.roomState.set(
-            'io.mindroom.thread_mode',
-            new MatrixEvent({ content: { mode: 'room' } })
-          );
       }
       // Live Matrix permissions can change before React commits the next render.
       if (change !== 'fork draft') expect(captured?.('Refused before render')).toBe(false);
@@ -681,6 +676,15 @@ describe('the main thread composer command', () => {
       expect(store.get(draftFor())).toEqual([createParagraphElement('Draft before review')]);
     }
   );
+
+  it('keeps the main thread composer writable in room reply mode', async () => {
+    state.roomState.set('io.mindroom.thread_mode', new MatrixEvent({ content: { mode: 'room' } }));
+    await renderRoom('$thread');
+    await act(async () => expect(append?.('Review notes')).toBe(true));
+    expect(store.get(draftFor())).toEqual(
+      ['Draft before review', 'Review notes'].map(createParagraphElement)
+    );
+  });
 
   it('rejects callbacks from the previous thread, room, or account', async () => {
     await renderRoom('$thread');
