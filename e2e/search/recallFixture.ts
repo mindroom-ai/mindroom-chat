@@ -70,6 +70,12 @@ export async function setupRecallFixture(
   let usedAuthorization = false;
   let down = false;
   let rejectFetch = false;
+  let refusedKeywordQueries = 0;
+  const rejectRequest = (input: string[]) => {
+    if ((rejectFetch || down) && input.length === 1 && input[0] === 'solstice-retry')
+      refusedKeywordQueries++;
+    return rejectFetch;
+  };
   const embed = (input: string[], authenticated: boolean) => {
     calls.push(input);
     usedAuthorization ||= authenticated;
@@ -91,10 +97,6 @@ export async function setupRecallFixture(
     otherDisplayName: 'Writer',
     handleRequest: (request, response, url, cors) => {
       if (request.method === 'POST' && url.pathname === LOOPBACK_PATH) {
-        if (rejectFetch) {
-          response.destroy();
-          return true;
-        }
         let body = '';
         request.setEncoding('utf8');
         request.on('data', (chunk: string) => {
@@ -103,6 +105,10 @@ export async function setupRecallFixture(
         request.on('end', () => {
           try {
             const { input } = JSON.parse(body) as { input: string[] };
+            if (rejectRequest(input)) {
+              response.destroy();
+              return;
+            }
             const result = embed(input, !!request.headers.authorization);
             response.writeHead(result.status, { ...cors, 'Content-Type': 'application/json' });
             response.end(JSON.stringify(result.json));
@@ -223,6 +229,7 @@ export async function setupRecallFixture(
         { sessionId, roomId: RECALL_ROOM, events: old, path }
       ),
     madeAuthenticatedEmbeddingRequest: () => usedAuthorization,
+    refusedKeywordQueries: () => refusedKeywordQueries,
     rejectEmbeddings: (reject: boolean) => {
       rejectFetch = reject;
     },
@@ -242,11 +249,11 @@ export async function setupRecallFixture(
           await route.fulfill({ status: 204, headers });
           return;
         }
-        if (rejectFetch) {
+        const { input } = request.postDataJSON() as { input: string[] };
+        if (rejectRequest(input)) {
           await route.abort('failed');
           return;
         }
-        const { input } = request.postDataJSON() as { input: string[] };
         await route.fulfill({ ...embed(input, !!request.headers().authorization), headers });
       });
       return MOCK_ENDPOINT;

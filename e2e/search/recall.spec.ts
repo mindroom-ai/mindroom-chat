@@ -147,6 +147,7 @@ test.describe('phone', () => {
       await expectFocusedReply(page);
       fixture.rejectEmbeddings(true);
       const recovering = await findInHistory(page, 'solstice-retry', true);
+      await expect.poll(fixture.refusedKeywordQueries).toBeGreaterThan(0);
       await expect(
         recovering.getByRole('option').filter({ hasText: ANSWER_EXCERPT })
       ).toBeVisible();
@@ -156,7 +157,9 @@ test.describe('phone', () => {
         'Related'
       );
       fixture.failEmbeddings();
+      const refusedBefore = fixture.refusedKeywordQueries();
       await recovering.getByRole('combobox').fill('solstice-retry');
+      await expect.poll(fixture.refusedKeywordQueries).toBeGreaterThan(refusedBefore);
       await expect(
         recovering.getByRole('option').filter({ hasText: ANSWER_EXCERPT })
       ).toBeVisible();
