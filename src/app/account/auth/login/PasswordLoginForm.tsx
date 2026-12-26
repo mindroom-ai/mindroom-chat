@@ -19,8 +19,6 @@ import {
 } from './loginUtil';
 import { isServerChoiceAllowed } from '../authRouteUtils';
 import { useClientConfig } from '../../../config/useClientConfig';
-import { desktopBridge } from '../../../lib/nativeShell';
-import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../../lib/desktopBridge';
 import { AuthField } from '../AuthField';
 import { SignInAction } from '../styles.css';
 
@@ -44,10 +42,17 @@ type PasswordLoginFormProps = {
   server: string;
   /** The single sign-on the page offers beside the form, named for the hint after a rejection. */
   ssoProviderNames?: string;
+  /** A desktop move username validated against the current profile and homeserver. */
+  moveUserId?: string;
 };
 
 /** Username (or email) and password login at the chosen homeserver. */
-export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: PasswordLoginFormProps) {
+export function PasswordLoginForm({
+  baseUrl,
+  server,
+  ssoProviderNames,
+  moveUserId,
+}: PasswordLoginFormProps) {
   const { t } = useTranslation();
   const [result, setResult] = useState<CustomLoginResponse>();
   const [error, setError] = useState<LoginError>();
@@ -55,9 +60,6 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
   const storeFailed = useLoginComplete(result);
   const clientConfig = useClientConfig();
   const [searchParams] = useSearchParams();
-  const prefilled = desktopBridge()?.profiles
-    ? searchParams.get(DESKTOP_ACCOUNT_LOGIN_PARAM)
-    : null;
   const resetLink = withAddAccountSearchIf(
     getResetPasswordPath(server),
     isAddAccountSearch(searchParams)
@@ -78,7 +80,7 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       // A full Matrix ID may name another homeserver than the one picked above.
       // An unchanged desktop prefill belongs to the homeserver chosen for this move.
       const loginBaseUrl =
-        user === prefilled
+        user === moveUserId
           ? baseUrl
           : await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
               isServerChoiceAllowed(clientConfig, name)
@@ -112,7 +114,7 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
         <TextField
           autoComplete="username"
           name="usernameInput"
-          defaultValue={prefilled ?? undefined}
+          defaultValue={moveUserId}
           required
           size="lg"
         />

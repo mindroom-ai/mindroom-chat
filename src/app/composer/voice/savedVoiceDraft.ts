@@ -76,6 +76,10 @@ const withDraftDb = async <T>(
   }
 };
 
+/** Whether the account has a parked voice message; an unreadable store is not empty. */
+export const hasSavedVoiceDraft = async (userId: string): Promise<boolean> =>
+  (await withDraftDb(async (db) => (await db.getKey('drafts', userId)) !== undefined)) ?? true;
+
 /** Forgets the account's parked voice message. */
 export const clearSavedVoiceDraft = async (userId: string, match?: string): Promise<void> => {
   await withDraftDb((db) => {

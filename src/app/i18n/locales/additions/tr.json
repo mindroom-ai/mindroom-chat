@@ -621,7 +621,7 @@
       "error": "Ayrı uygulamadaki işlem tamamlanamadı. Tekrar deneyin.",
       "openAccount": "Ayrı uygulama olarak aç",
       "openAccountAria": "{{name}} hesabını ayrı uygulama olarak aç",
-      "moving": "Bu hesap, ayrı uygulamasında oturum açıp doğrulama yapana kadar burada kalır.",
+      "moving": "Ayrı uygulamada oturum açıp uygulamayı doğrulayana kadar bu hesap burada kalır. Yerel mesaj anahtarları veya gönderilmemiş içerik nedeniyle burada kalırsa hesabı elle kaldırmadan önce mesaj geçmişini ve taslaklarını kontrol et.",
       "openError": "Ayrı uygulama açılamadı. Tekrar deneyin.",
       "presets": {
         "teal": "Camgöbeği",

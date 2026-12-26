@@ -635,7 +635,7 @@
       "error": "L’action sur l’application distincte n’a pas abouti. Réessayez.",
       "openAccount": "Ouvrir dans une application distincte",
       "openAccountAria": "Ouvrir {{name}} dans une application distincte",
-      "moving": "Ce compte reste ici tant que vous ne vous êtes pas connecté et que vous ne l’avez pas vérifié dans son application distincte.",
+      "moving": "Ce compte reste ici jusqu’à ce que vous vous connectiez dans l’application distincte et la vérifiiez. Si des clés de messages locales ou du contenu non envoyé le retiennent ici, vérifiez l’historique des messages et les brouillons avant de le retirer manuellement.",
       "openError": "Impossible d’ouvrir l’application distincte. Réessayez.",
       "presets": {
         "teal": "Bleu-vert",

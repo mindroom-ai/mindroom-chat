@@ -621,7 +621,7 @@
       "error": "De actie voor de aparte app is niet gelukt. Probeer het opnieuw.",
       "openAccount": "Openen als aparte app",
       "openAccountAria": "{{name}} openen als aparte app",
-      "moving": "Dit account blijft hier totdat je je aanmeldt en het verifieert in de aparte app.",
+      "moving": "Dit account blijft hier totdat je je aanmeldt bij de aparte app en die verifieert. Als het hier blijft door lokale berichtsleutels of niet-verstuurde inhoud, controleer dan je berichtgeschiedenis en concepten voordat je het handmatig verwijdert.",
       "openError": "De aparte app kon niet worden geopend. Probeer het opnieuw.",
       "presets": {
         "teal": "Blauwgroen",

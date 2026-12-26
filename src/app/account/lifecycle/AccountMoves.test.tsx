@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
   DesktopBridge,
@@ -14,6 +15,7 @@ import {
   removeSession,
   setActiveSession,
 } from '../../matrix/session/sessions';
+import { getMsgDraftStorageKey, getRoomInputDraftKey } from '../../composer/roomInputDrafts';
 import { watchDesktopAccountMoves } from './AccountMoves';
 import { logoutStoredSession } from './initMatrix';
 import { canRemoveMovedSession } from './movedSessionSafety';
@@ -145,7 +147,7 @@ it('waits until the source is inactive, then clears the move and never removes a
   expect(reportAccount).toHaveBeenCalledExactlyOnceWith({ ...account, deviceId: 'OLD' });
   expect(checkSafety).not.toHaveBeenCalled();
   putSession(other);
-  await drain();
+  await vi.waitFor(() => expect(finishMove).toHaveBeenCalledExactlyOnceWith('studio'));
   expect(reportAccount).toHaveBeenLastCalledWith({
     userId: other.userId,
     baseUrl: other.baseUrl,
@@ -159,6 +161,47 @@ it('waits until the source is inactive, then clears the move and never removes a
   expect(logoutStoredSession).toHaveBeenCalledOnce();
   expect(finishMove).toHaveBeenCalledOnce();
   expect(getActiveSession()?.userId).toBe(other.userId);
+});
+
+it('keeps a move with a saved draft and can finish when only another account has a draft', async () => {
+  const source = putSource();
+  putSession(other);
+  checkSafety.mockResolvedValue(true);
+  const draftKey = (userId: string) =>
+    getMsgDraftStorageKey(getRoomInputDraftKey(userId, '!room:example.org'));
+  const draft = JSON.stringify([{ type: 'paragraph', children: [{ text: 'Not yet sent' }] }]);
+  localStorage.setItem(draftKey(source.userId), draft);
+  localStorage.setItem(draftKey(other.userId), draft);
+  const { emit, finishMove } = setup();
+  await drain();
+  expect(listSessions()).toContainEqual(source);
+  expect(localStorage.getItem(draftKey(source.userId))).toBe(draft);
+  expect(logoutStoredSession).not.toHaveBeenCalled();
+  expect(finishMove).not.toHaveBeenCalled();
+
+  localStorage.removeItem(draftKey(source.userId));
+  emit({ type: 'window-focus', focused: true });
+  await vi.waitFor(() => expect(finishMove).toHaveBeenCalledExactlyOnceWith('studio'));
+  expect(logoutStoredSession).toHaveBeenCalledExactlyOnceWith(source, { onlyIfInactive: true });
+});
+
+it('rechecks for an unsent message after the crypto check', async () => {
+  const source = putSource();
+  putSession(other);
+  const key = `unsentMessages:${source.userId}`;
+  const message = JSON.stringify([
+    { roomId: '!room:example.org', txnId: 'unsent', content: { body: 'Not yet sent' }, ts: 1 },
+  ]);
+  checkSafety.mockImplementationOnce(async () => {
+    localStorage.setItem(key, message);
+    return true;
+  });
+  const { list, finishMove } = setup();
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(localStorage.getItem(key)).toBe(message);
+  expect(listSessions()).toContainEqual(source);
+  expect(logoutStoredSession).not.toHaveBeenCalled();
+  expect(finishMove).not.toHaveBeenCalled();
 });
 
 it('finishes a matching move with no source and reports null when signed out', async () => {
@@ -231,8 +274,10 @@ it.each([true, false])(
       expect(checkSafety).not.toHaveBeenCalled();
       expect(logoutStoredSession).not.toHaveBeenCalled();
       outgoing.release();
-      await drain();
-      expect(checkSafety).toHaveBeenCalledExactlyOnceWith(source, fresh.deviceId);
+      await vi.waitFor(() =>
+        expect(checkSafety).toHaveBeenCalledExactlyOnceWith(source, fresh.deviceId)
+      );
+      if (safe) await vi.waitFor(() => expect(finishMove).toHaveBeenCalledOnce());
       expect(logoutStoredSession).toHaveBeenCalledTimes(safe ? 1 : 0);
       expect(finishMove).toHaveBeenCalledTimes(safe ? 1 : 0);
     } finally {

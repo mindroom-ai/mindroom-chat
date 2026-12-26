@@ -579,6 +579,13 @@ export const hasDictationJournalRecord = async (sessionId: string): Promise<bool
   return hasLive;
 };
 
+/** Whether the owner has a recording to recover; an unreadable journal is not empty. */
+export const hasCaptureJournal = async (ownerKey: string): Promise<boolean> => {
+  await Promise.all(starts.values());
+  const ids = await withDb((db) => db.getAllKeysFromIndex('recordings', 'userId', ownerKey));
+  return ids?.some((id) => !isTombstoned(id)) ?? true;
+};
+
 /** Removes all persisted journal rows indexed under `ownerKey` (`userId` for voice, `sessionId` for dictation). */
 export const clearCaptureJournal = async (ownerKey: string): Promise<void> => {
   await Promise.all(starts.values());

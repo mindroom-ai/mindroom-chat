@@ -38,13 +38,14 @@ type LoginMethodsProps = {
   baseUrl: string;
   flows: ParsedLoginFlows;
   ssoRedirectUrl: string;
+  moveUserId?: string;
 };
 
 /**
  * The sign-in methods this client offers on the server, after the MindRoom auth policy. Single
  * sign-on comes first: on servers whose accounts are made by it, a password cannot sign anyone in.
  */
-function LoginMethods({ server, baseUrl, flows, ssoRedirectUrl }: LoginMethodsProps) {
+function LoginMethods({ server, baseUrl, flows, ssoRedirectUrl, moveUserId }: LoginMethodsProps) {
   const { t } = useTranslation();
   const { auth } = useClientConfig();
   const passwordDisabled = shouldDisablePasswordLogin(server, auth);
@@ -78,6 +79,7 @@ function LoginMethods({ server, baseUrl, flows, ssoRedirectUrl }: LoginMethodsPr
         <PasswordLoginForm
           baseUrl={baseUrl}
           server={server}
+          moveUserId={moveUserId}
           ssoProviderNames={showSso ? getSsoProviderNames(flows.sso?.providers) : undefined}
         />
       )}
@@ -191,6 +193,7 @@ export function Login() {
               baseUrl={baseUrl}
               flows={parseLoginFlows(loginFlows)}
               ssoRedirectUrl={ssoRedirectUrl}
+              moveUserId={moveUserId}
             />
           )}
         </AuthFlowsLoader>

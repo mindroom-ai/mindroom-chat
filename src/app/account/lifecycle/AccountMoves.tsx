@@ -10,6 +10,10 @@ import {
   listSessions,
   subscribeToSessionStore,
 } from '../../matrix/session/sessions';
+import { hasStoredAccountDrafts } from '../../composer/roomInputDrafts';
+import { hasCaptureJournal } from '../../composer/capture/captureJournal';
+import { hasSavedVoiceDraft } from '../../composer/voice/savedVoiceDraft';
+import { hasUnsentMessages } from '../../matrix/client/unsentMessages';
 import { logoutStoredSession } from './initMatrix';
 import { canRemoveMovedSession } from './movedSessionSafety';
 import { waitForSessionClient } from './sessionClientLifetime';
@@ -63,7 +67,17 @@ export function watchDesktopAccountMoves(bridge: DesktopBridge, profiles: Deskto
         continue;
       await waitForSessionClient(source.sessionId);
       if (stopped || source.sessionId === getActiveSession()?.sessionId) continue;
+      const { userId, sessionId } = source;
+      const hasLocalDraftsOrMessages = () =>
+        hasStoredAccountDrafts(userId) || hasUnsentMessages(userId);
+      if (hasLocalDraftsOrMessages()) continue;
       if (!(await canRemoveMovedSession(source, target.deviceId)) || stopped) continue;
+      const recordings = await Promise.all([
+        hasSavedVoiceDraft(userId),
+        hasCaptureJournal(userId),
+        hasCaptureJournal(sessionId),
+      ]);
+      if (stopped || recordings.some(Boolean)) continue;
       // The other app may have signed out or switched accounts while the request was pending.
       const latest = await profiles.list();
       if (stopped || !latest.ok) continue;
@@ -73,7 +87,8 @@ export function watchDesktopAccountMoves(bridge: DesktopBridge, profiles: Deskto
         current?.moving?.sourceLoginId !== moving.sourceLoginId ||
         !currentTarget ||
         !sameDesktopAccount(currentTarget, target) ||
-        currentTarget.deviceId !== target.deviceId
+        currentTarget.deviceId !== target.deviceId ||
+        hasLocalDraftsOrMessages()
       )
         continue;
       try {

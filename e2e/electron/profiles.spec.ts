@@ -155,6 +155,10 @@ test('desktop profiles isolate instances and live-sync independent native identi
     primary = await launchDesktop({ userData: root, offline: true });
     const { app: primaryApp, page: primaryPage } = primary;
     await expect(primary.page.locator('input[name="serverInput"]')).toBeVisible();
+    // Run the signed-out startup report explicitly so this assertion cannot beat the lazy watcher.
+    expect(
+      await primaryPage.evaluate(() => window.mindroomDesktop?.profiles?.reportAccount(null))
+    ).toEqual({ ok: true, value: undefined });
     expect(fs.existsSync(path.join(root, 'profiles'))).toBe(false);
     expect(await manage(primary.app)).toBe(true);
     const primaryDialog = primary.page.getByRole('dialog', { name: 'Separate apps' });
@@ -645,7 +649,8 @@ for (const state of [
       ).toBeVisible();
       await expect(
         manageAccounts.getByText(
-          'This account stays here until it is signed in and verified in its separate app.'
+          'If local message keys or unsent work keep it here, check your message history and drafts',
+          { exact: false }
         )
       ).toBeVisible();
       const edit = manageAccounts

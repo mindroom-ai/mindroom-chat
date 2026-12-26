@@ -621,7 +621,7 @@
       "error": "Could not complete the separate app action. Try again.",
       "openAccount": "Open as separate app",
       "openAccountAria": "Open {{name}} as a separate app",
-      "moving": "This account stays here until it is signed in and verified in its separate app.",
+      "moving": "This account stays here until you sign in and verify the separate app. If local message keys or unsent work keep it here, check your message history and drafts before removing it manually.",
       "openError": "Could not open the separate app. Try again.",
       "presets": {
         "teal": "Teal",

@@ -55,8 +55,8 @@ async function safeSourceIdentity(
     using identityKeys = machine.identityKeys;
     using ownDeviceKey = identityKeys.ed25519;
     if (ownDeviceKey.toBase64() !== serverDeviceKey) return undefined;
-    // An enabled or even trusted backup isn't proof that every key (including its earliest
-    // message index) is recoverable elsewhere. Never remove a store with keys on that basis.
+    // IndexedDB's backed-up count is not scoped to a backup version. Even a trusted current
+    // backup and a full local count do not prove this backup holds these keys.
     using counts = await machine.roomKeyCounts();
     if (counts.total !== 0) return undefined;
     using user = new UserId(session.userId);

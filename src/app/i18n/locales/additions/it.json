@@ -635,7 +635,7 @@
       "error": "Impossibile completare l’operazione sull’app separata. Riprova.",
       "openAccount": "Apri come app separata",
       "openAccountAria": "Apri {{name}} come app separata",
-      "moving": "Questo account rimane qui finché non accedi e lo verifichi nella sua app separata.",
+      "moving": "Questo account rimane qui finché non accedi all’app separata e la verifichi. Se rimane qui per via di chiavi dei messaggi locali o di contenuti non inviati, controlla la cronologia dei messaggi e le bozze prima di rimuoverlo manualmente.",
       "openError": "Impossibile aprire l’app separata. Riprova.",
       "presets": {
         "teal": "Verde acqua",

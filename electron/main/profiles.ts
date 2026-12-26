@@ -45,11 +45,11 @@ const validMove = (value: unknown): boolean => {
 export const missing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 
-const defaultProfile: DesktopProfileRecord = {
+const defaultProfile = (): DesktopProfileRecord => ({
   id: PRIMARY_PROFILE,
   name: 'Default',
   icon: { kind: 'preset', preset: 'teal' },
-};
+});
 type Registry = { version: 1; revision: number; profiles: DesktopProfileRecord[] };
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, 'utf8'));
 const isSecondaryId = (id: unknown): id is string =>
@@ -191,7 +191,7 @@ export function createProfileRegistry(primaryDir: string) {
   const read = (): Registry => {
     checkDirectory(dir);
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (!stat) return { version: 1, revision: 0, profiles: [defaultProfile] };
+    if (!stat) return { version: 1, revision: 0, profiles: [defaultProfile()] };
     if (!stat.isFile()) throw new Error('Profile registry is not a regular file');
     const value = readJson(file) as Registry;
     if (
@@ -224,7 +224,7 @@ export function createProfileRegistry(primaryDir: string) {
       }
       ids.add(record.id);
     }
-    if (!ids.has(PRIMARY_PROFILE)) value.profiles.unshift(defaultProfile);
+    if (!ids.has(PRIMARY_PROFILE)) value.profiles.unshift(defaultProfile());
     return value;
   };
   const locked = <T>(work: () => T): T => {

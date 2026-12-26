@@ -3,10 +3,12 @@ import { act, create } from 'react-test-renderer';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PasswordLoginForm } from './PasswordLoginForm';
+import { login, resolveMatrixIdHomeserver } from './loginUtil';
 
 vi.mock('./loginUtil', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./loginUtil')>()),
   useLoginComplete: vi.fn(),
+  resolveMatrixIdHomeserver: vi.fn(async () => 'https://resolved.example.org'),
   login: vi.fn(async () => {
     const { LoginError, LoginFailure } = await import('./loginUtil');
     throw new LoginFailure(LoginError.Forbidden);
@@ -14,7 +16,10 @@ vi.mock('./loginUtil', async (importOriginal) => ({
 }));
 vi.mock('../../../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('PasswordLoginForm', () => {
   it('offers the password reset as "Forgot Password?"', () => {
@@ -62,23 +67,47 @@ describe('PasswordLoginForm', () => {
   });
 });
 
-it.each([true, false])(
-  'prefills an editable username only with the desktop bridge (%s)',
-  (desktop) => {
-    vi.stubGlobal('mindroomDesktop', desktop ? { profiles: {} } : undefined);
+it.each(['unmatched move', 'verified move', 'edited move'])(
+  'only an unchanged validated desktop move uses its stored login endpoint: %s',
+  async (mode) => {
+    vi.stubGlobal('mindroomDesktop', { profiles: {} });
+    const userId = '@opal:matrix.example';
+    const baseUrl = 'https://delegated.example.org/api';
+    const moveUserId = mode === 'unmatched move' ? undefined : userId;
+    const submittedUserId = mode === 'edited move' ? '@jade:matrix.example' : userId;
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
         <MemoryRouter initialEntries={['/login/?account=%40opal%3Amatrix.example']}>
-          <PasswordLoginForm baseUrl="https://matrix.example" server="matrix.example" />
+          <PasswordLoginForm baseUrl={baseUrl} server="matrix.example" moveUserId={moveUserId} />
         </MemoryRouter>
       );
     });
     const username = renderer.root.find(
       (node) => node.type === 'input' && node.props.name === 'usernameInput'
     );
-    expect(username.props.defaultValue).toBe(desktop ? '@opal:matrix.example' : undefined);
+    expect(username.props.defaultValue).toBe(moveUserId);
     expect(username.props.value).toBeUndefined();
     expect(username.props.readOnly).toBeFalsy();
+    await act(async () => {
+      renderer.root.findByType('form').props.onSubmit({
+        preventDefault: () => undefined,
+        target: { usernameInput: { value: submittedUserId }, passwordInput: { value: 'invented' } },
+      });
+    });
+    if (mode === 'verified move') {
+      expect(resolveMatrixIdHomeserver).not.toHaveBeenCalled();
+    } else {
+      expect(resolveMatrixIdHomeserver).toHaveBeenCalledWith(
+        submittedUserId,
+        baseUrl,
+        expect.any(Function)
+      );
+    }
+    expect(login).toHaveBeenCalledWith(
+      mode === 'verified move' ? baseUrl : 'https://resolved.example.org',
+      expect.objectContaining({ identifier: { type: 'm.id.user', user: submittedUserId } })
+    );
+    act(() => renderer.unmount());
   }
 );

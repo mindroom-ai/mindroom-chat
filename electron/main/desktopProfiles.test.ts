@@ -328,6 +328,25 @@ function register(activeId: string) {
 
 const sourceLoginId = '964fadbb-47ac-4efa-b66c-e64425e282d3';
 
+it('does not create a profiles directory for the first signed-out primary report', async () => {
+  fs.rmSync(registry.dir, { recursive: true });
+  const primary = register('default');
+  try {
+    await expect(primary.invoke('report-account', null)).resolves.toEqual(ok);
+    expect(fs.existsSync(registry.dir)).toBe(false);
+    await expect(
+      primary.invoke('report-account', { ...studio, deviceId: 'PRIMARY' })
+    ).resolves.toEqual(ok);
+    await expect(primary.invoke('report-account', null)).resolves.toEqual(ok);
+    expect(registry.read().profiles[0]?.account).toBeUndefined();
+    expect(registry.read().revision).toBe(2);
+    fs.rmSync(registry.file);
+    expect(registry.read().profiles[0]?.account).toBeUndefined();
+  } finally {
+    primary.close();
+  }
+});
+
 it('reuses secondary apps by reported account or pending move and does not overwrite their branding', async () => {
   const source = register('default');
   const work = register('work');

@@ -243,13 +243,22 @@ export function createDesktopProfiles(
       refresh();
       return result;
     };
-    handle('desktop:profiles-report-account', mainOwners, parseReportAccount, async (input) =>
-      updateRecord(activeId, (record) => {
+    handle('desktop:profiles-report-account', mainOwners, parseReportAccount, async (input) => {
+      // A fresh, signed-out primary has no account to clear. Taking the lock would create
+      // the profiles directory just to report the implicit default record unchanged.
+      if (
+        input === null &&
+        activeId === PRIMARY_PROFILE &&
+        !fs.lstatSync(registry.dir, { throwIfNoEntry: false })
+      ) {
+        return { ok: true, value: undefined };
+      }
+      return updateRecord(activeId, (record) => {
         if (isDeepStrictEqual(record.account, input ?? undefined)) return false;
         record.account = input ?? undefined;
         return true;
-      })
-    );
+      });
+    });
     handle('desktop:profiles-finish-move', mainOwners, parseId, async (id) =>
       updateRecord(id, (record) => {
         if (record.moving?.from !== activeId) return false;

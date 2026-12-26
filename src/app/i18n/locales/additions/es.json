@@ -635,7 +635,7 @@
       "error": "No se pudo completar la acción en la aplicación separada. Inténtalo de nuevo.",
       "openAccount": "Abrir como aplicación separada",
       "openAccountAria": "Abrir {{name}} como aplicación separada",
-      "moving": "Esta cuenta se queda aquí hasta que inicies sesión y la verifiques en su aplicación separada.",
+      "moving": "Esta cuenta se queda aquí hasta que inicies sesión y verifiques la aplicación separada. Si se queda por las claves de mensajes locales o por contenido sin enviar, revisa el historial de mensajes y los borradores antes de quitarla manualmente.",
       "openError": "No se pudo abrir la aplicación separada. Inténtalo de nuevo.",
       "presets": {
         "teal": "Verde azulado",
