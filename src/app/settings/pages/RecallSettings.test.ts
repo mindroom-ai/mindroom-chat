@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { responseTargetKeys } from '../../lib/mindroomHttp';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import * as recallFeature from '../../search/RecallFeature';
 import { RecallFeature, rememberRecallProvider } from '../../search/RecallFeature';
 import {
   getRecallSettings,
@@ -255,6 +256,28 @@ it('shows the setup hint until approval, not merely until a successful test', as
     expect(view.shows('recall.setupHint')).toBe(false);
     await view.click('recall.meaning');
     expect(view.shows('recall.setupHint')).toBe(false);
+  } finally {
+    view.close();
+  }
+});
+
+it.each([
+  { cause: 'history index', limited: true, cacheLimited: false },
+  { cause: 'meaning cache', limited: false, cacheLimited: true },
+  { cause: 'neither', limited: false, cacheLimited: false },
+])('says when this device limits search: $cause', ({ limited, cacheLimited }) => {
+  const runtime = {
+    history: { coverage: () => ({ rooms: 1, titles: 1, passages: 1, limited }) },
+    meaning: { status: () => ({ count: 1, cacheLimited }) },
+  } as unknown as ReturnType<typeof recallFeature.useRecallRuntime>['runtime'];
+  vi.spyOn(recallFeature, 'useRecallRuntime').mockReturnValue({ runtime } as ReturnType<
+    typeof recallFeature.useRecallRuntime
+  >);
+  const view = mountSettings();
+  try {
+    expect(view.shows('recall.coverage')).toBe(true);
+    expect(view.shows('recall.limited')).toBe(limited || cacheLimited);
+    expect(view.findAlert('recall.limited')).toBeUndefined();
   } finally {
     view.close();
   }

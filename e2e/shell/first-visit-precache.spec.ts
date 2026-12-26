@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext, type Frame, type Page } from '@playw
 import { waitForLoggedInShell } from '../helpers/auth';
 import { buildLoginPath } from '../env';
 import type { RecallWork, RecallWorkResult } from '../../src/app/search/recall.worker';
+import { parseRecallQuery } from '../../src/app/search/recallIndex';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -127,28 +128,31 @@ test('the downloaded-history worker can first run offline after a cold install',
   await page.evaluate(() => caches.delete('mindroom-build-assets'));
   await goOffline(context);
 
-  const result = await page.evaluate(async (url) => {
-    const worker = new Worker(url, { type: 'module' });
-    const send = (work: RecallWork) =>
-      new Promise<RecallWorkResult>((resolve, reject) => {
-        worker.onmessage = ({ data }: MessageEvent<RecallWorkResult>) => resolve(data);
-        worker.onerror = () => reject(new Error('Could not load the downloaded-history worker'));
-        worker.postMessage(work);
-      });
-    try {
-      const added = await send({
-        id: 1,
-        action: 'update',
-        removes: [],
-        puts: [{ key: 'sample', parts: [{ start: 0, text: 'offline garden checklist' }] }],
-      });
-      const found = await send({ id: 2, action: 'search', query: 'garden', titlesOnly: false });
-      return { added, found };
-    } finally {
-      worker.terminate();
-    }
-  }, workerPath);
-  expect(result.added).toEqual({ id: 1, admitted: ['sample'] });
+  const result = await page.evaluate(
+    async ({ url, query }) => {
+      const worker = new Worker(url, { type: 'module' });
+      const send = (work: RecallWork) =>
+        new Promise<RecallWorkResult>((resolve, reject) => {
+          worker.onmessage = ({ data }: MessageEvent<RecallWorkResult>) => resolve(data);
+          worker.onerror = () => reject(new Error('Could not load the downloaded-history worker'));
+          worker.postMessage(work);
+        });
+      try {
+        const added = await send({
+          id: 1,
+          action: 'update',
+          removes: [],
+          puts: [{ key: 'sample', text: 'offline garden checklist', starts: [0], ts: 0 }],
+        });
+        const found = await send({ id: 2, action: 'search', query, titlesOnly: false });
+        return { added, found };
+      } finally {
+        worker.terminate();
+      }
+    },
+    { url: workerPath, query: parseRecallQuery('garden') }
+  );
+  expect(result.added).toEqual({ id: 1, admitted: ['sample'], evicted: [] });
   expect(result.found).toMatchObject({ id: 2, ranks: [{ key: 'sample', start: 0 }] });
 });
 

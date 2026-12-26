@@ -120,9 +120,13 @@ export function createRecallMeaning(
       remember(row);
     };
 
+    const ordered = [...pending.values()].sort(
+      (a, b) => Number(b.kind === 'title') - Number(a.kind === 'title') || b.timestamp - a.timestamp
+    );
     const select = () => {
       const parts: Member[] = [];
-      for (const entry of pending.values()) {
+      for (const entry of ordered) {
+        if (pending.get(entry.key) !== entry) continue;
         if (!guard(entry)) {
           forgetPending(entry);
           continue;
@@ -373,8 +377,6 @@ export function createRecallMeaning(
                 previous: best.filter(({ key }) => eligible(key)),
               })
             )?.scores ?? best;
-        best = best.filter(({ key }) => eligible(key));
-        if (allowed()) publish(best);
       };
       const resident = [...hot.values()];
       const seen = new Set(resident.map((row) => row.key));
@@ -382,23 +384,26 @@ export function createRecallMeaning(
         // eslint-disable-next-line no-await-in-loop
         await score(resident.slice(start, start + 256));
       }
-      if (cacheLimited) return;
-      const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
       try {
-        for (const roomId of rooms) {
-          let after: string | undefined;
-          do {
-            if (!allowed() || cacheLimited) return;
-            // eslint-disable-next-line no-await-in-loop
-            const page = await readRecallVectorBlock(session, roomId, after);
-            // eslint-disable-next-line no-await-in-loop
-            await score(page.rows.filter((row) => !seen.has(row.key)));
-            after = page.next;
-          } while (after);
+        if (!cacheLimited) {
+          const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
+          rooms: for (const roomId of rooms) {
+            let after: string | undefined;
+            do {
+              if (!allowed()) return;
+              if (cacheLimited) break rooms;
+              // eslint-disable-next-line no-await-in-loop
+              const page = await readRecallVectorBlock(session, roomId, after);
+              // eslint-disable-next-line no-await-in-loop
+              await score(page.rows.filter((row) => !seen.has(row.key)));
+              after = page.next;
+            } while (after);
+          }
         }
       } catch {
         if (allowed()) limitCache();
       }
+      if (allowed()) publish(best.filter(({ key }) => eligible(key)));
     },
   };
 }

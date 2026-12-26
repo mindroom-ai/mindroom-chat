@@ -7,7 +7,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { bounds } from '../helpers/hitAreas';
+import { bounds, boxedTouchPoint, setInlinePageZoom } from '../helpers/hitAreas';
 import {
   createDefaultThreadFilterState,
   createThreadFixture,
@@ -222,6 +222,13 @@ test.describe('phone', () => {
     const dismiss = await bounds(pill.getByRole('button', { name: 'Dismiss notice', exact: true }));
     expect(dismiss.left + dismiss.width / 2 - (await bounds(undo)).right).toBeCloseTo(22, 0);
     await screenshot(page, 'overview-phone');
+    // The pill follows the painted 32 px buttons, not their 44 px hit boxes, at any Page Zoom.
+    for (const zoom of [80, 100]) {
+      await setInlinePageZoom(page, zoom);
+      const { height } = await bounds(pill);
+      expect(height, `pill height at ${zoom}%`).toBeLessThanOrEqual(0.4 * zoom + 2);
+      await boxedTouchPoint(undo, 'inset-face');
+    }
     await undo.tap();
     await expect(row).toBeVisible();
     await expect(pill).toBeHidden();

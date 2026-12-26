@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
+import { parseRecallQuery } from '../search/recallIndex';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import i18next, { createInstance } from 'i18next';
 import { Provider, createStore } from 'jotai';
@@ -126,10 +127,18 @@ it.each(['all', 'actions'] as const)(
     });
     const source = renderSource(i18n, { msgtype: 'm.text', body: 'Alle Threads' });
     if (tab === 'all') {
-      const [partial] = getCommandPaletteLocalSections({ source, tab, searchText: 'Alle' });
+      const [partial] = getCommandPaletteLocalSections({
+        source,
+        tab,
+        query: parseRecallQuery('Alle'),
+      });
       expect(partial?.items[0]).toMatchObject({ kind: 'thread', summaryText: 'Alle Threads' });
     }
-    const [first] = getCommandPaletteLocalSections({ source, tab, searchText: 'Alle Threads' });
+    const [first] = getCommandPaletteLocalSections({
+      source,
+      tab,
+      query: parseRecallQuery('Alle Threads'),
+    });
     const item = first?.items[0];
     expect(item).toMatchObject({ kind: 'action', title: 'Alle Threads' });
     act(() => item?.onSelect?.());
@@ -190,7 +199,8 @@ it.each([
         initialPath: getSpaceLobbyPath(current.roomId),
       });
       const firstMatch = (text: string) =>
-        getCommandPaletteLocalSections({ source, tab: 'all', searchText: text })[0]?.items[0];
+        getCommandPaletteLocalSections({ source, tab: 'all', query: parseRecallQuery(text) })[0]
+          ?.items[0];
       const searchText =
         language === 'en' || language === 'ar' ? label : label.replace(`${name} `, name);
       const item = firstMatch(searchText);
@@ -240,7 +250,9 @@ it('finds named space list and overview shortcuts without replacing ordinary spa
       }
     );
     const search = (searchText: string, tab: 'all' | 'actions' = 'all') =>
-      getCommandPaletteLocalSections({ source, tab, searchText }).flatMap(({ items }) => items);
+      getCommandPaletteLocalSections({ source, tab, query: parseRecallQuery(searchText) }).flatMap(
+        ({ items }) => items
+      );
     for (const query of ['threads Cedar Lab', 'Cedar Lab threads', 'All threads in Cedar Lab']) {
       const [first, second] = search(query);
       expect(first).toMatchObject({ kind: 'action', title: 'All threads in Cedar Lab' });
