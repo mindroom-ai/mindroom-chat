@@ -4200,7 +4200,9 @@ describe('RoomInput', () => {
       });
 
       if (exit === 'reuse') {
-        onTestFinished(() => act(() => sdk.unmount()));
+        onTestFinished(() => {
+          act(() => sdk.unmount());
+        });
         await updateRoomInput(sdk, store, { ...sdkProps, threadId: '$birch' });
       } else await act(async () => sdk.unmount());
       await act(async () => {
@@ -4214,7 +4216,9 @@ describe('RoomInput', () => {
       expect.soft(store.get(parkedUploadAtomFamily(key))?.items ?? []).toEqual([item]);
 
       const { renderer: app } = await renderRoomInput(store, appThreadProps);
-      onTestFinished(() => act(() => app.unmount()));
+      onTestFinished(() => {
+        act(() => app.unmount());
+      });
       await act(async () => {
         await store.get(voiceDraftRestoresAtom).get(USER_ID);
       });
@@ -4265,7 +4269,9 @@ describe('RoomInput', () => {
       expect(mxState.sendMessage).not.toHaveBeenCalled();
       expect(store.get(pendingUploadSendsAtom).has(key)).toBe(false);
       expect(store.get(parkedUploadAtomFamily(key))).toBeUndefined();
-      expect(store.get(composerUploadItemsAtom(ROOM_ID))).toEqual(exit === 'Cancel' ? [item] : []);
+      expect(store.get(composerUploadItemsAtom(ROOM_ID, undefined))).toEqual(
+        exit === 'Cancel' ? [item] : []
+      );
       if (exit === 'Cancel')
         expect(editorMocks.restoreEditorContent).toHaveBeenCalledWith(expect.anything(), fragment);
       else expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(fragment);
