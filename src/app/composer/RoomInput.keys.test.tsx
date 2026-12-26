@@ -43,7 +43,11 @@ import {
   useConversationDraftView,
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
-import { claimAttachmentBatch, hasSendableStagedFiles } from './roomInputAttachmentAccess';
+import {
+  claimAttachmentBatch,
+  hasSendableStagedFiles,
+  isAttachmentClaimed,
+} from './roomInputAttachmentAccess';
 import { pendingUploadSendsAtom } from './pendingUploadSend';
 import {
   composerReplyDraftAtom,
@@ -52,7 +56,9 @@ import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
+  getMsgDraftStorageKey,
   getRoomInputDraftKey,
+  queuedModelSendErrorsAtom,
   queuedModelSendsAtom,
   restoreKeptReplyDraft,
   roomIdToMsgDraftAtomFamily,
@@ -244,7 +250,8 @@ vi.mock('../lib/user-agent', () => ({
   isMacOS: () => false,
   isIOS: () => false,
 }));
-vi.mock('../matrix/protocol/pasteAttachmentMarker', () => ({
+vi.mock('../matrix/protocol/pasteAttachmentMarker', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/protocol/pasteAttachmentMarker')>()),
   withPasteAttachmentMetadata: (content: unknown) => content,
 }));
 vi.mock('../models/ModelPicker', () => ({ ThreadModelPicker: () => null }));
@@ -282,7 +289,11 @@ vi.mock('./useRoomInputAttachments', () => ({
     return {
       itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
       access: {
-        snapshot: () => ({ staged: state.staged }),
+        snapshot: (targetRoomId?: string, unclaimedOnly = targetRoomId === undefined) => ({
+          staged: unclaimedOnly
+            ? state.staged.filter((item) => !isAttachmentClaimed(item))
+            : state.staged,
+        }),
         remove: (_roomId: string, files: TUploadContent[]) => {
           state.staged = state.staged.filter((item) => !files.includes(item.file));
         },
@@ -742,6 +753,51 @@ describe('sending after a thread model pick', () => {
     expect(store.get(queuedModelSendsAtom).size).toBe(0);
   });
 
+  it.each(['before confirmation', 'during delivery'])(
+    'preserves a newer draft saved by another tab %s',
+    async (when) => {
+      const values = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key),
+      });
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      const draft = modelDraftAtom(room);
+      const storageKey = getMsgDraftStorageKey(
+        getRoomInputDraftKey(state.client!.getUserId()!, room.roomId, modelThread)
+      );
+      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      leaveComposer();
+      expect(values.get(storageKey)).toBe(JSON.stringify(followUpDraft));
+
+      const newer = [{ type: 'paragraph', children: [{ text: 'A newer draft' }] }];
+      const otherTab = createStore();
+      if (when === 'before confirmation') {
+        otherTab.set(draft, newer);
+        await act(async () => ack());
+      } else {
+        let delivered!: () => void;
+        send.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              delivered = () => resolve({ event_id: '$follow-up' });
+            })
+        );
+        await act(async () => ack());
+        expect(send).toHaveBeenCalledTimes(2);
+        otherTab.set(draft, newer);
+        await act(async () => delivered());
+      }
+      expect(values.get(storageKey)).toBe(JSON.stringify(newer));
+      expect(send).toHaveBeenCalledTimes(when === 'before confirmation' ? 1 : 2);
+      expect(store.get(queuedModelSendsAtom).size).toBe(0);
+    }
+  );
+
   it.each(['rejection', 'timeout'])(
     'keeps the draft and names the thread after %s away',
     async (failure) => {
@@ -759,11 +815,13 @@ describe('sending after a thread model pick', () => {
       expect(send).toHaveBeenCalledTimes(1);
       expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
       expect(store.get(queuedModelSendsAtom).size).toBe(0);
-      expect(store.get(detachedDictationErrorAtom)).toMatchObject({
-        kind: 'modelChangeNotConfirmed',
-        roomName: room.name,
-        target: { kind: 'thread', roomId: room.roomId, threadId: modelThread },
-      });
+      expect([...store.get(queuedModelSendErrorsAtom).values()]).toMatchObject([
+        {
+          kind: 'modelChangeNotConfirmed',
+          roomName: room.name,
+          target: { kind: 'thread', roomId: room.roomId, threadId: modelThread },
+        },
+      ]);
     }
   );
 
@@ -793,6 +851,31 @@ describe('sending after a thread model pick', () => {
     expect(store.get(modelDraftAtom(room))).toEqual([]);
   });
 
+  it('keeps an independent failure notice for each queued thread', async () => {
+    const other = '$second-thread';
+    const { room, controller, send, ack } = await setupModelChange(other);
+    const store = createStore();
+    for (const threadId of [modelThread, other]) {
+      controller.selectModel(room, threadId, 'new', 'high');
+      await mountComposer(followUpDraft, { room, threadId, store });
+      await pressEnter();
+    }
+    leaveComposer();
+    await act(async () => {
+      ack({ status: 'rejected', override: undefined });
+      await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect([...store.get(queuedModelSendErrorsAtom).values()]).toMatchObject(
+      [modelThread, other].map((threadId) => ({
+        kind: 'modelChangeNotConfirmed',
+        target: { kind: 'thread', roomId: room.roomId, threadId },
+      }))
+    );
+    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+    expect(store.get(modelDraftAtom(room, other))).toEqual(followUpDraft);
+  });
+
   it.each(['unrelated join', 'agent leaves', 'viewer leaves'])(
     'releases the message only if the switch is still valid after %s',
     async (membership) => {
@@ -812,8 +895,8 @@ describe('sending after a thread model pick', () => {
       await act(async () => ack());
       expect(send).toHaveBeenCalledTimes(stillJoined ? 2 : 1);
       expect(store.get(modelDraftAtom(room))).toEqual(stillJoined ? [] : followUpDraft);
-      expect(store.get(detachedDictationErrorAtom)?.kind).toBe(
-        stillJoined ? undefined : 'modelChangeNotConfirmed'
+      expect([...store.get(queuedModelSendErrorsAtom).values()].map(({ kind }) => kind)).toEqual(
+        stillJoined ? [] : ['modelChangeNotConfirmed']
       );
     }
   );
@@ -866,7 +949,7 @@ describe('sending after a thread model pick', () => {
       await act(async () => ack());
       expect(send).toHaveBeenCalledTimes(1);
       expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
-      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+      expect(store.get(queuedModelSendErrorsAtom).size).toBe(0);
     }
   );
 
@@ -1043,6 +1126,33 @@ describe('sending after a thread model pick', () => {
     expect(send).toHaveBeenCalledTimes(4);
   });
 
+  it('keeps the text but cancels the queued thread reply when its preview is dismissed', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    const reply = roomIdToReplyDraftAtomFamily(room.roomId);
+    store.set(reply, {
+      userId: modelRouter,
+      eventId: '$reply',
+      body: 'Earlier reply',
+      relation: { rel_type: RelationType.Thread, event_id: modelThread },
+    });
+    await mountComposer(followUpDraft, { room, store });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    await act(() => {
+      renderer!.root.findByType(RoomInputReplyPreview).props.onCancel();
+    });
+    expect(store.get(reply)).toBeUndefined();
+    await act(async () => ack());
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(
+      store.get(
+        roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(state.client!.getUserId()!, room.roomId))
+      )
+    ).toEqual(followUpDraft);
+  });
+
   it('never sends an edited draft on confirmation of an earlier press', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const draft = structuredClone(followUpDraft);
@@ -1162,6 +1272,32 @@ describe('sending after a thread model pick', () => {
       expect(state.staged).toHaveLength(0);
     }
   );
+
+  it('does not send the caption alone after adding a file and leaving the composer', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    const board = composerUploadItemsAtom(room.roomId, undefined);
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    const item = {
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    };
+    act(() => {
+      state.staged = [item];
+      store.set(board, { type: 'PUT', item });
+    });
+    leaveComposer();
+    await act(async () => ack());
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+    expect(store.get(board)).toEqual([item]);
+  });
 
   it.each(['voice', 'dictation'])(
     'does not replay held text when %s starts during the wait',
@@ -1414,7 +1550,9 @@ describe('sending after a thread model pick', () => {
         expect(send).toHaveBeenCalledTimes(1);
         expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
         expect(state.staged.map((item) => item.file)).toEqual([file]);
-        expect(store.get(detachedDictationErrorAtom)?.kind).toBe('modelChangeNotConfirmed');
+        expect([...store.get(queuedModelSendErrorsAtom).values()]).toMatchObject([
+          { kind: 'modelChangeNotConfirmed' },
+        ]);
       } else {
         expect(send).toHaveBeenCalledTimes(3);
         expect(send.mock.calls.slice(1).map(([, content]) => content)).toEqual(
@@ -1430,6 +1568,50 @@ describe('sending after a thread model pick', () => {
       }
     }
   );
+
+  it('sends the caption and allows the first manual retry after a later attachment fails', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    const files = ['first.txt', 'second.txt'].map(
+      (name) => new File(['notes'], name, { type: 'text/plain' })
+    );
+    state.staged = files.map((file) => ({
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    }));
+    state.uploads = files.map((file) => ({
+      file,
+      status: UploadStatus.Success,
+      mxc: `mxc://example.org/${file.name}`,
+    }));
+    await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    send.mockResolvedValueOnce({ event_id: '$first-file' });
+    send.mockRejectedValueOnce(new Error('Second file failed to send'));
+    await act(async () => ack());
+
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(send.mock.calls.slice(1).map(([, content]) => content)).toEqual(
+      ['first.txt', 'second.txt', modelFollowUp].map((body) => expect.objectContaining({ body }))
+    );
+    expect(state.staged.map(({ file }) => file.name)).toEqual(['second.txt']);
+    // Model the editor reset when the saved caption is consumed.
+    state.plainText = '';
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(5);
+    expect(send).toHaveBeenLastCalledWith(
+      room.roomId,
+      expect.objectContaining({
+        body: 'second.txt',
+        'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+      }),
+      expect.any(String)
+    );
+    expect(state.staged).toHaveLength(0);
+  });
 
   it('refuses to replay a voice message submitted during the model switch', async () => {
     const { room, controller, send, ack } = await setupModelChange();

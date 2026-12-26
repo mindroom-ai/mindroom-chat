@@ -13,6 +13,8 @@ import { revealDirectionControls } from '../../ui/directional';
 import {
   ALL_THREADS_SCOPE_KEY,
   detachedDictationErrorAtom,
+  queuedModelSendErrorsAtom,
+  type ModelSendProblem,
   type DetachedDictationError,
   parseSpaceThreadsDraftKey,
   type DetachedDictationErrorTarget,
@@ -94,16 +96,33 @@ export const resolveErrorTarget = ({
   return { kind: 'room', roomId };
 };
 
+type ErrorDestination = Parameters<typeof resolveErrorTarget>[0] & { roomName: string };
+
+const detachedSendProblem = (
+  kind: DetachedDictationError['kind'],
+  destination: ErrorDestination
+): DetachedDictationError => ({
+  ownerKey: destination.ownerKey,
+  roomName: destination.roomName,
+  kind,
+  target: resolveErrorTarget(destination),
+});
+
 export const reportDetachedSendProblem = (
   store: ReturnType<typeof createStore>,
   kind: DetachedDictationError['kind'],
-  destination: Parameters<typeof resolveErrorTarget>[0] & { roomName: string }
+  destination: ErrorDestination
 ): void => {
-  const { ownerKey, roomName } = destination;
-  store.set(detachedDictationErrorAtom, {
-    ownerKey,
-    roomName,
-    kind,
-    target: resolveErrorTarget(destination),
-  });
+  store.set(detachedDictationErrorAtom, detachedSendProblem(kind, destination));
+};
+
+export const reportQueuedModelSendProblem = (
+  store: ReturnType<typeof createStore>,
+  kind: ModelSendProblem,
+  destination: ErrorDestination
+): void => {
+  const failure = detachedSendProblem(kind, destination);
+  store.set(queuedModelSendErrorsAtom, (current) =>
+    new Map(current).set(failure.ownerKey, failure)
+  );
 };

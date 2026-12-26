@@ -890,6 +890,24 @@ export const detachedDictationSendsAtom = atom<ReadonlyMap<string, DetachedDicta
 /** Shell-level alert for a detached dictation send that failed while the user was elsewhere. */
 export const detachedDictationErrorAtom = atom<DetachedDictationError | undefined>(undefined);
 
+/** Outstanding queued-send notices, one per original composer destination. */
+export const queuedModelSendErrorsAtom = atom<ReadonlyMap<string, DetachedDictationError>>(
+  new Map()
+);
+
+export const clearQueuedModelSendError = (
+  store: JotaiStore,
+  ownerKey: string,
+  expected?: DetachedDictationError
+): void => {
+  const current = store.get(queuedModelSendErrorsAtom);
+  const failure = current.get(ownerKey);
+  if (!failure || (expected && failure !== expected)) return;
+  const next = new Map(current);
+  next.delete(ownerKey);
+  store.set(queuedModelSendErrorsAtom, next);
+};
+
 /** The composer a recorded voice message belongs to: its room's page or a view of its thread. */
 export const voiceComposerKey = ({
   roomId,
@@ -979,6 +997,7 @@ export const forgetComposerStateOfSession = (store: JotaiStore): void => {
   store.get(detachedDictationSendsAtom).forEach((entry) => entry.abort());
   store.set(detachedDictationSendsAtom, new Map());
   store.set(detachedDictationErrorAtom, undefined);
+  store.set(queuedModelSendErrorsAtom, new Map());
 };
 
 // Only logout or another session ends the account's voice work, not a route unmount. Sessions

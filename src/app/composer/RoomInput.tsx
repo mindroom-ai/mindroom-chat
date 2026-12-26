@@ -62,6 +62,7 @@ import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
   appThreadDictationSendKey,
+  clearQueuedModelSendError,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
@@ -562,6 +563,7 @@ export function RoomInput({
         problem?.kind === 'model-send-blocked' ? undefined : problem
       );
       if (!acceptedText) return;
+      clearQueuedModelSendError(store, dictationSendKey);
       const notice = store.get(detachedDictationErrorAtom);
       if (
         notice?.ownerKey === dictationSendKey &&
@@ -1201,6 +1203,8 @@ export function RoomInput({
           forkFrom,
           change: modelChange,
           document: JSON.stringify(editor.children),
+          board: attachments.itemsAtom,
+          attachmentDraftKey: draftKey,
           pending,
         });
       };
@@ -1391,6 +1395,7 @@ export function RoomInput({
       dismissLostFiles,
       dismissLostPastes,
       editor,
+      draftKey,
       forkFrom,
       holdForRoot,
       liveDraftKey,
@@ -1923,7 +1928,10 @@ export function RoomInput({
                 room={room}
                 replyDraft={replyDraft}
                 submitPending={modelWaitLabel ?? submitPending}
-                onCancel={() => clearReplyDraft({ roomId, replyDraft })}
+                onCancel={() => {
+                  if (clearReplyDraft({ roomId, replyDraft }))
+                    store.get(queuedModelSendsAtom).get(textKey)?.cancel();
+                }}
               />
             ) : (
               threadId &&

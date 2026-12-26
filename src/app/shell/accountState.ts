@@ -94,7 +94,11 @@ import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { roomIdToTypingMembersAtom } from '../matrix/state/typingMembers';
 import { detachedGrantErrorAtom } from '../members/invite/moderatorInvite';
-import { abortQueuedModelSends, detachedDictationErrorAtom } from '../composer/roomInputDrafts';
+import {
+  abortQueuedModelSends,
+  detachedDictationErrorAtom,
+  queuedModelSendErrorsAtom,
+} from '../composer/roomInputDrafts';
 import { userDirectoryCacheAtom } from '../members/userDirectoryCache';
 import { userRoomProfileAtom } from '../navigation/userRoomProfile';
 import { stopVoiceAudioPlayback } from '../messages/content/voice/voiceAudioPlayback';
@@ -171,6 +175,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(detachedGrantErrorAtom),
   abortQueuedModelSends,
   toInitial(detachedDictationErrorAtom),
+  toInitial(queuedModelSendErrorsAtom),
   toInitial(forgetRoomIssueAtom),
   toInitial(settingsModalAtom),
   toInitial(recoveryDialogAtom),

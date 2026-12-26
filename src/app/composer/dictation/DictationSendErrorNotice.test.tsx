@@ -12,6 +12,7 @@ import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNaviga
 import { dialogNoticeSlotsAtom, NoticeSlot, pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
+import { reportQueuedModelSendProblem } from './dictationErrorTarget';
 
 const roomId = '!design:example.org';
 const sourceRoomId = '!notes:example.org';
@@ -39,13 +40,13 @@ function Address() {
 }
 
 function setup(
-  target: DetachedDictationError['target'],
+  target: DetachedDictationError['target'] | undefined,
   kind: DetachedDictationError['kind'] = 'failed',
   cover?: 'drawer' | 'sheet' | 'dialog'
 ) {
   const store = createStore();
-  const failure = { ownerKey: 'draft', roomName: 'Design', kind, target };
-  store.set(detachedDictationErrorAtom, failure);
+  if (target)
+    store.set(detachedDictationErrorAtom, { ownerKey: 'draft', roomName: 'Design', kind, target });
   const phoneCovered = cover === 'drawer' || cover === 'sheet';
   if (phoneCovered) {
     store.set(phoneNavDrawerOpenAtom, true);
@@ -150,6 +151,29 @@ describe('DictationSendErrorNotice', () => {
     expect(notice.textContent).toContain('because the model change wasn’t confirmed.');
     expect(store.get(pageNoticeSlotAtom)?.contains(notice)).toBe(true);
     expect(screen.getByRole('status').textContent).toBe('/activity/');
+  });
+
+  it('keeps both detached model-change failures until each is acted on', () => {
+    const store = setup(undefined);
+    const otherThread = '$handoff';
+    const headline = 'Your message wasn’t sent because the model change wasn’t confirmed.';
+    act(() => {
+      for (const threadId of [thread.threadId, otherThread]) {
+        reportQueuedModelSendProblem(store, 'modelChangeNotConfirmed', {
+          mx: client,
+          ownerKey: threadId,
+          roomId,
+          roomName: 'Design',
+          threadId,
+        });
+      }
+    });
+    const open = () => fireEvent.click(jump(headline, 'Open thread in Design'));
+    open();
+    expect(screen.getByRole('status').textContent).toBe(`${roomPath}?threadId=%24release`);
+    open();
+    expect(screen.getByRole('status').textContent).toBe(`${roomPath}?threadId=%24handoff`);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('dismisses with a separate button without navigating or closing the sheet', () => {
