@@ -172,11 +172,14 @@ Keywords is on by default based on the timing results below and deterministic ex
 Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
 
 A shared Linux Chromium benchmark ran five alternating Off/Keywords pairs per viewport with about 25,000 synthetic events in 66 rooms on the same production build.
-Key-to-paint p50 was 21/22 ms on desktop and 32/34 ms at phone size with 4× CPU throttling.
-After fill, last-key-to-correct-hit p95 was at most 42 ms on desktop and 45 ms at phone size.
-During fill, recent-message p95 was 140 ms on desktop and 1.54 s at phone size, missing the 600 ms target on the phone.
-Median fill took 15.5 s on desktop and 45.3 s at phone size.
-Starting the index when Find anything opened also missed the phone target, so indexing still starts at launch on both.
+Key-to-paint p50 was 30/32 ms on desktop and 47/53 ms at phone size with 4× CPU throttling, missing the 50 ms target with Keywords on the phone.
+Key-to-paint p95 was 69/112 ms on desktop and 122/148 ms at phone size.
+After fill, last-key-to-correct-hit p95 was at most 40 ms on desktop and 120 ms at phone size.
+During fill, recent-message p95 was 32 ms on desktop and 71 ms at phone size, both below the 600 ms target.
+When the old-reply search started during fill, the median hit time was 10.1 s on desktop and 60.3 s across the four phone runs that found it, with one phone miss.
+Median fill took 21.0 s on desktop and 75.2 s at phone size.
+Median one-minute host load was 17.1, versus 10.4 in the previous launch run.
+An earlier trial that waited until Find anything opened missed the recent-message target at phone size, and indexing still starts at launch on both.
 This timing recipe is not an automated performance gate.
 
 ## Testing and verification scripts (`scripts/`)
