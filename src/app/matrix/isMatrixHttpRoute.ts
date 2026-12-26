@@ -22,3 +22,6 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
     path
   );
 };
+
+export const isPinnedSecretRequestRoute = (route: string, method: string) =>
+  method === 'POST' && /^\/api\/rooms\/[^/?]+\/secret-requests\/[\w-]{1,128}$/.test(route);

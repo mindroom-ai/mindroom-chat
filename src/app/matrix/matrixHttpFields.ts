@@ -77,6 +77,3 @@ export const parseRequestHeaders = (value: unknown) =>
   filterHeaders(value, REQUEST_HEADER_ALLOWLIST, true);
 export const parseResponseHeaders = (value: unknown) =>
   filterHeaders(value, RESPONSE_HEADER_ALLOWLIST, false);
-
-export const isPinnedSecretRequestRoute = (route: string, method: string) =>
-  method === 'POST' && /^\/api\/rooms\/[^/?]+\/secret-requests\/[\w-]{1,128}$/.test(route);
