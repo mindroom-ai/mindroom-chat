@@ -47,11 +47,14 @@ for (const { encrypted, latestHeld, roomOpen } of cases) {
     const releaseReader = deferred<void>();
     let readerRequested = false;
     if (roomOpen) {
-      await page.route('**/assets/threadMentionRecovery-*.js', async (route) => {
-        readerRequested = true;
-        await releaseReader.promise;
-        await route.continue();
-      });
+      await page.route(
+        /(?:\/assets\/threadMentionRecovery-[^/?]+\.js|\/src\/app\/matrix\/client\/threadMentionRecovery\.ts)(?:\?.*)?$/,
+        async (route) => {
+          readerRequested = true;
+          await releaseReader.promise;
+          await route.continue();
+        }
+      );
     }
     await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
     if (roomOpen) await seedRoomOverviewState({ page, roomId, userId: reader.userId });
