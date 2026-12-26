@@ -400,7 +400,6 @@ export class ModelController {
     if (previous && !sameScope)
       this.updateThreadOverrides(scope, [[previous.runtime.id, null]], false);
     const knownSelection =
-      seed.runtime &&
       sameScope &&
       !(selectionUnknown || scope.needsRefresh) &&
       offersChoice(seed, override, reasoning);
@@ -694,13 +693,10 @@ export class ModelController {
       // A skipped scan says nothing, but a completed scan checks the exact device and curve key.
       if (devices) {
         const signedIds = new Set(devices.map(({ id }) => id));
-        const keep = ({ runtime }: RoomCatalog) => signedIds.has(runtime.id);
-        this.pruneRoomCatalogs(scope.room.roomId, keep);
+        this.pruneRoomCatalogs(scope.room.roomId, ({ runtime }) => signedIds.has(runtime.id));
         if (!this.currentQuery(query)) return;
-        // The open composer can retain a root-only catalog that the shared cache never held.
         const { runtime } = scope.snapshot;
-        if (!scope.threadId && !scope.catalogs.size && runtime && !signedIds.has(runtime.id))
-          this.reseed(scope);
+        if (!scope.catalogs.size && runtime && !signedIds.has(runtime.id)) this.reseed(scope);
         if (!this.currentQuery(query)) return;
       }
       if (!devices?.length) {
@@ -918,11 +914,12 @@ export class ModelController {
     } else if (
       !scope.catalogs.size &&
       !scope.send &&
-      (scope.chosenRuntimeId ?? runtime.id) === runtime.id &&
-      (!scope.threadId || query.replies.size === 1)
+      (scope.chosenRuntimeId
+        ? scope.chosenRuntimeId === runtime.id
+        : !scope.threadId || query.replies.size === 1)
     ) {
-      // A first discovery shows its first answer now rather than when the window ends, so the chip
-      // is there before someone types `!model`. The thread's own answer supersedes a room offer.
+      // The chosen runtime's answer goes straight to the picker, even if another replied first.
+      // Without a choice, the first answer puts up the chip before someone types `!model`.
       scope.catalogs = new Map([[runtime.id, catalog]]);
       scope.needsRefresh = undefined;
       this.showRuntime(scope, runtime, { eligible: true, runtimes: [runtime], error: undefined });
@@ -1040,10 +1037,7 @@ export class ModelController {
   private currentRoomOffer(scope: Scope): RoomCatalog | undefined {
     if (scope.catalogOnly || scope.catalogs.size) return undefined;
     const offer = this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId));
-    return offer &&
-      (scope.threadId || offer.supportsRootModel) &&
-      scope.kept?.includes(offer) &&
-      offer.runtime.id === scope.snapshot.runtime?.id
+    return offer && scope.kept?.includes(offer) && offer.runtime.id === scope.snapshot.runtime?.id
       ? offer
       : undefined;
   }
@@ -1499,9 +1493,6 @@ export class ModelController {
       ) {
         const draftUser = scope.draft?.catalog.runtime.userId;
         this.invalidateAndRefresh(scope, false, !!draftUser && !users.includes(draftUser));
-        // The root composer keeps its shown rows read-only rather than switching to a room seed.
-        if (!scope.catalogOnly && !scope.draft && (scope.threadId || !scope.snapshot.runtime))
-          this.reseed(scope);
       } else if (
         this.waiting(scope) &&
         joinedModelCandidates(this.mx, scope.room).some((id) => users.includes(id))
@@ -1511,8 +1502,11 @@ export class ModelController {
     });
   };
 
-  /** `keepUnshown`: a membership change, after which a thread no composer shows keeps its button. */
-  private invalidateAndRefresh(scope: Scope, keepUnshown = false, keepDraft = keepUnshown): void {
+  private invalidateAndRefresh(
+    scope: Scope,
+    membershipChange: boolean,
+    keepDraft = membershipChange
+  ): void {
     // Revalidate behind a shown button while its runtime and one of its agents stay joined, and
     // behind a button no composer shows while each of its runtimes and all their agents do.
     const shown = scope.listeners.size > 0;
@@ -1522,20 +1516,21 @@ export class ModelController {
       hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.agentUserIds)
     );
     const intact = verified.every((catalog) => everyAgentJoined(this.mx, scope.room, catalog));
-    const keep = scope.snapshot.eligible && kept.length > 0 && (shown || (keepUnshown && intact));
+    const { snapshot } = scope;
+    const keep = snapshot.eligible && kept.length > 0 && (shown || (membershipChange && intact));
     // A kept button never names an agent that left: the room default waits for discovery then.
-    this.invalidate(
-      scope,
-      keep ? { ...scope.snapshot, ...(!intact && { inherited: [] }) } : undefined,
-      keepDraft
-    );
-    if (keep) scope.kept = kept;
-    if (
-      scope.threadId &&
-      !scope.needsRefresh &&
-      this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId))
-    )
-      this.reseed(scope);
+    const retained = keep ? { ...snapshot, ...(!intact && { inherited: [] }) } : undefined;
+    if (retained && !membershipChange && scope.threadId && retained.runtime)
+      retained.selectionUnknown = true;
+    this.invalidate(scope, retained, keepDraft);
+    if (retained) scope.kept = kept;
+    // A device update revokes trust, but the cache only fills a scope left with no button.
+    const reseed = membershipChange
+      ? scope.threadId &&
+        !scope.needsRefresh &&
+        this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId))
+      : !scope.snapshot.eligible;
+    if (reseed) this.reseed(scope);
     if (scope.refreshScheduled || !scope.listeners.size) return;
     scope.refreshScheduled = true;
     void Promise.resolve().then(() => {

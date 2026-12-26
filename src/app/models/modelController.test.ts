@@ -1200,6 +1200,134 @@ describe('shared model discovery', () => {
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.snapshot().eligible).toBe(true);
   });
+  describe.each([
+    { composer: 'existing thread', threadId: '$root' },
+    { composer: 'new thread', threadId: undefined },
+  ])('$composer device revalidation', ({ threadId }) => {
+    const primary = { selection: { override: 'fast', inherited: [] } };
+    const otherModels = [{ key: 'fern', display_name: 'Fern', provider: 'local', id: 'fern' }];
+    const secondDevice = { senderCurve25519KeyBase64: 'curve2' };
+    const discoverAndChoose = async () => {
+      const h = setup();
+      const capabilities = ['model_selection', 'thread_model_on_root'];
+      h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+      h.controller.subscribe(h.room, threadId, () => {});
+      await flush();
+      const request = h.request();
+      h.response(request, { ...primary, capabilities });
+      h.response(request, { capabilities, models: otherModels }, secondDevice);
+      await flush();
+      const snapshot = () => h.controller.getSnapshot(h.room, threadId);
+      expect(snapshot().runtimes).toHaveLength(2);
+      const runtime = snapshot().runtimes.find((r) => r.deviceId === 'DEVICE')!;
+      h.controller.chooseRuntime(h.room, threadId, runtime.id);
+      const { models } = snapshot();
+      expect(models).not.toHaveLength(0);
+      expect(snapshot().canMutate).toBe(true);
+      return { ...h, snapshot, capabilities, shown: { eligible: true, runtime, models } };
+    };
+
+    it('keeps the chosen catalog when a device is added, until its authenticated reply', async () => {
+      const h = await discoverAndChoose();
+      if (!threadId) h.controller.selectModel(h.room, undefined, 'fast');
+      expect(h.snapshot().override).toBe('fast');
+
+      h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
+      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      const kept = {
+        ...h.shown,
+        canMutate: false,
+        ...(threadId ? { selectionUnknown: true } : { override: null }),
+      };
+      expect(h.snapshot()).toMatchObject(kept);
+      await flush();
+      h.response(h.request(), { ...primary, capabilities: h.capabilities }, null);
+      h.response(h.request(), { capabilities: h.capabilities, models: otherModels }, secondDevice);
+      await flush();
+      expect(h.snapshot()).toMatchObject(kept);
+      h.controller.selectModel(h.room, threadId, 'reset');
+      await flush();
+      expect(h.controller.takeRootModelDraft(h.room)).toBeUndefined();
+      expect(h.send).not.toHaveBeenCalled();
+
+      h.response(h.request(), { ...primary, capabilities: h.capabilities });
+      await flush();
+      expect(h.snapshot()).toMatchObject({
+        ...h.shown,
+        canMutate: true,
+        override: threadId ? 'fast' : null,
+        selectionUnknown: undefined,
+      });
+      h.controller.selectModel(h.room, threadId, 'reset');
+      await flush();
+      if (threadId) expect(h.send).toHaveBeenCalledOnce();
+      else expect(h.controller.takeRootModelDraft(h.room)?.[THREAD_MODEL_KEY].model).toBe('reset');
+    });
+
+    it('drops the chosen rows only after the scan excludes their exact device', async () => {
+      const h = await discoverAndChoose();
+      // The account and device ID still match, but the old device key is gone.
+      h.devices.get(router)!.set('DEVICE', h.device(router, 'DEVICE', 'curve-replacement'));
+      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      expect(h.snapshot()).toMatchObject({ ...h.shown, canMutate: false });
+      await flush();
+      expect(h.snapshot()).toMatchObject({
+        eligible: true,
+        runtime: undefined,
+        models: otherModels,
+        canMutate: false,
+      });
+    });
+  });
+
+  it.each([1, 2])(
+    'rebuilds unshown buttons from %i cached runtime(s) after a device update',
+    async (count) => {
+      const h = setup();
+      const capabilities = ['model_selection', 'thread_model_on_root'];
+      if (count === 2) h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+      const leave = h.controller.subscribe(h.room, '$root', () => {});
+      await flush();
+      const request = h.request();
+      h.response(request, { capabilities });
+      if (count === 2)
+        h.response(request, { capabilities }, { senderCurve25519KeyBase64: 'curve2' });
+      await flush();
+      const { models } = h.snapshot();
+      expect(models).toHaveLength(count === 1 ? 2 : 0);
+      if (count === 2) h.controller.chooseRuntime(h.room, '$root', h.snapshot().runtimes[0]!.id);
+      expect(h.snapshot().canMutate).toBe(true);
+      leave();
+      h.controller.getSnapshot(h.room, undefined);
+
+      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      await flush();
+      for (const threadId of ['$root', '$unvisited', undefined]) {
+        expect(h.controller.getSnapshot(h.room, threadId)).toMatchObject({
+          eligible: true,
+          runtime: undefined,
+          models,
+          canMutate: false,
+          override: null,
+        });
+      }
+      expect(h.sendToDevice).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('leaves kept rows and the room cache alone when the device scan is skipped', async () => {
+    const h = setup();
+    await h.discover();
+    const cached = h.controller.getRoomModels(h.room.roomId);
+    const { runtime, models } = h.snapshot();
+    vi.mocked(h.mx.getCrypto).mockReturnValue(undefined);
+
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    await flush();
+    expect(h.snapshot()).toMatchObject({ eligible: true, runtime, models, canMutate: false });
+    expect(h.controller.getRoomModels(h.room.roomId)).toBe(cached);
+    expect(h.sendToDevice).toHaveBeenCalledOnce();
+  });
   it('rediscovers for active subscribers after device invalidation', async () => {
     const h = setup();
     await h.discover();
