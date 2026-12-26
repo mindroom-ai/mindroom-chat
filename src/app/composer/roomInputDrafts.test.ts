@@ -16,8 +16,13 @@ import {
   homeAskPendingAtomFamily,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
+  getBlockedCaptionDraftKey,
+  moveMessageDraft,
+  readBlockedCaption,
+  readStoredMsgDraft,
 } from './roomInputDrafts';
-import { composerOfferAtom } from './uploadDraftOffers';
+import { composerOfferAtom, parkUploadDraft } from './uploadDraftOffers';
+import { messageBody, toMatrixCustomHTML } from '../editor/output';
 import { confirmedVoiceThreadId } from './RoomInputExtensions';
 import * as mediaCompressionJobs from './mediaCompressionJobs';
 
@@ -47,6 +52,40 @@ describe('message draft persistence', () => {
     createStore().set(roomIdToMsgDraftAtomFamily(KEY), draft);
     roomIdToMsgDraftAtomFamily.remove(KEY);
     expect(createStore().get(roomIdToMsgDraftAtomFamily(KEY))).toEqual(draft);
+  });
+
+  it('keeps encrypted source text off disk after moving or parking a recovered draft', () => {
+    const store = createStore();
+    const [userId, roomId, threadId] = ['@alice:example.org', '!room:example.org', '$thread'];
+    const privateLine = {
+      type: 'paragraph' as const,
+      children: [{ text: 'Quoted event', fromEncryptedMessage: true as const }],
+    };
+    const fragment = [privateLine, ...draft];
+    const destination = getRoomInputDraftKey(userId, roomId, '$confirmed');
+    restoreTextToDraft(store, KEY, fragment);
+    moveMessageDraft(store, userId, roomId, threadId, '$confirmed');
+    expect(store.get(roomIdToMsgDraftAtomFamily(destination))).toEqual(fragment);
+    expect(readStoredMsgDraft(destination)).toEqual(draft);
+    expect(readStoredMsgDraft(KEY)).toEqual([]);
+
+    parkUploadDraft(store, { key: destination, items: [], fragment });
+    expect(readBlockedCaption(store, destination)).toEqual(fragment);
+    expect(readStoredMsgDraft(getBlockedCaptionDraftKey(destination))).toEqual(draft);
+
+    const roomlessKeys = [
+      getHomeAskDraftKey(userId),
+      getSpaceThreadsDraftKey(userId, 'all-threads'),
+    ];
+    for (const key of roomlessKeys) {
+      restoreTextToDraft(store, key, fragment);
+      expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(fragment);
+      expect(JSON.parse(values.get(`roomInputDraft:${key}`)!)).toMatchObject({ draft });
+    }
+    expect([...values.values()].join(' ')).not.toMatch(/Quoted event|fromEncryptedMessage/);
+    expect(messageBody(fragment, false)).toContain('Quoted event');
+    expect(toMatrixCustomHTML(fragment)).toContain('Quoted event');
+    expect(toMatrixCustomHTML(fragment)).not.toContain('fromEncryptedMessage');
   });
 
   it('removes a cleared draft from storage', () => {

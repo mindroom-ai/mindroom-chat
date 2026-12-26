@@ -7,7 +7,7 @@ import { atom, type Atom, type createStore, type PrimitiveAtom, type WritableAto
 import { hasPendingUploadWork, pendingUploadSendsAtom } from './pendingUploadSend';
 import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentState';
 import { atomFamily } from 'jotai-family';
-import type { Descendant } from 'slate';
+import { Text, type Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
 import { isRecord } from '../lib/isRecord';
@@ -163,6 +163,14 @@ const isElement = (node: unknown): boolean =>
 const asDraft = (stored: unknown): Descendant[] =>
   Array.isArray(stored) && stored.every(isElement) ? (stored as Descendant[]) : [];
 
+/** Keep event text in memory even if its draft is recovered under a different key. */
+const draftAtRest = (draft: Descendant[]): Descendant[] =>
+  draft.flatMap((node): Descendant[] => {
+    if (Text.isText(node)) return node.fromEncryptedMessage ? [] : [node];
+    const children = draftAtRest(node.children);
+    return children.length ? [{ ...node, children } as Descendant] : [];
+  });
+
 const isHomeAskDestination = (value: unknown): value is HomeAskDestination =>
   isRecord(value) &&
   typeof value.agentId === 'string' &&
@@ -218,9 +226,10 @@ const createDraftEntryAtom = <TDestination>(
       set(valueAtom, entry);
       if (getDraftGeneration(userId) !== generation) return;
       const storage = getSafeLocalStorage();
+      const draft = draftAtRest(entry.draft);
       const keepEntry =
-        entry.draft.length > 0 || (entry.destination !== undefined && hasKeptFiles(draftKey));
-      if (keepEntry) setStorageItemSafe(storage, storageKey, JSON.stringify(entry));
+        draft.length > 0 || (entry.destination !== undefined && hasKeptFiles(draftKey));
+      if (keepEntry) setStorageItemSafe(storage, storageKey, JSON.stringify({ ...entry, draft }));
       // An emptied draft leaves no entry. Where an empty draft goes is kept in memory alone.
       else if (change.draft !== undefined || Object.keys(change).length === 0) {
         removeStorageItemSafe(storage, storageKey);
@@ -278,7 +287,8 @@ const createBlockedCaptionAtom = (
         if (stored && stored.raw !== previous?.raw) set(cached, stored);
         return;
       }
-      const raw = update.length ? JSON.stringify(update) : null;
+      const draft = draftAtRest(update);
+      const raw = draft.length ? JSON.stringify(draft) : null;
       const storage = getSafeLocalStorage();
       const saved =
         currentGeneration() &&
@@ -332,12 +342,8 @@ const createMsgDraftAtom = (
       set(valueAtom, draft);
       set(writtenAtom, draft);
       if (getDraftGeneration(userId) !== generation) return;
-      const storage = getSafeLocalStorage();
-      if (draft.length === 0) {
-        removeStorageItemSafe(storage, storageKey);
-        return;
-      }
-      setStorageItemSafe(storage, storageKey, JSON.stringify(draft));
+      const kept = draftAtRest(draft);
+      writeStoredJson(storageKey, kept.length ? kept : undefined);
     }
   );
 };

@@ -6,8 +6,17 @@ import { createClient, MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getRoomInputDraftKey, restoreTextToDraft } from '../composer/roomInputDrafts';
+import { Editor, Transforms } from 'slate';
+import { ReactEditor } from 'slate-react';
+import {
+  getRoomInputDraftKey,
+  readStoredMsgDraft,
+  restoreTextToDraft,
+} from '../composer/roomInputDrafts';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { toggleBlockFormat } from '../editor/blockFormat';
+import { toPlainText } from '../editor/output';
+import { BlockType } from '../editor/types';
 import { createParagraphElement } from '../editor/utils';
 import { threadForkDraftId } from '../event-store/threads/threadFork';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -34,6 +43,18 @@ const NEXT_ASK = 'Ask about the potting notes';
 const OTHER = '$orchard';
 const SENT_FORK = '$new-fork';
 const QUOTE = 'The fern needs shade.\nMist the leaves.';
+const editors = new Set<Editor>();
+
+vi.mock('../editor/Editor', async (original) => {
+  const real = await original<typeof import('../editor/Editor')>();
+  return {
+    ...real,
+    CustomEditor: (props: Parameters<typeof real.CustomEditor>[0]) => {
+      editors.add(props.editor);
+      return <real.CustomEditor {...props} />;
+    },
+  };
+});
 
 vi.mock('../event-store/engine/engineContext', () => ({
   useSyncEngine: () => ({ noteRoomFocused: () => undefined, clearRoomFocus: () => undefined }),
@@ -102,7 +123,14 @@ async function openRoom({
   width = 1280,
   phone = false,
   overview = false,
-}: { pick?: string; width?: number; phone?: boolean; overview?: boolean } = {}) {
+  encrypted = false,
+}: {
+  pick?: string;
+  width?: number;
+  phone?: boolean;
+  overview?: boolean;
+  encrypted?: boolean;
+} = {}) {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -123,9 +151,22 @@ async function openRoom({
       state_key: '',
       content: { creator: ME, room_version: '10' },
     }),
+    ...(encrypted
+      ? [
+          new MatrixEvent({
+            room_id: ROOM,
+            event_id: '$encryption',
+            sender: ME,
+            type: 'm.room.encryption',
+            state_key: '',
+            content: { algorithm: 'm.megolm.v1.aes-sha2' },
+          }),
+        ]
+      : []),
   ]);
   room.updateMyMembership('join');
   mx.store.storeRoom(room);
+  expect(room.hasEncryptionStateEvent()).toBe(encrypted);
   for (const [id, body] of [
     [REF.threadId, 'Greenhouse plan'],
     [OTHER, 'Orchard plan'],
@@ -213,6 +254,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  editors.clear();
   router?.dispose();
   window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
@@ -340,6 +382,45 @@ it.each([
       });
       cleanup();
       router?.dispose();
+    }
+  }
+);
+
+it.each([false, true])(
+  'keeps the typed fork draft across reload (encrypted: %s)',
+  async (encrypted) => {
+    await openRoom({ phone: true, encrypted });
+    const main = screen.getByTestId('thread-column');
+    await act(async () =>
+      fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+    );
+    const input = composer(main);
+    expect(input?.querySelector('blockquote')?.textContent).toBe(QUOTE.replace('\n', ''));
+    const editor = [...editors].findLast((candidate) => {
+      try {
+        return ReactEditor.toDOMNode(candidate, candidate) === input;
+      } catch {
+        return false;
+      }
+    })!;
+    await act(async () => {
+      Transforms.select(editor, Editor.end(editor, []));
+      Transforms.insertText(editor, 'Could I use a clay pot?');
+      Editor.normalize(editor, { force: true });
+    });
+    const key = getRoomInputDraftKey(ME, ROOM, threadForkDraftId(REF));
+    const storedText = () => toPlainText(readStoredMsgDraft(key));
+    expect(storedText()).toContain('Could I use a clay pot?');
+    expect(storedText().includes('The fern needs shade.')).toBe(!encrypted);
+    expect(input?.textContent).toContain('The fern needs shade.');
+    if (encrypted) {
+      await act(async () => {
+        Transforms.select(editor, Editor.start(editor, []));
+        toggleBlockFormat(editor, BlockType.BlockQuote);
+      });
+      expect(input?.textContent).toContain('The fern needs shade.');
+      expect(storedText()).toContain('Could I use a clay pot?');
+      expect(storedText()).not.toContain('The fern needs shade.');
     }
   }
 );

@@ -14,7 +14,7 @@ import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
 import { Box } from 'folds';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
@@ -832,9 +832,7 @@ function RoomContent() {
                   onSwap={swapThreads}
                   // A second fork point would reuse the open fork's staged attachments.
                   onAskOnTheSide={
-                    isForkDraft
-                      ? undefined
-                      : (ref, text) => askOnTheSide(ref, text, secondRoom.roomId)
+                    isForkDraft ? undefined : (ref, text) => askOnTheSide(ref, text, secondRoom)
                   }
                   autoFocus={second.focus}
                   verified={second.verified}
@@ -882,8 +880,12 @@ function RoomContent() {
           });
         }
       : undefined;
-  const askOnTheSide = (target: ThreadForkRef, text: string, sideRoomId?: string) => {
-    const destination = sideRoomId ?? roomId;
+  const askOnTheSide = (target: ThreadForkRef, text: string, sideRoom?: MatrixRoom) => {
+    const source = sideRoom ?? room;
+    const destination = source.roomId;
+    const fromEncryptedMessage = source.hasEncryptionStateEvent()
+      ? { fromEncryptedMessage: true as const }
+      : undefined;
     const ref = { threadId: target.threadId, eventId: target.eventId };
     const key = getRoomInputDraftKey(ownUserId, destination, threadForkDraftId(ref));
     restoreTextToDraft(store, key, [
@@ -891,16 +893,16 @@ function RoomContent() {
         type: BlockType.BlockQuote,
         children: text.split(/\r?\n/).map((line) => ({
           type: BlockType.QuoteLine,
-          children: [{ text: line }],
+          children: [{ text: line, ...fromEncryptedMessage }],
         })),
       },
       createParagraphElement(),
     ]);
-    const keep = !sideRoomId && secondFits ? keepMain : undefined;
+    const keep = !sideRoom && secondFits ? keepMain : undefined;
     const openFork = () => {
       // Only a kept conversation needs its overview pane scope through the first send.
       const origin =
-        overviewOrigin && (keep || sideRoomId)
+        overviewOrigin && (keep || sideRoom)
           ? resolveRecordedOverviewOrigin(
               { mx: client, location, currentThreadId: threadId },
               getActiveSession()?.sessionId
