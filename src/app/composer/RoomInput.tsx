@@ -5,6 +5,7 @@ import React, {
   RefObject,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -165,6 +166,8 @@ export type RoomInputProps = {
   pendingThread?: ReturnType<typeof usePendingThread>;
   compact?: boolean;
   onPollOpenerChange?: (open: (() => void) | undefined) => void;
+  /** Publishes draft append only for the room page's main thread. */
+  draftAppendRef?: Ref<(text: string) => boolean>;
   editor: Editor;
   /** The area that accepts dropped files, usually the whole room view. */
   fileDropContainerRef: RefObject<HTMLElement | null>;
@@ -328,6 +331,7 @@ export function RoomInput({
   pendingThread,
   compact = false,
   onPollOpenerChange,
+  draftAppendRef,
   forkFrom,
   stagedDraftKey,
   passive = false,
@@ -484,7 +488,7 @@ export function RoomInput({
   // Whether the editor holds no text to send, blank lines at most, for the Send button's menu.
   // It changes only as it flips, so typing renders nothing more.
   const parseCommands = !ask;
-  const { initialValue, saveDraft } = useRoomInputDraft(editor, textKey);
+  const { initialValue, saveDraft, appendDraft } = useRoomInputDraft(editor, textKey);
   const [noText, setNoText] = useState(() =>
     holdsNoText({ children: initialValue }, parseCommands)
   );
@@ -969,6 +973,8 @@ export function RoomInput({
     sessions,
   });
 
+  // A normal Send may wait for paste files before it reads the live editor.
+  const awaitingSendPastes = useRef(new Set<{ draft: string }>());
   const submit = useCallback(
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       if (passive) return;
@@ -1133,7 +1139,13 @@ export function RoomInput({
       if (voiceOnly) return;
       if (settled !== true) {
         if (modelChange) return refuseModelSend();
-        if (!(await settled)) return;
+        const wait = { draft: textKey };
+        awaitingSendPastes.current.add(wait);
+        try {
+          if (!(await settled)) return;
+        } finally {
+          awaitingSendPastes.current.delete(wait);
+        }
       }
       if (
         approvedDraftChanged() ||
@@ -1395,6 +1407,35 @@ export function RoomInput({
     [ask, clearAiEdit, submit]
   );
 
+  const canAppendNow = useLatestRef(
+    () =>
+      !conversationHidden &&
+      !passive &&
+      !dictation.blocksSubmit &&
+      dictation.getLiveStatus() === 'idle' &&
+      !aiEdit.isActive() &&
+      !submitPending &&
+      !sessions.joinedSendPending &&
+      !store.get(pendingUploadSendsAtom).has(textKey) &&
+      ![...awaitingSendPastes.current].some((wait) => wait.draft === textKey)
+  );
+  useImperativeHandle(
+    draftAppendRef,
+    () => (text) => {
+      if (
+        !canAppendNow.current() ||
+        !ReactEditor.isMounted(editor) ||
+        ReactEditor.isComposing(editor) ||
+        !appendDraft(text)
+      )
+        return false;
+      closeAutocomplete();
+      ReactEditor.focus(editor);
+      return true;
+    },
+    [appendDraft, canAppendNow, closeAutocomplete, editor]
+  );
+
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isComposing(event.nativeEvent)) return;
@@ -1417,7 +1458,8 @@ export function RoomInput({
       }
       if (matchesHotkey(sendHotkey, keyEvent)) {
         event.preventDefault();
-        void handleSend();
+        // A held key may have activated a button before focus moved to the composer.
+        if (!keyEvent.repeat) void handleSend();
       }
     },
     [autocompleteMenuOpen, editor, handleSend, isComposing, onAiEditKeyDown, sendHotkey]

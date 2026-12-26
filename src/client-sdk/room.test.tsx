@@ -68,6 +68,7 @@ import {
   useRoomNavigate,
   useCloseUserProfile,
   useShownThread,
+  useAppendToShownThread,
   useShownUserProfile,
   useThreadTitle,
   useThreadStatus,
@@ -734,6 +735,7 @@ describe('useParentRooms, getParentRooms and offersSubRooms', () => {
 describe('useShownThread', () => {
   it("is undefined outside a room's page", () => {
     expect(renderHook(() => useShownThread()).result.current).toBeUndefined();
+    expect(renderHook(() => useAppendToShownThread()).result.current).toBeUndefined();
   });
 });
 

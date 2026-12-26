@@ -94,7 +94,7 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
 const notifyInvalidation = (sessionId: string) =>
   subscribers.get(sessionId)?.forEach((notify) => notify());
 
-/** Fence accepted redactions without waiting for the durable scrub. */
+/** Fence confirmed redactions without waiting for the durable scrub. Revert note: `useAllThreadsCheckpoint`. */
 export const recordAllThreadsRemovals = (lease: CacheStoreWriteLease, ids: ReadonlySet<string>) => {
   if (!ids.size || !lease.roomId || !isCacheStoreWriteLeaseCurrent(lease)) return;
   const fence = roomFence(lease, lease.roomId);
