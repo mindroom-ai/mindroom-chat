@@ -16,6 +16,7 @@ import {
   RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
+import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { Activity, useLayoutEffect, type PropsWithChildren } from 'react';
 import { createStore, Provider } from 'jotai';
@@ -37,7 +38,7 @@ import {
   clearThreadReceiptTargets,
   rememberThreadReceiptTargets,
 } from '../../matrix/threadReceiptTargets';
-import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { keepUnthreadedReceiptEvents, setThreadReceiptFailed } from '../../matrix/receiptReadTs';
 import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
@@ -4494,6 +4495,219 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
   };
   return { room, space, multi, compact, store, wrapper };
 };
+
+it.each(['all', 'space'] as const)(
+  'keeps a card in %s read after its cached reply leaves the viewport',
+  async (scope) => {
+    await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+    await saveThreadEventsToCache(SESSION, ORCHARD, '$root', [
+      reply('$reply', 200, 'Use compost').event,
+    ]);
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...fact('$root', 'Orchard bench'),
+        indexed: true,
+        replyCount: 1,
+        unreadReply: { eventId: '$reply', ts: 200 },
+        replyTs: 200,
+        replyId: '$reply',
+      },
+    ]);
+    const { room, multi } = coldVisit();
+    onTestFinished(keepUnthreadedReceiptEvents(room.client));
+    // Read on another device: this one has the receipt, but not the reply it names.
+    const receipt = new MatrixEvent({
+      type: 'm.receipt',
+      content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+    });
+    room.client.emit(RoomEvent.Receipt, receipt, room);
+    const view = multi(scope);
+    const checkpoint = () => view.result.current.checkpoint;
+    const show = (id: string) =>
+      act(() =>
+        checkpoint().onViewport?.({
+          scrollTop: 0,
+          anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, id), offset: 0 }],
+        })
+      );
+    await waitFor(() => expect(checkpoint().restored).toBe(true));
+    expect(checkpoint().entries[0]?.isUnread).toBe(true);
+    show('$root');
+    await waitFor(() => expect(checkpoint().entries[0]?.isUnread).toBe(false));
+    // Reading can fold the card into Quiet. The next thread list page must not bring it back.
+    show('$other');
+    act(() => checkpoint().refresh?.());
+    expect(checkpoint().roots?.size).toBe(0);
+    expect(checkpoint().entries[0]?.isUnread).toBe(false);
+    await waitFor(async () => {
+      const row = await savedRow();
+      expect(row?.indexed).toBe(true);
+      expect(row?.unreadReply).toBeUndefined();
+    });
+  }
+);
+
+it('keeps an unread reply until the receipt that hides it can be placed', async () => {
+  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...fact('$root', 'Orchard bench'),
+      indexed: true,
+      unreadReply: { eventId: '$reply', ts: 200 },
+    },
+  ]);
+  const { room, multi } = coldVisit();
+  onTestFinished(keepUnthreadedReceiptEvents(room.client));
+  // Sent after the reply, but it can name an earlier message that has not loaded.
+  const receipt = new MatrixEvent({
+    type: 'm.receipt',
+    content: { $earlier: { 'm.read': { [ME]: { ts: 300 } } } },
+  });
+  room.client.emit(RoomEvent.Receipt, receipt, room);
+  const { result } = multi('all');
+  await waitFor(() => expect(result.current.checkpoint.restored).toBe(true));
+  expect(result.current.checkpoint.entries[0]?.isUnread).toBe(false);
+  const earlier = new MatrixEvent({
+    ...root().event,
+    event_id: '$earlier',
+    origin_server_ts: 150,
+  });
+  await act(() => room.addLiveEvents([earlier], { addToState: false }));
+  act(() => result.current.checkpoint.refresh?.());
+  expect(
+    result.current.checkpoint.entries.find((entry) => entry.threadRootId === '$root')?.isUnread
+  ).toBe(true);
+});
+
+it('keeps an unread reply when marking its room read never reaches the server', async () => {
+  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...fact('$root', 'Orchard bench'),
+      indexed: true,
+      unreadReply: { eventId: '$reply', ts: 200 },
+    },
+  ]);
+  const { room, multi } = coldVisit();
+  onTestFinished(keepUnthreadedReceiptEvents(room.client));
+  const latest = new MatrixEvent({ ...root().event, event_id: '$latest', origin_server_ts: 300 });
+  await room.addLiveEvents([latest], { addToState: false });
+  const isUnread = ({ result }: ReturnType<typeof multi>) =>
+    result.current.checkpoint.entries.find((entry) => entry.threadRootId === '$root')?.isUnread;
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+  expect(isUnread(view)).toBe(true);
+  const echo = new MatrixEvent({
+    type: 'm.receipt',
+    content: { $latest: { 'm.read.private': { [ME]: { ts: 400 } } } },
+  });
+  room.client.emit(RoomEvent.Receipt, echo, room, true);
+  room.addReceipt(echo, true);
+  act(() => view.result.current.checkpoint.refresh?.());
+  expect(isUnread(view)).toBe(false);
+  view.unmount();
+  const reopened = coldVisit().multi('all');
+  await waitFor(() => expect(reopened.result.current.checkpoint.restored).toBe(true));
+  expect(isUnread(reopened)).toBe(true);
+});
+
+it.each([true, false])(
+  'keeps a listed unread reply when its read receipt fails (all: %s)',
+  async (global) => {
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...fact('$root', 'Orchard bench'),
+        indexed: true,
+        replyCount: 2,
+        unreadReply: { eventId: '$answer', ts: 200 },
+        replyTs: 200,
+        replyId: '$answer',
+      },
+    ]);
+    const { mx, roomById, scrollMemory } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const answer = reply('$answer', 200, 'Use compost');
+    listRoot(room, root(), answer);
+    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+    await loadRoomThreads(room);
+    const { result } = renderHook(() =>
+      useAllThreadsCheckpoint({
+        mx,
+        roomById,
+        live: [],
+        paused: false,
+        global,
+        scrollMemory,
+        scopeKey: String(global),
+        roomsVersion: { metadata: 0 },
+      })
+    );
+    await waitFor(() => expect(result.current.restored).toBe(true));
+    expect(result.current.entries[0]?.isUnread).toBe(true);
+    room.addLocalEchoReceipt(ME, answer, ReceiptType.ReadPrivate);
+    act(() => result.current.refresh?.());
+    expect(result.current.entries[0]?.isUnread).toBe(false);
+    setThreadReceiptFailed(mx, room, '$answer', true);
+    act(() => result.current.refresh?.());
+    expect(result.current.entries[0]?.isUnread).toBe(true);
+  }
+);
+
+it.each([true, false])(
+  'keeps the listed reply count after saving that a reply was read (all: %s)',
+  async (global) => {
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...fact('$root', 'Orchard bench'),
+        indexed: true,
+        replyCount: 1,
+        confirmedCount: { eventId: '$first', ts: 150 },
+        unreadReply: { eventId: '$first', ts: 150 },
+        replyTs: 150,
+        replyId: '$first',
+      },
+    ]);
+    const { mx, roomById, scrollMemory } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const answer = reply('$answer', 200, 'Use compost');
+    listRoot(room, root(), answer, 5);
+    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+    await loadRoomThreads(room);
+    // Another device read all five replies before this one listed the thread.
+    onTestFinished(keepUnthreadedReceiptEvents(room.client));
+    const receipt = new MatrixEvent({
+      type: 'm.receipt',
+      content: { $answer: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+    });
+    room.client.emit(RoomEvent.Receipt, receipt, room);
+    const { result } = renderHook(() =>
+      useAllThreadsCheckpoint({
+        mx,
+        roomById,
+        live: [],
+        paused: false,
+        global,
+        scrollMemory,
+        scopeKey: String(global),
+        roomsVersion: { metadata: 0 },
+      })
+    );
+    const card = () => {
+      const entry = result.current.entries[0];
+      return { count: entry?.threadRecord.presentation.messageCount, isUnread: entry?.isUnread };
+    };
+    await waitFor(() => expect(result.current.restored).toBe(true));
+    act(() => result.current.refresh?.());
+    expect(card()).toEqual({ count: 5, isUnread: false });
+    await waitFor(async () => {
+      const row = await savedRow();
+      expect(row?.indexed).toBe(true);
+      expect(row?.unreadReply).toBeUndefined();
+    });
+    act(() => result.current.onListed?.(room));
+    expect(card()).toEqual({ count: 5, isUnread: false });
+  }
+);
 
 it('keeps the mounted All checkpoint when Space links change without changing its rooms', async () => {
   const { room, multi, store, space } = coldVisit();
