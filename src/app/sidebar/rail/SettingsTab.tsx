@@ -213,12 +213,9 @@ export function SettingsTab({
 
   const handleSwitch = (session: StoredSession) => {
     if (!profiles) return switchHere(session);
-    void openReportedAccountApp(profiles, session).then(
-      (opened) => {
-        if (!opened) switchHere(session);
-      },
-      () => failed()
-    );
+    void openReportedAccountApp(profiles, session)
+      .then((opened) => (opened ? undefined : switchHere(session)))
+      .catch(() => failed());
   };
 
   const closeLeaving = useCallback(() => setLeaving(undefined), []);

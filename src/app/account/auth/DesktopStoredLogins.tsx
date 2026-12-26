@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Box, Text } from 'folds';
-import { useMatch } from 'react-router-dom';
+import { useMatch, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { getMxIdLocalPart } from '../../lib/matrixIds';
@@ -9,22 +9,25 @@ import { setActiveSession, type StoredSession } from '../../matrix/session/sessi
 import { useSessionStore } from '../../matrix/session/useSessionStore';
 import { LOGIN_PATH } from '../../routes/paths';
 import { KitButton } from '../../ui/kit/Button';
+import { finishSignIn } from './completeSession';
 
 /** Retained desktop logins remain selectable even when server discovery fails. */
 export default function DesktopStoredLogins({ profiles }: { profiles?: DesktopProfilesBridge }) {
   const { t } = useTranslation();
   const login = useMatch(LOGIN_PATH);
+  const navigate = useNavigate();
   const { activeSessionId, sessions } = useSessionStore();
   const [state, setState] = useState<'switching' | 'failed'>();
   if (!login || activeSessionId || !sessions.length) return null;
 
   const choose = (session: StoredSession) => {
     setState('switching');
-    // AuthLayout handles the ordinary redirect once a session becomes active here.
     void (profiles ? openReportedAccountApp(profiles, session) : Promise.resolve(false))
-      .then((opened) =>
-        setState(opened || setActiveSession(session.sessionId) ? undefined : 'failed')
-      )
+      .then((opened) => {
+        const resumed = !opened && setActiveSession(session.sessionId);
+        if (resumed) finishSignIn(navigate);
+        setState(opened || resumed ? undefined : 'failed');
+      })
       .catch(() => setState('failed'));
   };
   return (
@@ -32,7 +35,7 @@ export default function DesktopStoredLogins({ profiles }: { profiles?: DesktopPr
       {sessions.map((session) => (
         <KitButton
           key={session.sessionId}
-          onClick={() => void choose(session)}
+          onClick={() => choose(session)}
           disabled={state === 'switching'}
         >
           {t('accountsRail.switchAria', {

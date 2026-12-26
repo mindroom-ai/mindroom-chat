@@ -582,6 +582,10 @@ for (const existing of [false, true]) {
         expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
         await logoutAndReload(secondary);
         await expect.poll(() => separate()?.account).toBeUndefined();
+        // Recovery can leave the sign-in page in Add account mode even with no active session.
+        await page.goto(
+          new URL(`/login/${encodeURIComponent(baseUrl)}?addAccount=1`, page.url()).href
+        );
         await page.getByRole('button', { name: switchToOpal }).click();
         await waitForLoggedInShell(page);
         await expectActiveStoredUsername(page, 'opal');
