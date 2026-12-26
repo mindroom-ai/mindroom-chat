@@ -1,3 +1,4 @@
+import { ClientConfigProvider } from '../../config/useClientConfig';
 // @vitest-environment jsdom
 import { color } from 'folds';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
@@ -24,9 +25,6 @@ import { RecallSettings } from './RecallSettings';
 const origin = 'https://search.example.test';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('../../computer/useComputerApiUrl', () => ({
-  useComputerApiUrls: () => ({ urls: [origin], pending: false }),
-}));
 vi.mock('../../matrix/openidAudience', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/openidAudience')>()),
   readOpenIdBinding: async () => true,
@@ -83,8 +81,12 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
       createElement(
         MatrixClientProvider,
         { value: mx },
-        approval ? createElement(RecallFeature) : null,
-        createElement(RecallSettings)
+        createElement(
+          ClientConfigProvider,
+          { value: { mindroom: { computers: { apiUrl: origin } } } },
+          approval ? createElement(RecallFeature) : null,
+          createElement(RecallSettings)
+        )
       )
     );
   });

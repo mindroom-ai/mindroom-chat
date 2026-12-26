@@ -571,14 +571,14 @@ Use the room's offline download to include older events that are not on the devi
 Messages already saved in the device's cache are searchable while you are joined to the room.
 When a saved encrypted message has no key on this device, indexing asks the homeserver's key backup for it, as Chat's background download already does.
 
-When you have not chosen a search mode, **Keywords + meaning** turns on automatically if a fresh site `config.json` names an HTTPS MindRoom server in `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls` and that server has recall enabled.
+When you have not chosen a search mode, **Keywords + meaning** turns on automatically if a fresh site `config.json` names an HTTPS MindRoom server in `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls` and that server has recall enabled and is available under your **Computer service URL** setting.
 Native apps use their bundled config.
 Without fresh site config, Chat does not turn meaning search on automatically.
 The site config is loaded at startup, so an open tab learns of a server withdrawn from the file on its next start.
 **Find anything** shows which server is in use until you dismiss the notice and lets you turn off meaning search, which keeps **Keywords** selected across reloads and removes the stored meaning-search vectors.
 You can also see the automatic server and change the search mode in **Settings > Storage & offline**.
 
-On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint and the site allows discovery of that server.
+On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint and the site and your **Computer service URL** setting allow Chat to use that server.
 The hint is not trusted and does not cause a request to the server.
 One tap tests and approves that host even if you close **Find anything** while the test is running.
 Dismissing either notice hides it for this account on this device.

@@ -2,7 +2,14 @@
 import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
 import { BroadcastChannel } from 'node:worker_threads';
-import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  SyncState,
+} from 'matrix-js-sdk';
 import { act, useState, type PropsWithChildren } from 'react';
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
@@ -26,6 +33,7 @@ import {
   readCachedRedactedEventIds,
 } from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
+import { computerServiceStorageKey } from '../preferences/accountStorageKeys';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import {
   getSessionStore,
@@ -182,7 +190,9 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         putSession(login);
         view.render(
           <MatrixClientProvider value={mx}>
-            <RecallFeature />
+            <ClientConfigProvider value={{}}>
+              <RecallFeature />
+            </ClientConfigProvider>
             <ObserveRuntime />
           </MatrixClientProvider>
         );
@@ -407,6 +417,10 @@ const meaningFixture = (scenario?: {
   hint?: boolean;
   deferStatus?: Promise<void>;
   deferQuery?: Promise<void>;
+  preference?: string;
+  startFromCache?: boolean;
+  unbound?: boolean;
+  disabled?: boolean;
 }) => {
   let authority = scenario?.authority ?? siteConfig;
   let signature = 'sample-v1';
@@ -421,7 +435,7 @@ const meaningFixture = (scenario?: {
     if (url.pathname.endsWith('/versions'))
       return Response.json({
         versions: [],
-        unstable_features: { 'io.mindroom.openid_audience': true },
+        unstable_features: { 'io.mindroom.openid_audience': !scenario?.unbound },
       });
     if (url.pathname.endsWith('client-sessions'))
       return Response.json({ session_token: 'test-token', expires_at: Date.now() / 1000 + 600 });
@@ -433,7 +447,7 @@ const meaningFixture = (scenario?: {
       )
         return new Response(null, { status: 403 });
       return Response.json({
-        enabled: true,
+        enabled: !scenario?.disabled,
         model: signature,
         provider: 'sample',
         tags: [],
@@ -458,6 +472,14 @@ const meaningFixture = (scenario?: {
         (scenario?.authority === 'unavailable' && scenario.notice ? {} : siteConfig),
       notice: scenario?.notice,
       prepare: (mx, session) => {
+        vi.spyOn(mx, 'getSyncState').mockReturnValue(
+          scenario?.startFromCache ? SyncState.Prepared : SyncState.Syncing
+        );
+        if (scenario?.preference !== undefined)
+          localStorage.setItem(
+            computerServiceStorageKey(mx.getSafeUserId()),
+            JSON.stringify(scenario.preference)
+          );
         vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ access_token: 'fixture' });
         if (scenario?.stored !== undefined)
           localStorage.setItem(recallSettingsKey(session), scenario.stored);
@@ -648,12 +670,12 @@ it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] a
       deferStatus: gate,
     });
     const button = (key: string) => screen.queryByRole('button', { name: key });
-    expect(fixture.requests).toEqual([]);
+    expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
     if (action === 'no hint') {
       expect(button('Turn on')).toBeNull();
       return;
     }
-    expect(button('Turn on')).not.toBeNull();
+    await waitFor(() => expect(button('Turn on')).not.toBeNull());
     if (action === 'dismiss') {
       fireEvent.click(button('Dismiss')!);
       expect(button('Turn on')).toBeNull();
@@ -661,7 +683,7 @@ it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] a
       fixture.cleanup(false);
       fixture.mount();
       expect(button('Turn on')).toBeNull();
-      expect(fixture.requests).toEqual([]);
+      expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
       return;
     }
     fireEvent.click(button('Turn on')!);
@@ -695,19 +717,19 @@ it.each([[[]], [['http://localhost:8000']], [[origin]]])(
       displayed: { mindroom: { computers: { trustedApiUrls: urls } } },
     });
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
-    expect(fixture.requests).toEqual([]);
+    expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
   }
 );
 
-it('offers a hinted origin before the agent membership is loaded', () => {
+it('offers a hinted origin before the agent membership is loaded', async () => {
   const fixture = meaningFixture({
     authority: 'unavailable',
     notice: true,
     hint: true,
     lazyMember: true,
   });
-  expect(screen.getByRole('button', { name: 'Turn on' })).toBeDefined();
-  expect(fixture.requests).toEqual([]);
+  expect(await screen.findByRole('button', { name: 'Turn on' })).toBeDefined();
+  expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
 });
 
 it('shows the automatic notice every time Find anything opens until dismissed', async () => {
@@ -726,11 +748,21 @@ it('shows the automatic notice every time Find anything opens until dismissed', 
   expect(fixture.result.current?.meaning?.status().ready).toBe(true);
 });
 
-it.each(['keywords', 'matching approval'] as const)(
+it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const)(
   'handles existing automatic vectors when switching to %s',
   async (choice) => {
-    const fixture = meaningFixture();
-    await fixture.ready();
+    const fixture = meaningFixture(
+      choice === 'connecting'
+        ? { deferStatus: new Promise(() => {}) }
+        : choice === 'no authority'
+          ? { authority: 'unavailable' }
+          : undefined
+    );
+    if (choice === 'connecting')
+      await waitFor(() =>
+        expect(fixture.requests.some(({ url }) => url.pathname.endsWith('/status'))).toBe(true)
+      );
+    else if (choice !== 'no authority') await fixture.ready();
     const session = fixture.sessionId;
     const roomId = '!vectors:example.test';
     const raw = {
@@ -770,8 +802,8 @@ it.each(['keywords', 'matching approval'] as const)(
     await act(async () =>
       setRecallSettings(
         session,
-        choice === 'keywords'
-          ? { mode: 'keywords' }
+        choice !== 'matching approval'
+          ? { mode: choice === 'no authority' ? 'off' : 'keywords' }
           : {
               mode: 'meaning',
               approval: {
@@ -788,11 +820,153 @@ it.each(['keywords', 'matching approval'] as const)(
     );
     await waitFor(async () =>
       expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual(
-        choice === 'keywords' ? [] : [record.key]
+        choice === 'matching approval' ? [record.key] : []
       )
     );
   }
 );
+
+const turnOn = () => screen.queryByRole('button', { name: 'Turn on' });
+const tapOffer = () => fireEvent.click(turnOn()!);
+const statusRequests = (fixture: ReturnType<typeof meaningFixture>) =>
+  fixture.requests.filter(({ url }) => url.pathname.endsWith('/status'));
+const deferredStatus = () => {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+
+it.each(['before tap', 'during tap'] as const)(
+  'applies a fresh site denylist %s despite a cached offer',
+  async (when) => {
+    const { promise, release } = deferredStatus();
+    const fixture = meaningFixture({
+      authority: 'unavailable',
+      notice: true,
+      hint: true,
+      deferStatus: promise,
+    });
+    await waitFor(() => expect(turnOn()).not.toBeNull());
+    if (when === 'during tap') {
+      tapOffer();
+      await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
+    }
+    await act(async () => {
+      fixture.config({ mindroom: { computers: { trustedApiUrls: [] } } });
+      release();
+    });
+    expect(turnOn()).toBeNull();
+    expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
+    expect(getRecallSettings(fixture.sessionId).mode).toBe('keywords');
+  }
+);
+
+it.each(['', otherOrigin])(
+  'does not automatically use the deployment origin over a Computer service preference of %j',
+  async (preference) => {
+    const fixture = meaningFixture({ preference });
+    await act(async () => undefined);
+    expect(statusRequests(fixture).some(({ url }) => url.origin === origin)).toBe(false);
+  }
+);
+
+it.each(['automatic', 'tap'])(
+  'stops the %s connection before the sample if the Computer service is turned off',
+  async (kind) => {
+    const { promise, release } = deferredStatus();
+    const fixture = meaningFixture(
+      kind === 'automatic'
+        ? { deferStatus: promise }
+        : {
+            authority: 'unavailable',
+            notice: true,
+            hint: true,
+            deferStatus: promise,
+          }
+    );
+    if (kind === 'tap') {
+      await waitFor(() => expect(turnOn()).not.toBeNull());
+      tapOffer();
+    }
+    await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
+    await act(async () => {
+      const key = computerServiceStorageKey(fixture.mx.getSafeUserId());
+      localStorage.setItem(key, JSON.stringify(''));
+      notifyStorage(key);
+      release();
+    });
+    expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
+  }
+);
+
+it('waits for the first live sync and uses advertised access rooms with lazy-loaded members', async () => {
+  const fixture = meaningFixture({ startFromCache: true, denyInstance: true, lazyMember: true });
+  await act(async () => undefined);
+  expect(statusRequests(fixture)).toEqual([]);
+  await act(async () => {
+    vi.mocked(fixture.mx.getSyncState).mockReturnValue(SyncState.Syncing);
+    fixture.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+  });
+  await fixture.ready();
+  expect(statusRequests(fixture).at(-1)?.url.searchParams.get('room_id')).toBe(
+    '!match3:example.test'
+  );
+});
+
+it('keeps one tap in progress across closing and reopening Find anything', async () => {
+  const { promise, release } = deferredStatus();
+  const fixture = meaningFixture({
+    authority: 'unavailable',
+    notice: true,
+    hint: true,
+    deferStatus: promise,
+  });
+  await waitFor(() => expect(turnOn()).not.toBeNull());
+  tapOffer();
+  await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
+  fixture.setOpen(false);
+  fixture.setOpen(true);
+  const disabled = (turnOn() as HTMLButtonElement).disabled;
+  tapOffer();
+  await act(async () => release());
+  expect(disabled).toBe(true);
+  expect(statusRequests(fixture)).toHaveLength(1);
+  expect(fixture.requests.filter(({ texts }) => texts)).toHaveLength(1);
+  expect(getRecallSettings(fixture.sessionId).mode).toBe('meaning');
+});
+
+it('does not offer a discovered server when the homeserver does not bind sign-in tokens', async () => {
+  const fixture = meaningFixture({
+    authority: 'unavailable',
+    notice: true,
+    hint: true,
+    unbound: true,
+  });
+  await act(async () => undefined);
+  expect(turnOn()).toBeNull();
+  expect(fixture.requests.some(({ url }) => url.origin === otherOrigin)).toBe(false);
+});
+
+it('keeps the unavailable notice after the palette is closed during an authorized failed tap', async () => {
+  const { promise, release } = deferredStatus();
+  const fixture = meaningFixture({
+    authority: 'unavailable',
+    notice: true,
+    hint: true,
+    deferStatus: promise,
+    disabled: true,
+  });
+  await waitFor(() => expect(turnOn()).not.toBeNull());
+  tapOffer();
+  await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
+  fixture.setOpen(false);
+  await act(async () => release());
+  fixture.setOpen(true);
+  expect(screen.getByText(/meaning search (is )?unavailable/i)).toBeDefined();
+  expect(turnOn()).toBeNull();
+});
 
 it('turns automatic meaning off persistently from Find anything', async () => {
   const fixture = meaningFixture({ notice: true });

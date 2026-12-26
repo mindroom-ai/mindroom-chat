@@ -30,7 +30,7 @@ import {
 
 class RecallRequestTooLarge extends RecallProviderError {}
 
-/** Only a room where the viewer and an agent publishing this exact origin are joined. */
+/** A joined room with an advertisement of this exact origin and no known departure. */
 export const recallRoomAdmission = (mx: MatrixClient, origin: string, roomId: string) => ({
   roomId,
   current: () => {
@@ -41,10 +41,7 @@ export const recallRoomAdmission = (mx: MatrixClient, origin: string, roomId: st
       !!viewer &&
       room.myUserId === viewer &&
       room.getMyMembership() === 'join' &&
-      roomAgentServers(room).some(
-        ({ agentUserId, apiUrl }) =>
-          apiUrl === origin && room.getMember(agentUserId)?.membership === 'join'
-      )
+      roomAgentServers(room).some(({ apiUrl }) => apiUrl === origin)
     );
   },
 });

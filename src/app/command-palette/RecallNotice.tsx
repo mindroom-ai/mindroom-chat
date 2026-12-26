@@ -1,13 +1,20 @@
 import { useMemo, useState } from 'react';
-import { useOptionalClientConfig } from '../config/useClientConfig';
+import { useAuthoritativeClientConfig, useClientConfig } from '../config/useClientConfig';
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { useTranslation } from 'react-i18next';
+import { Box, config } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
-import { useComputerServicePreference } from '../computer/computerServiceSettings';
+import { chosenServerComputers } from '../computer/agentServer';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { KitButton } from '../ui/kit/Button';
-import { hasRecallLogin, useRecallRuntime } from '../search/RecallFeature';
+import {
+  hasRecallLogin,
+  notifyRecall,
+  rememberRecallProvider,
+  useRecallOrigins,
+  useRecallRuntime,
+} from '../search/RecallFeature';
 import {
   recallSessionId,
   recallUnchosen,
@@ -16,9 +23,10 @@ import {
 } from '../search/recallSettings';
 import { recallNoticeKey } from '../search/recallSettingsStorage';
 import {
-  firstSiteRecallOrigin,
   hintedRecallOrigins,
   probeMindroomRecall,
+  recallRouteCurrent,
+  siteRecallOrigins,
 } from '../search/recallSetup';
 import {
   getSafeLocalStorage,
@@ -30,72 +38,70 @@ export function useRecallNotice(visible: boolean) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
-  const settings = useRecallSettings(session);
+  const { mode } = useRecallSettings(session);
   const { runtime } = useRecallRuntime(mx);
   const roomId = useSelectedRoom();
-  const [saved] = useComputerServicePreference();
   const key = session ? recallNoticeKey(session) : '';
   const storage = getSafeLocalStorage();
   const [hidden, setHidden] = useState(() => !!key && getStorageItemSafe(storage, key) !== null);
-  const [failed, setFailed] = useState(false);
-  const [checking, setChecking] = useState<string>();
+
   const status = runtime?.meaning?.status();
-  const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
-  const offer =
-    visible &&
-    !!runtime &&
-    runtime.automatic === undefined &&
-    !hidden &&
-    !failed &&
-    recallUnchosen(session) &&
-    !firstSiteRecallOrigin();
+  const automatic = status?.ready && mode === 'keywords' && runtime?.automatic;
+  const eligible = visible && !hidden && runtime && recallUnchosen(session);
+  const offer = eligible && runtime.automatic === undefined && !runtime.failed && !runtime.checking;
+  const authority = useAuthoritativeClientConfig();
+  const computers = chosenServerComputers(useClientConfig(), authority);
   const revision = useRoomRoutingRevision(mx, !!offer);
-  const config = useOptionalClientConfig();
-  const candidate = useMemo(() => {
+  const hinted = useMemo(() => {
     void revision;
-    if (!offer) return undefined;
-    const origins = hintedRecallOrigins(mx, undefined, config);
-    if (saved && origins.includes(saved)) return saved;
-    const selected = roomId ? hintedRecallOrigins(mx, roomId, config).sort()[0] : undefined;
-    return selected ?? origins.sort()[0];
-  }, [config, mx, offer, revision, roomId, saved]);
-  if (!visible) return undefined;
-  if (
-    navigator.onLine &&
-    (failed || (status?.state && (settings.mode === 'meaning' || runtime?.worked)))
-  )
-    return t('recall.unavailable');
-  const origin = automatic || checking || candidate;
+    const ordered = (room?: string) => hintedRecallOrigins(mx, { computers }, room).sort();
+    return offer ? [...(roomId ? ordered(roomId) : []), ...ordered()] : [];
+  }, [computers, mx, offer, revision, roomId]);
+  const { origins } = useRecallOrigins(!!hinted.length);
+  if (!visible || !runtime) return undefined;
+  const failed = runtime.failed || (status?.state && (mode === 'meaning' || runtime.worked));
+  if (navigator.onLine && failed) return t('recall.unavailable');
+  const checking = runtime.checking;
+  const named = siteRecallOrigins(authority);
+  const candidate = hinted.find((url) => origins.includes(url));
+  const origin = automatic || checking || (!origins.some((url) => named?.has(url)) && candidate);
   if (!session || hidden || !origin) return undefined;
   const change = async () => {
-    if (!hasRecallLogin(mx, session) || !recallUnchosen(session) || checking) return;
+    if (!hasRecallLogin(mx, session) || !recallUnchosen(session) || runtime.checking) return;
     if (automatic) {
       try {
         setRecallSettings(session, { mode: 'keywords' });
       } catch {
-        runtime?.meaning?.stop();
-        setFailed(true);
+        runtime.meaning?.stop();
+        runtime.failed = true;
+        notifyRecall(mx);
       }
       return;
     }
-    if (firstSiteRecallOrigin() || !hintedRecallOrigins(mx).includes(origin)) return;
+    if (runtime.automatic !== undefined) return;
     const controller = new AbortController();
-    const unlisten = onClientDeactivate(mx, () => controller.abort());
-    setChecking(origin);
     const { signal } = controller;
+    const unlisten = onClientDeactivate(mx, () => controller.abort());
+    runtime.checking = origin;
+    notifyRecall(mx);
     const authorize = () =>
       !signal.aborted &&
       hasRecallLogin(mx, session) &&
       recallUnchosen(session) &&
-      !firstSiteRecallOrigin();
+      recallRouteCurrent(mx, origin) &&
+      hintedRecallOrigins(mx).includes(origin);
     try {
-      const { approval } = await probeMindroomRecall(mx, origin, signal, authorize);
-      if (authorize()) setRecallSettings(session, { mode: 'meaning', approval });
+      const { approval, provider } = await probeMindroomRecall(mx, origin, signal, authorize);
+      if (authorize()) {
+        setRecallSettings(session, { mode: 'meaning', approval });
+        rememberRecallProvider(mx, approval, provider);
+      }
     } catch {
-      if (authorize()) setFailed(true);
+      if (authorize()) runtime.failed = true;
     } finally {
       unlisten();
-      setChecking(undefined);
+      runtime.checking = undefined;
+      notifyRecall(mx);
     }
   };
   return (
@@ -106,20 +112,22 @@ export function useRecallNotice(visible: boolean) {
         })}
       </div>
       <div>{t('recall.meaningDisclosure')}</div>
-      <KitButton size="sm" disabled={!!checking} onClick={() => void change()}>
-        {t(automatic ? 'recall.turnMeaningOff' : 'recall.turnMeaningOn')}
-      </KitButton>
-      <KitButton
-        size="sm"
-        fill="None"
-        disabled={!!checking}
-        onClick={() => {
-          setHidden(true);
-          setStorageItemSafe(storage, key, '1');
-        }}
-      >
-        {t('recall.dismissMeaning')}
-      </KitButton>
+      <Box gap="200" wrap="Wrap" style={{ marginBlockStart: config.space.S200 }}>
+        <KitButton size="sm" disabled={!!checking} onClick={() => void change()}>
+          {t(automatic ? 'recall.turnMeaningOff' : 'recall.turnMeaningOn')}
+        </KitButton>
+        <KitButton
+          size="sm"
+          fill="None"
+          disabled={!!checking}
+          onClick={() => {
+            setHidden(true);
+            setStorageItemSafe(storage, key, '1');
+          }}
+        >
+          {t('recall.dismissMeaning')}
+        </KitButton>
+      </Box>
     </div>
   );
 }

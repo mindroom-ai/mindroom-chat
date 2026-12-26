@@ -640,23 +640,17 @@ export function CommandPalette({
     }
 
     const plainTab = event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey;
-    if (tab === 'messages' && plainTab && !event.shiftKey) {
-      const setup = resultsRef.current?.querySelector<HTMLButtonElement>(
-        '[data-note="meaning-setup"] button:not(:disabled)'
-      );
-      if (setup) {
-        event.preventDefault();
-        event.stopPropagation();
-        setup.focus();
-        return;
-      }
-    }
-    if (plainTab && !event.shiftKey && (page || tab === COMMAND_PALETTE_TABS.at(-1))) {
+    if (plainTab && !event.shiftKey) {
       const dialog = event.currentTarget.closest('[role="dialog"]');
       const selector = '[data-dialog-notice-slot] button:not(:disabled)';
       const noticeButton =
-        dialog?.querySelector<HTMLButtonElement>(selector) ??
-        dialog?.parentElement?.querySelector<HTMLButtonElement>(selector);
+        tab === 'messages' && !page
+          ? resultsRef.current?.querySelector<HTMLButtonElement>(
+              '[data-note="meaning-setup"] button:not(:disabled)'
+            )
+          : (page || tab === COMMAND_PALETTE_TABS.at(-1)) &&
+            (dialog?.querySelector<HTMLButtonElement>(selector) ??
+              dialog?.parentElement?.querySelector<HTMLButtonElement>(selector));
       if (noticeButton) {
         event.preventDefault();
         event.stopPropagation?.();
