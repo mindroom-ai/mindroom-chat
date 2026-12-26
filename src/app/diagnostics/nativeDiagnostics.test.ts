@@ -276,6 +276,16 @@ describe('native diagnostics reader', () => {
 
   it('exports allowlisted memory trends with the existing exit evidence', async () => {
     const readings = [
+      ...Array.from({ length: 10 }, (_, index) => ({
+        ageMs: 600_000 - index * 50_000,
+        source: 'debug',
+        metrics: { javascript_gc_heap_size_mb: 40, dirty_bmalloc_mb: 70, document_count: 2 },
+      })),
+      ...Array.from({ length: 10 }, (_, index) => ({
+        ageMs: 140_000 - index * 1_000,
+        source: 'current',
+        metrics: { phys_footprint_mb: 100 },
+      })),
       { ageMs: 120_000, source: 'performance', metrics: { javascript_gc_heap_capacity_mb: 20 } },
       { ageMs: 2_000, source: 'warning', metrics: { compressed_mb: 12, dirty_iosurface_mb: 0 } },
       {

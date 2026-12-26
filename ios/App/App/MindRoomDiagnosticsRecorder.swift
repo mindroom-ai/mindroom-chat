@@ -1,4 +1,5 @@
 import Capacitor
+import CoreFoundation
 import os
 import OSLog
 import UIKit
@@ -26,6 +27,7 @@ final class MindRoomDiagnosticsRecorder {
     private var notificationTokens: [NSObjectProtocol] = []
     private var didStart = false
     private var lastMemoryWarningUptime: TimeInterval?
+    private var lastWebKitMemoryRequestUptime: TimeInterval?
 
     init(
         store: MindRoomDiagnosticsStore,
@@ -143,6 +145,23 @@ final class MindRoomDiagnosticsRecorder {
             data.webContentFootprintAgeMs = details.webContentFootprintAgeMs
             data.webContentMemory = details.webContentMemory
         }
+    }
+
+    func recordResourceSample(_ options: [String: Any], from webView: WKWebView) -> Bool {
+        guard resourceHistory.recordSample(options, from: webView) else { return false }
+        // Reuse the Deep trace sampler's visible cadence, with no native timer to stop or restore.
+        let reason = options["reason"] as? String
+        guard (reason == "start" || reason == "interval"), UIApplication.shared.applicationState != .background else {
+            return true
+        }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        // Allow one second of bridge timing jitter, but don't let reloads or toggles flood notifyd.
+        guard uptime - (lastWebKitMemoryRequestUptime ?? -.infinity) >= 59 else { return true }
+        lastWebKitMemoryRequestUptime = uptime
+        // The Darwin notify center is system-wide. Post only WebKit's statistics request.
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.apple.WebKit.logMemStats" as CFString), nil, nil, true)
+        return true
     }
 
     func clearDeepTraceResourceSamples(completion: @escaping (Bool) -> Void) {

@@ -217,7 +217,7 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
             milestones: Array(repeating: .init(ageMs: maxInteger, phase: .reconciled, open: maxInteger, count: maxGauge), count: 32)
         )
         let trend = MindRoomWebKitMemory(readings: Array(repeating: .init(ageMs: 600_000, source: .performance,
-            metrics: Dictionary(uniqueKeysWithValues: MindRoomWebKitMemory.metricNames.map { ($0, maxInteger) })), count: 13),
+            metrics: Dictionary(uniqueKeysWithValues: MindRoomWebKitMemory.metricNames.map { ($0, maxInteger) })), count: 23),
             omittedCount: maxInteger)
         for _ in 0..<5 {
             store.record(name: .webViewTerminationReason, data: .init(osLogStatus: .available, webContentMemory: trend))

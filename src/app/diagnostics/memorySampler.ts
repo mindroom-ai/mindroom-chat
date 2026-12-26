@@ -169,6 +169,7 @@ export const startMemorySampler = (): (() => void) => {
   };
   const onVisibility = () => {
     if (document.visibilityState === 'visible') {
+      if (timer === undefined && isNativeIOSDiagnosticsAvailable()) sampleMemory('interval');
       startTimer();
       return;
     }

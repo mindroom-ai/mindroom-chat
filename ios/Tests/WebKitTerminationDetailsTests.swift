@@ -538,6 +538,31 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertNil(state.webContentJsHeapMb)
     }
 
+    func testMinuteDebugBreakdownsDoNotDisplaceTheExistingExitTrail() throws {
+        let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        let warning = log("WebContent[123] WebKit memory usage statistics at time of warning memory pressure notification:\n" +
+            "phys_footprint_mb: 1600", at: -275, category: "MemoryPressure")
+        let relief = (1...12).map {
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: Double(-$0), category: "MemoryPressure")
+        }
+        let baseline = try XCTUnwrap(details([warning] + relief + [exit]).webContentMemory)
+        let ages = Array(stride(from: 598, through: 58, by: -60))
+        let debug = ages.map {
+            log("WebContent[123] WebKit memory usage statistics at time of debug notification:\n" +
+                "javascript_gc_heap_size_mb: 40\ndocument_count: 2\n" +
+                "Dirty memory per VM tag at time of debug notification:\n  bmalloc: 70 MB in 1 regions",
+                at: Double(-$0), category: "MemoryPressure")
+        }
+        let trail = try XCTUnwrap(details([warning] + debug + relief + [exit]).webContentMemory)
+        let periodic = trail.readings.filter { $0.source == .debug }
+        XCTAssertEqual(periodic.map(\.ageMs), ages.map { $0 * 1_000 })
+        XCTAssertEqual(periodic.first?.metrics, ["javascript_gc_heap_size_mb": 40, "document_count": 2, "dirty_bmalloc_mb": 70])
+        XCTAssertEqual(trail.readings.filter { $0.source != .debug }, baseline.readings)
+        XCTAssertEqual(trail.omittedCount, baseline.omittedCount)
+        XCTAssertTrue(trail.isValid)
+    }
+
     func testStandaloneFootprintsAreFreshAndNeverInheritHeapOrUseAnotherPID() {
         let priorLogs = [
             log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 42\njavascript_gc_heap_capacity_mb: 12",
