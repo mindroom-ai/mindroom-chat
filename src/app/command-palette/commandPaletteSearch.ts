@@ -396,8 +396,9 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
 
   const phrase = words.length > 1 ? words.join(' ') : undefined;
   const phraseQuery = literal.strict ? { ...literal, required: [] } : literal;
-  const isPhrase = ({ context, written, prepared }: RowText) =>
-    !context && recallTextTier(phraseQuery, written ?? prepared.text) > PHRASE_TIER;
+  // Only what a row is called by leads, so a room's name does not lift every thread in it.
+  const isPhrase = ({ context, weight, written, prepared }: RowText) =>
+    !context && weight === 1 && recallTextTier(phraseQuery, written ?? prepared.text) > PHRASE_TIER;
   const scored: Scored<T>[] = [];
   const unmatched: T[] = [];
   getRows(items, config.fields).forEach((row, index) => {
