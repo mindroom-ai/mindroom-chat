@@ -569,7 +569,8 @@ export const useRoomViewThreadState = ({
       onCommit: previous ? () => swipeBack(commitExitThread) : commitExitThread,
       enterLiveUnder: previous ? () => null : resolveBackUnder,
       fillBackdrop: previous
-        ? (backdrop) => fillPreviousThreadPreview(backdrop, mx, previous, t)
+        ? (backdrop) =>
+            fillPreviousThreadPreview(backdrop, mx, previous, t, threadBodySwipeWithin?.current)
         : undefined,
     });
   };

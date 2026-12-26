@@ -19,19 +19,6 @@ async function closeSettings(page: Page, phone = false) {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
-async function enableKeywords(page: Page, phone = false, beforeEnable?: () => Promise<void>) {
-  await page.goto('/settings/storage');
-  const group = page.getByRole('group', { name: 'Search downloaded history' });
-  await expect(group.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-    { timeout: 60_000 }
-  );
-  await beforeEnable?.();
-  await group.getByRole('button', { name: 'Keywords', exact: true }).click();
-  await closeSettings(page, phone);
-}
-
 async function downloadRoom(page: Page, allowDownload: () => void, phone = false) {
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
   if (await palette.isVisible()) await palette.getByRole('combobox').press('Escape');
@@ -52,7 +39,12 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
   test.setTimeout(270_000);
   const fixture = await setupRecallFixture(page, 25_004);
   try {
-    await enableKeywords(page);
+    await page.goto('/settings/storage');
+    const keywords = page
+      .getByRole('group', { name: 'Search downloaded history' })
+      .getByRole('button', { name: 'Keywords', exact: true });
+    await expect(keywords).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 });
+    await closeSettings(page);
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
     const palette = await findInHistory(page, 'solstice-retry');
     await expect(
@@ -86,15 +78,33 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
 test('finds an older offline copy without downloading it again @webkit', async ({ page }) => {
   const fixture = await setupRecallFixture(page);
   try {
-    await enableKeywords(page, false, () =>
-      fixture.seedLegacyDownload('/src/app/event-store/cache/db/')
-    );
-    await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
+    const roomUrl = `/home/${encodeURIComponent(RECALL_ROOM)}`;
+    await page.goto(roomUrl);
+    await expect(page.getByRole('button', { name: 'Find anything', exact: true })).toBeVisible({
+      timeout: 60_000,
+    });
+    await fixture.provider(false);
+    await fixture.seedLegacyDownload('/src/app/event-store/cache/db/');
+    await page.reload();
     const freshScans = () => fixture.historyRequests.filter((from) => from === null).length;
     const scansBefore = freshScans();
     const palette = await findInHistory(page, 'solstice-retry');
     await expect(palette.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toBeVisible();
     expect(freshScans()).toBe(scansBefore);
+    expect(fixture.calls).toEqual([]);
+    await page.goto('/settings/storage');
+    const off = page
+      .getByRole('group', { name: 'Search downloaded history' })
+      .getByRole('button', { name: 'Off', exact: true });
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await page.goto(roomUrl);
+    const disabled = await findInHistory(page, 'solstice-retry');
+    await expect(
+      disabled.getByText('No results found for “solstice-retry”', { exact: true })
+    ).toBeVisible();
+    expect(fixture.calls).toEqual([]);
   } finally {
     await fixture.close();
   }
@@ -125,7 +135,6 @@ test.describe('phone', () => {
     try {
       // Chromium uses intercepted HTTPS; WebKit uses the fixture's local HTTP endpoint.
       const endpoint = await fixture.provider(browserName === 'webkit');
-      await enableKeywords(page, true);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
       await findInHistory(page, 'solstice-retry', true);
       await downloadRoom(page, fixture.allowDownload, true);
@@ -185,7 +194,6 @@ for (const tab of ['All', 'Messages'] as const) {
       serverHits: [near[0]!, shared, exact],
     });
     try {
-      await enableKeywords(page);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
       await downloadRoom(page, fixture.allowDownload);
       const ready = await findInHistory(page, 'spark blue');
@@ -269,7 +277,6 @@ for (const tab of ['All', 'Messages'] as const) {
     const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under, ...fill] });
     try {
       const endpoint = await fixture.provider(browserName === 'webkit');
-      await enableKeywords(page);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
       await downloadRoom(page, fixture.allowDownload);
       await allowMeaning(page, endpoint, false, fixture.calls);

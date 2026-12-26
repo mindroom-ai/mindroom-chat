@@ -34,6 +34,7 @@ const PASSWORD = 'thread-link-back-spec-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const TOPICS = 20;
 const LINKED = 3;
+const SOURCE_TITLE = 'Plan the garden shed paint colours';
 const FAKE_IOS_KEY = 'thread-link-back-fake-ios';
 const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } };
 const PHONE: BrowserContextOptions = {
@@ -72,7 +73,7 @@ const seed = async (label: string, { readingRows = false } = {}) => {
     // eslint-disable-next-line no-await-in-loop
     const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
       msgtype: 'm.text',
-      body: topic(index),
+      body: index === TOPICS ? SOURCE_TITLE : topic(index),
     });
     roots.push(rootId);
     const href = `https://matrix.to/#/${roomId}/${roots[LINKED - 1] ?? ''}?via=localhost`;
@@ -265,7 +266,8 @@ const followLinkAndBack = async (
     await page.keyboard.type('Unsent sample draft');
     const oldScroll = await scrollport.evaluate((node) => node.scrollTop);
     await touchBack(page, 'drag');
-    await expect(preview(page)).toContainText(topic(TOPICS));
+    await expect(preview(page)).toContainText(SOURCE_TITLE);
+    await expect(preview(page)).not.toContainText('Unsent sample draft');
     await expect(compactRoom(page)).toBeHidden();
     await expect(page.locator('[data-swipe-under-thread]')).toHaveCount(0);
     await touchBack(page, 'cancel');
@@ -273,9 +275,39 @@ const followLinkAndBack = async (
     await expect(composer).toBeFocused();
     await expect(composer).toHaveText('Unsent sample draft');
     expect(await scrollport.evaluate((node) => node.scrollTop)).toBe(oldScroll);
-    await swipeBack(page);
+    await touchBack(page, 'drag');
+    const during = await Promise.all(
+      ['room', 'thread', 'composer'].map((part) =>
+        preview(page).locator(`[data-preview-part="${part}"]`).boundingBox()
+      )
+    );
+    const avatar = await preview(page)
+      .locator('[data-preview-part="avatar"]')
+      .first()
+      .boundingBox();
+    expect(avatar, 'the first preview avatar has a box').not.toBeNull();
+    expect(Math.abs(avatar!.width - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(avatar!.height - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(avatar!.width - avatar!.height)).toBeLessThanOrEqual(1);
+    await touchBack(page, 'finish');
     await expectThread(page, sourceRootId, sourceReplyId, 'the swipe returns to the source');
     await expect(preview(page)).toHaveCount(0);
+    const landed = await Promise.all([
+      page.getByTestId('thread-column').locator('[data-room-header]').boundingBox(),
+      banner(page).boundingBox(),
+      page
+        .getByTestId('thread-column')
+        .locator('[data-room-footer] [data-editor-layout]')
+        .locator('..')
+        .boundingBox(),
+    ]);
+    landed.forEach((rect, i) => {
+      const mid = during[i];
+      expect(rect && mid).toBeTruthy();
+      for (const edge of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(rect![edge] - mid![edge]), `preview ${i}: ${edge}`).toBeLessThanOrEqual(1);
+      }
+    });
     await expect.poll(async () => Math.abs((await relativeLinkTop()) - oldTop)).toBeLessThan(12);
     await swipeBack(page);
     await expectRoom(page, 'the second swipe returns to the room');
@@ -500,6 +532,7 @@ test.describe('native iOS All Threads swipe history', () => {
       await openChain();
       await touchBack(page, 'drag');
       await expect(preview(page)).toContainText('Fold the sample stars');
+      await expect(preview(page)).toContainText('Sample Shelf');
       await expect(page.locator('[data-space-threads-list]')).toBeHidden();
       await touchBack(page, 'finish');
       await expectThread(page, linked.rootId, linked.replyId, 'swipe returns to the second thread');

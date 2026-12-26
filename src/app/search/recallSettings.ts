@@ -21,8 +21,9 @@ export const recallSessionId = (mx: MatrixClient) => {
 };
 
 const parse = (raw: string | null): RecallSettingsValue => {
+  if (raw === null) return KEYWORDS;
   try {
-    const input: unknown = raw ? JSON.parse(raw) : null;
+    const input: unknown = JSON.parse(raw);
     if (!isRecord(input)) return OFF;
     if (input.mode === 'keywords') return input.review === true ? NEEDS_REVIEW : KEYWORDS;
     if (input.mode !== 'meaning' || !isRecord(input.approval)) return OFF;

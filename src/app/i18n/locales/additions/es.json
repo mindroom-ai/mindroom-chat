@@ -2856,6 +2856,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Comprobando la disponibilidad de los modelos…",
         "useRoomModel": "Usar el modelo de la sala",
         "currentChoiceUnknown": "Aún no se sabe qué modelo usa este hilo.",
         "effort": "Esfuerzo",
@@ -3091,7 +3092,6 @@
     "replyInThread": "Responder en el hilo…",
     "newThread": "Nuevo hilo…",
     "newThreadIn": "Nuevo hilo en {{room}}…",
-    "modelChangeDraftEdited": "El borrador cambió mientras se esperaba el cambio de modelo. Revísalo y vuelve a enviarlo.",
     "modelChangePending": "No se envió. Espera a que termine el cambio de modelo y vuelve a enviar el mensaje.",
     "modelChangeNotConfirmed": "Tu mensaje no se envió porque no se confirmó el cambio de modelo.",
     "modelChangeSending": "Se enviará tras el cambio de modelo…",
@@ -4033,7 +4033,7 @@
   },
   "recall": {
     "title": "Buscar en el historial descargado",
-    "description": "Encuentra mensajes antiguos y títulos de hilos en la búsqueda. Solo incluye el historial disponible para esta cuenta en este dispositivo.",
+    "description": "La búsqueda por palabras clave está activada de forma predeterminada. Encuentra mensajes antiguos y títulos de hilos con «Buscar cualquier cosa», usando el historial de este dispositivo.",
     "off": "Desactivado",
     "keywords": "Palabras clave",
     "meaning": "Palabras clave + significado",

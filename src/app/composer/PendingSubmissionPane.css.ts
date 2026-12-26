@@ -43,6 +43,11 @@ export const RowPane = style({
   selectors: {
     // Override the shared upload surface's maxHeight independently of CSS load order.
     '&&': { maxBlockSize: '30dvh' },
+  },
+});
+export const TextRowPane = style({ flexShrink: 0 });
+export const FileRowPane = style({
+  selectors: {
     // Keep room for one file and its progress below the header when the stack scrolls.
     [`${UploadBoardContainer} > &&`]: { minBlockSize: `calc(${boardHeaderHeight} + 5rem)` },
   },

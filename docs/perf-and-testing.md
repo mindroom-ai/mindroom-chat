@@ -166,9 +166,21 @@ Track coverage and misses alongside recall@3 in All and recall@5 in Messages, se
 Use the [palette typing spec](../e2e/perf/palette-typing.spec.ts) for key-to-paint timing only, and measure p50 and p95 from the last key to the correct painted row and from selection to visible focus.
 Also record index fill time, throughput, peak worker memory, IndexedDB bytes, and cold-block reads.
 
-Before enabling Keywords by default, require at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+The ranking targets are at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+The ranking benchmark has not been run.
+Keywords is on by default based on the timing results below and deterministic exact-match tests, not on meeting those ranking targets.
 Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
-The end-to-end performance measurements are not available, so Keywords stays opt-in and this recipe is not an automated performance gate.
+
+A shared Linux Chromium benchmark ran five alternating Off/Keywords pairs per viewport with about 25,000 synthetic events in 66 rooms on the same production build.
+Key-to-paint p50 was 30/32 ms on desktop and 47/53 ms at phone size with 4× CPU throttling, missing the 50 ms target with Keywords on the phone.
+Key-to-paint p95 was 69/112 ms on desktop and 122/148 ms at phone size.
+After fill, last-key-to-correct-hit p95 was at most 40 ms on desktop and 120 ms at phone size.
+During fill, recent-message p95 was 32 ms on desktop and 71 ms at phone size, both below the 600 ms target.
+When the old-reply search started during fill, the median hit time was 10.1 s on desktop and 60.3 s across the four phone runs that found it, with one phone miss.
+Median fill took 21.0 s on desktop and 75.2 s at phone size.
+Median one-minute host load was 17.1, versus 10.4 in the previous launch run.
+An earlier trial that waited until Find anything opened missed the recent-message target at phone size, and indexing still starts at launch on both.
+This timing recipe is not an automated performance gate.
 
 ## Testing and verification scripts (`scripts/`)
 

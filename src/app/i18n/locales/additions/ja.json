@@ -2672,6 +2672,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "モデルの利用可否を確認中…",
         "useRoomModel": "ルームのモデルを使う",
         "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
@@ -2903,7 +2904,6 @@
     "replyInThread": "スレッドに返信…",
     "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
-    "modelChangeDraftEdited": "モデルの切り替えを待っている間に下書きが変更されました。内容を確認してから、もう一度送信してください。",
     "modelChangePending": "送信されませんでした。モデルの切り替えが完了してから、もう一度送信してください。",
     "modelChangeNotConfirmed": "モデルの切り替えを確認できなかったため、メッセージは送信されませんでした。",
     "modelChangeSending": "モデルの切り替え後に送信…",
@@ -3781,7 +3781,7 @@
   },
   "recall": {
     "title": "ダウンロード済みの履歴を検索",
-    "description": "検索で過去のメッセージやスレッドのタイトルを探します。この端末でこのアカウントがアクセスできる履歴のみが対象です。",
+    "description": "キーワード検索は既定で有効です。このデバイスの履歴を使って、「何でも検索」で過去のメッセージやスレッドのタイトルを見つけられます。",
     "off": "オフ",
     "keywords": "キーワード",
     "meaning": "キーワード + 意味",

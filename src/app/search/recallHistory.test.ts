@@ -32,6 +32,10 @@ import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtil
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import * as recallRepository from '../event-store/cache/recallRepository';
 import * as repository from '../event-store/cache/eventRepository';
+import {
+  ensureThreadSummaryStateLoaded,
+  storeThreadSummaryInState,
+} from '../event-store/threads/threadSummaryState';
 import { openCachedRoomPermalink } from '../timeline/roomCachedPermalink';
 import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { startRecallHistory } from './recallHistory';
@@ -94,6 +98,153 @@ const coldRoom = (roomId: string) => {
   return { mx, room: room! };
 };
 
+it('uses the active room’s cursor page after a live change and skips a room waiting for retry', async () => {
+  const older = '!older:example.test';
+  const recent = '!recent:example.test';
+  const retrying = '!retrying:example.test';
+  const { mx, rooms } = setup(older, recent, retrying);
+  rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
+  const scanned: string[] = [];
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(
+    async (session, room, after) => {
+      if (room === recent && !scanned.includes(room))
+        cacheChanges.notifyHistoryCacheChange(session, { roomId: room, ids: ['$live'] });
+      scanned.push(room);
+      if (room === retrying) throw Error('Cache unavailable');
+      return { events: [], roomScopeIds: new Set(), nextEventId: after ? undefined : '$next' };
+    }
+  );
+  const history = startRecallHistory(mx, 'scan-order', vi.fn(), vi.fn(), vi.fn());
+  try {
+    await vi.waitFor(() => expect(scanned).toEqual([retrying, recent, recent, older, older]));
+  } finally {
+    history.stop();
+  }
+});
+
+it.each(['one unfinished', 'one ready', 'two unfinished with successful queues'] as const)(
+  'makes a quiet room searchable despite repeated batch invalidations (%s)',
+  async (scenario) => {
+    const session = `busy-scan-${scenario}`;
+    const busy = '!busy:example.test';
+    const quiet = '!quiet:example.test';
+    const savedOnly = scenario === 'two unfinished with successful queues';
+    const busyRooms = savedOnly ? [busy, '!also-busy:example.test'] : [busy];
+    const { mx, rooms } = setup(quiet, ...busyRooms);
+    rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
+    const live = (roomId: string) => raw(roomId, '$live', 'Live history');
+    if (scenario === 'one unfinished' || savedOnly)
+      await rooms[1]!.addLiveEvents([new MatrixEvent(live(busy))], {
+        addToState: false,
+      });
+    const saved = (roomId: string) => raw(roomId, '$saved', 'Saved history');
+    const change = (roomId: string) =>
+      cacheChanges.notifyHistoryCacheChange(session, { roomId, ids: ['$live'] });
+    const interrupted = new Set<string>();
+    let streaming = scenario !== 'one ready';
+    vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(
+      async (_session, roomId) => ({
+        events: [saved(roomId)],
+        roomScopeIds: new Set(),
+      })
+    );
+    vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (_session, roomId, ids) => {
+        if (streaming && busyRooms.includes(roomId) && (!savedOnly || ids.includes('$saved'))) {
+          interrupted.add(roomId);
+          change(roomId);
+        }
+        return new Map(
+          [saved(roomId), live(roomId)]
+            .filter(({ event_id }) => ids.includes(event_id))
+            .map((event) => [event.event_id, event])
+        );
+      }
+    );
+    const beforeQuiet = vi.fn();
+    const history = startRecallHistory(
+      mx,
+      session,
+      vi.fn(),
+      ({ roomId }) => {
+        if (roomId === busy && !streaming) {
+          streaming = true;
+          change(busy);
+        }
+        if (roomId === quiet) beforeQuiet([...interrupted]);
+      },
+      vi.fn()
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(
+          [...history.entries.values()].filter(history.current).map(({ roomId }) => roomId)
+        ).toContain(quiet)
+      );
+      expect(beforeQuiet).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining(busyRooms));
+    } finally {
+      history.stop();
+    }
+  }
+);
+
+it('makes the most active room searchable first when the oldest room already has a title', async () => {
+  const session = 'startup-queues';
+  const oldest = '!oldest:example.test';
+  const recent = '!recent:example.test';
+  const { mx, rooms } = setup(oldest, '!old:example.test', recent);
+  storeThreadSummaryInState(session, oldest, '$thread', { summaryText: 'Older checklist' });
+  await ensureThreadSummaryStateLoaded(session, oldest);
+  for (const [i, room] of rooms.entries()) {
+    vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i);
+    await room.addLiveEvents([new MatrixEvent(raw(room.roomId, '$live', 'Live history'))], {
+      addToState: false,
+    });
+  }
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+    events: [],
+    roomScopeIds: new Set(),
+  });
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockResolvedValue(new Map());
+  const published = vi.fn();
+  const history = startRecallHistory(mx, session, vi.fn(), published, vi.fn());
+  try {
+    await vi.waitFor(() => expect(published).toHaveBeenCalled());
+    expect(published.mock.calls[0]?.[0]).toMatchObject({ roomId: recent });
+  } finally {
+    history.stop();
+  }
+});
+
+it('reports warming during the first fill, not while applying a live change to a ready room', async () => {
+  const session = 'live-on-ready';
+  const roomId = '!ready:example.test';
+  const { mx } = coldRoom(roomId);
+  const live = raw(roomId, '$live', 'A new message');
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+    events: [],
+    roomScopeIds: new Set(),
+  });
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+    async (_session, _room, ids) =>
+      new Map(ids.includes(live.event_id) ? [[live.event_id, live]] : [])
+  );
+  const published = vi.fn();
+  const history = startRecallHistory(mx, session, vi.fn(), published, vi.fn());
+  try {
+    expect(history.coverage().warming).toBe(true);
+    await vi.waitFor(() => expect(history.coverage().warming).toBe(false));
+    cacheChanges.notifyHistoryCacheChange(session, { roomId, ids: [live.event_id] });
+    expect(history.coverage().warming).toBe(false);
+    await vi.waitFor(() =>
+      expect(published).toHaveBeenCalledWith(expect.objectContaining({ eventId: live.event_id }))
+    );
+    expect(history.coverage().warming).toBe(false);
+  } finally {
+    history.stop();
+  }
+});
+
 it('finds pre-search cache rows without verification', async () => {
   const roomId = '!legacy-search:example.test';
   const sessionId = 'recall-legacy';
@@ -103,11 +254,12 @@ it('finds pre-search cache rows without verification', async () => {
   await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
   const history = startRecallHistory(mx, sessionId, vi.fn(), vi.fn(), vi.fn());
   try {
-    await vi.waitFor(() => expect(history.coverage().warming).toBe(false));
+    await vi.waitFor(() =>
+      expect(history.coverage()).toMatchObject({ warming: false, partial: false })
+    );
     expect([...history.entries.values()]).toMatchObject([
       { eventId: row.event_id, text: row.content.body },
     ]);
-    expect(history.coverage().partial).toBe(false);
   } finally {
     history.stop();
   }
@@ -546,11 +698,10 @@ it.each([
             undefined,
             true
           );
-          expect(history.coverage().warming).toBe(false);
+          expect(
+            [...history.entries.values()].filter(history.current).map(({ text }) => text)
+          ).toEqual(['Unchanged private text']);
         });
-        expect([...history.entries.values()].map(({ text }) => text)).toEqual([
-          'Unchanged private text',
-        ]);
         expect(history.coverage().missingKeys).toBe(true);
         expect(editCopy).toBe(pending);
       }
