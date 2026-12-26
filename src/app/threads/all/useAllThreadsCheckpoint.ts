@@ -75,9 +75,11 @@ const NO_PRIORITY: readonly string[] = [];
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 
 /**
- * Fix or revert: #1921 added the four-room search, rereads of changed rows, and early redaction fences.
- * It cut filtered openings of 120 encrypted rooms only from 7.7 s to 5.7 s, and caused several delete bugs in review.
- * If that code causes another bug, prefer reverting #1921 (dadb978520) over patching it again.
+ * Fix or revert: #1921 sped up filtered All threads opening by searching up to four encrypted rooms at a time.
+ * It also added targeted rereads when cached events change, and fences confirmed redactions before the cache scrub.
+ * In the benchmark with 120 encrypted rooms and filters on, median time to first cards only fell from 7.7 s to 5.7 s.
+ * Review found several regressions in delete handling.
+ * If this code causes another bug, prefer reverting #1921 (dadb978520) over patching it again.
  */
 export function useAllThreadsCheckpoint({
   mx,
