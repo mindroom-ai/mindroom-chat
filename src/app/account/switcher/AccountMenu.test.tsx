@@ -436,7 +436,7 @@ it('lists separate apps and pending moves in Manage accounts, with a direct Edit
   );
   expect(
     await screen.findByText(
-      'This account stays here until it is signed in and verified in its separate app.'
+      /sign in and verify the separate app.*local message keys or unsent work/
     )
   ).toBeTruthy();
   expect(screen.getAllByRole('button', { name: 'Open as separate app' })).toHaveLength(1);
