@@ -19,7 +19,8 @@ const ROW = '[data-selection-thread]';
 const EXCLUDED =
   '[inert], [hidden], [aria-hidden="true"], [data-slate-editor], [data-find-ignore], button, [data-mx-spoiler][aria-pressed="true"]';
 const CLOSED_DETAILS = 'details:not([open])';
-const elementOf = (node: Node | null) => (node instanceof Element ? node : node?.parentElement);
+const elementOf = (node: Node | null) =>
+  node instanceof Element ? node : node && node.parentElement;
 const firstSummary = (details: Element) => details.querySelector(':scope > summary');
 
 function isExcluded(element: Element | null): boolean {

@@ -168,7 +168,7 @@ it('folds a finished turn and keeps its quote even after closing the reopened tu
   const start = screen.getByText('Checking soil').firstChild!;
   const end = screen.getByText('The fern looks healthy.').firstChild!;
   select(start, end);
-  act(selectionChanged);
+  await act(async () => selectionChanged());
   await askButton();
   rerender(<Timeline events={finished} />);
   const disclosure = screen.getByRole('button', { name: 'Earlier messages', expanded: false });
@@ -183,7 +183,7 @@ it('folds a finished turn and keeps its quote even after closing the reopened tu
   fireEvent.click(disclosure);
   const note = screen.getByText('Checking soil').firstChild!;
   select(note, note);
-  act(selectionChanged);
+  await act(async () => selectionChanged());
   await askButton();
   disclosure.focus();
   fireEvent.keyDown(disclosure, { key: 'Enter' });
