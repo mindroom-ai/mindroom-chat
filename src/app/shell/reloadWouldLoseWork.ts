@@ -7,6 +7,7 @@ import type { createStore } from 'jotai';
 import { activeCallAtom } from '../calls/callStore';
 import { composersHoldUnsavedWork } from '../composer/roomInputDrafts';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
+import { hasMatrixWorkInFlight } from '../matrix/client/unsentMessages';
 
 type JotaiStore = ReturnType<typeof createStore>;
 
@@ -27,11 +28,12 @@ const holdsUnsentMessages = (room: Room): boolean =>
 /**
  * Whether a reload would lose something: a live call, meeting capture or its drain, a file
  * being uploaded, an unsent message, or composer state that lives only in memory (staged files,
- * a reply target, a voice message). Without a client (fixtures) skip the Matrix check.
+ * a reply target, a voice message). Check in-flight work even without an active client.
  */
 export const reloadWouldLoseWork = (store: JotaiStore, mx: MatrixClient | undefined): boolean =>
   store.get(activeCallAtom) !== undefined ||
   meetingCapturePending() ||
   composersHoldUnsavedWork(store) ||
+  hasMatrixWorkInFlight() ||
   (mx !== undefined &&
     (mx.getCurrentUploads().length > 0 || mx.getRooms().some(holdsUnsentMessages)));

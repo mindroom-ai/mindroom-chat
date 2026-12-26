@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import { createStore } from 'jotai';
 import {
   ClientEvent,
   createClient,
@@ -14,6 +15,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearUnsentMessages, keepUnsentMessages } from './unsentMessages';
+import { reloadWouldLoseWork } from '../../shell/reloadWouldLoseWork';
 
 const userId = '@alice:example.org';
 const roomId = '!room:example.org';
@@ -193,8 +195,9 @@ describe('keepUnsentMessages', () => {
     reopened.stop();
   });
 
-  it('warns after stop while an edit that is not saved to storage is still sending', () => {
+  it('blocks automatic reload and warns after stop while an unjournaled edit is still sending', () => {
     const { room, stop } = setup();
+    const store = createStore();
     const edit = sendEcho(room, 'txn-edit', {
       ...text('* fixed'),
       'm.new_content': text('fixed'),
@@ -204,9 +207,11 @@ describe('keepUnsentMessages', () => {
 
     stop();
     expect(leave()).toBe(true);
+    expect.soft(reloadWouldLoseWork(store, undefined)).toBe(true);
 
     room.updatePendingEvent(edit, EventStatus.SENT, '$edited');
     expect(leave()).toBe(false);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
   });
 
   it('puts the messages a previous page left unsent back as Not sent rows, threads included', () => {

@@ -41,6 +41,10 @@ const SENDING_STATUSES = new Set<EventStatus | null>([
   EventStatus.QUEUED,
   EventStatus.SENDING,
 ]);
+const inFlightChecks = new Set<() => boolean>();
+
+/** Includes clients that have stopped but still have sends or uploads in flight. */
+export const hasMatrixWorkInFlight = (): boolean => [...inFlightChecks].some((check) => check());
 
 const storageKey = (userId: string) => `${STORAGE_PREFIX}${userId}`;
 
@@ -126,9 +130,10 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   let stopping = false;
   let detached = false;
   let waitingUploads = false;
+  const hasWorkInFlight = () => sending.size > 0 || mx.getCurrentUploads().length > 0;
 
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-    if (sending.size === 0 && mx.getCurrentUploads().length === 0) return;
+    if (!hasWorkInFlight()) return;
     event.preventDefault();
     // Older Safari and Firefox ask only when a return value is set.
     // eslint-disable-next-line no-param-reassign
@@ -189,6 +194,7 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
       return;
     }
     detached = true;
+    inFlightChecks.delete(hasWorkInFlight);
     globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
   };
 
@@ -197,6 +203,7 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   // client; the listener on the client itself does not keep it alive.
   mx.on(RoomEvent.LocalEchoUpdated, onEcho);
   mx.on(ClientEvent.Sync, onSync);
+  inFlightChecks.add(hasWorkInFlight);
   globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
   return () => {
     if (stopping) return;
