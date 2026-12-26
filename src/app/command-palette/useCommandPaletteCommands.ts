@@ -224,11 +224,11 @@ export const useCommandPaletteCommands = ({
   const commands = useMemo(
     () => [
       ...settingRows,
-      ...[themePage, messageLayoutPage, languagePage].flatMap((page) =>
+      ...Object.values(pages).flatMap((page) =>
         tagCommandPalettePageRows(page.title, page.items)
       ),
     ],
-    [languagePage, messageLayoutPage, settingRows, themePage]
+    [pages, settingRows]
   );
 
   const actions = useMemo(() => {

@@ -1,4 +1,5 @@
 import { useOpenDestination } from '../navigation/destinationContext';
+import { isRoomDestination } from '../destinations/destinationDefinitions';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
@@ -313,10 +314,6 @@ export const useCommandPaletteSource = ({
             : { ...settings, conversationAppearance: next.kind }
         );
       },
-      // The palette opens a page row's page itself.
-      'page-theme': undefined,
-      'page-message-layout': undefined,
-      'page-language': undefined,
       'copy-current-room-link': inCurrentRoom(copyRoomLink),
       'mark-current-room-read': inCurrentRoom((room) => {
         void markRoomsRead([room.roomId]);
@@ -332,26 +329,25 @@ export const useCommandPaletteSource = ({
           canResolveThread ||
           (item.id !== 'resolve-current-thread' && item.id !== 'unresolve-current-thread')
       )
-      .map((item) => ({
-        ...item,
-        onSelect:
-          'id' in item.destination
-            ? () => {
-                if (!('id' in item.destination)) return;
-                const { id, params } = item.destination;
-                const roomId = id.startsWith('room/')
-                  ? currentRoom?.roomId
-                  : id === 'dialog/create-room' || id === 'dialog/create-space'
-                    ? selectedSpaceId
-                    : undefined;
-                openDestination({
-                  destination: id,
-                  params,
-                  source: roomId ? { roomId, threadId: currentThreadId } : undefined,
-                });
-              }
-            : run[item.id],
-      }));
+      .map((item) => {
+        const { destination } = item;
+        if (!('id' in destination)) return { ...item, onSelect: run[item.id] };
+        const { id, params } = destination;
+        const roomId = isRoomDestination(id)
+          ? currentRoom?.roomId
+          : id === 'dialog/create-room' || id === 'dialog/create-space'
+            ? selectedSpaceId
+            : undefined;
+        return {
+          ...item,
+          onSelect: () =>
+            openDestination({
+              destination: id,
+              params,
+              source: roomId ? { roomId, threadId: currentThreadId } : undefined,
+            }),
+        };
+      });
   }, [
     canResolveThread,
     currentRoom,
@@ -359,7 +355,6 @@ export const useCommandPaletteSource = ({
     currentThreadResolved,
     client,
     markRoomsRead,
-    navigate,
     onLogout,
     openDestination,
     selectedSpaceId,

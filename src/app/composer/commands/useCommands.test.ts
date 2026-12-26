@@ -1,25 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Descendant } from 'slate';
+import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import en from '../../i18n/englishResources';
 import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
 import { CommandRefusedError } from './commandRefusal';
-import { BlockType } from '../../editor/types';
-import { readActingCommand } from '../slashCommandQuery';
 import {
   Command,
   type CommandContext,
-  type SlashCommand,
-  buildDesktopCommandOverride,
   isActingCommand,
   runCommandAction,
 } from './useCommands';
-
-const nativeShell = vi.hoisted(() => ({ desktopAccessAvailable: false }));
-vi.mock('../../lib/nativeShell', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../lib/nativeShell')>()),
-  isDesktopAccessAvailable: () => nativeShell.desktopAccessAvailable,
-}));
 
 type FakeMember = { userId: string; membership: string };
 
@@ -198,65 +187,5 @@ describe('slash commands', () => {
       destination: 'page/direct-create',
       directRecipient: '@friend:home.org',
     });
-  });
-});
-
-describe('/desktop command override', () => {
-  const doc = (text: string): Descendant[] => [{ type: BlockType.Paragraph, children: [{ text }] }];
-
-  afterEach(() => {
-    nativeShell.desktopAccessAvailable = false;
-  });
-
-  it('opens the native Mac Access modal for bare /desktop in desktop mode while passing subcommands through', async () => {
-    nativeShell.desktopAccessAvailable = true;
-    const openDestination = vi.fn();
-    const override = buildDesktopCommandOverride('!room:home.org', openDestination);
-    expect(override?.runBare).toBeTypeOf('function');
-
-    const commands: Record<string, SlashCommand> = {
-      desktop: {
-        name: 'desktop',
-        source: 'mindroom',
-        syntax: '/desktop [setup|status|confirm|rotate|disconnect]',
-        description: 'Manage desktop control',
-        ...override,
-      },
-    };
-
-    const bare = readActingCommand(doc('/desktop'), commands);
-    expect(bare?.command.name).toBe('desktop');
-    expect(bare?.args).toBe('');
-    await bare?.run(bare.args);
-    expect(openDestination).toHaveBeenCalledWith({
-      destination: 'dialog/desktop-access',
-      source: { roomId: '!room:home.org' },
-    });
-
-    const bareTrailingSpaces = readActingCommand(doc('/desktop   '), commands);
-    expect(bareTrailingSpaces?.command.name).toBe('desktop');
-
-    expect(readActingCommand(doc('/desktop status'), commands)).toBeUndefined();
-    expect(readActingCommand(doc('/desktop setup code'), commands)).toBeUndefined();
-    expect(readActingCommand(doc('/desktop confirm 123456'), commands)).toBeUndefined();
-  });
-
-  it('does not intercept /desktop outside the desktop app', () => {
-    nativeShell.desktopAccessAvailable = false;
-    const openDestination = vi.fn();
-    const override = buildDesktopCommandOverride('!room:home.org', openDestination);
-    expect(override).toBeUndefined();
-
-    const commands: Record<string, SlashCommand> = {
-      desktop: {
-        name: 'desktop',
-        source: 'mindroom',
-        syntax: '/desktop [setup|status|confirm|rotate|disconnect]',
-        description: 'Manage desktop control',
-        ...override,
-      },
-    };
-    expect(readActingCommand(doc('/desktop'), commands)).toBeUndefined();
-    expect(readActingCommand(doc('/desktop status'), commands)).toBeUndefined();
   });
 });

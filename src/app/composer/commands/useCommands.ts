@@ -184,22 +184,6 @@ export const runCommandAction = async (
 export const isActingCommand = (name: Command): boolean => ACTIONS[name] !== undefined;
 
 /**
- * In the Mac desktop app, bare `/desktop` opens the native Mac Computer Access sheet for `roomId`
- * while `/desktop <subcommand>` still follows the usual plugin or room dispatch.
- */
-export const buildDesktopCommandOverride = (
-  roomId: string,
-  openDestination: ReturnType<typeof useOpenDestination>
-): Pick<SlashCommand, 'runBare'> | undefined => {
-  if (!isDesktopAccessAvailable()) return undefined;
-  return {
-    runBare: async () => {
-      openDestination({ destination: 'dialog/desktop-access', source: { roomId } });
-    },
-  };
-};
-
-/**
  * The slash commands for `room`, by name: each with its description in the person's language,
  * and for commands that act, `run` with the text typed after the name. Chat built-ins and bare
  * native Mac `/desktop` win over Chat plugins, then MindRoom commands sent as typed to the
@@ -277,7 +261,9 @@ export const useCommands = (
         source: 'app',
         description: t('mindroomUi.commands.descriptions.desktop'),
       });
-      Object.assign(desktop, buildDesktopCommandOverride(room.roomId, openDestination));
+      desktop.runBare = async () => {
+        openDestination({ destination: 'dialog/desktop-access', source: { roomId: room.roomId } });
+      };
     }
     return commands;
   }, [

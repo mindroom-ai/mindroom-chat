@@ -8,31 +8,6 @@ import { revealDirectionControls } from '../ui/directional';
 import { COMMAND_PALETTE_PAGE_ICONS } from './commandPalettePages';
 import type { CommandPaletteActionItem, Executable } from './commandPaletteTypes';
 
-export type CommandPaletteQuickActionId =
-  | 'open-settings'
-  | 'take-quick-tour'
-  | 'take-full-tour'
-  | 'go-home'
-  | 'go-direct'
-  | 'go-activity'
-  | 'go-agent-actions'
-  | 'go-saved'
-  | 'go-reminders'
-  | 'go-threads'
-  | 'create-room'
-  | 'create-space'
-  | 'mark-current-room-read'
-  | 'copy-current-room-link'
-  | 'open-current-room-settings'
-  | 'open-current-room-mindroom-settings'
-  | 'resolve-current-thread'
-  | 'unresolve-current-thread'
-  | 'toggle-theme'
-  | 'page-theme'
-  | 'page-message-layout'
-  | 'page-language'
-  | 'logout';
-
 export type CommandPaletteQuickActionContext = {
   currentRoomName?: string;
   isCurrentRoomSpace?: boolean;
@@ -45,7 +20,7 @@ type QuickAction = CommandPaletteActionItem & {
   id: CommandPaletteQuickActionId;
   destination: DestinationBinding;
 };
-const quickDestinations: Record<CommandPaletteQuickActionId, DestinationBinding> = {
+const quickDestinations = {
   'open-settings': { id: 'settings' },
   'take-quick-tour': { id: 'dialog/tour', params: { level: 'quick' } },
   'take-full-tour': { id: 'dialog/tour', params: { level: 'full' } },
@@ -69,7 +44,9 @@ const quickDestinations: Record<CommandPaletteQuickActionId, DestinationBinding>
   'page-message-layout': { excluded: 'mutation' },
   'page-language': { excluded: 'mutation' },
   logout: { excluded: 'mutation' },
-};
+} satisfies Record<string, DestinationBinding>;
+
+export type CommandPaletteQuickActionId = keyof typeof quickDestinations;
 
 const actionItem = (
   id: CommandPaletteQuickActionId,

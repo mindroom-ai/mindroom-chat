@@ -51,6 +51,9 @@ import {
   ROOM_LINK_PATH,
   SETTINGS_PATH,
   UI_DESTINATION_PATH,
+  UI_DESTINATION_ROOT_PATH,
+  UI_DESTINATION_FAMILY_PATH,
+  UI_DESTINATION_TARGET_PATH,
   SPACE_LOBBY_PATH,
   SPACE_PATH,
   SPACE_ROOM_PATH,
@@ -317,6 +320,10 @@ export const createRouter = (clientConfig: ClientConfig) => {
           <Route path={DIRECT_ROOM_PATH} element={<RoomPage />} />
         </Route>
         <Route path={SETTINGS_PATH} element={<DestinationRoute />} />
+        {/* Reserve short destination URLs before the equally ranked generic Space sections. */}
+        <Route path={UI_DESTINATION_ROOT_PATH} element={<DestinationRoute />} />
+        <Route path={UI_DESTINATION_FAMILY_PATH} element={<DestinationRoute />} />
+        <Route path={UI_DESTINATION_TARGET_PATH} element={<DestinationRoute />} />
         <Route path={UI_DESTINATION_PATH} element={<DestinationRoute />} />
         <Route
           path={THREADS_PATH}

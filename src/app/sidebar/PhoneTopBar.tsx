@@ -1,29 +1,20 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { isDestinationReturnActive } from '../routes/historyStack';
-import { isConnectionsPath, matchesIndexPath } from '../routes/pathUtils';
-import {
-  ACTIVITY_INVITES_PATH,
-  AUDIT_PATH,
-  DIRECT_CREATE_PATH,
-  DIRECT_PATH,
-  EXPLORE_FEATURED_PATH,
-  EXPLORE_PATH,
-  HOME_CREATE_PATH,
-  HOME_JOIN_PATH,
-  HOME_PATH,
-  HOME_SEARCH_PATH,
-  THREADS_PATH,
-} from '../routes/paths';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
+import { BackTarget } from '../ui/page/PhoneBackButton.css';
 import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
-import { useId, useState, type MouseEvent } from 'react';
+import { useCallback, useId, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import { PHONE_NAV_MENU_BUTTON_ID, phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
+import {
+  PHONE_NAV_MENU_BUTTON_ID,
+  phoneNavDrawerOpenAtom,
+  phonePageElementAtom,
+} from '../navigation/phoneNavDrawer';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import {
@@ -178,6 +169,35 @@ function PhoneReturnToCall() {
   return <ReturnToCallButton active={active} />;
 }
 
+/** A rendered Back button owns the return; parked pages and chrome do not. */
+function usePageBackOwner(enabled: boolean) {
+  const page = useAtomValue(phonePageElementAtom);
+  const activePage = enabled ? page : null;
+  const subscribe = useCallback(
+    (update: () => void) => {
+      if (!activePage) return () => undefined;
+      const observer = new MutationObserver(update);
+      observer.observe(activePage, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-hidden', 'hidden'],
+      });
+      return () => observer.disconnect();
+    },
+    [activePage]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      activePage !== null &&
+      Array.from(activePage.querySelectorAll(`.${BackTarget}`)).some(
+        (button) => !button.closest('[aria-hidden="true"], [hidden]')
+      ),
+    [activePage]
+  );
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
 /**
  * A phone's top bar, above every page: the menu button that slides the navigation drawer in, a
  * search field that opens the command palette (and names its keyboard shortcut), the Activity
@@ -186,24 +206,9 @@ function PhoneReturnToCall() {
 export function PhoneTopBar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { pathname } = location;
-  const hasOwnBack =
-    isConnectionsPath(pathname) ||
-    [
-      ACTIVITY_INVITES_PATH,
-      AUDIT_PATH,
-      DIRECT_CREATE_PATH,
-      EXPLORE_FEATURED_PATH,
-      EXPLORE_PATH,
-      HOME_CREATE_PATH,
-      HOME_JOIN_PATH,
-      HOME_SEARCH_PATH,
-      THREADS_PATH,
-    ].some((path) => matchesIndexPath(pathname, path)) ||
-    [HOME_PATH, DIRECT_PATH].some(
-      (section) => pathname.startsWith(`${section}!`) || pathname.startsWith(`${section}%21`)
-    );
-  const showReturn = !hasOwnBack && isDestinationReturnActive(location);
+  const returning = isDestinationReturnActive(location);
+  const hasOwnBack = usePageBackOwner(returning);
+  const showReturn = returning && !hasOwnBack;
   const workspace = useWorkspaceThemeProps(css.PhoneChrome);
   const shown = useRailButtons();
   return (

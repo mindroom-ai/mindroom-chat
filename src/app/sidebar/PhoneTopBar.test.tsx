@@ -1,12 +1,19 @@
+// @vitest-environment jsdom
 import React from 'react';
 import { Provider, createStore } from 'jotai';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { DESTINATION_RETURN_STATE, useHistoryStackRecorder } from '../routes/historyStack';
+import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from '../calls/callStore';
 import type { CallState } from '../calls/RoomCall';
 import { focusHandOffAtom } from '../calls/window/callWindowState';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
-import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
+import { phoneNavDrawerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { PhoneTopBar } from './PhoneTopBar';
 
@@ -24,10 +31,6 @@ const navigation = vi.hoisted(() => ({
 
 vi.mock('../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => navigation.selected }));
 vi.mock('../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
-  useLocation: () => ({ search: navigation.search }),
-}));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getRoom: (id: string) => (id === HOME ? { name: 'Studio' } : null) }),
 }));
@@ -69,6 +72,10 @@ vi.mock('../ui/sidebar/PhoneTopBar.css', () => ({
   BellFrame: 'bell',
   BellBadge: 'bell-badge',
 }));
+vi.mock('../ui/IconTooltip', () => ({
+  IconTooltip: ({ children }: { children: (ref: () => void) => React.ReactNode }) =>
+    children(() => undefined),
+}));
 vi.mock('../ui/SearchField.css', () => ({
   SearchField: 'field',
   SearchPlaceholder: 'placeholder',
@@ -86,7 +93,13 @@ vi.mock('folds', async (importOriginal) => {
     Button: element('button'),
     Icon: element('i'),
     IconButton: element('button'),
-    Icons: { Search: 'Search', Bell: 'Bell', Phone: 'Phone', MicMute: 'MicMute' },
+    Icons: {
+      Search: 'Search',
+      Bell: 'Bell',
+      Phone: 'Phone',
+      MicMute: 'MicMute',
+      ChevronLeft: 'ChevronLeft',
+    },
     Text: ({ children }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
   };
@@ -97,6 +110,7 @@ const textOf = (node: ReactTestInstance): string =>
 
 const renders: ReactTestRenderer[] = [];
 afterEach(() => {
+  cleanup();
   act(() => renders.splice(0).forEach((renderer) => renderer.unmount()));
   navigation.selected = undefined;
   documentButton.ownerDocument.activeElement = null;
@@ -113,7 +127,11 @@ const renderBar = (store = createStore()) => {
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <PhoneTopBar />
+        <MemoryRouter initialEntries={[`/home/${navigation.search}`]}>
+          <DestinationTestProvider>
+            <PhoneTopBar />
+          </DestinationTestProvider>
+        </MemoryRouter>
       </Provider>
     );
   });
@@ -353,5 +371,71 @@ describe('PhoneTopBar return to call', () => {
       expect(navigation.navigateRoom).toHaveBeenCalledWith(HOME);
       expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
     }
+  });
+});
+
+const draftPath = '/home/!draft:example.org/?threadId=%24draft';
+
+function openDestinationOnPhone(path: string, pageBack?: 'active' | 'parked') {
+  const store = createStore();
+  function Page() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    useHistoryStackRecorder(undefined);
+    return (
+      <>
+        <PhoneTopBar />
+        <main
+          ref={(element) => {
+            store.set(phonePageElementAtom, element);
+          }}
+        >
+          {`${location.pathname}${location.search}` === draftPath ? (
+            <button
+              type="button"
+              onClick={() => void navigate(path, { state: DESTINATION_RETURN_STATE })}
+            >
+              Open destination from draft
+            </button>
+          ) : (
+            pageBack && (
+              <div aria-hidden={pageBack === 'parked' || undefined}>
+                <PhoneBackButton to="/home/" label="Page back" />
+              </div>
+            )
+          )}
+        </main>
+      </>
+    );
+  }
+  render(
+    <Provider store={store}>
+      <ScreenSizeProvider value={ScreenSize.Mobile}>
+        <MemoryRouter initialEntries={[draftPath]}>
+          <Page />
+        </MemoryRouter>
+      </ScreenSizeProvider>
+    </Provider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Open destination from draft' }));
+}
+
+describe('PhoneTopBar return ownership', () => {
+  it.each([
+    '/home/%23alias:example.org/?threadId=%24root',
+    '/!space:example.org/!room:example.org/?threadId=%24root',
+    '/threads/!room:example.org/?threadId=%24root',
+  ])('keeps the drawer button when the page at %s owns Back', async (path) => {
+    openDestinationOnPhone(path, 'active');
+    expect(await screen.findByRole('button', { name: 'Navigation' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back', exact: true })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Page back' }));
+    expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
+  });
+
+  it('supplies Back to the exact draft when only an inactive preview has a Back button', async () => {
+    openDestinationOnPhone('/threads/!room:example.org/', 'parked');
+    fireEvent.click(await screen.findByRole('button', { name: 'Back', exact: true }));
+    expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 });

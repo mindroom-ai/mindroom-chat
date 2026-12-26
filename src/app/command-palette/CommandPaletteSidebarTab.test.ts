@@ -1,3 +1,4 @@
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import React from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
@@ -71,7 +72,13 @@ const renderSearchTab = (open = false) => {
   let renderer!: ReturnType<typeof create>;
   act(() => {
     renderer = create(
-      React.createElement(Provider, { store }, React.createElement(CommandPaletteSidebarTab))
+      React.createElement(
+        Provider,
+        { store },
+        React.createElement(DestinationTestProvider, {
+          children: React.createElement(CommandPaletteSidebarTab),
+        })
+      )
     );
   });
 

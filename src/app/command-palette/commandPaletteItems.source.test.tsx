@@ -2,11 +2,12 @@
 import type { ReactNode } from 'react';
 import { parseRecallQuery } from '../search/recallIndex';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import i18next, { createInstance } from 'i18next';
 import { Provider, createStore } from 'jotai';
 import { createClient, MatrixEvent, Room, type IContent } from 'matrix-js-sdk';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import {
@@ -86,6 +87,11 @@ vi.mock('./useCommandPalettePeople', async (importOriginal) => ({
 
 afterEach(cleanup);
 
+function RoutedDestinations({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  return <DestinationTestProvider navigate={navigate}>{children}</DestinationTestProvider>;
+}
+
 const renderSource = (
   i18n = i18next,
   content?: IContent,
@@ -106,7 +112,9 @@ const renderSource = (
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <I18nextProvider i18n={i18n}>
-        <MemoryRouter initialEntries={[initialPath]}>{children}</MemoryRouter>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <RoutedDestinations>{children}</RoutedDestinations>
+        </MemoryRouter>
       </I18nextProvider>
     </Provider>
   );

@@ -45,6 +45,10 @@ export const ACTIVITY_INVITES_PATH = '/activity/invites/';
 export const ACTIVITY_ROOM_PATH = '/activity/:roomIdOrAlias/:eventId?/';
 /** In-app destination ingress, never a page left on the history stack. */
 export const UI_DESTINATION_PATH = '/ui/*';
+/** The static `ui` segment must rank ahead of generic space and room routes. */
+export const UI_DESTINATION_ROOT_PATH = '/ui/';
+export const UI_DESTINATION_FAMILY_PATH = '/ui/:family/';
+export const UI_DESTINATION_TARGET_PATH = '/ui/:family/:target/';
 /** Opens the Settings dialog on a page; settingsRegistry.ts lists the page ids. */
 export const SETTINGS_PATH = '/settings/:page?/';
 export const CANVASES_PATH = '/canvases/';

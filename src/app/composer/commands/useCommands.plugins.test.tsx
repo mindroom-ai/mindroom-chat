@@ -37,10 +37,6 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => ({
 vi.mock('../../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateRoom: () => undefined }),
 }));
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
-  useNavigate: () => () => undefined,
-}));
 
 const room = { roomId: '!room:example.org' } as Room;
 
@@ -124,7 +120,6 @@ describe('useCommands with plugin commands', () => {
   });
 
   it("offers MindRoom's commands with their / syntax, to send as typed", () => {
-    plugins.commands = [];
     const { result } = renderHook(() => useCommands(room, catalog));
 
     expect(getCommandSuggestions(Object.values(result.current), 'list_')).toEqual([
@@ -182,6 +177,44 @@ describe('useCommands with plugin commands', () => {
     });
     expect(result.current.brew?.aliases).toEqual([]);
   });
+
+  it.each([false, true])(
+    'only intercepts bare /desktop in the desktop app (%s)',
+    async (native) => {
+      desktop = native;
+      catalog = [
+        {
+          name: 'desktop',
+          syntax: '/desktop [setup|status|confirm|rotate|disconnect]',
+          builtin: true,
+          description: 'Manage desktop control',
+        },
+      ];
+      const { result } = renderHook(() => useCommands(room, catalog));
+      const read = (text: string) =>
+        readActingCommand(
+          [{ type: 'paragraph', children: [{ text }] }] as Descendant[],
+          result.current
+        );
+      if (native) {
+        const bare = read('/desktop');
+        expect(bare?.command.name).toBe('desktop');
+        expect(bare?.args).toBe('');
+        await bare?.run(bare.args);
+        expect(openDestination).toHaveBeenCalledExactlyOnceWith({
+          destination: 'dialog/desktop-access',
+          source: { roomId: room.roomId },
+        });
+        expect(read('/desktop   ')?.command.name).toBe('desktop');
+      } else {
+        expect(result.current.desktop?.runBare).toBeUndefined();
+        expect(read('/desktop')).toBeUndefined();
+        expect(openDestination).not.toHaveBeenCalled();
+      }
+      for (const rest of ['status', 'setup code', 'confirm 123456'])
+        expect(read(`/desktop ${rest}`)).toBeUndefined();
+    }
+  );
 
   it('opens Computer Access before an enabled desktop plugin can handle bare /desktop', async () => {
     desktop = true;

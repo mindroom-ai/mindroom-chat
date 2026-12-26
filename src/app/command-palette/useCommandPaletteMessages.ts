@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import {
@@ -146,7 +145,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   const userId = client.getUserId();
   const sessionId = useActiveSession()?.sessionId;
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const openDestination = useOpenDestination();
   const open = useOpenSearchResult();
   const roomIds = useAtomValue(allRoomsAtom);
@@ -337,8 +335,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     openSearchPage: (searchTerm) =>
       openDestination({
         destination: 'page/search',
-        params: { term: searchTerm.trim() },
-        searchEverywhere: true,
+        searchEverywhere: searchTerm.trim(),
       }),
   };
 };

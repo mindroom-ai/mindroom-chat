@@ -1,19 +1,13 @@
-import { useCallback, useRef, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useStore } from 'jotai';
-import {
-  resolveDestination,
-  type DestinationRequest,
-  type ResolvedDestination,
-} from '../../destinations/destinationRegistry';
-import { DestinationNavigatorContext, type RoomDestinationHost } from '../destinationContext';
+import type { To } from 'react-router-dom';
+import { useDestinationDispatch, type DestinationDispatchEnvironment } from '../../shell/destinationDispatch';
+import { getHomeRoomPath } from '../../routes/pathUtils';
+import { DestinationNavigatorContext } from '../destinationContext';
 import { openRoomDestinationDialog } from '../roomDestinationDialogs';
 import { openRoomSettingsDestination } from '../roomSettingsState';
-import { helpMenuOpenAtom } from '../tourState';
-import { createSpaceModalAtom } from '../createSpaceModal';
-import { desktopAccessModalAtom } from '../desktopAccessModal';
-import { openSettingsDestination } from '../settingsModal';
 
-/** Mounts the destination ports in isolated renderer tests without a full signed-in shell. */
+/** Mounts the production dispatcher with external room and router fixtures, not the signed-in shell. */
 export function DestinationTestProvider({
   children,
   navigate,
@@ -22,52 +16,41 @@ export function DestinationTestProvider({
   navigate?: (path: string) => void;
 }) {
   const store = useStore();
-  const host = useRef<RoomDestinationHost>(undefined);
-  const registerRoom = useCallback((room: RoomDestinationHost) => {
-    host.current = room;
-    return () => {
-      if (host.current === room) host.current = undefined;
-    };
-  }, []);
-  const denied = (target: ResolvedDestination, intent: DestinationRequest) => {
-    const room = host.current;
-    if (
-      room?.controlling &&
-      intent.initiator === 'agent' &&
-      !(target.id === 'room/panel/computer' && intent.senderAgentUserId === room.controlledAgent)
-    )
-      return 'locked';
-    return room?.evaluate(target, intent);
-  };
-  return (
-    <DestinationNavigatorContext
-      value={{
-        open: (intent) => {
-          const { destination, params, source, opener } = intent;
-          const target = resolveDestination(destination, params);
-          if (!target.ok || denied(target, intent)) return;
-          if (openSettingsDestination(store, target, intent.settingsRequestId)) return;
-          if (target.path) navigate?.(target.path);
-          else if (target.id === 'dialog/create-space')
-            store.set(createSpaceModalAtom, { navigateOnCreate: intent.navigateOnCreate });
-          else if (target.id === 'dialog/desktop-access')
-            store.set(desktopAccessModalAtom, { roomId: source?.roomId });
-          else if (host.current) host.current.open(target, intent);
-          else if (target.id === 'menu/help') store.set(helpMenuOpenAtom, true);
-          else if (source?.roomId) {
-            if (!openRoomSettingsDestination(store, source.roomId, target))
-              openRoomDestinationDialog(store, source.roomId, target, opener);
-          }
-        },
-        openHref: () => true,
-        evaluate: (intent) => {
-          const target = resolveDestination(intent.destination, intent.params);
-          return target.ok ? denied(target, intent) : target.code;
-        },
-        registerRoom,
-      }}
-    >
-      {children}
-    </DestinationNavigatorContext>
+  const environment = useMemo<DestinationDispatchEnvironment>(
+    () => ({
+      platform: 'desktop',
+      settings: {
+        native: true,
+        capacitor: false,
+        nativeIOS: false,
+        nativeAndroid: false,
+        diagnostics: true,
+        localMindroom: true,
+        serverAdmin: true,
+        useSystemTheme: true,
+        developerTools: true,
+        errorReporting: true,
+        railButtons: { help: true, search: true, threads: true, explore: true, createSpace: true },
+        nativeUpdate: true,
+        macApp: true,
+        hasPlugins: true,
+        desktopAccess: true,
+        meetingCapture: true,
+      },
+      helpShown: true,
+      canvasesShown: true,
+      getRoom: () => ({ joined: true, space: false }),
+      roomPath: getHomeRoomPath,
+      navigate: (to: To | number) => {
+        if (typeof to === 'string') navigate?.(to);
+      },
+      location: { pathname: '/', search: '', hash: '', state: null, key: 'test' },
+      openUnhostedRoom: (roomId, target, { opener }, threadId) =>
+        openRoomSettingsDestination(store, roomId, target) ||
+        openRoomDestinationDialog(store, roomId, target, opener, threadId),
+    }),
+    [navigate, store]
   );
+  const navigator = useDestinationDispatch(environment);
+  return <DestinationNavigatorContext value={navigator}>{children}</DestinationNavigatorContext>;
 }

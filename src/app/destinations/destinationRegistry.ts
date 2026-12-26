@@ -60,7 +60,8 @@ export type DestinationRequest = {
   roomSettingsInPlace?: boolean;
   /** An existing Room menu's contextual search, not part of the shareable URL contract. */
   searchSpaceId?: string;
-  searchEverywhere?: boolean;
+  /** Local chrome search text, not part of the shareable URL contract. */
+  searchEverywhere?: string;
   /** The existing profile and slash-command DM action supply a recipient, not shareable. */
   directRecipient?: string;
   /** Internal create-space entry point preference, not a shareable link parameter. */

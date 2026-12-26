@@ -89,6 +89,7 @@ function Journey() {
       </button>
       <Routes>
         <Route path="/ui/*" element={<DestinationRoute />} />
+        <Route path="/settings/:page?" element={<DestinationRoute />} />
         <Route path="*" element={null} />
       </Routes>
       <MessageDestinationSourceContext value={{ roomId, threadId }}>
@@ -220,4 +221,24 @@ it('retains the in-place room settings overlay from the app itself', () => {
   button('Other room settings');
   expect(path()).toBe(start);
   expect(store.get(roomSettingsAtom)?.roomId).toBe(other);
+});
+
+it('ignores all query parameters on legacy settings routes', () => {
+  const store = mount('/settings/appearance?setting=messageSpacing&utm_source=guide');
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)).toMatchObject({ initialPage: 'appearance' });
+  expect(store.get(settingsModalAtom)?.initialSetting).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+});
+
+it('uses the legacy settings page even when the ignored query is invalid destination syntax', () => {
+  const store = mount('/settings/appearance?source=%E0%A4');
+  expect(path()).toBe('/home/');
+  expect(store.get(settingsModalAtom)?.initialPage).toBe('appearance');
+});
+
+it('keeps shareable search text subject to URL validation', () => {
+  const store = mount('/ui/page/search?term=C%3A%5Cwork');
+  expect(path()).toBe('/home/');
+  expect(store.get(destinationNoticeAtom)).toBe('invalid');
 });
