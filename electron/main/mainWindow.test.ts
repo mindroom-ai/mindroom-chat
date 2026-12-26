@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import type { DesktopShellEvent } from '../../src/app/lib/desktopBridge';
-import { showMainWindow } from './mainWindow';
+import { initialWindowPath, showMainWindow } from './mainWindow';
 
 const { BrowserWindow, saveWindowState } = vi.hoisted(() => ({
   BrowserWindow: vi.fn(),
@@ -54,4 +54,14 @@ it('reports actual hide and minimize separately from blur, restore, and close-to
   win.emit('restore');
   expect(backgrounded()).toHaveLength(2);
   expect(send).not.toHaveBeenCalledWith('desktop:shell-event', { type: 'window-hidden' });
+});
+
+it('opens a sign-in route with one encoded server segment and an editable localpart', () => {
+  const account = { userId: '@opal+test:example.org:8448', baseUrl: 'https://example.org' };
+  const openedFor = { ...account, server: 'https://example.org:8448/matrix-api' };
+  expect(initialWindowPath({ openedFor })).toBe(
+    '/login/https%3A%2F%2Fexample.org%3A8448%2Fmatrix-api?account=opal%2Btest'
+  );
+  expect(initialWindowPath({ account, openedFor })).toBe('/');
+  expect(initialWindowPath()).toBe('/');
 });

@@ -619,10 +619,9 @@
       "running": "Close this app before deleting it.",
       "invalidImage": "Choose a PNG or JPEG up to 10 MB, between 64 and 8192 pixels per side.",
       "error": "Could not complete the separate app action. Try again.",
-      "openAccount": "Open as separate app",
       "openAccountAria": "Open {{name}} as a separate app",
-      "moving": "This account stays here until you sign in and verify the separate app. If local message keys or unsent work keep it here, check your message history and drafts before removing it manually.",
-      "openError": "Could not open the separate app. Try again.",
+      "manage": "Separate apps…",
+      "accountCopy": "This account has its own app. Verify that app and check its encrypted messages before removing this copy.",
       "presets": {
         "teal": "Teal",
         "cobalt": "Cobalt",

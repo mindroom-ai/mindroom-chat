@@ -29,7 +29,6 @@ import {
   flushMainWindowState,
   getMainWindow,
   isQuitting,
-  openMovingAccountLogin,
   setQuitting,
   showMainWindow,
   updateWindowTitle,
@@ -41,7 +40,6 @@ import {
   autoLaunchProfiles,
   checkDirectory,
   createProfileRegistry,
-  OPEN_PROFILE_ACCOUNT,
   PRIMARY_PROFILE,
   profileCommand,
   QUIT_PROFILE,
@@ -261,14 +259,13 @@ const profileLaunchOptions = () => ({
     process.platform === 'linux' &&
     fs.existsSync(path.join(process.resourcesPath, 'package-type')),
 });
-const launch = async (id: string, quit: boolean, openAccount?: boolean): Promise<void> => {
+const launch = async (id: string, quit: boolean): Promise<void> => {
   if (id === activeProfileId && !quit) {
     focusMainWindow();
   } else if (telemetry && process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES !== '1') {
     telemetry.profileLaunches.push({ id, quit });
   } else {
-    if (openAccount) await spawnProfile(profileLaunchOptions(), id, quit, true);
-    else await spawnProfile(profileLaunchOptions(), id, quit);
+    await spawnProfile(profileLaunchOptions(), id, quit);
   }
 };
 
@@ -548,12 +545,7 @@ const initializeApp = (): void => {
 if (gotLock) {
   app.on('second-instance', (_event, argv) => {
     if (argv.includes(QUIT_PROFILE)) app.quit();
-    else if (appInitialized && app.isReady() && !isQuitting()) {
-      const accountOpen = argv.includes(OPEN_PROFILE_ACCOUNT);
-      if (accountOpen) desktopProfiles?.refresh();
-      focusMainWindow();
-      if (accountOpen) openMovingAccountLogin();
-    }
+    else if (appInitialized && app.isReady() && !isQuitting()) focusMainWindow();
   });
 
   app.on('before-quit', (event) => {

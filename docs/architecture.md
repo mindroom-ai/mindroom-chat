@@ -288,9 +288,9 @@ Naming:
 - No two modules in one folder whose names differ only in case: the iOS app is built on a case-insensitive file system.
 
 An Electron profile backs each separate app with its own process, session storage, and native icon.
-The profile registry records the app's active account and binds each pending move to the specific source login, without storing session credentials.
-The source app only removes an inactive session after Matrix's Rust crypto verifies both devices against the source's trusted account identity and confirms that removal would not delete local message keys.
-The mere existence of a key backup does not prove that all local keys are recoverable, so an account with local keys stays in the source app.
+The registry stores the active account reported by each app and, for apps created from an account, the intended login, without storing session credentials.
+Desktop account selection checks the reported accounts afresh, and signing out leaves the stored logins alone while skipping accounts active in other apps when choosing the next account.
+Creating or opening a separate app never deletes a stored session or its data.
 No encryption stores or keys are shared between apps.
 
 ## Layers

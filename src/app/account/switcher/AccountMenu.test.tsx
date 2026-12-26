@@ -1,23 +1,17 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
-import { DesktopAccountMenu, DesktopAccountSwitcher } from './DesktopAccountActions';
+import { resolveAuthServer } from '../auth/authRouteUtils';
+import { DesktopAccountMenu, separateAppServer } from './DesktopAccountActions';
 import type { DesktopBridge, DesktopProfilesBridge } from '../../lib/desktopBridge';
-import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { desktopProfilesModalAtom } from '../../desktop-profiles/desktopProfilesModal';
 import { AccountMenu, type AccountMenuAccount } from './AccountMenu';
 
-vi.mock('../../matrix/session/sessions', async (original) => ({
-  ...(await original<typeof import('../../matrix/session/sessions')>()),
-  bindDesktopMoveLogin: () => 'fixture-login-id',
-}));
-
-vi.mock('./separateAppAvatar', () => ({ separateAppAvatar: async () => undefined }));
+vi.mock('../../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
@@ -79,7 +73,6 @@ const open = (
   others: AccountMenuAccount[],
   options?: {
     withManage?: boolean;
-    desktop?: ReturnType<typeof separateApps>;
     below?: boolean;
     avatarUrl?: string;
     status?: PersonalStatusControl;
@@ -100,20 +93,19 @@ const open = (
     onManageAccounts: withManage ? vi.fn() : undefined,
     onClose: vi.fn(),
   };
-  const menu = {
-    ...props,
-    anchor,
-    active: { userId: '@alice:mindroom.chat', displayName: 'Alice', avatarUrl: options?.avatarUrl },
-    others,
-    below: options?.below,
-  };
   render(
     <Provider store={store}>
-      {options?.desktop ? (
-        <DesktopAccountMenu {...menu} {...options.desktop} />
-      ) : (
-        <AccountMenu {...menu} />
-      )}
+      <AccountMenu
+        anchor={anchor}
+        active={{
+          userId: '@alice:mindroom.chat',
+          displayName: 'Alice',
+          avatarUrl: options?.avatarUrl,
+        }}
+        others={others}
+        below={options?.below}
+        {...props}
+      />
     </Provider>
   );
   return { anchor, ...props };
@@ -224,7 +216,7 @@ describe('AccountMenu', () => {
     ).toBeTruthy();
   });
 
-  it('omits Manage accounts when its handler is absent', () => {
+  it('omits Manage accounts when the handlers are absent', () => {
     open([]);
     expect(entryNames()).toEqual(['Add account', 'Settings', 'Log out']);
     // Settings shows its shortcut beside its name, not in it, and names it for assistive technology.
@@ -358,103 +350,73 @@ describe('AccountMenu', () => {
   });
 });
 
-function separateApps() {
-  const identity = (stored: StoredSession) => ({
-    userId: stored.userId,
-    baseUrl: stored.baseUrl,
-    deviceId: stored.deviceId,
-  });
-  const rows = [
-    { id: 'default', name: 'Home' },
-    {
-      id: 'bob',
-      name: 'Bob’s app',
-      account: identity(BOB.session),
-      moving: { ...identity(BOB.session), from: 'default' },
+it('lists apps before they report without duplicating stored accounts', async () => {
+  const { userId, baseUrl } = BOB.session;
+  const openApp = vi.fn().mockResolvedValue({ ok: true });
+  const list = async () => ({
+    ok: true,
+    value: {
+      profiles: [
+        { id: 'default', name: 'Primary' },
+        { id: 'current', name: 'Current' },
+        { id: 'bob', name: 'Bob’s app', account: { userId, baseUrl } },
+        {
+          id: 'pending',
+          name: 'Intended for Bob',
+          openedFor: { userId, baseUrl, server: baseUrl },
+        },
+        { id: 'blank', name: 'Blank app' },
+        { id: 'lab', name: 'Lab', account: { userId: '@jade:example.org', baseUrl } },
+      ],
     },
-    { id: 'carol', name: 'Research', account: identity(CAROL.session) },
-  ].map((row) => ({ ...row, running: true, previewDataUrl: 'data:image/png;base64,AA==' }));
-  const result = { ok: true, value: undefined } as const;
-  const openAccount = vi.fn<DesktopProfilesBridge['openAccount']>().mockResolvedValue(result);
-  const openApp = vi.fn<DesktopProfilesBridge['open']>().mockResolvedValue(result);
-  return {
-    bridge: { onShellEvent: () => () => undefined } as unknown as DesktopBridge,
-    profiles: {
-      currentId: 'default',
-      list: async () => ({ ok: true, value: { profiles: rows } }),
-      openAccount,
-      open: openApp,
-    } as unknown as DesktopProfilesBridge,
-    openAccount,
-    openApp,
-    onError: vi.fn(),
-  };
-}
-
-it('shows one row for a stored account and opens reported accounts that only live in another app', async () => {
-  const desktop = separateApps();
-  const { onSwitchAccount } = open([BOB], { desktop });
-  const research = await screen.findByRole('menuitem', {
-    name: /^Research\s*@carol:example\.org$/,
   });
-  expect(entryNames().slice(0, 3)).toEqual([
-    `Switch to account Bob (${BOB.session.userId})`,
-    'Open Bob as a separate app',
-    `Research${CAROL.session.userId}`,
-  ]);
-  fireEvent.click(screen.getByRole('menuitem', { name: /^Switch to account Bob/ }));
-  expect(onSwitchAccount).toHaveBeenCalledExactlyOnceWith(BOB.session);
-  fireEvent.click(research);
-  expect(desktop.openApp).toHaveBeenCalledExactlyOnceWith('carol');
-  desktop.openAccount.mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR' });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Open Bob as a separate app' }));
-  await waitFor(() => expect(desktop.onError).toHaveBeenCalledOnce());
-  expect(desktop.openAccount).toHaveBeenCalledExactlyOnceWith({
-    userId: BOB.session.userId,
-    baseUrl: BOB.session.baseUrl,
-    name: 'Bob',
-    sourceLoginId: 'fixture-login-id',
-    iconPng: undefined,
-  });
-});
-
-it('lists separate apps and pending moves in Manage accounts, with a direct Edit action', async () => {
-  const { bridge, profiles, openApp } = separateApps();
+  const anchor = document.createElement('button');
+  document.body.append(anchor);
   render(
-    <DesktopAccountSwitcher
-      bridge={bridge}
-      profiles={profiles}
-      accounts={[
-        { session: session('a', '@alice:example.org'), active: true },
-        { session: BOB.session, displayName: 'Bob', active: false },
-      ]}
-      onSwitchAccount={vi.fn()}
-      onOpenSettings={vi.fn()}
-      onRemoveAccount={vi.fn()}
-      onClose={vi.fn()}
-    />
+    <Provider store={createStore()}>
+      <DesktopAccountMenu
+        anchor={anchor}
+        active={{ displayName: 'Alice', userId: '@alice:example.org' }}
+        sessions={[BOB.session, CAROL.session]}
+        others={[BOB, CAROL]}
+        bridge={{ onShellEvent: () => () => undefined } as unknown as DesktopBridge}
+        profiles={{ currentId: 'current', list, open: openApp } as unknown as DesktopProfilesBridge}
+        onError={vi.fn()}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onSwitchAccount={vi.fn()}
+        onAddAccount={vi.fn()}
+        onSignOut={vi.fn()}
+      />
+    </Provider>
   );
+  const blank = await screen.findByRole('menuitem', { name: 'Blank app' });
+  expect(screen.getByRole('menuitem', { name: /^Lab\s*@jade:example\.org$/ })).toBeTruthy();
+  expect(entryNames().slice(0, 4)).toEqual([
+    `Switch to account Bob (${BOB.session.userId})`,
+    `Switch to account Carol (${CAROL.session.userId})`,
+    'Open Carol as a separate app',
+    'Blank app',
+  ]);
   expect(
-    await screen.findByText(
-      /sign in and verify the separate app.*local message keys or unsent work/
-    )
-  ).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: 'Open as separate app' })).toHaveLength(1);
-  const [home, bob, research] = screen.getAllByRole('listitem');
-  expect(within(home!).getByText('This app')).toBeTruthy();
-  expect(within(home!).queryByRole('button', { name: 'Open' })).toBeNull();
-  fireEvent.click(within(research!).getByRole('button', { name: 'Open' }));
-  await waitFor(() =>
-    expect(within(bob!).getByRole<HTMLButtonElement>('button', { name: 'Edit' }).disabled).toBe(
-      false
-    )
-  );
-  expect(openApp).toHaveBeenCalledExactlyOnceWith('carol');
-  const edit = within(bob!).getByRole('button', { name: 'Edit' });
-  try {
-    fireEvent.click(edit);
-    expect(appJotaiStore.get(desktopProfilesModalAtom)).toEqual({ initialId: 'bob', opener: edit });
-  } finally {
-    appJotaiStore.set(desktopProfilesModalAtom, null);
-  }
+    screen.queryByRole('menuitem', { name: /Bob’s app|Intended for Bob|Primary|Current/ })
+  ).toBeNull();
+  fireEvent.click(blank);
+  expect(openApp).toHaveBeenCalledExactlyOnceWith('blank');
 });
+
+it.each(['EXAMPLE.ORG', 'HTTPS://DELEGATE.EXAMPLE:8448/MATRIX/', 'delegate.example:8448'])(
+  'passes the listed spelling %s to locked deployments',
+  (server) => {
+    const account = {
+      userId: '@alice:example.org',
+      baseUrl: 'https://delegate.example:8448/matrix',
+    };
+    const list = ['other.example', server];
+    const choice = separateAppServer(account, list);
+    expect(resolveAuthServer(choice, list[0]!, true, list)).toBe(server);
+    expect(separateAppServer(account, ['https://delegate.example:8448/other'])).toBe(
+      account.baseUrl
+    );
+  }
+);

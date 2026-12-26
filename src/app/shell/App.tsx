@@ -16,7 +16,6 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../lib/hooks/useScreenSize';
-import { getActiveSession } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
@@ -54,7 +53,6 @@ import { PersistentParticleBackgroundProvider } from '../ui/particle-background/
 import { deploymentBranding } from '../ui/branding/deploymentBranding';
 import '../ui/particle-background/particleCanvasReveal.css';
 
-const AccountMoves = lazy(() => import('../account/lifecycle/AccountMoves'));
 const ProfilesHost = lazy(() => import('../desktop-profiles/ProfilesHost'));
 
 function DesktopProfilesGate({
@@ -64,24 +62,40 @@ function DesktopProfilesGate({
   bridge: DesktopBridge;
   profiles: DesktopProfilesBridge;
 }) {
+  const session = useActiveSession();
+  const { userId, baseUrl } = session ?? {};
+  useEffect(() => {
+    let needsReport = true;
+    const report = () => {
+      if (!needsReport) return;
+      needsReport = false;
+      void profiles.reportAccount(userId && baseUrl ? { userId, baseUrl } : null).then(
+        (result) => {
+          needsReport = !result.ok;
+        },
+        () => {
+          needsReport = true;
+        }
+      );
+    };
+    report();
+    window.addEventListener('focus', report);
+    return () => window.removeEventListener('focus', report);
+  }, [profiles, userId, baseUrl]);
   // Subscribe before the desktop-only modal chunk loads. An early native menu action waits in the atom.
   useLayoutEffect(
     () =>
-      bridge.onShellEvent((event) => {
-        if (event.type === 'open-profiles') {
+      bridge.onShellEvent(({ type }) => {
+        if (type === 'open-profiles') {
           void import('../desktop-profiles/desktopProfilesModal')
             .then(({ openDesktopProfiles }) => openDesktopProfiles())
             .catch(() => undefined);
-        } else if (event.type === 'open-account-login' && !getActiveSession()) {
-          const { pathname, search } = window.location;
-          if (pathname + search !== event.path) window.location.replace(event.path);
         }
       }),
     [bridge]
   );
   return (
     <Suspense fallback={null}>
-      <AccountMoves bridge={bridge} profiles={profiles} />
       <ProfilesHost bridge={bridge} profiles={profiles} />
     </Suspense>
   );

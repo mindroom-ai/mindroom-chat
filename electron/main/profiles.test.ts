@@ -360,30 +360,13 @@ it('consumes a restart record once, merging it with open-on-launch profiles', as
   expect(open.mock.calls).toEqual([['automatic']]);
 });
 
-it('validates optional account and move metadata without requiring either on old records', () => {
-  const account = {
-    userId: '@opal:matrix.example',
-    baseUrl: 'https://matrix.example/chat',
-    deviceId: 'OLD',
-  };
-  const moving = { userId: account.userId, baseUrl: account.baseUrl, from: 'default' };
-  add(record('other'), { ...record('studio'), account, moving });
-  expect(registry.read().profiles[2]).toMatchObject({ account, moving });
-  const valid = registry.read();
-  for (const patch of [
-    { account: { ...account, userId: 'opal' } },
-    { account: { ...account, deviceId: 'x'.repeat(256) } },
-    { account: { ...account, baseUrl: 'file:///tmp/chat' } },
-    { account: { ...account, baseUrl: `https://matrix.example/${'x'.repeat(2048)}` } },
-    { moving: { ...moving, from: '../default' } },
-    { moving: { ...moving, baseUrl: 'https://' } },
-    { moving: { ...moving, sourceLoginId: '../unsafe' } },
-    { moving: null },
-  ]) {
-    registry.write({
-      ...valid,
-      profiles: [{ ...record('studio'), ...patch } as DesktopProfileRecord],
-    });
-    expect(registry.read).toThrow('Invalid profile record');
-  }
+it.each([
+  { account: { userId: 'opal', baseUrl: 'https://matrix.example' } },
+  { openedFor: null },
+  {
+    openedFor: { userId: '@opal:matrix.example', baseUrl: 'https://matrix.example', server: '' },
+  },
+])('rejects malformed account metadata %j', (patch) => {
+  add({ ...record('studio'), ...patch } as DesktopProfileRecord);
+  expect(registry.read).toThrow('Invalid profile record');
 });

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { APP_ORIGIN } from './bundleProtocol';
 import { createDesktopProfiles } from './desktopProfiles';
 import { atomicWrite, createProfileRegistry } from './profiles';
@@ -310,6 +310,7 @@ const ok = { ok: true, value: undefined };
 function register(activeId: string) {
   const launch = vi.fn<(id: string, quit: boolean) => Promise<void>>().mockResolvedValue(undefined);
   const desktop = createDesktopProfiles(registry, activeId, launch, vi.fn());
+  onTestFinished(desktop.close);
   const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
   const sender = {
     mainFrame: senderFrame,
@@ -320,127 +321,54 @@ function register(activeId: string) {
   const handlers = new Map(ipcHandle.mock.calls);
   return {
     launch,
-    close: desktop.close,
     invoke: (method: string, ...args: unknown[]) =>
       handlers.get(`desktop:profiles-${method}`)!({ sender, senderFrame }, ...args),
   };
 }
 
-const sourceLoginId = '964fadbb-47ac-4efa-b66c-e64425e282d3';
+const openedFor = { ...studio, server: 'matrix.example' };
+const input = { ...openedFor, name: 'Opal' };
 
-it('does not create a profiles directory for the first signed-out primary report', async () => {
-  fs.rmSync(registry.dir, { recursive: true });
-  const primary = register('default');
-  try {
-    await expect(primary.invoke('report-account', null)).resolves.toEqual(ok);
-    expect(fs.existsSync(registry.dir)).toBe(false);
-    await expect(
-      primary.invoke('report-account', { ...studio, deviceId: 'PRIMARY' })
-    ).resolves.toEqual(ok);
-    await expect(primary.invoke('report-account', null)).resolves.toEqual(ok);
-    expect(registry.read().profiles[0]?.account).toBeUndefined();
-    expect(registry.read().revision).toBe(2);
-    fs.rmSync(registry.file);
-    expect(registry.read().profiles[0]?.account).toBeUndefined();
-  } finally {
-    primary.close();
-  }
-});
-
-it('reuses secondary apps by reported account or pending move and does not overwrite their branding', async () => {
-  const source = register('default');
+it('reuses the app reporting the account before a signed-out app intended for it', async () => {
   const work = register('work');
-  try {
-    await work.invoke('report-account', { ...studio, deviceId: 'WORK' });
-    await expect(
-      source.invoke('open-account', { ...studio, sourceLoginId, name: 'Opal' })
-    ).resolves.toEqual(ok);
-    expect(source.launch).toHaveBeenCalledExactlyOnceWith('work', false, true);
-    await work.invoke('report-account', null);
-    await expect(
-      source.invoke('open-account', { ...studio, sourceLoginId, name: 'Opal' })
-    ).resolves.toEqual(ok);
-    expect(source.launch).toHaveBeenLastCalledWith('work', false, true);
-    expect(registry.read().profiles).toEqual([
-      expect.objectContaining({ id: 'default' }),
-      expect.objectContaining({
-        id: 'work',
-        name: 'Work',
-        moving: { ...studio, from: 'default', sourceLoginId },
-      }),
-    ]);
-  } finally {
-    source.close();
-    work.close();
-  }
-});
-
-it('creates a distinct app if only the primary or caller matches, even with an invalid PNG', async () => {
-  const source = register('work');
   const primary = register('default');
-  try {
-    await primary.invoke('report-account', { ...studio, deviceId: 'PRIMARY' });
-    await source.invoke('report-account', { ...studio, deviceId: 'WORK' });
-    await expect(
-      source.invoke('open-account', {
-        ...studio,
-        sourceLoginId,
-        userId: 'not a matrix id',
-        name: 'Studio',
-      })
-    ).resolves.toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
-    await expect(
-      source.invoke('open-account', {
-        ...studio,
-        sourceLoginId,
-        name: 'Studio',
-        iconPng: Uint8Array.of(0),
-      })
-    ).resolves.toEqual(ok);
-    const created = registry.read().profiles[2]!;
-    expect(created.id).not.toMatch(/^(?:default|work)$/);
-    expect(created).toMatchObject({
-      name: 'Studio',
-      icon: { kind: 'preset', preset: 'cobalt' },
-      moving: { ...studio, from: 'work', sourceLoginId },
-    });
-    expect(source.launch).toHaveBeenCalledExactlyOnceWith(created.id, false, true);
-  } finally {
-    source.close();
-    primary.close();
-  }
+  await work.invoke('report-account', studio);
+  await work.invoke('open-account', { ...input, iconPng: Uint8Array.of(0) });
+  const created = registry.read().profiles[2]!;
+  expect(created).toMatchObject({ name: 'Opal', icon: { kind: 'preset' }, openedFor });
+  expect(work.launch).toHaveBeenLastCalledWith(created.id, false);
+  await work.invoke('open-account', { ...input, name: 'Ignored' });
+  expect(work.launch).toHaveBeenLastCalledWith(created.id, false);
+  expect(registry.read().profiles).toHaveLength(3);
+  await primary.invoke('report-account', { ...studio, baseUrl: `${studio.baseUrl}/` });
+  await work.invoke('open-account', input);
+  expect(work.launch).toHaveBeenLastCalledWith('default', false);
+  await primary.invoke('report-account', null);
+  await register(created.id).invoke('report-account', {
+    ...studio,
+    userId: '@jade:matrix.example',
+  });
+  await work.invoke('open-account', input);
+  expect(registry.read().profiles).toHaveLength(4);
+  expect(work.launch).toHaveBeenLastCalledWith(registry.read().profiles[3]?.id, false);
 });
 
-it('reports only for the caller, preserves both fields across saves, and only lets the source finish', async () => {
+it('reports the caller only and keeps both fields across saves and sign-out', async () => {
   const source = register('default');
-  const work = register('work');
-  const account = { ...studio, deviceId: 'NEW' };
-  try {
-    await expect(work.invoke('report-account', { ...account, id: 'default' })).resolves.toEqual(ok);
-    expect(registry.read().profiles[0]?.account).toBeUndefined();
-    const revision = registry.read().revision;
-    await expect(work.invoke('report-account', account)).resolves.toEqual(ok);
-    expect(registry.read().revision).toBe(revision);
-    await source.invoke('open-account', { ...studio, sourceLoginId, name: 'Opal' });
-    await source.invoke('save', { id: 'work', name: 'Renamed' });
-    await work.invoke('finish-move', 'work');
-    await expect(source.invoke('list')).resolves.toMatchObject({
-      value: {
-        profiles: [
-          expect.anything(),
-          expect.objectContaining({
-            name: 'Renamed',
-            account,
-            moving: { ...studio, from: 'default', sourceLoginId },
-          }),
-        ],
-      },
-    });
-    await source.invoke('finish-move', 'work');
-    expect(registry.read().profiles[1]?.moving).toBeUndefined();
-    expect(registry.read().profiles[1]?.account).toEqual(account);
-  } finally {
-    source.close();
-    work.close();
-  }
+  await source.invoke('open-account', input);
+  const { id } = registry.read().profiles[2]!;
+  const separate = register(id);
+  await separate.invoke('report-account', { ...studio, id: 'default' });
+  expect(registry.read().profiles[0]?.account).toBeUndefined();
+  const revision = registry.read().revision;
+  await expect(separate.invoke('report-account', studio)).resolves.toEqual(ok);
+  expect(registry.read().revision).toBe(revision);
+  await source.invoke('save', { id, name: 'Renamed' });
+  const listing = { name: 'Renamed', account: studio, openedFor };
+  await expect(source.invoke('list')).resolves.toMatchObject({
+    value: { profiles: expect.arrayContaining([expect.objectContaining(listing)]) },
+  });
+  await separate.invoke('report-account', null);
+  expect(registry.read().profiles[2]).toMatchObject({ openedFor });
+  expect(registry.read().profiles[2]?.account).toBeUndefined();
 });

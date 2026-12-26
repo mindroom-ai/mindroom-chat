@@ -68,9 +68,6 @@ const writeUnsent = (userId: string, messages: UnsentMessage[]): void => {
   else setStorageItemSafe(storage, storageKey(userId), JSON.stringify(messages));
 };
 
-/** Whether any messages still need this account's local copy. */
-export const hasUnsentMessages = (userId: string): boolean => readUnsent(userId).length > 0;
-
 /** Forgets the unsent messages of an account, as signing out does with its drafts. */
 export const clearUnsentMessages = (userId: string): void => {
   removeStorageItemSafe(getSafeLocalStorage(), storageKey(userId));

@@ -633,10 +633,9 @@
       "running": "Fermez cette application avant de la supprimer.",
       "invalidImage": "Choisissez un fichier PNG ou JPEG de 10 Mo maximum, de 64 à 8192 pixels par côté.",
       "error": "L’action sur l’application distincte n’a pas abouti. Réessayez.",
-      "openAccount": "Ouvrir dans une application distincte",
       "openAccountAria": "Ouvrir {{name}} dans une application distincte",
-      "moving": "Ce compte reste ici jusqu’à ce que vous vous connectiez dans l’application distincte et la vérifiiez. Si des clés de messages locales ou du contenu non envoyé le retiennent ici, vérifiez l’historique des messages et les brouillons avant de le retirer manuellement.",
-      "openError": "Impossible d’ouvrir l’application distincte. Réessayez.",
+      "manage": "Applications séparées…",
+      "accountCopy": "Ce compte a sa propre application. Vérifiez cette application et ses messages chiffrés avant de supprimer cette copie.",
       "presets": {
         "teal": "Bleu-vert",
         "cobalt": "Bleu cobalt",

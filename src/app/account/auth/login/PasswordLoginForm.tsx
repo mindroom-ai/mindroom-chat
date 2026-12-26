@@ -7,6 +7,8 @@ import { KitButton } from '../../../ui/kit/Button';
 import { TextField } from '../../../ui/kit/TextField';
 import { getDeviceDisplayName } from '../authUi';
 import { getResetPasswordPath } from '../../../routes/pathUtils';
+import { desktopBridge } from '../../../lib/nativeShell';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../../lib/desktopBridge';
 import { isAddAccountSearch, withAddAccountSearchIf } from '../../../navigation/addAccount';
 import { FieldError } from '../FiledError';
 import {
@@ -42,17 +44,10 @@ type PasswordLoginFormProps = {
   server: string;
   /** The single sign-on the page offers beside the form, named for the hint after a rejection. */
   ssoProviderNames?: string;
-  /** A desktop move username validated against the current profile and homeserver. */
-  moveUserId?: string;
 };
 
 /** Username (or email) and password login at the chosen homeserver. */
-export function PasswordLoginForm({
-  baseUrl,
-  server,
-  ssoProviderNames,
-  moveUserId,
-}: PasswordLoginFormProps) {
+export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: PasswordLoginFormProps) {
   const { t } = useTranslation();
   const [result, setResult] = useState<CustomLoginResponse>();
   const [error, setError] = useState<LoginError>();
@@ -78,13 +73,9 @@ export function PasswordLoginForm({
     setError(undefined);
     try {
       // A full Matrix ID may name another homeserver than the one picked above.
-      // An unchanged desktop prefill belongs to the homeserver chosen for this move.
-      const loginBaseUrl =
-        user === moveUserId
-          ? baseUrl
-          : await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
-              isServerChoiceAllowed(clientConfig, name)
-            );
+      const loginBaseUrl = await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
+        isServerChoiceAllowed(clientConfig, name)
+      );
       setResult(
         await login(loginBaseUrl, {
           type: 'm.login.password',
@@ -114,7 +105,11 @@ export function PasswordLoginForm({
         <TextField
           autoComplete="username"
           name="usernameInput"
-          defaultValue={moveUserId}
+          defaultValue={
+            desktopBridge()
+              ? (searchParams.get(DESKTOP_ACCOUNT_LOGIN_PARAM) ?? undefined)
+              : undefined
+          }
           required
           size="lg"
         />

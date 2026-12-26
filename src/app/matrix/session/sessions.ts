@@ -7,6 +7,7 @@
  * account in again replaces its record instead of adding a second one; the Matrix device
  * of that login lives in `deviceId`.
  */
+import { sameDesktopAccount, type DesktopAccountIdentity } from '../../lib/desktopBridge';
 import {
   MINDROOM_SESSION_STORE_EVENT,
   MINDROOM_SESSION_STORE_KEY,
@@ -24,8 +25,6 @@ export type StoredSession = {
   userId: string;
   deviceId: string;
   accessToken: string;
-  /** Assigned only when this login requests a desktop account move. */
-  desktopMoveLoginId?: string;
   refreshToken?: string;
   /** Lifetime of `accessToken` as the homeserver reported it at login or refresh. */
   expiresInMs?: number;
@@ -56,12 +55,7 @@ export type SessionStore = {
 };
 
 type SessionInput = Pick<StoredSession, 'baseUrl' | 'userId' | 'deviceId' | 'accessToken'> &
-  Partial<
-    Omit<
-      StoredSession,
-      'sessionId' | 'baseUrl' | 'userId' | 'deviceId' | 'accessToken' | 'desktopMoveLoginId'
-    >
-  >;
+  Partial<Omit<StoredSession, 'sessionId' | 'baseUrl' | 'userId' | 'deviceId' | 'accessToken'>>;
 
 type PutSessionOptions = {
   /** Make the account active (the default). An inactive account keeps the current one active. */
@@ -146,7 +140,6 @@ export const getLegacySessionRustCryptoStoreNames = (
 
 const OPTIONAL_STRING_FIELDS = [
   'refreshToken',
-  'desktopMoveLoginId',
   'deviceIdentityKey',
   'lastKnownPath',
   'lastKnownDisplayName',
@@ -381,7 +374,6 @@ export const putSession = (
     sessionId,
     baseUrl,
     lastUsedAt: input.lastUsedAt ?? lastUsedAt,
-    desktopMoveLoginId: undefined,
   };
   if (existing && existing.deviceId !== session.deviceId) {
     if (!('cryptoStoreInitialized' in input)) session.cryptoStoreInitialized = undefined;
@@ -419,17 +411,6 @@ const updateSession = (
     storage
   );
   return next;
-};
-
-/** Binds a move to this particular login, not the account ID or a rotating token. */
-export const bindDesktopMoveLogin = (session: StoredSession): string | undefined => {
-  const current = listSessions().find(({ sessionId }) => session.sessionId === sessionId);
-  if (current !== session) return undefined;
-  if (current.desktopMoveLoginId) return current.desktopMoveLoginId;
-  return updateSession(current.sessionId, (stored) => ({
-    ...stored,
-    desktopMoveLoginId: crypto.randomUUID(),
-  }))?.desktopMoveLoginId;
 };
 
 // Cached metadata and rotated tokens are saved when storage allows; a refused write leaves the
@@ -480,14 +461,22 @@ export const setActiveSession = (
  * Forgets an account. Removing the active one makes the most recently used remaining account
  * active. Returns the registry after the change.
  */
-export const removeSession = (sessionId: string, storage?: SessionStorage): SessionStore => {
+export const removeSession = (
+  sessionId: string,
+  storage?: SessionStorage,
+  accountsElsewhere: readonly DesktopAccountIdentity[] = []
+): SessionStore => {
   const current = getSessionStore(storage);
   if (!current.sessions.some((session) => session.sessionId === sessionId)) return current;
 
   const sessions = current.sessions.filter((session) => session.sessionId !== sessionId);
   let { activeSessionId } = current;
   if (activeSessionId === sessionId) {
-    activeSessionId = [...sessions].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]?.sessionId;
+    activeSessionId = sessions
+      .filter(
+        (session) => !accountsElsewhere.some((account) => sameDesktopAccount(account, session))
+      )
+      .sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]?.sessionId;
   }
   const next: SessionStore = {
     version: SESSION_STORE_VERSION,

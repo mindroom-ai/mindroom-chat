@@ -15,7 +15,7 @@ type AccountSwitcherAccount = {
 
 type AccountSwitcherProps = {
   accounts: AccountSwitcherAccount[];
-  separateAction?: (account: AccountSwitcherAccount) => ReactNode;
+  accountNote?: (session: StoredSession) => string | undefined;
   separateApps?: ReactNode;
   /** Why the last switch failed. */
   error?: string;
@@ -28,13 +28,13 @@ type AccountSwitcherProps = {
 
 function AccountRow({
   account,
-  separateAction,
+  accountNote,
   onOpenSettings,
   onSwitchAccount,
   onRemoveAccount,
 }: {
   account: AccountSwitcherAccount;
-  separateAction?: ReactNode;
+  accountNote?: string;
   onOpenSettings: () => void;
   onSwitchAccount: (session: StoredSession) => void;
   onRemoveAccount: (session: StoredSession) => void;
@@ -90,7 +90,11 @@ function AccountRow({
           </>
         )}
       </Box>
-      {separateAction}
+      {accountNote && (
+        <Text size="T200" priority="300">
+          {accountNote}
+        </Text>
+      )}
     </Box>
   );
 }
@@ -98,7 +102,7 @@ function AccountRow({
 /** The accounts signed in on this device: switch, remove, or add one. */
 export function AccountSwitcher({
   accounts,
-  separateAction,
+  accountNote,
   separateApps,
   error,
   onOpenSettings,
@@ -126,14 +130,14 @@ export function AccountSwitcher({
         <AccountRow
           key={account.session.sessionId}
           account={account}
-          separateAction={!account.active && separateAction?.(account)}
+          accountNote={accountNote?.(account.session)}
           onOpenSettings={onOpenSettings}
           onSwitchAccount={onSwitchAccount}
           onRemoveAccount={onRemoveAccount}
         />
       ))}
-      {separateApps}
-      <Box gap="200" justifyContent="End">
+      <Box gap="200" wrap={separateApps ? 'Wrap' : undefined} justifyContent="End">
+        {separateApps}
         {onAddAccount && (
           <KitButton tone="primary" onClick={onAddAccount}>
             <Text as="span" size="B300">

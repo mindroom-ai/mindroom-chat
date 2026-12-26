@@ -134,10 +134,10 @@ Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindro
   ```
   Updates itself automatically. On distributions that restrict unprivileged user namespaces (such as Ubuntu 24.04+), the AppImage refuses to start without Chromium sandboxing; install the `.deb` instead.
 
-On desktop, choose **Open as a separate app** for another account to give it its own app, icon, local data, and unread count.
-The original app signs the account out only after you sign in to the separate app, both devices are verified, and no local message keys would be deleted.
-If the original still holds message keys, it keeps the account so you can protect the keys and remove it yourself.
-Use **Manage accounts** to open or edit your separate apps, or use **Accounts → Manage Accounts…** in the desktop menu even while signed out.
+On desktop, use **Open as a separate app** next to another account to give it its own app, icon, local data, and unread count.
+Once you sign in there, choosing that account in the original app's account menu opens the separate app instead of switching in place.
+The original sign-in and local data stay until you remove them yourself in **Manage accounts**.
+Open **Separate apps…** there to manage your apps, or use **Accounts → Manage Accounts…** in the desktop menu even while signed out.
 On Linux, launcher badges require a desktop shell that supports LauncherEntry and a matching desktop entry (including for the Default AppImage launcher).
 While separate apps are open, MindRoom provides separate launcher identities and entries for them.
 Each app's window title shows its own unread count even if the shell does not display launcher badges.

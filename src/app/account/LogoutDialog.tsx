@@ -9,16 +9,14 @@ import { SheetActions } from '../ui/kit/PropertyList';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
-import { logoutStoredSession } from './lifecycle/initMatrix';
+import { createSessionRequestClient, logoutStoredSession } from './lifecycle/initMatrix';
 import { logoutClient, MeetingCaptureInProgress } from './lifecycle/sessionLifecycle';
 import type { StoredSession } from '../matrix/session/sessions';
 import { ContainerColor } from '../ui/styles/ContainerColor.css';
 import { describeKnownError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
-import {
-  getStoredSessionEncryptionRisk,
-  type EncryptionRisk,
-} from './lifecycle/storedSessionEncryptionRisk';
+
+type EncryptionRisk = 'none' | 'unverified-device' | 'no-verification';
 
 export const LOGOUT_DIALOG_TITLE_ID = 'logout-dialog-title';
 
@@ -34,6 +32,24 @@ const getEncryptionRisk = async (client: MatrixClient): Promise<EncryptionRisk> 
   if (!(await crypto.isCrossSigningReady())) return 'no-verification';
   const status = await crypto.getDeviceVerificationStatus(userId, deviceId);
   return status?.crossSigningVerified ? 'none' : 'unverified-device';
+};
+
+/**
+ * The same for an account that is not active, whose crypto store stays closed: from the keys the
+ * homeserver holds for it. Its device counts as verified when the account's self-signing key
+ * signed it. Without an answer, the warning stays.
+ */
+const getStoredSessionEncryptionRisk = async (session: StoredSession): Promise<EncryptionRisk> => {
+  const { userId, deviceId } = session;
+  try {
+    const keys = await createSessionRequestClient(session).downloadKeysForUsers([userId]);
+    const selfSigningKeyIds = Object.keys(keys.self_signing_keys?.[userId]?.keys ?? {});
+    if (selfSigningKeyIds.length === 0) return 'no-verification';
+    const signatures = keys.device_keys[userId]?.[deviceId]?.signatures?.[userId] ?? {};
+    return selfSigningKeyIds.some((keyId) => keyId in signatures) ? 'none' : 'unverified-device';
+  } catch {
+    return 'no-verification';
+  }
 };
 
 type LogoutDialogProps = {

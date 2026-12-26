@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { BrowserWindow, dialog } from 'electron';
 import {
   DESKTOP_PROFILE_PRESETS,
+  desktopAccountApp,
   sameDesktopAccount,
   type DesktopProfilesBridge,
   type DesktopProfileRecord,
@@ -17,9 +18,8 @@ import {
   missing,
   PRIMARY_PROFILE,
   validAccountIdentity,
-  validMoveLoginId,
+  validAccountLaunch,
   validPreset,
-  validProfileAccount,
   validProfileId,
   type ProfileRegistry,
 } from './profiles';
@@ -32,24 +32,20 @@ const validName = (name: unknown): name is string =>
   typeof name === 'string' && !!name.trim() && name.length <= 80;
 function parseOpenAccount([input, ...extra]: unknown[]):
   Parameters<DesktopProfilesBridge['openAccount']>[0] | undefined {
-  if (extra.length || !validAccountIdentity(input)) return undefined;
-  const { userId, baseUrl, sourceLoginId, name, iconPng } = input as Parameters<
+  if (extra.length || !validAccountLaunch(input)) return undefined;
+  const { userId, baseUrl, server, name, iconPng } = input as Parameters<
     DesktopProfilesBridge['openAccount']
   >[0];
-  if (
-    !validMoveLoginId(sourceLoginId) ||
-    !validName(name) ||
-    (iconPng !== undefined && !(iconPng instanceof Uint8Array))
-  )
+  if (!validName(name) || (iconPng !== undefined && !(iconPng instanceof Uint8Array)))
     return undefined;
-  return { userId, baseUrl, sourceLoginId, name: name.trim(), iconPng };
+  return { userId, baseUrl, server, name: name.trim(), iconPng };
 }
 function parseReportAccount([input, ...extra]: unknown[]) {
   if (extra.length) return undefined;
   if (input === null) return null;
-  if (!validProfileAccount(input)) return undefined;
-  const { userId, baseUrl, deviceId } = input;
-  return { userId, baseUrl, deviceId };
+  if (!validAccountIdentity(input)) return undefined;
+  const { userId, baseUrl } = input;
+  return { userId, baseUrl };
 }
 
 function parseSave(args: unknown[]): DesktopProfileSave | undefined {
@@ -77,7 +73,7 @@ function parseSave(args: unknown[]): DesktopProfileSave | undefined {
 export function createDesktopProfiles(
   registry: ProfileRegistry,
   activeId: string,
-  launch: (id: string, quit: boolean, openAccount?: boolean) => Promise<void>,
+  launch: (id: string, quit: boolean) => Promise<void>,
   onChange: () => void
 ) {
   const icons = createProfileIcons(registry.dir, path.join(__dirname, 'icon.png'));
@@ -183,66 +179,43 @@ export function createDesktopProfiles(
       (await open(id)) ? { ok: true, value: undefined } : { ok: false, code: 'UNKNOWN_PROFILE' }
     );
     handle('desktop:profiles-open-account', mainOwners, parseOpenAccount, async (input) => {
+      const { userId, baseUrl, server } = input;
       const id = registry.locked(() => {
         const latest = registry.read();
         const { profiles } = latest;
-        let target =
-          profiles.find(
-            ({ id, account }) =>
-              id !== PRIMARY_PROFILE &&
-              id !== activeId &&
-              account &&
-              sameDesktopAccount(account, input)
-          ) ??
-          profiles.find(
-            ({ id, moving }) =>
-              id !== PRIMARY_PROFILE &&
-              id !== activeId &&
-              moving &&
-              sameDesktopAccount(moving, input)
-          );
-        if (!target) {
-          const id = randomUUID();
-          const preset =
-            DESKTOP_PROFILE_PRESETS.find(
-              (preset) =>
-                !profiles.some(({ icon }) => icon.kind === 'preset' && icon.preset === preset)
-            ) ?? 'teal';
-          let icon: DesktopProfileRecord['icon'] = { kind: 'preset', preset };
-          if (input.iconPng) {
-            try {
-              icon = { kind: 'custom', fileName: icons.savePng(id, input.iconPng) };
-            } catch {
-              // An unusable picture must not stop the app from opening.
-            }
+        const reported = desktopAccountApp(profiles, activeId, input);
+        if (reported) return reported;
+        const target = profiles.find(
+          ({ id, account, openedFor }) =>
+            id !== PRIMARY_PROFILE &&
+            id !== activeId &&
+            !account &&
+            openedFor &&
+            sameDesktopAccount(openedFor, input)
+        );
+        if (target) return target.id;
+        const id = randomUUID();
+        const preset =
+          DESKTOP_PROFILE_PRESETS.find(
+            (preset) =>
+              !profiles.some(({ icon }) => icon.kind === 'preset' && icon.preset === preset)
+          ) ?? 'teal';
+        let icon: DesktopProfileRecord['icon'] = { kind: 'preset', preset };
+        if (input.iconPng) {
+          try {
+            icon = { kind: 'custom', fileName: icons.savePng(id, input.iconPng) };
+          } catch {
+            // An unusable picture must not stop the app from opening.
           }
-          target = { id, name: input.name, icon };
-          profiles.push(target);
         }
-        target.moving = {
-          userId: input.userId,
-          baseUrl: input.baseUrl,
-          from: activeId,
-          sourceLoginId: input.sourceLoginId,
-        };
+        profiles.push({ id, name: input.name, icon, openedFor: { userId, baseUrl, server } });
         registry.write(latest);
-        return target.id;
+        return id;
       });
       refresh();
-      await launch(id, false, true);
+      await launch(id, false);
       return { ok: true, value: undefined };
     });
-    const updateRecord = (id: string, update: (record: DesktopProfileRecord) => boolean) => {
-      const result = registry.locked(() => {
-        const latest = registry.read();
-        const record = latest.profiles.find((row) => row.id === id);
-        if (!record) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
-        if (update(record)) registry.write(latest);
-        return { ok: true, value: undefined } as const;
-      });
-      refresh();
-      return result;
-    };
     handle('desktop:profiles-report-account', mainOwners, parseReportAccount, async (input) => {
       // A fresh, signed-out primary has no account to clear. Taking the lock would create
       // the profiles directory just to report the implicit default record unchanged.
@@ -253,19 +226,19 @@ export function createDesktopProfiles(
       ) {
         return { ok: true, value: undefined };
       }
-      return updateRecord(activeId, (record) => {
-        if (isDeepStrictEqual(record.account, input ?? undefined)) return false;
-        record.account = input ?? undefined;
-        return true;
+      const result = registry.locked(() => {
+        const latest = registry.read();
+        const record = latest.profiles.find(({ id }) => id === activeId);
+        if (!record) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
+        if (!isDeepStrictEqual(record.account, input ?? undefined)) {
+          record.account = input ?? undefined;
+          registry.write(latest);
+        }
+        return { ok: true, value: undefined } as const;
       });
+      refresh();
+      return result;
     });
-    handle('desktop:profiles-finish-move', mainOwners, parseId, async (id) =>
-      updateRecord(id, (record) => {
-        if (record.moving?.from !== activeId) return false;
-        delete record.moving;
-        return true;
-      })
-    );
     handle('desktop:profiles-choose-image', mainOwners, noArgs, async (_arg, sender) => {
       const win = BrowserWindow.fromWebContents(sender);
       if (!win) return { ok: false, code: 'FORBIDDEN' };
@@ -312,7 +285,7 @@ export function createDesktopProfiles(
           name: input.name ?? baseline.name,
           icon,
           account: previous?.account,
-          moving: previous?.moving,
+          openedFor: previous?.openedFor,
           openOnLaunch: id !== PRIMARY_PROFILE && (input.openOnLaunch ?? baseline.openOnLaunch),
         };
         const profiles = previous

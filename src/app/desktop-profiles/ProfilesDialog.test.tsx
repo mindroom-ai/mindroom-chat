@@ -57,16 +57,9 @@ function setup(settings?: ReactNode) {
   const profiles = {
     currentId: 'default',
     list,
-    openAccount: vi
-      .fn<DesktopProfilesBridge['openAccount']>()
-      .mockResolvedValue({ ok: true, value: undefined }),
-    reportAccount: vi
-      .fn<DesktopProfilesBridge['reportAccount']>()
-      .mockResolvedValue({ ok: true, value: undefined }),
-    finishMove: vi
-      .fn<DesktopProfilesBridge['finishMove']>()
-      .mockResolvedValue({ ok: true, value: undefined }),
     open: vi.fn<DesktopProfilesBridge['open']>().mockResolvedValue({ ok: true, value: undefined }),
+    openAccount: vi.fn<DesktopProfilesBridge['openAccount']>(),
+    reportAccount: vi.fn<DesktopProfilesBridge['reportAccount']>(),
     save: vi.fn<DesktopProfilesBridge['save']>().mockResolvedValue({ ok: true, value: 'new' }),
     remove: vi
       .fn<DesktopProfilesBridge['remove']>()
@@ -85,7 +78,7 @@ function setup(settings?: ReactNode) {
   const bridge = { onShellEvent } as unknown as DesktopBridge;
   render(
     <Provider store={appJotaiStore}>
-      <button type="button">Manage desktop accounts</button>
+      <button type="button">Manage profiles</button>
       {settings}
       <ProfilesHost bridge={bridge} profiles={profiles} />
     </Provider>
@@ -239,7 +232,7 @@ it('reserves the title bar and safe-area space for the profile sheet', async () 
   );
 });
 
-it('keeps Settings open when using Profiles in a narrow desktop window', async () => {
+it('keeps Settings open when using Separate apps in a narrow desktop window', async () => {
   vi.stubGlobal('innerWidth', 700);
   const requestClose = vi.fn();
   setup(
@@ -271,7 +264,7 @@ it('returns focus to the explicit opener rather than the control focused on lazy
     length: 1,
   } as DOMRectList);
   try {
-    const opener = button('Manage desktop accounts');
+    const opener = button('Manage profiles');
     const other = button('Another control');
     other.focus();
     expect(document.activeElement).toBe(other);

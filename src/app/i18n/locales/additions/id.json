@@ -605,10 +605,9 @@
       "running": "Tutup aplikasi ini sebelum menghapusnya.",
       "invalidImage": "Pilih PNG atau JPEG hingga 10 MB dan 64 sampai 8192 piksel per sisi.",
       "error": "Tindakan pada aplikasi terpisah tidak dapat diselesaikan. Coba lagi.",
-      "openAccount": "Buka sebagai aplikasi terpisah",
       "openAccountAria": "Buka {{name}} sebagai aplikasi terpisah",
-      "moving": "Akun ini tetap di sini sampai Anda masuk dan memverifikasi aplikasi terpisah. Jika kunci pesan lokal atau konten yang belum terkirim membuatnya tetap di sini, periksa riwayat pesan dan draf sebelum menghapusnya secara manual.",
-      "openError": "Aplikasi terpisah tidak dapat dibuka. Coba lagi.",
+      "manage": "Aplikasi terpisah…",
+      "accountCopy": "Akun ini memiliki aplikasi sendiri. Verifikasi aplikasi itu dan periksa pesan terenkripsinya sebelum menghapus salinan ini.",
       "presets": {
         "teal": "Hijau kebiruan",
         "cobalt": "Kobalt",

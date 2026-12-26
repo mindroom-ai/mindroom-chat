@@ -113,12 +113,7 @@ const bridge = {
       if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;
       if (payload.type === 'shell-approval-status' && !hasShellApproval) return;
       if (payload.type === 'meeting-capture') return; // Use the separate, gated SDK subscription.
-      if (
-        !hasProfiles &&
-        (payload.type === 'profiles-changed' ||
-          payload.type === 'open-profiles' ||
-          payload.type === 'open-account-login')
-      )
+      if ((payload.type === 'profiles-changed' || payload.type === 'open-profiles') && !hasProfiles)
         return;
       listener(payload);
     };
@@ -240,7 +235,6 @@ const bridge = {
           openAccount: (input) => ipcRenderer.invoke('desktop:profiles-open-account', input),
           reportAccount: (account) =>
             ipcRenderer.invoke('desktop:profiles-report-account', account),
-          finishMove: (id) => ipcRenderer.invoke('desktop:profiles-finish-move', id),
           chooseImage: () => ipcRenderer.invoke('desktop:profiles-choose-image'),
           save: (input) => ipcRenderer.invoke('desktop:profiles-save', input),
           remove: (id) => ipcRenderer.invoke('desktop:profiles-remove', id),

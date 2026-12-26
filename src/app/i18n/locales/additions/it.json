@@ -633,10 +633,9 @@
       "running": "Chiudi questa app prima di eliminarla.",
       "invalidImage": "Scegli un’immagine PNG o JPEG fino a 10 MB e da 64 a 8192 pixel per lato.",
       "error": "Impossibile completare l’operazione sull’app separata. Riprova.",
-      "openAccount": "Apri come app separata",
       "openAccountAria": "Apri {{name}} come app separata",
-      "moving": "Questo account rimane qui finché non accedi all’app separata e la verifichi. Se rimane qui per via di chiavi dei messaggi locali o di contenuti non inviati, controlla la cronologia dei messaggi e le bozze prima di rimuoverlo manualmente.",
-      "openError": "Impossibile aprire l’app separata. Riprova.",
+      "manage": "App separate…",
+      "accountCopy": "Questo account ha una sua app. Verifica quell’app e controlla i suoi messaggi crittografati prima di rimuovere questa copia.",
       "presets": {
         "teal": "Verde acqua",
         "cobalt": "Blu cobalto",

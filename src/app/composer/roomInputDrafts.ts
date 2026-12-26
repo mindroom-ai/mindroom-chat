@@ -482,14 +482,6 @@ const REPLY_STORAGE_PREFIX = 'roomInputReply:';
 const STAGED_FILES_STORAGE_PREFIX = 'roomInputStagedFiles:';
 const STORAGE_PREFIXES = [DRAFT_STORAGE_PREFIX, REPLY_STORAGE_PREFIX, STAGED_FILES_STORAGE_PREFIX];
 
-/** Whether this account has a stored draft or staged files, including pasted text. */
-export const hasStoredAccountDrafts = (userId: string): boolean =>
-  getStorageKeysSafe(getSafeLocalStorage()).some((key) =>
-    [DRAFT_STORAGE_PREFIX, STAGED_FILES_STORAGE_PREFIX].some(
-      (prefix) => key.startsWith(prefix) && getDraftUserId(key.slice(prefix.length)) === userId
-    )
-  );
-
 /**
  * Forgets every unsent message of an account, in storage and in memory, with the reply targets,
  * staged file names and paste texts it kept.

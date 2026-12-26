@@ -13,15 +13,18 @@ import {
   type Locator,
 } from '@playwright/test';
 import { atomicWrite, createProfileRegistry } from '../../electron/main/profiles';
-import { createSessionId, type StoredSession } from '../../src/app/matrix/session/sessions';
-import type { IDownloadKeyResult } from 'matrix-js-sdk';
-import { logoutActiveAccount, readSessionStore } from '../helpers/accounts';
-import { activeAccountButton, waitForLoggedInShell } from '../helpers/auth';
 import {
-  seedMoveDestination,
-  seedMoveSource,
-  serveProfileMoveCrypto,
-} from '../helpers/profileMoveCrypto';
+  createSessionId,
+  getSessionIndexedDbStoreName,
+  getSessionRustCryptoStoreNames,
+  type StoredSession,
+} from '../../src/app/matrix/session/sessions';
+import {
+  expectActiveStoredUsername,
+  logoutActiveAccount,
+  readSessionStore,
+} from '../helpers/accounts';
+import { activeAccountButton, chooseFromAccountMenu, waitForLoggedInShell } from '../helpers/auth';
 import { startMockMatrixServer } from '../helpers/mockMatrixServer';
 import {
   assertNoUnexpectedViolations,
@@ -110,8 +113,8 @@ test('the Separate apps dialog keeps Close and New separate app in view at 150% 
       document.documentElement.style.fontSize = '150%';
       const profiles = window.mindroomDesktop?.profiles;
       for (let i = 2; i <= 6; i += 1) {
-        const result = await profiles?.save({ name: `Profile ${i}`, openOnLaunch: false });
-        if (!result?.ok) throw new Error(`Could not seed profile ${i}`);
+        const result = await profiles?.save({ name: `App ${i}`, openOnLaunch: false });
+        if (!result?.ok) throw new Error(`Could not seed app ${i}`);
       }
     });
     expect(await manage(app)).toBe(true);
@@ -155,10 +158,6 @@ test('desktop profiles isolate instances and live-sync independent native identi
     primary = await launchDesktop({ userData: root, offline: true });
     const { app: primaryApp, page: primaryPage } = primary;
     await expect(primary.page.locator('input[name="serverInput"]')).toBeVisible();
-    // Run the signed-out startup report explicitly so this assertion cannot beat the lazy watcher.
-    expect(
-      await primaryPage.evaluate(() => window.mindroomDesktop?.profiles?.reportAccount(null))
-    ).toEqual({ ok: true, value: undefined });
     expect(fs.existsSync(path.join(root, 'profiles'))).toBe(false);
     expect(await manage(primary.app)).toBe(true);
     const primaryDialog = primary.page.getByRole('dialog', { name: 'Separate apps' });
@@ -394,27 +393,23 @@ async function inspectLaunchedApp(app: ElectronApplication) {
     process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES = '1';
     const cp = process.getBuiltinModule('node:child_process');
     const spawn = cp.spawn.bind(cp);
+    const state = globalThis as { testProfileChild?: ChildProcess; testProfileDebugger?: string };
     Object.defineProperty(cp, 'spawn', {
       value: (command: string, args: string[] | SpawnOptions, options?: SpawnOptions) => {
         if (!Array.isArray(args)) return spawn(command, args);
         if (!args.some((arg) => arg.startsWith('--profile=')))
           return spawn(command, args, options ?? {});
-        const noSandbox =
-          process.platform === 'linux' && process.env.MINDROOM_E2E_NO_SANDBOX === '1';
-        if ((globalThis as { testProfileChild?: ChildProcess }).testProfileChild)
-          return spawn(command, [...(noSandbox ? ['--no-sandbox'] : []), ...args], options ?? {});
-        const child = spawn(
-          command,
-          ['--remote-debugging-port=0', ...(noSandbox ? ['--no-sandbox'] : []), ...args],
-          {
-            ...options,
-            stdio: ['ignore', 'ignore', 'pipe'],
-          }
-        );
-        Object.assign(globalThis, { testProfileChild: child });
+        if (process.env.MINDROOM_E2E_NO_SANDBOX === '1') args = ['--no-sandbox', ...args];
+        if (state.testProfileChild) return spawn(command, args, options ?? {});
+        const child = spawn(command, ['--remote-debugging-port=0', ...args], {
+          ...options,
+          stdio: ['ignore', 'ignore', 'pipe'],
+        });
+        state.testProfileChild = child;
         child.stderr.on('data', (bytes: Buffer) => {
-          const ws = /DevTools listening on (ws:\/\/[^\s]+)/.exec(bytes.toString())?.[1];
-          if (ws) Object.assign(globalThis, { testProfileDebugger: ws });
+          state.testProfileDebugger ??= /DevTools listening on (ws:\/\/[^\s]+)/.exec(
+            bytes.toString()
+          )?.[1];
         });
         return child;
       },
@@ -429,7 +424,7 @@ async function inspectLaunchedApp(app: ElectronApplication) {
         if (!child || child.exitCode !== null || child.signalCode !== null) return;
         await new Promise<void>((resolve) => {
           child.once('exit', () => resolve());
-          child.kill();
+          if (!child.kill('SIGKILL')) resolve();
         });
       }),
   };
@@ -444,355 +439,201 @@ async function dismissWelcomeOverlays(page: Page) {
   await page.addLocatorHandler(tourDismiss, () => tourDismiss.click());
 }
 
-for (const state of [
-  'verified',
-  'unsigned',
-  'invalid signature',
-  'unsigned source',
-  'no cross-signing',
-  'no backup',
-  'incomplete backup',
-] as const) {
-  test(`opens another account as an app: ${state}`, async () => {
-    test.setTimeout(90_000);
-    let checkAfterVerification = false;
-    let loginAsWrongAccount = state === 'verified';
-    let deviceKeys: IDownloadKeyResult | undefined;
-    let backup: Awaited<ReturnType<typeof seedMoveSource>>['backup'];
-    let queries = 0;
-    let logouts = 0;
-    const oldToken = 'opal-original';
-    const portrait = fs.readFileSync(
-      path.resolve('ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png')
-    );
-    let sharpPortrait = false;
-    const mock = await startMockMatrixServer([], {
-      userId: JADE,
-      otherUserId: OPAL,
-      otherDisplayName: 'Opal',
-      handleRequest(req, res, url, cors) {
-        const json = (body: object) =>
-          res
-            .writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-            .end(JSON.stringify(body));
-        if (url.pathname.endsWith('/.well-known/matrix/client')) {
-          res.writeHead(url.pathname.startsWith('/matrix-api/') ? 503 : 404, cors).end();
+for (const existing of [false, true]) {
+  test(
+    existing
+      ? 'opens a separate app before it has reported and reuses it after sign-in'
+      : 'opens an account in another app without removing its original login or data',
+    async () => {
+      test.setTimeout(90_000);
+      let originalLoggedOut = false;
+      let sharpPortrait = false;
+      let loginAs = 'opal';
+      const mock = await startMockMatrixServer([], {
+        userId: JADE,
+        otherUserId: OPAL,
+        otherDisplayName: 'Opal',
+        handleRequest(req, res, url, cors) {
+          const json = (body: object) =>
+            res
+              .writeHead(200, { ...cors, 'Content-Type': 'application/json' })
+              .end(JSON.stringify(body));
+          if (url.pathname.endsWith('/.well-known/matrix/client')) {
+            res.writeHead(404, cors).end();
+          } else if (url.pathname.endsWith('/versions')) {
+            json({ versions: ['v1.11'] });
+          } else if (url.pathname.endsWith('/login') && req.method === 'GET') {
+            json({ flows: [{ type: 'm.login.password' }] });
+          } else if (url.pathname.endsWith('/login')) {
+            json({
+              user_id: `@${loginAs}:localhost`,
+              device_id: 'NEW',
+              access_token: `${loginAs}-new`,
+            });
+          } else if (url.pathname.endsWith('/logout')) {
+            originalLoggedOut ||= req.headers.authorization === 'Bearer opal-original';
+            json({});
+          } else if (
+            url.pathname.endsWith('/media/thumbnail/localhost/opal') &&
+            req.headers.authorization === 'Bearer opal-original'
+          ) {
+            sharpPortrait =
+              url.searchParams.get('width') === '512' && url.searchParams.get('height') === '512';
+            res.writeHead(200, { ...cors, 'Content-Type': 'image/png' });
+            fs.createReadStream(
+              'ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png'
+            ).pipe(res);
+          } else return false;
           return true;
-        }
-        if (url.pathname.endsWith('/login') && req.method === 'GET') {
-          json({ flows: [{ type: 'm.login.password' }] });
-          return true;
-        }
-        if (url.pathname.endsWith('/login') && req.method === 'POST') {
-          json(
-            loginAsWrongAccount
-              ? { user_id: JADE, device_id: 'JADE_OTHER', access_token: 'jade-separate' }
-              : { user_id: OPAL, device_id: 'OPAL_NEW', access_token: 'opal-separate' }
-          );
-          return true;
-        }
-        if (url.pathname.endsWith('/room_keys/version') && backup) {
-          json(backup);
-          return true;
-        }
-        if (req.headers.authorization !== `Bearer ${oldToken}`) return false;
-        if (url.pathname.endsWith('/media/thumbnail/localhost/opal')) {
-          sharpPortrait =
-            url.searchParams.get('width') === '512' && url.searchParams.get('height') === '512';
-          res.writeHead(200, { ...cors, 'Content-Type': 'image/png' }).end(portrait);
-          return true;
-        }
-        if (url.pathname.endsWith('/keys/query')) {
-          queries += 1;
-          const keys = structuredClone(deviceKeys);
-          if (!keys) throw new Error('Expected fixture keys');
-          const selfKey = Object.keys(keys.self_signing_keys?.[OPAL]?.keys ?? {})[0]!;
-          const fixtureDevices = keys.device_keys[OPAL]!;
-          const destinationSignatures = fixtureDevices.OPAL_NEW?.signatures?.[OPAL];
-          if (!checkAfterVerification || state === 'unsigned')
-            delete destinationSignatures?.[selfKey];
-          if (state === 'unsigned source')
-            delete fixtureDevices.OPAL_OLD?.signatures?.[OPAL]?.[selfKey];
-          if (checkAfterVerification && state === 'invalid signature' && destinationSignatures) {
-            const signature = destinationSignatures[selfKey]!;
-            destinationSignatures[selfKey] =
-              `${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`;
-          }
-          if (state === 'no cross-signing') delete keys.self_signing_keys;
-          json(keys);
-          return true;
-        }
-        if (url.pathname.endsWith('/logout')) {
-          logouts += 1;
-          json({});
-          return true;
-        }
-        return false;
-      },
-    });
-    const cryptoFixture = serveProfileMoveCrypto();
-    const primary = await launchDesktop();
-    const child = await inspectLaunchedApp(primary.app);
-    let browser: Browser | undefined;
-    const { page, app } = primary;
-    const registry = createProfileRegistry(primary.userData);
-    try {
-      await dismissWelcomeOverlays(page);
-      await expect(page.locator('input[name="serverInput"]')).toBeVisible();
-      const baseUrl = `${mock.baseUrl}/matrix-api`;
-      const storeSessions = [
-        {
-          userId: JADE,
-          deviceId: 'E2EDEVICE',
-          accessToken: 'jade-primary',
-          lastKnownDisplayName: 'Jade',
         },
-        {
-          userId: OPAL,
-          deviceId: 'OPAL_OLD',
-          accessToken: oldToken,
-          lastKnownDisplayName: 'Opal',
-          lastKnownAvatarUrl: 'mxc://localhost/opal',
-        },
-      ].map((session, index): StoredSession => ({
-        ...session,
-        baseUrl,
-        sessionId: createSessionId(baseUrl, session.userId),
-        lastUsedAt: 2 - index,
-      }));
-      const source = await seedMoveSource(page, cryptoFixture.url, storeSessions[1]!, {
-        hasRoomKey: state === 'no backup' || state === 'incomplete backup',
-        incompleteBackup: state === 'incomplete backup',
       });
-      deviceKeys = source.keys;
-      backup = source.backup;
-      await page.evaluate((sessions) => {
-        localStorage.setItem(
-          'mindroom_multi_account_store',
-          JSON.stringify({ version: 1, sessions, activeSessionId: sessions[0]?.sessionId })
-        );
-      }, storeSessions);
-      await page.reload();
-      await waitForLoggedInShell(page);
-      const accountButton = activeAccountButton(page);
-      await accountButton.focus();
-      await page.keyboard.press('Enter');
-      const menu = page.getByRole('menu');
-      const switchToOpal = menu.getByRole('menuitem', { name: `Switch to account Opal (${OPAL})` });
-      await expect(switchToOpal).toBeVisible();
-      // Status may be the first menu item, but the second action always follows the switch row.
-      await switchToOpal.focus();
-      await page.keyboard.press('ArrowDown');
-      const separate = menu.getByRole('menuitem', { name: 'Open Opal as a separate app' });
-      await expect(separate).toBeFocused();
-      await page.keyboard.press('Enter');
-      await expect(menu).toBeHidden();
-      await expect(accountButton).toBeFocused();
-      await expect.poll(child.endpoint).toMatch(/^ws:\/\//);
-      browser = await chromium.connectOverCDP((await child.endpoint())!);
-      const secondary = browser.contexts()[0]!.pages()[0]!;
-      await primary.watchPage(secondary);
-      await dismissWelcomeOverlays(secondary);
-      await expect(secondary.locator('input[name="serverInput"]')).toHaveValue(baseUrl);
-      await expect(secondary.locator('input[name="usernameInput"]')).toHaveValue(OPAL);
-      const movingApp = () => registry.read().profiles.find(({ name }) => name === 'Opal');
-      if (loginAsWrongAccount) {
-        await secondary.locator('input[name="passwordInput"]').fill('invented-password');
-        await secondary.locator('input[name="passwordInput"]').press('Enter');
-        await waitForLoggedInShell(secondary);
-        await expect.poll(() => movingApp()?.account?.userId).toBe(JADE);
-        expect(logouts).toBe(0);
-        await logoutActiveAccount(secondary);
-        await expect(secondary.locator('input[name="serverInput"]')).not.toHaveValue(baseUrl);
-        await expect.poll(() => movingApp()?.account).toBeUndefined();
-        const signedOutUrl = secondary.url();
-        await page.evaluate((id) => window.mindroomDesktop?.profiles?.open(id), movingApp()!.id);
-        await expect(secondary).toHaveURL(signedOutUrl);
-        loginAsWrongAccount = false;
-        await accountButton.click();
-        await separate.click();
-        await expect(secondary.locator('input[name="usernameInput"]')).toHaveValue(OPAL);
-        await expect(secondary.locator('input[name="serverInput"]')).toHaveValue(baseUrl);
-        await secondary.locator('input[name="passwordInput"]').fill('keep-my-input');
-        await accountButton.click();
-        await separate.click();
-        await expect(secondary.locator('input[name="passwordInput"]')).toHaveValue('keep-my-input');
-      }
-      deviceKeys.device_keys[OPAL]!.OPAL_NEW = await seedMoveDestination(
-        secondary,
-        cryptoFixture.url,
-        {
-          sessionId: storeSessions[1]!.sessionId,
-          userId: OPAL,
-          deviceId: 'OPAL_NEW',
-        },
-        source
-      );
-      await secondary.locator('input[name="passwordInput"]').fill('invented-password');
-      await secondary.locator('input[name="passwordInput"]').press('Enter');
-      await waitForLoggedInShell(secondary);
-      expect(sharpPortrait).toBe(true);
-      expect(movingApp()?.icon.kind).toBe('custom');
-      await expect
-        .poll(() => movingApp()?.account)
-        .toEqual({ userId: OPAL, baseUrl, deviceId: 'OPAL_NEW' });
-      await expect.poll(() => queries).toBeGreaterThan(0);
-      expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toContain(OPAL);
-      expect(logouts).toBe(0);
-      expect(movingApp()?.moving?.from).toBe('default');
-
-      await accountButton.click();
-      await menu.getByRole('menuitem', { name: 'Manage accounts' }).click();
-      const manageAccounts = page.getByRole('dialog', { name: 'Accounts' });
-      await expect(
-        manageAccounts.getByRole('button', { name: 'Open as separate app' })
-      ).toBeVisible();
-      await expect(
-        manageAccounts.getByText(
-          'If local message keys or unsent work keep it here, check your message history and drafts',
-          { exact: false }
-        )
-      ).toBeVisible();
-      const edit = manageAccounts
-        .getByRole('listitem')
-        .filter({ hasText: 'Opal' })
-        .getByRole('button', { name: 'Edit' });
-      await edit.press('Enter');
-      const editor = page.getByRole('dialog', { name: 'Separate apps' });
-      const name = editor.getByRole('textbox', { name: 'App name' });
-      await expect(name).toHaveValue('Opal');
-      await expect(name).toBeFocused();
-      await editor.getByRole('button', { name: 'Cancel' }).click();
-      await expect(edit).toBeFocused();
-      await manageAccounts.getByRole('button', { name: 'Close' }).click();
-
-      const initialQueries = queries;
-      checkAfterVerification = true;
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
-      await expect.poll(() => queries).toBeGreaterThan(initialQueries);
-      if (state === 'verified') {
-        await expect.poll(() => logouts).toBe(1);
-        await expect.poll(() => movingApp()?.moving).toBeUndefined();
-        expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toEqual([JADE]);
-        await accountButton.click();
-        await expect(menu.getByRole('menuitem', { name: `Opal ${OPAL}` })).toBeVisible();
-        await expect(switchToOpal).toBeHidden();
-      } else {
-        // A subsequent query can only begin after the in-flight removal decision is done.
-        const checked = queries;
-        await app.evaluate(({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows()[0]?.webContents.send('desktop:shell-event', {
-            type: 'window-focus',
-            focused: true,
-          })
-        );
-        await expect.poll(() => queries).toBeGreaterThan(checked);
-        expect(movingApp()?.moving?.from).toBe('default');
-        expect(logouts).toBe(0);
-        expect((await readSessionStore(page)).sessions.map(({ userId }) => userId)).toContain(OPAL);
-      }
-    } finally {
-      await browser?.close();
-      await child.stop();
-      await primary.close();
-      await mock.close();
-      cryptoFixture.close();
-    }
-  });
-}
-
-test('returns from SSO to a separate app on a delegated endpoint with no client discovery', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-move-sso-'));
-  const registry = createProfileRegistry(root);
-  const ssoProvider = { id: 'opal-sso', name: 'Opal SSO' };
-  const issuedToken = 'invented-sso-return';
-  let discoveryRequests = 0;
-  const exchanges: unknown[] = [];
-  const mock = await startMockMatrixServer([], {
-    userId: OPAL,
-    otherUserId: JADE,
-    handleRequest(req, res, url, cors) {
-      if (url.pathname.endsWith('/.well-known/matrix/client')) {
-        if (url.pathname.startsWith('/delegated/')) discoveryRequests += 1;
-        res.writeHead(503, cors).end();
-        return true;
-      }
-      if (url.pathname !== '/delegated/_matrix/client/v3/login') return false;
-      const json = (body: object) =>
-        res
-          .writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-          .end(JSON.stringify(body));
-      if (req.method === 'GET') {
-        json({
-          flows: [
-            { type: 'm.login.sso', identity_providers: [ssoProvider] },
-            { type: 'm.login.token' },
-          ],
-        });
-      } else {
-        req.setEncoding('utf8');
-        let body = '';
-        req.on('data', (chunk: string) => {
-          body += chunk;
-        });
-        req.on('end', () => {
-          exchanges.push(JSON.parse(body) as unknown);
-          json({ user_id: OPAL, device_id: 'OPAL_SSO', access_token: 'invented-opal-session' });
-        });
-      }
-      return true;
-    },
-  });
-  let secondary: DesktopSession | undefined;
-  try {
-    const baseUrl = `${mock.baseUrl}/delegated`;
-    registry.locked(() => {
-      const before = registry.read();
-      registry.write({
-        ...before,
-        profiles: [
-          ...before.profiles,
-          {
-            id: 'opal',
-            name: 'Opal',
-            icon: { kind: 'preset', preset: 'cobalt' },
-            moving: { userId: OPAL, baseUrl, from: 'default' },
+      const primary = await launchDesktop();
+      const child = await inspectLaunchedApp(primary.app);
+      const { page, app } = primary;
+      const registry = createProfileRegistry(primary.userData);
+      let browser: Browser | undefined;
+      try {
+        await dismissWelcomeOverlays(page);
+        const baseUrl = `${mock.baseUrl}/matrix-api`;
+        const sessions = [JADE, OPAL].map((userId, i): StoredSession => ({
+          userId,
+          deviceId: i ? 'OPAL_OLD' : 'E2EDEVICE',
+          lastKnownDisplayName: i ? 'Opal' : 'Jade',
+          lastKnownAvatarUrl: i ? 'mxc://localhost/opal' : undefined,
+          accessToken: i ? 'opal-original' : 'jade-original',
+          sessionId: createSessionId(baseUrl, userId),
+          baseUrl,
+          lastUsedAt: 2 - i,
+        }));
+        const opal = sessions[1]!;
+        const dbNames = [
+          getSessionIndexedDbStoreName(opal).sync,
+          ...getSessionRustCryptoStoreNames(opal),
+        ];
+        await page.evaluate(
+          ({ sessions, dbNames }) => {
+            localStorage.setItem(
+              'mindroom_multi_account_store',
+              JSON.stringify({ version: 1, sessions, activeSessionId: sessions[0]?.sessionId })
+            );
+            dbNames.forEach((name) => {
+              const request = indexedDB.open(name);
+              request.onsuccess = () => request.result.close();
+            });
           },
-        ],
-      });
-    });
-    secondary = await launchDesktop({ userData: root, profile: 'opal' });
-    const { page, app } = secondary;
-    await dismissWelcomeOverlays(page);
-    await page.getByRole('button', { name: /Opal SSO/i }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Continue' }).click();
-    const externalOpen = () =>
-      app.evaluate(
-        () =>
-          (globalThis as { __mindroomTestTelemetry?: { externalOpens: string[] } })
-            .__mindroomTestTelemetry?.externalOpens[0]
-      );
-    await expect
-      .poll(externalOpen)
-      .toContain('/delegated/_matrix/client/v3/login/sso/redirect/opal-sso');
-    const callback = new URL(new URL((await externalOpen())!).searchParams.get('redirectUrl')!);
-    expect(callback.searchParams.get('account')).toBe(OPAL);
-    callback.searchParams.set('loginToken', issuedToken);
-    expect((await fetch(callback)).status).toBe(200);
-    await waitForLoggedInShell(page);
-    expect(exchanges).toEqual([
-      expect.objectContaining({ type: 'm.login.token', token: issuedToken }),
-    ]);
-    expect(discoveryRequests).toBe(0);
-    await expect
-      .poll(() => registry.read().profiles.find(({ id }) => id === 'opal')?.account)
-      .toEqual({ userId: OPAL, baseUrl, deviceId: 'OPAL_SSO' });
-  } finally {
-    try {
-      await secondary?.close();
-    } finally {
-      await mock.close();
-      fs.rmSync(root, { recursive: true, force: true });
+          { sessions, dbNames }
+        );
+        const databases = () =>
+          page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name));
+        await expect.poll(databases).toEqual(expect.arrayContaining(dbNames));
+        await page.reload();
+        await waitForLoggedInShell(page);
+        const accountButton = activeAccountButton(page);
+        const switchToOpal = /^Switch to account .*\(@opal:localhost\)$/;
+        const switchToJade = /^Switch to account .*\(@jade:localhost\)$/;
+        if (existing) {
+          await page.evaluate(() =>
+            window.mindroomDesktop?.profiles?.save({ name: 'Workshop', openOnLaunch: false })
+          );
+          await chooseFromAccountMenu(page, 'Workshop');
+        } else {
+          await accountButton.focus();
+          await page.keyboard.press('Enter');
+          await page.getByRole('menuitem', { name: switchToOpal }).focus();
+          await page.keyboard.press('ArrowDown');
+          await expect(
+            page.getByRole('menuitem', { name: 'Open Opal as a separate app' })
+          ).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(accountButton).toBeFocused();
+        }
+        await expect.poll(child.endpoint).toMatch(/^ws:\/\//);
+        browser = await chromium.connectOverCDP((await child.endpoint())!);
+        const secondary = browser.contexts()[0]!.pages()[0]!;
+        await primary.watchPage(secondary);
+        await dismissWelcomeOverlays(secondary);
+        const selectServer = (target: Page) =>
+          target.goto(new URL(`/login/${encodeURIComponent(baseUrl)}`, target.url()).href);
+        const signIn = async (target: Page, username?: string) => {
+          if (username) await target.locator('input[name="usernameInput"]').fill(username);
+          await target.locator('input[name="passwordInput"]').fill('invented-password');
+          await target.locator('input[name="passwordInput"]').press('Enter');
+          await waitForLoggedInShell(target);
+        };
+        const separate = () => registry.read().profiles.find(({ id }) => id !== 'default');
+        if (!existing) {
+          await expect(secondary.locator('input[name="serverInput"]')).toHaveValue(baseUrl);
+          await expect(secondary.locator('input[name="usernameInput"]')).toHaveValue('opal');
+          expect(sharpPortrait).toBe(true);
+          expect(separate()?.icon.kind).toBe('custom');
+          loginAs = 'amber';
+          await signIn(secondary, 'amber');
+          await expect.poll(() => separate()?.account?.userId).toBe('@amber:localhost');
+          await chooseFromAccountMenu(page, switchToOpal);
+          await expectActiveStoredUsername(page, 'opal');
+          await chooseFromAccountMenu(page, switchToJade);
+          await logoutActiveAccount(secondary);
+          await expect(secondary.locator('input[name="serverInput"]')).toBeVisible();
+          loginAs = 'opal';
+        }
+        await selectServer(secondary);
+        await signIn(secondary, 'opal');
+        await expect.poll(() => separate()?.account).toEqual({ userId: OPAL, baseUrl });
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
+        await secondary.evaluate(() => {
+          window.mindroomDesktop?.onShellEvent((event) => {
+            if (event.type === 'window-focus' && event.focused)
+              document.documentElement.dataset.testRefocused = 'yes';
+          });
+        });
+        await chooseFromAccountMenu(page, switchToOpal);
+        await expect(secondary.locator('html')).toHaveAttribute('data-test-refocused', 'yes');
+        await expectActiveStoredUsername(page, 'jade');
+        expect(registry.read().profiles).toHaveLength(2);
+        if (existing) return;
+        const copy = () =>
+          readSessionStore(page).then(({ sessions }) =>
+            sessions.find(({ userId }) => userId === OPAL)
+          );
+        expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
+        expect(await databases()).toEqual(expect.arrayContaining(dbNames));
+        expect(originalLoggedOut).toBe(false);
+
+        await chooseFromAccountMenu(page, 'Manage accounts');
+        const accounts = page
+          .getByRole('dialog')
+          .filter({ hasText: 'Switch accounts, add another account' });
+        await expect(
+          accounts.getByText(/check its encrypted messages before removing this copy/)
+        ).toBeVisible();
+        const separateApps = accounts.getByRole('button', { name: 'Separate apps…' });
+        await separateApps.press('Enter');
+        const editor = page.getByRole('dialog', { name: 'Separate apps' });
+        await expect(editor).toBeVisible();
+        await editor.getByRole('button', { name: 'Close' }).click();
+        await expect(separateApps).toBeFocused();
+        await accounts.getByRole('button', { name: 'Switch', exact: true }).click();
+        await expectActiveStoredUsername(page, 'opal');
+        await chooseFromAccountMenu(page, switchToJade);
+
+        await logoutActiveAccount(page);
+        await expect(page.locator('input[name="serverInput"]')).toBeVisible();
+        expect((await readSessionStore(page)).activeSessionId).toBeUndefined();
+        expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
+        await logoutActiveAccount(secondary);
+        await expect.poll(() => separate()?.account).toBeUndefined();
+        await selectServer(page);
+        loginAs = 'jade';
+        await signIn(page, 'jade');
+        await chooseFromAccountMenu(page, switchToOpal);
+        await expectActiveStoredUsername(page, 'opal');
+        expect(originalLoggedOut).toBe(false);
+      } finally {
+        await browser?.close();
+        await child.stop();
+        await primary.close();
+        await mock.close();
+      }
     }
-  }
-});
+  );
+}

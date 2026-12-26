@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { Provider, createStore } from 'jotai';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActiveSession, type StoredSession } from '../../matrix/session/sessions';
@@ -174,47 +174,54 @@ afterEach(() => {
   document.documentElement.style.removeProperty('-webkit-touch-callout');
 });
 
-it.each([
-  ['web', undefined, false],
-  ['shell without profiles', {}, false],
-  [
-    'desktop with profiles',
-    {
-      profiles: { currentId: 'default', list: async () => ({ ok: false, code: 'NO_TEST_DATA' }) },
-      onShellEvent: () => () => undefined,
-    },
-    true,
-  ],
-] as const)(
-  'offers Manage accounts for one account only with the desktop capability (%s)',
-  async (_shell, bridge, available) => {
-    vi.useRealTimers();
-    vi.stubGlobal('mindroomDesktop', bridge);
-    renderTab({}, [activeSession]);
-    fireEvent.click(screen.getByRole('button', { name: 'Open account menu for Alice' }));
-    await screen.findByRole('menuitem', { name: 'Settings' });
-    expect(Boolean(screen.queryByRole('menuitem', { name: 'Manage accounts' }))).toBe(available);
-    expect(screen.queryByRole('menuitem', { name: 'Profiles' })).toBeNull();
-  }
-);
+it('offers Manage accounts even when only one desktop account is stored', () => {
+  vi.stubGlobal('mindroomDesktop', {});
+  renderTab({}, [activeSession]);
+  fireEvent.click(screen.getByRole('button', { name: 'Open account menu for Alice' }));
+  expect(screen.getByRole('menuitem', { name: 'Manage accounts' })).toBeTruthy();
+  expect(screen.queryByRole('menuitem', { name: 'Profiles' })).toBeNull();
+});
 
 describe('SettingsTab hold-and-swipe account switch', () => {
   it.each([
     {
       surface: 'rail',
+      desktop: false,
       inTopBar: false,
       expectedPosition: 'Right',
       expectedOrder: ['session-c', 'session-b'],
     },
     {
       surface: 'phone top bar',
+      desktop: false,
       inTopBar: true,
       expectedPosition: 'Bottom',
       expectedOrder: ['session-b', 'session-c'],
     },
+    {
+      surface: 'desktop rail',
+      desktop: true,
+      inTopBar: false,
+      expectedPosition: 'Right',
+      expectedOrder: ['session-c', 'session-b'],
+    },
   ])(
     'switches accounts on hold-and-swipe on the $surface without opening AccountMenu',
-    ({ inTopBar, expectedPosition, expectedOrder }) => {
+    async ({ inTopBar, expectedPosition, expectedOrder, desktop }) => {
+      const open = vi.fn().mockResolvedValue({ ok: true });
+      const getStatus = vi.fn();
+      if (desktop)
+        vi.stubGlobal('mindroomDesktop', {
+          profiles: {
+            currentId: 'default',
+            open,
+            list: async () => ({
+              ok: true,
+              value: { profiles: [{ id: 'other', account: bobSession }] },
+            }),
+          },
+          meetingCapture: { getStatus },
+        });
       renderTab({ inTopBar });
       const trigger = screen.getByRole('button', { name: 'Open account menu for Alice' });
       trigger.getBoundingClientRect = () => rect(10, 400, 42, 42);
@@ -257,8 +264,15 @@ describe('SettingsTab hold-and-swipe account switch', () => {
       // Synthetic click following pointerup must not open AccountMenu.
       fireEvent.click(trigger, { detail: 1 });
 
-      expect(setActiveSession).toHaveBeenCalledWith('session-b');
-      expect(navigate).toHaveBeenCalledWith('/home');
+      if (desktop) {
+        vi.useRealTimers();
+        await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('other'));
+        expect(getStatus).not.toHaveBeenCalled();
+        expect(setActiveSession).not.toHaveBeenCalled();
+      } else {
+        expect(setActiveSession).toHaveBeenCalledWith('session-b');
+        expect(navigate).toHaveBeenCalledWith('/home');
+      }
       expect(quickMenu()).toBeNull();
       expect(screen.queryByRole('menu')).toBeNull();
       expect(trigger.getAttribute('aria-expanded')).toBe('false');

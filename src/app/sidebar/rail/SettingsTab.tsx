@@ -32,6 +32,7 @@ import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
+import { desktopAccountApp } from '../../lib/desktopBridge';
 import { desktopBridge, runIfMeetingCaptureIdle } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
 
@@ -203,7 +204,7 @@ export function SettingsTab({
     void runIfMeetingCaptureIdle(action, () => failed('meeting'));
   };
 
-  const handleSwitch = (session: StoredSession) =>
+  const switchHere = (session: StoredSession) =>
     whenMeetingIdle(() => {
       let next: StoredSession | undefined;
       try {
@@ -220,6 +221,22 @@ export function SettingsTab({
       // The stored path of the account chosen; the store's copy may already point elsewhere.
       void navigate(resolveSessionRestorePath(session.lastKnownPath));
     });
+
+  const handleSwitch = (session: StoredSession) => {
+    if (!desktop) {
+      switchHere(session);
+      return;
+    }
+    const { profiles } = desktop;
+    void (async () => {
+      const list = await profiles.list().catch(() => undefined);
+      const target =
+        list?.ok && desktopAccountApp(list.value.profiles, profiles.currentId, session);
+      if (!target) return switchHere(session);
+      const result = await profiles.open(target).catch(() => undefined);
+      if (!result?.ok) failed();
+    })();
+  };
 
   const closeLeaving = useCallback(() => setLeaving(undefined), []);
 
@@ -269,9 +286,9 @@ export function SettingsTab({
     onAddAccount: handleAddAccount,
     onSignOut: () => setLeaving('active'),
     onManageAccounts:
-      desktop || otherAccounts.length > 0
+      bridge || otherAccounts.length > 0
         ? () => {
-            if (desktop) setError(undefined);
+            if (bridge) setError(undefined);
             setSwitcherOpen(true);
           }
         : undefined,
@@ -285,11 +302,8 @@ export function SettingsTab({
         <DesktopAccountMenu
           {...accountMenuProps}
           {...desktop}
-          activeSession={activeSession}
-          onError={() => {
-            setError(t('featureUi.desktopProfiles.openError'));
-            setSwitcherOpen(true);
-          }}
+          sessions={sessions}
+          onError={() => failed()}
         />
       </Suspense>
     ) : (
@@ -318,7 +332,7 @@ export function SettingsTab({
     })),
     error,
     onOpenSettings: openSettings,
-    onSwitchAccount: handleSwitch,
+    onSwitchAccount: switchHere,
     onRemoveAccount: setLeaving,
     onAddAccount: handleAddAccount,
     onClose: () => setSwitcherOpen(false),

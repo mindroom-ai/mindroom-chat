@@ -633,10 +633,9 @@
       "running": "Feche este aplicativo antes de excluí-lo.",
       "invalidImage": "Escolha um ficheiro PNG ou JPEG até 10 MB, com 64 a 8192 píxeis por lado.",
       "error": "Não foi possível concluir a ação no aplicativo separado. Tente novamente.",
-      "openAccount": "Abrir como aplicativo separado",
       "openAccountAria": "Abrir {{name}} como aplicativo separado",
-      "moving": "Esta conta fica aqui até você entrar no aplicativo separado e verificá-lo. Se ela ficar aqui por causa de chaves de mensagens locais ou de conteúdo não enviado, confira o histórico de mensagens e os rascunhos antes de removê-la manualmente.",
-      "openError": "Não foi possível abrir o aplicativo separado. Tente novamente.",
+      "manage": "Aplicativos separados…",
+      "accountCopy": "Esta conta tem seu próprio aplicativo. Verifique esse aplicativo e confira as mensagens criptografadas antes de remover esta cópia.",
       "presets": {
         "teal": "Verde-azulado",
         "cobalt": "Azul-cobalto",

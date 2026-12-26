@@ -36,8 +36,9 @@ type AccountMenuProps = {
   onAddAccount: () => void;
   /** Signs out the active account, after the app's shared logout confirmation. */
   onSignOut: () => void;
-  /** Opens the accounts dialog, which can also remove an account; absent with one account. */
+  /** Opens the accounts dialog, which can also remove an account. */
   onManageAccounts?: () => void;
+  opensElsewhere?: (account: AccountMenuAccount) => boolean;
   separateAction?: (account: AccountMenuAccount) => ReactNode;
   elsewhere?: ReactNode;
   onClose: () => void;
@@ -145,7 +146,7 @@ export function AccountMenuRow({
   name,
   userId,
   ...item
-}: ComponentProps<typeof MenuItem> & { name: string; userId: string }) {
+}: ComponentProps<typeof MenuItem> & { name: string; userId?: string }) {
   return (
     <MenuItem
       role="menuitem"
@@ -159,9 +160,11 @@ export function AccountMenuRow({
         <Text as="span" size="B400" truncate {...ownDirectionLine}>
           {name}
         </Text>
-        <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
-          {userId}
-        </Text>
+        {userId && (
+          <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
+            {userId}
+          </Text>
+        )}
       </Box>
     </MenuItem>
   );
@@ -177,6 +180,7 @@ export function AccountMenu({
   onAddAccount,
   onSignOut,
   onManageAccounts,
+  opensElsewhere,
   separateAction,
   elsewhere,
   onClose,
@@ -245,6 +249,7 @@ export function AccountMenu({
           )}
           <Line variant="Surface" size="300" role="separator" className={css.Divider} />
           {others.map((account) => {
+            const external = opensElsewhere?.(account);
             const item = (
               <AccountMenuRow
                 key={account.session.sessionId}
@@ -266,8 +271,8 @@ export function AccountMenu({
                   <Icon
                     size="50"
                     className={css.TrailingIcon}
-                    src={Icons.ChevronRight}
-                    data-directional
+                    src={external ? Icons.External : Icons.ChevronRight}
+                    data-directional={external ? undefined : true}
                     aria-hidden
                   />
                 }
@@ -277,7 +282,7 @@ export function AccountMenu({
             return separateAction ? (
               <Box key={account.session.sessionId} alignItems="Center" role="none">
                 {item}
-                {separateAction(account)}
+                {!external && separateAction(account)}
               </Box>
             ) : (
               item

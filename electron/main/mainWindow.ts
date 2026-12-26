@@ -4,6 +4,7 @@ import {
   DESKTOP_ACCOUNT_LOGIN_PARAM,
   type DesktopProfileRecord,
 } from '../../src/app/lib/desktopBridge';
+import { getMxIdLocalPart } from '../../src/app/lib/matrixIds';
 import { LOGIN_PATH } from '../../src/app/routes/paths';
 import { APP_ORIGIN } from './bundleProtocol';
 import { triggerPlainPaste } from './clipboardSource';
@@ -32,7 +33,7 @@ let meetingCaptureEnabled = false;
 let onMainContents: ((contents: Electron.WebContents) => void) | undefined;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
-type WindowProfile = Pick<DesktopProfileRecord, 'id' | 'name' | 'account' | 'moving'> & {
+type WindowProfile = Pick<DesktopProfileRecord, 'id' | 'name' | 'account' | 'openedFor'> & {
   count: number;
   image: Electron.NativeImage;
 };
@@ -107,17 +108,14 @@ export const updateWindowTitle = (): void => {
   );
 };
 
-const accountLoginPath = (moving: NonNullable<WindowProfile['moving']>): string =>
-  `${LOGIN_PATH.replace(':server?', encodeURIComponent(moving.baseUrl))}?${new URLSearchParams({ [DESKTOP_ACCOUNT_LOGIN_PARAM]: moving.userId })}`;
-
-export const openMovingAccountLogin = (): void => {
-  const moving = profile?.().moving;
-  if (moving)
-    getMainWindow()?.webContents.send('desktop:shell-event', {
-      type: 'open-account-login',
-      path: accountLoginPath(moving),
-    });
-};
+export function initialWindowPath(profile?: Pick<DesktopProfileRecord, 'account' | 'openedFor'>) {
+  const launch = !profile?.account && profile?.openedFor;
+  if (!launch) return '/';
+  const query = new URLSearchParams({
+    [DESKTOP_ACCOUNT_LOGIN_PARAM]: getMxIdLocalPart(launch.userId) ?? '',
+  });
+  return `${LOGIN_PATH.replace(':server?/', encodeURIComponent(launch.server))}?${query}`;
+}
 
 export const showMainWindow = (): BrowserWindow => {
   const existing = getMainWindow();
@@ -332,8 +330,6 @@ export const showMainWindow = (): BrowserWindow => {
     if (process.platform !== 'darwin' && !quitting) app.quit();
   });
 
-  const moving = !active?.account && active?.moving;
-  const route = moving ? accountLoginPath(moving) : '/';
-  void win.loadURL(`${APP_ORIGIN}${route}`);
+  void win.loadURL(`${APP_ORIGIN}${initialWindowPath(active)}`);
   return win;
 };

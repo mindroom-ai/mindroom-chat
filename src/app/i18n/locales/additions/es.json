@@ -633,10 +633,9 @@
       "running": "Cierra esta aplicación antes de eliminarla.",
       "invalidImage": "Elige un PNG o JPEG de hasta 10 MB y de entre 64 y 8192 píxeles por lado.",
       "error": "No se pudo completar la acción en la aplicación separada. Inténtalo de nuevo.",
-      "openAccount": "Abrir como aplicación separada",
       "openAccountAria": "Abrir {{name}} como aplicación separada",
-      "moving": "Esta cuenta se queda aquí hasta que inicies sesión y verifiques la aplicación separada. Si se queda por las claves de mensajes locales o por contenido sin enviar, revisa el historial de mensajes y los borradores antes de quitarla manualmente.",
-      "openError": "No se pudo abrir la aplicación separada. Inténtalo de nuevo.",
+      "manage": "Aplicaciones independientes…",
+      "accountCopy": "Esta cuenta tiene su propia aplicación. Verifica esa aplicación y comprueba sus mensajes cifrados antes de eliminar esta copia.",
       "presets": {
         "teal": "Verde azulado",
         "cobalt": "Azul cobalto",

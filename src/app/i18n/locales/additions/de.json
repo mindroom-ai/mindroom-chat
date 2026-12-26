@@ -619,10 +619,9 @@
       "running": "Schließe diese App, bevor du sie löschst.",
       "invalidImage": "Wähle eine PNG- oder JPEG-Datei bis 10 MB mit 64 bis 8192 Pixeln je Seite.",
       "error": "Die Aktion für die separate App konnte nicht abgeschlossen werden. Versuche es erneut.",
-      "openAccount": "Als separate App öffnen",
       "openAccountAria": "{{name}} als separate App öffnen",
-      "moving": "Dieses Konto bleibt hier, bis du dich in der separaten App anmeldest und sie verifizierst. Wenn lokale Nachrichtenschlüssel oder ungesendete Inhalte das Konto hier halten, prüfe den Nachrichtenverlauf und deine Entwürfe, bevor du es manuell entfernst.",
-      "openError": "Die separate App konnte nicht geöffnet werden. Versuche es erneut.",
+      "manage": "Separate Apps …",
+      "accountCopy": "Dieses Konto hat eine eigene App. Verifiziere die App und prüfe ihre verschlüsselten Nachrichten, bevor du diese Kopie entfernst.",
       "presets": {
         "teal": "Türkis",
         "cobalt": "Kobaltblau",

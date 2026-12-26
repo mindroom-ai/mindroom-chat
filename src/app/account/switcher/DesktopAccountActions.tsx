@@ -1,54 +1,51 @@
 import type { ComponentProps } from 'react';
-import { Avatar, Box, Icon, Icons, Text, Tooltip } from 'folds';
+import { Avatar, Icon, Icons, Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { useClientConfig } from '../../config/useClientConfig';
 import {
+  desktopAccountApp,
   sameDesktopAccount,
+  type DesktopAccountIdentity,
   type DesktopBridge,
   type DesktopProfilesBridge,
 } from '../../lib/desktopBridge';
+import { getMxIdServer } from '../../lib/matrixIds';
 import { openDesktopProfiles } from '../../desktop-profiles/desktopProfilesModal';
-import { SeparateAppsList } from '../../desktop-profiles/SeparateAppsList';
 import { useDesktopProfiles } from '../../desktop-profiles/useDesktopProfiles';
-import { bindDesktopMoveLogin, type StoredSession } from '../../matrix/session/sessions';
+import type { StoredSession } from '../../matrix/session/sessions';
 import { TooltipProvider } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
-import { SheetScrollArea } from '../../ui/DialogChrome';
 import { AccountMenu, AccountMenuRow } from './AccountMenu';
 import { AccountSwitcher } from './AccountSwitcher';
 import * as css from './AccountMenu.css';
 
 type DesktopProps = { bridge: DesktopBridge; profiles: DesktopProfilesBridge };
 
-async function openSeparateApp(
-  profiles: DesktopProfilesBridge,
-  session: StoredSession,
-  name: string
+export function separateAppServer(
+  { userId, baseUrl }: DesktopAccountIdentity,
+  homeservers: readonly string[] = []
 ) {
-  const sourceLoginId = bindDesktopMoveLogin(session);
-  if (!sourceLoginId) return { ok: false, code: 'ACCOUNT_CHANGED' } as const;
-  const { userId, baseUrl } = session;
-  const iconPng = await import('./separateAppAvatar')
-    .then(({ separateAppAvatar }) => separateAppAvatar(session))
-    .catch(() => undefined);
-  return profiles.openAccount({
-    userId,
-    baseUrl,
-    sourceLoginId,
-    name: name.trim().slice(0, 80) || userId.slice(0, 80),
-    iconPng,
-  });
+  const normalize = (name: string) => name.replace(/\/+$/, '').toLowerCase();
+  const domain = getMxIdServer(userId)?.toLowerCase();
+  const host = baseUrl.match(/^https?:\/\/([^/]+)/i)?.[1]?.toLowerCase();
+  return (
+    homeservers.find((name) => normalize(name) === domain) ??
+    homeservers.find((name) => [normalize(baseUrl), host].includes(normalize(name))) ??
+    baseUrl
+  );
 }
 
 export function DesktopAccountMenu({
   bridge,
   profiles,
   onError,
-  activeSession,
+  sessions,
   ...props
 }: DesktopProps &
-  ComponentProps<typeof AccountMenu> & { onError: () => void; activeSession?: StoredSession }) {
+  ComponentProps<typeof AccountMenu> & { onError: () => void; sessions: StoredSession[] }) {
   const { t } = useTranslation();
+  const { homeserverList } = useClientConfig();
   const { list } = useDesktopProfiles(bridge, profiles);
   const open = (action: () => ReturnType<DesktopProfilesBridge['open']>) => {
     props.onClose();
@@ -56,9 +53,22 @@ export function DesktopAccountMenu({
       if (!result.ok) onError();
     }, onError);
   };
+  const openAccount = async (session: StoredSession, displayName: string) =>
+    profiles.openAccount({
+      userId: session.userId,
+      baseUrl: session.baseUrl,
+      server: separateAppServer(session, homeserverList),
+      name: displayName.trim().slice(0, 80) || session.userId.slice(0, 80),
+      iconPng: await import('./separateAppAvatar')
+        .then(({ separateAppAvatar }) => separateAppAvatar(session))
+        .catch(() => undefined),
+    });
   return (
     <AccountMenu
       {...props}
+      opensElsewhere={({ session }) =>
+        !!desktopAccountApp(list?.profiles, profiles.currentId, session)
+      }
       separateAction={({ session, displayName }) => {
         const label = t('featureUi.desktopProfiles.openAccountAria', { name: displayName });
         return (
@@ -71,7 +81,7 @@ export function DesktopAccountMenu({
                 radii="300"
                 variant="Surface"
                 aria-label={label}
-                onClick={() => open(() => openSeparateApp(profiles, session, displayName))}
+                onClick={() => open(() => openAccount(session, displayName))}
               >
                 <Icon src={Icons.External} size="100" aria-hidden />
               </IconButton>
@@ -79,19 +89,19 @@ export function DesktopAccountMenu({
           </TooltipProvider>
         );
       }}
-      elsewhere={list?.profiles.map(({ id, account, name, previewDataUrl }) => {
+      elsewhere={list?.profiles.map(({ id, account, openedFor, name, previewDataUrl }) => {
+        const identity = account ?? openedFor;
         if (
           id === profiles.currentId ||
-          !account ||
-          (activeSession && sameDesktopAccount(activeSession, account)) ||
-          props.others.some(({ session }) => sameDesktopAccount(session, account))
+          (id === 'default' && !account) ||
+          (identity && sessions.some((session) => sameDesktopAccount(session, identity)))
         )
           return null;
         return (
           <AccountMenuRow
             key={id}
             name={name}
-            userId={account.userId}
+            userId={identity?.userId}
             onClick={() => open(() => profiles.open(id))}
             before={
               <Avatar className={css.Avatar} radii="Pill">
@@ -115,61 +125,20 @@ export function DesktopAccountSwitcher({
   ...props
 }: DesktopProps & ComponentProps<typeof AccountSwitcher>) {
   const { t } = useTranslation();
-  const { list, busy, error, run, refresh } = useDesktopProfiles(bridge, profiles);
+  const { list } = useDesktopProfiles(bridge, profiles);
   return (
-    <SheetScrollArea>
-      <AccountSwitcher
-        {...props}
-        separateAction={({ session, displayName }) => (
-          <Box direction="Column" gap="200" alignItems="Start">
-            <KitButton
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                void run(
-                  () => openSeparateApp(profiles, session, displayName ?? session.userId),
-                  () => void refresh()
-                )
-              }
-            >
-              {t('featureUi.desktopProfiles.openAccount')}
-            </KitButton>
-            {list?.profiles.some(
-              ({ moving }) =>
-                moving?.from === profiles.currentId && sameDesktopAccount(moving, session)
-            ) && (
-              <Text size="T200" priority="300">
-                {t('featureUi.desktopProfiles.moving')}
-              </Text>
-            )}
-          </Box>
-        )}
-        separateApps={
-          <Box as="section" direction="Column" gap="200">
-            <Text as="h3" size="H5">
-              {t('featureUi.desktopProfiles.title')}
-            </Text>
-            {error && (
-              <Text
-                size="T200"
-                role="alert"
-                ref={(node) => node?.scrollIntoView?.({ block: 'nearest' })}
-              >
-                {t('featureUi.desktopProfiles.error')}
-              </Text>
-            )}
-            {list && (
-              <SeparateAppsList
-                list={list.profiles}
-                currentId={profiles.currentId}
-                busy={busy}
-                onOpen={(id) => void run(() => profiles.open(id))}
-                onEdit={(row, opener) => openDesktopProfiles(opener, row.id)}
-              />
-            )}
-          </Box>
-        }
-      />
-    </SheetScrollArea>
+    <AccountSwitcher
+      {...props}
+      accountNote={(session) =>
+        desktopAccountApp(list?.profiles, profiles.currentId, session)
+          ? t('featureUi.desktopProfiles.accountCopy')
+          : undefined
+      }
+      separateApps={
+        <KitButton onClick={(event) => openDesktopProfiles(event.currentTarget)}>
+          {t('featureUi.desktopProfiles.manage')}
+        </KitButton>
+      }
+    />
   );
 }

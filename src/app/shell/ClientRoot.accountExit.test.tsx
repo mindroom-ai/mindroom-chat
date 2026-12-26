@@ -31,8 +31,6 @@ import { agentCallFailureAtom } from '../calls/agent/agentCaller';
 import { initClient } from '../account/lifecycle/initMatrix';
 import { removeCurrentClientSessionAndReload } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
-import * as transport from '../computer/mindroomTransportLifecycle';
-import { waitForSessionClient } from '../account/lifecycle/sessionClientLifetime';
 
 // What ClientRoot leaves behind when an account's session ends: a switch to another account
 // must not carry composer state over, and a server logout removes the account once.
@@ -201,7 +199,6 @@ describe('ClientRoot when an account session ends', () => {
       await flush();
     });
     expect(textOf(renderer?.toJSON() ?? null)).toContain('pages');
-    return client;
   };
 
   it('warns before unload without cancelling a submission that is preparing', async () => {
@@ -388,35 +385,6 @@ describe('ClientRoot when an account session ends', () => {
     ]);
     expect(store.get(replyAtom)).toEqual(replyDraft);
     expect(leave()).toBe(true);
-  });
-
-  it('holds the outgoing account store barrier until the client stops', async () => {
-    const outgoing = await showPagesOf('alice');
-    const sessionId = active!.sessionId;
-    let finishDrain!: () => void;
-    const drain = vi.spyOn(transport, 'flushMindroomBeforeRevoke').mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        finishDrain = resolve;
-      })
-    );
-    try {
-      await showPagesOf('bob');
-      expect(drain).toHaveBeenCalledWith(outgoing);
-      const lifetime = waitForSessionClient(sessionId);
-      expect(lifetime).toBeDefined();
-      const released = vi.fn();
-      void lifetime?.then(released);
-      await flush();
-      expect(released).not.toHaveBeenCalled();
-      expect(outgoing.stopClient).not.toHaveBeenCalled();
-      finishDrain();
-      await lifetime;
-      expect(outgoing.stopClient).toHaveBeenCalledOnce();
-      expect(released).toHaveBeenCalledOnce();
-    } finally {
-      finishDrain();
-      drain.mockRestore();
-    }
   });
 
   it('gives the next account empty composers in a room both accounts share', async () => {

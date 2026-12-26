@@ -22,8 +22,6 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import classNames from 'classnames';
 import { AutoDiscoveryAction, autoDiscovery, type AutoDiscoveryInfo } from '../../matrix/cs-api';
-import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../lib/desktopBridge';
-import { desktopBridge } from '../../lib/nativeShell';
 import { AutoDiscoveryInfoProvider } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { AuthServerProvider } from './useAuthServer';
 import { useClientConfig } from '../../config/useClientConfig';
@@ -48,52 +46,36 @@ const SERVER_LIST_ID = 'auth-server-list';
 
 type DiscoveryState =
   | { status: 'loading' }
-  | { status: 'ready'; info: AutoDiscoveryInfo; moveUserId?: string }
+  | { status: 'ready'; info: AutoDiscoveryInfo }
   | { status: 'error'; server: string; action: AutoDiscoveryAction };
 
 const useDefaultServer = (): string => deploymentDefaultServer(useClientConfig());
 
 const useServerLocked = (): boolean => isServerChoiceLocked(useClientConfig());
 
-const LOADING_SERVER: DiscoveryState = { status: 'loading' };
-
-/** Discover ordinary servers; desktop moves can use the registry's stored endpoint. */
-const useServerDiscovery = (
-  server: string,
-  moveUserId: string | null
-): [DiscoveryState, () => void] => {
-  const [state, setState] = useState<{
-    server: string;
-    moveUserId: string | null;
-    result: DiscoveryState;
-  }>();
+/** The server's well-known answer; `retry` asks again after a failure. */
+const useServerDiscovery = (server: string): [DiscoveryState, () => void] => {
+  const [state, setState] = useState<DiscoveryState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    setState(undefined);
-    const resolve = async (): Promise<DiscoveryState> => {
-      if (moveUserId) {
-        const info = await import('./desktopMoveServer')
-          .then(({ resolveDesktopMoveServer }) => resolveDesktopMoveServer(server, moveUserId))
-          .catch(() => undefined);
-        if (info) return { status: 'ready', info, moveUserId };
-      }
-      const [error, info] = await autoDiscovery(createMatrixFetchFn(fetch), server);
-      if (info && !error) return { status: 'ready', info };
-      return { status: 'error', server, action: error?.action ?? AutoDiscoveryAction.FAIL_PROMPT };
-    };
-    void resolve().then((result) => {
-      if (!cancelled) setState({ server, moveUserId, result });
+    setState({ status: 'loading' });
+    void autoDiscovery(createMatrixFetchFn(fetch), server).then(([error, info]) => {
+      if (cancelled) return;
+      if (info && !error) setState({ status: 'ready', info });
+      else
+        setState({
+          status: 'error',
+          server,
+          action: error?.action ?? AutoDiscoveryAction.FAIL_PROMPT,
+        });
     });
     return () => {
       cancelled = true;
     };
-  }, [server, moveUserId, attempt]);
+  }, [server, attempt]);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
-  return [
-    state?.server === server && state.moveUserId === moveUserId ? state.result : LOADING_SERVER,
-    retry,
-  ];
+  return [state, retry];
 };
 
 type DiscoveryFailureProps = { failure: AutoDiscoveryAction; retry: () => void };
@@ -257,11 +239,7 @@ export function AuthLayout() {
   const { auth, homeserverList } = useClientConfig();
   const branding = useDeploymentBranding();
   const server = resolveAuthServer(requestedServer, defaultServer, locked, homeserverList);
-  const moveUserId =
-    requestedServer === server && desktopBridge()?.profiles
-      ? new URLSearchParams(search).get(DESKTOP_ACCOUNT_LOGIN_PARAM)
-      : null;
-  const [discovery, retryDiscovery] = useServerDiscovery(server, moveUserId);
+  const [discovery, retryDiscovery] = useServerDiscovery(server);
   const activeSession = useActiveSession();
   // Add account opens these pages over a live voice recording, and nothing here shows one: it
   // parks, and waits as a recovered recording for the way back.
@@ -279,24 +257,11 @@ export function AuthLayout() {
   }, [leavesSignIn, navigate]);
 
   const registrationAllowed = auth?.allowRegistration !== false;
-  const showServer = (nextServer: string) => {
-    const params = new URLSearchParams(search);
-    let nextSearch = search;
-    if (desktopBridge()?.profiles && params.has(DESKTOP_ACCOUNT_LOGIN_PARAM)) {
-      params.delete(DESKTOP_ACCOUNT_LOGIN_PARAM);
-      nextSearch = params.size ? `?${params}` : '';
-    }
+  const showServer = (nextServer: string) =>
     void navigate(
-      buildAuthRoutePath({
-        pathname,
-        search: nextSearch,
-        hash,
-        registrationAllowed,
-        server: nextServer,
-      }),
+      buildAuthRoutePath({ pathname, search, hash, registrationAllowed, server: nextServer }),
       { replace: true }
     );
-  };
 
   // The address always names the server the card shows: `/login` becomes `/login/<default>`,
   // and a server a locked deployment does not offer is replaced by the one it falls back to.
@@ -352,7 +317,7 @@ export function AuthLayout() {
                   server={server}
                   baseUrl={discovery.info['m.homeserver'].base_url}
                 >
-                  <Outlet context={{ server, moveUserId: discovery.moveUserId }} />
+                  <Outlet context={{ server }} />
                 </UnlistedServerCheck>
               </AutoDiscoveryInfoProvider>
             </AuthServerProvider>
