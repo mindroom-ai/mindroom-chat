@@ -180,13 +180,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   );
 
   const liveTimelineLinked = timeline.linkedTimelines.includes(getLiveTimeline(room));
-  const { renderableEventEntries, renderableEvents, roomEntryCount } = useRoomRowEntries({
-    ...filters,
-    room,
-    timeline,
-    threadId: undefined,
-    showThreadRepliesInRoom,
-  });
+  const { renderableEventEntries, renderableEvents, roomEntryCount } = useRoomRowEntries(
+    filterOpts,
+    timeline
+  );
   const threadResolutionMap = useRoomThreadResolutionMap(room);
   const threadIndex = useThreadIndex({
     ...filters,
@@ -637,7 +634,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     setUnreadInfo,
     classicRows,
     threadResolutionMap,
-    timelineAtLiveEnd: atLiveEndRef.current,
     unreadInfo,
   });
 

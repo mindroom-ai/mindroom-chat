@@ -119,11 +119,6 @@ type LiveRenderOptions = {
   /** The open thread's root, or `undefined` in the room view. */
   threadId?: string;
   threadResolutionMap?: Map<string, { isResolved: boolean }>;
-  /**
-   * This render's value of `atLiveEndRef`. The handlers below always run as of the newest render,
-   * so the two never differ there; they read the ref.
-   */
-  timelineAtLiveEnd: boolean;
   unreadInfo?: RoomUnreadInfo;
 };
 
@@ -450,19 +445,17 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
 
     repaint();
-    if (!isRoomRow) {
-      if (
-        !onThreadTimeline &&
-        isEdit(event) &&
-        !event.status &&
-        !o.ignoredUsersSet.has(event.getSender() ?? '') &&
-        followsLiveEnd
-      ) {
-        requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
-      }
-      return;
+    if (!followsLiveEnd) return;
+    if (isRoomRow) {
+      requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
+    } else if (
+      !onThreadTimeline &&
+      isEdit(event) &&
+      !event.status &&
+      !o.ignoredUsersSet.has(event.getSender() ?? '')
+    ) {
+      requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     }
-    if (followsLiveEnd) requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
   };
 
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());

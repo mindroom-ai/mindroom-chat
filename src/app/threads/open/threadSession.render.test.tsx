@@ -235,7 +235,6 @@ const mountThreadSession = async ({
       threadId,
       atBottomRef: { current: false },
       atLiveEndRef: { current: false },
-      timelineAtLiveEnd: false,
       hideActivity: false,
       hideMembershipEvents: false,
       hideNickAvatarEvents: false,

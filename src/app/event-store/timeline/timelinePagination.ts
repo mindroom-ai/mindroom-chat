@@ -1,9 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import {
-  isSilentRunAuditCandidate,
-  isSilentScheduledEvent,
-} from '../../matrix/protocol/silentScheduleRun';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { getLinkedTimelines } from './linkedTimelines';
 import { isRoomTimelineAtLiveEnd } from './timelineScrollUtils';
@@ -62,11 +59,8 @@ export const getLiveTimeline = (room: Room): EventTimeline => unfilteredSet(room
 export const getEventTimeline = (room: Room, eventId: string): EventTimeline | undefined =>
   unfilteredSet(room).getTimelineForEvent(eventId) ?? undefined;
 
-export const timelineToEventsCount = (timeline: EventTimeline): number =>
-  timeline.getEvents().length;
-
-export const getTimelinesEventsCount = (timelines: EventTimeline[]): number =>
-  timelines.reduce((total, timeline) => total + timelineToEventsCount(timeline), 0);
+const getTimelinesEventsCount = (timelines: EventTimeline[]): number =>
+  timelines.reduce((total, timeline) => total + timeline.getEvents().length, 0);
 
 /** Index of `eventId` within `eventTimeline`, counted across the whole linked chain. */
 export const getEventIdAbsoluteIndex = (
@@ -96,12 +90,6 @@ export const getLinkedTimelinesEventAbsoluteIndex = (
   return undefined;
 };
 
-/** The newest `limit` rows of `count`. */
-export const getLatestTimelineRange = (count: number, limit: number): TimelineRange => ({
-  start: Math.max(count - limit, 0),
-  end: count,
-});
-
 const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a === b || (a.length === b.length && a.every((item, index) => item === b[index]));
 
@@ -115,11 +103,6 @@ export const sameTimelineWindow = (a: TimelineWindow, b: TimelineWindow): boolea
   sameItems(a.anchors, b.anchors) &&
   sameItems(a.pending ?? [], b.pending ?? []) &&
   sameItems(a.awaitingAudits ?? [], b.awaitingAudits ?? []);
-
-export const needsRoomAuditKey = (row: MatrixEvent): boolean =>
-  isSilentRunAuditCandidate(row.event) &&
-  row.isEncrypted() &&
-  (!row.getClearContent() || row.isDecryptionFailure());
 
 export const anchorTimelineWindow = (
   rows: MatrixEvent[],
@@ -172,7 +155,7 @@ export const resolveTimelineWindow = (
   classic?: boolean
 ): TimelineRange => {
   const { anchors, pending, beforePendingStart, afterPendingEnd } = window;
-  const latest = () => getLatestTimelineRange(rows.length, limit);
+  const latest = () => ({ start: Math.max(rows.length - limit, 0), end: rows.length });
   if (!anchors.length || (classic && !window.classic)) return latest();
   const follows = roomWindowFollowsEnd(window, rows, liveLinked);
   const withRevealedAudits = (start: number) => {

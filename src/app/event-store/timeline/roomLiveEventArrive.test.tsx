@@ -19,7 +19,7 @@ import { useRoomRowEntries } from '../../timeline/roomTimelineRows';
 import { buildCompactZeroReplyRootData } from '../threads/compactThreadRootData';
 import { createDefaultThreadFilterState } from '../threads/roomThreadOverviewModel';
 import { loadRoomThreads } from '../threads/roomThreadList';
-import type { Timeline } from './timelinePagination';
+import type { RecalibrateFilterOpts, Timeline } from './timelinePagination';
 
 const ROOM = '!lists:example.org';
 const ME = '@me:example.org';
@@ -219,7 +219,6 @@ describe('live arrivals and the SDK thread lists', () => {
         threadEventIndexMapRef: { current: new Map() },
         threadId,
         threadResolutionMap: new Map(),
-        timelineAtLiveEnd: true,
         unreadInfo: undefined,
       });
       return null;
@@ -240,24 +239,21 @@ describe('live arrivals and the SDK thread lists', () => {
   it('refreshes Compact starters added or removed while the live timeline is disconnected', async () => {
     const { client, room, mapper } = roomWithThreadList();
     await receive(room, mapper(roomEvent('$before', 5000)));
-    const filters = {
+    const filters: RecalibrateFilterOpts = {
       room,
+      threadId: undefined,
       ignoredUsersSet: new Set<string>(),
       showHiddenEvents: false,
       hideMembershipEvents: false,
       hideNickAvatarEvents: false,
+      showThreadRepliesInRoom: false,
     };
     function Starters() {
       const [timeline, setTimeline] = useState<Timeline>(() => ({
         linkedTimelines: [room.getLiveTimeline()],
         window: { anchors: [], followEnd: true },
       }));
-      const { renderableEventEntries } = useRoomRowEntries({
-        ...filters,
-        timeline,
-        threadId: undefined,
-        showThreadRepliesInRoom: false,
-      });
+      const { renderableEventEntries } = useRoomRowEntries(filters, timeline);
       useRoomLiveRenderController({
         ...filters,
         atBottomRef: { current: false },
@@ -269,7 +265,6 @@ describe('live arrivals and the SDK thread lists', () => {
         scrollRef: { current: null },
         scrollToBottomRef: { current: { count: 0, smooth: false } },
         setTimeline,
-        timelineAtLiveEnd: true,
       });
       const { ids } = buildCompactZeroReplyRootData({
         room,

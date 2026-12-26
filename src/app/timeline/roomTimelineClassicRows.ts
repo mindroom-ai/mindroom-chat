@@ -1,18 +1,14 @@
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import { getShownHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
+import {
+  getShownHistoryReplies,
+  type HistoryReplyFilters,
+} from '../event-store/timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import {
   getRenderableEventEntries,
   type TimelineEventEntry,
 } from '../event-store/timeline/roomTimelineEvents';
 import type { RecalibrateFilterOpts } from '../event-store/timeline/timelinePagination';
-
-type RowFilters = {
-  ignoredUsersSet: Set<string>;
-  readonly showHiddenEvents: boolean;
-  readonly hideMembershipEvents: boolean;
-  readonly hideNickAvatarEvents: boolean;
-};
 
 /** Sent time, then event ID, so replies of the same moment keep one order. */
 const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
@@ -21,7 +17,7 @@ const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
 };
 
 /** Cache prepends can place tied events in either ID order. Stop at the first different time. */
-export const getClassicHistoryStart = (chain: EventTimeline[]): MatrixEvent | undefined => {
+const getClassicHistoryStart = (chain: EventTimeline[]): MatrixEvent | undefined => {
   let first: MatrixEvent | undefined;
   for (const part of chain) {
     for (const event of part.getEvents()) {
@@ -46,7 +42,12 @@ export const buildClassicRoomRowEntries = (
   room: Room,
   roomEntries: TimelineEventEntry[],
   historyReplies: MatrixEvent[],
-  { ignoredUsersSet, showHiddenEvents, hideMembershipEvents, hideNickAvatarEvents }: RowFilters,
+  {
+    ignoredUsersSet,
+    showHiddenEvents,
+    hideMembershipEvents,
+    hideNickAvatarEvents,
+  }: HistoryReplyFilters,
   historyStart?: MatrixEvent
 ): TimelineEventEntry[] => {
   const known = new Set(roomEntries.map(({ event }) => event.getId()));

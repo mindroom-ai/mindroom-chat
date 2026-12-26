@@ -90,7 +90,6 @@ const renderController = (scrollTop: number) => {
       threadEventIndexMapRef: { current: new Map() },
       threadId: THREAD_ID,
       threadResolutionMap: new Map(),
-      timelineAtLiveEnd: true,
       unreadInfo: undefined,
     });
 

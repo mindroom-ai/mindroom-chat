@@ -209,7 +209,6 @@ const renderController = (scenario: Scenario = {}) => {
       threadId: scenario.threadId,
       newestRenderedThreadTs: scenario.newestRenderedThreadTs,
       threadResolutionMap: new Map(),
-      timelineAtLiveEnd: scenario.atLiveEnd ?? true,
       classicRows: scenario.classicRows,
       unreadInfo: scenario.unreadInfo,
     });
@@ -917,7 +916,6 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
         setTimeline,
         showHiddenEvents: false,
         threadResolutionMap: new Map(),
-        timelineAtLiveEnd: true,
       });
       return null;
     };

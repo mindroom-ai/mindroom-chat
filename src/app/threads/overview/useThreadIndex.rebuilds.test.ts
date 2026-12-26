@@ -18,7 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
-import type { Timeline } from '../../event-store/timeline/timelinePagination';
+import type {
+  RecalibrateFilterOpts,
+  Timeline,
+} from '../../event-store/timeline/timelinePagination';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { useRoomRowEntries } from '../../timeline/roomTimelineRows';
@@ -180,13 +183,10 @@ describe('useThreadIndex record builds', () => {
       compactViewRequested: false,
       effectiveViewMode: 'classic' as const,
     };
+    const filterOpts: RecalibrateFilterOpts = { ...fixed, showThreadRepliesInRoom: true };
     const { result, rerender } = renderHook(
       (snapshot: Timeline) => {
-        const { renderableEventEntries } = useRoomRowEntries({
-          ...fixed,
-          timeline: snapshot,
-          showThreadRepliesInRoom: true,
-        });
+        const { renderableEventEntries } = useRoomRowEntries(filterOpts, snapshot);
         return useThreadIndex({ ...fixed, ...snapshot, renderableEventEntries });
       },
       { initialProps: timeline }

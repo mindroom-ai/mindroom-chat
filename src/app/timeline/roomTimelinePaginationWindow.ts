@@ -27,7 +27,6 @@ import { getHistoryReplyCount } from '../event-store/timeline/classicHistoryRepl
 import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive';
 import {
   anchorTimelineWindow,
-  needsRoomAuditKey,
   resolveTimelineWindow,
   sameTimelines,
   sameTimelineWindow,
@@ -43,11 +42,12 @@ import {
   THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS,
 } from '../event-store/cache/preloadSettings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { isSilentRunAuditCandidate } from '../matrix/protocol/silentScheduleRun';
 
 /**
- * The window of room rows the timeline mounts and how it moves: widened and paged by the reader's
- * scrolling, kept at the newest row, and closed up when a row leaves the room's timeline. A
- * thread's older rows page in as the reader nears its top.
+ * The room timeline mounts a window bounded by message anchors. Scrolling can widen it or page in
+ * more history, and its trailing edge follows new messages only when the window reaches live.
+ * A thread's older rows page in as the reader nears its top.
  */
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
@@ -59,6 +59,11 @@ const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
 /** A displayed edge can have already-linked SDK rows beyond it, even without a token. */
 export const canPageRoom = (edge: EventTimeline | undefined, direction: Direction): boolean =>
   roomPageEdge(edge, direction) != null;
+
+const needsRoomAuditKey = (row: MatrixEvent): boolean =>
+  isSilentRunAuditCandidate(row.event) &&
+  row.isEncrypted() &&
+  (!row.getClearContent() || row.isDecryptionFailure());
 
 /** Commit the shown window once: initial pin, surviving edges, and fold widening. */
 export const useCommitRoomWindow = (
@@ -223,8 +228,12 @@ export const useRoomWindowPaginator = (o: {
     paginateRoom,
     roomRowsRef,
     suppressFocusPaginationRef,
+    loadedRows,
+    timeline,
+    liveTimelineLinked,
+    classic,
+    windowLimit,
   } = o;
-  const { loadedRows, timeline, liveTimelineLinked, classic, windowLimit } = o;
   const handleRoomRangeChange = (next: ItemRange, pagedFrom?: ItemRange) => {
     const loadedRangeOf = loadedRangeOfRef.current;
     const measured = pagedFrom && next.end > pagedFrom.end ? loadedRangeOf(pagedFrom) : undefined;

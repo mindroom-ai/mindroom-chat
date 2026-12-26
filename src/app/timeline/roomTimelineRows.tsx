@@ -87,40 +87,12 @@ const NEVER_HIDDEN = () => false;
  * The room's rows: the room timeline's own, plus in the classic view the thread replies, those its
  * threads hold and those its history pages brought, from the start of the history it holds.
  */
-export const useRoomRowEntries = (o: RecalibrateFilterOpts & { timeline: Timeline }) => {
-  const {
-    room,
-    timeline,
-    threadId,
-    ignoredUsersSet,
-    showHiddenEvents,
-    hideMembershipEvents,
-    hideNickAvatarEvents,
-    showThreadRepliesInRoom,
-  } = o;
-  const trustVersion = useAgentTrustVersion(room.roomId);
+export const useRoomRowEntries = (filterOpts: RecalibrateFilterOpts, timeline: Timeline) => {
+  const trustVersion = useAgentTrustVersion(filterOpts.room.roomId);
   const { roomEntryCount, renderableEventEntries } = useMemo(() => {
     void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
-    return getRoomRowEntries(timeline.linkedTimelines, {
-      room,
-      threadId,
-      ignoredUsersSet,
-      showHiddenEvents,
-      hideMembershipEvents,
-      hideNickAvatarEvents,
-      showThreadRepliesInRoom,
-    });
-  }, [
-    hideMembershipEvents,
-    hideNickAvatarEvents,
-    ignoredUsersSet,
-    room,
-    showHiddenEvents,
-    showThreadRepliesInRoom,
-    threadId,
-    timeline,
-    trustVersion,
-  ]);
+    return getRoomRowEntries(timeline.linkedTimelines, filterOpts);
+  }, [filterOpts, timeline, trustVersion]);
   const renderableEvents = useMemo(
     () => renderableEventEntries.map(({ event }) => event),
     [renderableEventEntries]

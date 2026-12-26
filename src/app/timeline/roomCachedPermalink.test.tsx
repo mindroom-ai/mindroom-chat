@@ -36,7 +36,11 @@ import * as repository from '../event-store/cache/eventRepository';
 import { readRecallReplacementPages } from '../event-store/cache/recallRepository';
 import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
-import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  getEmptyTimeline,
+  type RecalibrateFilterOpts,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 import { receiptReadTs } from '../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { createSessionId } from '../matrix/session/sessions';
@@ -128,6 +132,12 @@ describe('opening a saved room permalink', () => {
     let changeTimeline!: (next: SetStateAction<Timeline>) => void;
     const setTimeline = vi.fn((next: SetStateAction<Timeline>) => changeTimeline(next));
     let open!: ReturnType<typeof useRoomEventOpenController>['openRoomEventRoute'];
+    const filterOpts: RecalibrateFilterOpts = {
+      ...filters,
+      room,
+      threadId: undefined,
+      showThreadRepliesInRoom: false,
+    };
     function Probe({ routeEventId }: { routeEventId?: string }) {
       const [timeline, setState] = useState(getEmptyTimeline);
       changeTimeline = setState;
@@ -173,7 +183,6 @@ describe('opening a saved room permalink', () => {
         scrollToBottomRef,
         atBottomRef: useRef(false),
         atLiveEndRef: useRef(false),
-        timelineAtLiveEnd: false,
         hideActivity: false,
         markLiveExpansionCandidate: () => undefined,
         onStoreThreadSummary: () => undefined,
@@ -189,13 +198,7 @@ describe('opening a saved room permalink', () => {
         setTimeline,
         setFocusItem
       );
-      const { renderableEventEntries } = useRoomRowEntries({
-        ...filters,
-        room,
-        timeline,
-        threadId: undefined,
-        showThreadRepliesInRoom: false,
-      });
+      const { renderableEventEntries } = useRoomRowEntries(filterOpts, timeline);
       return renderableEventEntries.map(({ event }) => {
         const id = event.getId() ?? '';
         const edit = getEditedEvent(id, event, room.getUnfilteredTimelineSet());

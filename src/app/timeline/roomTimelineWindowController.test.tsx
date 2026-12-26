@@ -78,11 +78,15 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
       },
     }
   );
+  const shown = () => {
+    const {
+      activeTimelineRange: { start, end },
+      threadFilteredEvents,
+    } = result.current;
+    return threadFilteredEvents.slice(start, end).map((row) => row.getId());
+  };
   expect(result.current.threadFilteredEvents).toBe(renderableEvents);
-  const { start, end } = result.current.activeTimelineRange;
-  expect(result.current.threadFilteredEvents.slice(start, end).map((row) => row.getId())).toEqual([
-    '$sage',
-  ]);
+  expect(shown()).toEqual(['$sage']);
   expect(result.current.naturalHiddenThreadRootIds).toEqual(new Set([root]));
 
   expect(getThreads).toHaveBeenCalled();
@@ -126,13 +130,6 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
       rows,
       filteredRoomThreadActive,
     });
-  const shown = () => {
-    const {
-      activeTimelineRange: { start, end },
-      threadFilteredEvents,
-    } = result.current;
-    return threadFilteredEvents.slice(start, end).map((row) => row.getId());
-  };
   const reordered = [...renderableEvents].reverse();
   rerenderRows(reordered);
   expect(shown()).toEqual(['$sage']);

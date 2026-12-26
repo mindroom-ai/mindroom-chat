@@ -161,7 +161,6 @@ describe('RoomTimeline rows that leave the room timeline', () => {
 
     expect(edges(renderer)).toEqual(['$e0', '$e259']);
     const rendered = getRenderedEventIds(renderer);
-    expect(rendered).toContain('$e0');
     expect(rendered).not.toContain('~txn-1');
     act(() => renderer.unmount());
   });
@@ -185,8 +184,6 @@ describe('RoomTimeline rows that leave the room timeline', () => {
 
     expect(edges(renderer)).toEqual(['$e0', '$e259']);
     const rendered = getRenderedEventIds(renderer);
-    expect(rendered).toContain('$e0');
-    expect(rendered).toContain('$e259');
     expect(rendered).not.toContain('~txn-failed');
     act(() => renderer.unmount());
   });

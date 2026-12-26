@@ -232,7 +232,6 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       scrollToBottomRef,
       setTimeline,
       setUnreadInfo,
-      timelineAtLiveEnd: true,
     });
     const rows = getRenderableEvents(
       timeline.linkedTimelines,

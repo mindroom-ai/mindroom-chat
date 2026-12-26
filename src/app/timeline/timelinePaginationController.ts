@@ -32,7 +32,8 @@ import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE } from '../event-store/cache/prelo
 // How the room view (not a thread) brings in history it does not hold yet: the timeline around
 // one event, for a jump to a row that is not loaded, and one page at the older or newer end of the
 // chain it shows. Whether an event makes a row depends on its decrypted type (a decrypted reaction
-// or edit makes none), so what arrives is decrypted before any rows are counted.
+// or edit makes none), so new events are decrypted before the window resolves its message anchors
+// against the visible rows.
 
 /** Decrypts the events of `timeline`. An event that fails stays as it is; nothing is thrown. */
 const decryptQuietly = async (mx: MatrixClient, timeline: EventTimeline): Promise<void> => {
@@ -245,7 +246,7 @@ const loadRowsAround = async (
 
 /**
  * The room view's pager: `true` loads older history at the start of the chain on screen, `false`
- * newer history at its end, and the mounted window moves so the rows on screen keep their place.
+ * newer history at its end. The mounted window resolves its message anchors in the updated chain.
  * It works on the state of the newest render. One page is out at a time: a call made meanwhile
  * does nothing. Failures leave the window as it is; the promise never rejects for them.
  */

@@ -1474,7 +1474,6 @@ it('fences an old page after clear and saves a new page in the same mounted view
       threadEventIndexMapRef: { current: new Map() },
       threadId: undefined,
       threadResolutionMap: new Map(),
-      timelineAtLiveEnd: true,
       unreadInfo: undefined,
     });
     callback = useRoomPaginationCommandController({
