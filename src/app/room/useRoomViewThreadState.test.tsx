@@ -63,6 +63,7 @@ import {
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { getCrossRoomThreadIndexKey } from '../threads/cross-room/crossRoomThreadIndexKey';
 import { getCompactRoomSectionsAtom } from '../threads/overview/compactRoomSections';
+import * as bannerCss from '../threads/ThreadContextBanner.css';
 import {
   useRoomViewThreadState,
   type LiveRoomPeekFocus,
@@ -1013,7 +1014,23 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
     const { page } = mountPhoneStage('Thread B');
-    const previousRoom = roomHolding(ROOM_ID, ['$a']);
+    const previousRoom = Object.assign(roomHolding(ROOM_ID, ['$a']), { name: 'Room A' });
+    if (status === 'valid') {
+      page.innerHTML = `
+        <div data-room-header><header><h1 id="room-title">Room B</h1></header></div>
+        <div data-thread-context-banner>
+          <div class="${bannerCss.TitleRow}">
+            <button data-testid="live-back">Back</button>
+            <div><span data-thread-context-root-title title="Thread B">Thread B</span></div>
+            <div class="${bannerCss.RowActions}"><button>Linked threads: 4</button></div>
+          </div>
+        </div>
+        <div data-room-footer><div><div data-editor-layout>Unsent draft</div></div></div>`;
+      const banner = page.querySelector('[data-thread-context-banner]')!;
+      vi.spyOn(banner, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 56, 366, 80));
+      const editor = page.querySelector('[data-editor-layout]')!.parentElement!;
+      vi.spyOn(editor, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 788, 358, 48));
+    }
     const membership = vi.spyOn(previousRoom, 'getMyMembership');
     if (status === 'left') membership.mockReturnValue('leave');
     if (status === 'deleted') {
@@ -1061,7 +1078,21 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     const [fallback, , options] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
     const scene = options?.begin?.({ dirSign: 1, axisSign: 1 });
     const preview = document.querySelector('[data-thread-swipe-preview]');
-    expect(preview?.textContent).toBe(usable || status.endsWith('mid-swipe') ? 'Root' : undefined);
+    if (status === 'valid') {
+      expect(preview?.querySelector('[data-preview-part="room"]')?.textContent).toBe('Room A');
+      expect(preview?.querySelector('[data-preview-part="thread"]')?.textContent).toBe('BackRoot');
+      expect(preview?.innerHTML).not.toMatch(/Room B|Thread B|Linked threads|Unsent draft/);
+      expect(
+        preview?.querySelector(
+          '[id], [data-testid], [data-room-header], [data-thread-context-banner]'
+        )
+      ).toBeNull();
+      expect(preview?.getAttribute('aria-hidden')).toBe('true');
+    } else {
+      expect(preview?.textContent).toBe(
+        usable || status.endsWith('mid-swipe') ? 'Root' : undefined
+      );
+    }
     if (status === 'left mid-swipe') membership.mockReturnValue('leave');
     if (status === 'deleted in cache mid-swipe') {
       vi.mocked(isAllThreadsEventRemoved).mockImplementation(
