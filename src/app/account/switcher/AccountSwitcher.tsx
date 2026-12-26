@@ -1,10 +1,13 @@
-import type { ReactNode } from 'react';
 import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../../ui/kit/Button';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { nameInitials } from '../../lib/common';
+import { desktopBridge } from '../../lib/nativeShell';
+import { desktopAccountApp } from '../../lib/desktopBridge';
+import { openDesktopProfiles } from '../../desktop-profiles/desktopProfilesModal';
+import { useDesktopProfiles } from '../../desktop-profiles/useDesktopProfiles';
 
 type AccountSwitcherAccount = {
   session: StoredSession;
@@ -15,8 +18,6 @@ type AccountSwitcherAccount = {
 
 type AccountSwitcherProps = {
   accounts: AccountSwitcherAccount[];
-  accountNote?: (session: StoredSession) => string | undefined;
-  separateApps?: ReactNode;
   /** Why the last switch failed. */
   error?: string;
   onOpenSettings: () => void;
@@ -102,8 +103,6 @@ function AccountRow({
 /** The accounts signed in on this device: switch, remove, or add one. */
 export function AccountSwitcher({
   accounts,
-  accountNote,
-  separateApps,
   error,
   onOpenSettings,
   onSwitchAccount,
@@ -112,6 +111,7 @@ export function AccountSwitcher({
   onClose,
 }: AccountSwitcherProps) {
   const { t } = useTranslation();
+  const { profiles, list } = useDesktopProfiles(desktopBridge());
   return (
     <Box direction="Column" gap="200" style={{ padding: config.space.S400 }}>
       {/* The heading names the dialog. */}
@@ -130,14 +130,22 @@ export function AccountSwitcher({
         <AccountRow
           key={account.session.sessionId}
           account={account}
-          accountNote={accountNote?.(account.session)}
+          accountNote={
+            profiles && desktopAccountApp(list?.profiles, profiles.currentId, account.session)
+              ? t('featureUi.desktopProfiles.accountCopy')
+              : undefined
+          }
           onOpenSettings={onOpenSettings}
           onSwitchAccount={onSwitchAccount}
           onRemoveAccount={onRemoveAccount}
         />
       ))}
-      <Box gap="200" wrap={separateApps ? 'Wrap' : undefined} justifyContent="End">
-        {separateApps}
+      <Box gap="200" wrap={profiles ? 'Wrap' : undefined} justifyContent="End">
+        {profiles && (
+          <KitButton onClick={({ currentTarget }) => openDesktopProfiles(currentTarget)}>
+            {t('featureUi.desktopProfiles.manage')}
+          </KitButton>
+        )}
         {onAddAccount && (
           <KitButton tone="primary" onClick={onAddAccount}>
             <Text as="span" size="B300">

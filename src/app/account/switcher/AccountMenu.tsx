@@ -1,10 +1,10 @@
-import { useId, type ComponentProps, type FocusEvent, type ReactNode } from 'react';
+import { useId, type ComponentProps, type FocusEvent } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Avatar, Box, Icon, Icons, Text, type IconSrc } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, Tooltip, type IconSrc } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { PopOut, ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
-import { Line, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
+import { PopOut, TooltipProvider, ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
+import { IconButton, Line, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../../ui/glass/menuBehaviour';
 import { useViewportMenuPlacement } from '../../ui/useViewportMenuPlacement';
 import { MenuEntry } from '../../ui/MenuEntry';
@@ -15,6 +15,16 @@ import { stopPropagation } from '../../lib/keyboard';
 import { formatEndTime } from '../../lib/time';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
+import { useOptionalClientConfig } from '../../config/useClientConfig';
+import { useDesktopProfiles } from '../../desktop-profiles/useDesktopProfiles';
+import {
+  desktopAccountApp,
+  sameDesktopAccount,
+  type DesktopAccountIdentity,
+  type DesktopProfilesBridge,
+} from '../../lib/desktopBridge';
+import { desktopBridge } from '../../lib/nativeShell';
+import { getMxIdServer } from '../../lib/matrixIds';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -38,9 +48,8 @@ type AccountMenuProps = {
   onSignOut: () => void;
   /** Opens the accounts dialog, which can also remove an account. */
   onManageAccounts?: () => void;
-  opensElsewhere?: (account: AccountMenuAccount) => boolean;
-  separateAction?: (account: AccountMenuAccount) => ReactNode;
-  elsewhere?: ReactNode;
+  sessions?: StoredSession[];
+  onDesktopError?: () => void;
   onClose: () => void;
   /** Where the menu opens: beside the rail (default) or below a phone's top bar. */
   below?: boolean;
@@ -68,6 +77,20 @@ function AccountAvatar({
         renderFallback={() => <Text size={large ? 'H4' : 'L400'}>{nameInitials(name)}</Text>}
       />
     </Avatar>
+  );
+}
+
+export function separateAppServer(
+  { userId, baseUrl }: DesktopAccountIdentity,
+  homeservers: readonly string[] = []
+) {
+  const normalize = (name: string) => name.replace(/\/+$/, '').toLowerCase();
+  const domain = getMxIdServer(userId)?.toLowerCase();
+  const host = baseUrl.match(/^https?:\/\/([^/]+)/i)?.[1]?.toLowerCase();
+  return (
+    homeservers.find((name) => normalize(name) === domain) ??
+    homeservers.find((name) => [normalize(baseUrl), host].includes(normalize(name))) ??
+    baseUrl
   );
 }
 
@@ -180,13 +203,54 @@ export function AccountMenu({
   onAddAccount,
   onSignOut,
   onManageAccounts,
-  opensElsewhere,
-  separateAction,
-  elsewhere,
+  sessions = [],
+  onDesktopError,
   onClose,
   below = false,
 }: AccountMenuProps) {
   const { t } = useTranslation();
+  const homeserverList = useOptionalClientConfig()?.homeserverList;
+  const { profiles, list } = useDesktopProfiles(desktopBridge());
+  const open = (action: () => ReturnType<DesktopProfilesBridge['open']>) => {
+    onClose();
+    void action().then(
+      (result) => {
+        if (!result.ok) onDesktopError?.();
+      },
+      () => onDesktopError?.()
+    );
+  };
+  const separateAction = ({ session, displayName }: AccountMenuAccount) => {
+    if (!profiles) return null;
+    const create = async () =>
+      profiles.openAccount({
+        userId: session.userId,
+        baseUrl: session.baseUrl,
+        server: separateAppServer(session, homeserverList),
+        name: displayName.trim().slice(0, 80) || session.userId.slice(0, 80),
+        iconPng: await import('./separateAppAvatar')
+          .then(({ separateAppAvatar }) => separateAppAvatar(session))
+          .catch(() => undefined),
+      });
+    const label = t('featureUi.desktopProfiles.openAccountAria', { name: displayName });
+    return (
+      <TooltipProvider position="Bottom" tooltip={<Tooltip>{label}</Tooltip>}>
+        {(ref) => (
+          <IconButton
+            ref={ref}
+            role="menuitem"
+            size="400"
+            radii="300"
+            variant="Surface"
+            aria-label={label}
+            onClick={() => open(create)}
+          >
+            <Icon src={Icons.External} size="100" aria-hidden />
+          </IconButton>
+        )}
+      </TooltipProvider>
+    );
+  };
   const personalStatus = useAtomValue(personalStatusAtom);
   const nameId = useId();
   const userIdId = useId();
@@ -249,13 +313,14 @@ export function AccountMenu({
           )}
           <Line variant="Surface" size="300" role="separator" className={css.Divider} />
           {others.map((account) => {
-            const external = opensElsewhere?.(account);
+            const external =
+              profiles && desktopAccountApp(list?.profiles, profiles.currentId, account.session);
             const item = (
               <AccountMenuRow
                 key={account.session.sessionId}
                 name={account.displayName}
                 userId={account.session.userId}
-                style={separateAction ? { flex: 1, minInlineSize: 0 } : undefined}
+                style={profiles ? { flex: 1, minInlineSize: 0 } : undefined}
                 aria-label={t('accountsRail.switchAria', {
                   name: account.displayName,
                   userId: account.session.userId,
@@ -279,7 +344,7 @@ export function AccountMenu({
                 onClick={closeThen(() => onSwitchAccount(account.session))}
               />
             );
-            return separateAction ? (
+            return profiles ? (
               <Box key={account.session.sessionId} alignItems="Center" role="none">
                 {item}
                 {!external && separateAction(account)}
@@ -288,7 +353,33 @@ export function AccountMenu({
               item
             );
           })}
-          {elsewhere}
+          {profiles &&
+            list?.profiles.map(({ id, account, openedFor, name, previewDataUrl }) => {
+              const identity = account ?? openedFor;
+              if (
+                id === profiles.currentId ||
+                (id === 'default' && !account) ||
+                (identity && sessions.some((session) => sameDesktopAccount(session, identity)))
+              )
+                return null;
+              return (
+                <AccountMenuRow
+                  key={id}
+                  name={name}
+                  userId={identity?.userId}
+                  onClick={() => open(() => profiles.open(id))}
+                  before={
+                    <Avatar className={css.Avatar} radii="Pill">
+                      <img
+                        src={previewDataUrl}
+                        alt=""
+                        style={{ inlineSize: '100%', blockSize: '100%' }}
+                      />
+                    </Avatar>
+                  }
+                />
+              );
+            })}
           <MenuEntry
             role="menuitem"
             className={css.Row}

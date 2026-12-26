@@ -7,6 +7,7 @@ import {
   createBrowserRouter,
   createHashRouter,
   createRoutesFromElements,
+  matchPath,
   matchRoutes,
   useBlocker,
   useLocation,
@@ -59,6 +60,7 @@ import {
   THREADS_ROOM_PATH,
 } from '../routes/paths';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../lib/desktopBridge';
 import { desktopBridge } from '../lib/nativeShell';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
@@ -397,7 +399,20 @@ export const createRouter = (clientConfig: ClientConfig) => {
   // the browser router lives under the deployment base path.
   const { hashMode, basename } = getAppRouterAddressing(hashRouter);
   // A Universal Link the native app was opened with, before this router: where it starts.
-  if (hashMode) moveWaitingUniversalLinkAfterHash(basename);
+  if (hashMode) {
+    moveWaitingUniversalLinkAfterHash(basename);
+    // Electron loads the account sign-in address before it knows the router configuration.
+    const { hash, pathname, search } = window.location;
+    const accountLaunch =
+      !hash &&
+      desktopBridge() &&
+      matchPath(AUTH_PAGE_PATHS.login, pathname) &&
+      new URLSearchParams(search).has(DESKTOP_ACCOUNT_LOGIN_PARAM);
+    if (accountLaunch) {
+      const route = `${basename.replace(/\/+$/, '')}${pathname}${search}`;
+      window.history.replaceState(window.history.state, '', `/#${route}`);
+    }
+  }
   const makeRouter = hashMode ? createHashRouter : createBrowserRouter;
   return makeRouter(routes, { basename });
 };

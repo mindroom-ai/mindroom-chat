@@ -1,5 +1,5 @@
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { lazy, Suspense, type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Avatar, Text } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -32,20 +32,9 @@ import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
-import { desktopAccountApp } from '../../lib/desktopBridge';
+import { openReportedAccountApp } from '../../lib/desktopBridge';
 import { desktopBridge, runIfMeetingCaptureIdle } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
-
-const DesktopAccountMenu = lazy(() =>
-  import('../../account/switcher/DesktopAccountActions').then(({ DesktopAccountMenu: Menu }) => ({
-    default: Menu,
-  }))
-);
-const DesktopAccountSwitcher = lazy(() =>
-  import('../../account/switcher/DesktopAccountActions').then(
-    ({ DesktopAccountSwitcher: Switcher }) => ({ default: Switcher })
-  )
-);
 
 const AVATAR_SIZE = 96;
 
@@ -146,7 +135,7 @@ export function SettingsTab({
   const activeSessionHook = useActiveSession();
   const sessions = useStoredSessions();
   const bridge = desktopBridge();
-  const desktop = bridge?.profiles ? { bridge, profiles: bridge.profiles } : undefined;
+  const profiles = bridge?.profiles;
   const [menuButton, setMenuButton] = useState<HTMLElement>();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [error, setError] = useState<string>();
@@ -223,19 +212,13 @@ export function SettingsTab({
     });
 
   const handleSwitch = (session: StoredSession) => {
-    if (!desktop) {
-      switchHere(session);
-      return;
-    }
-    const { profiles } = desktop;
-    void (async () => {
-      const list = await profiles.list().catch(() => undefined);
-      const target =
-        list?.ok && desktopAccountApp(list.value.profiles, profiles.currentId, session);
-      if (!target) return switchHere(session);
-      const result = await profiles.open(target).catch(() => undefined);
-      if (!result?.ok) failed();
-    })();
+    if (!profiles) return switchHere(session);
+    void openReportedAccountApp(profiles, session).then(
+      (opened) => {
+        if (!opened) switchHere(session);
+      },
+      () => failed()
+    );
   };
 
   const closeLeaving = useCallback(() => setLeaving(undefined), []);
@@ -277,38 +260,29 @@ export function SettingsTab({
       renderFallback={() => <Text size="H6">{nameInitials(displayName)}</Text>}
     />
   );
-  const accountMenuProps = menuButton && {
-    anchor: menuButton,
-    active: { userId, displayName, avatarUrl: avatarSrc },
-    others: otherAccounts,
-    onOpenSettings: openSettings,
-    onSwitchAccount: handleSwitch,
-    onAddAccount: handleAddAccount,
-    onSignOut: () => setLeaving('active'),
-    onManageAccounts:
-      bridge || otherAccounts.length > 0
-        ? () => {
-            if (bridge) setError(undefined);
-            setSwitcherOpen(true);
-          }
-        : undefined,
-    onClose: closeMenu,
-    below: inTopBar,
-  };
-  const accountMenu =
-    accountMenuProps &&
-    (desktop ? (
-      <Suspense fallback={null}>
-        <DesktopAccountMenu
-          {...accountMenuProps}
-          {...desktop}
-          sessions={sessions}
-          onError={() => failed()}
-        />
-      </Suspense>
-    ) : (
-      <AccountMenu {...accountMenuProps} />
-    ));
+  const accountMenu = menuButton && (
+    <AccountMenu
+      anchor={menuButton}
+      active={{ userId, displayName, avatarUrl: avatarSrc }}
+      others={otherAccounts}
+      sessions={sessions}
+      onDesktopError={() => failed()}
+      onOpenSettings={openSettings}
+      onSwitchAccount={handleSwitch}
+      onAddAccount={handleAddAccount}
+      onSignOut={() => setLeaving('active')}
+      onManageAccounts={
+        bridge || otherAccounts.length > 0
+          ? () => {
+              if (bridge) setError(undefined);
+              setSwitcherOpen(true);
+            }
+          : undefined
+      }
+      onClose={closeMenu}
+      below={inTopBar}
+    />
+  );
   const quickAccountMenu = holdSwitch.holdAnchor && otherAccounts.length > 0 && (
     <QuickAccountMenu
       anchor={holdSwitch.holdAnchor}
@@ -320,34 +294,6 @@ export function SettingsTab({
   );
   // Of `AccountMenu` alone, the menu `aria-haspopup` promises; the quick menu is the pointer's.
   const menuExpanded = !!menuButton;
-
-  const switcherProps = switcherOpen && {
-    accounts: sessions.map((session) => ({
-      session,
-      active: session.sessionId === activeSession?.sessionId,
-      displayName:
-        session.sessionId === activeSession?.sessionId ? displayName : sessionName(session),
-      avatarUrl:
-        session.sessionId === activeSession?.sessionId ? avatarSrc : session.lastKnownAvatarDataUrl,
-    })),
-    error,
-    onOpenSettings: openSettings,
-    onSwitchAccount: switchHere,
-    onRemoveAccount: setLeaving,
-    onAddAccount: handleAddAccount,
-    onClose: () => setSwitcherOpen(false),
-  };
-  const switcher = switcherProps && (
-    <Suspense fallback={null}>
-      <Modal500 requestClose={switcherProps.onClose} fillPhoneScreen fitContent narrow>
-        {desktop ? (
-          <DesktopAccountSwitcher {...switcherProps} {...desktop} />
-        ) : (
-          <AccountSwitcher {...switcherProps} />
-        )}
-      </Modal500>
-    </Suspense>
-  );
 
   // In the rail the active account carries the selection mark and its menu opens beside it; in
   // the top bar the menu opens below the avatar.
@@ -397,7 +343,28 @@ export function SettingsTab({
           {quickAccountMenu}
         </SidebarItem>
       )}
-      {switcher}
+      {switcherOpen && (
+        <Modal500 requestClose={() => setSwitcherOpen(false)} fillPhoneScreen fitContent narrow>
+          <AccountSwitcher
+            accounts={sessions.map((session) => ({
+              session,
+              active: session.sessionId === activeSession?.sessionId,
+              displayName:
+                session.sessionId === activeSession?.sessionId ? displayName : sessionName(session),
+              avatarUrl:
+                session.sessionId === activeSession?.sessionId
+                  ? avatarSrc
+                  : session.lastKnownAvatarDataUrl,
+            }))}
+            error={error}
+            onOpenSettings={openSettings}
+            onSwitchAccount={switchHere}
+            onRemoveAccount={setLeaving}
+            onAddAccount={handleAddAccount}
+            onClose={() => setSwitcherOpen(false)}
+          />
+        </Modal500>
+      )}
       <ModalLayer open={!!leaving} onClose={closeLeaving} aria-labelledby={LOGOUT_DIALOG_TITLE_ID}>
         <LogoutDialog
           inModalLayer

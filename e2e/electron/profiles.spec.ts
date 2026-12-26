@@ -1,4 +1,4 @@
-import { execFile, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,7 @@ import {
   readSessionStore,
 } from '../helpers/accounts';
 import { activeAccountButton, chooseFromAccountMenu, waitForLoggedInShell } from '../helpers/auth';
+import { inspectLaunchedApp } from '../helpers/electronProfileChild';
 import { startMockMatrixServer } from '../helpers/mockMatrixServer';
 import {
   assertNoUnexpectedViolations,
@@ -387,49 +388,6 @@ test('desktop profiles isolate instances and live-sync independent native identi
 const JADE = '@jade:localhost';
 const OPAL = '@opal:localhost';
 
-// The real launcher owns the child. Give it an ephemeral debugger so Playwright can drive it.
-async function inspectLaunchedApp(app: ElectronApplication) {
-  await app.evaluate(() => {
-    process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES = '1';
-    const cp = process.getBuiltinModule('node:child_process');
-    const spawn = cp.spawn.bind(cp);
-    const state = globalThis as { testProfileChild?: ChildProcess; testProfileDebugger?: string };
-    Object.defineProperty(cp, 'spawn', {
-      value: (command: string, args: string[] | SpawnOptions, options?: SpawnOptions) => {
-        if (!Array.isArray(args)) return spawn(command, args);
-        if (!args.some((arg) => arg.startsWith('--profile=')))
-          return spawn(command, args, options ?? {});
-        if (process.env.MINDROOM_E2E_NO_SANDBOX === '1') args = ['--no-sandbox', ...args];
-        if (state.testProfileChild) return spawn(command, args, options ?? {});
-        const child = spawn(command, ['--remote-debugging-port=0', ...args], {
-          ...options,
-          stdio: ['ignore', 'ignore', 'pipe'],
-        });
-        state.testProfileChild = child;
-        child.stderr.on('data', (bytes: Buffer) => {
-          state.testProfileDebugger ??= /DevTools listening on (ws:\/\/[^\s]+)/.exec(
-            bytes.toString()
-          )?.[1];
-        });
-        return child;
-      },
-    });
-  });
-  return {
-    endpoint: () =>
-      app.evaluate(() => (globalThis as { testProfileDebugger?: string }).testProfileDebugger),
-    stop: () =>
-      app.evaluate(async () => {
-        const child = (globalThis as { testProfileChild?: ChildProcess }).testProfileChild;
-        if (!child || child.exitCode !== null || child.signalCode !== null) return;
-        await new Promise<void>((resolve) => {
-          child.once('exit', () => resolve());
-          if (!child.kill('SIGKILL')) resolve();
-        });
-      }),
-  };
-}
-
 async function dismissWelcomeOverlays(page: Page) {
   const recovery = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
   await page.addLocatorHandler(recovery, () =>
@@ -552,8 +510,8 @@ for (const existing of [false, true]) {
         const secondary = browser.contexts()[0]!.pages()[0]!;
         await primary.watchPage(secondary);
         await dismissWelcomeOverlays(secondary);
-        const selectServer = (target: Page) =>
-          target.goto(new URL(`/login/${encodeURIComponent(baseUrl)}`, target.url()).href);
+        const logoutAndReload = (target: Page) =>
+          Promise.all([target.waitForEvent('domcontentloaded'), logoutActiveAccount(target)]);
         const signIn = async (target: Page, username?: string) => {
           if (username) await target.locator('input[name="usernameInput"]').fill(username);
           await target.locator('input[name="passwordInput"]').fill('invented-password');
@@ -572,11 +530,13 @@ for (const existing of [false, true]) {
           await chooseFromAccountMenu(page, switchToOpal);
           await expectActiveStoredUsername(page, 'opal');
           await chooseFromAccountMenu(page, switchToJade);
-          await logoutActiveAccount(secondary);
+          await logoutAndReload(secondary);
           await expect(secondary.locator('input[name="serverInput"]')).toBeVisible();
           loginAs = 'opal';
         }
-        await selectServer(secondary);
+        const serverInput = secondary.locator('input[name="serverInput"]');
+        await serverInput.fill(baseUrl);
+        await serverInput.press('Enter');
         await signIn(secondary, 'opal');
         await expect.poll(() => separate()?.account).toEqual({ userId: OPAL, baseUrl });
         await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
@@ -616,17 +576,16 @@ for (const existing of [false, true]) {
         await expectActiveStoredUsername(page, 'opal');
         await chooseFromAccountMenu(page, switchToJade);
 
-        await logoutActiveAccount(page);
+        await logoutAndReload(page);
         await expect(page.locator('input[name="serverInput"]')).toBeVisible();
         expect((await readSessionStore(page)).activeSessionId).toBeUndefined();
         expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
-        await logoutActiveAccount(secondary);
+        await logoutAndReload(secondary);
         await expect.poll(() => separate()?.account).toBeUndefined();
-        await selectServer(page);
-        loginAs = 'jade';
-        await signIn(page, 'jade');
-        await chooseFromAccountMenu(page, switchToOpal);
+        await page.getByRole('button', { name: switchToOpal }).click();
+        await waitForLoggedInShell(page);
         await expectActiveStoredUsername(page, 'opal');
+        expect(await copy()).toMatchObject({ deviceId: 'OPAL_OLD' });
         expect(originalLoggedOut).toBe(false);
       } finally {
         await browser?.close();

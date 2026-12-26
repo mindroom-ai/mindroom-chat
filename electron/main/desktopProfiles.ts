@@ -41,11 +41,8 @@ function parseOpenAccount([input, ...extra]: unknown[]):
   return { userId, baseUrl, server, name: name.trim(), iconPng };
 }
 function parseReportAccount([input, ...extra]: unknown[]) {
-  if (extra.length) return undefined;
-  if (input === null) return null;
-  if (!validAccountIdentity(input)) return undefined;
-  const { userId, baseUrl } = input;
-  return { userId, baseUrl };
+  if (extra.length || (input !== null && !validAccountIdentity(input))) return undefined;
+  return input && { userId: input.userId, baseUrl: input.baseUrl };
 }
 
 function parseSave(args: unknown[]): DesktopProfileSave | undefined {

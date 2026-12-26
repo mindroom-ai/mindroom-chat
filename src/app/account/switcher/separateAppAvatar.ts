@@ -10,17 +10,14 @@ async function squarePng(response: Response): Promise<Uint8Array | undefined> {
   if (!response.ok) return undefined;
   const photo = await createImageBitmap(await response.blob());
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = SIZE;
-    canvas.height = SIZE;
+    const canvas = new OffscreenCanvas(SIZE, SIZE);
     const context = canvas.getContext('2d');
     if (!context) return undefined;
     const scale = SIZE / Math.min(photo.width, photo.height);
     const width = photo.width * scale;
     const height = photo.height * scale;
     context.drawImage(photo, (SIZE - width) / 2, (SIZE - height) / 2, width, height);
-    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
-    return png ? new Uint8Array(await png.arrayBuffer()) : undefined;
+    return new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
   } finally {
     photo.close();
   }

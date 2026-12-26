@@ -199,6 +199,7 @@ Once the other app reports that account, choosing it from the account menu opens
 **Switch** in **Manage accounts** still switches in this window, even if the other app is signed in.
 Verify the other app and check that its encrypted messages are readable before removing the original copy in **Manage accounts**.
 Signing out of the other app or deleting it makes the original copy switchable from the account menu again.
+If the original app is signed out, choose the retained account on its sign-in page without signing in again.
 
 Thirteen more preferences follow the account to every device: Markdown, Enter for a new line, hiding membership changes, hiding profile changes, Show Tool Calls, Show usage details, link previews in unencrypted rooms, hiding typing and read receipts, the 24-hour clock, the date format, what Send does while an agent replies, Media compression, and Compress large files (.zip). Settings labels each of them "Your account (all devices)".
 

@@ -7,11 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
 import { resolveAuthServer } from '../auth/authRouteUtils';
-import { DesktopAccountMenu, separateAppServer } from './DesktopAccountActions';
 import type { DesktopBridge, DesktopProfilesBridge } from '../../lib/desktopBridge';
-import { AccountMenu, type AccountMenuAccount } from './AccountMenu';
+import { AccountMenu, separateAppServer, type AccountMenuAccount } from './AccountMenu';
 
-vi.mock('../../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
+vi.mock('../../config/useClientConfig', () => ({ useOptionalClientConfig: () => ({}) }));
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
@@ -150,6 +149,7 @@ const heightCap = () => (screen.getByRole('menu').parentElement as HTMLElement).
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
   if (viewportHeight) {
     Object.defineProperty(document.documentElement, 'clientHeight', viewportHeight);
@@ -372,16 +372,17 @@ it('lists apps before they report without duplicating stored accounts', async ()
   });
   const anchor = document.createElement('button');
   document.body.append(anchor);
+  vi.stubGlobal('mindroomDesktop', {
+    onShellEvent: () => () => undefined,
+    profiles: { currentId: 'current', list, open: openApp } as unknown as DesktopProfilesBridge,
+  } satisfies Partial<DesktopBridge>);
   render(
     <Provider store={createStore()}>
-      <DesktopAccountMenu
+      <AccountMenu
         anchor={anchor}
         active={{ displayName: 'Alice', userId: '@alice:example.org' }}
         sessions={[BOB.session, CAROL.session]}
         others={[BOB, CAROL]}
-        bridge={{ onShellEvent: () => () => undefined } as unknown as DesktopBridge}
-        profiles={{ currentId: 'current', list, open: openApp } as unknown as DesktopProfilesBridge}
-        onError={vi.fn()}
         onClose={vi.fn()}
         onOpenSettings={vi.fn()}
         onSwitchAccount={vi.fn()}
