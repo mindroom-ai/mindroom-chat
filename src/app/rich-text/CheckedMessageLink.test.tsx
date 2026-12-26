@@ -77,6 +77,15 @@ describe('CheckedMessageLink with a link card', () => {
     expect(show).not.toHaveBeenCalled();
   });
 
+  it('allows Escape to dismiss the link prompt without opening the link', async () => {
+    const link = renderLink(undefined, 'https://good.example', 'https://evil.example/');
+    expect(fireEvent.click(link)).toBe(false);
+    const prompt = screen.getByRole('dialog');
+    await waitFor(() => expect(document.activeElement).toBe(prompt));
+    fireEvent.keyDown(prompt, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('changes nothing without a provider', () => {
     const link = renderLink(undefined);
     expect(fireEvent.click(link)).toBe(true);

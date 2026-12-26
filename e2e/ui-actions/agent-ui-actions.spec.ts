@@ -76,7 +76,13 @@ test('agent requests open the active conversation and leave passive history butt
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await context.route(`${computerApi}/**`, (route) => {
-    if (route.request().method() === 'POST') sessions.push(route.request().postDataJSON());
+    const request = route.request();
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/api/computers/sessions'
+    ) {
+      sessions.push(request.postDataJSON());
+    }
     // Exercise real authenticated viewer creation without depending on a running worker/VNC.
     // A nonretryable error settles immediately instead of exercising the startup retry window.
     return route.fulfill({ status: 400, json: { detail: 'Local fixture computer unavailable' } });

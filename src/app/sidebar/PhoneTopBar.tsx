@@ -7,6 +7,8 @@ import {
   DIRECT_CREATE_PATH,
   DIRECT_PATH,
   EXPLORE_FEATURED_PATH,
+  HOME_CREATE_PATH,
+  HOME_JOIN_PATH,
   HOME_PATH,
   HOME_SEARCH_PATH,
   THREADS_PATH,
@@ -191,6 +193,8 @@ export function PhoneTopBar() {
       AUDIT_PATH,
       DIRECT_CREATE_PATH,
       EXPLORE_FEATURED_PATH,
+      HOME_CREATE_PATH,
+      HOME_JOIN_PATH,
       HOME_SEARCH_PATH,
       THREADS_PATH,
     ].some((path) => matchesIndexPath(pathname, path)) ||

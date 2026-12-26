@@ -25,7 +25,9 @@ import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
 import { useSwipeAway } from '../navigation/useSwipeAway';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { observeLayerHost } from '../lib/overlayFocus';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { pathnameContainsAliasRoute } from '../navigation/clientRouteRestore';
+import { historyAt } from '../routes/historyStack';
 import { useInert } from '../lib/hooks/useInert';
 import {
   NoticeSlot,
@@ -48,13 +50,18 @@ const isPanelTransformTransitionRunning = (panel: HTMLElement): boolean =>
 
 /** The drawer follows navigation: out at a section's own page, away on any other. */
 const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean) => void) => {
-  const { key, pathname, state } = useLocation();
+  const location = useLocation();
+  const { key, pathname, state } = location;
   const openPage =
     (state as { phoneNavDrawerClosed?: boolean } | null)?.phoneNavDrawerClosed === true;
   // An alias address shows no page until it turns into a room ID (a replace): that step decides,
   // as the navigation that opened the alias (a push from Search, a pop back) would have.
   const resolvingAlias = pathnameContainsAliasRoute(pathname);
   const action = useNavigationType();
+  const sessionId = useActiveSession()?.sessionId;
+  const history = historyAt(location, sessionId, action);
+  // The page was explicitly chosen, even on Forward or after an in-place query change.
+  const destinationPage = history.index > 0 && history.entries[history.index]?.returnToOrigin;
   // Read from the store: the page marks itself in a layout effect of the same commit, before this
   // one runs; the value rendered here can lag that by a render.
   const store = useStore();
@@ -73,11 +80,11 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
     const fromSectionRoot = wasSectionRoot.current;
     wasSectionRoot.current = sectionRoot;
     setOpen((open) =>
-      openPage && decidingAction !== NavigationType.Pop
+      destinationPage || (openPage && decidingAction !== NavigationType.Pop)
         ? false
         : nextPhoneNavDrawerOpen(open, sectionRoot, decidingAction, fromSectionRoot)
     );
-  }, [key, rootKey, action, resolvingAlias, openPage, setOpen, store]);
+  }, [key, rootKey, action, resolvingAlias, openPage, destinationPage, setOpen, store]);
 };
 
 /**

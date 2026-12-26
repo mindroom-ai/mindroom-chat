@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -7,8 +7,9 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { joinRoom, sendRoomMessage } from '../helpers/matrix';
+import { createThreadFixture, joinRoom, sendRoomMessage, threadRelation } from '../helpers/matrix';
 import { leaveCompactView } from '../helpers/roomViewSwitch';
+import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 const settingsHref = 'mindroom://ui/settings/appearance?setting=messageSpacing';
 const usageHref = 'mindroom://ui/page/usage';
@@ -79,8 +80,11 @@ test('ordinary agent and human destination links open only on activation and pre
   ).toBeVisible();
   await expect(page).toHaveURL(roomPath);
   await message.getByRole('link', { name: usageHref, exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('untrusted.invalid');
+  const confirmation = page.getByRole('dialog', { name: 'Open this link?' });
+  await expect(confirmation).toContainText('untrusted.invalid');
+  await expect(confirmation).toBeFocused();
   await page.keyboard.press('Escape');
+  await expect(confirmation).toHaveCount(0);
   await expect(page).toHaveURL(roomPath);
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -93,4 +97,103 @@ test('ordinary agent and human destination links open only on activation and pre
   await expect(page).toHaveURL(roomPath);
   await expect(composer).toContainText('Keep my unsent draft');
   expect(context.pages()).toHaveLength(1);
+});
+
+const swipeBack = async (page: Page) => {
+  await page.locator('[data-phone-page]').evaluate((target) => {
+    const dispatch = (type: string, x: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const point = [{ identifier: 1, clientX: x, clientY: 420 }];
+      Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : point });
+      Object.defineProperty(event, 'changedTouches', { value: point });
+      target.dispatchEvent(event);
+    };
+    dispatch('touchstart', 6);
+    dispatch('touchmove', 280);
+    dispatch('touchend', 280);
+  });
+};
+
+test('iOS WebKit returns from a destination to the exact thread and keeps the drawer closed', async ({
+  baseURL,
+}) => {
+  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const password = randomUUID();
+  const viewer = await registerDisposableUser(`dest_ios_${randomUUID().slice(0, 8)}`, password);
+  const thread = await createThreadFixture(HOMESERVER, viewer.accessToken, {
+    name: 'Destination return on iOS',
+    rootBody: 'Read at another page',
+    replyBody: 'Keep a draft in this thread',
+  });
+  const links = [
+    ['Read Activity', 'mindroom://ui/page/activity'],
+    ['Open Create room', 'mindroom://ui/page/create-room'],
+  ];
+  const eventId = await sendRoomMessage(HOMESERVER, viewer.accessToken, thread.roomId, {
+    msgtype: 'm.text',
+    body: links.map(([label, href]) => `[${label}](${href})`).join('\n'),
+    format: 'org.matrix.custom.html',
+    formatted_body: links.map(([label, href]) => `<p><a href="${href}">${label}</a></p>`).join(''),
+    ...threadRelation(thread.rootId),
+  });
+  await onWebKitPage(
+    { ...devices['iPhone 13'], baseURL, permissions: [], reducedMotion: 'reduce' },
+    async (page) => {
+      await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+      // Exercise Capacitor's iOS navigation path inside WebKit, not just a narrow web viewport.
+      await page.addInitScript(() => {
+        const win = window as unknown as Record<string, unknown>;
+        win.CapacitorCustomPlatform = { name: 'ios', plugins: {} };
+        win.Capacitor = {
+          PluginHeaders: [],
+          nativeCallback: () => '1',
+          nativePromise: () => Promise.resolve({}),
+        };
+      });
+      await page.goto(
+        `/home/${encodeURIComponent(thread.roomId)}?threadId=${encodeURIComponent(thread.rootId)}`
+      );
+      expect(
+        await page.evaluate(
+          () => (window as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.()
+        )
+      ).toBe('ios');
+      const message = page.locator(`[data-message-id="${eventId}"]`);
+      await expect(message).toBeVisible();
+      const threadUrl = page.url();
+      const draft = 'Unsent in the original thread';
+      const composer = page.getByTestId('thread-column').locator('[data-editable-name="RoomInput"]');
+      await composer.fill(draft);
+      const back = page.getByRole('button', { name: 'Back', exact: true });
+      const drawer = page.locator('#phone-nav-drawer');
+      const expectSource = async () => {
+        await expect(page).toHaveURL(threadUrl);
+        await expect(drawer).not.toHaveAttribute('data-open');
+        await expect(composer).toContainText(draft);
+      };
+
+      await message.getByRole('link', { name: 'Open Create room' }).tap();
+      await expect(page).toHaveURL(/\/home\/create\/$/);
+      await expect(back).toHaveCount(1);
+      await back.tap();
+      await expectSource();
+
+      await message.getByRole('link', { name: 'Read Activity' }).tap();
+      await expect(page).toHaveURL(/\/activity\/$/);
+      await expect(drawer).not.toHaveAttribute('data-open');
+      await page.getByRole('tab', { name: 'Saved', exact: true }).tap();
+      await expect(page).toHaveURL(/\/activity\/\?tab=saved$/);
+      await expect(drawer).not.toHaveAttribute('data-open');
+      await swipeBack(page);
+      await expectSource();
+
+      await page.goForward();
+      await expect(page).toHaveURL(/\/activity\/\?tab=saved$/);
+      await expect(drawer).not.toHaveAttribute('data-open');
+      await expect(back).toHaveCount(1);
+      await back.tap();
+      await expectSource();
+    }
+  );
 });
