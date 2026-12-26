@@ -220,6 +220,7 @@ for (const tab of ['All', 'Messages'] as const) {
 
   test(`resting mouse and Enter stay on their message through index and vector blocks on ${tab} @webkit`, async ({
     page,
+    browserName,
   }) => {
     test.setTimeout(120_000);
     await page.addInitScript(() => {
@@ -262,7 +263,7 @@ for (const tab of ['All', 'Messages'] as const) {
     const newest = recallEvent('$newest', 'The blue spark appeared later.', fill.length);
     const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under, ...fill] });
     try {
-      const endpoint = await fixture.provider(false);
+      const endpoint = await fixture.provider(browserName === 'webkit');
       await enableKeywords(page);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
       await downloadRoom(page, fixture.allowDownload);
