@@ -4,6 +4,7 @@ import { Bar, Listed } from '../background-jobs/BackgroundJobsBar.css';
 import { CollapsibleStickyFooter } from '../timeline/CollapsibleMessage.css';
 import { JumpToLatestFloat } from '../timeline/RoomTimeline.css';
 import { Following } from '../timeline/RoomViewFollowing.css';
+import { Action as AskAction, Docked as DockedAsk } from '../timeline/ThreadSelectionAction.css';
 import { TypingStrip } from '../timeline/typing/RoomViewTyping.css';
 import {
   DockBars,
@@ -15,6 +16,7 @@ import {
 } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea, roomArea, shortRoomArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
+import { globalTouchTarget, MIN_TARGET } from '../ui/styles/touchTarget';
 
 export const RoomArea = style({ containerName: roomArea, containerType: 'size' });
 
@@ -99,6 +101,35 @@ const blockedDock = `${RoomArea}:has([data-jobs-bar], [data-approvals-bar])`;
 globalStyle(`${blockedDock} [data-jump-to-latest]`, {
   bottom: `calc(${footerInset} + ${config.space.S400})`,
   maxWidth: `calc(100% - ${config.space.S400} * 2)`,
+});
+
+// Keep Ask clear of Jump's full hit area. The full-width bars raise Jump from the footer instead.
+const jumpShown = ':has([data-jump-to-latest]:not([data-defer-jump-to-latest]))';
+const askGap = `max(${config.space.S200}, ${MIN_TARGET} / 2 - 1rem)`;
+const stackAsk = (
+  inset: string,
+  gap: string = config.space.S400,
+  lane = `max(${MIN_TARGET}, 2.5rem)`
+) => ({
+  insetBlockEnd: `max(${footerInset} + ${askGap}, ${inset} + ${gap} + ${lane} + ${askGap})`,
+});
+globalStyle(`${RoomArea}${jumpShown} ${DockedAsk}`, {
+  ...stackAsk(jumpInset),
+  '@container': { [compactJumpArea]: stackAsk(jumpInset, askGap, compactJumpLane) },
+});
+globalStyle(`${blockedDock}${jumpShown} ${DockedAsk}`, stackAsk(footerInset));
+globalTouchTarget(`${RoomArea}${jumpShown} ${AskAction}`, '16px');
+
+// When the compact arrow moves to the end, Ask uses the remaining width on the same row.
+const trailingAsk = {
+  insetBlockEnd: `calc(${footerInset} + ${askGap})`,
+  insetInlineEnd: `calc(${composerGutter} + ${compactJumpLane} + ${config.space.S200})`,
+};
+globalStyle(`${withoutFollowing}${jumpShown} ${DockedAsk}`, {
+  '@container': { [compactJumpArea]: trailingAsk },
+});
+globalStyle(`${withFollowing}${jumpShown} ${DockedAsk}`, {
+  '@container': { [compactJumpArea]: { '@media': { [shortViewport]: trailingAsk } } },
 });
 
 globalStyle(`${DockBars}:has([data-jobs-bar]) > ${TypingStrip}`, {

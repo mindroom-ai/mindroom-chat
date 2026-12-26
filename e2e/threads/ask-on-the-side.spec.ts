@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { buildLoginPath } from '../env';
 import { activeAccountButtonNamePattern, loginWithPassword } from '../helpers/auth';
@@ -8,11 +9,13 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import {
+  allowBackgroundJobsState,
   joinRoom,
   matrixFetch,
   redactEvent,
   registerAgentAccount,
   sendRoomMessage,
+  sendStateEvent,
 } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 
@@ -88,6 +91,7 @@ async function setup(page: Page, withProgress = false) {
   await expect(body(parent(page), replyId)).toBeVisible({ timeout: 30_000 });
   return {
     owner,
+    agent,
     roomId,
     rootId,
     replyId,
@@ -469,6 +473,114 @@ test('keeps an encrypted fork draft in memory until reload', async ({ page }) =>
   await input.fill('An ordinary follow-up');
   expect(await stored()).toContain('An ordinary follow-up');
 });
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'on a touch phone' : 'on desktop', () => {
+    if (phone) test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    test('keeps Ask and Jump to Latest independently usable', async ({ page }) => {
+      test.setTimeout(240_000);
+      const { owner, agent, roomId, rootId, replyId, agentMessage } = await setup(page);
+      let latest = replyId;
+      for (let n = 1; n <= 28; n += 1)
+        latest = await agentMessage(
+          replyTo(rootId, `Greenhouse note ${n}\nCheck the soil and water the ferns.`)
+        );
+      const thread = parent(page);
+      const scroller = thread.locator('[data-thread-count]').locator('xpath=../..');
+      const jump = thread.getByRole('button', { name: 'Jump to Latest', exact: true });
+      const ask = action(page);
+      const press = (control: Locator) => (phone ? control.tap() : control.click());
+      const selectOlder = async () => {
+        await selectBody(body(thread, replyId));
+        await expect(jump).toBeVisible();
+        await expect(ask).toBeVisible();
+      };
+      const separate = async () => {
+        const [a, j] = await Promise.all([ask.boundingBox(), jump.boundingBox()]);
+        if (!a || !j) throw new Error('Both controls must have hit areas');
+        const halfWidth = (box: typeof a) => Math.max(box.width, phone ? 44 : 0) / 2;
+        const halfHeight = (box: typeof a) => Math.max(box.height, phone ? 44 : 0) / 2;
+        const horizontal = Math.abs(a.x + a.width / 2 - (j.x + j.width / 2));
+        const vertical = Math.abs(a.y + a.height / 2 - (j.y + j.height / 2));
+        expect(
+          Math.max(
+            horizontal - halfWidth(a) - halfWidth(j),
+            vertical - halfHeight(a) - halfHeight(j)
+          ),
+          'the hit areas should not intersect'
+        ).toBeGreaterThanOrEqual(0);
+        if (phone) {
+          for (const control of [ask, jump]) {
+            expect(
+              await control.evaluate((button) => {
+                const { x, y, width, height } = button.getBoundingClientRect();
+                return [
+                  [0, -21],
+                  [0, 21],
+                  [-21, 0],
+                  [21, 0],
+                ].every(([dx, dy]) =>
+                  button.contains(
+                    document.elementFromPoint(x + width / 2 + dx!, y + height / 2 + dy!)
+                  )
+                );
+              }),
+              'the 44 px touch target must take its own hits'
+            ).toBe(true);
+          }
+        }
+      };
+      await expect(body(thread, latest)).toBeInViewport();
+      await expect
+        .poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight))
+        .toBeGreaterThan(400);
+      await selectOlder();
+      await separate();
+      const shots = process.env.ASK_SIDE_JUMP_SHOTS;
+      if (shots) {
+        const device = phone ? 'phone' : 'desktop';
+        await page.screenshot({ path: join(shots, `${device}-light.png`) });
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await expect(page.locator('[data-theme-kind="dark"]').first()).toBeVisible();
+        await page.screenshot({ path: join(shots, `${device}-dark.png`) });
+        await page.emulateMedia({ colorScheme: 'light' });
+      }
+      await press(jump);
+      await expect(jump).toHaveCount(0);
+      await expect(body(thread, latest)).toBeInViewport();
+      expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
+
+      // Full-width jobs lift the jump control back into the center, including on a phone.
+      await allowBackgroundJobsState(homeserver, owner.accessToken, roomId);
+      await sendStateEvent(
+        homeserver,
+        agent.accessToken,
+        roomId,
+        'io.mindroom.background_jobs',
+        agent.userId,
+        {
+          jobs: [
+            {
+              job_id: 'greenhouse',
+              thread_id: rootId,
+              kind: 'tool',
+              tool: 'check_soil',
+              status: 'running',
+              requester_id: owner.userId,
+              started_at: new Date().toISOString(),
+            },
+          ],
+        }
+      );
+      await expect(thread.locator('[data-jobs-bar]')).toBeVisible();
+      await selectOlder();
+      await separate();
+      await press(ask);
+      await expect(page).toHaveURL((url) => url.searchParams.get('forkAt') === replyId);
+      await expect(composer(thread).locator('blockquote')).toHaveText(streamText);
+    });
+  });
+}
 
 test.describe('on a touch phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
