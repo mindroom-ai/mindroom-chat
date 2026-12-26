@@ -12,6 +12,7 @@ import {
 } from '../../matrix/session/sessions';
 import { logoutStoredSession } from './initMatrix';
 import { canRemoveMovedSession } from './movedSessionSafety';
+import { waitForSessionClient } from './sessionClientLifetime';
 
 const moveTarget = ({ account, moving }: ProfileRow, from: string) =>
   moving?.from === from && account && sameDesktopAccount(account, moving) ? account : undefined;
@@ -60,6 +61,8 @@ export function watchDesktopAccountMoves(bridge: DesktopBridge, profiles: Deskto
       }
       if (source.sessionId === getActiveSession()?.sessionId || source.deviceId === target.deviceId)
         continue;
+      await waitForSessionClient(source.sessionId);
+      if (stopped || source.sessionId === getActiveSession()?.sessionId) continue;
       if (!(await canRemoveMovedSession(source, target.deviceId)) || stopped) continue;
       // The other app may have signed out or switched accounts while the request was pending.
       const latest = await profiles.list();

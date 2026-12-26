@@ -695,3 +695,99 @@ for (const state of [
     }
   });
 }
+
+test('returns from SSO to a separate app on a delegated endpoint with no client discovery', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-move-sso-'));
+  const registry = createProfileRegistry(root);
+  const ssoProvider = { id: 'opal-sso', name: 'Opal SSO' };
+  const issuedToken = 'invented-sso-return';
+  let discoveryRequests = 0;
+  const exchanges: unknown[] = [];
+  const mock = await startMockMatrixServer([], {
+    userId: OPAL,
+    otherUserId: JADE,
+    handleRequest(req, res, url, cors) {
+      if (url.pathname.endsWith('/.well-known/matrix/client')) {
+        if (url.pathname.startsWith('/delegated/')) discoveryRequests += 1;
+        res.writeHead(503, cors).end();
+        return true;
+      }
+      if (url.pathname !== '/delegated/_matrix/client/v3/login') return false;
+      const json = (body: object) =>
+        res
+          .writeHead(200, { ...cors, 'Content-Type': 'application/json' })
+          .end(JSON.stringify(body));
+      if (req.method === 'GET') {
+        json({
+          flows: [
+            { type: 'm.login.sso', identity_providers: [ssoProvider] },
+            { type: 'm.login.token' },
+          ],
+        });
+      } else {
+        req.setEncoding('utf8');
+        let body = '';
+        req.on('data', (chunk: string) => {
+          body += chunk;
+        });
+        req.on('end', () => {
+          exchanges.push(JSON.parse(body) as unknown);
+          json({ user_id: OPAL, device_id: 'OPAL_SSO', access_token: 'invented-opal-session' });
+        });
+      }
+      return true;
+    },
+  });
+  let secondary: DesktopSession | undefined;
+  try {
+    const baseUrl = `${mock.baseUrl}/delegated`;
+    registry.locked(() => {
+      const before = registry.read();
+      registry.write({
+        ...before,
+        profiles: [
+          ...before.profiles,
+          {
+            id: 'opal',
+            name: 'Opal',
+            icon: { kind: 'preset', preset: 'cobalt' },
+            moving: { userId: OPAL, baseUrl, from: 'default' },
+          },
+        ],
+      });
+    });
+    secondary = await launchDesktop({ userData: root, profile: 'opal' });
+    const { page, app } = secondary;
+    await dismissWelcomeOverlays(page);
+    await page.getByRole('button', { name: /Opal SSO/i }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Continue' }).click();
+    const externalOpen = () =>
+      app.evaluate(
+        () =>
+          (globalThis as { __mindroomTestTelemetry?: { externalOpens: string[] } })
+            .__mindroomTestTelemetry?.externalOpens[0]
+      );
+    await expect
+      .poll(externalOpen)
+      .toContain('/delegated/_matrix/client/v3/login/sso/redirect/opal-sso');
+    const callback = new URL(new URL((await externalOpen())!).searchParams.get('redirectUrl')!);
+    expect(callback.searchParams.get('account')).toBe(OPAL);
+    callback.searchParams.set('loginToken', issuedToken);
+    expect((await fetch(callback)).status).toBe(200);
+    await waitForLoggedInShell(page);
+    expect(exchanges).toEqual([
+      expect.objectContaining({ type: 'm.login.token', token: issuedToken }),
+    ]);
+    expect(discoveryRequests).toBe(0);
+    await expect
+      .poll(() => registry.read().profiles.find(({ id }) => id === 'opal')?.account)
+      .toEqual({ userId: OPAL, baseUrl, deviceId: 'OPAL_SSO' });
+  } finally {
+    try {
+      await secondary?.close();
+    } finally {
+      await mock.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});

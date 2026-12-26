@@ -48,7 +48,7 @@ const SERVER_LIST_ID = 'auth-server-list';
 
 type DiscoveryState =
   | { status: 'loading' }
-  | { status: 'ready'; info: AutoDiscoveryInfo }
+  | { status: 'ready'; info: AutoDiscoveryInfo; moveUserId?: string }
   | { status: 'error'; server: string; action: AutoDiscoveryAction };
 
 const useDefaultServer = (): string => deploymentDefaultServer(useClientConfig());
@@ -76,7 +76,7 @@ const useServerDiscovery = (
         const info = await import('./desktopMoveServer')
           .then(({ resolveDesktopMoveServer }) => resolveDesktopMoveServer(server, moveUserId))
           .catch(() => undefined);
-        if (info) return { status: 'ready', info };
+        if (info) return { status: 'ready', info, moveUserId };
       }
       const [error, info] = await autoDiscovery(createMatrixFetchFn(fetch), server);
       if (info && !error) return { status: 'ready', info };
@@ -352,7 +352,7 @@ export function AuthLayout() {
                   server={server}
                   baseUrl={discovery.info['m.homeserver'].base_url}
                 >
-                  <Outlet context={{ server }} />
+                  <Outlet context={{ server, moveUserId: discovery.moveUserId }} />
                 </UnlistedServerCheck>
               </AutoDiscoveryInfoProvider>
             </AuthServerProvider>

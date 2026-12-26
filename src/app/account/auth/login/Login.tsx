@@ -3,6 +3,7 @@ import { Box, Text } from 'folds';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import { SSOAction, type IIdentityProvider, type ILoginFlowsResponse } from 'matrix-js-sdk';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../../lib/desktopBridge';
 import { AuthFlowsLoader } from '../AuthFlowsLoader';
 import { useAutoDiscoveryInfo } from '../../../matrix/hooks/useAutoDiscoveryInfo';
 import { useClientConfig } from '../../../config/useClientConfig';
@@ -108,7 +109,7 @@ type TokenExchange = { token: string; baseUrl: string };
 /** Sign in with a password, single sign-on, or a login token from an SSO redirect. */
 export function Login() {
   const { t } = useTranslation();
-  const { server } = useOutletContext<{ server: string }>();
+  const { server, moveUserId } = useOutletContext<{ server: string; moveUserId?: string }>();
   const baseUrl = useAutoDiscoveryInfo()['m.homeserver'].base_url;
   const { hashRouter, auth } = useClientConfig();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -152,13 +153,17 @@ export function Login() {
   }, []);
 
   // The homeserver sends the browser (or, in the native app, the app link) back here.
-  const ssoRedirectUrl = useMemo(
-    () =>
-      getAuthSsoRedirectUrl(
-        `${getOriginBaseUrl(hashRouter)}${withAddAccountSearchIf(getLoginPath(server), addAccount)}`
-      ),
-    [hashRouter, server, addAccount]
-  );
+  const ssoRedirectUrl = useMemo(() => {
+    const loginPath = getLoginPath(server);
+    // Keep only the registry-validated desktop move context on the way back, not arbitrary
+    // parameters from the current address. The token exchange still has to claim its SSO nonce.
+    const path = moveUserId
+      ? `${loginPath}?${new URLSearchParams({ [DESKTOP_ACCOUNT_LOGIN_PARAM]: moveUserId })}`
+      : loginPath;
+    return getAuthSsoRedirectUrl(
+      `${getOriginBaseUrl(hashRouter)}${withAddAccountSearchIf(path, addAccount)}`
+    );
+  }, [hashRouter, server, addAccount, moveUserId]);
 
   return (
     <Box direction="Column" gap="500">

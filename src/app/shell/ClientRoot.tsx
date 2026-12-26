@@ -29,6 +29,7 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
+import { trackSessionClient } from '../account/lifecycle/sessionClientLifetime';
 import { closeClient } from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
@@ -439,22 +440,6 @@ type ClientSessionProps = { session: StoredSession; children: ReactNode };
 /** Clients whose account is being removed after the server ended its session. */
 const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 
-// A quick switch back (or a retry) must not open the outgoing client's crypto store while
-// it is still syncing to receive call-leave replies. Other accounts may start immediately.
-const closingSessions = new Map<string, Promise<void>>();
-
-const closeSessionClient = (sessionId: string, client: MatrixClient) => {
-  const closing = flushMindroomBeforeRevoke(client).finally(() => {
-    closingSessions.delete(sessionId);
-    closeClient(client);
-  });
-  closingSessions.set(sessionId, closing);
-  void closing.catch((error: unknown) => {
-    // eslint-disable-next-line no-console
-    console.warn('[client] could not close the account session', error);
-  });
-};
-
 /**
  * One account's client, from opening its stores to a running sync. Mounted
  * with the session ID as key, so switching accounts unmounts the previous
@@ -505,10 +490,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
     setStartup({ status: 'loading' });
     setSync(NO_SYNC_YET);
     const markStartup = claimClientStartup(() => !abandoned);
-    const closing = closingSessions.get(session.sessionId);
+    // A switch back or a retry waits for this account's previous client to drain.
+    const { previous, release } = trackSessionClient(session.sessionId);
     const open = () => initClient(latestSession.current, markStartup);
-    const opening = closing ? closing.then(() => (abandoned ? undefined : open())) : open();
-    opening.then(
+    const opening = previous ? previous.then(() => (abandoned ? undefined : open())) : open();
+    const handledOpening = opening.then(
       (client) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (!client) return;
@@ -544,7 +530,16 @@ function ClientSession({ session, children }: ClientSessionProps) {
       abandoned = true;
       page?.removeEventListener('visibilitychange', noteVisibility);
       page?.removeEventListener('visibilitychange', retryWhenVisible);
-      if (opened) closeSessionClient(session.sessionId, opened);
+      const client = opened;
+      const closing = client
+        ? flushMindroomBeforeRevoke(client).finally(() => closeClient(client))
+        : handledOpening;
+      void closing
+        .catch((error: unknown) => {
+          // eslint-disable-next-line no-console
+          console.warn('[client] could not close the account session', error);
+        })
+        .finally(release);
     };
   }, [session.sessionId, attempt]);
 

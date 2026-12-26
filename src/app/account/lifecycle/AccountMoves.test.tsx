@@ -17,6 +17,7 @@ import {
 import { watchDesktopAccountMoves } from './AccountMoves';
 import { logoutStoredSession } from './initMatrix';
 import { canRemoveMovedSession } from './movedSessionSafety';
+import { trackSessionClient } from './sessionClientLifetime';
 
 vi.mock('./movedSessionSafety', () => ({ canRemoveMovedSession: vi.fn() }));
 vi.mock('./initMatrix', () => ({
@@ -212,5 +213,30 @@ it.each([false, true])(
     expect(checkSafety).not.toHaveBeenCalled();
     expect(logoutStoredSession).not.toHaveBeenCalled();
     expect(listSessions()).toContainEqual(expect.objectContaining(old));
+  }
+);
+
+it.each([true, false])(
+  'waits for the outgoing client to close before inspecting the store (safe: %s)',
+  async (safe) => {
+    putSession(other);
+    const source = putSource();
+    const outgoing = trackSessionClient(source.sessionId);
+    try {
+      checkSafety.mockResolvedValue(safe);
+      const { finishMove } = setup();
+      await drain();
+      setActiveSession(listSessions().find(({ userId }) => userId === other.userId)!.sessionId);
+      await drain();
+      expect(checkSafety).not.toHaveBeenCalled();
+      expect(logoutStoredSession).not.toHaveBeenCalled();
+      outgoing.release();
+      await drain();
+      expect(checkSafety).toHaveBeenCalledExactlyOnceWith(source, fresh.deviceId);
+      expect(logoutStoredSession).toHaveBeenCalledTimes(safe ? 1 : 0);
+      expect(finishMove).toHaveBeenCalledTimes(safe ? 1 : 0);
+    } finally {
+      outgoing.release();
+    }
   }
 );
