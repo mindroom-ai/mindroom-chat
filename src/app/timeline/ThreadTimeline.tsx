@@ -1382,6 +1382,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
+    // The restore target clears this in the layout effect that places the row.
+    restoringPlace: !!restore && !forkAt,
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1409,7 +1411,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
-    trace: openingTrace,
+    trace: forkAt ? undefined : renderTrace,
   });
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) => {
