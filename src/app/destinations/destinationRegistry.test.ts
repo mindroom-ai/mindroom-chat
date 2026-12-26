@@ -50,7 +50,7 @@ describe('shared UI destinations', () => {
     expect(resolveDestination('dialog/tour', { level: 'quick' }).ok).toBe(true);
   });
 
-  it('every Connections view stays in the app, and origin syntax cannot smuggle a handoff', () => {
+  it('keeps every Connections view in the app', () => {
     CONNECTIONS_VIEWS.forEach((view) => {
       const result = resolveDestination(`connections/${view}`, {
         server: 'https://example.test:8443',
@@ -61,21 +61,42 @@ describe('shared UI destinations', () => {
       expect(url.searchParams.get('view')).toBe(view);
       expect(isConnectionsHandoff(url.pathname, url.search, false)).toBe(false);
     });
-    [
-      'https://example.test/api',
-      'https://a@example.test',
-      'https://example.test?',
-      'https://example.test#',
-      'https://999.999.999.999',
-      'https://server.123',
-      'https://xn--a.test',
-      'https://a\\b',
-    ].forEach((server) => {
-      expect(resolveDestination('connections/agents', { server })).toMatchObject({
-        ok: false,
-        code: 'invalid',
-      });
+  });
+
+  it.each([
+    'https://example.test:8443',
+    'http://localhost:8400/',
+    'http://127.0.0.1:9000',
+    'http://[::1]:9000',
+    'https://bücher.test',
+    'https://xn--bcher-kva.test',
+  ])('preserves supported Connections origin %s', (server) => {
+    const result = resolveDestination('connections/agents', { server });
+    if (!result.ok || !result.path) throw new Error('Expected a Connections path');
+    const url = new URL(result.path, 'https://example.test');
+    expect(url.searchParams.get('server')).toBe(server);
+    expect(isConnectionsHandoff(url.pathname, url.search, false)).toBe(false);
+  });
+
+  // Malformed IDNA labels are handled differently by URL implementations.
+  it.each([
+    'https://example.test/api',
+    'https://a@example.test',
+    'https://example.test?',
+    'https://example.test#',
+    'https://999.999.999.999',
+    'https://server.123',
+    'https://[2001::db8::1]',
+    'https://example.test:65536',
+    'https://a\\b',
+  ])('rejects invalid Connections origin %s', (server) => {
+    expect(resolveDestination('connections/agents', { server })).toMatchObject({
+      ok: false,
+      code: 'invalid',
     });
+  });
+
+  it('accepts an agent only in the relevant Connections views', () => {
     expect(resolveDestination('connections/models', { agent: 'researcher' })).toMatchObject({
       ok: false,
     });
