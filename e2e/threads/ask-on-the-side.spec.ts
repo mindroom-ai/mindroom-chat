@@ -97,9 +97,9 @@ async function setup(page: Page, withProgress = false) {
   };
 }
 
-async function selectBody(locator: Locator) {
+async function selectBody(locator: Locator, suffix?: string) {
   await locator.scrollIntoViewIfNeeded();
-  await locator.evaluate((element) => {
+  await locator.evaluate((element, suffix) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
       acceptNode: (node) =>
         node.parentElement?.closest('[data-find-ignore], button') || !node.textContent?.trim()
@@ -109,14 +109,16 @@ async function selectBody(locator: Locator) {
     const range = document.createRange();
     const first = walker.nextNode();
     if (!first) throw new Error('Expected a selectable message');
-    range.setStart(first, 0);
+    const start = suffix ? (first.textContent?.indexOf(suffix) ?? -1) : 0;
+    if (start < 0) throw new Error(`Expected to find ${suffix} at the start of the message`);
+    range.setStart(first, start);
     let last = first;
     for (let next = walker.nextNode(); next; next = walker.nextNode()) last = next;
     range.setEnd(last, last.textContent?.length ?? 0);
     const selected = window.getSelection();
     selected?.removeAllRanges();
     selected?.addRange(range);
-  });
+  }, suffix);
 }
 
 async function dragToSelectReply(page: Page, reply: Locator, endIn?: string) {
@@ -201,12 +203,24 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   await expect(ask.locator('blockquote')).toHaveText(growing);
   await shot(page, 'desktop-after-ask');
 
+  const secondQuote = 'Keep it away from the heater.';
+  await row(side(page), replyId).focus();
+  await selectBody(body(side(page), replyId), secondQuote);
+  expect(await selectedText()).toBe(secondQuote);
+  const askAgain = side(page).getByRole('button', { name: 'Ask on the side', exact: true });
+  await askAgain.click();
+  await expect(ask.locator('blockquote')).toHaveText([growing, secondQuote]);
+  await expect(ask).toBeFocused();
+  // Use real keystrokes and verify they land below the second quote, not in the kept pane.
+  await page.keyboard.type(question);
+  await expect(ask.locator(':scope > p').last()).toHaveText(question);
+  await expect(composer(side(page))).toHaveText('Keep this parent draft');
+
   const sent = page.waitForResponse(
     (response) =>
       response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/'),
     { timeout: 10_000 }
   );
-  await page.keyboard.insertText(question);
   await page.keyboard.press('Enter');
   const response = await sent;
   expect(response.ok()).toBe(true);

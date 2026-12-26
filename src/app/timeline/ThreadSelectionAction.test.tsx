@@ -326,7 +326,7 @@ it.each([false, true])(
         displayName: 'Reader',
         msgType: 'm.file',
         ts: 1,
-        getContent: <T,>() => anchor.getContent<T>(),
+        getContent: <T,>() => anchor.getContent() as T,
         htmlReactParserOptions: {},
         linkifyOpts: {},
       },

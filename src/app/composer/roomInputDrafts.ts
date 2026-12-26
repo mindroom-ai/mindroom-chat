@@ -7,7 +7,7 @@ import { atom, type Atom, type createStore, type PrimitiveAtom, type WritableAto
 import { hasPendingUploadWork, pendingUploadSendsAtom } from './pendingUploadSend';
 import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentState';
 import { atomFamily } from 'jotai-family';
-import { Text, type Descendant } from 'slate';
+import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
 import { isRecord } from '../lib/isRecord';
@@ -146,7 +146,7 @@ const getDraftUserId = (draftKey: string): string | undefined => {
   return typeof userId === 'string' ? userId : undefined;
 };
 
-const isTextNode = (node: Record<string, unknown>): boolean =>
+const isTextNode = (node: Record<string, unknown>): node is { text: string } =>
   typeof node.text === 'string' && !('children' in node);
 
 const isDescendant = (node: unknown): boolean => {
@@ -164,7 +164,7 @@ const asDraft = (stored: unknown): Descendant[] =>
   Array.isArray(stored) && stored.every(isElement) ? (stored as Descendant[]) : [];
 
 const hasEncryptedText = (node: Descendant): boolean =>
-  Text.isText(node)
+  isTextNode(node)
     ? node.text !== '' && node.fromEncryptedMessage === true
     : node.children.some(hasEncryptedText);
 

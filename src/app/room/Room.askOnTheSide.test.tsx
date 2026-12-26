@@ -23,6 +23,7 @@ import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider, useRoom } from '../matrix/hooks/useRoom';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
   overviewSecondThreadStorageKey,
   secondThreadStorageKey,
@@ -41,6 +42,9 @@ const REF = { threadId: '$greenhouse', eventId: '$reply' };
 const NEXT_REPLY = '$potting-notes';
 const NEXT_ASK = 'Ask about the potting notes';
 const OTHER = '$orchard';
+const OTHER_ROOM = '!orchard:example.org';
+const SPACE = '!gardeners:example.org';
+const SECOND_PASSAGE = 'Mist the leaves.';
 const SENT_FORK = '$new-fork';
 const QUOTE = 'The fern needs shade.\nMist the leaves.';
 const editors = new Set<Editor>();
@@ -96,12 +100,17 @@ function TestTimeline({ threadId, forkAt, threadHeader, onAskOnTheSide }: RoomTi
             Ask on the side
           </button>
           {threadId === REF.threadId && (
-            <button
-              type="button"
-              onClick={() => onAskOnTheSide({ threadId, eventId: NEXT_REPLY }, 'Use clay pots.')}
-            >
-              {NEXT_ASK}
-            </button>
+            <>
+              <button type="button" onClick={() => onAskOnTheSide(REF, SECOND_PASSAGE)}>
+                Ask about misting
+              </button>
+              <button
+                type="button"
+                onClick={() => onAskOnTheSide({ threadId, eventId: NEXT_REPLY }, 'Use clay pots.')}
+              >
+                {NEXT_ASK}
+              </button>
+            </>
           )}
         </>
       )}
@@ -120,12 +129,14 @@ const composer = (pane: HTMLElement) =>
 let router: ReturnType<typeof createBrowserRouter> | undefined;
 async function openRoom({
   pick,
+  pickRoom = ROOM,
   width = 1280,
   phone = false,
   overview = false,
   encrypted = false,
 }: {
   pick?: string;
+  pickRoom?: string;
   width?: number;
   phone?: boolean;
   overview?: boolean;
@@ -197,7 +208,7 @@ async function openRoom({
     if (overview)
       localStorage.setItem(
         overviewSecondThreadStorageKey(ME),
-        JSON.stringify({ global: { roomId: ROOM, rootId: pick } })
+        JSON.stringify({ global: { roomId: pickRoom, rootId: pick } })
       );
     else localStorage.setItem(secondThreadStorageKey(ME), JSON.stringify({ [ROOM]: pick }));
   }
@@ -216,6 +227,38 @@ async function openRoom({
     withSearchParam(getHomeRoomPath(ROOM), { threadId: REF.threadId })
   );
   const store = createStore();
+  const keptRoom = new MatrixRoom(OTHER_ROOM, mx, ME);
+  if (pickRoom === OTHER_ROOM) {
+    keptRoom.updateMyMembership('join');
+    mx.store.storeRoom(keptRoom);
+    keptRoom.addKnownEvent(
+      new MatrixEvent({
+        room_id: OTHER_ROOM,
+        event_id: OTHER,
+        sender: ME,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Orchard plan' },
+      })
+    );
+    const space = new MatrixRoom(SPACE, mx, ME);
+    space.updateMyMembership('join');
+    space.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: SPACE,
+        type: 'm.room.create',
+        state_key: '',
+        sender: ME,
+        content: { type: 'm.space' },
+      }),
+    ]);
+    mx.store.storeRoom(space);
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: SPACE,
+      children: [OTHER_ROOM],
+      chatRoom: false,
+    });
+  }
   store.set(settingsAtom, { ...store.get(settingsAtom), isPeopleDrawer: false });
   restoreTextToDraft(store, getRoomInputDraftKey(ME, ROOM, REF.threadId), [
     createParagraphElement('Keep the original plan'),
@@ -226,6 +269,14 @@ async function openRoom({
   const nextRouter = createBrowserRouter([
     { path: '/home/:roomIdOrAlias/:eventId?', element: <Page /> },
     { path: '/threads/', element: <h1>All threads</h1> },
+    {
+      path: '/:spaceIdOrAlias/:roomIdOrAlias/:eventId?',
+      element: (
+        <RoomProvider value={keptRoom}>
+          <Page />
+        </RoomProvider>
+      ),
+    },
   ]);
   router = nextRouter;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -319,7 +370,7 @@ it.each([
     });
     if ('pick' in options) {
       await act(async () =>
-        fireEvent.click(within(main).getByRole('button', { name: 'Send message', exact: true }))
+        fireEvent.click(within(main).getByRole('button', { name: /^Send message$/ }))
       );
       await waitFor(() =>
         expect(new URLSearchParams(window.location.search).get('threadId')).toBe(SENT_FORK)
@@ -342,6 +393,54 @@ it('asks from the kept thread without moving or replacing it', async () => {
   expect(draft?.querySelector('blockquote')?.textContent).toContain('The fern needs shade.');
   expect(composer(side)).toBe(liveComposer);
   await waitFor(() => expect(document.activeElement).toBe(draft));
+});
+
+it('appends a second quote from the same reply and refocuses the open fork at the end', async () => {
+  await openRoom();
+  const main = screen.getByTestId('thread-column');
+  await act(async () =>
+    fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+  );
+  const draft = composer(main)!;
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  const side = screen.getByTestId('second-thread-panel');
+  const again = within(side).getByRole('button', { name: 'Ask about misting' });
+  await act(async () => again.focus());
+  expect(document.activeElement).toBe(again);
+  await act(async () => fireEvent.click(again));
+
+  expect(composer(main)).toBe(draft);
+  expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(REF.eventId);
+  expect(Array.from(draft.querySelectorAll('blockquote'), (quote) => quote.textContent)).toEqual([
+    QUOTE.replace('\n', ''),
+    SECOND_PASSAGE,
+  ]);
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  const editor = editorFor(draft);
+  expect(editor.selection).toEqual({
+    anchor: Editor.end(editor, []),
+    focus: Editor.end(editor, []),
+  });
+});
+
+it('hides Ask in a different-room kept thread while a fork with staged work is open', async () => {
+  await openRoom({ overview: true, pick: OTHER, pickRoom: OTHER_ROOM });
+  const main = screen.getByTestId('thread-column');
+  const side = screen.getByTestId('second-thread-panel');
+  expect(within(side).getByTestId('live-timeline').textContent).toBe(OTHER);
+  expect(within(side).getByRole('button', { name: 'Ask on the side' })).toBeTruthy();
+
+  await act(async () =>
+    fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+  );
+  const file = new File(['Water after repotting.'], 'fern-notes.txt', { type: 'text/plain' });
+  await act(async () =>
+    fireEvent.drop(main.querySelector('[data-room-area]')!, {
+      dataTransfer: { types: ['Files'], files: [file] },
+    })
+  );
+  expect(await within(main).findByTitle(file.name, {}, { timeout: 3000 })).toBeTruthy();
+  expect(within(side).queryByRole('button', { name: 'Ask on the side' })).toBeNull();
 });
 
 it('asks again from the kept thread without sharing the first fork’s text or staged file', async () => {
@@ -376,7 +475,7 @@ it('asks again from the kept thread without sharing the first fork’s text or s
   expect(second.textContent).not.toContain(firstNote);
   expect(within(main).queryByTitle(file.name)).toBeNull();
   await act(async () =>
-    fireEvent.click(within(main).getByRole('button', { name: 'Send message', exact: true }))
+    fireEvent.click(within(main).getByRole('button', { name: /^Send message$/ }))
   );
   await waitFor(() =>
     expect(new URLSearchParams(window.location.search).get('threadId')).toBe(SENT_FORK)
@@ -406,9 +505,7 @@ it.each([false, true])(
     await act(async () =>
       fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
     );
-    await act(async () =>
-      fireEvent.click(within(main).getByRole('button', { name: 'Back', exact: true }))
-    );
+    await act(async () => fireEvent.click(within(main).getByRole('button', { name: /^Back$/ })));
     const search = new URLSearchParams(window.location.search);
     expect(search.has('forkAt')).toBe(false);
     expect(search.get('focusEvent')).toBe('1');
@@ -427,14 +524,12 @@ it.each([
       await act(async () => fireEvent.click(within(main).getByRole('button', { name: action })));
       expect(screen.queryByTestId('second-thread-panel')).toBeNull();
       await act(async () =>
-        fireEvent.click(within(main).getByRole('button', { name: 'Send message', exact: true }))
+        fireEvent.click(within(main).getByRole('button', { name: /^Send message$/ }))
       );
       await waitFor(() =>
         expect(new URLSearchParams(window.location.search).get('threadId')).toBe(SENT_FORK)
       );
-      await act(async () =>
-        fireEvent.click(within(main).getByRole('button', { name: 'Back', exact: true }))
-      );
+      await act(async () => fireEvent.click(within(main).getByRole('button', { name: /^Back$/ })));
       await waitFor(() => {
         expect(window.location.pathname).toMatch(/^\/home\//);
         expect(new URLSearchParams(window.location.search).has('threadId')).toBe(false);

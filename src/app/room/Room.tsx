@@ -435,6 +435,7 @@ function RoomContent() {
   const origin = useSecondThreadOrigin(client, roomId, threadId);
   const overviewOrigin = origin?.overview;
   const startFork = useStartThreadFork(room);
+  const focusMainThread = useRef<() => void>(undefined);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
   const second = useSecondThread({
@@ -828,7 +829,12 @@ function RoomContent() {
                   showRoomName={!!overviewOrigin || kept.roomId !== roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
-                  onAskOnTheSide={(ref, text) => askOnTheSide(ref, text, secondRoom)}
+                  // Switching rooms can unmount the main fork and discard its staged files.
+                  onAskOnTheSide={
+                    isForkDraft && kept.roomId !== roomId
+                      ? undefined
+                      : (ref, text) => askOnTheSide(ref, text, secondRoom)
+                  }
                   autoFocus={second.focus}
                   verified={second.verified}
                   onClose={closeSecond}
@@ -893,6 +899,10 @@ function RoomContent() {
       },
       createParagraphElement(),
     ]);
+    if (destination === roomId && ref.threadId === threadId && ref.eventId === sameRoomForkAt) {
+      focusMainThread.current?.();
+      return;
+    }
     const keep = !sideRoom && secondFits ? keepMain : undefined;
     const openFork = () => {
       // Preserve the overview scope through the first send when a thread stays beside the fork.
@@ -1628,6 +1638,7 @@ function RoomContent() {
                     threadId={routedThreadId}
                     forkAt={sameRoomForkAt}
                     mainThreadDraftRef={mainThreadDraftRef}
+                    mainThreadFocusRef={focusMainThread}
                     crossRoomFork={crossRoomFork}
                     onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
                     focusEventInRoom={focusEventInRoom}

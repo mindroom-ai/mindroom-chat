@@ -289,7 +289,17 @@ export function ThreadView({
     [navigateRoomThread, roomId]
   );
 
-  const focusConversation = useCallback(() => ReactEditor.focus(editor), [editor]);
+  const focusConversation = useCallback(() => {
+    // Slate can miss a blur while syncing its selection.
+    if (
+      ReactEditor.isFocused(editor) &&
+      ReactEditor.isMounted(editor) &&
+      ReactEditor.findDocumentOrShadowRoot(editor).activeElement !==
+        ReactEditor.toDOMNode(editor, editor)
+    )
+      ReactEditor.blur(editor);
+    ReactEditor.focus(editor);
+  }, [editor]);
   useEffect(() => {
     if (!focusRef) return undefined;
     focusRef.current = composerShown ? focusConversation : undefined;
