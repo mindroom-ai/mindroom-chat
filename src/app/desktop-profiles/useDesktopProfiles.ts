@@ -7,7 +7,7 @@ type ProfileList = Extract<
 >['value'];
 export type ProfileRow = ProfileList['profiles'][number];
 
-export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfilesBridge) {
+export function useDesktopProfiles(bridge: DesktopBridge | undefined, profiles = bridge?.profiles) {
   const [list, setList] = useState<ProfileList>();
   const [listError, setListError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
@@ -15,6 +15,7 @@ export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfi
   const inFlight = useRef(false);
   const requestId = useRef(0);
   const refresh = useCallback(async () => {
+    if (!profiles) return;
     const id = ++requestId.current;
     try {
       const result = await profiles.list();
@@ -26,6 +27,7 @@ export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfi
     }
   }, [profiles]);
   useEffect(() => {
+    if (!bridge || !profiles) return undefined;
     void refresh();
     const unsubscribe = bridge.onShellEvent((event) => {
       if (event.type === 'profiles-changed') void refresh();
@@ -34,7 +36,7 @@ export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfi
       unsubscribe();
       requestId.current += 1;
     };
-  }, [bridge, refresh]);
+  }, [bridge, profiles, refresh]);
   const run = async <T>(action: () => Promise<DesktopResult<T>>, done?: (value: T) => void) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -55,5 +57,5 @@ export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfi
     setActionError(undefined);
     setListError(undefined);
   };
-  return { list, error: actionError ?? listError, busy, run, refresh, clearError };
+  return { profiles, list, error: actionError ?? listError, busy, run, refresh, clearError };
 }

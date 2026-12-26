@@ -58,6 +58,8 @@ function setup(settings?: ReactNode) {
     currentId: 'default',
     list,
     open: vi.fn<DesktopProfilesBridge['open']>().mockResolvedValue({ ok: true, value: undefined }),
+    openAccount: vi.fn<DesktopProfilesBridge['openAccount']>(),
+    reportAccount: vi.fn<DesktopProfilesBridge['reportAccount']>(),
     save: vi.fn<DesktopProfilesBridge['save']>().mockResolvedValue({ ok: true, value: 'new' }),
     remove: vi
       .fn<DesktopProfilesBridge['remove']>()
@@ -89,7 +91,9 @@ function setup(settings?: ReactNode) {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 const footer = () =>
   within(
-    screen.getByRole('dialog', { name: 'Profiles' }).querySelector<HTMLElement>(`.${SheetFooter}`)!
+    screen
+      .getByRole('dialog', { name: 'Separate apps' })
+      .querySelector<HTMLElement>(`.${SheetFooter}`)!
   );
 const openProfiles = (opener?: HTMLElement) =>
   act(async () => {
@@ -102,10 +106,8 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
   expect(profiles.list).not.toHaveBeenCalled();
   await openProfiles();
   await screen.findByText('Work');
-  expect(
-    screen.getByText('Each profile opens a separate app with its own icon and accounts.')
-  ).toBeTruthy();
-  const current = screen.getByText('Current').closest('li')!;
+  expect(screen.getByText('Each separate app has its own icon and accounts.')).toBeTruthy();
+  const current = screen.getByText('This app').closest('li')!;
   expect(within(current).getByText('Default')).toBeTruthy();
   expect(within(current).queryByRole('button', { name: 'Open' })).toBeNull();
   await act(async () => {
@@ -116,8 +118,8 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
     emit({ type: 'profiles-changed' });
   });
   expect(profiles.list).toHaveBeenCalledTimes(2);
-  fireEvent.click(button('New profile'));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+  fireEvent.click(button('New separate app'));
+  fireEvent.change(screen.getByRole('textbox', { name: 'App name' }), {
     target: { value: 'Personal' },
   });
   const swatches = screen.getByRole('radiogroup');
@@ -146,16 +148,16 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
   await openProfiles();
   await screen.findByText('Work');
 
-  const name = () => screen.getByRole('textbox', { name: 'Profile name' });
+  const name = () => screen.getByRole('textbox', { name: 'App name' });
   const actions = () =>
     footer()
       .getAllByRole('button')
       .map((item) => item.textContent);
-  expect(actions()).toEqual(['New profile']);
-  fireEvent.click(button('New profile'));
+  expect(actions()).toEqual(['New separate app']);
+  fireEvent.click(button('New separate app'));
   expect(document.activeElement).toBe(name());
   expect(actions()).toEqual(['Cancel', 'Save']);
-  expect(screen.queryByRole('button', { name: 'New profile' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New separate app' })).toBeNull();
   // The external default submit button still belongs to the editor for native Enter submission.
   const form = name().closest('form');
   expect(form).not.toBeNull();
@@ -170,17 +172,17 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
   fireEvent.click(button('Delete'));
   expect(document.activeElement).toBe(button('Cancel'));
   expect(actions()).toEqual(['Cancel', 'Delete']);
-  expect(screen.queryByRole('button', { name: 'New profile' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New separate app' })).toBeNull();
 
   fireEvent.click(button('Cancel'));
-  expect(actions()).toEqual(['New profile']);
+  expect(actions()).toEqual(['New separate app']);
 });
 
 it('selects and moves focus between presets with wrapping and RTL arrow keys', async () => {
   setup();
   await openProfiles();
   await screen.findByText('Work');
-  fireEvent.click(button('New profile'));
+  fireEvent.click(button('New separate app'));
   const group = screen.getByRole('radiogroup');
   const radios = within(group).getAllByRole('radio');
   const selected = () => within(group).getByRole('radio', { checked: true });
@@ -217,7 +219,9 @@ it('uses separate rings for a selected preset and keyboard focus', () => {
 it('reserves the title bar and safe-area space for the profile sheet', async () => {
   setup();
   await openProfiles();
-  expect(screen.getByRole('dialog', { name: 'Profiles' }).querySelector(`.${Sheet}`)).toBeTruthy();
+  expect(
+    screen.getByRole('dialog', { name: 'Separate apps' }).querySelector(`.${Sheet}`)
+  ).toBeTruthy();
   const sheet = profileStyles.split('export const Sheet = style(')[1]?.split('export const ')[0];
   expect(sheet).toContain(
     "marginBlockStart: 'var(--app-inset-top, env(safe-area-inset-top, 0px))'"
@@ -228,7 +232,7 @@ it('reserves the title bar and safe-area space for the profile sheet', async () 
   );
 });
 
-it('keeps Settings open when using Profiles in a narrow desktop window', async () => {
+it('keeps Settings open when using Separate apps in a narrow desktop window', async () => {
   vi.stubGlobal('innerWidth', 700);
   const requestClose = vi.fn();
   setup(
@@ -241,7 +245,7 @@ it('keeps Settings open when using Profiles in a narrow desktop window', async (
   );
   await openProfiles();
   await screen.findByText('Work');
-  const create = button('New profile');
+  const create = button('New separate app');
   fireEvent.pointerDown(create, { pointerType: 'mouse' });
   fireEvent.mouseDown(create);
   fireEvent.pointerUp(create, { pointerType: 'mouse' });
@@ -250,7 +254,7 @@ it('keeps Settings open when using Profiles in a narrow desktop window', async (
 
   expect(requestClose).not.toHaveBeenCalled();
   expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
-  expect(screen.getByRole('textbox', { name: 'Profile name' })).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: 'App name' })).toBeTruthy();
 });
 
 it('returns focus to the explicit opener rather than the control focused on lazy mount', async () => {
@@ -279,13 +283,13 @@ it('keeps a save failure beside the pinned actions', async () => {
   profiles.save.mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR' });
   await openProfiles();
   await screen.findByText('Work');
-  fireEvent.click(button('New profile'));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+  fireEvent.click(button('New separate app'));
+  fireEvent.change(screen.getByRole('textbox', { name: 'App name' }), {
     target: { value: 'Personal' },
   });
   await act(() => fireEvent.click(button('Save')));
   expect(footer().getByRole('alert').textContent).toBe(
-    'Could not complete the profile action. Try again.'
+    'Could not complete the separate app action. Try again.'
   );
 });
 
@@ -307,7 +311,7 @@ it('confirms deletion inline and keeps a running-profile rejection through list 
     await act(async () => {
       emit({ type: 'profiles-changed' });
     });
-    expect(footer().getByRole('alert').textContent).toBe('Close this profile before deleting it.');
+    expect(footer().getByRole('alert').textContent).toBe('Close this app before deleting it.');
   }
   await act(() => fireEvent.click(button('Close')));
 });
@@ -317,7 +321,7 @@ it('clears the list error when a profiles-changed refresh succeeds', async () =>
   profiles.list.mockRejectedValueOnce(new Error('Registry temporarily unavailable'));
   await openProfiles();
   expect((await screen.findByRole('alert')).textContent).toBe(
-    'Could not complete the profile action. Try again.'
+    'Could not complete the separate app action. Try again.'
   );
   await act(async () => {
     emit({ type: 'profiles-changed' });

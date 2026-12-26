@@ -10,10 +10,11 @@ import {
   getAfterLoginRedirectPath,
   setAfterLoginRedirectPath,
 } from '../../routes/afterLoginRedirectPath';
-import { getActiveSession, removeSession } from '../../matrix/session/sessions';
+import { getActiveSession, putSession, removeSession } from '../../matrix/session/sessions';
 import { followRouterSignalsInNode } from '../../../test/utils/nodeSignalRequests';
 import { getLoginPath } from '../../routes/pathUtils';
 import { LOGIN_PATH } from '../../routes/paths';
+import { desktopBridge } from '../../lib/nativeShell';
 import { AuthLayout } from './AuthLayout';
 import { liveCaptureAtom } from '../../composer/capture/liveCapture';
 import { startLiveVoiceRecording } from '../../composer/voice/startLiveVoiceRecording';
@@ -174,6 +175,47 @@ describe('signing in on the sign-in pages', () => {
     expect(screen.getByText('home page')).toBeTruthy();
   });
 });
+
+it.each(['', '?addAccount=1'])(
+  'resumes a retained desktop login at /login/example.org%s',
+  async (search) => {
+    const originalBridge = desktopBridge();
+    vi.stubGlobal('mindroomDesktop', {});
+    const retained = putSession(
+      {
+        baseUrl: 'https://example.org',
+        userId: '@opal:example.org',
+        deviceId: 'RETAINED',
+        accessToken: 'retained-login',
+        lastKnownDisplayName: 'Opal',
+      },
+      { setActive: false }
+    );
+    setAfterLoginRedirectPath('/p/example/page');
+    window.history.replaceState(null, '', `${getLoginPath('example.org')}${search}`);
+    const router = createBrowserRouter([
+      { element: <AuthLayout />, children: [{ path: LOGIN_PATH, element: <p>login page</p> }] },
+      { path: '/p/example/page', element: <p>requested page</p> },
+    ]);
+    try {
+      render(<RouterProvider router={router} useTransitions={false} />);
+      const resume = await screen.findByRole('button', {
+        name: 'Switch to account Opal (@opal:example.org)',
+      });
+      expect(getActiveSession()).toBeUndefined();
+      await act(() => fireEvent.click(resume));
+      expect(getActiveSession()?.deviceId).toBe(retained.deviceId);
+      expect(router.state.location.pathname).toBe('/p/example/page');
+      expect(screen.getByText('requested page')).toBeTruthy();
+      expect(getAfterLoginRedirectPath()).toBeUndefined();
+    } finally {
+      cleanup();
+      router.dispose();
+      vi.stubGlobal('mindroomDesktop', originalBridge);
+      removeSession(retained.sessionId);
+    }
+  }
+);
 
 // Add account opens the sign-in pages from the signed-in ones, without a change of session.
 // Last in the file: it puts the globals back, the file's own ResizeObserver with them.

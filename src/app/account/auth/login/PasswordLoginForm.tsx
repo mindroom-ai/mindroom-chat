@@ -7,6 +7,8 @@ import { KitButton } from '../../../ui/kit/Button';
 import { TextField } from '../../../ui/kit/TextField';
 import { getDeviceDisplayName } from '../authUi';
 import { getResetPasswordPath } from '../../../routes/pathUtils';
+import { desktopBridge } from '../../../lib/nativeShell';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../../lib/desktopBridge';
 import { isAddAccountSearch, withAddAccountSearchIf } from '../../../navigation/addAccount';
 import { FieldError } from '../FiledError';
 import {
@@ -100,7 +102,17 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <AuthField caption={t('sharedUi.passwordLoginForm.username2')}>
-        <TextField autoComplete="username" name="usernameInput" required size="lg" />
+        <TextField
+          autoComplete="username"
+          name="usernameInput"
+          defaultValue={
+            desktopBridge()
+              ? (searchParams.get(DESKTOP_ACCOUNT_LOGIN_PARAM) ?? undefined)
+              : undefined
+          }
+          required
+          size="lg"
+        />
       </AuthField>
       <AuthField caption={t('sharedUi.passwordLoginForm.password')}>
         <PasswordInput autoComplete="current-password" name="passwordInput" required size="lg" />

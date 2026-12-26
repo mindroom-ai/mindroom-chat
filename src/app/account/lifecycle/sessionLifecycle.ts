@@ -23,6 +23,7 @@ import {
 } from '../../matrix/session/sessions';
 import { clearAppOwnedCacheLocalStorage } from '../../lib/appOwnedStorage';
 import { getAppBasePath } from '../../lib/basePath';
+import { desktopAccountApp } from '../../lib/desktopBridge';
 import { meetingCapturePending } from '../../lib/meetingCaptureTypes';
 import { desktopBridge } from '../../lib/nativeShell';
 import { removeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
@@ -203,6 +204,17 @@ const deleteSessionLocalData = async (
   await clearFetchedAvatars(session.userId);
 };
 
+const removeSignedOutSession = async (sessionId: string) => {
+  const profiles = desktopBridge()?.profiles;
+  if (!profiles || getActiveSession()?.sessionId !== sessionId) return removeSession(sessionId);
+  const list = await profiles.list().catch(() => undefined);
+  return removeSession(
+    sessionId,
+    undefined,
+    (session) => !!(list?.ok && desktopAccountApp(list.value.profiles, profiles.currentId, session))
+  );
+};
+
 // Removes the session from the registry then runs local-data teardown,
 // wrapped in the legacy-storage finalizer the SDK expects after any
 // credential-store mutation. Deriving `clearUserScopedState` from the
@@ -212,7 +224,7 @@ const removeSessionRecordAndLocalData = async (
   session: SessionCleanupContext,
   mx?: MatrixClient
 ): Promise<void> => {
-  const nextStore = removeSession(session.sessionId);
+  const nextStore = await removeSignedOutSession(session.sessionId);
   await deleteSessionLocalData(
     session,
     mx,
@@ -270,7 +282,7 @@ export const removeCurrentClientSessionAndReload = async (
   // identity derived from the live client names the session, which is all the
   // cache, canvas and native teardown needs.
   const identity = getMatrixClientSessionIdentity(mx);
-  const nextStore = removeSession(identity.sessionId);
+  const nextStore = await removeSignedOutSession(identity.sessionId);
   const clearUserScopedState = !nextStore.sessions.some(
     (storedSession) => storedSession.userId === identity.userId
   );

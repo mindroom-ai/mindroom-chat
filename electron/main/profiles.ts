@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import {
   DESKTOP_PROFILE_PRESETS,
+  type DesktopAccountIdentity,
+  type DesktopAccountLaunch,
   type DesktopProfileRecord,
 } from '../../src/app/lib/desktopBridge';
 
@@ -13,16 +15,38 @@ export const PRIMARY_PROFILE = 'default';
 export const QUIT_PROFILE = '--mindroom-profile-quit';
 export const validProfileId = (id: unknown): id is string =>
   typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id);
+export const validProfileName = (name: unknown): name is string =>
+  typeof name === 'string' && !!name.trim() && name.length <= 80;
 export const validPreset = (preset: unknown): preset is (typeof DESKTOP_PROFILE_PRESETS)[number] =>
   DESKTOP_PROFILE_PRESETS.some((value) => value === preset);
+const bounded = (s: unknown, max: number): s is string =>
+  typeof s === 'string' && s.length <= max && !!s.trim() && s.isWellFormed() && !/\p{Cc}/u.test(s);
+export function validAccountIdentity(value: unknown): value is DesktopAccountIdentity {
+  const { userId, baseUrl } = (value ?? {}) as Partial<DesktopAccountIdentity>;
+  if (
+    !bounded(userId, 255) ||
+    !/^@[^:\s]+:[^/\s]+$/.test(userId) ||
+    !bounded(baseUrl, 2048) ||
+    !/^https?:\/\//i.test(baseUrl)
+  )
+    return false;
+  const url = URL.parse(baseUrl);
+  return !!url && !url.username && !url.password && !url.search && !url.hash;
+}
+export function validAccountLaunch(value: unknown): value is DesktopAccountLaunch {
+  if (!validAccountIdentity(value)) return false;
+  const { server } = value as DesktopAccountLaunch;
+  return bounded(server, 2048) && server !== '.' && server !== '..';
+}
+
 export const missing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 
-const defaultProfile: DesktopProfileRecord = {
+const defaultProfile = (): DesktopProfileRecord => ({
   id: PRIMARY_PROFILE,
   name: 'Default',
   icon: { kind: 'preset', preset: 'teal' },
-};
+});
 type Registry = { version: 1; revision: number; profiles: DesktopProfileRecord[] };
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, 'utf8'));
 const isSecondaryId = (id: unknown): id is string =>
@@ -164,7 +188,7 @@ export function createProfileRegistry(primaryDir: string) {
   const read = (): Registry => {
     checkDirectory(dir);
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (!stat) return { version: 1, revision: 0, profiles: [defaultProfile] };
+    if (!stat) return { version: 1, revision: 0, profiles: [defaultProfile()] };
     if (!stat.isFile()) throw new Error('Profile registry is not a regular file');
     const value = readJson(file) as Registry;
     if (
@@ -181,9 +205,9 @@ export function createProfileRegistry(primaryDir: string) {
         !record ||
         (record.id !== PRIMARY_PROFILE && !isSecondaryId(record.id)) ||
         ids.has(record.id) ||
-        typeof record.name !== 'string' ||
-        !record.name.trim() ||
-        record.name.length > 80 ||
+        !validProfileName(record.name) ||
+        (record.account !== undefined && !validAccountIdentity(record.account)) ||
+        (record.openedFor !== undefined && !validAccountLaunch(record.openedFor)) ||
         (record.openOnLaunch !== undefined && typeof record.openOnLaunch !== 'boolean') ||
         !(record.icon?.kind === 'preset'
           ? validPreset(record.icon.preset)
@@ -195,7 +219,7 @@ export function createProfileRegistry(primaryDir: string) {
       }
       ids.add(record.id);
     }
-    if (!ids.has(PRIMARY_PROFILE)) value.profiles.unshift(defaultProfile);
+    if (!ids.has(PRIMARY_PROFILE)) value.profiles.unshift(defaultProfile());
     return value;
   };
   const locked = <T>(work: () => T): T => {

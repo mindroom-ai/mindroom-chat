@@ -7,13 +7,14 @@ import {
 } from '../../preferences/accountStorageKeys';
 import { clientSessions } from '../../computer/clientSessions';
 import { mindroomTransport } from '../../computer/mindroomTransport';
-import { putSession } from '../../matrix/session/sessions';
+import { getActiveSession, listSessions, putSession } from '../../matrix/session/sessions';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
 import {
   clearAllCacheAndReload,
   logoutClient,
   MeetingCaptureInProgress,
   removeCurrentClientSessionAndReload,
+  removeSessionAndReload,
 } from './sessionLifecycle';
 
 // What happened, in order: each request (`<method> <url> <bearer>`), a call's leave and the reload.
@@ -172,5 +173,36 @@ it.each(['logout', 'remove', 'clear cache'] as const)(
     expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);
     if (teardown === 'logout') expect(steps[2]).toBe('logout');
     expect(steps.filter((step) => step === 'leave')).toHaveLength(1);
+  }
+);
+
+it.each(['another local account', 'only separate accounts', 'unreadable registry'] as const)(
+  'chooses the next account on desktop logout with %s',
+  async (scenario) => {
+    const add = (userId: string) =>
+      putSession({
+        userId,
+        baseUrl: 'https://matrix.example.org',
+        deviceId: 'DEVICE',
+        accessToken: 'token',
+      });
+    const carol = scenario === 'another local account' ? add('@carol:example.org') : undefined;
+    const bob = add('@bob:example.org');
+    const alice = add(ALICE);
+    const list = vi.fn(async () => {
+      expect(getActiveSession()).toEqual(alice);
+      if (scenario === 'unreadable registry') throw new Error('Unreadable');
+      return {
+        ok: true,
+        value: {
+          profiles: [{ id: 'work', account: { userId: bob.userId, baseUrl: `${bob.baseUrl}/` } }],
+        },
+      };
+    });
+    vi.stubGlobal('mindroomDesktop', { profiles: { currentId: 'default', list } });
+    await removeSessionAndReload(alice);
+    expect(list).toHaveBeenCalledOnce();
+    expect(getActiveSession()).toEqual(scenario === 'unreadable registry' ? bob : carol);
+    expect(listSessions()).toEqual(carol ? [bob, carol] : [bob]);
   }
 );
