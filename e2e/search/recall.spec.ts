@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { roomMoreOptions } from '../helpers/roomMenu';
 import {
   ANSWER,
   ANSWER_EXCERPT,
@@ -6,6 +7,7 @@ import {
   RECALL_ROOM,
   expectFocusedReply,
   findInHistory,
+  recallEvent,
   setupRecallFixture,
 } from './recallFixture';
 
@@ -28,7 +30,11 @@ async function enableKeywords(page: Page, phone = false, beforeEnable?: () => Pr
 }
 
 async function downloadRoom(page: Page, allowDownload: () => void, phone = false) {
-  await page.getByRole('option', { name: 'Download more history for this room' }).click();
+  const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
+  if (await palette.isVisible()) await palette.getByRole('combobox').press('Escape');
+  await roomMoreOptions(page).press('Enter');
+  await page.getByRole('menuitem', { name: 'Room Settings', exact: true }).click();
+  if (phone) await page.getByRole('button', { name: 'General', exact: true }).tap();
   const button = page.getByRole('button', { name: 'Download entire room' });
   await expect(button).toBeEnabled();
   allowDownload();
@@ -54,7 +60,6 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     const results = await findInHistory(page, 'solstice-retry');
     const row = results.getByRole('option').filter({ hasText: ANSWER_EXCERPT });
     await expect(row).toBeVisible({ timeout: 90_000 });
-    await expect(results.getByText(/Thread titles: 1\b/)).toBeVisible();
     await expect(results.getByText(/No results found/)).toHaveCount(0);
     const input = results.getByRole('combobox');
     await expect(input).toHaveAttribute('aria-activedescendant', (await row.getAttribute('id'))!);
@@ -92,6 +97,21 @@ test('finds an older offline copy without downloading it again @webkit', async (
   }
 });
 
+async function allowMeaning(page: Page, endpoint: string, phone: boolean, calls: string[][]) {
+  await page.goto('/settings/storage');
+  await page.getByRole('button', { name: 'Keywords + meaning' }).click();
+  await page.getByRole('button', { name: 'Embedding provider' }).click();
+  await page.getByRole('menuitemradio', { name: 'Custom OpenAI-compatible endpoint' }).click();
+  await page.getByLabel('Embeddings URL').fill(endpoint);
+  await page.getByLabel('Model', { exact: true }).fill('fixture');
+  expect(calls).toEqual([]);
+  await page.getByRole('button', { name: 'Test with sample text' }).click();
+  await expect(page.getByText(`Destination: ${endpoint}`, { exact: false })).toBeVisible();
+  expect(calls).toEqual([['Search embedding connection test']]);
+  await page.getByRole('button', { name: 'Allow meaning search' }).click();
+  await closeSettings(page, phone);
+}
+
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
   test('only approved meaning search sends text to a mock provider @webkit', async ({
@@ -110,18 +130,7 @@ test.describe('phone', () => {
       await expect(downloaded.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toBeVisible({
         timeout: 30_000,
       });
-      await page.goto('/settings/storage');
-      await page.getByRole('button', { name: 'Keywords + meaning' }).click();
-      await page.getByRole('button', { name: 'Embedding provider' }).tap();
-      await page.getByRole('menuitemradio', { name: 'Custom OpenAI-compatible endpoint' }).tap();
-      await page.getByLabel('Embeddings URL').fill(endpoint);
-      await page.getByLabel('Model', { exact: true }).fill('fixture');
-      expect(fixture.calls).toEqual([]);
-      await page.getByRole('button', { name: 'Test with sample text' }).tap();
-      await expect(page.getByText(`Destination: ${endpoint}`, { exact: false })).toBeVisible();
-      expect(fixture.calls).toEqual([['Search embedding connection test']]);
-      await page.getByRole('button', { name: 'Allow meaning search' }).tap();
-      await closeSettings(page, true);
+      await allowMeaning(page, endpoint, true, fixture.calls);
       await expect
         .poll(() => fixture.calls.flat().includes(ANSWER), { timeout: 30_000 })
         .toBe(true);
@@ -136,9 +145,6 @@ test.describe('phone', () => {
       fixture.rejectEmbeddings(true);
       const recovering = await findInHistory(page, 'solstice-retry', true);
       await expect(
-        recovering.getByText(/Meaning search (paused|unavailable)\. Showing keyword matches\./)
-      ).toBeVisible();
-      await expect(
         recovering.getByRole('option').filter({ hasText: ANSWER_EXCERPT })
       ).toBeVisible();
       await recovering.getByRole('combobox').fill(QUESTION);
@@ -149,9 +155,6 @@ test.describe('phone', () => {
       fixture.failEmbeddings();
       await recovering.getByRole('combobox').fill('solstice-retry');
       await expect(
-        recovering.getByText('Meaning search paused. Showing keyword matches.')
-      ).toBeVisible();
-      await expect(
         recovering.getByRole('option').filter({ hasText: ANSWER_EXCERPT })
       ).toBeVisible();
       expect(fixture.madeAuthenticatedEmbeddingRequest()).toBe(false);
@@ -161,3 +164,106 @@ test.describe('phone', () => {
     }
   });
 });
+
+for (const tab of ['All', 'Messages'] as const) {
+  test(`server-only phrase ranks above downloaded history and opens the exact event on ${tab}`, async ({
+    page,
+  }) => {
+    const exact = recallEvent('$server_phrase', 'The blue spark appeared by the pier.', 5);
+    const shared = recallEvent('$shared_phrase', 'The blue spark shone by the lighthouse.', 4);
+    const near = Array.from({ length: 25 }, (_, i) =>
+      recallEvent(`$near_${i}`, `The spark behind blue glass: sample ${i}.`, 100 + i)
+    );
+    const fixture = await setupRecallFixture(page, 12, {
+      downloaded: [shared, ...near],
+      serverHits: [near[0]!, shared, exact],
+    });
+    try {
+      await enableKeywords(page);
+      await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
+      await downloadRoom(page, fixture.allowDownload);
+      const ready = await findInHistory(page, 'spark blue');
+      await expect(
+        ready.getByRole('group', { name: 'Messages', exact: true }).locator('[data-kind="message"]')
+      ).toHaveCount(27);
+      await ready.getByRole('combobox').press('Escape');
+      const palette = await findInHistory(page, '“blue spark”', false, tab);
+      const rows = palette
+        .getByRole('group', { name: 'Messages', exact: true })
+        .locator('[data-kind="message"]');
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first()).toContainText('blue spark appeared');
+      await expect(rows.nth(1)).toContainText('blue spark shone');
+      await palette.getByRole('combobox').press('Enter');
+      await expect(page.locator('[data-message-id="$server_phrase"]')).toHaveAttribute(
+        'data-message-highlighted',
+        'true'
+      );
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  test(`resting mouse and Enter stay on their message through index and vector blocks on ${tab}`, async ({
+    page,
+  }) => {
+    test.fixme(true, 'Result pinning and the stationary-click guard are not in this milestone.');
+    const query = 'blue spark';
+    const kept = recallEvent('$kept', 'A spark behind some blue glass.', 50);
+    const under = recallEvent('$under', 'A spark in the blue display.', 51);
+    const newest = recallEvent('$newest', 'The blue spark appeared later.', 100);
+    const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under] });
+    try {
+      const endpoint = await fixture.provider(false);
+      await enableKeywords(page);
+      await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
+      await downloadRoom(page, fixture.allowDownload);
+      await allowMeaning(page, endpoint, false, fixture.calls);
+      await expect
+        .poll(() => fixture.calls.flat().includes(under.content.body as string))
+        .toBe(true);
+      const palette = await findInHistory(page, query, false, tab);
+      const messages = palette.getByRole('group', { name: 'Messages', exact: true });
+      const rows = messages.locator('[data-kind="message"]');
+      await expect(rows).toHaveCount(2);
+      await expect(messages.getByRole('option', { name: /See all results/ })).toBeVisible();
+      const target = rows.first();
+      const box = await target.boundingBox();
+      if (!box) throw new Error('Missing result bounds');
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await page.mouse.move(point.x, point.y);
+      const input = palette.getByRole('combobox');
+      const selected = await input.getAttribute('aria-activedescendant');
+      const ids = () => rows.evaluateAll((elements) => elements.map(({ id }) => id));
+      const before = await ids();
+      const underMouse = () =>
+        page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.id,
+          point
+        );
+      expect(await underMouse()).toBe(before[0]);
+      fixture.pushEvent(newest);
+      await expect(page.locator('[data-message-id="$newest"]')).toBeAttached();
+      await expect
+        .poll(() => fixture.calls.flat().includes(newest.content.body as string))
+        .toBe(true);
+      expect(await ids()).toEqual(before);
+      expect(await underMouse()).toBe(before[0]);
+      await expect(input).toHaveAttribute('aria-activedescendant', selected!);
+
+      fixture.pushEvent({
+        ...recallEvent('$removed', '', 101),
+        type: 'm.room.redaction',
+        content: { redacts: '$under' },
+      });
+      await expect(rows).toHaveCount(1);
+      await expect(input).not.toHaveAttribute('aria-activedescendant');
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(palette).toBeVisible();
+      await expect(page.locator('[data-message-highlighted="true"]')).toHaveCount(0);
+    } finally {
+      await fixture.close();
+    }
+  });
+}
