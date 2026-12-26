@@ -265,13 +265,17 @@ it.each([{}, 'unavailable', () => undefined] as const)(
   }
 );
 
-it.each(['timeout', 521] as const)(
-  'uses the pin when the safe probe fails with %s even with a cached session',
-  async (failure) => {
+it.each([
+  ['timeout', ORIGIN],
+  [521, ORIGIN],
+  [521, 'https://localhost:8765'],
+] as const)(
+  'uses the pin when the safe probe fails with %s at %s even with a cached session',
+  async (failure, origin) => {
     const net = network();
     const t = setup();
-    render(view(t, keyRequest()));
-    await warmed();
+    render(view(t, keyRequest(), { apiUrl: origin }));
+    await warmed(origin);
     if (failure === 'timeout') {
       const decline = screen.getByRole('button', { name: 'Decline' });
       await waitFor(() => expect(decline).toHaveProperty('disabled', false));

@@ -22,7 +22,6 @@ import {
   type SecretRequest,
 } from '../matrix/protocol/secretRequest';
 import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
-import { isLoopbackOrigin } from './agentServer';
 import { clientSessions } from './clientSessions';
 import { checkProbe, notifyDirectOriginRecovered } from './mindroomTransportLifecycle';
 import { readSecretRequestPins } from './secretRequestPins';
@@ -144,8 +143,7 @@ export const sendSecretRequestAnswer = async (
     assertDispatchAuthorized(allowed);
     if (probe === 'refused') throw new MindroomServerError('MindRoom refused direct access.', 403);
     if (probe === 'unreachable') {
-      if (!origin.startsWith('https:') || isLoopbackOrigin(origin))
-        throw noAnswer('Direct MindRoom server is unreachable.');
+      if (!origin.startsWith('https:')) throw noAnswer('Direct MindRoom server is unreachable.');
       const pins = () => (allowed() ? readSecretRequestPins(viewer, origin) : []);
       if (!pins().some((pin) => pin.user_id === agentUserId))
         throw new SecretRequestPinsMissingError();
