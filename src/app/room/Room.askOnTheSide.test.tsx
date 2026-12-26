@@ -6,17 +6,17 @@ import { createClient, MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Editor, Node, Transforms } from 'slate';
+import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
+import { applyAiText, prepareAiTarget } from '../composer/aiEdit/slateAiEdit';
 import {
+  getMsgDraftStorageKey,
   getRoomInputDraftKey,
   readStoredMsgDraft,
   restoreTextToDraft,
 } from '../composer/roomInputDrafts';
 import { ClientConfigProvider } from '../config/useClientConfig';
-import { toggleBlockFormat } from '../editor/blockFormat';
 import { toPlainText } from '../editor/output';
-import { BlockType } from '../editor/types';
 import { createParagraphElement } from '../editor/utils';
 import { threadForkDraftId } from '../event-store/threads/threadFork';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -386,79 +386,77 @@ it.each([
   }
 );
 
-it.each([false, true])(
-  'keeps the typed fork draft across reload (encrypted: %s)',
-  async (encrypted) => {
-    await openRoom({ phone: true, encrypted });
-    const main = screen.getByTestId('thread-column');
-    await act(async () =>
-      fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
-    );
-    const input = composer(main);
-    expect(input?.querySelector('blockquote')?.textContent).toBe(QUOTE.replace('\n', ''));
-    const editor = [...editors].findLast((candidate) => {
-      try {
-        return ReactEditor.toDOMNode(candidate, candidate) === input;
-      } catch {
-        return false;
-      }
-    })!;
-    await act(async () => {
-      Transforms.select(editor, Editor.end(editor, []));
-      Transforms.insertText(editor, 'Could I use a clay pot?');
-      Editor.normalize(editor, { force: true });
-    });
-    const key = getRoomInputDraftKey(ME, ROOM, threadForkDraftId(REF));
-    const storedText = () => toPlainText(readStoredMsgDraft(key));
-    expect(storedText()).toContain('Could I use a clay pot?');
-    expect(storedText().includes('The fern needs shade.')).toBe(!encrypted);
-    expect(input?.textContent).toContain('The fern needs shade.');
-    if (encrypted) {
-      await act(async () => {
-        Transforms.select(editor, Editor.start(editor, []));
-        toggleBlockFormat(editor, BlockType.BlockQuote);
-      });
-      expect(input?.textContent).toContain('The fern needs shade.');
-      expect(storedText()).toContain('Could I use a clay pot?');
-      expect(storedText()).not.toContain('The fern needs shade.');
-    }
-  }
-);
+const forkDraftKey = getRoomInputDraftKey(ME, ROOM, threadForkDraftId(REF));
 
-it.each(['middle', 'end'] as const)(
-  'keeps only newly typed characters at the %s of an encrypted quote in storage',
-  async (where) => {
-    await openRoom({ phone: true, encrypted: true });
-    const main = screen.getByTestId('thread-column');
-    await act(async () =>
-      fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
-    );
-    const input = composer(main);
-    const editor = [...editors].findLast((candidate) => {
-      try {
-        return ReactEditor.toDOMNode(candidate, candidate) === input;
-      } catch {
-        return false;
-      }
-    })!;
-    const quote = editor.children.findIndex(
-      (node) => 'type' in node && node.type === BlockType.BlockQuote
-    );
-    const path = [quote, where === 'middle' ? 0 : 1, 0];
-    const original = Node.string(Node.get(editor, path));
-    const offset = where === 'middle' ? 9 : original.length;
-    const typed = 'NEW NOTE';
-    await act(async () => {
-      Transforms.select(editor, { path, offset });
-      Editor.insertText(editor, typed);
+async function askInComposer(encrypted: boolean) {
+  await openRoom({ phone: true, encrypted });
+  const main = screen.getByTestId('thread-column');
+  await act(async () =>
+    fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+  );
+  const input = composer(main)!;
+  expect(input.querySelector('blockquote')?.textContent).toBe(QUOTE.replace('\n', ''));
+  const editor = [...editors].findLast((candidate) => {
+    try {
+      return ReactEditor.toDOMNode(candidate, candidate) === input;
+    } catch {
+      return false;
+    }
+  })!;
+  return { input, editor };
+}
+
+it('keeps the typed unencrypted fork and quote in storage for reload', async () => {
+  const { editor } = await askInComposer(false);
+  await act(async () => {
+    Transforms.select(editor, Editor.end(editor, []));
+    Editor.insertText(editor, 'Could I use a clay pot?');
+  });
+  const kept = toPlainText(readStoredMsgDraft(forkDraftKey));
+  expect(kept).toContain('The fern needs shade.');
+  expect(kept).toContain('Could I use a clay pot?');
+});
+
+it('stores nothing when replacing a selection from an own line into an encrypted quote', async () => {
+  const { input, editor } = await askInComposer(true);
+  await act(async () => {
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: 'Keep the '.length },
+      focus: { path: [1, 0, 0], offset: 'The fern '.length },
     });
-    expect(input?.querySelector('blockquote')?.textContent).toBe(
-      QUOTE.replace(original, original.slice(0, offset) + typed + original.slice(offset)).replace(
-        '\n',
-        ''
-      )
-    );
-    const kept = readStoredMsgDraft(getRoomInputDraftKey(ME, ROOM, threadForkDraftId(REF)));
-    expect(toPlainText(kept).trim()).toBe(`Keep the unsent question\n> ${typed}`);
-  }
-);
+    Editor.insertText(editor, 'a new note ');
+  });
+  expect(input.textContent).toContain('a new note');
+  expect(input.textContent).toContain('needs shade.');
+  expect(localStorage.getItem(getMsgDraftStorageKey(forkDraftKey))).toBeNull();
+});
+
+it('stores ordinary text again after clearing the encrypted quote from the composer', async () => {
+  const { input, editor } = await askInComposer(true);
+  await act(async () => {
+    Transforms.select(editor, Editor.range(editor, []));
+    Transforms.delete(editor);
+    Editor.insertText(editor, 'Start over');
+  });
+  expect(input.querySelector('blockquote')).toBeNull();
+  expect(toPlainText(readStoredMsgDraft(forkDraftKey))).toBe('Start over');
+});
+
+it('keeps the edited note in memory while the encrypted quote remains', async () => {
+  const { input, editor } = await askInComposer(true);
+  expect(prepareAiTarget(editor, Editor.range(editor, [1, 0]))).toEqual({
+    problem: 'uneditable',
+  });
+  await act(async () => {
+    Transforms.select(editor, Editor.end(editor, []));
+    Editor.insertText(editor, 'rough note');
+    const range = Editor.range(editor, [editor.children.length - 1]);
+    const target = prepareAiTarget(editor, range);
+    if (target.problem) throw new Error(target.problem);
+    expect(target.text.context_before.trim()).toBe('Keep the unsent question');
+    applyAiText(editor, target.range, 'Clearer note');
+  });
+  expect(input.querySelector('blockquote')?.textContent).toBe(QUOTE.replace('\n', ''));
+  expect(input.textContent).toContain('Clearer note');
+  expect(localStorage.getItem(getMsgDraftStorageKey(forkDraftKey))).toBeNull();
+});

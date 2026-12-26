@@ -56,9 +56,9 @@ const isInlineElement = (element: CustomElement): boolean => INLINE_TYPES.has(el
 
 const isVoidElement = (element: CustomElement): boolean => VOID_BLOCK_TYPES.has(element.type);
 
-/** Sets up inline atoms and the marks that new text can inherit. */
+/** Teaches an editor which elements are inline and which are atomic (void). */
 export const withInlineElements = <T extends Editor>(editor: T): T => {
-  const { isInline, isVoid, markableVoid, getMarks } = editor;
+  const { isInline, isVoid, markableVoid } = editor;
   // eslint-disable-next-line no-param-reassign
   editor.isInline = (element) => isInlineElement(element) || isInline(element);
   // eslint-disable-next-line no-param-reassign
@@ -68,32 +68,6 @@ export const withInlineElements = <T extends Editor>(editor: T): T => {
     element.type === BlockType.Emoticon || element.type === BlockType.Mention
       ? true
       : markableVoid(element);
-
-  const withoutProvenance = (marks: Editor['marks']) => {
-    if (!marks?.fromEncryptedMessage) return marks;
-    const { fromEncryptedMessage: _source, ...format } = marks;
-    return format;
-  };
-  // Plain-text fragments inherit derived marks; rich fragments keep their own leaves.
-  // eslint-disable-next-line no-param-reassign
-  editor.getMarks = () => withoutProvenance(getMarks());
-
-  let pending = withoutProvenance(editor.marks);
-  // A non-null object (even {}) prevents Slate React's native DOM insertion and
-  // makes Slate insert a fresh text leaf instead of extending the quoted leaf.
-  Object.defineProperty(editor, 'marks', {
-    get() {
-      if (pending || !editor.selection) return pending;
-      const start = Range.start(editor.selection);
-      if (!Editor.hasPath(editor, start.path)) return null;
-      const [leaf] = Editor.leaf(editor, Editor.insertionPoint(editor, start));
-      const { text: _text, fromEncryptedMessage, ...format } = leaf;
-      return fromEncryptedMessage ? format : null;
-    },
-    set(next: Editor['marks']) {
-      pending = withoutProvenance(next);
-    },
-  });
   return editor;
 };
 

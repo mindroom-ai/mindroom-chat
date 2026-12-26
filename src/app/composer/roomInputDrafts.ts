@@ -163,13 +163,12 @@ const isElement = (node: unknown): boolean =>
 const asDraft = (stored: unknown): Descendant[] =>
   Array.isArray(stored) && stored.every(isElement) ? (stored as Descendant[]) : [];
 
-/** Keep event text in memory even if its draft is recovered under a different key. */
-const draftAtRest = (draft: Descendant[]): Descendant[] =>
-  draft.flatMap((node): Descendant[] => {
-    if (Text.isText(node)) return node.fromEncryptedMessage ? [] : [node];
-    const children = draftAtRest(node.children);
-    return children.length ? [{ ...node, children } as Descendant] : [];
-  });
+const hasEncryptedText = (node: Descendant): boolean =>
+  Text.isText(node) ? node.fromEncryptedMessage === true : node.children.some(hasEncryptedText);
+
+/** A draft with an encrypted quote lives only in memory, even under a different key. */
+const draftAtRest = (draft: Descendant[]): Descendant[] | undefined =>
+  draft.some(hasEncryptedText) ? undefined : draft;
 
 const isHomeAskDestination = (value: unknown): value is HomeAskDestination =>
   isRecord(value) &&
@@ -228,10 +227,11 @@ const createDraftEntryAtom = <TDestination>(
       const storage = getSafeLocalStorage();
       const draft = draftAtRest(entry.draft);
       const keepEntry =
-        draft.length > 0 || (entry.destination !== undefined && hasKeptFiles(draftKey));
-      if (keepEntry) setStorageItemSafe(storage, storageKey, JSON.stringify({ ...entry, draft }));
-      // An emptied draft leaves no entry. Where an empty draft goes is kept in memory alone.
-      else if (change.draft !== undefined || Object.keys(change).length === 0) {
+        Boolean(draft?.length) || (entry.destination !== undefined && hasKeptFiles(draftKey));
+      if (keepEntry)
+        setStorageItemSafe(storage, storageKey, JSON.stringify({ ...entry, draft: draft ?? [] }));
+      // Remove old text even when it is no longer safe to write this draft.
+      else if (!draft || change.draft !== undefined || Object.keys(change).length === 0) {
         removeStorageItemSafe(storage, storageKey);
       }
     }
@@ -288,7 +288,7 @@ const createBlockedCaptionAtom = (
         return;
       }
       const draft = draftAtRest(update);
-      const raw = draft.length ? JSON.stringify(draft) : null;
+      const raw = draft?.length ? JSON.stringify(draft) : null;
       const storage = getSafeLocalStorage();
       const saved =
         currentGeneration() &&
@@ -343,7 +343,7 @@ const createMsgDraftAtom = (
       set(writtenAtom, draft);
       if (getDraftGeneration(userId) !== generation) return;
       const kept = draftAtRest(draft);
-      writeStoredJson(storageKey, kept.length ? kept : undefined);
+      writeStoredJson(storageKey, kept?.length ? kept : undefined);
     }
   );
 };

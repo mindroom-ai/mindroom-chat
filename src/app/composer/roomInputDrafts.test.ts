@@ -8,6 +8,7 @@ import {
   threadViewVoiceComposersAtom,
   forgetComposerStateOfSession,
   getHomeAskDraftKey,
+  getMsgDraftStorageKey,
   getRoomInputDraftKey,
   getSpaceThreadsDraftKey,
   keepStagedFileNames,
@@ -19,6 +20,7 @@ import {
   getBlockedCaptionDraftKey,
   moveMessageDraft,
   readBlockedCaption,
+  readKeptFileNames,
   readStoredMsgDraft,
 } from './roomInputDrafts';
 import { composerOfferAtom, parkUploadDraft } from './uploadDraftOffers';
@@ -54,39 +56,75 @@ describe('message draft persistence', () => {
     expect(createStore().get(roomIdToMsgDraftAtomFamily(KEY))).toEqual(draft);
   });
 
-  it('keeps encrypted source text off disk after moving or parking a recovered draft', () => {
+  it('keeps the whole encrypted quote draft in memory after moving or parking it', () => {
     const store = createStore();
     const [userId, roomId, threadId] = ['@alice:example.org', '!room:example.org', '$thread'];
     const privateLine = {
       type: 'paragraph' as const,
       children: [{ text: 'Quoted event', fromEncryptedMessage: true as const }],
     };
-    const fragment = [privateLine, ...draft];
+    const fragment = [...draft, privateLine];
     const destination = getRoomInputDraftKey(userId, roomId, '$confirmed');
-    restoreTextToDraft(store, KEY, fragment);
+    const blocked = getBlockedCaptionDraftKey(destination);
+    for (const key of [KEY, destination, blocked])
+      store.set(roomIdToMsgDraftAtomFamily(key), draft);
+
+    restoreTextToDraft(store, KEY, [privateLine]);
+    expect(values.has(getMsgDraftStorageKey(KEY))).toBe(false);
     moveMessageDraft(store, userId, roomId, threadId, '$confirmed');
-    expect(store.get(roomIdToMsgDraftAtomFamily(destination))).toEqual(fragment);
-    expect(readStoredMsgDraft(destination)).toEqual(draft);
-    expect(readStoredMsgDraft(KEY)).toEqual([]);
+    expect(store.get(roomIdToMsgDraftAtomFamily(destination))).toEqual([...draft, ...fragment]);
+    expect(values.has(getMsgDraftStorageKey(destination))).toBe(false);
 
     parkUploadDraft(store, { key: destination, items: [], fragment });
-    expect(readBlockedCaption(store, destination)).toEqual(fragment);
-    expect(readStoredMsgDraft(getBlockedCaptionDraftKey(destination))).toEqual(draft);
+    expect(readBlockedCaption(store, destination)).toEqual([...draft, ...fragment]);
+    expect(values.has(getMsgDraftStorageKey(blocked))).toBe(false);
 
-    const roomlessKeys = [
-      getHomeAskDraftKey(userId),
-      getSpaceThreadsDraftKey(userId, 'all-threads'),
-    ];
-    for (const key of roomlessKeys) {
-      restoreTextToDraft(store, key, fragment);
-      expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(fragment);
-      expect(JSON.parse(values.get(`roomInputDraft:${key}`)!)).toMatchObject({ draft });
-    }
-    expect([...values.values()].join(' ')).not.toMatch(/Quoted event|fromEncryptedMessage/);
+    store.set(roomIdToMsgDraftAtomFamily(destination), draft);
+    expect(readStoredMsgDraft(destination)).toEqual(draft);
     expect(messageBody(fragment, false)).toContain('Quoted event');
     expect(toMatrixCustomHTML(fragment)).toContain('Quoted event');
     expect(toMatrixCustomHTML(fragment)).not.toContain('fromEncryptedMessage');
   });
+
+  it.each(['Home', 'All Threads'] as const)(
+    'keeps the %s destination with staged files, not text from the draft with an encrypted quote',
+    (surface) => {
+      const store = createStore();
+      const userId = '@staging:example.org';
+      const home = surface === 'Home';
+      const key = home
+        ? getHomeAskDraftKey(userId)
+        : getSpaceThreadsDraftKey(userId, 'all-threads');
+      const draftAtom = roomIdToMsgDraftAtomFamily(key);
+      const roomId = '!target:example.org';
+      const homeTarget = { agentId: '@helper:example.org', roomId };
+      if (home) store.set(homeAskDestinationAtomFamily(userId), homeTarget);
+      else store.set(spaceThreadsDestinationAtomFamily(key), roomId);
+      store.set(draftAtom, draft);
+      const fragment = [
+        ...draft,
+        {
+          type: 'paragraph' as const,
+          children: [{ text: 'Quoted event', fromEncryptedMessage: true as const }],
+        },
+      ];
+      store.set(draftAtom, fragment);
+      expect(values.has(getMsgDraftStorageKey(key))).toBe(false);
+      const file = new File(['test'], 'fern.txt', { type: 'text/plain' });
+      keepStagedFileNames(
+        key,
+        [{ file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } }],
+        store
+      );
+      store.set(draftAtom, fragment);
+      expect(store.get(draftAtom)).toEqual(fragment);
+      expect(JSON.parse(values.get(getMsgDraftStorageKey(key))!)).toEqual({
+        draft: [],
+        destination: home ? homeTarget : roomId,
+      });
+      expect(readKeptFileNames(key)).toEqual(['fern.txt']);
+    }
+  );
 
   it('removes a cleared draft from storage', () => {
     const store = createStore();

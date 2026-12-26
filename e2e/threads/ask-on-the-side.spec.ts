@@ -226,7 +226,7 @@ test('does not quote a redacted edit or original message', async ({ page }) => {
   expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
 });
 
-test('keeps only typed characters after reloading an encrypted fork', async ({ page }) => {
+test('keeps an encrypted fork draft in memory until reload', async ({ page }) => {
   test.setTimeout(240_000);
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${homeserver}`);
   const reader = await registerDisposableUser(`side_private_${Date.now().toString(36)}`, password);
@@ -238,8 +238,7 @@ test('keeps only typed characters after reloading an encrypted fork', async ({ p
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   await setRoomCompact(page, true);
 
-  const sendEncrypted = async (text: string) => {
-    await page.locator('[data-editable-name="RoomInput"]').fill(text);
+  const pressSend = async () => {
     const [response] = await Promise.all([
       page.waitForResponse(
         (r) => r.request().method() === 'PUT' && r.url().includes('/send/m.room.encrypted/'),
@@ -250,6 +249,14 @@ test('keeps only typed characters after reloading an encrypted fork', async ({ p
     expect(response.ok()).toBe(true);
     return ((await response.json()) as { event_id: string }).event_id;
   };
+  const sendEncrypted = async (text: string) => {
+    await page.locator('[data-editable-name="RoomInput"]').fill(text);
+    return pressSend();
+  };
+  const orchard = await sendEncrypted('Encrypted orchard plan');
+  await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === orchard);
+  await parent(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('threadId'));
   const root = await sendEncrypted('Encrypted greenhouse plan');
   await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === root);
   const secret = 'Rare orchid prefers fog.';
@@ -259,6 +266,10 @@ test('keeps only typed characters after reloading an encrypted fork', async ({ p
   await action(page).click({ timeout: 10_000 });
   const input = composer(parent(page));
   const quote = input.locator('blockquote');
+  const empty = async () => {
+    await expect(input.locator('p [data-slate-zero-width]')).toHaveCount(1);
+    await expect(input.locator('[data-slate-string]')).toHaveCount(0);
+  };
   await expect(quote).toHaveText(secret);
 
   await quote.evaluate((element) => {
@@ -268,27 +279,57 @@ test('keeps only typed characters after reloading an encrypted fork', async ({ p
   });
   await page.keyboard.type(' note');
   await expect(quote).toHaveText('Rare orchid note prefers fog.');
-  await page.keyboard.press('End');
-  await page.keyboard.type(' tail');
-  await expect(quote).toHaveText('Rare orchid note prefers fog. tail');
   await input.locator(':scope > p').last().click();
   await page.keyboard.type('Water tomorrow');
-  await expect(input).toHaveText('Rare orchid note prefers fog. tailWater tomorrow');
-  const stored = await page.evaluate(
-    (id) =>
-      Object.keys(localStorage)
-        .filter((key) => key.startsWith('roomInputDraft:') && key.includes(id))
-        .map((key) => localStorage.getItem(key))
-        .join(''),
-    roomId
-  );
-  expect(stored).toContain(' note');
-  expect(stored).toContain(' tail');
-  expect(stored).toContain('Water tomorrow');
-  expect(stored).not.toMatch(/Rare orchid|prefers fog/);
+  const draft = 'Rare orchid note prefers fog.Water tomorrow';
+  await expect(input).toHaveText(draft);
+  const stored = () =>
+    page.evaluate(
+      (id) =>
+        Object.keys(localStorage)
+          .filter((key) => key.startsWith('roomInputDraft:') && key.includes(id))
+          .map((key) => localStorage.getItem(key))
+          .join(''),
+      roomId
+    );
+  expect(await stored()).toBe('');
+
+  const showThread = async (id: string) => {
+    await page.getByRole('link', { name: 'Private greenhouse', exact: true }).click();
+    await expect(page).toHaveURL((url) => !url.searchParams.has('threadId'));
+    await page.locator(`[data-compact-room-view] [data-thread-root-id="${id}"]`).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === id);
+  };
+  const forkUrl = page.url();
+  await showThread(orchard);
+  await empty();
+  await input.fill('Check the orchard');
+  expect(await stored()).toContain('Check the orchard');
+  await page.goBack();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('threadId'));
+  await page.goBack();
+  await expect(page).toHaveURL(forkUrl);
+  await expect(input).toHaveText(draft);
+  expect(await stored()).not.toMatch(/Rare orchid|prefers fog|Water tomorrow/);
+
   await page.reload();
-  await expect(quote).toHaveText('note tail');
-  await expect(input).toHaveText('note tailWater tomorrow');
+  await expect(input).toBeVisible({ timeout: 90_000 });
+  await empty();
+  await expect(quote).toHaveCount(0);
+
+  // Sending a new encrypted quote must not affect the confirmed fork's next draft.
+  await showThread(root);
+  await expect(body(parent(page), reply)).toHaveText(secret);
+  await selectBody(body(parent(page), reply));
+  await action(page).click({ timeout: 10_000 });
+  await expect(quote).toHaveText(secret);
+  await input.locator(':scope > p').last().click();
+  await page.keyboard.type('Does it need daily misting?');
+  const sentFork = await pressSend();
+  await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === sentFork);
+  await empty();
+  await input.fill('An ordinary follow-up');
+  expect(await stored()).toContain('An ordinary follow-up');
 });
 
 test.describe('on a touch phone', () => {
@@ -310,6 +351,18 @@ test.describe('on a touch phone', () => {
       await expect(quote).toHaveText(streamText);
       await expect(side(page)).toHaveCount(0);
       await shot(page, `phone-${colorScheme}-after-ask`);
+      if (colorScheme === 'light') {
+        await test.step('unencrypted fork text and quote survive a reload', async () => {
+          const input = composer(parent(page));
+          await input.locator(':scope > p').last().click();
+          await page.keyboard.insertText(question);
+          await expect(input).toContainText(question);
+          await page.reload();
+          await expect(input).toBeVisible({ timeout: 90_000 });
+          await expect(quote).toHaveText(streamText);
+          await expect(input).toContainText(question);
+        });
+      }
     });
   }
 });
