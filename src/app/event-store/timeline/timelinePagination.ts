@@ -22,6 +22,9 @@ export type TimelineWindow = {
   awaitingAudits?: readonly MatrixEvent[];
   /** The one row beyond a live-linked window, if it stops just short of live. */
   after?: MatrixEvent;
+  /** Outside neighbors of pending boundaries; null means pending at the edge of the chain. */
+  beforePendingStart?: MatrixEvent | null;
+  afterPendingEnd?: MatrixEvent | null;
 };
 
 /** The linked chain the room view renders from, and the window of it that is mounted. */
@@ -105,6 +108,8 @@ export const sameTimelineWindow = (a: TimelineWindow, b: TimelineWindow): boolea
   a.followEnd === b.followEnd &&
   a.classic === b.classic &&
   a.after === b.after &&
+  a.beforePendingStart === b.beforePendingStart &&
+  a.afterPendingEnd === b.afterPendingEnd &&
   sameItems(a.anchors, b.anchors) &&
   sameItems(a.awaitingAudits ?? [], b.awaitingAudits ?? []);
 
@@ -118,14 +123,19 @@ export const anchorTimelineWindow = (
   range: TimelineRange,
   liveLinked: boolean,
   classic?: boolean
-): TimelineWindow => ({
-  anchors: rows.slice(range.start, range.end),
-  followEnd: isRoomTimelineAtLiveEnd(liveLinked, range.end >= rows.length),
-  after: isRoomTimelineAtLiveEnd(liveLinked, range.end === rows.length - 1)
-    ? rows[range.end]
-    : undefined,
-  classic: classic || undefined,
-});
+): TimelineWindow => {
+  const anchors = rows.slice(range.start, range.end);
+  return {
+    anchors,
+    followEnd: isRoomTimelineAtLiveEnd(liveLinked, range.end >= rows.length),
+    after: isRoomTimelineAtLiveEnd(liveLinked, range.end === rows.length - 1)
+      ? rows[range.end]
+      : undefined,
+    beforePendingStart: anchors[0]?.status ? (rows[range.start - 1] ?? null) : undefined,
+    afterPendingEnd: anchors.at(-1)?.status ? (rows[range.end] ?? null) : undefined,
+    classic: classic || undefined,
+  };
+};
 
 /** The row just beyond a live-linked window may leave before the next commit. */
 export const roomWindowFollowsEnd = (
@@ -151,7 +161,7 @@ export const resolveTimelineWindow = (
   limit: number,
   classic?: boolean
 ): TimelineRange => {
-  const { anchors } = window;
+  const { anchors, beforePendingStart, afterPendingEnd } = window;
   const latest = () => getLatestTimelineRange(rows.length, limit);
   if (!anchors.length || (classic && !window.classic)) return latest();
   const follows = roomWindowFollowsEnd(window, rows, liveLinked);
@@ -162,37 +172,39 @@ export const resolveTimelineWindow = (
   };
   const first = rows.indexOf(anchors[0]!);
   const last = follows ? rows.length - 1 : rows.indexOf(anchors.at(-1)!);
-  const pending = (row: MatrixEvent) => !!(row.status || row.getTxnId?.());
   if (
     first >= 0 &&
     last >= first &&
-    !pending(anchors[0]!) &&
-    (follows || !pending(anchors.at(-1)!))
+    beforePendingStart === undefined &&
+    (follows || afterPendingEnd === undefined)
   )
     return { start: withRevealedAudits(first), end: last + 1 };
 
   const byRef = new Map(rows.map((row, index) => [row, index]));
   const byId = new Map(rows.map((row, index) => [row.getId(), index]));
-  const survivors = anchors.flatMap((row) => {
+  const indexOf = (row: MatrixEvent) => {
     const id = row.getId();
-    const index = byRef.get(row) ?? (id === undefined ? undefined : byId.get(id));
+    return byRef.get(row) ?? (id === undefined ? undefined : byId.get(id));
+  };
+  const survivors = anchors.flatMap((row) => {
+    const index = indexOf(row);
     return index === undefined ? [] : [{ row, index }];
   });
   if (!survivors.length) return latest();
-  // An echoed boundary may no longer border the conversation. Keep walking inward
-  // until an edge still does, rather than following the moved row across a gap.
-  const edgeIndex = (edge: number, inward: 1 | -1) => {
-    let candidate = survivors[edge]!;
-    while (pending(candidate.row)) {
-      const next = survivors[edge + inward];
-      if (!next || candidate.index + inward === next.index) break;
-      candidate = next;
-      edge += inward;
-    }
-    return candidate.index;
+  // An echo can change ID without moving, and new visible rows can open a gap.
+  // Retire a pending edge only if it crossed a neighbor from the committed order.
+  const edgeIndex = (edge: 0 | -1, inward: 1 | -1, outside: MatrixEvent | null | undefined) => {
+    const { row, index } = survivors.at(edge)!;
+    const inside = survivors.at(edge + inward);
+    if (outside === undefined || row !== anchors.at(edge) || !inside) return index;
+    const outerIndex = outside ? indexOf(outside) : undefined;
+    const crossed =
+      (inside.index - index) * inward < 0 ||
+      (outerIndex !== undefined && (outerIndex - index) * inward > 0);
+    return crossed ? inside.index : index;
   };
-  const start = edgeIndex(0, 1);
-  const end = follows ? rows.length - 1 : edgeIndex(survivors.length - 1, -1);
+  const start = edgeIndex(0, 1, beforePendingStart);
+  const end = follows ? rows.length - 1 : edgeIndex(-1, -1, afterPendingEnd);
   return { start: withRevealedAudits(Math.min(start, end)), end: Math.max(start, end) + 1 };
 };
 

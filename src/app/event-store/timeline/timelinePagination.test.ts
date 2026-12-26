@@ -1,4 +1,4 @@
-import { Direction, MatrixEvent, type EventTimeline } from 'matrix-js-sdk';
+import { Direction, EventStatus, MatrixEvent, type EventTimeline } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   anchorTimelineWindow,
@@ -63,6 +63,26 @@ describe('timeline pagination helpers', () => {
       )
     ).toEqual(['$first', '$middle']);
   });
+
+  it.each([false, true])(
+    'keeps a stationary own-send anchor when an intervening row becomes visible (echo in batch: %s)',
+    (echoInBatch) => {
+      const old = makeEvent('$old');
+      const own = makeEvent(echoInBatch ? '~send' : '$own');
+      own.setTxnId('local-1');
+      if (echoInBatch) own.setStatus(EventStatus.SENDING);
+      const latest = makeEvent('$latest');
+      const window = anchorTimelineWindow([old, own, latest], { start: 1, end: 3 }, true);
+
+      if (echoInBatch) own.handleRemoteEcho({ event_id: '$own' });
+      const membership = new MatrixEvent({ type: 'm.room.member', event_id: '$membership' });
+      expect(shown([old, own, membership, latest], window)).toEqual([
+        '$own',
+        '$membership',
+        '$latest',
+      ]);
+    }
+  );
 
   it('does not import a detached context tail until the reader pages into it', () => {
     const window = anchorTimelineWindow(rows.slice(0, -1), { start: 1, end: 4 }, false);

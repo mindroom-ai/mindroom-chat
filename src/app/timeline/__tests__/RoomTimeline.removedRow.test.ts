@@ -346,7 +346,10 @@ describe('RoomTimeline rows that leave the room timeline', () => {
 
   it('keeps the conversation when a pending first anchor moves between linked segments', async () => {
     const earlier = makeEvents(8);
-    const pending = makeEvent('~sending', { ts: 6, isSending: true, txnId: 'local-1' });
+    const pending = Object.assign(
+      makeEvent('~sending', { ts: 6, isSending: true, txnId: 'local-1' }),
+      { status: EventStatus.SENDING }
+    );
     earlier.splice(5, 0, pending);
     const older = makeTimeline(earlier);
     const newer = makeEvents(5, '$new');
@@ -367,7 +370,7 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     expect(edges(renderer)).toEqual(['~sending', '$new4']);
     act(() => {
       removeFromTimeline(emit, room, older, pending);
-      Object.assign(pending, { getId: () => '$echo' });
+      Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
       newer.push(pending);
       emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
     });
@@ -387,7 +390,10 @@ describe('RoomTimeline rows that leave the room timeline', () => {
 
   it('keeps a historical window when its pending last row moves to the live tail', async () => {
     const events = makeEvents(260);
-    const pending = makeEvent('~sending', { ts: 80, isSending: true, txnId: 'local-1' });
+    const pending = Object.assign(
+      makeEvent('~sending', { ts: 80, isSending: true, txnId: 'local-1' }),
+      { status: EventStatus.SENDING }
+    );
     events.splice(80, 0, pending);
     const live = makeTimeline(events);
     const { renderer, room, emit } = await renderRoom(live);
@@ -398,7 +404,7 @@ describe('RoomTimeline rows that leave the room timeline', () => {
 
     act(() => {
       removeFromTimeline(emit, room, live, pending);
-      Object.assign(pending, { getId: () => '$echo', isSending: () => false });
+      Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
       events.push(pending);
       emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
     });
