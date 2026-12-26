@@ -234,7 +234,7 @@ describe('unread marker opening', () => {
     });
     let endMarkerOpening!: () => void;
     const Opening = ({ input }: { input: Options }) => {
-      endMarkerOpening = useRoomFocusScrollController(input);
+      ({ endMarkerOpening } = useRoomFocusScrollController(input));
       return null;
     };
     const renderer = render(<Opening input={options} />);
@@ -329,7 +329,7 @@ describe('unread marker opening', () => {
         virtualizerRef: { current: { scrollToIndex, cancelScroll: () => undefined } },
         rows: { getScrollElement, getRowElement, roomRowsRef: { current: rows } },
       });
-      const endMarkerOpening = useRoomFocusScrollController({
+      const { endMarkerOpening } = useRoomFocusScrollController({
         ...options,
         scrollToItem: jumps.scrollToItem,
         scrollToElement: jumps.scrollToElement,
@@ -875,6 +875,54 @@ describe('jump target in an open thread', () => {
     expect(cancelThreadBottomSettle).toHaveBeenCalledBefore(mocks.scrollToElement);
     expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('only hides rows during the virtual restore jump (lands: %s)', (lands) => {
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    const area = makeScrollArea();
+    const pending = { ...target, highlight: false, restoreOffset: -250 };
+    const threadTargets = makeTargets();
+    const coarseJump = vi.fn(() => true);
+    const { options, mocks } = setup(area, {
+      threadId: target.threadId,
+      threadTargets,
+      scrollThreadEventIntoView: coarseJump,
+      threadEventIndexMapRef: { current: new Map([[target.eventId, 3]]) },
+    });
+    function Restore({ tick }: { tick: number }) {
+      const { placingThreadRestore } = useRoomFocusScrollController({
+        ...options,
+        pendingThreadOpenTick: tick,
+      });
+      return <div hidden={placingThreadRestore} />;
+    }
+    const view = render(<Restore tick={0} />);
+    const hidden = () => view.root.findByType('div').props.hidden;
+    expect(hidden()).toBe(false);
+    threadTargets.getPending.mockReturnValue(pending);
+    act(() => view.update(<Restore tick={1} />));
+    expect(coarseJump).toHaveBeenCalledWith(target.eventId, 'start');
+    expect(hidden()).toBe(true);
+    threadTargets.getPending.mockReturnValue({ ...pending, attempts: 3 });
+    if (lands) {
+      area.append(firstRow(makeScrollArea(target.eventId)));
+      vi.spyOn(firstRow(area), 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 500, 400)
+      );
+      mocks.scrollToElement.mockImplementation(() => {
+        expect(hidden()).toBe(true);
+        return true;
+      });
+    }
+    act(() => view.update(<Restore tick={2} />));
+    expect(threadTargets.complete).toHaveBeenCalledWith(target.requestId, lands);
+    if (lands)
+      expect(mocks.scrollToElement).toHaveBeenCalledWith(firstRow(area), {
+        align: 'start',
+        behavior: 'instant',
+        offset: -250,
+      });
+    expect(hidden()).toBe(false);
   });
 
   it.each([

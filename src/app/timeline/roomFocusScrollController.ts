@@ -434,6 +434,8 @@ const useThreadJumpTarget = (o: Options) => {
     threadTimelineTick,
     threadTargets,
   } = o;
+  const [placingRestore, setPlacingRestore] = useState<number>();
+  const pending = threadTargets.getPending();
   useLayoutEffect(() => {
     if (!threadId) return;
     const target = threadTargets.getPending();
@@ -441,10 +443,12 @@ const useThreadJumpTarget = (o: Options) => {
     const { requestId, eventId, restoreOffset, align } = target;
     const startsAtTop = align === 'start' || restoreOffset !== undefined;
     if (restoreOffset !== undefined && threadUserScrolled) {
+      setPlacingRestore(undefined);
       threadTargets.complete(requestId, false);
       return;
     }
     if (target.threadId !== threadId) {
+      setPlacingRestore(undefined);
       threadTargets.discard(requestId);
       return;
     }
@@ -466,11 +470,14 @@ const useThreadJumpTarget = (o: Options) => {
       });
     }
     if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
+      setPlacingRestore(undefined);
       threadTargets.complete(requestId, !!row);
       return;
     }
-    if (startsAtTop) scrollThreadEventIntoView?.(eventId, 'start');
-    else scrollThreadEventIntoView?.(eventId);
+    if (startsAtTop) {
+      if (scrollThreadEventIntoView?.(eventId, 'start') && restoreOffset !== undefined)
+        setPlacingRestore(requestId);
+    } else scrollThreadEventIntoView?.(eventId);
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
@@ -487,6 +494,13 @@ const useThreadJumpTarget = (o: Options) => {
     threadTargets,
     threadTimelineTick,
   ]);
+  // A virtual jump to the row start is provisional, not a reading place to paint.
+  return (
+    !threadUserScrolled &&
+    pending?.threadId === threadId &&
+    pending?.requestId === placingRestore &&
+    placingRestore !== undefined
+  );
 };
 
 /** How many frames a smooth bottom pin may run before it is finished at once. */
@@ -698,12 +712,12 @@ export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControll
   // Before paint.
   const endMarkerOpening = useUnreadMarkerOpening(options);
   useRoomFocusJump(options);
-  useThreadJumpTarget(options);
+  const placingThreadRestore = useThreadJumpTarget(options);
   useBottomPinRequests(options, endMarkerOpening);
   // After paint.
   useReaderGestures(options, endMarkerOpening);
   useFocusIndexTracking(options);
   useEditedRowInView(options);
   useLiveEndAtBottom(options);
-  return endMarkerOpening;
+  return { endMarkerOpening, placingThreadRestore };
 };

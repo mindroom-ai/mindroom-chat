@@ -37,8 +37,6 @@ type Props = {
   trace?: ThreadViewportTrace;
   viewKey?: string;
   opensAtLatest?: boolean;
-  restoringPlace?: boolean;
-  readerScrolled?: boolean;
   rows?: MatrixEvent[];
   geometry: Geometry;
   tookOver?: boolean;
@@ -51,8 +49,6 @@ function Harness({
   trace,
   viewKey = '!room|$thread',
   opensAtLatest = true,
-  restoringPlace,
-  readerScrolled,
   rows = messages(21),
   geometry,
   tookOver = false,
@@ -62,8 +58,6 @@ function Harness({
     viewKey,
     trace,
     opensAtLatest,
-    restoringPlace,
-    readerScrolled,
     rows,
     scrollRef: { current: scrollArea(geometry) },
     readerTookOver: () => tookOver,
@@ -149,36 +143,6 @@ describe('useThreadOpeningReveal', () => {
     act(() => renderer?.update(<Stable rangeEnd={20} />));
     expect(shown.hidden).toBe(false);
     expect(lastMounted).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps the rows hidden until the saved place is applied', () => {
-    const beforeReveal = vi.fn();
-    const props = { opensAtLatest: false, beforeReveal };
-    render({ ...props, geometry: AT_TOP, restoringPlace: true });
-    expect(shown.hidden).toBe(true);
-    render({ ...props, geometry: AT_END, restoringPlace: true });
-    expect(shown.hidden).toBe(true);
-
-    render({ ...props, geometry: { ...AT_TOP, scrollTop: 430 }, restoringPlace: false });
-    expect(shown.hidden).toBe(false);
-    expect(beforeReveal).not.toHaveBeenCalled();
-  });
-
-  it('reveals an abandoned restore even if there are no rows yet', () => {
-    const props = { opensAtLatest: false, geometry: AT_TOP, rows: [] };
-    render({ ...props, restoringPlace: true });
-    expect(shown.hidden).toBe(true);
-    render({ ...props, restoringPlace: false });
-    expect(shown.hidden).toBe(false);
-  });
-
-  it.each(['scroll', 'timeout'])('reveals a pending restore on %s', (release) => {
-    const props = { opensAtLatest: false, geometry: AT_TOP, restoringPlace: true };
-    render(props);
-    expect(shown.hidden).toBe(true);
-    if (release === 'scroll') render({ ...props, readerScrolled: true });
-    else act(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
-    expect(shown.hidden).toBe(false);
   });
 
   it('shows the rows of a thread opened at a target event at once', () => {

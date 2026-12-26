@@ -1343,7 +1343,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
-  useRoomFocusScrollController({
+  const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     cancelThreadBottomSettle,
@@ -1382,8 +1382,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
-    // The restore target clears this in the layout effect that places the row.
-    restoringPlace: !!restore && !forkAt,
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1411,7 +1409,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
-    trace: forkAt ? undefined : renderTrace,
+    trace: openingTrace,
   });
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) => {
@@ -1612,6 +1610,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       turnFolds.openForEvent(id);
     },
     scrollToEvent: (id) => {
+      const target = session.targets.getPending();
+      if (target?.restoreOffset !== undefined) session.targets.complete(target.requestId, false);
       cancelThreadBottomSettle();
       return scrollThreadEventIntoView(id);
     },
@@ -1823,7 +1823,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }
       scroll={scroll}
       list={list}
-      hideRows={hideOpeningThreadRows}
+      hideRows={hideOpeningThreadRows || (!forkAt && placingThreadRestore)}
       threadConversationCost={threadConversationCost}
       imageSlideSource={imageSlideSource}
       feature={feature}
