@@ -7,7 +7,6 @@
  * account in again replaces its record instead of adding a second one; the Matrix device
  * of that login lives in `deviceId`.
  */
-import { sameDesktopAccount, type DesktopAccountIdentity } from '../../lib/desktopBridge';
 import {
   MINDROOM_SESSION_STORE_EVENT,
   MINDROOM_SESSION_STORE_KEY,
@@ -464,7 +463,7 @@ export const setActiveSession = (
 export const removeSession = (
   sessionId: string,
   storage?: SessionStorage,
-  accountsElsewhere: readonly DesktopAccountIdentity[] = []
+  isElsewhere: (session: StoredSession) => boolean = () => false
 ): SessionStore => {
   const current = getSessionStore(storage);
   if (!current.sessions.some((session) => session.sessionId === sessionId)) return current;
@@ -473,9 +472,7 @@ export const removeSession = (
   let { activeSessionId } = current;
   if (activeSessionId === sessionId) {
     activeSessionId = sessions
-      .filter(
-        (session) => !accountsElsewhere.some((account) => sameDesktopAccount(account, session))
-      )
+      .filter((session) => !isElsewhere(session))
       .sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0]?.sessionId;
   }
   const next: SessionStore = {

@@ -23,6 +23,7 @@ import {
 } from '../../matrix/session/sessions';
 import { clearAppOwnedCacheLocalStorage } from '../../lib/appOwnedStorage';
 import { getAppBasePath } from '../../lib/basePath';
+import { desktopAccountApp } from '../../lib/desktopBridge';
 import { meetingCapturePending } from '../../lib/meetingCaptureTypes';
 import { desktopBridge } from '../../lib/nativeShell';
 import { removeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
@@ -207,12 +208,11 @@ const removeSignedOutSession = async (sessionId: string) => {
   const profiles = desktopBridge()?.profiles;
   if (!profiles || getActiveSession()?.sessionId !== sessionId) return removeSession(sessionId);
   const list = await profiles.list().catch(() => undefined);
-  const elsewhere = list?.ok
-    ? list.value.profiles.flatMap(({ id, account }) =>
-        id !== profiles.currentId && account ? [account] : []
-      )
-    : undefined;
-  return removeSession(sessionId, undefined, elsewhere);
+  return removeSession(
+    sessionId,
+    undefined,
+    (session) => !!(list?.ok && desktopAccountApp(list.value.profiles, profiles.currentId, session))
+  );
 };
 
 // Removes the session from the registry then runs local-data teardown,

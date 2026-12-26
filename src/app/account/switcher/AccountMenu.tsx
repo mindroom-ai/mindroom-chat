@@ -165,7 +165,7 @@ function StatusRow({
   );
 }
 
-export function AccountMenuRow({
+function AccountMenuRow({
   name,
   userId,
   ...item

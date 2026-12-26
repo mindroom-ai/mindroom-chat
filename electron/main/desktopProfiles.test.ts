@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { aroundEach, expect, it, onTestFinished, vi } from 'vitest';
 import { APP_ORIGIN } from './bundleProtocol';
 import { createDesktopProfiles } from './desktopProfiles';
 import { atomicWrite, createProfileRegistry } from './profiles';
@@ -42,16 +42,19 @@ const writeProfiles = (...names: string[]) => {
   });
 };
 
-beforeEach(() => {
+aroundEach(async (runTest) => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-desktop-profiles-'));
-  registry = createProfileRegistry(root);
-  fs.mkdirSync(registry.dir);
-  writeProfiles('Work');
-});
-afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true });
-  ipcHandle.mockClear();
-  vi.useRealTimers();
+  try {
+    registry = createProfileRegistry(root);
+    fs.mkdirSync(registry.dir);
+    writeProfiles('Work');
+    await runTest();
+  } finally {
+    // Let onTestFinished close registered profile watchers before removing their directory.
+    fs.rmSync(root, { recursive: true, force: true });
+    ipcHandle.mockClear();
+    vi.useRealTimers();
+  }
 });
 
 it('keeps the last valid active identity when the refreshed registry omits it', () => {
@@ -181,27 +184,38 @@ it('reopens only the stopped secondary when another refuses to quit', async () =
   }
 });
 
-it('waits for the profile launch result before reporting success over IPC', async () => {
-  const launch = vi.fn(async () => {
-    throw new Error('AppImage not found');
-  });
-  const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
+function register(
+  activeId: string,
+  launch = vi.fn<(id: string, quit: boolean) => Promise<void>>().mockResolvedValue(undefined)
+) {
+  const desktop = createDesktopProfiles(registry, activeId, launch, vi.fn());
+  onTestFinished(desktop.close);
   const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
   const sender = {
     mainFrame: senderFrame,
     isDestroyed: () => false,
   } as unknown as Electron.WebContents;
-  try {
-    profiles.register(() => [sender]);
-    const [, open] = ipcHandle.mock.calls.find(([channel]) => channel === 'desktop:profiles-open')!;
-    await expect(open({ sender, senderFrame }, 'work')).resolves.toEqual({
-      ok: false,
-      code: 'INTERNAL_ERROR',
-    });
-    expect(launch).toHaveBeenCalledExactlyOnceWith('work', false);
-  } finally {
-    profiles.close();
-  }
+  ipcHandle.mockClear();
+  desktop.register(() => [sender]);
+  const handlers = new Map(ipcHandle.mock.calls);
+  return {
+    desktop,
+    launch,
+    invoke: (method: string, ...args: unknown[]) =>
+      handlers.get(`desktop:profiles-${method}`)!({ sender, senderFrame }, ...args),
+  };
+}
+
+it('waits for the profile launch result before reporting success over IPC', async () => {
+  const launch = vi
+    .fn<(id: string, quit: boolean) => Promise<void>>()
+    .mockRejectedValue(new Error('AppImage not found'));
+  const { invoke } = register('default', launch);
+  await expect(invoke('open', 'work')).resolves.toEqual({
+    ok: false,
+    code: 'INTERNAL_ERROR',
+  });
+  expect(launch).toHaveBeenCalledExactlyOnceWith('work', false);
 });
 
 it('rejects a missing staged image without changing the saved profile or its custom icon', async () => {
@@ -219,26 +233,12 @@ it('rejects a missing staged image without changing the saved profile or its cus
     ),
   });
   const previous = registry.read();
-  const profiles = createDesktopProfiles(registry, 'default', vi.fn(), vi.fn());
-  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
-  const sender = {
-    mainFrame: senderFrame,
-    isDestroyed: () => false,
-  } as unknown as Electron.WebContents;
-  try {
-    profiles.register(() => [sender]);
-    const [, save] = ipcHandle.mock.calls.find(([channel]) => channel === 'desktop:profiles-save')!;
-    await expect(
-      save(
-        { sender, senderFrame },
-        { id: 'work', name: 'Renamed', icon: { stageToken: 'a'.repeat(32) } }
-      )
-    ).resolves.toEqual({ ok: false, code: 'INVALID_IMAGE' });
-    expect(registry.read()).toEqual(previous);
-    expect(fs.readFileSync(file)).toEqual(png);
-  } finally {
-    profiles.close();
-  }
+  const { invoke } = register('default');
+  await expect(
+    invoke('save', { id: 'work', name: 'Renamed', icon: { stageToken: 'a'.repeat(32) } })
+  ).resolves.toEqual({ ok: false, code: 'INVALID_IMAGE' });
+  expect(registry.read()).toEqual(previous);
+  expect(fs.readFileSync(file)).toEqual(png);
 });
 
 it('keeps the staged image available to retry a failed registry write', async () => {
@@ -250,82 +250,41 @@ it('keeps the staged image available to retry a failed registry write', async ()
   const write = vi.spyOn(registry, 'write').mockImplementationOnce(() => {
     throw new Error('Disk full');
   });
-  const profiles = createDesktopProfiles(registry, 'default', vi.fn(), vi.fn());
-  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
-  const sender = {
-    mainFrame: senderFrame,
-    isDestroyed: () => false,
-  } as unknown as Electron.WebContents;
   try {
-    profiles.register(() => [sender]);
-    const [, save] = ipcHandle.mock.calls.find(([channel]) => channel === 'desktop:profiles-save')!;
-    const invoke = () => save({ sender, senderFrame }, { id: 'work', icon: { stageToken } });
-    await expect(invoke()).resolves.toEqual({ ok: false, code: 'INTERNAL_ERROR' });
+    const { invoke } = register('default');
+    const save = () => invoke('save', { id: 'work', icon: { stageToken } });
+    await expect(save()).resolves.toEqual({ ok: false, code: 'INTERNAL_ERROR' });
     expect(fs.readFileSync(staged, 'utf8')).toBe('staged PNG');
-    await expect(invoke()).resolves.toEqual({ ok: true, value: 'work' });
+    await expect(save()).resolves.toEqual({ ok: true, value: 'work' });
     expect(registry.read().profiles.find(({ id }) => id === 'work')?.icon).toMatchObject({
       kind: 'custom',
       fileName: expect.stringMatching(/^work-[a-f0-9]{16}\.png$/),
     });
     expect(fs.existsSync(staged)).toBe(false);
   } finally {
-    profiles.close();
     write.mockRestore();
   }
 });
 
 it('requires an unexpired gesture for deletion and only consumes it after parsing the ID', async () => {
   vi.useFakeTimers();
-  const profiles = createDesktopProfiles(registry, 'default', vi.fn(), vi.fn());
-  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
-  const owner = {
-    mainFrame: senderFrame,
-    isDestroyed: () => false,
-  } as unknown as Electron.WebContents;
-  try {
-    profiles.register(() => [owner]);
-    const [, remove] = ipcHandle.mock.calls.find(
-      ([channel]) => channel === 'desktop:profiles-remove'
-    )!;
-    const invoke = (id: string) => remove({ sender: owner, senderFrame }, id);
-    const noGesture = { ok: false, code: 'NO_USER_GESTURE' };
-    await expect(invoke('work')).resolves.toEqual(noGesture);
-    profiles.noteGesture();
-    vi.advanceTimersByTime(10_001);
-    await expect(invoke('work')).resolves.toEqual(noGesture);
-    expect(registry.read().profiles).toContainEqual(expect.objectContaining({ id: 'work' }));
+  const { desktop, invoke } = register('default');
+  const noGesture = { ok: false, code: 'NO_USER_GESTURE' };
+  await expect(invoke('remove', 'work')).resolves.toEqual(noGesture);
+  desktop.noteGesture();
+  vi.advanceTimersByTime(10_001);
+  await expect(invoke('remove', 'work')).resolves.toEqual(noGesture);
+  expect(registry.read().profiles).toContainEqual(expect.objectContaining({ id: 'work' }));
 
-    profiles.noteGesture();
-    await expect(invoke('../work')).resolves.toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
-    await expect(invoke('work')).resolves.toEqual({ ok: true, value: undefined });
-    expect(registry.read().profiles.map(({ id }) => id)).toEqual(['default']);
-    await expect(invoke('work')).resolves.toEqual(noGesture);
-  } finally {
-    profiles.close();
-  }
+  desktop.noteGesture();
+  await expect(invoke('remove', '../work')).resolves.toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
+  await expect(invoke('remove', 'work')).resolves.toEqual({ ok: true, value: undefined });
+  expect(registry.read().profiles.map(({ id }) => id)).toEqual(['default']);
+  await expect(invoke('remove', 'work')).resolves.toEqual(noGesture);
 });
 
 const studio = { userId: '@opal:matrix.example', baseUrl: 'https://matrix.example' };
 const ok = { ok: true, value: undefined };
-function register(activeId: string) {
-  const launch = vi.fn<(id: string, quit: boolean) => Promise<void>>().mockResolvedValue(undefined);
-  const desktop = createDesktopProfiles(registry, activeId, launch, vi.fn());
-  onTestFinished(desktop.close);
-  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
-  const sender = {
-    mainFrame: senderFrame,
-    isDestroyed: () => false,
-  } as unknown as Electron.WebContents;
-  ipcHandle.mockClear();
-  desktop.register(() => [sender]);
-  const handlers = new Map(ipcHandle.mock.calls);
-  return {
-    launch,
-    invoke: (method: string, ...args: unknown[]) =>
-      handlers.get(`desktop:profiles-${method}`)!({ sender, senderFrame }, ...args),
-  };
-}
-
 const openedFor = { ...studio, server: 'matrix.example' };
 const input = { ...openedFor, name: 'Opal' };
 

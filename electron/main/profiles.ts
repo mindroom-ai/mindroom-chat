@@ -15,6 +15,8 @@ export const PRIMARY_PROFILE = 'default';
 export const QUIT_PROFILE = '--mindroom-profile-quit';
 export const validProfileId = (id: unknown): id is string =>
   typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id);
+export const validProfileName = (name: unknown): name is string =>
+  typeof name === 'string' && !!name.trim() && name.length <= 80;
 export const validPreset = (preset: unknown): preset is (typeof DESKTOP_PROFILE_PRESETS)[number] =>
   DESKTOP_PROFILE_PRESETS.some((value) => value === preset);
 const bounded = (value: unknown, max: number): value is string =>
@@ -203,9 +205,7 @@ export function createProfileRegistry(primaryDir: string) {
         !record ||
         (record.id !== PRIMARY_PROFILE && !isSecondaryId(record.id)) ||
         ids.has(record.id) ||
-        typeof record.name !== 'string' ||
-        !record.name.trim() ||
-        record.name.length > 80 ||
+        !validProfileName(record.name) ||
         (record.account !== undefined && !validAccountIdentity(record.account)) ||
         (record.openedFor !== undefined && !validAccountLaunch(record.openedFor)) ||
         (record.openOnLaunch !== undefined && typeof record.openOnLaunch !== 'boolean') ||

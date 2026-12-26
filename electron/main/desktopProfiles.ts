@@ -21,6 +21,7 @@ import {
   validAccountLaunch,
   validPreset,
   validProfileId,
+  validProfileName,
   type ProfileRegistry,
 } from './profiles';
 
@@ -28,15 +29,13 @@ const GESTURE_WINDOW_MS = 10_000;
 const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
 const parseId = (args: unknown[]) =>
   args.length === 1 && validProfileId(args[0]) ? args[0] : undefined;
-const validName = (name: unknown): name is string =>
-  typeof name === 'string' && !!name.trim() && name.length <= 80;
 function parseOpenAccount([input, ...extra]: unknown[]):
   Parameters<DesktopProfilesBridge['openAccount']>[0] | undefined {
   if (extra.length || !validAccountLaunch(input)) return undefined;
   const { userId, baseUrl, server, name, iconPng } = input as Parameters<
     DesktopProfilesBridge['openAccount']
   >[0];
-  if (!validName(name) || (iconPng !== undefined && !(iconPng instanceof Uint8Array)))
+  if (!validProfileName(name) || (iconPng !== undefined && !(iconPng instanceof Uint8Array)))
     return undefined;
   return { userId, baseUrl, server, name: name.trim(), iconPng };
 }
@@ -50,7 +49,7 @@ function parseSave(args: unknown[]): DesktopProfileSave | undefined {
   const { id, name, icon, openOnLaunch } = args[0] as Partial<DesktopProfileSave>;
   if (
     (id !== undefined && !validProfileId(id)) ||
-    (name !== undefined && !validName(name)) ||
+    (name !== undefined && !validProfileName(name)) ||
     (openOnLaunch !== undefined && typeof openOnLaunch !== 'boolean')
   )
     return undefined;
