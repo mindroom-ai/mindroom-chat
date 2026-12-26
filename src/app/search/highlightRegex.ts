@@ -1,4 +1,4 @@
-import { createWholeWordRegex } from '../lib/regex';
+import { createWholeWordRegex } from './searchWords';
 
 /**
  * A case-insensitive pattern for search highlights, such as the words a server search matched,
