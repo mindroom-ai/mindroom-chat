@@ -896,15 +896,19 @@ function RoomContent() {
       },
       createParagraphElement(),
     ]);
-    // An overview's existing origin keeps its pane scope through the fork and first send.
-    const origin = overviewOrigin
-      ? resolveRecordedOverviewOrigin(
-          { mx: client, location, currentThreadId: threadId },
-          getActiveSession()?.sessionId
-        )?.target
-      : undefined;
-    const openFork = () => startFork({ ...ref, roomId: destination }, destination, origin);
-    if (!sideRoomId && secondFits && keepMain) keepMain(openFork);
+    const keep = !sideRoomId && secondFits ? keepMain : undefined;
+    const openFork = () => {
+      // Only a kept conversation needs its overview pane scope through the first send.
+      const origin =
+        overviewOrigin && (keep || sideRoomId)
+          ? resolveRecordedOverviewOrigin(
+              { mx: client, location, currentThreadId: threadId },
+              getActiveSession()?.sessionId
+            )?.target
+          : undefined;
+      startFork({ ...ref, roomId: destination }, destination, origin);
+    };
+    if (keep) keep(openFork);
     else openFork();
   };
   const secondSurface = shown?.id === 'thread';

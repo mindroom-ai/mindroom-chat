@@ -7,11 +7,21 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, redactEvent, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 
 const password = 'side-chat-test-password';
 const streamText = 'The fern needs shade.';
 const question = 'Which fern should go by the window?';
+const progress = ['Checking the soil.', 'Measuring the light.'];
+const edit = (id: string, body: string, status = 'streaming') => ({
+  msgtype: 'm.text',
+  body: `* ${body}`,
+  'm.relates_to': { rel_type: 'm.replace', event_id: id },
+  'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': status },
+});
+const shot = async (page: Page, name: string) => {
+  if (process.env.ASK_SIDE_SHOTS) await page.screenshot({ path: `a1-shots/${name}.png` });
+};
 const replyTo = (rootId: string, body: string) => ({
   msgtype: 'm.text',
   body,
@@ -32,9 +42,9 @@ const action = (page: Page) => page.getByRole('button', { name: 'Ask on the side
 const threadUrl = (roomId: string, rootId: string) =>
   `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`;
 
-test.use({ viewport: { width: 1600, height: 900 } });
+test.use({ viewport: { width: 1600, height: 900 }, colorScheme: 'light' });
 
-async function setup(page: Page) {
+async function setup(page: Page, withProgress = false) {
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${homeserver}`);
   const nonce = Math.random().toString(36).slice(2, 9);
   const owner = await registerDisposableUser(`side_${nonce}`, password);
@@ -47,7 +57,16 @@ async function setup(page: Page) {
   const send = (text: string) =>
     sendRoomMessage(homeserver, owner.accessToken, roomId, { msgtype: 'm.text', body: text });
   const rootId = await send('Plan the greenhouse layout');
-  const replyId = await sendRoomMessage(homeserver, agent.accessToken, roomId, {
+  const agentMessage = (content: Record<string, unknown>) =>
+    sendRoomMessage(homeserver, agent.accessToken, roomId, content);
+  const progressIds: string[] = [];
+  if (withProgress) {
+    for (const note of progress)
+      progressIds.push(
+        await agentMessage({ ...replyTo(rootId, note), 'io.mindroom.stream_status': 'completed' })
+      );
+  }
+  const replyId = await agentMessage({
     ...replyTo(rootId, streamText),
     'io.mindroom.stream_status': 'streaming',
   });
@@ -63,8 +82,9 @@ async function setup(page: Page) {
   return {
     rootId,
     replyId,
-    agentMessage: (content: Record<string, unknown>) =>
-      sendRoomMessage(homeserver, agent.accessToken, roomId, content),
+    progressIds,
+    agentMessage,
+    redact: (id: string) => redactEvent(homeserver, agent.accessToken, roomId, id),
   };
 }
 
@@ -98,14 +118,18 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   const streaming = body(parent(page), replyId);
   await row(parent(page), replyId).focus();
   await selectBody(streaming);
-  const growing = 'The fern needs shade. It also likes humidity.';
-  await agentMessage({
-    msgtype: 'm.text',
-    body: `* ${growing}`,
-    'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
-    'm.new_content': { msgtype: 'm.text', body: growing, 'io.mindroom.stream_status': 'streaming' },
-  });
   const askAction = action(page);
+  await expect(askAction).toBeVisible();
+  await shot(page, 'desktop-light-action');
+  if (process.env.ASK_SIDE_SHOTS) {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(page.locator('[data-theme-kind="dark"]').first()).toBeVisible();
+    await shot(page, 'desktop-dark-action');
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+  const growing = 'The fern needs shade. It also likes humidity.';
+  await agentMessage(edit(replyId, growing));
+  await expect(streaming).toHaveText(growing);
   await expect(askAction).toBeVisible();
   for (let tab = 0; tab < 12; tab += 1) {
     await page.keyboard.press('Tab');
@@ -121,6 +145,11 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   await expect(ask).toBeFocused();
   await expect(composer(side(page))).toHaveText('Keep this parent draft');
   await expect(body(side(page), replyId)).toHaveText(growing);
+  const finished = `${growing} Keep it away from the heater.`;
+  await agentMessage(edit(replyId, finished, 'completed'));
+  await expect(body(side(page), replyId)).toHaveText(finished);
+  await expect(ask.locator('blockquote')).toHaveText(streamText);
+  await shot(page, 'desktop-after-ask');
 
   const sent = page.waitForResponse(
     (response) =>
@@ -142,6 +171,66 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   await expect(body(parent(page), answerId)).toHaveText(answer);
   await expect(body(side(page), answerId)).toHaveCount(0);
   await side(page).getByRole('button', { name: 'Swap sides' }).click();
-  await expect(body(parent(page), replyId)).toHaveText(growing);
+  await expect(body(parent(page), replyId)).toHaveText(finished);
   await expect(body(side(page), answerId)).toHaveText(answer);
+});
+
+test('keeps the quote through an automatic fold and a keyboard close', async ({ page }) => {
+  test.setTimeout(240_000);
+  const { replyId, progressIds, agentMessage } = await setup(page, true);
+  const note = body(parent(page), progressIds[0]!);
+  const disclosure = page.locator('[data-turn-break]').getByRole('button');
+  await selectBody(note);
+  await expect(action(page)).toBeVisible();
+  await agentMessage(edit(replyId, streamText, 'completed'));
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(note).toHaveCount(0);
+  await expect(action(page)).toBeVisible();
+
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await selectBody(note);
+  await expect(action(page)).toBeVisible();
+  await disclosure.press('Enter');
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(note).toHaveCount(0);
+  await action(page).click({ timeout: 10_000 });
+  await expect(composer(parent(page)).locator('blockquote')).toHaveText(progress[0]!);
+});
+
+test('does not quote a redacted message', async ({ page }) => {
+  test.setTimeout(240_000);
+  const { replyId, redact } = await setup(page);
+  const reply = body(parent(page), replyId);
+  await selectBody(reply);
+  await expect(action(page)).toBeVisible();
+  await redact(replyId);
+  await expect(reply).toHaveCount(0);
+  await action(page).click({ timeout: 10_000 });
+  await expect(action(page)).toHaveCount(0);
+  await expect(composer(parent(page)).locator('blockquote')).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
+});
+
+test.describe('on a touch phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`taps the docked action after native selection clears (${colorScheme})`, async ({
+      page,
+    }) => {
+      test.setTimeout(240_000);
+      await page.emulateMedia({ colorScheme });
+      const { replyId } = await setup(page);
+      await selectBody(body(parent(page), replyId));
+      await expect(action(page)).toBeVisible();
+      await shot(page, `phone-${colorScheme}-action`);
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await expect(action(page)).toBeVisible();
+      await action(page).tap({ timeout: 10_000 });
+      const quote = composer(parent(page)).locator('blockquote');
+      await expect(quote).toHaveText(streamText);
+      await expect(side(page)).toHaveCount(0);
+      await shot(page, `phone-${colorScheme}-after-ask`);
+    });
+  }
 });
