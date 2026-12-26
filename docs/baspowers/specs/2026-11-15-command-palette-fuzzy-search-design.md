@@ -99,16 +99,19 @@ The first search costs about what it did; it is paid again whenever a list chang
 | inside a word                              | `room` for mindroom-dev                                   | all (three letters or more outside names) |
 | a typo                                     | `markdwon` for Markdown, `jhon` for John                  | all                                       |
 | an abbreviation                            | `engplat` for Engineering Platform, `crm` for Create Room | names                                     |
+| a field word that shortens the typed word  | `camera` for Cam in `camera config`                       | thread titles only                        |
 
 - "Names" are the fields a row is called by: a room's name, a person's display name and user name, an action's title. The other fields (topic, alias, parent spaces, search words, description, tags, room of a thread, user ID) and a thread's title, which is a sentence, take no initials and no abbreviations.
 - **Typos.** The first letter must be right. A word of up to three letters takes no typo. A word of four letters takes two neighboring letters swapped (`jhon`), nothing else. A word of five to eight letters takes one typo, and one of nine or more takes two; a typo is a letter that is wrong, missing or extra, or two neighbors swapped. The typed word is compared with a whole word of the field; from seven letters on also with the start of a longer word, so a typo does not hide the row while the word is still being typed. A word of more than 64 letters is pasted, not typed: it takes no typo and is no abbreviation, and matches where a field holds it.
 - **Abbreviations.** Three letters or more: the starts of words that follow each other, each as far as it was typed (`engplat`, `opset`). No word is passed over, and the last word may leave letters out once (`crm`: `C`reate `R`oo`m`).
+- **Shortened title words.** If no field matches a typed word normally, the longest thread title word that is a prefix of it matches. It must have at least four letters for a one-word search or three otherwise. This does not match quoted searches or count as matching the typed phrase.
 - **Tags.** An action row's tag (the page of a choice, `Settings` on a setting) matches a typed word only beside another word that matches the row itself: `theme dracula` finds the Dracula theme, and `theme` alone lists the Theme page, not every theme.
 - A person's user name counts without MindRoom's agent prefix, and typed text may carry it (`mindroom_code` finds Code), so `mind` and `room` list no agent. A leading `@` is dropped.
 
 ### Order
 
 - A row's score is the mean over the typed words of the way each word matches best, where a match in a field that is not a name counts for a share of its value (an action's search words, a thread's tags and a room's alias 0.7, a person's user name 0.8, the rest 0.5). Typed text that a field holds as a whole, in order, counts as that one match where that is better.
+- Threads that rely on a shortened title word go below all normally matching threads and receive the lowest section grade if they lead Threads.
 - Rows that match the same way keep, as before: the row's boost (an unread room, an open direct chat), then its rank (a room's activity, an action's rank). After those, the detail of the match: the word the typed text covers more of, and the word nearer the field's start. Then the ID.
 - So a word many rows hold lists the rows with the highest rank first (`room`: Create Room, Mark Current Room Read, Copy Current Room Link), and a row named by the text goes above all of them (`archived`: the Archived Rooms setting).
 - Actions, settings and page choices are one list ranked together. On All its three rows are the best of them: `dark` puts the Dark theme, whose name it is, above the Theme page, which has it as a search word; `room` shows three actions, and the Archived Rooms setting on the Actions tab.

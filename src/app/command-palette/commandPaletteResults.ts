@@ -26,6 +26,7 @@ export type CommandPaletteLocalSection = {
   items: ExecutableCommandPaletteItem[];
   /** The best phrase tier of a row's name, 0 without one. */
   phrase: number;
+  shortened: ReadonlySet<string>;
   /** By row ID. */
   marks: ReadonlyMap<string, CommandPaletteMarks>;
 };
@@ -108,11 +109,12 @@ const matchSection = (
 /**
  * How well a section's first row matches: an exact name, then an exact scoped command, then a
  * name that holds the typed phrase, then a word-start or initials match, then a substring or
- * typo, then an abbreviation. A section without rows comes last.
+ * typo, an abbreviation, then a shortened title. A section without rows comes last.
  */
 const gradeOf = (matches: readonly CommandPaletteMatch<ExecutableCommandPaletteItem>[]): number => {
   const first = matches[0];
-  if (!first) return -1;
+  if (!first) return -2;
+  if (first.shortened) return -1;
   const { item, score, phrase } = first;
   // The localized All threads command takes precedence over a room or thread of that name.
   if (score >= MATCH_SCORE.exact) return item.id === 'go-threads' ? 5 : 4;
@@ -162,6 +164,7 @@ export const getCommandPaletteLocalSections = (
     .map(({ id, matches }) => ({
       id,
       items: matches.map(({ item }) => item),
+      shortened: new Set(matches.filter((match) => match.shortened).map(({ item }) => item.id)),
       phrase: Math.max(0, ...matches.map(({ phrase = 0 }) => phrase)),
       marks: new Map(matches.map(({ item, marks }) => [item.id, marks])),
     }));

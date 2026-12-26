@@ -297,6 +297,46 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'dialog')).toEqual(['$dialog']);
   });
 
+  it.each(['camera config', 'config camera'])('marks the longest title words for %s', (query) => {
+    const [match] = matchCommandPaletteSection({
+      items: [thread('$sheet', 'Cam conf Came sheet')],
+      query,
+      config: commandPaletteSearchConfig.threads,
+    });
+    expect(match?.phrase).toBe(0);
+    expect(
+      match?.marks.summaryText?.map(([start, end]) => match.item.summaryText.slice(start, end))
+    ).toEqual(['conf', 'Came']);
+  });
+
+  it('ranks a title with one shortened word below normal matches in other fields', () => {
+    const items = [
+      thread('$short', 'Cam config sheet', { boost: 100 }),
+      thread('$normal', 'Weekly notes', { participantNames: ['Cameras', 'Config'] }),
+      thread('$both', 'Cam config sheet', { roomName: 'Cameras' }),
+    ];
+    expect(searchThreads(items, 'camera config')).toEqual(['$both', '$normal', '$short']);
+  });
+
+  it('limits shortened words to unquoted title searches and requires every typed word', () => {
+    const items = [
+      thread('$three', 'Cam conf sheet'),
+      thread('$four', 'Came sheet'),
+      thread('$room', 'Config sheet', { roomName: 'Came' }),
+      thread('$tag', 'Config sheet', { tags: ['Came'], participantNames: ['Came'] }),
+    ];
+    expect(searchThreads(items, 'camera')).toEqual(['$four']);
+    expect(searchThreads(items, 'camera config')).toEqual(['$three']);
+    expect(searchThreads(items, '"camera config"')).toEqual([]);
+    expect(searchThreads(items, 'camera "sheet"')).toEqual([]);
+  });
+
+  it('matches generated thread labels normally, but not as shortened titles', () => {
+    const items = [thread('$fallback', 'Thread in Conf', { isFallbackSummary: true })];
+    expect(searchThreads(items, 'thread conf')).toEqual(['$fallback']);
+    expect(searchThreads(items, 'configuration')).toEqual([]);
+  });
+
   it('ranks recent and unresolved threads ahead of older or pinned resolved ones', () => {
     const entry = (
       id: string,

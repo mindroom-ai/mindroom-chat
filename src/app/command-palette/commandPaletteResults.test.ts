@@ -88,6 +88,25 @@ describe('getCommandPaletteLocalSections', () => {
     expect(sections('dark').map(([id]) => id)).toEqual(['actions', 'threads', 'rooms', 'users']);
   });
 
+  it.each([
+    ['homebridge', 'Home setup', 'rooms'],
+    ['createroom', 'Create checklist', 'actions'],
+    ['marastone', 'Mara notes', 'users'],
+  ])('ranks a normal abbreviation above a shortened thread for %s', (query, title, section) => {
+    const source = {
+      ...SOURCE,
+      rooms: [room('bridge', 'Home Bridge')],
+      actions: [action('create', 'Create Room')],
+      getUsers: () => [user('mara', 'Mara Stone')],
+      threads: [thread('shortened', title)],
+    };
+    expect(
+      sections(query, 'all', source)
+        .slice(0, 2)
+        .map(([id]) => id)
+    ).toEqual([section, 'threads']);
+  });
+
   it('puts a name that holds the phrase above names that only hold its words on All', () => {
     const source = {
       ...SOURCE,

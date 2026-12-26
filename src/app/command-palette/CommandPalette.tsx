@@ -331,6 +331,7 @@ export function CommandPalette({
     () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
     [pageId, source, tab, parsed]
   );
+  const shortened = localSections.find(({ id }) => id === 'threads')?.shortened;
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
   const hold = (
@@ -344,7 +345,13 @@ export function CommandPalette({
       shown,
       ranked,
       limit,
-      (row) => (cursor.interacted ? 0 : phraseTier(row)),
+      (row) => {
+        if (cursor.interacted) return 0;
+        if (id !== 'threads' || !shortened?.size) return phraseTier(row);
+        // Whole-word history titles lead the shortened tail; weaker hits follow it.
+        const tier = row.recallRank?.tier ?? 0;
+        return shortened.has(row.id) ? 1 : tier >= 3 ? tier : 0;
+      },
       grow
     );
     const ids = rows.map((row) => row.id);
@@ -393,10 +400,12 @@ export function CommandPalette({
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
     const extra = (recall?.items ?? []).filter(({ id }) => !listed.has(id));
     if (tab === 'threads') {
-      const rows = hold('threads', extra, 20);
-      if (!rows.length) return sections;
       const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
-      return [{ ...threads, items: [...threads.items, ...rows] }];
+      const end = threads.items.length - (shortened?.size ?? 0);
+      const tail = threads.items.slice(end);
+      const rows = hold('threads', tail.concat(extra), 20 + tail.length);
+      if (!rows.length) return sections;
+      return [{ ...threads, items: threads.items.slice(0, end).concat(rows) }];
     }
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
@@ -463,7 +472,10 @@ export function CommandPalette({
       ? rowIds.indexOf(cursor.id)
       : visibleItems.findIndex(({ kind }) => kind !== 'search-page' || visibleItems.length === 1);
   const selectedItem = visibleItems[selectedIndex];
-  const target = cursor.id ?? (selectedItem?.kind === 'search-page' ? undefined : selectedItem?.id);
+  const pendingShortened = !ready && selectedItem && shortened?.has(selectedItem.id);
+  const target =
+    cursor.id ??
+    (selectedItem?.kind === 'search-page' || pendingShortened ? undefined : selectedItem?.id);
   const index = selectedIndex < 0 ? cursor.index : selectedIndex;
   if (
     pin &&

@@ -22,7 +22,7 @@ export type PreparedText = {
 /**
  * The scores that mean something on their own: `exact` is a field that is the typed word, from
  * `strong` up the word is the start of a word of the field or its initials, and from `close` up
- * the field holds the word or a typo of it. Below that the word only abbreviates the field.
+ * the field holds the word or a typo of it. Below that one word only abbreviates the other.
  */
 export const MATCH_SCORE = { exact: 100, strong: 56, close: 28 } as const;
 
@@ -46,6 +46,7 @@ const SCORE = {
   typoWholeWord: 5,
   secondTypo: 4,
   abbreviation: 16,
+  shortened: 8,
 } as const;
 
 // What tells two matches of one way apart.
@@ -649,4 +650,27 @@ export const matchWord = (
     (word.length >= SWAP_LENGTH ? findTypo(word, field) : undefined) ??
     (name ? findAbbreviation(word, field) : undefined)
   );
+};
+
+/** The longest whole segment of `field` that is shorter than and starts the typed word. */
+export const matchShortenedWord = (
+  word: string,
+  { text, flags, starts, initials }: PreparedText,
+  minimum: number
+): WordMatch | undefined => {
+  const first = word.charAt(0);
+  if (word.length <= minimum || !initials.includes(first)) return undefined;
+  let from = 0;
+  let length = minimum - 1;
+  for (const start of starts) {
+    if (text.charAt(start) !== first) continue;
+    const end = endOfSegment(flags, start);
+    if (end - start <= length || end - start >= word.length) continue;
+    const segment = text.slice(start, end);
+    if (!word.startsWith(segment) || (segment.match(/\p{L}/gu)?.length ?? 0) < minimum) continue;
+    from = start;
+    length = end - start;
+  }
+  if (length < minimum) return undefined;
+  return { score: SCORE.shortened, detail: length / word.length, ranges: [[from, from + length]] };
 };

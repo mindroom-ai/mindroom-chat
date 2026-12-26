@@ -8,6 +8,7 @@ import {
 import {
   MATCH_SCORE,
   foldText,
+  matchShortenedWord,
   matchWord,
   originalRanges,
   prepareText,
@@ -43,6 +44,7 @@ export type CommandPaletteSearchField<T> = {
   weight: number;
   /** What a row is called by: it also matches by initials and by abbreviation. */
   name?: boolean;
+  shortenedWords?: (item: T) => boolean;
   /**
    * What a row belongs to, such as its page: it matches a typed word only beside another word
    * that matches one of the row's other fields, so typing it alone does not list every such row.
@@ -66,7 +68,7 @@ export type CommandPaletteSearchConfig<T> = {
 /** What matched in a row, by field key: ranges of the field's text as written. */
 export type CommandPaletteMarks = Readonly<Record<string, readonly TextRange[]>>;
 
-type MatchedRow<T> = { item: T; score: number; phrase?: number };
+type MatchedRow<T> = { item: T; score: number; phrase?: number; shortened?: boolean };
 
 /**
  * A row that matches typed text: the way it matches as a score (0 without text; the scores of
@@ -190,8 +192,13 @@ export const commandPaletteSearchConfig = {
   } satisfies CommandPaletteSearchConfig<CommandPaletteUserItem>,
   threads: {
     fields: [
-      // A thread's title is a sentence: its words are found, not its initials.
-      { key: 'summaryText', get: (item) => item.summaryText, weight: 1 },
+      {
+        key: 'summaryText',
+        get: (item) => item.summaryText,
+        weight: 1,
+        // Only real titles can match shortened words, and no summary takes initials.
+        shortenedWords: (item) => !item.isFallbackSummary,
+      },
       { key: 'tags', get: (item) => item.tags, weight: 0.7 },
       { key: 'roomName', get: (item) => item.roomName, weight: 0.5 },
       { key: 'participantNames', get: (item) => item.participantNames, weight: 0.5 },
@@ -212,7 +219,7 @@ type RowText = {
   written?: string;
 };
 
-type Row<T> = { item: T; texts: RowText[] };
+type Row<T> = { item: T; texts: RowText[]; shortened?: RowText };
 
 // The prepared rows of a list, by the list and the fields it is searched by, for as long as the
 // list keeps its identity.
@@ -223,10 +230,10 @@ const prepareRows = <T>(
   fields: readonly CommandPaletteSearchField<T>[]
 ): Row<T>[] =>
   items.map((item) => {
-    const texts: RowText[] = [];
+    const row: Row<T> = { item, texts: [] };
     const add = (field: CommandPaletteSearchField<T>, written: string, single: boolean) => {
       if (!written) return;
-      texts.push({
+      const text: RowText = {
         key: field.key,
         weight: field.weight,
         name: !!field.name,
@@ -234,14 +241,16 @@ const prepareRows = <T>(
         shortest: field.shortest ?? 0,
         prepared: prepareText(written),
         written: single ? written : undefined,
-      });
+      };
+      row.texts.push(text);
+      if (field.shortenedWords?.(item)) row.shortened = text;
     };
     fields.forEach((field) => {
       const value = field.get(item);
       if (typeof value === 'string') add(field, value, true);
       else value?.forEach((entry) => add(field, entry, false));
     });
-    return { item, texts };
+    return row;
   });
 
 const getRows = <T>(
@@ -285,10 +294,11 @@ const findBest = (word: string, texts: readonly RowText[], own = false): Found |
 type Scored<T> = MatchedRow<T> & { detail: number; found: Found[]; index: number };
 
 const scoreRow = <T>(
-  { item, texts }: Row<T>,
+  { item, texts, shortened }: Row<T>,
   index: number,
   words: readonly string[],
-  phrase: string | undefined
+  phrase: string | undefined,
+  minShortenedLength: number
 ): Scored<T> | undefined => {
   const phraseMatch = (match: Found): Scored<T> => ({
     item,
@@ -308,8 +318,16 @@ const scoreRow = <T>(
     if (exact) return phraseMatch(exact);
   }
   const found: Found[] = [];
+  let usedShortened = false;
   for (const word of words) {
-    const best = findBest(word, texts);
+    let best = findBest(word, texts);
+    if (!best && shortened && minShortenedLength) {
+      const match = matchShortenedWord(word, shortened.prepared, minShortenedLength);
+      if (match) {
+        usedShortened = true;
+        best = { text: shortened, ...match };
+      }
+    }
     if (!best) return undefined;
     found.push(best);
   }
@@ -326,12 +344,13 @@ const scoreRow = <T>(
   const mean = (part: (entry: Found) => number): number =>
     found.reduce((sum, entry) => sum + part(entry), 0) / found.length;
   const score = mean((entry) => entry.score);
-  if (phrase) {
+  if (phrase && !usedShortened) {
     // The typed words together, in order, in one field.
     const whole = findBest(phrase, texts, true);
     if (whole && whole.score >= score) return phraseMatch(whole);
   }
-  return { item, score, detail: mean((entry) => entry.detail), found, index };
+  const detail = mean((entry) => entry.detail);
+  return { item, score, detail, found, index, shortened: usedShortened };
 };
 
 const marksOf = (found: readonly Found[]): CommandPaletteMarks => {
@@ -359,9 +378,11 @@ const typedWords = (query: string, word: ((word: string) => string) | undefined)
 
 /**
  * The rows of a list that match typed text, best first, up to the list's limit. Every typed word
- * has to match one of a row's fields. A row's score is the mean of the ways its words match
- * best, each weighted by its field, or the way the typed text matches as a whole where a field
- * holds it so. Whole literal phrases lead, then ones whose last word is still being typed. Ties
+ * has to match one of a row's fields. As a last resort for an unquoted search, a thread title can
+ * hold a shorter prefix of each word (at least three letters, or four for a single typed word).
+ * A row's score is the mean of the ways its words match best, each weighted by its field, or the
+ * way the typed text matches as a whole where a field holds it so. Whole literal phrases lead,
+ * then ones whose last word is still being typed. Rows that need a shortened word go last. Ties
  * in each group are broken by boost, rank, match detail (the share of a word that was typed, the
  * words before it), then ID.
  * Without text: the rows by rank, boost and ID, with score 0 and no marks. `ordered` changes
@@ -396,6 +417,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   }
 
   const phrase = words.length > 1 ? words.join(' ') : undefined;
+  const minShortenedLength = literal.strict ? 0 : phrase ? 3 : 4;
   const phraseQuery = literal.strict ? { ...literal, required: [] } : literal;
   // Only what a row is called by leads, so a room's name does not lift every thread in it.
   const phraseTier = ({ context, weight, written, prepared }: RowText) => {
@@ -411,14 +433,17 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
       !row.texts.some(({ written, prepared }) => recallTextTier(literal, written ?? prepared.text))
     )
       return;
-    const result = scoreRow(row, index, words, phrase);
-    if (result) scored.push({ ...result, phrase: Math.max(...row.texts.map(phraseTier)) });
-    else if (ordered) unmatched.push(row.item);
+    const result = scoreRow(row, index, words, phrase, minShortenedLength);
+    if (result) {
+      result.phrase = result.shortened ? 0 : Math.max(...row.texts.map(phraseTier));
+      scored.push(result);
+    } else if (ordered) unmatched.push(row.item);
   });
 
   return scored
     .sort(
       (left, right) =>
+        Number(!!left.shortened) - Number(!!right.shortened) ||
         (right.phrase ?? 0) - (left.phrase ?? 0) ||
         right.score - left.score ||
         (right.item.boost ?? 0) - (left.item.boost ?? 0) ||
@@ -427,11 +452,12 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
         (ordered ? left.index - right.index : compareId(left.item.id, right.item.id))
     )
     .slice(0, config.limit)
-    .map<CommandPaletteMatch<T>>(({ item, score, found, phrase }) => ({
+    .map<CommandPaletteMatch<T>>(({ item, score, found, phrase, shortened }) => ({
       item,
       score,
       marks: marksOf(found),
       phrase,
+      shortened,
     }))
     .concat(unmatched.map(unmarked))
     .slice(0, config.limit);
