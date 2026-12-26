@@ -5,6 +5,7 @@ import type { RecallQuery } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
+import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';
 import type { CommandPaletteMessages } from './useCommandPaletteMessages';
 import type { CommandPalettePeople } from './useCommandPalettePeople';
 
@@ -717,21 +718,16 @@ describe('CommandPalette', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
+  const serverTitle = 'Harbor checklist';
+  const localExcerpt = 'Notes from the pier';
   it.each([
-    [
-      'uses the server thread for a local room hit',
-      undefined,
-      'Harbor checklist',
-      'Harbor checklist',
-    ],
+    ['uses the server thread for a local room hit', undefined, serverTitle, serverTitle],
     ['uses an untitled server thread for a local room hit', undefined, '', 'Thread'],
-    [
-      'uses the server title for an untitled local thread',
-      '',
-      'Harbor checklist',
-      'Harbor checklist',
-    ],
-    ['keeps a titled local thread', 'Local checklist', 'Harbor checklist', 'Local checklist'],
+    ['uses the server title for an untitled local thread', '', serverTitle, serverTitle],
+    ['uses the server title over a local excerpt', localExcerpt, serverTitle, serverTitle],
+    ['keeps the local row when both labels are empty', '', '', 'Thread'],
+    ['keeps the local label when the server lacks a title', localExcerpt, '', localExcerpt],
+    ['keeps the local row when the server knows no thread', localExcerpt, undefined, localExcerpt],
   ])('%s without moving the highlighted row', async (_case, localName, serverName, label) => {
     const local = {
       ...downloadedHit(1),
@@ -745,6 +741,7 @@ describe('CommandPalette', () => {
     const server = {
       ...messageHit(1),
       threadName: serverName,
+      snippet: 'Server preview of the walrus',
       recallRank: { ...local.recallRank, tier: 5, ts: 3 },
     };
     setMessages({ status: 'loading' });
@@ -767,9 +764,17 @@ describe('CommandPalette', () => {
         .findAllByType('bdi')
         .map(({ children }) => children)
     ).toContainEqual([label]);
+    const fromServer = localName === undefined;
+    const sections: CommandPaletteListSection[] =
+      view.root.findByType(CommandPaletteList).props.sections;
+    const row = sections
+      .find(({ id }) => id === 'messages')
+      ?.items.find(({ id }) => id === local.id);
+    const { snippet, recallRank } = fromServer ? server : local;
+    expect(row).toMatchObject({ snippet, recallRank });
     await press(view, 'Enter');
-    expect(server.onSelect).toHaveBeenCalledTimes(localName ? 0 : 1);
-    expect(local.openRecall).toHaveBeenCalledTimes(localName ? 1 : 0);
+    expect(server.onSelect).toHaveBeenCalledTimes(fromServer ? 1 : 0);
+    expect(local.openRecall).toHaveBeenCalledTimes(fromServer ? 0 : 1);
   });
 
   it('counts the matching reply once across history and server', async () => {

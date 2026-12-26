@@ -403,15 +403,13 @@ export function CommandPalette({
     for (const row of [...extra, ...messages.items]) {
       if (listed.has(row.id) || isRelated(row)) continue;
       const previous = ranked.get(row.id);
-      if (
-        previous
-          ? previous.kind === 'message' &&
-            row.kind === 'message' &&
-            !previous.threadName &&
-            row.threadName !== undefined
-          : ready || phraseTier(row)
-      )
-        ranked.set(row.id, row);
+      if (!previous) {
+        if (ready || phraseTier(row)) ranked.set(row.id, row);
+      } else if (previous.kind === 'message' && row.kind === 'message') {
+        if (previous.threadName === undefined && row.threadName !== undefined)
+          ranked.set(row.id, row);
+        else if (row.threadName) ranked.set(row.id, { ...previous, threadName: row.threadName });
+      }
     }
     const items = hold(
       'messages',
