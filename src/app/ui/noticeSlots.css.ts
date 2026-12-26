@@ -4,6 +4,7 @@ import { color, config, toRem } from 'folds';
 import { corner } from './styles/corners';
 import { noticeMotionFromAbove, noticeMotionFromBelow } from './noticeMotion.css';
 import { glassShadow } from './styles/Glass.css';
+import { MIN_TARGET } from './styles/touchTarget';
 
 // Empty, the places have no size or take no clicks, so they cover nothing.
 
@@ -128,6 +129,16 @@ export const noticeCardOnPage = {
     ...noticeMotionFromAbove.selectors,
     // A phone's place spans the page, and so does the card.
     '[data-phone] > &': { maxInlineSize: 'none' },
+  },
+} as const;
+
+/**
+ * Small `KitButton`s in a one-row notice: on a touch screen the row is as tall as their painted
+ * 32 px faces, and their 44 px hit boxes reach over the card's padding instead of stretching it.
+ */
+export const noticeRowActions = {
+  '@media': {
+    '(pointer: coarse)': { marginBlock: `min(0px, calc((${toRem(32)} - ${MIN_TARGET}) / 2))` },
   },
 } as const;
 

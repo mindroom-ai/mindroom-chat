@@ -1,3 +1,4 @@
+import type { RecallWordRank } from '../search/recallIndex';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import type { TextRange } from '../lib/fuzzyMatch';
@@ -20,7 +21,8 @@ type CommandPaletteBaseItem = {
   id: string;
   boost?: number;
   sortRank?: number;
-  recallKey?: string;
+  recallRank?: RecallWordRank;
+  related?: boolean;
 };
 
 export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';
@@ -131,7 +133,6 @@ export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   /** One line of the message around its first match. */
   snippet: string;
   timestamp: number;
-  related?: boolean;
 } & ({ highlights: string[]; ranges?: never } | { ranges: TextRange[]; highlights?: never });
 
 /** The last row of the messages: opens the full message search page for the typed text. */

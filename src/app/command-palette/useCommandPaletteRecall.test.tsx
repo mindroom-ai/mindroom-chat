@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRecallRuntime } from '../search/RecallFeature';
 import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
-import { RecallIndex } from '../search/recallIndex';
+import { parseRecallQuery, RecallIndex } from '../search/recallIndex';
+import type { RecallMeaning } from '../search/recallMeaning';
 import { documentKey } from '../search/recallSources';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
@@ -49,22 +50,28 @@ const title = makeEntry('title', ROOT, 'Harbor sightings');
 const renderRecall = (
   candidates: RecallEntry[],
   stale = new Set<RecallEntry>(),
-  { query = 'walrus', hit = reply } = {}
+  {
+    query = 'walrus',
+    hit = reply,
+    warming = false,
+    meaning,
+  }: { query?: string; hit?: RecallEntry; warming?: boolean; meaning?: RecallMeaning } = {}
 ) => {
   const mx = createClient({ baseUrl: 'https://example.test', userId: READER });
   const room = new Room(ROOM, mx, READER);
   room.name = 'Field notes';
   mx.store.storeRoom(room);
   const index = new RecallIndex();
-  index.put(hit.key, [{ start: 0, text: hit.text }]);
+  index.update([{ key: hit.key, text: hit.text, starts: [0], ts: 0 }]);
+  const entries = new Map([hit, ...candidates].map((entry) => [entry.key, entry]));
   const history: RecallHistory = {
-    entries: new Map([hit, ...candidates].map((entry) => [entry.key, entry])),
-    current: (entry) => !stale.has(entry),
+    entries,
+    current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),
     coverage: () => ({
       rooms: 1,
       titles: 0,
       passages: 1,
-      warming: false,
+      warming,
       partial: false,
       limited: false,
       missingKeys: false,
@@ -80,7 +87,7 @@ const renderRecall = (
     evidence: vi.fn(),
     stop: vi.fn(),
   };
-  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 0 });
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision: 0 });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <MemoryRouter>
       <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
@@ -88,7 +95,11 @@ const renderRecall = (
   );
   const { result, rerender } = renderHook(
     (text) => ({
-      recall: useCommandPaletteRecall(text, true, false),
+      recall: useCommandPaletteRecall(
+        useMemo(() => parseRecallQuery(text), [text]),
+        true,
+        false
+      ),
       location: useLocation(),
     }),
     { wrapper, initialProps: query }
@@ -104,10 +115,118 @@ const renderRecall = (
     expect(result.current.location.pathname).toBe(getHomeRoomPath(ROOM, hit.eventId));
     expect(new URLSearchParams(result.current.location.search).get('threadId')).toBe(ROOT);
   };
-  return { expectLabel, rerender: (text = query) => rerender(text), openReply, result };
+  return {
+    index,
+    history,
+    expectLabel,
+    rerender: (text = query) => rerender(text),
+    openReply,
+    result,
+  };
 };
 
 const filler = 'plonvek '.repeat(48);
+
+describe('Related refresh', () => {
+  const late = makeEntry('message', '$late-vector', 'Field notes on harbor currents.');
+  const renderRelated = () => {
+    const scans: { signal: AbortSignal; finish: (...entries: RecallEntry[]) => void }[] = [];
+    const meaning: RecallMeaning = {
+      requestConnection: vi.fn(),
+      ready: vi.fn(),
+      failure: vi.fn(),
+      put: vi.fn(),
+      remove: vi.fn(),
+      stop: vi.fn(),
+      status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
+      query: vi.fn(async () => Float32Array.of(1)),
+      rank: (_, signal, publish) =>
+        new Promise<void>((resolve) =>
+          scans.push({
+            signal,
+            finish: (...entries) => {
+              publish(entries.map(({ key }) => ({ key, start: 0 })));
+              resolve();
+            },
+          })
+        ),
+    };
+    const { history, result, rerender } = renderRecall([late], undefined, { hit: title, meaning });
+    return {
+      history,
+      result,
+      scans,
+      query: meaning.query,
+      rerender,
+      ids: () => result.current.recall?.items.map(({ id }) => id),
+      revise: async (revision: number) => {
+        vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision });
+        await act(async () => rerender());
+      },
+    };
+  };
+  const embedQuery = async () => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('publishes a slow scan and follows several revisions with exactly one more scan', async () => {
+    const { ids, query, result, revise, scans } = renderRelated();
+    await embedQuery();
+    expect(scans).toHaveLength(1);
+    await revise(1);
+    await revise(2);
+    await revise(3);
+    expect(scans[0]?.signal.aborted).toBe(false);
+    expect(scans).toHaveLength(1);
+
+    await act(async () => scans[0]?.finish(title));
+    expect(result.current.recall?.items).toMatchObject([
+      { id: title.key, kind: 'thread', related: true },
+    ]);
+    expect(scans).toHaveLength(2);
+    await act(async () => scans[1]?.finish(title, late));
+    expect(ids()).toEqual([title.key, late.key]);
+    await embedQuery();
+    expect(scans).toHaveLength(2);
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it('aborts on a different query and ignores a late reply from the old scan', async () => {
+    const { ids, rerender, scans } = renderRelated();
+    await embedQuery();
+    await act(async () => rerender('lighthouse'));
+    expect(scans[0]?.signal.aborted).toBe(true);
+    await embedQuery();
+    expect(scans).toHaveLength(2);
+    await act(async () => scans[1]?.finish(late));
+    expect(ids()).toEqual([late.key]);
+    await act(async () => scans[0]?.finish(title));
+    expect(ids()).toEqual([late.key]);
+  });
+
+  it('keeps a current row the next scan omits below its new ranks, but drops it on removal', async () => {
+    const { history, ids, revise, scans } = renderRelated();
+    await embedQuery();
+    await act(async () => scans[0]?.finish(title));
+    expect(ids()).toEqual([title.key]);
+    await revise(1);
+    await act(async () => scans[1]?.finish(late));
+    expect(ids()).toEqual([late.key, title.key]);
+
+    history.entries.delete(title.key);
+    await revise(2);
+    expect(ids()).toEqual([late.key]);
+  });
+});
 
 const expectExcerpt = async (
   result: ReturnType<typeof renderRecall>['result'],
@@ -119,13 +238,13 @@ const expectExcerpt = async (
     <CommandPaletteList
       id="results"
       label="Results"
-      sections={[{ id: 'history', title: 'History', items: result.current.recall!.items }]}
+      sections={[{ id: 'messages', title: 'Messages', items: result.current.recall!.items }]}
       onSelect={vi.fn()}
       onHighlight={vi.fn()}
     />
   );
   const marks = [...container.querySelectorAll('mark')];
-  expect(marks.map((mark) => mark.textContent)).toEqual([word]);
+  expect(marks.map((mark) => mark.textContent)).toEqual(word.split('＿'));
   const mark = marks[0]!;
   const snippet = mark.parentElement!;
   const lead = document.createRange();
@@ -138,12 +257,92 @@ const expectExcerpt = async (
   return text;
 };
 
+it('keeps the section spinner on while indexing after a hit', async () => {
+  const { result } = renderRecall([], undefined, { warming: true });
+  expect(result.current.recall?.busy).toBe(true);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  expect(result.current.recall?.busy).toBe(true);
+});
+
 it('centers the excerpt on the accented match and highlights it as written', async () => {
   const hit = makeEntry('message', '$reply', `${filler}Zévrulik`);
   const { result, rerender } = renderRecall([], undefined, { query: 'zevrulik', hit });
   expect(await expectExcerpt(result, 'Zévrulik')).toMatch(/^…/);
   rerender('zévrulik');
   expect(await expectExcerpt(result, 'Zévrulik')).toMatch(/^…/);
+});
+
+it.each([
+  ['京都旅行', `京都 春 ${'春の景色'.repeat(75)}京都旅行`],
+  ['blue spark', `blue car ${filler}blue spark\u2014`],
+])('keeps the whole %s phrase when a long link follows it', async (phrase, beforeLink) => {
+  const hit = makeEntry('message', '$reply', `${beforeLink}https://example.org/${'a'.repeat(300)}`);
+  const { result } = renderRecall([], undefined, { query: phrase, hit });
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  expect(result.current.recall?.items[0]).toMatchObject({
+    kind: 'message',
+    snippet: expect.stringContaining(phrase),
+  });
+});
+
+it.each([
+  {
+    query: 'blue spark',
+    body: `blue car ${filler}blue spark`,
+    phrase: 'blue spark',
+    lead: 21,
+    marks: ['blue', 'spark'],
+  },
+  {
+    query: '"blue spark"',
+    body: `blue car ${filler}blue spark`,
+    phrase: 'blue spark',
+    lead: 21,
+    marks: ['blue', 'spark'],
+  },
+  {
+    query: 'wait, what',
+    body: `wait a moment ${filler}wait, what`,
+    phrase: 'wait, what',
+    lead: 21,
+    marks: ['wait', 'what'],
+  },
+  {
+    query: 'AI研究',
+    body: `AI notes ${filler}AI研究`,
+    phrase: 'AI研究',
+    lead: 21,
+    marks: ['AI研究'],
+  },
+  {
+    query: '京都旅行',
+    body: `京都で${'春の景色を眺めた。'.repeat(40)}京都旅行`,
+    phrase: '京都旅行',
+    lead: 9,
+    marks: ['京都旅行'],
+  },
+])(
+  'shows the downloaded phrase for $query instead of an earlier single term',
+  async ({ query, body, phrase, lead, marks }) => {
+    const hit = makeEntry('message', '$reply', body);
+    const { result } = renderRecall([], undefined, { query, hit });
+    await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+    const row = result.current.recall?.items[0];
+    expect(row?.kind).toBe('message');
+    if (row?.kind !== 'message') return;
+    expect(row.snippet).toContain(phrase);
+    expect(row.snippet.indexOf(phrase)).toBeLessThanOrEqual(lead);
+    expect(row.ranges?.map(([start, end]) => row.snippet.slice(start, end))).toEqual(marks);
+  }
+);
+
+it('keeps the first word as the preview anchor when the phrase has punctuation not typed', async () => {
+  const hit = makeEntry('message', '$reply', `blue car ${filler}blue, spark`);
+  const { result } = renderRecall([], undefined, { query: 'blue spark', hit });
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  expect(result.current.recall?.items[0]).toMatchObject({
+    snippet: expect.stringMatching(/^blue car /),
+  });
 });
 
 it.each([
@@ -165,7 +364,7 @@ it.each([
     word: 'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ',
     body: `${filler}ｒｅｌｅａｓｅ＿ｎｏｔｅｓ`,
   },
-  { query: 'cafe', word: 'café', body: `café-bar ${filler}café` },
+  { query: 'cafe', word: 'café', body: `caféine ${filler}café` },
   { query: 'zevrulik', word: 'Ze\u0301vrulik', body: `${filler}Ze\u0301vrulik` },
   { query: 'zavren', word: 'zavren', body: `${filler}😀abcdefghijklmnopqr zavren` },
 ])(
@@ -262,4 +461,17 @@ it('drops stale context immediately without falling back to another room', async
   rerender();
   expectLabel('');
   await openReply();
+});
+
+it('retains an earlier rank until its current text stops matching', async () => {
+  const { result, rerender, index, history } = renderRecall([]);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  index.remove(reply.key);
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 1 });
+  await act(async () => rerender());
+  expect(result.current.recall?.items[0]?.id).toBe(reply.key);
+  history.entries.set(reply.key, { ...reply, stamp: 'edit', text: 'A different message.' });
+  vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 2 });
+  rerender();
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(0));
 });

@@ -94,8 +94,8 @@ export function RecallSettings() {
           {t(`recall.${providerState}`)}
         </Text>
       )}
-      {failed && (
-        <Text size="T200" role="alert">
+      {(failed || coverage?.limited || status?.cacheLimited) && (
+        <Text size="T200" role={failed ? 'alert' : undefined}>
           {t('recall.limited')}
         </Text>
       )}
