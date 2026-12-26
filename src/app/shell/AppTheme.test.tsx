@@ -379,19 +379,32 @@ describe('App launch splash', () => {
   });
 });
 
-it('keeps the app shell mounted when the desktop profiles chunk fails to load', async () => {
-  vi.stubGlobal('mindroomDesktop', {
-    profiles: {},
-    isWindowFocused: () => true,
-    onShellEvent: () => () => undefined,
-  });
-  const onCaughtError = vi.fn();
-  try {
-    render(<App />, { onCaughtError });
-    await waitFor(() => expect(onCaughtError).toHaveBeenCalledOnce());
-    expect(screen.getByText('App shell')).toBeTruthy();
-  } finally {
-    cleanup();
-    vi.unstubAllGlobals();
+it.each([true, false])(
+  'keeps the app shell mounted when the desktop profiles chunk fails to load (reporting supported: %s)',
+  async (supported) => {
+    vi.mocked(SplashScreen.hide).mockResolvedValue(undefined);
+    const reportAccount = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('IPC unavailable'))
+      .mockResolvedValue({ ok: true });
+    vi.stubGlobal('mindroomDesktop', {
+      profiles: supported ? { reportAccount } : {},
+      isWindowFocused: () => true,
+      onShellEvent: () => () => undefined,
+    });
+    const onCaughtError = vi.fn();
+    try {
+      render(<App />, { onCaughtError });
+      await waitFor(() => expect(onCaughtError).toHaveBeenCalledOnce());
+      expect(screen.getByText('App shell')).toBeTruthy();
+      if (supported) {
+        expect(reportAccount).toHaveBeenCalledOnce();
+        window.dispatchEvent(new Event('focus'));
+        await waitFor(() => expect(reportAccount).toHaveBeenCalledTimes(2));
+      }
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
   }
-});
+);

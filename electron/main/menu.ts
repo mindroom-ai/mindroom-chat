@@ -85,7 +85,7 @@ export const buildMenuTemplate = (
   const profileItems: Electron.MenuItemConstructorOptions[] = profiles
     ? [
         {
-          label: 'Profiles',
+          label: 'Accounts',
           submenu: [
             ...profiles.records.map(({ id, name }): Electron.MenuItemConstructorOptions => ({
               label: name,
@@ -97,7 +97,7 @@ export const buildMenuTemplate = (
               },
             })),
             { type: 'separator' },
-            { label: 'Manage Profiles…', click: () => handlers?.onManageProfiles?.() },
+            { label: 'Manage Accounts…', click: () => handlers?.onManageProfiles?.() },
           ],
         },
       ]

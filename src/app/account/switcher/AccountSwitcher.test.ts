@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountSwitcher } from './AccountSwitcher';
 
 vi.mock('react-i18next', async () => {
@@ -107,6 +107,35 @@ describe('AccountSwitcher', () => {
 
     expect(onSwitchAccount).toHaveBeenCalledWith(inactiveSession);
     expect(onRemoveAccount).toHaveBeenCalledWith(inactiveSession);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([true, false])('reveals a failed switch only on desktop (desktop: %s)', (desktop) => {
+    if (desktop) vi.stubGlobal('window', { mindroomDesktop: {} });
+    const scrollIntoView = vi.fn();
+    const props = {
+      accounts: [{ session: inactiveSession, active: false }],
+      onOpenSettings: () => undefined,
+      onSwitchAccount: () => undefined,
+      onRemoveAccount: () => undefined,
+      onClose: () => undefined,
+    };
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(React.createElement(AccountSwitcher, props), {
+        createNodeMock: ({ props: nodeProps }: React.ReactElement<{ role?: string }>) =>
+          nodeProps.role === 'alert' ? { scrollIntoView } : null,
+      });
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    act(() => {
+      renderer.update(
+        React.createElement(AccountSwitcher, { ...props, error: 'Could not switch' })
+      );
+    });
+    if (desktop) expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    else expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('omits Add Account when no add callback is provided', () => {

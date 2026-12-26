@@ -419,7 +419,7 @@ const initializeApp = (): void => {
         onOpenProfile: (id) => {
           void profiles?.open(id).catch((error: unknown) => {
             console.error('[desktop profiles] Could not open profile:', error);
-            dialog.showErrorBox('MindRoom Profiles', 'Could not open the desktop profile.');
+            dialog.showErrorBox('MindRoom Accounts', 'Could not open the separate app.');
           });
         },
         onManageProfiles: () => openMainWindowSurface('open-profiles'),
@@ -521,9 +521,9 @@ const initializeApp = (): void => {
     void dialog
       .showMessageBox(win, {
         type: 'warning',
-        title: 'MindRoom Profiles',
-        message: 'MindRoom could not read the profile registry.',
-        detail: `You can still use your accounts in the default profile. To restore profile management, replace the registry with a readable, compatible copy from a backup, or contact support, then restart MindRoom.\n\n${registry.file}`,
+        title: 'MindRoom Accounts',
+        message: 'MindRoom could not read the separate apps list.',
+        detail: `You can still use your accounts in the default app. To restore separate apps, replace the list with a readable, compatible copy from a backup, or contact support, then restart MindRoom.\n\n${registry.file}`,
       })
       .catch((error: unknown) => console.warn('[desktop profiles]', error));
     return;
