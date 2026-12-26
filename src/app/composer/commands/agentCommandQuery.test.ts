@@ -38,6 +38,16 @@ describe('getAgentCommandQuery', () => {
     expect(getAgentCommandQuery(editor, range)).toBeUndefined();
   });
 
+  it('does not open the agent command menu inside a quote', () => {
+    const editor = createEditor();
+    editor.children = [
+      { type: 'block-quote', children: [{ type: 'quote-line', children: [{ text: '!model' }] }] },
+    ];
+    const range = Editor.range(editor, [0, 0]);
+    editor.selection = { anchor: range.focus, focus: range.focus };
+    expect(getAgentCommandQuery(editor, range)).toBeUndefined();
+  });
+
   it('returns undefined when command is not at beginning of message', () => {
     const editor = createTextEditor('hello !sch');
     const query = getAgentCommandQuery(editor, {

@@ -7,7 +7,13 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { joinRoom, redactEvent, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  redactEvent,
+  registerAgentAccount,
+  sendRoomMessage,
+} from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 
 const password = 'side-chat-test-password';
@@ -81,6 +87,8 @@ async function setup(page: Page, withProgress = false) {
   await page.goto(threadUrl(roomId, rootId));
   await expect(body(parent(page), replyId)).toBeVisible({ timeout: 30_000 });
   return {
+    owner,
+    roomId,
     rootId,
     replyId,
     progressIds,
@@ -216,6 +224,40 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   await side(page).getByRole('button', { name: 'Expand', exact: true }).click({ timeout: 10_000 });
   await expect(body(parent(page), replyId)).toHaveText(finished);
   await expect(side(page)).toHaveCount(0);
+});
+
+test('sends a quoted /leave in a fork without leaving the room', async ({ page }) => {
+  test.setTimeout(240_000);
+  const { owner, roomId, rootId, agentMessage } = await setup(page);
+  const command = '/leave this room';
+  const commandId = await agentMessage(replyTo(rootId, command));
+  const reply = body(parent(page), commandId);
+  await expect(reply).toHaveText(command);
+  await selectBody(reply);
+  await action(page).click();
+  const ask = composer(parent(page));
+  await expect(ask.locator('blockquote')).toHaveText(command);
+  await expect(ask).toBeFocused();
+
+  const sent = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/'),
+    { timeout: 10_000 }
+  );
+  await page.keyboard.insertText(question);
+  await page.keyboard.press('Enter');
+  const response = await sent;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({
+    body: `> ${command}\n${question}`,
+    'io.mindroom.fork': { thread_id: rootId, event_id: commandId },
+  });
+  const { event_id: forkId } = (await response.json()) as { event_id: string };
+  await expect(body(parent(page), forkId)).toContainText(question);
+  const joined = await matrixFetch<{ joined_rooms: string[] }>(homeserver, '/joined_rooms', {
+    accessToken: owner.accessToken,
+  });
+  expect(joined.joined_rooms).toContain(roomId);
 });
 
 test('keeps the quote through an automatic fold and a keyboard close', async ({ page }) => {

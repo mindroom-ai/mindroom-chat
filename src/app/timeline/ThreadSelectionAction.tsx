@@ -108,6 +108,16 @@ export function readThreadSelection(
       details.replaceChildren(...(summary ? [summary] : []));
     }
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
+    for (const math of fragment.querySelectorAll('.katex')) {
+      const latex = math.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+      if (!latex) continue;
+      const replacement = body.ownerDocument.createElement(
+        math.closest('.katex-display') ? 'div' : 'span'
+      );
+      // Quote lines compose as inline Markdown, so display math also uses inline delimiters.
+      replacement.textContent = /[\r\n]/.test(latex) ? latex : `$${latex}$`;
+      math.replaceWith(replacement);
+    }
     const quote = quoteText(fragment, inCode || body.style.whiteSpace === 'pre-wrap');
     const text = inCode ? quote.trimEnd() : quote.trim();
     if (!text) continue;

@@ -533,15 +533,9 @@ it('skips an unowned file name between a caption and a reply', () => {
   });
 });
 
-it.each([
-  ['adjacent lines', '\n'],
-  ['a blank line between them', '\n\n'],
-])('keeps the line breaks between plain-message links with %s', (_layout, separator) => {
-  const first = 'https://example.org/fern';
-  const second = 'https://example.org/moss';
-  const text = `${first}${separator}${second}`;
-  const content = { msgtype: 'm.text', body: `  ${text}  ` };
-  const { container } = render(
+const renderPlainReply = (text: string) => {
+  const content = { msgtype: 'm.text', body: text };
+  return render(
     <MatrixClientProvider value={room.client}>
       <ClientConfigProvider value={{}}>
         <article
@@ -561,11 +555,38 @@ it.each([
       </ClientConfigProvider>
     </MatrixClientProvider>
   );
+};
+
+it.each([
+  ['adjacent lines', '\n'],
+  ['a blank line between them', '\n\n'],
+])('keeps the line breaks between plain-message links with %s', (_layout, separator) => {
+  const first = 'https://example.org/fern';
+  const second = 'https://example.org/moss';
+  const text = `${first}${separator}${second}`;
+  const { container } = renderPlainReply(`  ${text}  `);
   const [body] = bodies(container);
   expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual([first, second]);
   document.getSelection()!.setBaseAndExtent(body!, 0, body!, body!.childNodes.length);
   expect(readThreadSelection(container, roomId)?.text).toBe(text);
 });
+
+it.each([
+  ['inline', 'Use $x^2$ here.', 'x^2', 'Use $x^2$ here.'],
+  ['display', '$$\\frac{a}{b}$$', '\\frac{a}{b}', '$\\frac{a}{b}$'],
+])(
+  'quotes rendered %s math as one TeX expression without changing the live DOM',
+  (_mode, text, latex, quote) => {
+    const { container } = renderPlainReply(text);
+    const [body] = bodies(container);
+    const annotation = 'annotation[encoding="application/x-tex"]';
+    expect(body!.querySelector(annotation)?.textContent).toBe(latex);
+    const markup = body!.innerHTML;
+    document.getSelection()!.setBaseAndExtent(body!, 0, body!, body!.childNodes.length);
+    expect(readThreadSelection(container, roomId)?.text).toBe(quote);
+    expect(body!.innerHTML).toBe(markup);
+  }
+);
 
 it('keeps HTML block whitespace and table cell separators out of quote lines', () => {
   const scroll = scroller(

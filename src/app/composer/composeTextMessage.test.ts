@@ -25,6 +25,11 @@ const editorWith = (document: Descendant[]) => {
 
 const line = (...children: unknown[]) => ({ type: 'paragraph', children }) as Descendant;
 
+const quote = (text: string): Descendant => ({
+  type: 'block-quote',
+  children: [{ type: 'quote-line', children: [{ text }] }],
+});
+
 const compose = (document: Descendant[], markdown = true) =>
   composeTextMessage(editorWith(document), markdown, ME);
 
@@ -234,6 +239,25 @@ describe('composeTextMessage', () => {
       });
     }
   });
+
+  it.each(['/me waves', '/notice hello', '/plain literal', '/goal water the fern'])(
+    'sends a quoted %s with its quote prefix intact',
+    (text) => {
+      expect(compose([quote(text), line({ text: 'What does that do?' })])).toMatchObject({
+        msgtype: MsgType.Text,
+        body: `> ${text}\nWhat does that do?`,
+      });
+    }
+  );
+
+  it.each(['x^2', '\\frac{a}{b}'])(
+    'renders quoted inline Markdown math (%s) when sent',
+    (latex) => {
+      expect(compose([quote(`$${latex}$`)])?.formatted_body).toContain(
+        `<blockquote><span data-mx-maths="${latex}">${latex}</span>`
+      );
+    }
+  );
 
   it('sends /plain as the text typed, without reading Markdown or adding HTML', () => {
     expect(compose([line({ text: '/plain a **literal** _thing_' })])).toEqual({
