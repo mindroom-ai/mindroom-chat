@@ -1311,42 +1311,61 @@ describe('shared model discovery', () => {
       if (threadId) expect(h.send).toHaveBeenCalledOnce();
       else expect(h.controller.takeRootModelDraft(h.room)?.[THREAD_MODEL_KEY].model).toBe('reset');
     });
-  });
 
-  it.each([1, 2])(
-    'rebuilds unshown buttons from %i cached runtime(s) after a device update',
-    async (count) => {
-      const h = setup();
-      const capabilities = ['model_selection', 'thread_model_on_root'];
-      if (count === 2) h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
-      const leave = h.controller.subscribe(h.room, '$root', () => {});
-      await flush();
-      const request = h.request();
-      h.response(request, { capabilities });
-      if (count === 2)
-        h.response(request, { capabilities }, { senderCurve25519KeyBase64: 'curve2' });
-      await flush();
-      const { models } = h.snapshot();
-      expect(models).toHaveLength(count === 1 ? 2 : 0);
-      if (count === 2) h.controller.chooseRuntime(h.room, '$root', h.snapshot().runtimes[0]!.id);
-      expect(h.snapshot().canMutate).toBe(true);
-      leave();
-      h.controller.getSnapshot(h.room, undefined);
+    it.each([1, 2])(
+      'rebuilds unshown buttons from %i cached runtime(s) and clears ambiguous rows on return',
+      async (count) => {
+        const h = setup();
+        const capabilities = ['model_selection', 'thread_model_on_root'];
+        const addDevice = () =>
+          h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+        if (count === 2) addDevice();
+        const snapshot = () => h.controller.getSnapshot(h.room, threadId);
+        const leave = h.controller.subscribe(h.room, threadId, () => {});
+        await flush();
+        const request = h.request();
+        h.response(request, { capabilities });
+        if (count === 2) h.response(request, { capabilities }, secondDevice);
+        await flush();
+        const { models } = snapshot();
+        expect(models).toHaveLength(count === 1 ? 2 : 0);
+        if (count === 2) h.controller.chooseRuntime(h.room, threadId, snapshot().runtimes[0]!.id);
+        expect(snapshot().canMutate).toBe(true);
+        leave();
+        h.controller.getSnapshot(h.room, threadId ? undefined : '$root');
+        if (count === 1) addDevice();
 
-      h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
-      await flush();
-      for (const threadId of ['$root', '$unvisited', undefined]) {
-        expect(h.controller.getSnapshot(h.room, threadId)).toMatchObject({
-          eligible: true,
-          runtime: undefined,
-          models,
-          canMutate: false,
-          override: null,
-        });
+        h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+        await flush();
+        for (const id of ['$root', '$unvisited', undefined]) {
+          expect(h.controller.getSnapshot(h.room, id)).toMatchObject({
+            eligible: true,
+            runtime: undefined,
+            models,
+            canMutate: false,
+            override: null,
+          });
+        }
+        expect(h.sendToDevice).toHaveBeenCalledOnce();
+
+        const closeSibling = h.controller.subscribe(h.room, '$sibling', () => {});
+        await flush();
+        h.response(h.request(), { capabilities, models: otherModels }, secondDevice);
+        await flush();
+        expect(h.controller.getRoomModels(h.room.roomId)).toHaveLength(2);
+        closeSibling();
+
+        h.controller.subscribe(h.room, threadId, () => {});
+        const ambiguous = { eligible: true, runtime: undefined, models: [], canMutate: false };
+        expect(snapshot()).toMatchObject(ambiguous);
+        h.controller.selectModel(h.room, threadId, 'fast');
+        await flush();
+        expect(snapshot()).toMatchObject(ambiguous);
+        expect(h.send).not.toHaveBeenCalled();
+        expect(h.controller.takeRootModelDraft(h.room)).toBeUndefined();
       }
-      expect(h.sendToDevice).toHaveBeenCalledOnce();
-    }
-  );
+    );
+  });
 
   it.each(['skipped', 'failed'])(
     'keeps the catalog when the signed-device scan is %s',
