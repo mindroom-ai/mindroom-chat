@@ -175,7 +175,10 @@ test('the palette lists the thread once per tab', async ({ page }) => {
   const currentTitle = 'Launch roadmap: beta in June, launch in July';
   await expect(hits).toHaveCount(3);
   await expect(hits.first()).toContainText(currentTitle);
-  await expect(hits.filter({ hasText: currentTitle })).toHaveCount(1);
+  // The reply's row ends with the thread's title; only the thread's own row starts with it.
+  await expect(
+    palette(page).getByRole('option', { name: new RegExp(`^${currentTitle}`) })
+  ).toHaveCount(1);
   await expect(hits.filter({ hasText: 'Beta roadmap' })).toHaveCount(0);
 });
 
