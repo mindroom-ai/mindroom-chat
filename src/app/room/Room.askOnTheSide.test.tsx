@@ -442,6 +442,23 @@ it('stores ordinary text again after clearing the encrypted quote from the compo
   expect(toPlainText(readStoredMsgDraft(forkDraftKey))).toBe('Start over');
 });
 
+it('stores text below an encrypted quote after deleting only the quoted text', async () => {
+  const { editor } = await askInComposer(true);
+  await act(async () => {
+    Transforms.select(editor, Editor.range(editor, [1]));
+    Transforms.delete(editor);
+    Transforms.select(editor, Editor.end(editor, []));
+    Editor.insertText(editor, 'Water tomorrow');
+  });
+  expect(editor.children[1]).toMatchObject({
+    type: 'block-quote',
+    children: [{ children: [{ text: '', fromEncryptedMessage: true }] }],
+  });
+  const stored = toPlainText(readStoredMsgDraft(forkDraftKey));
+  expect(stored).toContain('Water tomorrow');
+  expect(stored).not.toMatch(/The fern needs shade|Mist the leaves/);
+});
+
 it('keeps the edited note in memory while the encrypted quote remains', async () => {
   const { input, editor } = await askInComposer(true);
   expect(prepareAiTarget(editor, Editor.range(editor, [1, 0]))).toEqual({

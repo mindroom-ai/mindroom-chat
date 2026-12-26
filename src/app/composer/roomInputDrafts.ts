@@ -164,7 +164,9 @@ const asDraft = (stored: unknown): Descendant[] =>
   Array.isArray(stored) && stored.every(isElement) ? (stored as Descendant[]) : [];
 
 const hasEncryptedText = (node: Descendant): boolean =>
-  Text.isText(node) ? node.fromEncryptedMessage === true : node.children.some(hasEncryptedText);
+  Text.isText(node)
+    ? node.text !== '' && node.fromEncryptedMessage === true
+    : node.children.some(hasEncryptedText);
 
 /** A draft with an encrypted quote lives only in memory, even under a different key. */
 const draftAtRest = (draft: Descendant[]): Descendant[] | undefined =>
