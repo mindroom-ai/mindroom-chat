@@ -344,10 +344,7 @@ export const recoverThreadMentions = (
       if (work.retries !== undefined) wake();
       if (muted || (!work.hit && !work.pending.size)) return 0;
       for (const reply of work.pending) rememberTarget(work, finishOf(reply));
-      // The local count covers replies and later edits only in the live thread segment.
-      const id = work.hit?.event.getId();
-      const hit = id && thread.events.some((event) => event.getId() === id) ? undefined : work.hit;
-      const { matched } = check(work, hit ? [hit, ...work.pending] : work.pending);
+      const { matched } = check(work, work.hit ? [work.hit, ...work.pending] : work.pending);
       // Presence only: the recovered reply can floor a highlight at 1, never change totals.
       return matched ? 1 : 0;
     },

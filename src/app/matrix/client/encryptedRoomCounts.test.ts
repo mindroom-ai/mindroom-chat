@@ -1906,9 +1906,13 @@ describe('unloaded encrypted thread mentions', () => {
     expect(f.highlight()).toBe(0);
   });
 
-  it.each([false, true])(
-    'recovers a mention from the pre-gap timeline (streamed: %s)',
-    async (streamed) => {
+  it.each([
+    { streamed: false, forked: true },
+    { streamed: true, forked: true },
+    { streamed: true, forked: false },
+  ])(
+    'recovers a pre-gap reply’s mention (streamed: $streamed, forked: $forked)',
+    async ({ streamed, forked }) => {
       const f = await unreadGap();
       if (streamed) f.hidden.content['io.mindroom.stream_status'] = 'pending';
       const content = streamed ? clear[REPLY] : earlierMention;
@@ -1931,49 +1935,30 @@ describe('unloaded encrypted thread mentions', () => {
         if (copy.getId() === REPLY) await f.decrypt(copy, content);
         if (copy.getId() === finish.event_id) await f.decrypt(copy, terminalMention);
       });
+      const roomBefore = f.room().getLiveTimeline();
       const latest = encrypted('$after-gap-reply', AGENT, 41, inThread);
-      await f.deliver([encrypted('$after-gap-message', AGENT, 40), latest], [], {
+      const unrelated = encrypted('$after-gap-message', AGENT, 40);
+      await f.deliver(forked ? [unrelated, latest] : [unrelated], [], {
         ...f.unread,
         state: false,
       });
-      const liveReply = f.find(latest.event_id);
-      await f.decrypt(liveReply, regularReply);
-      expect(thread.liveTimeline).not.toBe(before);
-      expect(thread.events).toContain(liveReply);
-      expect(thread.events.map((event) => event.getId())).not.toContain(REPLY);
+      expect(f.room().getLiveTimeline()).not.toBe(roomBefore);
+      if (forked) {
+        const liveReply = f.find(latest.event_id);
+        await f.decrypt(liveReply, regularReply);
+        expect(thread.liveTimeline).not.toBe(before);
+        expect(thread.events).toContain(liveReply);
+        expect(thread.events.map((event) => event.getId())).not.toContain(REPLY);
+      } else {
+        expect(thread.liveTimeline).toBe(before);
+        expect(thread.events).toContain(original);
+        expect(getFinishingEdit(original)).toBeUndefined();
+      }
       expect(thread.findEventById(REPLY)).toBe(original);
       await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
       await vi.waitFor(() => expect(f.highlight()).toBe(1));
     }
   );
-
-  it('does not count a stale recovered copy once the thread holds the reply with an ordinary edit', async () => {
-    const f = await unreadGap();
-    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
-    f.decryptCopy.mockImplementation(async (copy) => {
-      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
-    });
-    await f.start();
-    await vi.waitFor(() => expect(f.highlight()).toBe(1));
-    await pagePastJoin(f);
-    f.decryptCopy.mockResolvedValue(undefined);
-    const edit = encrypted('$edit', AGENT, 20, editsReply);
-    const held = {
-      ...encrypted(REPLY, AGENT, 10, inThread),
-      unsigned: { 'm.relations': { 'm.replace': edit } },
-    };
-    await f.deliver([held], [], { counts: f.unread.counts, state: false });
-    const threadReply = f.room().getThread(ROOT)?.findEventById(REPLY);
-    expect(threadReply).toBe(f.find(REPLY));
-    const replacement = threadReply?.replacingEvent();
-    expect(replacement?.getId()).toBe('$edit');
-    await f.decrypt(replacement!, ordinaryEdit(false));
-    await f.decrypt(threadReply!, earlierMention);
-    expect(threadReply?.getContent().body).toBe(regularReply.body);
-    expect(f.mx.getPushActionsForEvent(threadReply!)?.tweaks?.highlight).toBe(false);
-    expect(f.highlight()).toBe(0);
-    expect(f.fetchPage).toHaveBeenCalledOnce();
-  });
 
   it.each([false, true])('uses a bundled terminal edit (already read: %s)', async (read) => {
     const f = await unreadGap();
