@@ -83,17 +83,20 @@ describe('shared UI destinations', () => {
   });
 
   it.each([
-    'https://example.test:8443',
-    'http://localhost:8400/',
-    'http://127.0.0.1:9000',
-    'http://[::1]:9000',
-    'https://bücher.test',
-    'https://xn--bcher-kva.test',
-  ])('preserves supported Connections origin %s', (server) => {
+    ['https://example.test/', 'https://example.test'],
+    ['https://EXAMPLE.test:443/', 'https://example.test'],
+    ['https://example.test:8443', 'https://example.test:8443'],
+    ['http://localhost:8400/', 'http://localhost:8400'],
+    ['http://LOCALHOST:80/', 'http://localhost'],
+    ['http://127.0.0.1:9000', 'http://127.0.0.1:9000'],
+    ['http://[::1]:9000', 'http://[::1]:9000'],
+    ['https://bücher.test', 'https://xn--bcher-kva.test'],
+    ['https://xn--bcher-kva.test', 'https://xn--bcher-kva.test'],
+  ])('routes Connections hint %s as the canonical origin', (server, origin) => {
     const result = resolveDestination('connections/agents', { server });
     if (!result.ok || !result.path) throw new Error('Expected a Connections path');
     const url = new URL(result.path, 'https://example.test');
-    expect(url.searchParams.get('server')).toBe(server);
+    expect(url.searchParams.get('server')).toBe(origin);
     expect(isConnectionsHandoff(url.pathname, url.search, false)).toBe(false);
   });
 

@@ -24,6 +24,7 @@ import {
   type CallWindowMode,
 } from '../calls/window/callWindowState';
 import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
+import { getStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
@@ -36,7 +37,7 @@ import { getComputerServicePreferenceAtom } from '../computer/computerServiceSet
 import * as membersDrawer from '../members/useMembersDrawer';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
-import { putSession } from '../matrix/session/sessions';
+import { createSessionId, putSession } from '../matrix/session/sessions';
 import {
   type PluginPanelControls,
   PluginPanelControlsContext,
@@ -94,6 +95,7 @@ const { mx, room, state } = vi.hoisted(() => {
       /** How many times the conversation mounted. */
       mounts: 0,
       loadedEvents: new Map<string, MatrixEvent>(),
+      routeState: undefined as unknown,
     },
     mx: {
       getSafeUserId: () => state.userId,
@@ -143,7 +145,12 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
-  useLocation: () => ({ pathname: '/room/!room:example.org', search: '', key: 'default' }),
+  useLocation: () => ({
+    pathname: '/room/!room:example.org',
+    search: '',
+    key: 'default',
+    state: state.routeState,
+  }),
   useParams: () => ({}),
   useSearchParams: () => [new URLSearchParams(state.threadId ? { threadId: state.threadId } : {})],
 }));
@@ -226,9 +233,6 @@ vi.mock('../computer/useAgentServers', () => ({
   useOpenIdBindingState: () => (state.bindsOpenIdTokens ? 'bound' : 'unbound'),
   useRoomAgentServers: () => state.servers,
   useBindsOpenIdTokens: () => state.bindsOpenIdTokens,
-}));
-vi.mock('../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread: () => undefined }),
@@ -499,6 +503,7 @@ describe('the side panels of a room', () => {
     state.loadedEvents.clear();
     state.roomId = room.roomId;
     state.threadId = '$thread';
+    state.routeState = undefined;
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
     sketchSeen.fills = 0;
@@ -506,6 +511,46 @@ describe('the side panels of a room', () => {
     vi.restoreAllMocks();
     reportBoundaryError.mockClear();
     boardMounted.mockClear();
+  });
+
+  it('presents a destination thread without saving Threads, even after the handoff is consumed', async () => {
+    const session = createSessionId(mx.getHomeserverUrl(), state.userId);
+    store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+    const source = '!source:example.org';
+    state.roomId = source;
+    state.threadId = null;
+    const showRoom = await renderRoom();
+    const request = {
+      destination: 'room/panel/members',
+      params: { room: room.roomId, thread: '$thread' },
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    act(() => {
+      store.set(pendingRoomDestinationAtom, {
+        path: '/room/!room:example.org?threadId=%24thread',
+        roomId: room.roomId,
+        threadId: '$thread',
+        request,
+        destination,
+      });
+    });
+    state.routeState = { roomDestination: true };
+    await showRoom(room.roomId, '$thread');
+    expect(state.view?.viewOverride?.viewMode).toBe('threaded');
+    expect(shown()).toEqual(['members']);
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    expect(getStoredRoomViewMode(session, room.roomId)).toBe('classic');
+
+    state.routeState = undefined;
+    await showRoom(source, null);
+    await showRoom(room.roomId, null);
+    expect(state.view?.viewOverride?.viewMode).toBe('classic');
+
+    // An ordinary thread link still brings back and saves Threads.
+    await showRoom(room.roomId, '$thread');
+    expect(state.view?.viewOverride?.viewMode).toBe('threaded');
+    expect(getStoredRoomViewMode(session, room.roomId)).toBe('threaded');
   });
 
   it.each([
