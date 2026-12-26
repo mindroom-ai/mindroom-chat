@@ -60,7 +60,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const [vector, setVector] = useState<{ scope: typeof scope; value: Float32Array }>();
   const [semantic, setSemantic] = useState<{
     scope: typeof scope;
-    ranks: Map<string, RecallRank & { entry?: RecallEntry }>;
+    ranks: Map<string, RecallRank & { entry: RecallEntry | undefined }>;
   }>();
   const refresh = useRef<() => void>(undefined);
   const latestRevision = useEffectEvent(() => revision);
@@ -141,13 +141,13 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       running = meaning
         .rank(vector.value, controller.signal, (ranks) => {
           if (controller.signal.aborted) return;
-          const hits = ranks.map(
-            (hit) => [hit.key, { ...hit, entry: history.entries.get(hit.key) }] as const
-          );
+          const hits = ranks.map((hit) => ({ ...hit, entry: history.entries.get(hit.key) }));
           setSemantic((previous) => {
-            const prior = previous?.scope === scope ? previous.ranks : [];
-            const kept = [...prior].filter(([, { entry }]) => entry && history.current(entry));
-            return { scope, ranks: new Map([...kept, ...hits]) };
+            const next = new Map(hits.map((hit) => [hit.key, hit]));
+            for (const [id, hit] of previous?.scope === scope ? previous.ranks : []) {
+              if (!next.has(id) && hit.entry && history.current(hit.entry)) next.set(id, hit);
+            }
+            return { scope, ranks: next };
           });
         })
         .finally(() => {

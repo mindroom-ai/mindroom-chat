@@ -213,15 +213,14 @@ describe('Related refresh', () => {
     expect(ids()).toEqual([late.key]);
   });
 
-  it('retains a current row omitted by the next scan, but drops it on removal', async () => {
+  it('keeps a current row the next scan omits below its new ranks, but drops it on removal', async () => {
     const { history, ids, revise, scans } = renderRelated();
     await embedQuery();
     await act(async () => scans[0]?.finish(title));
     expect(ids()).toEqual([title.key]);
     await revise(1);
     await act(async () => scans[1]?.finish(late));
-    expect(ids()).toContain(title.key);
-    expect(ids()).toContain(late.key);
+    expect(ids()).toEqual([late.key, title.key]);
 
     history.entries.delete(title.key);
     await revise(2);
