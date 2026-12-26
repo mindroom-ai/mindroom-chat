@@ -11,10 +11,14 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { resolveRecordedOverviewOrigin } from '../navigation/threadNavigation';
+import {
+  resolvePreviousThread,
+  resolveRecordedOverviewOrigin,
+} from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -41,6 +45,7 @@ import type { ThreadStep } from '../threads/ThreadBannerChrome';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
+  type PreviousThreadFrame,
   getRoomThreadExitTargetFromHistoryState,
   getRouterHistoryIndex,
   type RoomThreadExitTarget,
@@ -58,6 +63,7 @@ import {
   showsRoom,
   type HistoryPage,
 } from '../routes/historyStack';
+import { fillPreviousThreadPreview } from './previousThreadPreview';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import {
   addTagFilter,
@@ -179,6 +185,7 @@ export const useRoomViewThreadState = ({
   threadId,
   viewOverride,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
+  const { t } = useTranslation();
   const { roomId } = room;
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
@@ -270,7 +277,8 @@ export const useRoomViewThreadState = ({
       const currentTarget = validateTarget(historyExitTarget);
       const isCurrentThread = (page: HistoryPage) => showsRoom(page, addresses, threadIds);
       const currentEntry = currentHistoryLocation();
-      const canLookBack = currentEntry && isCurrentThread(currentEntry);
+      const canLookBack =
+        !currentTarget?.useRecordedExit && currentEntry && isCurrentThread(currentEntry);
       const threadOrigin = canLookBack
         ? previousHistoryOrigin((page) => !isCurrentThread(page))
         : undefined;
@@ -538,17 +546,31 @@ export const useRoomViewThreadState = ({
     threadId,
   ]);
 
-  const beginThreadBackSwipe = useCallback(
-    ({ dirSign }: { dirSign: 1 | -1 }) => {
-      if (!effectiveThreadId) return null;
-      return createLiveBackSwipeScene({
-        dirSign,
-        onCommit: commitExitThread,
-        enterLiveUnder: resolveBackUnder,
-      });
-    },
-    [commitExitThread, effectiveThreadId, resolveBackUnder]
-  );
+  const previousThreadForSwipe = () => {
+    if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
+    const activeSession = getActiveSession()?.sessionId ?? sessionId;
+    return resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, activeSession);
+  };
+  const returnBySwipe = (frame: PreviousThreadFrame) =>
+    navigatePath(frame.path, { replace: true, state: frame.state });
+  const swipeBack = () => {
+    const previous = previousThreadForSwipe();
+    if (previous) returnBySwipe(previous);
+    else handleExitThread();
+  };
+
+  const beginThreadBackSwipe = ({ dirSign }: { dirSign: 1 | -1 }) => {
+    if (!effectiveThreadId) return null;
+    const previous = previousThreadForSwipe();
+    return createLiveBackSwipeScene({
+      dirSign,
+      onCommit: previous ? () => returnBySwipe(previous) : commitExitThread,
+      enterLiveUnder: previous ? () => null : resolveBackUnder,
+      fillBackdrop: previous
+        ? (backdrop) => fillPreviousThreadPreview(backdrop, mx, previous, t)
+        : undefined,
+    });
+  };
 
   const beginThreadForwardSwipe = useCallback(
     ({ dirSign }: { dirSign: 1 | -1 }) => {
@@ -566,7 +588,7 @@ export const useRoomViewThreadState = ({
   // A side panel in the conversation's place leaves the swipes to the page.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const swipes = effectiveViewMode !== 'classic' && !behindPanel;
-  useEdgeSwipeBack(handleExitThread, swipes && !!threadId, {
+  useEdgeSwipeBack(swipeBack, swipes && !!threadId, {
     allowBodyStart: !!threadBodySwipeWithin && isMobileTouchPlatform(),
     bodyWithin: threadBodySwipeWithin,
     priority: SWIPE_PRIORITY.PAGE,
@@ -741,7 +763,7 @@ export const useRoomViewThreadState = ({
     const historyExitTarget = location
       ? getLocationRoomThreadExitTarget(location)
       : getRoomThreadExitTargetFromHistoryState(historyState);
-    let replacementState: Record<string, unknown> | undefined;
+    let replacementState: unknown = isNativeIOS() ? locationState : undefined;
     const activeSessionId = getActiveSession()?.sessionId ?? sessionId;
     if (
       historyExitTarget?.roomId === roomId &&

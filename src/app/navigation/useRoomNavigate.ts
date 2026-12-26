@@ -2,6 +2,7 @@ import { useCallback, useContext, useMemo } from 'react';
 import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { RelationType, type MatrixClient } from 'matrix-js-sdk';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getActiveSession } from '../matrix/session/sessions';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -26,11 +27,16 @@ import {
 import {
   currentThreadOverviewPath,
   navigateToRoomThread,
+  recordPreviousThread,
   resolveOverviewOrigin,
   useDesktopThreadHistory,
   type NavigateRoomThreadOptions,
 } from './threadNavigation';
-import { getRouterHistoryIndex, withPendingThreadOriginState } from '../routes/roomNavigateState';
+import {
+  getRouterHistoryIndex,
+  withPendingThreadOriginState,
+  withPreviousThreadFrame,
+} from '../routes/roomNavigateState';
 import { fetchRoomEventThreadTarget, getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { useRoomRouteParams } from './useRoomRouteParams';
@@ -149,6 +155,7 @@ export const useRoomNavigate = ({
   const navigate = useNavigate();
   const locationRef = useLatestRef(useLocation());
   const desktopThreadHistory = useDesktopThreadHistory();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const keptOverviewLinks = useContext(KeptOverviewLinksContext);
   const overviewRoute = useCallback(
     () => ({
@@ -242,15 +249,11 @@ export const useRoomNavigate = ({
    */
   const navigateRoomThread = useCallback(
     (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) => {
-      const route =
-        opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin || opts?.listOrder || eventId
-          ? overviewRoute()
-          : undefined;
+      const route = overviewRoute();
       const startsAtOverview =
         keptOverviewLinks &&
         opts?.preserveOverviewOrigin &&
         !opts.replace &&
-        route &&
         currentThreadOverviewPath(route, roomId);
       navigateToRoomThread({
         navigateRoomThreadDirect,
@@ -260,10 +263,11 @@ export const useRoomNavigate = ({
         opts: startsAtOverview ? { ...opts, returnToOrigin: true } : opts,
         location: currentHistoryLocation(),
         desktopThreadHistory,
+        phone,
         overviewRoute: route,
       });
     },
-    [desktopThreadHistory, keptOverviewLinks, navigateRoomThreadDirect, overviewRoute]
+    [desktopThreadHistory, keptOverviewLinks, navigateRoomThreadDirect, overviewRoute, phone]
   );
 
   /** Opens a room, at `eventId` when given, in the section `roomPath` picks for it. */
@@ -278,6 +282,11 @@ export const useRoomNavigate = ({
       const location = locationRef.current;
       const route = overviewRoute();
       const activeSessionId = getActiveSession()?.sessionId;
+      const previous =
+        phone && !routerOpts.replace && isNativeIOS()
+          ? recordPreviousThread(route, activeSessionId)
+          : undefined;
+      if (previous) routerOpts.state = withPreviousThreadFrame(routerOpts.state, previous);
       const inherited = resolveOverviewOrigin(route, roomId, activeSessionId)?.target;
       const overviewPath =
         !inherited && keptOverviewLinks && !routerOpts.replace
@@ -352,6 +361,7 @@ export const useRoomNavigate = ({
       navigate,
       navigateRoomThread,
       overviewRoute,
+      phone,
       roomPath,
     ]
   );

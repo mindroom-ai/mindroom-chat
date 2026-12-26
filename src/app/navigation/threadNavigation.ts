@@ -4,12 +4,17 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
 import { isDesktopApp } from '../lib/nativeShell';
 import { onNextFrame } from '../lib/nextPaint';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
 import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import {
   getLocationRoomThreadExitTarget,
+  getPreviousThreadFrame,
+  type PreviousThreadFrame,
+  withPreviousThreadFrame,
   getRoomThreadExitTargetFromHistoryState,
   getRoutedPendingThreadOrigin,
   getRouterHistoryIndex,
@@ -18,7 +23,7 @@ import {
   type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
-import { decodeRouteParam, joinPathComponent } from '../routes/pathUtils';
+import { decodeRouteParam, joinPathComponent, withSearchParam } from '../routes/pathUtils';
 import {
   findHistoryOrigin,
   historyAt,
@@ -28,6 +33,7 @@ import {
   isSpaceThreadsPage,
   isThreadOverviewPage,
   returnToRoomState,
+  showsRoom,
   type HistoryPage,
 } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
@@ -219,6 +225,74 @@ export const resolveOverviewOrigin = (
   return { overview, target: { ...target, returnToOrigin: true } };
 };
 
+const boundPreviousThread = (frame: PreviousThreadFrame, depth: number): PreviousThreadFrame => {
+  const previous = depth > 1 ? getPreviousThreadFrame(frame.state) : undefined;
+  return {
+    ...frame,
+    state: withPreviousThreadFrame(
+      frame.state,
+      previous && boundPreviousThread(previous, depth - 1)
+    ),
+  };
+};
+
+/** Capture the visit being left, not the route (possibly a room event) that will replace it. */
+export const recordPreviousThread = (route: OverviewRoute, sessionId: string | undefined) => {
+  const { mx, location } = route;
+  const roomId = roomOnPage(mx, location);
+  const routedId = threadOnPage(location);
+  if (!roomId || !routedId || !sessionId || new URLSearchParams(location.search).has('forkAt'))
+    return undefined;
+  const threadId = route.currentThreadId ?? routedId;
+
+  const marked = getLocationRoomThreadExitTarget(location);
+  const target =
+    marked?.roomId === roomId &&
+    (marked.threadId === routedId || marked.threadId === threadId) &&
+    sameSession(marked, sessionId)
+      ? marked
+      : undefined;
+  const overview = resolveRecordedOverviewOrigin(route, sessionId)?.target;
+  const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
+  const history =
+    overview || target?.useRecordedExit
+      ? undefined
+      : findHistoryOrigin(
+          historyAt(location, sessionId),
+          (page) => !showsRoom(page, addresses, [routedId, threadId])
+        );
+  const exit = overview ?? target;
+  const state = withRoomThreadExitTargetState(location.state, {
+    ...exit,
+    roomId,
+    threadId,
+    sessionId,
+    useHistoryBack: false,
+    useRecordedExit: true,
+    exitPath: history?.path ?? exit?.exitPath,
+  });
+  const path = withSearchParam(location.pathname.split('/').slice(0, 3).join('/'), { threadId });
+  return boundPreviousThread({ roomId, threadId, path, sessionId, state }, 20);
+};
+
+export const resolvePreviousThread = (
+  mx: MatrixClient,
+  state: unknown,
+  roomId: string,
+  threadId: string,
+  sessionId: string
+) => {
+  let frame = getPreviousThreadFrame(state);
+  while (frame?.roomId === roomId && frame.threadId === threadId) {
+    frame = getPreviousThreadFrame(frame.state);
+  }
+  if (!frame || frame.sessionId !== sessionId) return undefined;
+  const room = mx.getRoom(frame.roomId);
+  return room && isJoinedRoom(room) && !isKnownRedactedEventId(room, frame.threadId)
+    ? frame
+    : undefined;
+};
+
 const resolveSameRoomOrigin = (route: OverviewRoute, roomId: string, sessionId?: string) => {
   // An overview can be a Back destination even when it cannot host a kept thread.
   const overview = resolveRecordedOverviewOrigin(route, sessionId)?.target;
@@ -244,6 +318,7 @@ export type RoomThreadNavigationOptions = {
   location?: Path;
   overviewRoute?: OverviewRoute;
   desktopThreadHistory?: boolean;
+  phone?: boolean;
   getHistoryState?: () => unknown;
   replaceHistoryState?: (state: unknown) => void;
   schedule?: (callback: () => void) => void;
@@ -261,6 +336,7 @@ export const navigateToRoomThread = ({
   location,
   overviewRoute,
   desktopThreadHistory = false,
+  phone = false,
   getHistoryState = () => window.history.state,
   replaceHistoryState = (state) => window.history.replaceState(state, ''),
   schedule = onNextFrame,
@@ -339,7 +415,7 @@ export const navigateToRoomThread = ({
           ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
         }
       : undefined;
-  const nextOpts = exitTarget
+  let nextOpts = exitTarget
     ? {
         ...routerOpts,
         ...(replaceInherited ? { replace: true } : {}),
@@ -353,6 +429,34 @@ export const navigateToRoomThread = ({
         ),
       }
     : routerOpts;
+
+  if (phone && overviewRoute && isNativeIOSDevice()) {
+    const source = overviewRoute.location;
+    const sourceThreadId = threadOnPage(source);
+    const sameThread = sourceThreadId === threadId || overviewRoute.currentThreadId === threadId;
+    const sameVisit = sameThread
+      ? routerOpts?.replace || preserveOverviewOrigin
+      : routerOpts?.replace &&
+        !sourceThreadId &&
+        !!source.pathname.split('/')[3] &&
+        roomOnPage(overviewRoute.mx, source) === roomId;
+    const target = sameVisit ? getLocationRoomThreadExitTarget(source) : undefined;
+    const restored = target?.useRecordedExit ? target : undefined;
+    const previous = sameVisit
+      ? getPreviousThreadFrame(source.state)
+      : !routerOpts?.replace && preserveOverviewOrigin
+        ? recordPreviousThread(overviewRoute, getSessionId())
+        : undefined;
+    if (previous || restored) {
+      const state = previous ? withPreviousThreadFrame(nextOpts?.state, previous) : nextOpts?.state;
+      nextOpts = {
+        ...nextOpts,
+        state: restored
+          ? withRoomThreadExitTargetState(state, { ...restored, roomId, threadId })
+          : state,
+      };
+    }
+  }
 
   // A step back (the browser's Back) to the room at an event, when that is the page left here,
   // stays the room: the event may be in this thread, and would open it again.

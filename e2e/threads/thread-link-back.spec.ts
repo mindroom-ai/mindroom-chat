@@ -50,7 +50,7 @@ test.beforeEach(async () => {
 const topic = (index: number) => `Sample topic ${index}: sort the placeholder items for review`;
 const reply = (index: number) => `Noted sample topic ${index}; the placeholder list is ready.`;
 
-const seed = async (label: string) => {
+const seed = async (label: string, readingRows = false) => {
   const suffix = `${label}_${RUN}${test.info().repeatEachIndex}`;
   const reader = await registerDisposableUser(`tlb_reader_${suffix}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, `tlb_agent_${suffix}`);
@@ -96,6 +96,16 @@ const seed = async (label: string) => {
     });
     replies.push(replyId);
   }
+  if (readingRows) {
+    for (let index = 1; index <= 14; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Sample note ${index}: ${topic(index)}. ${reply(index)} ${topic(index + 1)}.`,
+        ...threadRelation(roots[TOPICS - 1]!),
+      });
+    }
+  }
   return {
     reader,
     roomId,
@@ -118,6 +128,37 @@ function fakeIOS(key: string) {
     nativePromise: () => Promise.resolve({}),
   };
 }
+
+const enableFakeIOS = async (context: BrowserContext, page: Page) => {
+  await context.addInitScript(fakeIOS, FAKE_IOS_KEY);
+  await page.evaluate((key) => localStorage.setItem(key, '1'), FAKE_IOS_KEY);
+};
+
+// The same synthetic touch events as the phone interactive swipe specs' WebKit path.
+const touchBack = async (page: Page, phase: 'drag' | 'finish' | 'cancel') => {
+  if (phase === 'drag') await expect(page.locator('[data-swipe-over-thread]')).toHaveCount(0);
+  await page.evaluate((phase) => {
+    const target = document.querySelector('[data-phone-page]');
+    const dispatch = (type: string, x: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const point = [{ identifier: 1, clientX: x, clientY: 420 }];
+      Object.defineProperty(event, 'touches', {
+        value: type === 'touchend' || type === 'touchcancel' ? [] : point,
+      });
+      Object.defineProperty(event, 'changedTouches', { value: point });
+      target?.dispatchEvent(event);
+    };
+    if (phase === 'drag') {
+      dispatch('touchstart', 6);
+      dispatch('touchmove', 280);
+    } else dispatch(phase === 'finish' ? 'touchend' : 'touchcancel', 280);
+  }, phase);
+};
+const swipeBack = async (page: Page) => {
+  await touchBack(page, 'drag');
+  await touchBack(page, 'finish');
+};
+const preview = (page: Page) => page.locator('[data-thread-swipe-preview]');
 
 // Foreground content on screen, not the inert live under-layer during a phone slide.
 const LIVE = ':not([data-swipe-under-thread], [data-swipe-under-thread] *)';
@@ -168,12 +209,9 @@ const followLinkAndBack = async (
   label: string
 ) => {
   const { reader, roomId, spaceId, sourceRootId, linkedRootId, sourceReplyId, linkedReplyId } =
-    await seed(label);
+    await seed(label, ios);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  if (ios) {
-    await context.addInitScript(fakeIOS, FAKE_IOS_KEY);
-    await page.evaluate((key) => localStorage.setItem(key, '1'), FAKE_IOS_KEY);
-  }
+  if (ios) await enableFakeIOS(context, page);
   await page.goto(`/${encodeURIComponent(spaceId)}/${encodeURIComponent(roomId)}/`);
   await expect(compactRoom(page)).toBeVisible({ timeout: 60_000 });
   const platform = await page.evaluate(() =>
@@ -186,8 +224,46 @@ const followLinkAndBack = async (
 
   const link = page.locator(`a[data-mention-event-id="${linkedRootId}"]${LIVE}`).first();
   await expect(link).toBeVisible({ timeout: 30_000 });
+  const scrollport = page.getByTestId('thread-column').locator('[data-message-scrollport]');
+  const relativeLinkTop = () =>
+    link.evaluate(
+      (node) =>
+        node.getBoundingClientRect().top -
+        (node.closest('[data-message-scrollport]')?.getBoundingClientRect().top ?? 0)
+    );
+  let oldTop = 0;
+  if (ios) {
+    await link.scrollIntoViewIfNeeded();
+    await expect(page.getByRole('button', { name: 'Jump to Latest' })).toBeVisible();
+    oldTop = await relativeLinkTop();
+  }
   await press(touch, link);
   await expectThread(page, linkedRootId, linkedReplyId, 'the link opens the linked thread');
+
+  if (ios) {
+    const composer = page.getByTestId('thread-column').locator('[data-editable-name="RoomInput"]');
+    await composer.tap();
+    await page.keyboard.type('Unsent sample draft');
+    const oldScroll = await scrollport.evaluate((node) => node.scrollTop);
+    await touchBack(page, 'drag');
+    await expect(preview(page)).toContainText(topic(TOPICS));
+    await expect(compactRoom(page)).toBeHidden();
+    await expect(page.locator('[data-swipe-under-thread]')).toHaveCount(0);
+    await touchBack(page, 'cancel');
+    await expect(preview(page)).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveText('Unsent sample draft');
+    expect(await scrollport.evaluate((node) => node.scrollTop)).toBe(oldScroll);
+    await swipeBack(page);
+    await expectThread(page, sourceRootId, sourceReplyId, 'the swipe returns to the source');
+    await expect(preview(page)).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await relativeLinkTop()) - oldTop)).toBeLessThan(12);
+    await swipeBack(page);
+    await expectRoom(page, 'the second swipe returns to the room');
+    await press(touch, card(page, sourceRootId));
+    await press(touch, link);
+    await expectThread(page, linkedRootId, linkedReplyId, 'reopen the linked thread');
+  }
 
   // Leaving a thread leads to its room, whichever page opened it (room/useRoomViewThreadState.ts).
   await press(touch, back(page));
@@ -369,6 +445,56 @@ const openFromOverview = async (
   }
   return { overview, sourceCard };
 };
+
+test.describe('native iOS All Threads swipe history', () => {
+  test.use(PHONE);
+  for (const global of [false, true]) {
+    test(`swipes unwind cross-room links from ${global ? 'All Threads across Spaces' : 'Space All Threads'}`, async ({
+      context,
+      page,
+    }) => {
+      const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom, linked, outside } =
+        await seedOverviews(global ? 'ios_global' : 'ios_space');
+      const destination = global ? outside : sameRoom;
+      const href = `https://matrix.to/#/${destination.roomId}/${destination.replyId}`;
+      await sendRoomMessage(HOMESERVER, reader.accessToken, linked.roomId, {
+        msgtype: 'm.text',
+        body: `See [the next sample](${href}).`,
+        format: 'org.matrix.custom.html',
+        formatted_body: `See <a href="${href}">the next sample</a>.`,
+        ...threadRelation(linked.rootId),
+      });
+      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+      await enableFakeIOS(context, page);
+      const overview = global ? '/threads/' : `/${encodeURIComponent(spaceId)}/threads/`;
+      await page.goto(overview);
+      const sourceCard = overviewCard(page, sourceRootId);
+      const tapLink = (id: string) => page.locator(`a[data-mention-event-id="${id}"]${LIVE}`).tap();
+      const openChain = async () => {
+        await sourceCard.tap({ timeout: 30_000 });
+        await expectThread(page, sourceRootId, sourceReplyId, 'the first overview thread');
+        await tapLink(linked.replyId);
+        await expectThread(page, linked.rootId, linked.replyId, 'the thread in another room');
+        await tapLink(destination.replyId);
+        await expectThread(page, destination.rootId, destination.replyId, 'the third thread');
+      };
+      await openChain();
+      await touchBack(page, 'drag');
+      await expect(preview(page)).toContainText('Fold the sample stars');
+      await expect(page.locator('[data-space-threads-list]')).toBeHidden();
+      await touchBack(page, 'finish');
+      await expectThread(page, linked.rootId, linked.replyId, 'swipe returns to the second thread');
+      await expect(preview(page)).toHaveCount(0);
+      await swipeBack(page);
+      await expectThread(page, sourceRootId, sourceReplyId, 'swipe returns to the first thread');
+      await swipeBack(page);
+      await expectOverview(page, overview, sourceCard);
+      await openChain();
+      await back(page).tap();
+      await expectOverview(page, overview, sourceCard);
+    });
+  }
+});
 
 test.describe('desktop All Threads browser history', () => {
   test.use(DESKTOP);

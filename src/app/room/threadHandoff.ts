@@ -23,7 +23,8 @@ import { disposeDraftUploadSends } from '../composer/useRoomInputSendSessionCont
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import type { ThreadDragData } from '../navigation/secondThread';
-import type { ThreadReadingMemory } from '../timeline/roomTimelineScroll';
+import { isNativeIOS } from '../native/nativeSso';
+import type { ThreadReadingMemory, ThreadReadingPlace } from '../timeline/roomTimelineScroll';
 
 type Store = ReturnType<typeof useStore>;
 const identity = (roomId: string, rootId: string) =>
@@ -31,6 +32,16 @@ const identity = (roomId: string, rootId: string) =>
 
 // Reading memory has only presentation leases, unlike the unsent work on the same handle.
 const readings = new WeakMap<AppThreadDraft, ThreadReadingMemory>();
+const recentReadings = new WeakMap<MatrixClient, Map<string, ThreadReadingPlace>>();
+const rememberReading = (mx: MatrixClient, key: string, memory?: ThreadReadingMemory) => {
+  if (!memory || !isNativeIOS()) return;
+  const places = recentReadings.get(mx) ?? new Map<string, ThreadReadingPlace>();
+  places.delete(key);
+  if (memory.place) places.set(key, memory.place);
+  if (places.size > 20) places.delete(places.keys().next().value!);
+  recentReadings.set(mx, places);
+};
+
 const retained = new WeakMap<MatrixClient, Map<string, number>>();
 const keptThreads = (mx: MatrixClient) => {
   const kept = retained.get(mx) ?? new Map<string, number>();
@@ -105,6 +116,7 @@ const createDraft = (
       // A swap can acquire the outgoing view's handle later in the same commit.
       queueMicrotask(() => {
         if (!stop || readers || keptThreads(mx).has(key)) return;
+        rememberReading(mx, key, readings.get(draft));
         readings.delete(draft);
         if (!store.get(work)) draft.dispose();
       });
@@ -157,7 +169,8 @@ export const useAppThreadDraft = (
   mx: MatrixClient,
   room: Room,
   rootId: string,
-  enabled: boolean
+  enabled: boolean,
+  restoreReadingPlace = false
 ) => {
   const viewId = useId();
   const store = useStore();
@@ -169,9 +182,13 @@ export const useAppThreadDraft = (
       ? existing
       : createDraft(mx, store, room, rootId, `${viewId}:${key}`);
   }, [enabled, key, mx, room, rootId, store, viewId]);
-  useLayoutEffect(() => draft?.mount(), [draft]);
+  const place = restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
+  useLayoutEffect(() => {
+    if (draft && place) recentReadings.get(mx)?.delete(key);
+    return draft?.mount();
+  }, [draft, key, mx, place]);
   if (!draft) return undefined;
-  const reading = readings.get(draft) ?? {};
+  const reading = readings.get(draft) ?? { place };
   readings.set(draft, reading);
   return { view: draft.view, reading, getDraftKey: draft.getDraftKey };
 };
