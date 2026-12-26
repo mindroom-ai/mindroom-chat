@@ -169,7 +169,15 @@ const roomHeaderActions = (scene: TourScene, t: TFunction) => {
     label: string,
     icon: IconSrc,
     extra?: Partial<RoomHeaderAction>
-  ): RoomHeaderAction => ({ id, label, icon, placement: 'auto', run: nothing, ...extra });
+  ): RoomHeaderAction => ({
+    id,
+    destination: { excluded: 'ephemeral' },
+    label,
+    icon,
+    placement: 'auto',
+    run: nothing,
+    ...extra,
+  });
   const h = 'mindroomUi.threads.mindroomRoomViewHeader';
   const compact = scene.view === 'list';
   return {

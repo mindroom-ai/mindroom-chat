@@ -18,7 +18,9 @@ import {
   stepBackSettings,
   type SettingsModalState,
 } from '../navigation/settingsModal';
-import { SettingsDeepLink } from './SettingsDeepLink';
+import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { DestinationRoute } from '../navigation/DestinationRoute';
+import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvider';
 import { SettingsModalRenderer } from './SettingsModalRenderer';
 
 const thisMacChunk = vi.hoisted(() => ({ pending: undefined as Promise<void> | undefined }));
@@ -88,12 +90,14 @@ function openSettings({
   route,
   request = {},
   mobile = false,
+  messageLink,
 }: {
   desktopAccess?: boolean;
   supported?: boolean;
   route?: string;
   request?: SettingsModalState;
   mobile?: boolean;
+  messageLink?: string;
 } = {}) {
   vi.stubGlobal('mindroomDesktop', {
     meetingCapture: {},
@@ -103,7 +107,7 @@ function openSettings({
   const client = new MatrixClient({ baseUrl, userId: '@test:test.invalid' });
   const store = createStore();
   store.set(supportedAtom, supported);
-  if (!route) store.set(settingsModalAtom, request);
+  if (!route && !messageLink) store.set(settingsModalAtom, request);
   render(
     <Provider store={store}>
       <ClientConfigProvider value={{}}>
@@ -111,11 +115,16 @@ function openSettings({
           <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: baseUrl } }}>
             <ScreenSizeProvider value={mobile ? ScreenSize.Mobile : ScreenSize.Desktop}>
               <MemoryRouter initialEntries={[route ?? '/']}>
-                <Routes>
-                  <Route path="/settings/:page" element={<SettingsDeepLink />} />
-                  <Route path="*" element={null} />
-                </Routes>
-                <SettingsModalRenderer />
+                <DestinationNavigatorProvider>
+                  <Routes>
+                    <Route path="/settings/:page" element={<DestinationRoute />} />
+                    <Route path="*" element={null} />
+                  </Routes>
+                  {messageLink && (
+                    <CheckedMessageLink href={messageLink}>Open this setting</CheckedMessageLink>
+                  )}
+                  <SettingsModalRenderer />
+                </DestinationNavigatorProvider>
               </MemoryRouter>
             </ScreenSizeProvider>
           </AutoDiscoveryInfoProvider>
@@ -243,4 +252,20 @@ it('does not apply a pending This Mac link after the user edits and clears searc
   discover();
   expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'This Mac' })).toBeTruthy();
+});
+
+it('opens an Advanced tile only on message link activation, without changing its value', async () => {
+  openSettings({ messageLink: 'mindroom://ui/settings/appearance?setting=messageSpacing' });
+  expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+  fireEvent.click(screen.getByRole('link', { name: 'Open this setting' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  await waitFor(() =>
+    expect(
+      dialog.querySelector('[data-setting-id="messageSpacing"][data-settings-highlight]')
+    ).not.toBeNull()
+  );
+  const focused = document.activeElement;
+  expect(focused?.closest('[data-setting-id]')?.getAttribute('data-setting-id')).toBe(
+    'messageSpacing'
+  );
 });

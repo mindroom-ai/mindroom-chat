@@ -29,6 +29,7 @@ type HistoryEntry = HistoryPage & {
   hash: string;
   sessionId?: string;
   threadExitTarget?: RoomThreadExitTarget;
+  returnToOrigin?: boolean;
 };
 
 /** The entries of this tab's history the app has shown, and which one is current. */
@@ -41,6 +42,14 @@ export const emptyHistoryStack: HistoryStack = { entries: [], index: -1 };
  * on screen before is only where the app was left, so the page's back buttons lead to its own
  * parents instead (a thread's room), as they do after a reload.
  */
+export const phoneNavDrawerClosedState = { phoneNavDrawerClosed: true } as const;
+export const DESTINATION_RETURN_STATE = {
+  returnToOrigin: true,
+  ...phoneNavDrawerClosedState,
+} as const;
+export const isDestinationReturnState = (state: unknown): boolean =>
+  isRecord(state) && state.returnToOrigin === true;
+
 export const OPENED_FROM_OUTSIDE_STATE = { openedFromOutside: true } as const;
 
 /**
@@ -77,7 +86,12 @@ export const advanceHistoryStack = (
   }
   if (action === 'REPLACE' && stack.index >= 0) {
     const entries = [...stack.entries];
-    entries[stack.index] = entry;
+    entries[stack.index] =
+      !entry.returnToOrigin &&
+      shown?.returnToOrigin &&
+      matchesIndexPath(entry.pathname, shown.pathname)
+        ? { ...entry, returnToOrigin: true }
+        : entry;
     return { entries, index: stack.index };
   }
   // A back or forward step to an entry the app has seen; anything else (the first load, a
@@ -156,6 +170,7 @@ export const useHistoryStackRecorder = (sessionId: string | undefined): void => 
 const historyEntry = ({ state, ...page }: Location, sessionId?: string): HistoryEntry => ({
   ...page,
   sessionId,
+  returnToOrigin: isDestinationReturnState(state),
   threadExitTarget: getRoomThreadExitTargetFromHistoryState({ key: page.key, usr: state }),
 });
 
@@ -182,6 +197,18 @@ export const historyAt = (location: Location, sessionId?: string, action?: Navig
 export const currentHistoryLocation = (): Path | undefined => current.entries[current.index];
 
 /** The pathname of the history entry before the current one, when the app has shown it. */
+export const isDestinationReturnActive = (location: Location): boolean => {
+  if (isOpenedFromOutside(location.state)) return false;
+  const shown = current.entries[current.index];
+  if (isDestinationReturnState(location.state))
+    return current.index > 0 || (!!shown && shown.key !== location.key);
+  return (
+    current.index > 0 &&
+    shown?.returnToOrigin === true &&
+    matchesIndexPath(shown.pathname, location.pathname)
+  );
+};
+
 export const previousHistoryPathname = (): string | undefined =>
   current.entries[current.index - 1]?.pathname;
 

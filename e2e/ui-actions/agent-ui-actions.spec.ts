@@ -55,7 +55,7 @@ test('agent requests open the active conversation and leave passive history butt
   });
   const sendAction = (
     threadId: string | null,
-    action: Record<string, string>,
+    action: Record<string, unknown>,
     body: string,
     sender = agent
   ) =>
@@ -176,6 +176,23 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(account).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(account).toHaveCount(0);
+
+  // A new trusted request also opens without an intervening click.
+  await sendAction(
+    otherRoot,
+    {
+      action: 'open_destination',
+      destination: 'settings/appearance',
+      params: { setting: 'messageSpacing' },
+    },
+    'Open Message spacing'
+  );
+  const spacing = page
+    .getByRole('dialog', { name: 'Settings' })
+    .locator('[data-setting-id="messageSpacing"]');
+  await expect(spacing).toHaveAttribute('data-settings-highlight', '');
+  await page.keyboard.press('Escape');
+  await expect(spacing).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await sendAction(otherRoot, { action: 'open_panel', panel: 'members' }, 'Show Members');

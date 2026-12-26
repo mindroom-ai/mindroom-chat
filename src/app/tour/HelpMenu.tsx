@@ -3,12 +3,11 @@ import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Icon, Icons, Text, type IconSrc } from 'folds';
 import { IconKeyboard } from '@tabler/icons-react';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../ui/kit/Button';
 import { stopPropagation } from '../lib/keyboard';
-import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
-import { helpMenuOpenAtom, tourAtom, type TourLevel } from '../navigation/tourState';
+import { useOpenDestination } from '../navigation/destinationContext';
+import { type TourLevel } from '../navigation/tourState';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { PopOut } from '../ui/directional';
 import { Line, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
@@ -46,9 +45,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
   const { t } = useTranslation();
   const titleId = useId();
   const guidesHeadingId = useId();
-  const setTour = useSetAtom(tourAtom);
-  const setHelpMenuOpen = useSetAtom(helpMenuOpenAtom);
-  const setShortcutHelpOpen = useSetAtom(shortcutHelpOpenAtom);
+  const openDestination = useOpenDestination();
   const { tip, dismissTip, openTipTour } = useContextualTip();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
 
@@ -176,7 +173,12 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
                   variant="Surface"
                   className={css.GuideRow}
                   before={<Icon size="100" src={icon} className={css.Shrink} />}
-                  onClick={closeThen(() => setTour({ level, initialStep: step }))}
+                  onClick={closeThen(() =>
+                    openDestination({
+                      destination: 'dialog/tour',
+                      params: { level, ...(step && { step }) },
+                    })
+                  )}
                 >
                   <Text as="span" size="T300" truncate className={css.StartLabel}>
                     {t(`tour.help.guides.${step}`)}
@@ -192,7 +194,9 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
               type="button"
               role="menuitem"
               className={css.FooterButton}
-              onClick={closeThen(() => setTour({ level: 'full' }))}
+              onClick={closeThen(() =>
+                openDestination({ destination: 'dialog/tour', params: { level: 'full' } })
+              )}
             >
               <Icon size="100" src={Icons.Explore} className={css.Shrink} />
               <Text as="span" size="B300" truncate className={css.StartLabel}>
@@ -205,7 +209,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
               role="menuitem"
               className={classNames(css.FooterButton, css.FooterEnd)}
               {...shortcutAttributes('help')}
-              onClick={closeThen(() => setShortcutHelpOpen(true))}
+              onClick={closeThen(() => openDestination({ destination: 'dialog/shortcuts' }))}
             >
               <IconKeyboard size={16} stroke={1.8} className={css.Shrink} aria-hidden="true" />
               <Text as="span" size="B300" truncate className={css.StartLabel}>

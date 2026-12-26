@@ -6,6 +6,9 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
+import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvider';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { useOpenConnections } from '../destinations/useOpenConnections';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
@@ -43,8 +46,16 @@ vi.mock('../matrix/hooks/useMatrixClient', () => {
   const client = { getCrypto: () => undefined };
   return { useMatrixClient: () => client };
 });
+vi.mock('../settings/useSettingsContext', () => ({ useSettingsContext: () => ({}) }));
+vi.mock('../settings/railButtons', () => ({ useRailButtons: () => ({}) }));
+vi.mock('../plugins/pluginConfig', () => ({ usePluginClientConfig: () => ({}) }));
 vi.mock('../theme/useTheme', () => ({ useTheme: () => ({ kind: 'light' }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock(import('react-i18next'), async (original) => ({
+  ...(await original()),
+  useTranslation: (() => ({
+    t: (key: string) => key,
+  })) as typeof import('react-i18next').useTranslation,
+}));
 vi.mock('./useConnectionsHandoffServers', () => ({
   useConnectionsHandoffServers: (enabled = true) => ({
     urls: enabled ? [...origins, ...portalOnly] : [],
@@ -129,9 +140,20 @@ function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey 
   return readMe;
 }
 
-function App({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: ReactNode }) {
+function App(props: { connectionsPage?: ReactNode }) {
+  return (
+    <ClientConfigProvider value={{}}>
+      <DestinationNavigatorProvider>
+        <TestRoutes {...props} />
+      </DestinationNavigatorProvider>
+    </ClientConfigProvider>
+  );
+}
+
+function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: ReactNode }) {
   useHistoryStackRecorder('fixture-session');
   const navigate = useNavigate();
+  const openConnections = useOpenConnections();
   return (
     <>
       <button type="button" onClick={() => void navigate(-1)}>
@@ -144,13 +166,10 @@ function App({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: Reac
           path="/room/example"
           element={
             <>
-              <button
-                type="button"
-                onClick={() => void navigate('/manage-connections/?view=agents&agent=demo')}
-              >
+              <button type="button" onClick={() => openConnections('agents', { agent: 'demo' })}>
                 Open Connections
               </button>
-              <button type="button" onClick={() => void navigate('/manage-connections/')}>
+              <button type="button" onClick={() => openConnections()}>
                 Open overview
               </button>
             </>

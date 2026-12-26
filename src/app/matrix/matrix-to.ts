@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { appUrl, getAppBasePath } from '../lib/basePath';
-import { NATIVE_APP_WEB_ORIGIN } from '../native/nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 
 declare global {
   /** The path the app is served under, set by the bootstrap script (`src/boot/runtimeConfig.ts`). */

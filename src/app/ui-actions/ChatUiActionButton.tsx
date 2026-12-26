@@ -1,3 +1,5 @@
+import { resolveDestination } from '../destinations/destinationRegistry';
+import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -25,6 +27,8 @@ const actionIcon = (action: ChatUiAction) => {
       return Icons.Category;
     case 'open_settings':
       return Icons.Setting;
+    case 'open_destination':
+      return Icons.ArrowRight;
     default:
       return Icons.User;
   }
@@ -95,18 +99,12 @@ export function ChatUiActionButton({
   }
 
   let label: string;
-  switch (action.action) {
-    case 'show_computer':
-      label = t('mindroomUi.uiActions.viewComputer', { defaultValue: 'View computer' });
-      break;
-    case 'show_canvas':
-      label = t('mindroomUi.uiActions.openCanvas', { defaultValue: 'Open canvas' });
-      break;
-    case 'open_settings':
-      label = t('commandPalette.actions.openSettings', { defaultValue: 'Open Settings' });
-      break;
-    default:
-      label = t('mindroomUi.uiActions.openMembers', { defaultValue: 'Open Members' });
+  if (action.action === 'show_canvas') {
+    label = t('mindroomUi.uiActions.openCanvas', { defaultValue: 'Open canvas' });
+  } else {
+    const intent = chatUiActionToDestination(action);
+    const target = resolveDestination(intent.destination, intent.params);
+    label = target.ok ? t(target.labelKey) : t('featureUi.destinations.openLink');
   }
   const reason = actions.unavailable(action);
   const activate = () => actions.activate(event);

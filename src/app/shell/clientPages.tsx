@@ -1,3 +1,4 @@
+import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack';
 import { ReactNode, Suspense } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -80,6 +81,7 @@ function RailBesidePage({ rail }: { rail: ReactNode }) {
  * phones, also held sideways, stay full-bleed.
  */
 export function SignedInChrome() {
+  useDestinationReturnBack();
   const floating = useFloatingCardsLayout();
   // Beside the page on wider screens; on phones in the drawer below the top bar.
   const nav = <CollapsibleSidebarNav />;
@@ -207,3 +209,5 @@ export function JoinAddressPage() {
     </Page>
   );
 }
+
+export { DestinationRoute } from '../navigation/DestinationRoute';

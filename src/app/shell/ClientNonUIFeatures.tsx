@@ -1,7 +1,8 @@
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { SecretRequestPinsFeature } from '../computer/secretRequestPins';
 import { DiscoverableMindroomAgentsFeature } from '../computer/useDiscoverableMindroomAgents';
 import { Suspense, lazy, useEffect } from 'react';
-import { useSetAtom, useStore } from 'jotai';
+import { useStore } from 'jotai';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';
 import { CrossRoomThreadIndexFeature } from '../threads/cross-room/CrossRoomThreadIndexFeature';
 import { RecallFeature } from '../search/RecallFeature';
@@ -33,7 +34,6 @@ import { UnconfirmedRootsFeature } from '../composer/UnconfirmedRootsFeature';
 import { QuickCaptureHost } from '../quick-capture/QuickCaptureHost';
 import { WatchHandoffFeature } from '../account/watch/WatchHandoffFeature';
 import { desktopBridge, isDesktopAccessAvailable } from '../lib/nativeShell';
-import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 
 import { useOptionalSyncEngine } from '../event-store/engine';
@@ -65,7 +65,7 @@ let desktopSettingsRequestSeq = 0;
 
 /** Opens Settings -> This Mac when the macOS menu-bar tray requests it. */
 export function DesktopAccessShellEventsFeature() {
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   useEffect(() => {
     const bridge = desktopBridge();
     if (!bridge) return undefined;

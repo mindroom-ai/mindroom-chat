@@ -3,7 +3,7 @@ import { IconPlug } from '@tabler/icons-react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { isConnectionsPath } from '../../routes/pathUtils';
-import { useOpenConnections } from '../../routes/useOpenConnections';
+import { useOpenConnections } from '../../destinations/useOpenConnections';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../ui/sidebar/SidebarItem';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 

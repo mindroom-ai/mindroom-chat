@@ -26,7 +26,10 @@ export const revealSetting = (container: HTMLElement | null, id: string): (() =>
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     found.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
     found.setAttribute(HIGHLIGHT_ATTRIBUTE, '');
-    found.querySelector<HTMLElement>(CONTROL)?.focus({ preventScroll: true });
+    (
+      found.querySelector<HTMLElement>(CONTROL) ??
+      (found instanceof HTMLElement && found.hasAttribute('tabindex') ? found : undefined)
+    )?.focus({ preventScroll: true });
     timer = setTimeout(() => found?.removeAttribute(HIGHLIGHT_ATTRIBUTE), HIGHLIGHT_MS);
   };
   look();

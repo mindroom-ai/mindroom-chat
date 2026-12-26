@@ -1,6 +1,7 @@
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { useEffect, useState } from 'react';
 import { Icons } from 'folds';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { WelcomeNotice } from '../account/onboarding/WelcomeNotice';
 import { useClientConfig } from '../config/useClientConfig';
@@ -8,7 +9,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { allRoomsAtom } from '../matrix/state/roomList';
-import { settingsModalAtom } from '../navigation/settingsModal';
 import { getLocalMindroomConnections } from './api';
 import {
   isConnectionRevoked,
@@ -23,7 +23,7 @@ type AccountSetupProps = { userId: string; provisioningBaseUrl?: string };
 function AccountSetup({ userId, provisioningBaseUrl }: AccountSetupProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   const [show, setShow] = useState(false);
 
   useEffect(() => {

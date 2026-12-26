@@ -1,3 +1,9 @@
+import {
+  areDestinationParams,
+  isDestinationPath,
+  type DestinationParams,
+} from '../../destinations/destinationUrl';
+import type { DestinationRequest } from '../../destinations/destinationRegistry';
 import { type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import type { IEncryptedFile } from '../types/common';
@@ -54,6 +60,7 @@ export const MAX_CANVAS_DOCUMENT_BYTES = 4 * 1024 * 1024;
 export type ChatUiAction = ChatUiTarget &
   (
     | { action: 'show_computer' }
+    | { action: 'open_destination'; destination: string; params?: DestinationParams }
     | { action: 'open_settings'; section: ChatUiSettingsSection }
     | { action: 'open_panel'; panel: 'members' }
     // The panel follows later edits of this request, so it keeps the event itself.
@@ -316,6 +323,18 @@ export const readChatUiAction = (
     agentUserId: sender,
     threadId,
   };
+  if (
+    data.action === 'open_destination' &&
+    isDestinationPath(data.destination) &&
+    (data.params === undefined || areDestinationParams(data.params))
+  ) {
+    return {
+      ...target,
+      action: 'open_destination',
+      destination: data.destination,
+      params: data.params,
+    };
+  }
   if (data.action === 'show_computer') return { ...target, action: 'show_computer' };
   if (data.action === 'open_settings' && isSettingsPageRequest(data.section)) {
     return { ...target, action: 'open_settings', section: data.section };
@@ -343,3 +362,25 @@ export const readChatUiAction = (
   }
   return undefined;
 };
+
+/** Keep sender and conversation authority when translating legacy notices. */
+export function chatUiActionToDestination(
+  action: Exclude<ChatUiAction, { action: 'show_canvas' }>,
+  roomId?: string
+): DestinationRequest {
+  const authority = {
+    initiator: 'agent' as const,
+    senderAgentUserId: action.agentUserId,
+    source: { roomId, threadId: action.threadId },
+  };
+  switch (action.action) {
+    case 'show_computer':
+      return { ...authority, destination: 'room/panel/computer' };
+    case 'open_panel':
+      return { ...authority, destination: `room/panel/${action.panel}` };
+    case 'open_settings':
+      return { ...authority, destination: `settings/${action.section}` };
+    case 'open_destination':
+      return { ...authority, destination: action.destination, params: action.params };
+  }
+}

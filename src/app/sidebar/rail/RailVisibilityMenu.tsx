@@ -1,10 +1,9 @@
+import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { Fragment, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import { Icons, Text, color, config, type RectCords } from 'folds';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Line } from '../../ui/glass/GlassPrimitives';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
@@ -108,7 +107,7 @@ function RailVisibilityMenuContent({
   const { t } = useTranslation();
   const offered = useOfferedRailButtons();
   const pluginTabs = usePluginRailTabs(registeredPlugins, usePluginClientConfig());
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
 
   const buttons = RAIL_BUTTON_ORDER.filter(

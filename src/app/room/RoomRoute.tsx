@@ -1,3 +1,7 @@
+import {
+  pendingRoomDestinationAtom,
+  destinationNoticeAtom,
+} from '../navigation/destinationContext';
 import { type ReactNode, useLayoutEffect } from 'react';
 import { Box, Spinner } from 'folds';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
@@ -14,7 +18,6 @@ import { getSpacePath } from '../routes/pathUtils';
 import { CanonicalRoomLinkRedirect } from '../navigation/CanonicalRoomLinkRedirect';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
-import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { canRenderRoutedRoom, shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
 import { ContainerColor } from '../ui/styles/ContainerColor.css';
 
@@ -68,8 +71,18 @@ export function RoomRoute({
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
     // resolution and initial sync, when the same visit may still show the destination room.
-    if (!resolving && !showsRoom) store.set(pendingPluginPanelAtom, undefined);
-  }, [key, resolving, showsRoom, store]);
+    if (resolving) return;
+    const pending = store.get(pendingRoomDestinationAtom);
+    if (!pending) return;
+    if (!showsRoom) {
+      store.set(pendingRoomDestinationAtom, undefined);
+      if ('destination' in pending) store.set(destinationNoticeAtom, 'roomUnavailable');
+    } else if ('destination' in pending) {
+      if (roomId && pending.roomId === roomIdOrAlias && roomId !== roomIdOrAlias) {
+        store.set(pendingRoomDestinationAtom, { ...pending, roomId });
+      } else if (pending.roomId !== roomId) store.set(pendingRoomDestinationAtom, undefined);
+    }
+  }, [key, resolving, showsRoom, store, roomId, roomIdOrAlias]);
 
   if (resolving) return <RouteResolving />;
   const isDirect = !!joined && directs.has(joined.roomId);

@@ -1,7 +1,8 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
-import { useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EventTimeline, Room } from 'matrix-js-sdk';
@@ -18,17 +19,11 @@ import { useSelectedSpace } from '../navigation/useSelectedSpace';
 import { DarkTheme, LightTheme, themeSettingsAtom, ThemeKind, useTheme } from '../theme/useTheme';
 import { getMatrixToRoom } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
-import { useOpenCreateRoomModal } from '../navigation/useCreateRoomModal';
-import { useOpenCreateSpaceModal } from '../navigation/useCreateSpaceModal';
-import { RoomSettingsPage } from '../navigation/roomSettingsState';
-import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { settingsAtom } from '../preferences/settings';
-import { settingsModalAtom } from '../navigation/settingsModal';
-import { tourAtom } from '../navigation/tourState';
 import { copyToClipboard } from '../lib/dom';
 import { getCanonicalAliasOrRoomId, getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberAvatarMxc } from '../matrix/room';
@@ -49,7 +44,6 @@ import { isThreadPinned } from '../event-store/threads/threadPinning';
 import { useThreadResolution, useToggleThreadResolution } from '../threads/tags/useRoomThreadTags';
 import {
   type CommandPaletteQuickActionId,
-  commandPaletteStaticActionPaths,
   getCommandPaletteQuickActions,
   getCommandPaletteSpaceCommands,
 } from './commandPaletteActions';
@@ -147,11 +141,7 @@ export const useCommandPaletteSource = ({
   const directUsers = useDirectUsers();
   const useAuthentication = useMediaAuthentication();
   const startChat = useStartDirectChat();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
-  const setTour = useSetAtom(tourAtom);
-  const openCreateRoom = useOpenCreateRoomModal();
-  const openCreateSpace = useOpenCreateSpaceModal();
-  const openRoomSettings = useOpenRoomSettings();
+  const openDestination = useOpenDestination();
   const markRoomsRead = useMarkRoomsRead();
   const store = useStore();
   const theme = useTheme();
@@ -293,7 +283,6 @@ export const useCommandPaletteSource = ({
       },
       t
     );
-    const goTo = (path: string) => () => void navigate(path);
     // Room actions exist only while a room is open; thread ones also need the right to tag.
     const inCurrentRoom = (action: (room: Room) => void) =>
       currentRoom ? () => action(currentRoom) : undefined;
@@ -312,7 +301,7 @@ export const useCommandPaletteSource = ({
         console.warn('[command-palette] could not copy the room link', error);
       });
     };
-    const run: Record<CommandPaletteQuickActionId, (() => void) | undefined> = {
+    const run: Partial<Record<CommandPaletteQuickActionId, (() => void) | undefined>> = {
       logout: onLogout,
       'toggle-theme': () => {
         const settings = store.get(settingsAtom);
@@ -324,18 +313,6 @@ export const useCommandPaletteSource = ({
             : { ...settings, conversationAppearance: next.kind }
         );
       },
-      'go-direct': goTo(commandPaletteStaticActionPaths.goDirect),
-      'go-home': goTo(commandPaletteStaticActionPaths.goHome),
-      'go-activity': goTo(commandPaletteStaticActionPaths.goActivity),
-      'go-saved': goTo(commandPaletteStaticActionPaths.goSaved),
-      'go-reminders': goTo(commandPaletteStaticActionPaths.goReminders),
-      'go-threads': goTo(commandPaletteStaticActionPaths.goThreads),
-      'go-agent-actions': goTo(commandPaletteStaticActionPaths.goAgentActions),
-      'create-space': () => openCreateSpace(selectedSpaceId),
-      'create-room': () => openCreateRoom(selectedSpaceId),
-      'open-settings': () => setSettingsModal({}),
-      'take-quick-tour': () => setTour({ level: 'quick' }),
-      'take-full-tour': () => setTour({ level: 'full' }),
       // The palette opens a page row's page itself.
       'page-theme': undefined,
       'page-message-layout': undefined,
@@ -343,10 +320,6 @@ export const useCommandPaletteSource = ({
       'copy-current-room-link': inCurrentRoom(copyRoomLink),
       'mark-current-room-read': inCurrentRoom((room) => {
         void markRoomsRead([room.roomId]);
-      }),
-      'open-current-room-settings': inCurrentRoom((room) => openRoomSettings(room.roomId)),
-      'open-current-room-mindroom-settings': inCurrentRoom((room) => {
-        if (!room.isSpaceRoom()) openRoomSettings(room.roomId, RoomSettingsPage.MindroomPage);
       }),
       // The thread tag write path checks the root, shows the change at once and reports errors.
       'resolve-current-thread': markCurrentThread(true),
@@ -361,7 +334,23 @@ export const useCommandPaletteSource = ({
       )
       .map((item) => ({
         ...item,
-        onSelect: run[item.id as CommandPaletteQuickActionId],
+        onSelect:
+          'id' in item.destination
+            ? () => {
+                if (!('id' in item.destination)) return;
+                const { id, params } = item.destination;
+                const roomId = id.startsWith('room/')
+                  ? currentRoom?.roomId
+                  : id === 'dialog/create-room' || id === 'dialog/create-space'
+                    ? selectedSpaceId
+                    : undefined;
+                openDestination({
+                  destination: id,
+                  params,
+                  source: roomId ? { roomId, threadId: currentThreadId } : undefined,
+                });
+              }
+            : run[item.id],
       }));
   }, [
     canResolveThread,
@@ -372,13 +361,9 @@ export const useCommandPaletteSource = ({
     markRoomsRead,
     navigate,
     onLogout,
-    openCreateRoom,
-    openCreateSpace,
-    openRoomSettings,
+    openDestination,
     selectedSpaceId,
-    setSettingsModal,
     setResolved,
-    setTour,
     store,
     t,
     theme.kind,

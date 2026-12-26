@@ -6,6 +6,12 @@ import {
   useRef,
   useState,
 } from 'react';
+import { isMindroomUiHref, isRecognizedDestinationHttpHref } from '../destinations/destinationUrl';
+import { copyToClipboard } from '../lib/dom';
+import {
+  OpenDestinationLinkContext,
+  MessageDestinationSourceContext,
+} from './messageDestinationLinks';
 import { isDesktopApp } from '../lib/nativeShell';
 import { ExternalLinkDialog } from './ExternalLinkDialog';
 import { MessageLink } from './MessageLink';
@@ -25,6 +31,12 @@ export function CheckedMessageLink({
   ...props
 }: ComponentProps<typeof MessageLink> & { passive?: boolean }) {
   const { href } = props;
+  const destination = useContext(OpenDestinationLinkContext);
+  const source = useContext(MessageDestinationSourceContext);
+  const inApp =
+    !!href &&
+    (isMindroomUiHref(href) || isRecognizedDestinationHttpHref(href, destination?.addressing));
+  const [choosing, setChoosing] = useState(false);
   const [asking, setAsking] = useState(false);
   const anchor = useRef<HTMLAnchorElement | null>(null);
   const confirmed = useRef(false);
@@ -45,6 +57,24 @@ export function CheckedMessageLink({
   };
 
   const handleClick = (evt: MouseEvent<HTMLAnchorElement>) => {
+    if (inApp && href) {
+      const canceled = evt.defaultPrevented;
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (
+        canceled ||
+        passive ||
+        evt.button !== 0 ||
+        evt.ctrlKey ||
+        evt.metaKey ||
+        evt.shiftKey ||
+        evt.altKey
+      )
+        return;
+      if (misleads(evt.currentTarget)) setAsking(true);
+      else destination?.open(href, source);
+      return;
+    }
     onClick?.(evt);
     if (evt.defaultPrevented || !href) return;
     if (confirmed.current) {
@@ -63,22 +93,42 @@ export function CheckedMessageLink({
 
   // A middle click opens the link in a new tab.
   const handleAuxClick = (evt: MouseEvent<HTMLAnchorElement>) => {
-    if (evt.button === 1) ask(evt);
+    if (inApp) {
+      evt.preventDefault();
+      evt.stopPropagation();
+    } else if (evt.button === 1) ask(evt);
   };
 
   // The question replaces the menu, also a thread card's or a message's own.
   const handleContextMenu = (evt: MouseEvent<HTMLAnchorElement>) => {
-    ask(evt);
-    if (evt.defaultPrevented) evt.stopPropagation();
+    if (inApp) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (!passive) {
+        setAsking(misleads(evt.currentTarget));
+        setChoosing(true);
+      }
+    } else {
+      ask(evt);
+      if (evt.defaultPrevented) evt.stopPropagation();
+    }
   };
 
   // A link dropped on the tab bar or the address bar opens there.
   const handleDragStart = (evt: DragEvent<HTMLAnchorElement>) => {
-    if (misleads(evt.currentTarget)) evt.preventDefault();
+    if (inApp || misleads(evt.currentTarget)) evt.preventDefault();
   };
 
-  const open = () => {
+  const close = () => {
     setAsking(false);
+    setChoosing(false);
+  };
+  const open = () => {
+    close();
+    if (inApp && href) {
+      destination?.open(href, source);
+      return;
+    }
     if (isDesktopApp()) return;
     // The link itself opens, with its own target and rel, as if clicked without the check.
     confirmed.current = true;
@@ -89,6 +139,7 @@ export function CheckedMessageLink({
     <>
       <MessageLink
         {...props}
+        {...(inApp && { target: undefined, draggable: false, showFavicon: false })}
         data-checked-message-link=""
         data-message-link={host}
         title={href}
@@ -97,8 +148,22 @@ export function CheckedMessageLink({
         onContextMenu={handleContextMenu}
         onDragStart={handleDragStart}
       />
-      {asking && href && (
-        <ExternalLinkDialog href={href} mismatch onOpen={open} onClose={() => setAsking(false)} />
+      {(asking || choosing) && href && (
+        <ExternalLinkDialog
+          href={href}
+          mismatch={asking}
+          inApp={inApp}
+          onOpen={open}
+          onClose={close}
+          onCopy={
+            choosing
+              ? () => {
+                  void copyToClipboard(href);
+                  close();
+                }
+              : undefined
+          }
+        />
       )}
     </>
   );

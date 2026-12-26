@@ -1,3 +1,5 @@
+import { isRecognizedDestinationHttpHref } from '../../destinations/destinationUrl';
+import '../../rich-text/linkifyMindroomUrls';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { find as findLinks } from 'linkifyjs';
 import { parseHttpUrl } from '../../lib/httpUrl';
@@ -163,7 +165,9 @@ const isMatrixLink = (url: string): boolean => {
 export const getBodyUrls = (body: string, formattedBody?: string): string[] => {
   const urls = getRawBodyUrls(body, formattedBody);
   // App permalink recognition depends on the current origin, not just the cached body.
-  return urls.length === 0 ? urls : urls.filter((url) => !isMatrixLink(url));
+  return urls.length === 0
+    ? urls
+    : urls.filter((url) => !isMatrixLink(url) && !isRecognizedDestinationHttpHref(url));
 };
 
 type MessageBodyContent = Record<string, unknown>;

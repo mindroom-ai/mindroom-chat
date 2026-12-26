@@ -19,13 +19,13 @@ import {
   isIndirectReadingFocus,
 } from '../../shortcuts/answerVisibleRecommendation';
 import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
-import { useAtom, useSetAtom, useStore } from 'jotai';
+import { useAtom, useStore } from 'jotai';
 import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
-import { commandPaletteOpenAtom } from '../../command-palette/commandPaletteState';
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { computerOwnsKeyboardEvent, computerOwnsKeyboardFocus } from '../../computer/computerFocus';
 import { ShortcutHelpDialog } from './ShortcutHelpDialog';
 import { ShortcutHints, useShortcutHintHold } from './ShortcutHints';
@@ -78,19 +78,20 @@ export function ShortcutRoot() {
   const composing = useComposingCheck();
   const store = useStore();
   const [helpOpen, setHelpOpen] = useAtom(shortcutHelpOpenAtom);
-  const openPalette = useSetAtom(commandPaletteOpenAtom);
+  const openDestination = useOpenDestination();
   const hintsEnabled = useSettingValue(settingsAtom, 'shortcutHints');
   const hintsShown = useShortcutHintHold(hintsEnabled);
   useVoiceHoldShortcut(useSettingValue(settingsAtom, 'voiceHoldShortcut'));
   const closeHelp = useCallback(() => setHelpOpen(false), [setHelpOpen]);
 
   useShortcut('help', () => {
-    setHelpOpen((open) => !open);
+    if (store.get(shortcutHelpOpenAtom)) closeHelp();
+    else openDestination({ destination: 'dialog/shortcuts' });
     return true;
   });
   // The palette on its Messages tab.
   useShortcut('messageSearch', () => {
-    openPalette('messages');
+    openDestination({ destination: 'dialog/command-palette', params: { mode: 'messages' } });
     return true;
   });
 

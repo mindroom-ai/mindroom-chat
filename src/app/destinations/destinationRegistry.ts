@@ -42,6 +42,13 @@ export type DestinationRequest = {
   source?: DestinationSource;
   /** App chrome may update the current page rather than adding a history entry. */
   replace?: boolean;
+  /** Message activations return to the source rather than the page's ordinary parent. */
+  returnToOrigin?: boolean;
+  /** An existing Room menu's contextual search, not part of the shareable URL contract. */
+  searchSpaceId?: string;
+  searchEverywhere?: boolean;
+  /** Existing explicit UI affordances may keep their opener for focus return. */
+  opener?: HTMLButtonElement;
 } & ({ initiator?: 'user' } | { initiator: 'agent'; senderAgentUserId: string });
 
 export type ResolvedDestination = {

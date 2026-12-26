@@ -73,6 +73,7 @@ type CommandPaletteProps = {
   usePeople: UseCommandPalettePeople;
   /** The tab it opens on; it remembers no tab between openings. */
   initialTab?: CommandPaletteTab;
+  initialQuery?: string;
   mobileSheet?: boolean;
 };
 
@@ -284,10 +285,11 @@ export function CommandPalette({
   useRecall = noRecall,
   usePeople,
   initialTab = 'all',
+  initialQuery = '',
   mobileSheet = false,
 }: CommandPaletteProps) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
   const { cursor } = snapshot;

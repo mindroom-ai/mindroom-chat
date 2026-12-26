@@ -1,9 +1,10 @@
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from 'jotai';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
 import { usePluginStorage } from '../plugins/pluginStorage';
-import { pendingPluginPanelAtom, type RoomSidePanel } from '../plugins/sidePanels';
+import type { RoomSidePanel } from '../plugins/sidePanels';
 
 /**
  * Where the panels that `remember` are kept, by room: beside the plugins' own storage of the
@@ -47,7 +48,8 @@ export const usePluginPanel = (
   }>();
   const [lookedUpIn, setLookedUpIn] = useState<string>();
   const enteringRoom = lookedUpIn !== roomId;
-  const pending = enteringRoom ? store.get(pendingPluginPanelAtom) : undefined;
+  const queued = enteringRoom ? store.get(pendingRoomDestinationAtom) : undefined;
+  const pending = queued && 'id' in queued ? queued : undefined;
   // Room applies explicit requests through normal panel arbitration. Do not mount an old
   // panel first, including one left in this hook's state from a previous visit.
   const willOpen = pending?.roomId === roomId && panels.some(({ id }) => id === pending.id);

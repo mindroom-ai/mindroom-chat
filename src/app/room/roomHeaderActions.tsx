@@ -1,3 +1,4 @@
+import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import type { MouseEvent, ReactNode } from 'react';
 import { Icon, Icons, Tooltip, type IconSrc } from 'folds';
@@ -15,6 +16,7 @@ type HeaderActionPlacement = 'row' | 'menu' | 'auto';
  * An action the open room's header draws as an icon button, a menu entry, or both on phones.
  */
 export type RoomHeaderAction = {
+  destination: DestinationBinding;
   /** Names it among the header's actions. */
   id: string;
   label: string;
@@ -48,6 +50,7 @@ export type RoomHeaderAction = {
  * row and its entries for the room menu, placed by the same rule.
  */
 type RoomHeaderControls = {
+  destination: DestinationBinding;
   id: string;
   placement: HeaderActionPlacement;
   row?: ReactNode;
@@ -66,7 +69,7 @@ export const drawnByHeader = (entry: RoomHeaderEntry): entry is RoomHeaderAction
 export function HeaderActionButton({
   action,
 }: {
-  action: Omit<RoomHeaderAction, 'id' | 'placement'>;
+  action: Omit<RoomHeaderAction, 'id' | 'placement' | 'destination'>;
 }) {
   const {
     label,

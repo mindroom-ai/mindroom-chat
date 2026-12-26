@@ -1,23 +1,11 @@
+import type { TourStepId } from '../destinations/destinationDefinitions';
+export type { TourStepId } from '../destinations/destinationDefinitions';
 import { atom } from 'jotai';
 
 /** How much of the tour plays: its first eight steps (about a minute) or all of it (about five). */
 export type TourLevel = 'quick' | 'full';
 
 /** Names a step of the tour; its title and text are `tour.steps.<id>` in the catalogs. */
-export type TourStepId =
-  | 'conversation'
-  | 'start'
-  | 'reply'
-  | 'title'
-  | 'order'
-  | 'states'
-  | 'resolve'
-  | 'filters'
-  | 'snooze'
-  | 'pinAndTag'
-  | 'views'
-  | 'activity';
-
 /** A request to open the interface tour at a level, optionally starting on a specific step. */
 export type TourRequest = { level: TourLevel; initialStep?: TourStepId };
 

@@ -89,7 +89,9 @@ const appPath = (href: string, options?: DestinationAddressing): string => {
   if (!/^https?:\/\//i.test(href) || unsafe.test(href)) return '';
   const base = options?.baseUrl ?? getOriginBaseUrl(options?.hashRouter);
   const official = getAppPathFromHref(NATIVE_APP_WEB_ORIGIN, href);
-  return (base && getAppPathFromHref(base, href)) || official;
+  const local = base && getAppPathFromHref(base, href);
+  const hash = !options && getAppPathFromHref(getOriginBaseUrl(true), href);
+  return hash || local || official;
 };
 
 export function parseDestinationHref(

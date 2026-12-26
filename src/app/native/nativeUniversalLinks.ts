@@ -1,3 +1,4 @@
+import { parseDestinationHref, formatDestinationWebPath } from '../destinations/destinationUrl';
 import type { createBrowserRouter } from 'react-router-dom';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { OPENED_FROM_OUTSIDE_STATE } from '../routes/historyStack';
@@ -13,7 +14,7 @@ import {
   getThreadsRoomPath,
   withSearchParam,
 } from '../routes/pathUtils';
-import { NATIVE_APP_WEB_ORIGIN } from './nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 
 type NativeAppPathNavigator = (
   appPath: string,
@@ -94,7 +95,10 @@ export const createRouterAppPathNavigator =
 /** Opens a Universal Link's app path in the mounted router, or stores it in the address until mount. */
 export const openUniversalLinkPath = (appPath: string): void => {
   if (activeNativeAppNavigator) {
-    activeNativeAppNavigator(appPath, { state: OPENED_FROM_OUTSIDE_STATE, replace: false });
+    activeNativeAppNavigator(appPath, {
+      state: appPath.startsWith('/ui/') ? undefined : OPENED_FROM_OUTSIDE_STATE,
+      replace: false,
+    });
     return;
   }
   const { pathname, search, hash } = window.location;
@@ -217,8 +221,19 @@ export const getWebOnlyUniversalLinkUrl = (incomingUrl: string): string | undefi
 };
 
 export const getAppPathFromUniversalLink = (incomingUrl: string): string | undefined => {
+  if (
+    incomingUrl.startsWith('mindroom://ui/') ||
+    incomingUrl.startsWith('mindroom:/ui/') ||
+    incomingUrl.startsWith(`${NATIVE_APP_WEB_ORIGIN}/ui/`)
+  ) {
+    const parsed = parseDestinationHref(
+      incomingUrl.startsWith('mindroom:/ui/') ? incomingUrl.slice('mindroom:'.length) : incomingUrl
+    );
+    return parsed && formatDestinationWebPath(parsed.destination, parsed.params);
+  }
   const url = parseTrustedUniversalLinkUrl(incomingUrl);
   if (!url) return undefined;
+  if (url.pathname.startsWith('/ui/')) return undefined;
   if (url.pathname === '/connect' || url.pathname === '/connect/') {
     return getConnectPath(url.searchParams.get('code') ?? undefined);
   }

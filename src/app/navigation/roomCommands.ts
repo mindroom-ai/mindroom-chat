@@ -1,3 +1,4 @@
+import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { useEffect, useRef } from 'react';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
@@ -5,6 +6,7 @@ import type { ShortcutId } from '../shortcuts/shortcuts';
 /** An action for the open room, which the command palette offers. */
 export type RoomCommand = {
   id: string;
+  destination: DestinationBinding;
   label: string;
   icon: IconSrc;
   /** For a toggle: whether it is on. */

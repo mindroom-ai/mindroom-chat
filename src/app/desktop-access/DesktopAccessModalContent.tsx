@@ -1,11 +1,10 @@
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
 import type { UiaRunner } from '../account/watch/connectWatch';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
-import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import {
   accessibleAgents,
@@ -81,7 +80,7 @@ export function DesktopAccessModalContent({
       restoreCloseFocus.current = button.ownerDocument.activeElement === button;
     };
   }, []);
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
   const { snapshot, deviceSnapshot, loading } = useDesktopAccessSnapshot({

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { formatRelativeTime } from '../lib/time';
 import { getUsagePath } from '../routes/pathUtils';
-import { useOpenConnections } from '../routes/useOpenConnections';
+import { useOpenConnections } from '../destinations/useOpenConnections';
 import { KitButton } from '../ui/kit/Button';
 import { Select } from '../ui/kit/Select';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';

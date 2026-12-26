@@ -1,3 +1,4 @@
+import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { autoDiscovery, type AutoDiscoveryInfo } from '../matrix/cs-api';
@@ -77,40 +78,42 @@ export function ClientShell({ children }: { children: ReactNode }) {
     <AutoDiscoveryInfoProvider value={discoveryInfo}>
       <ClientInitStorageAtom>
         <RoomsNotificationPreferencesProvider value={notificationPreferences}>
-          <ClientNonUIFeatures />
-          {desktopBridge()?.meetingCapture && (
+          <DestinationNavigatorProvider>
+            <ClientNonUIFeatures />
+            {desktopBridge()?.meetingCapture && (
+              <Suspense fallback={null}>
+                <MeetingCaptureOwner />
+              </Suspense>
+            )}
             <Suspense fallback={null}>
-              <MeetingCaptureOwner />
+              <PersonalStatusHost />
             </Suspense>
-          )}
-          <Suspense fallback={null}>
-            <PersonalStatusHost />
-          </Suspense>
-          <PluginAccountSlot reportFailure={reportBoundaryError} />
-          <SkipToContent />
-          <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
-          <SettingsModalRenderer />
-          <DesktopAccessModalRenderer />
-          <IncomingPairInviteModal />
-          <RoomSettingsRenderer />
-          <CreateRoomModalRenderer />
-          <CreateSpaceModalRenderer />
-          <CommandPaletteRenderer />
-          <ShortcutRoot />
-          <UserRoomProfileRenderer />
-          <IncomingVerificationRequests />
-          <RecoveryDialogRenderer />
-          <EncryptionRecoveryPrompt />
-          <TourOffer />
-          <ContextualTipNotice />
-          <ModeratorGrantErrorNotice />
-          <ForgetRoomNotice />
-          <DictationSendErrorNotice />
-          <ThreadIgnoreUndoNotice />
-          <ThreadResolveUndoNotice />
-          <MacAppOffer />
-          <TourRenderer />
-          <CallFeatures />
+            <PluginAccountSlot reportFailure={reportBoundaryError} />
+            <SkipToContent />
+            <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
+            <SettingsModalRenderer />
+            <DesktopAccessModalRenderer />
+            <IncomingPairInviteModal />
+            <RoomSettingsRenderer />
+            <CreateRoomModalRenderer />
+            <CreateSpaceModalRenderer />
+            <CommandPaletteRenderer />
+            <ShortcutRoot />
+            <UserRoomProfileRenderer />
+            <IncomingVerificationRequests />
+            <RecoveryDialogRenderer />
+            <EncryptionRecoveryPrompt />
+            <TourOffer />
+            <ContextualTipNotice />
+            <ModeratorGrantErrorNotice />
+            <ForgetRoomNotice />
+            <DictationSendErrorNotice />
+            <ThreadIgnoreUndoNotice />
+            <ThreadResolveUndoNotice />
+            <MacAppOffer />
+            <TourRenderer />
+            <CallFeatures />
+          </DestinationNavigatorProvider>
         </RoomsNotificationPreferencesProvider>
       </ClientInitStorageAtom>
     </AutoDiscoveryInfoProvider>

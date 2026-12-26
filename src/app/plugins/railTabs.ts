@@ -1,3 +1,5 @@
+import type { DestinationBinding } from '../destinations/destinationRegistry';
+import { getPluginPageDestination } from './pluginPages';
 import { type ComponentType, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ClientConfig } from '../config/useClientConfig';
@@ -43,6 +45,7 @@ export const isPluginRailTab = (value: unknown): value is PluginRailTab =>
 /** A tab from an enabled plugin, with its resolved path and text in the app's language. */
 export type RegisteredRailTab = Omit<PluginRailTab, 'id' | 'path'> & {
   key: string;
+  destination: DestinationBinding;
   pluginId: string;
   tag: string;
   path: string;
@@ -61,23 +64,29 @@ export const usePluginRailTabs = (
   const { t, i18n } = useTranslation(enabled.map(({ id }) => pluginNamespace(id)) as never);
   return useMemo(() => {
     const translate = t as unknown as (key: string, options: never) => unknown;
-    return enabled.flatMap(({ id, tag, railTabs }) => {
+    return enabled.flatMap(({ id, tag, railTabs, pages }) => {
       const options = { ns: pluginNamespace(id), nsSeparator: false, returnObjects: true } as never;
       // Look up the key first so fallback text is not evaluated as an i18next template.
       const resolveText = (key: string): string => {
         const text = i18n.exists(key, options) && translate(key, options);
         return typeof text === 'string' ? text : key;
       };
-      return railTabs.map((tab) => ({
-        key: `${id}/${tab.id}`,
-        pluginId: id,
-        tag,
-        path: tab.path ?? '',
-        label: resolveText(tab.label),
-        description: tab.description === undefined ? undefined : resolveText(tab.description),
-        icon: tab.icon,
-        useState: tab.useState,
-      }));
+      return railTabs.map((tab): RegisteredRailTab => {
+        const path = tab.path ?? '';
+        const page = pages?.find((entry) => entry.path === path);
+        const destination = page && getPluginPageDestination(id, page);
+        return {
+          destination: destination ? { id: destination } : { excluded: 'ephemeral' },
+          key: `${id}/${tab.id}`,
+          pluginId: id,
+          tag,
+          path,
+          label: resolveText(tab.label),
+          description: tab.description === undefined ? undefined : resolveText(tab.description),
+          icon: tab.icon,
+          useState: tab.useState,
+        };
+      });
     });
   }, [enabled, i18n, t]);
 };

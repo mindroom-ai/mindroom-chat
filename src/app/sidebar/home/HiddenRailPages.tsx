@@ -1,3 +1,4 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { Suspense, type ComponentProps } from 'react';
 import { Icons } from 'folds';
 import { IconPlug } from '@tabler/icons-react';
@@ -5,7 +6,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MenuEntry } from '../../ui/MenuEntry';
-import { useOpenConnections } from '../../routes/useOpenConnections';
+import { useOpenConnections } from '../../destinations/useOpenConnections';
 import {
   getCanvasesPath,
   getDirectPath,
@@ -43,6 +44,7 @@ const useDefaultTabState = () => undefined;
 
 function PluginPageEntry({ tab, onClose }: HiddenPluginPageProps) {
   const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const useTabState = tab.useState ?? useDefaultTabState;
   if (useTabState()?.visible === false) return null;
 
@@ -52,7 +54,9 @@ function PluginPageEntry({ tab, onClose }: HiddenPluginPageProps) {
       before={<tab.icon active={false} />}
       onSelect={() => {
         onClose();
-        void navigate(pluginRoutePath(tab.pluginId, tab.path));
+        'id' in tab.destination
+          ? openDestination({ destination: tab.destination.id })
+          : void navigate(pluginRoutePath(tab.pluginId, tab.path));
       }}
     />
   );

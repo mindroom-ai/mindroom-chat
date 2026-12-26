@@ -1,3 +1,4 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { Suspense, type CSSProperties } from 'react';
 import { color } from 'folds';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -32,6 +33,7 @@ const useDefaultTabState = () => undefined;
 function RailTab({ tab }: { tab: RegisteredRailTab }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const railMenuProps = useRailVisibilityMenuTrigger(`plugin:${tab.key}`);
   // Registration snapshots the hook, so this instance always calls the same one.
   const useTabState = tab.useState ?? useDefaultTabState;
@@ -53,7 +55,11 @@ function RailTab({ tab }: { tab: RegisteredRailTab }) {
             as="button"
             aria-label={tab.label}
             outlined
-            onClick={() => void navigate(targetPath)}
+            onClick={() =>
+              'id' in tab.destination
+                ? openDestination({ destination: tab.destination.id })
+                : void navigate(targetPath)
+            }
             {...railMenuProps}
           >
             <tab.icon active={active} />

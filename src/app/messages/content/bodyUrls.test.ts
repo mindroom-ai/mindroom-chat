@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../../routes/nativeAppOrigin';
 import * as htmlParser from '../../rich-text/parseHtml';
 
 const find = vi.hoisted(() => vi.fn());
@@ -220,4 +220,10 @@ describe('getBodyUrls', () => {
     expect(getBodyUrls(body)).toEqual([body]);
     expect(find).toHaveBeenCalledTimes(1);
   });
+});
+
+it('never previews web or scheme destination links', () => {
+  const web = `${NATIVE_APP_WEB_ORIGIN}/ui/settings/notifications?setting=notificationSound`;
+  expect(getBodyUrls(`mindroom://ui/settings/appearance ${web}`)).toEqual([]);
+  expect(getBodyUrls('', `<a href="${web}">Settings</a>`)).toEqual([]);
 });

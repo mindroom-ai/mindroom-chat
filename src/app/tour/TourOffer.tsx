@@ -1,3 +1,4 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -41,7 +42,8 @@ export function TourOffer() {
   const settings = useAccountData(MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE);
   const stored = sanitizeAccountSettings(settings?.getContent()).tourOffered;
   const setAccountSettings = useSetAccountSettings();
-  const [tour, setTour] = useAtom(tourAtom);
+  const tour = useAtomValue(tourAtom);
+  const openDestination = useOpenDestination();
   const tourOpen = tour !== undefined;
   // Accounts that answered since the page loaded, so that one switched away from and back to is
   // not asked again while its stored answer is on its way; a page load starts it over.
@@ -86,7 +88,7 @@ export function TourOffer() {
     noteAnswer();
     // Leaving is a change of state, so the render that follows reads the answer.
     dismiss();
-    if (level) setTour({ level });
+    if (level) openDestination({ destination: 'dialog/tour', params: { level } });
   };
 
   const layout = placement === 'list' || slot.hasAttribute('data-phone') ? 'stacked' : 'row';

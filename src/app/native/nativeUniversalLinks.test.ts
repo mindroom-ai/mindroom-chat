@@ -109,6 +109,16 @@ describe('native Universal Links', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    'mindroom://ui/settings/appearance?setting=messageSpacing',
+    'mindroom:/ui/settings/appearance?setting=messageSpacing',
+    U('/ui/settings/appearance?setting=messageSpacing'),
+  ])('accepts the same destination from native ingress %s', (url) => {
+    expect(getAppPathFromUniversalLink(url)).toBe('/ui/settings/appearance?setting=messageSpacing');
+    expect(getAppPathFromUniversalLink('mindroom://user@ui/page/usage')).toBeUndefined();
+    expect(getAppPathFromUniversalLink('https://untrusted.invalid/ui/page/usage')).toBeUndefined();
+  });
+
   it('parses, sanitizes, and routes cold and warm Universal Links', async () => {
     const q = paths.withSearchParam;
     const cases: Array<[string, string]> = [

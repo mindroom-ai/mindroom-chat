@@ -4,7 +4,7 @@ import { parseHttpUrl } from '../lib/httpUrl';
 import { isBundledApp } from '../lib/nativeShell';
 import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { linkTextMisleads } from '../rich-text/linkDestination';
-import { useOpenConnections } from '../routes/useOpenConnections';
+import { useOpenConnections } from '../destinations/useOpenConnections';
 import { useConnectionsServerOrigins } from './useConnectionsTransport';
 import { parseConnectionsPortalLink } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';

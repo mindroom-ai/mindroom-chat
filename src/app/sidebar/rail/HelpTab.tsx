@@ -1,5 +1,9 @@
+import { useAtom } from 'jotai';
+import { helpMenuOpenAtom } from '../../navigation/tourState';
+import { useOpenDestination } from '../../navigation/destinationContext';
+import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { Suspense, useCallback, useState, type MouseEvent, type RefCallback } from 'react';
+import { Suspense, useCallback, useRef, type RefCallback } from 'react';
 import { IconHelpCircle } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { lazyPart } from '../../lib/lazyPart';
@@ -31,15 +35,19 @@ type HelpTabProps = {
 export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
   const { t } = useTranslation();
   const { tip } = useContextualTip();
-  const [menuButton, setMenuButton] = useState<HTMLElement>();
-  const closeMenu = useCallback(() => setMenuButton(undefined), []);
+  const [open, setOpen] = useAtom(helpMenuOpenAtom);
+  const button = useRef<HTMLElement>(null);
+  const openDestination = useOpenDestination();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const menuButton = open && phone === inTopBar ? button.current : undefined;
+  const closeMenu = useCallback(() => setOpen(false), [setOpen]);
   const railMenuProps = useRailVisibilityMenuTrigger('help', {
     disabled: inTopBar,
     onBeforeOpen: closeMenu,
   });
-  const toggleMenu = (event: MouseEvent<HTMLElement>) => {
-    const button = event.currentTarget;
-    setMenuButton((open) => (open ? undefined : button));
+  const toggleMenu = () => {
+    if (open) closeMenu();
+    else openDestination({ destination: 'menu/help' });
   };
 
   const hasDot = tip !== undefined && !menuButton;
@@ -54,6 +62,9 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
     return (
       <span className={css.TopBarFrame}>
         <IconButton
+          ref={(element) => {
+            button.current = element;
+          }}
           className={className}
           size="400"
           radii="400"
@@ -73,7 +84,10 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
 
   const renderButton = (tooltipAnchor: RefCallback<HTMLElement>) => (
     <SidebarAvatar
-      ref={tooltipAnchor}
+      ref={(element) => {
+        button.current = element;
+        tooltipAnchor(element);
+      }}
       as="button"
       aria-label={label}
       aria-haspopup="menu"

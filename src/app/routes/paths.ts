@@ -43,6 +43,8 @@ export const ACTIVITY_PATH = '/activity/';
 export const ACTIVITY_INVITES_PATH = '/activity/invites/';
 /** A room of the Activity section, which opens its thread beside the list (`?threadId=`). */
 export const ACTIVITY_ROOM_PATH = '/activity/:roomIdOrAlias/:eventId?/';
+/** In-app destination ingress, never a page left on the history stack. */
+export const UI_DESTINATION_PATH = '/ui/*';
 /** Opens the Settings dialog on a page; settingsRegistry.ts lists the page ids. */
 export const SETTINGS_PATH = '/settings/:page?/';
 export const CANVASES_PATH = '/canvases/';

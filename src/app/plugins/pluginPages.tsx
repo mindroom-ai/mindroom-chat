@@ -1,3 +1,4 @@
+import { resolveDestination, type DestinationId } from '../destinations/destinationRegistry';
 import type { ComponentType } from 'react';
 import { generatePath, useHref } from 'react-router-dom';
 import { PLUGIN_PAGE_PATH } from '../routes/paths';
@@ -12,7 +13,18 @@ export type PluginPage = {
   Component: ComponentType<PluginPageProps>;
   /** Whether the page fills the window, without the app's rail; by default the rail stays. */
   fillsWindow?: boolean;
+  /** A static path may be opened by a UI destination unless explicitly opted out. */
+  navigable?: boolean;
 };
+
+export function getPluginPageDestination(
+  pluginId: string,
+  page: PluginPage
+): DestinationId | undefined {
+  if (page.navigable === false) return undefined;
+  const id = `page/plugin/${pluginId}${page.path ? `/${page.path}` : ''}` as const;
+  return resolveDestination(id).ok ? id : undefined;
+}
 
 /**
  * The app's path of a plugin's page: `path` (concrete, its segments encoded, without a leading `/`)

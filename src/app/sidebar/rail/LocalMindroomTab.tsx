@@ -1,5 +1,5 @@
+import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { useRef } from 'react';
-import { useSetAtom } from 'jotai';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,7 +8,6 @@ import {
   SidebarItemBadge,
   SidebarItemTooltip,
 } from '../../ui/sidebar/SidebarItem';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { LOCAL_MINDROOM_SETTINGS_PAGE } from '../../local-mindroom/settingsPage';
 import mindroomLogo from '../../../../public/res/branding/mindroom-logo.png';
 import { LinkIndicator } from './LocalMindroomTab.css';
@@ -27,7 +26,7 @@ const LOGO_FIT = { objectFit: 'contain' } as const;
  */
 export function LocalMindroomTab() {
   const { t } = useTranslation();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   const settingsRequestSeq = useRef(0);
   const railMenuProps = useRailVisibilityMenuTrigger('localMindroom');
 

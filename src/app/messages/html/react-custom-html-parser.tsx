@@ -1,3 +1,4 @@
+import { isMindroomUiHref } from '../../destinations/destinationUrl';
 import React, {
   ComponentPropsWithoutRef,
   KeyboardEvent,
@@ -20,7 +21,8 @@ import {
 import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
 import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
-import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
+import { type IntermediateRepresentation, type Opts as LinkifyOpts } from 'linkifyjs';
+import '../../rich-text/linkifyMindroomUrls';
 import { Avatar, Icon, Icons, Text, config, toRem } from 'folds';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import * as css from '../../rich-text/CustomHtml.css';
@@ -87,7 +89,8 @@ export const LINKIFY_OPTS: LinkifyOpts = {
   defaultProtocol: 'https',
   // A bare domain such as `example.com` stays text.
   validate: {
-    url: (value: string) => isExplicitWebUrl(value) || /^(?:ftp|mailto|magnet):/i.test(value),
+    url: (value: string) =>
+      isMindroomUiHref(value) || isExplicitWebUrl(value) || /^(?:ftp|mailto|magnet):/i.test(value),
   },
 };
 

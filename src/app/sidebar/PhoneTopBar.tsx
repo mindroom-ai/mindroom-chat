@@ -1,3 +1,8 @@
+import { useLocation, useNavigate } from 'react-router-dom';
+import { isDestinationReturnActive } from '../routes/historyStack';
+import { isConnectionsPath, matchesIndexPath } from '../routes/pathUtils';
+import { DIRECT_PATH, HOME_PATH, HOME_SEARCH_PATH, THREADS_PATH } from '../routes/paths';
+import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
@@ -167,12 +172,23 @@ function PhoneReturnToCall() {
  * bell, the account and the way back to a call running out of view.
  */
 export function PhoneTopBar() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { pathname } = location;
+  const hasOwnBack =
+    isConnectionsPath(pathname) ||
+    matchesIndexPath(pathname, THREADS_PATH) ||
+    matchesIndexPath(pathname, HOME_SEARCH_PATH) ||
+    [HOME_PATH, DIRECT_PATH].some(
+      (section) => pathname.startsWith(`${section}!`) || pathname.startsWith(`${section}%21`)
+    );
+  const showReturn = !hasOwnBack && isDestinationReturnActive(location);
   const workspace = useWorkspaceThemeProps(css.PhoneChrome);
   const shown = useRailButtons();
   return (
     <div {...workspace} data-phone-top-bar>
       <div className={css.PhoneTopBar}>
-        <MenuButton />
+        {showReturn ? <PhoneBackButton onBack={() => void navigate(-1)} /> : <MenuButton />}
         {hasCustomTitlebar() ? (
           <div className={css.SearchField} aria-hidden />
         ) : (

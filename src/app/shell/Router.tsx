@@ -50,6 +50,7 @@ import {
   ROOT_PATH,
   ROOM_LINK_PATH,
   SETTINGS_PATH,
+  UI_DESTINATION_PATH,
   SPACE_LOBBY_PATH,
   SPACE_PATH,
   SPACE_ROOM_PATH,
@@ -75,7 +76,6 @@ import { Register } from '../account/auth/register/Register';
 import { ResetPassword } from '../account/auth/reset-password/ResetPassword';
 import { ClientRoot } from './ClientRoot';
 import { routeModule } from './routeModule';
-import { SettingsDeepLink } from '../settings/SettingsDeepLink';
 
 // The signed-in pages load as their own chunks, so the sign-in pages start without them.
 // ProtectedRoutes asks for them as soon as a signed-in route renders: they load while ClientRoot
@@ -94,6 +94,7 @@ const preloadSignedInPages = (): void => {
   loadRoom().catch(() => undefined);
 };
 
+const DestinationRoute = fromPages((pages) => pages.DestinationRoute);
 const SignedInChrome = fromPages((pages) => pages.SignedInChrome);
 const SectionPage = fromPages((pages) => pages.SectionPage);
 const SpaceSectionPage = fromPages((pages) => pages.SpaceSectionPage);
@@ -315,7 +316,8 @@ export const createRouter = (clientConfig: ClientConfig) => {
           <Route path={DIRECT_CREATE_PATH} element={<DirectCreate />} />
           <Route path={DIRECT_ROOM_PATH} element={<RoomPage />} />
         </Route>
-        <Route path={SETTINGS_PATH} element={<SettingsDeepLink />} />
+        <Route path={SETTINGS_PATH} element={<DestinationRoute />} />
+        <Route path={UI_DESTINATION_PATH} element={<DestinationRoute />} />
         <Route
           path={THREADS_PATH}
           element={

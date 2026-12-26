@@ -1,3 +1,5 @@
+import { useOpenConnections } from '../destinations/useOpenConnections';
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Spinner, Text } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -12,10 +14,8 @@ import { MindroomServerError } from '../lib/mindroomRequestError';
 import { isBundledApp } from '../lib/nativeShell';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { historyPageOf, previousHistoryOrigin, type HistoryPage } from '../routes/historyStack';
-import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import {
-  getConnectionsPath,
   getConnectionsView,
   getHomePath,
   isConnectionsHandoff,
@@ -58,8 +58,9 @@ function SignedInConnections() {
   const { t } = useTranslation();
   const { search } = useLocation();
   const routerNavigate = useNavigate();
+  const openConnection = useOpenConnections();
   const theme = useTheme();
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const origins = useConnectionsServerOrigins();
   const bundled = isBundledApp();
   const { urls, pending, retry } = useConnectionsHandoffServers(!bundled);
@@ -88,9 +89,8 @@ function SignedInConnections() {
   };
   const navigate: ConnectionsWorkspaceProps['navigate'] = (nextView, nextAgent) => {
     if (nextView === view && nextAgent === agentName) return;
-    const path = getConnectionsPath(nextView, { server: origin, agent: nextAgent });
     if (view === 'overview') {
-      void routerNavigate(path);
+      openConnection(nextView, { server: origin, agent: nextAgent });
       return;
     }
     const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
@@ -105,7 +105,7 @@ function SignedInConnections() {
     );
     const hasOverview = previous && sameWorkspace(historyPageOf(previous.path));
     if (nextView === 'overview' && hasOverview) void routerNavigate(-previous.steps);
-    else void routerNavigate(path, { replace: !hasOverview });
+    else openConnection(nextView, { server: origin, agent: nextAgent }, !hasOverview);
   };
   const serverPicker =
     choices.length > 1 || (!selected && choices.length !== 0) ? (
@@ -117,7 +117,7 @@ function SignedInConnections() {
           const next = choices.find((candidate) => candidate === event.currentTarget.value);
           if (next && next !== selected) {
             // A named agent is scoped to the old origin, so don't carry it to the new backend.
-            void routerNavigate(getConnectionsPath(view, { server: next }), { replace: true });
+            openConnection(view, { server: next }, true);
           }
         }}
       >
@@ -232,7 +232,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const openRecovery = useSetAtom(recoveryDialogAtom);
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const agentDevice = useMemo(
     () =>
       createAgentDeviceHost(

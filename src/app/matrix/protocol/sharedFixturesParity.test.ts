@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { resolveDestination } from '../../destinations/destinationRegistry';
 
 const mindroomCheckout = process.env.E2E_MINDROOM_CHECKOUT;
 const chatUiContractFixture = process.env.CHAT_UI_CONTRACT_FIXTURE;
@@ -58,11 +59,41 @@ describe.skipIf(!mindroomCheckout)('shared backend fixture parity', () => {
       )
   );
 
-  it.skipIf(!chatUiContractFixture)('matches the generated Chat UI contract', () => {
-    if (!chatUiContractFixture) throw new Error('CHAT_UI_CONTRACT_FIXTURE is required');
-    expect(
-      readChatFixture(chatUiFixturePath),
-      `Fixture drift: run \`uv run --frozen --no-dev python -m tests.chat_ui_contract_fixture --output <path>\` from the MindRoom checkout, then copy the output to ${chatUiFixturePath}`
-    ).toBe(readFileSync(chatUiContractFixture, 'utf8'));
-  });
+  it.skipIf(!chatUiContractFixture)(
+    'retains the legacy Chat UI contract across rolling upgrades',
+    () => {
+      if (!chatUiContractFixture) throw new Error('CHAT_UI_CONTRACT_FIXTURE is required');
+      type Fixture = { version: number; cases: { id: string }[] };
+      const legacy = ({ cases }: Fixture) =>
+        cases.filter(
+          ({ id }) => !id.includes('/open_ui/') && !id.endsWith('/open_settings/privacy')
+        );
+      const chat = JSON.parse(readChatFixture(chatUiFixturePath)) as Fixture;
+      const backend = JSON.parse(readFileSync(chatUiContractFixture, 'utf8')) as Fixture;
+      expect(backend.version).toBe(chat.version);
+      expect(legacy(backend)).toEqual(legacy(chat));
+    }
+  );
+
+  const catalogPath =
+    mindroomCheckout &&
+    join(mindroomCheckout, 'src/mindroom/custom_tools/ui_destinations_catalog_v1.json');
+  it.skipIf(!catalogPath || !existsSync(catalogPath))(
+    'can resolve the packaged backend catalog',
+    () => {
+      if (!catalogPath) throw new Error('Backend catalog path is required');
+      const backend = JSON.parse(readFileSync(catalogPath, 'utf8')) as {
+        schema_version: number;
+        destinations: { target_destination: string; fixed_params?: Record<string, string> }[];
+      };
+      expect(backend.schema_version).toBe(1);
+      expect(backend.destinations.length).toBeGreaterThan(0);
+      for (const { target_destination, fixed_params } of backend.destinations) {
+        expect(
+          resolveDestination(target_destination, fixed_params),
+          target_destination
+        ).toMatchObject({ ok: true });
+      }
+    }
+  );
 });

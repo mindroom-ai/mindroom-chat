@@ -200,7 +200,7 @@ export const OVERLAY_DESTINATIONS = {
     requires: ['new_sub_room'],
   }),
   'dialog/command-palette': dialog('featureUi.destinations.commandPalette', [
-    optional('mode', 'Choose what to find.', { enum: ['all', 'rooms', 'actions'] }),
+    optional('mode', 'Choose what to find.', { enum: ['all', 'rooms', 'actions', 'messages'] }),
     optional('query', 'Prefill the search field.'),
   ]),
   'dialog/shortcuts': dialog('featureUi.destinations.shortcuts'),

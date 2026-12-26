@@ -14,18 +14,30 @@ const stop = (evt: SyntheticEvent) => evt.stopPropagation();
 export function ExternalLinkDialog({
   href,
   mismatch = false,
+  inApp = false,
+  onCopy,
   onOpen,
   onClose,
 }: {
   href: string;
   mismatch?: boolean;
+  inApp?: boolean;
+  onCopy?: () => void;
   onOpen: MouseEventHandler<HTMLButtonElement>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <span onClick={stop} onKeyDown={stop} role="presentation">
-      <ActionDialog label={t('mindroomUi.messages.linkCheck.title')} onClose={onClose} busy={false}>
+      <ActionDialog
+        label={t(
+          inApp && !mismatch
+            ? 'featureUi.destinations.openLink'
+            : 'mindroomUi.messages.linkCheck.title'
+        )}
+        onClose={onClose}
+        busy={false}
+      >
         {mismatch && <Text size="T300">{t('mindroomUi.messages.linkCheck.description')}</Text>}
         <Text
           as="p"
@@ -36,9 +48,14 @@ export function ExternalLinkDialog({
           {displayAddress(href)}
         </Text>
         <SheetActions layout="stacked">
-          <KitButton tone="primary" {...externalOpenProps(href)} onClick={onOpen}>
+          <KitButton tone="primary" {...(inApp ? {} : externalOpenProps(href))} onClick={onOpen}>
             {t('mindroomUi.messages.linkCheck.open')}
           </KitButton>
+          {onCopy && (
+            <KitButton tone="neutral" onClick={onCopy}>
+              {t('mindroomUi.messages.messageCopyActions.copyLink')}
+            </KitButton>
+          )}
           <KitButton tone="neutral" onClick={onClose}>
             {t('threadActions.cancel')}
           </KitButton>

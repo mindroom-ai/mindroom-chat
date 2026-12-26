@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { RefCallback } from 'react';
 import { Icon, Icons } from 'folds';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   SidebarAvatar,
@@ -11,7 +11,6 @@ import {
 import { useThreadsNeedsYouCount } from '../../activity/useActivityRows';
 import { ActivityBadge } from '../../activity/ActivityBadge';
 import { useThreadsSelected } from '../../routes/useThreadsSelected';
-import { getThreadsPath } from '../../routes/pathUtils';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
 type ThreadsTabProps = {
@@ -21,7 +20,7 @@ type ThreadsTabProps = {
 
 /** The Threads button of the icon rail: threads across every room, counting those that wait for you. */
 export function ThreadsTab({ onSelect }: ThreadsTabProps) {
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const active = useThreadsSelected();
   const { t } = useTranslation();
   const waiting = useThreadsNeedsYouCount();
@@ -30,7 +29,7 @@ export function ThreadsTab({ onSelect }: ThreadsTabProps) {
 
   const openThreads = () => {
     if (onSelect?.(active)) return;
-    void navigate(getThreadsPath());
+    openDestination({ destination: 'page/threads' });
   };
 
   const renderButton = (tooltipAnchor: RefCallback<HTMLElement>) => (

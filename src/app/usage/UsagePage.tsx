@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
-import { useOpenConnections } from '../routes/useOpenConnections';
+import { useOpenConnections } from '../destinations/useOpenConnections';
 import { KitButton } from '../ui/kit/Button';
 import { Select } from '../ui/kit/Select';
 import { Page, PageContent, PageHeader } from '../ui/page/Page';

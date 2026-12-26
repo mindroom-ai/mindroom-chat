@@ -234,6 +234,39 @@
     {
       "event": {
         "content": {
+          "body": "Open Settings (privacy) in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Settings (privacy) in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_settings",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "section": "privacy",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_settings-privacy",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_settings/privacy"
+    },
+    {
+      "event": {
+        "content": {
           "body": "Open the Members panel in MindRoom Chat.",
           "format": "org.matrix.custom.html",
           "formatted_body": "<p>Open the Members panel in MindRoom Chat.</p>\n",
@@ -295,6 +328,315 @@
         "type": "m.room.message"
       },
       "id": "thread/open_panel/computer"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Notification Sound in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Notification Sound in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "settings/notifications",
+            "params": {
+              "setting": "notificationSound"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-settings-notifications",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/settings/notifications"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Message Spacing in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Message Spacing in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "settings/appearance",
+            "params": {
+              "setting": "messageSpacing"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-settings-appearance",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/settings/appearance"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Models in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Models in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "connections/models",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-connections-models",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/connections/models"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Agents in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Agents in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "connections/agents",
+            "params": {
+              "agent": "researcher"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-connections-agents",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/connections/agents"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Usage in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Usage in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "page/usage",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-page-usage",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/page/usage"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Model in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Model in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "room/settings/mindroom",
+            "params": {
+              "setting": "model"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-room-settings-mindroom",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/room/settings/mindroom"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Triggers in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Triggers in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "room/dialog/triggers",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-room-dialog-triggers",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/room/dialog/triggers"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Enabled plugin room panel (room/panel/plugin/example-plugin/inspector) in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Enabled plugin room panel (room/panel/plugin/example-plugin/inspector) in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "room/panel/plugin/example-plugin/inspector",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-room-panel-plugin-example-plugin-inspector",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/room/panel/plugin/example-plugin/inspector"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Enabled plugin page (page/plugin/example-plugin/reports) in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Enabled plugin page (page/plugin/example-plugin/reports) in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "page/plugin/example-plugin/reports",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": "$thread",
+            "version": 1
+          },
+          "m.relates_to": {
+            "event_id": "$thread",
+            "is_falling_back": false,
+            "m.in_reply_to": {
+              "event_id": "$request"
+            },
+            "rel_type": "m.thread"
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-thread-open_ui-page-plugin-example-plugin-reports",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "thread/open_ui/page/plugin/example-plugin/reports"
     },
     {
       "event": {
@@ -804,6 +1146,31 @@
     {
       "event": {
         "content": {
+          "body": "Open Settings (privacy) in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Settings (privacy) in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_settings",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "section": "privacy",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_settings-privacy",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_settings/privacy"
+    },
+    {
+      "event": {
+        "content": {
           "body": "Open the Members panel in MindRoom Chat.",
           "format": "org.matrix.custom.html",
           "formatted_body": "<p>Open the Members panel in MindRoom Chat.</p>\n",
@@ -849,6 +1216,243 @@
         "type": "m.room.message"
       },
       "id": "room/open_panel/computer"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Notification Sound in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Notification Sound in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "settings/notifications",
+            "params": {
+              "setting": "notificationSound"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-settings-notifications",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/settings/notifications"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Message Spacing in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Message Spacing in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "settings/appearance",
+            "params": {
+              "setting": "messageSpacing"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-settings-appearance",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/settings/appearance"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Models in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Models in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "connections/models",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-connections-models",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/connections/models"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Agents in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Agents in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "connections/agents",
+            "params": {
+              "agent": "researcher"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-connections-agents",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/connections/agents"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Usage in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Usage in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "page/usage",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-page-usage",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/page/usage"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Model in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Model in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "room/settings/mindroom",
+            "params": {
+              "setting": "model"
+            },
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-room-settings-mindroom",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/room/settings/mindroom"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Triggers in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Triggers in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "room/dialog/triggers",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-room-dialog-triggers",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/room/dialog/triggers"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Enabled plugin room panel (room/panel/plugin/example-plugin/inspector) in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Enabled plugin room panel (room/panel/plugin/example-plugin/inspector) in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "room/panel/plugin/example-plugin/inspector",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-room-panel-plugin-example-plugin-inspector",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/room/panel/plugin/example-plugin/inspector"
+    },
+    {
+      "event": {
+        "content": {
+          "body": "Open Enabled plugin page (page/plugin/example-plugin/reports) in MindRoom Chat.",
+          "format": "org.matrix.custom.html",
+          "formatted_body": "<p>Open Enabled plugin page (page/plugin/example-plugin/reports) in MindRoom Chat.</p>\n",
+          "io.mindroom.ui_action": {
+            "action": "open_destination",
+            "agent_user_id": "@mindroom_researcher:localhost",
+            "destination": "page/plugin/example-plugin/reports",
+            "requester_id": "@alice:localhost",
+            "room_id": "!room:localhost",
+            "thread_id": null,
+            "version": 1
+          },
+          "msgtype": "m.notice"
+        },
+        "event_id": "$chat-ui-contract-room-open_ui-page-plugin-example-plugin-reports",
+        "origin_server_ts": 100000,
+        "room_id": "!room:localhost",
+        "sender": "@mindroom_researcher:localhost",
+        "type": "m.room.message"
+      },
+      "id": "room/open_ui/page/plugin/example-plugin/reports"
     },
     {
       "event": {

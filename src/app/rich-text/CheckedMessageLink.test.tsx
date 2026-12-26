@@ -2,6 +2,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CheckedMessageLink } from './CheckedMessageLink';
+import {
+  MessageDestinationSourceContext,
+  OpenDestinationLinkContext,
+} from './messageDestinationLinks';
 import { MessageLinkCardContext } from './messageLinkCards';
 
 vi.mock('react-i18next', async () => {
@@ -102,4 +106,29 @@ describe('CheckedMessageLink with a link card', () => {
       Reflect.deleteProperty(window, 'mindroomDesktop');
     }
   });
+});
+
+it('only activates a destination after a primary click and preserves its source', () => {
+  const open = vi.fn(() => true);
+  const href = 'mindroom://ui/room/panel/members';
+  const source = { roomId: '!room:example.test', threadId: '$root' };
+  render(
+    <OpenDestinationLinkContext value={{ open }}>
+      <MessageDestinationSourceContext value={source}>
+        <CheckedMessageLink href={href} target="_blank">
+          Members
+        </CheckedMessageLink>
+        <CheckedMessageLink href={href} passive>
+          Passive
+        </CheckedMessageLink>
+      </MessageDestinationSourceContext>
+    </OpenDestinationLinkContext>
+  );
+  const link = screen.getByRole('link', { name: 'Members' });
+  expect(link.getAttribute('target')).toBeNull();
+  expect(fireEvent.click(link, { metaKey: true })).toBe(false);
+  expect(fireEvent.click(screen.getByRole('link', { name: 'Passive' }))).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  expect(fireEvent.click(link)).toBe(false);
+  expect(open).toHaveBeenCalledExactlyOnceWith(href, source);
 });

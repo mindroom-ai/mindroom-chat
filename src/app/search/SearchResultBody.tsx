@@ -1,3 +1,4 @@
+import { MessageDestinationSourceContext } from '../rich-text/messageDestinationLinks';
 import React, { Fragment, useMemo } from 'react';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTranslation } from 'react-i18next';
@@ -198,6 +199,7 @@ export function SearchResultBody({
       <RenderMessageContent
         mEvent={matrixEvent}
         eventId={target.mainEventId}
+        threadId={target.threadRootId}
         roomId={room.roomId}
         eventType={event.type}
         msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
@@ -217,15 +219,17 @@ export function SearchResultBody({
   }
 
   return (
-    <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
-      {body}
-      {quotesAnotherMessage(content) && (
-        <Text size="T200" priority="300">
-          {t(
-            'mindroomUi.message-search.searchResultGroup.replyContextHiddenInSearchResultsOpenTheMessageFor'
-          )}
-        </Text>
-      )}
-    </Box>
+    <MessageDestinationSourceContext value={{ roomId: room.roomId, threadId: target.threadRootId }}>
+      <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
+        {body}
+        {quotesAnotherMessage(content) && (
+          <Text size="T200" priority="300">
+            {t(
+              'mindroomUi.message-search.searchResultGroup.replyContextHiddenInSearchResultsOpenTheMessageFor'
+            )}
+          </Text>
+        )}
+      </Box>
+    </MessageDestinationSourceContext>
   );
 }

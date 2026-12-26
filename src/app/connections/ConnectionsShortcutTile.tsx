@@ -1,6 +1,6 @@
 import { IconPlug } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { useOpenConnections } from '../routes/useOpenConnections';
+import { useOpenConnections } from '../destinations/useOpenConnections';
 import { SettingTile } from '../ui/SettingTile';
 import { KitButton } from '../ui/kit/Button';
 

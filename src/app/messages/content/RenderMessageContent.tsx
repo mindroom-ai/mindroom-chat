@@ -1,3 +1,4 @@
+import { MessageDestinationSourceContext } from '../../rich-text/messageDestinationLinks';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
@@ -578,15 +579,26 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
       fallbackActions={fallbackActions}
     />
   );
-  return plugin && event ? (
-    <PluginMessageContent
-      {...plugin}
-      event={event}
-      fallback={core}
-      wrapBody={props.wrapTextBody}
-      fallbackActions={fallbackActions}
-    />
-  ) : (
-    core
+  const rendered =
+    plugin && event ? (
+      <PluginMessageContent
+        {...plugin}
+        event={event}
+        fallback={core}
+        wrapBody={props.wrapTextBody}
+        fallbackActions={fallbackActions}
+      />
+    ) : (
+      core
+    );
+  return (
+    <MessageDestinationSourceContext
+      value={{
+        roomId: roomId ?? mEvent?.getRoomId(),
+        threadId: props.threadId ?? mEvent?.threadRootId,
+      }}
+    >
+      {rendered}
+    </MessageDestinationSourceContext>
   );
 }
