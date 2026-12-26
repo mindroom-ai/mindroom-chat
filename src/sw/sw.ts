@@ -1,15 +1,18 @@
 // The service worker: precaches the app shell and what a signed-in start needs for offline and
 // installed starts, keeps the build's other files the first time a page loads them, keeps the
-// language catalogs and overlays the pages use, answers app navigations with the shell, and adds
-// the access token to authenticated media requests, which an <img> cannot send itself.
+// language catalogs and overlays the pages use, and adds the access token to authenticated media
+// requests, which an <img> cannot send itself. Ordinary navigations use the cached shell if
+// present. A reload for a new version goes to the server, with the shell as a fallback on timeout,
+// transport failure or a 5xx. A different, successful shell retires only this worker's own shell,
+// so later navigations also reach the server even if a replacement worker never takes over.
 //
 // Session handshake with the page (src/sw/swSession.ts): the page posts
 // `{ type: 'setSession', accessToken, baseUrl, userId }` (an empty token signs the tab out). When a media
 // request arrives from a tab with no session, the worker posts `{ type: 'requestSession' }` to
 // that tab and waits up to three seconds for the answer.
 //
-// An upgrade waits until no page of the previous build is left, unless a page posts
-// `{ type: 'takeOver' }` (src/app/config/appUpdate.ts, when the person reloads for the new version).
+// An upgrade waits until no page of the previous build is left, unless a page
+// of the new build posts `{ type: 'takeOver' }` once its own worker installs (src/index.tsx).
 // A worker that replaces another app's worker (the legacy app this origin served before) takes
 // over at once instead: that worker never hands its pages over, so they would keep the other app
 // through every reload. A new worker tells the two apart by asking the active one
@@ -185,8 +188,15 @@ if (precachesAppShell) {
   registerRoute(
     new NavigationRoute(
       ({ request }) =>
-        fetchNavigationWithShellFallback(request, () =>
-          precacheController.matchPrecache('index.html')
+        fetchNavigationWithShellFallback(
+          request,
+          () => precacheController.matchPrecache('index.html'),
+          async () => {
+            const key = precacheController.getCacheKeyForURL('index.html');
+            if (!key) return;
+            const cache = await caches.open(precacheController.strategy.cacheName);
+            await cache.delete(key);
+          }
         ).then((response) => withPageFraming(request.url, response)),
       { denylist: navigationFallbackDenylist }
     )

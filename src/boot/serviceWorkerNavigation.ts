@@ -1,11 +1,12 @@
 const MAX_EXCLUDE_PATHS = 8;
 const MAX_EXCLUDE_PATH_LENGTH = 256;
 const NORMALIZATION_ORIGIN = 'https://service-worker.invalid';
-const RECOVERY_NAVIGATION_TIMEOUT_MS = 5_000;
+export const NETWORK_NAVIGATION_TIMEOUT_MS = 5_000;
 
 export const NAVIGATION_FALLBACK_EXCLUDE_PARAM = 'navigation-fallback-exclude';
 export const NON_DISRUPTIVE_UPDATE_PARAM = 'non-disruptive-update';
 export const AUTHENTICATION_RECOVERY_NAVIGATION_PARAM = 'authentication-recovery-navigation';
+export const NEW_VERSION_NAVIGATION_PARAM = 'new-version-navigation';
 
 // Browser pages the MindRoom runtime serves at its origin root. When Chat
 // shares that origin, the app shell must not answer them: Chat itself opens
@@ -65,13 +66,53 @@ export const navigationFallbackExcludePathPattern = (path: string): RegExp => {
   return new RegExp(`^${escapedPath}(?:/|\\?|$)`);
 };
 
+type LoadShell = () => Promise<Response | undefined>;
+
+const fetchNewVersionNavigation = async (
+  request: Request,
+  loadCachedShell: LoadShell,
+  forgetCachedShell?: () => Promise<void>
+): Promise<Response> => {
+  const cachedShell = loadCachedShell().catch(() => undefined);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NETWORK_NAVIGATION_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { cache: 'no-store', signal: controller.signal });
+    if (response.status >= 500 && response.status < 600) {
+      const shell = await cachedShell;
+      if (shell?.ok) {
+        controller.abort();
+        return shell;
+      }
+    }
+    // Buffer a clone within the deadline, leaving the original response intact for the browser.
+    const body = response.body ? await response.clone().text() : '';
+    clearTimeout(timeout);
+    if (response.ok && forgetCachedShell) {
+      const shell = await cachedShell;
+      if (shell?.ok && body !== (await shell.clone().text())) await forgetCachedShell();
+    }
+    return response;
+  } catch (error) {
+    const shell = await cachedShell;
+    if (shell?.ok) return shell;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
 export const fetchNavigationWithShellFallback = async (
   request: Request,
-  loadCachedShell: () => Promise<Response | undefined>
+  loadCachedShell: LoadShell,
+  forgetCachedShell?: () => Promise<void>
 ): Promise<Response> => {
+  if (new URL(request.url).searchParams.get(NEW_VERSION_NAVIGATION_PARAM) === '1') {
+    return fetchNewVersionNavigation(request, loadCachedShell, forgetCachedShell);
+  }
   if (isAuthenticationRecoveryNavigation(request.url)) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), RECOVERY_NAVIGATION_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), NETWORK_NAVIGATION_TIMEOUT_MS);
     try {
       // Preserve HTTP errors and opaque sign-in redirects. Only transport
       // failure may fall back to an offline shell.
