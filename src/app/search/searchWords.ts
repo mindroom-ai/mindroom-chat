@@ -1,5 +1,4 @@
-// Word rules for message search. They stay out of lib/regex.ts, which loads with the app's first
-// render, so only search downloads them.
+// Word rules for message search. They stay out of lib/regex.ts, which is in the initial bundle.
 
 const escapeForRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
