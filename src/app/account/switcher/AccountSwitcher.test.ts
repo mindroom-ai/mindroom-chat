@@ -121,7 +121,7 @@ describe('AccountSwitcher', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(React.createElement(AccountSwitcher, props), {
-        createNodeMock: ({ props: nodeProps }) =>
+        createNodeMock: ({ props: nodeProps }: React.ReactElement<{ role?: string }>) =>
           nodeProps.role === 'alert' ? { scrollIntoView } : null,
       });
     });
