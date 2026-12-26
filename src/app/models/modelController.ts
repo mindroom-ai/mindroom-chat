@@ -387,8 +387,10 @@ export class ModelController {
     };
   }
 
-  private reseed(scope: Scope): void {
-    const { kept, ...seed } = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly);
+  private reseed(
+    scope: Scope,
+    { kept, ...seed } = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly)
+  ): void {
     const previous = scope.snapshot.runtime && this.liveOffer(scope.kept);
     scope.kept = kept;
     if (!seed.eligible && !scope.snapshot.eligible) return;
@@ -692,7 +694,13 @@ export class ModelController {
       // A skipped scan says nothing, but a completed scan checks the exact device and curve key.
       if (devices) {
         const signedIds = new Set(devices.map(({ id }) => id));
-        this.pruneRoomCatalogs(scope.room.roomId, ({ runtime }) => signedIds.has(runtime.id));
+        const keep = ({ runtime }: RoomCatalog) => signedIds.has(runtime.id);
+        this.pruneRoomCatalogs(scope.room.roomId, keep);
+        if (!this.currentQuery(query)) return;
+        // The open composer can retain a root-only catalog that the shared cache never held.
+        const { runtime } = scope.snapshot;
+        if (!scope.threadId && !scope.catalogs.size && runtime && !signedIds.has(runtime.id))
+          this.reseed(scope);
         if (!this.currentQuery(query)) return;
       }
       if (!devices?.length) {
@@ -1438,6 +1446,21 @@ export class ModelController {
     if (filterRoomCatalogs(rooms, roomId, keep)) {
       persist(roomId);
       if (except !== false) this.syncRoomSeeds(roomId, except);
+      else {
+        // Membership invalidation skips display-only scopes still loading the roster.
+        for (const scope of this.scopes.values()) {
+          if (
+            scope.room.roomId === roomId &&
+            scope.query?.hydrating &&
+            !scope.catalogs.size &&
+            !scope.snapshot.runtime &&
+            scope.kept?.some((catalog) => !keep(catalog))
+          ) {
+            const seed = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly);
+            this.reseed(scope, { ...seed, runtime: undefined });
+          }
+        }
+      }
     }
     if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
   }
@@ -1476,8 +1499,11 @@ export class ModelController {
       ) {
         const draftUser = scope.draft?.catalog.runtime.userId;
         this.invalidateAndRefresh(scope, false, !!draftUser && !users.includes(draftUser));
-        // The old selection is no longer confirmed, but keep the room's display catalog.
-        if (!scope.catalogOnly && !scope.draft) this.reseed(scope);
+        if (!scope.catalogOnly && !scope.draft) {
+          const seed = this.roomSeed(scope.room, scope.threadId);
+          // Without a replacement, the composer keeps its read-only rows until the device scan.
+          if (seed.eligible || scope.threadId || !scope.snapshot.runtime) this.reseed(scope, seed);
+        }
       } else if (
         this.waiting(scope) &&
         joinedModelCandidates(this.mx, scope.room).some((id) => users.includes(id))

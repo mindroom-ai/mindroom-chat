@@ -776,6 +776,13 @@ describe('persisted room catalogs', () => {
     h.controller.subscribe(h.room, '$root', () => {});
     h.member(helper, 'leave');
     h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(helper)!);
+    expect(h.snapshot()).toMatchObject({
+      eligible: false,
+      models: [],
+      inherited: [],
+      loading: true,
+      canMutate: false,
+    });
     hydrated(true);
     await flush();
     expect(h.snapshot()).toMatchObject({
@@ -4134,6 +4141,32 @@ describe('ModelController main-room next-thread draft', () => {
       runtimes: [],
       models: [],
     });
+  });
+
+  it('keeps the open root-only catalog read-only until a probe excludes its runtime', async () => {
+    const h = setup();
+    await discoverMainRoom(h, {
+      capabilities: ['thread_model_on_root'],
+      models: [{ key: 'fast', display_name: 'Quick', provider: 'local', id: 'quick-model' }],
+    });
+    const roomSnapshot = () => h.controller.getSnapshot(h.room, undefined);
+    const { models } = roomSnapshot();
+    expect(roomSnapshot().canMutate).toBe(true);
+
+    h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    expect(roomSnapshot()).toMatchObject({ eligible: true, models, canMutate: false });
+    await flush();
+    expect(roomSnapshot()).toMatchObject({ eligible: true, models, canMutate: false });
+    h.controller.selectModel(h.room, undefined, 'fast');
+    expect(h.controller.takeRootModelDraft(h.room)).toBeUndefined();
+
+    h.crypto.getDeviceVerificationStatus.mockImplementation(async (_userId, deviceId) => ({
+      signedByOwner: deviceId !== 'DEVICE',
+    }));
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    await flush();
+    expect(roomSnapshot()).toMatchObject({ eligible: false, models: [], canMutate: false });
   });
 
   it('does not reset an existing thread chosenRuntimeId when a refresh falls back to another runtime', async () => {

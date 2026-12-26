@@ -3,7 +3,7 @@
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelCatalogEntry } from './modelProtocol';
@@ -36,9 +36,10 @@ const mocks = vi.hoisted(() => {
     runtimes: [],
     snapshotsByRuntime: {},
   };
+  const matrixClient: Pick<MatrixClient, 'getUserId'> = { getUserId: () => '@viewer:example.org' };
   return {
     useModelPicker: vi.fn(),
-    matrixClient: { getUserId: () => '@viewer:example.org' },
+    matrixClient,
     ensureUsageLoaded: vi.fn(),
     usage,
     mxcUrlToHttp: vi.fn(() => 'https://matrix.example/media/icon'),
