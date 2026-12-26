@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { APP_PAGE_DESTINATIONS } from '../destinations/destinationDefinitions';
 import { useOpenDestination } from '../navigation/destinationContext';
 import {
@@ -312,8 +313,7 @@ function ActivityListContent({
           className={css.AuditLink}
           to={APP_PAGE_DESTINATIONS['page/audit'].path}
           onClick={(event) => {
-            if (event.defaultPrevented || event.button !== 0) return;
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            if (event.defaultPrevented || !isPlainClick(event)) return;
             event.preventDefault();
             onClose?.();
             openDestination({ destination: 'page/audit' });

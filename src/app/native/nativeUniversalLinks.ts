@@ -1,4 +1,9 @@
-import { parseDestinationHref, formatDestinationWebPath } from '../destinations/destinationUrl';
+import {
+  DESTINATION_SCHEME,
+  DESTINATION_ROUTE_PREFIX,
+  parseDestinationHref,
+  formatDestinationWebPath,
+} from '../destinations/destinationUrl';
 import type { createBrowserRouter } from 'react-router-dom';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { OPENED_FROM_OUTSIDE_STATE } from '../routes/historyStack';
@@ -96,7 +101,7 @@ export const createRouterAppPathNavigator =
 export const openUniversalLinkPath = (appPath: string): void => {
   if (activeNativeAppNavigator) {
     activeNativeAppNavigator(appPath, {
-      state: appPath.startsWith('/ui/') ? undefined : OPENED_FROM_OUTSIDE_STATE,
+      state: appPath.startsWith(DESTINATION_ROUTE_PREFIX) ? undefined : OPENED_FROM_OUTSIDE_STATE,
       replace: false,
     });
     return;
@@ -221,19 +226,19 @@ export const getWebOnlyUniversalLinkUrl = (incomingUrl: string): string | undefi
 };
 
 export const getAppPathFromUniversalLink = (incomingUrl: string): string | undefined => {
+  const singleSlash = incomingUrl.startsWith(`mindroom:${DESTINATION_ROUTE_PREFIX}`);
   if (
-    incomingUrl.startsWith('mindroom://ui/') ||
-    incomingUrl.startsWith('mindroom:/ui/') ||
-    incomingUrl.startsWith(`${NATIVE_APP_WEB_ORIGIN}/ui/`)
+    singleSlash ||
+    incomingUrl.startsWith(DESTINATION_SCHEME) ||
+    incomingUrl.startsWith(`${NATIVE_APP_WEB_ORIGIN}${DESTINATION_ROUTE_PREFIX}`)
   ) {
     const parsed = parseDestinationHref(
-      incomingUrl.startsWith('mindroom:/ui/') ? incomingUrl.slice('mindroom:'.length) : incomingUrl
+      singleSlash ? incomingUrl.slice('mindroom:'.length) : incomingUrl
     );
     return parsed && formatDestinationWebPath(parsed.destination, parsed.params);
   }
   const url = parseTrustedUniversalLinkUrl(incomingUrl);
   if (!url) return undefined;
-  if (url.pathname.startsWith('/ui/')) return undefined;
   if (url.pathname === '/connect' || url.pathname === '/connect/') {
     return getConnectPath(url.searchParams.get('code') ?? undefined);
   }

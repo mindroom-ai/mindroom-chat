@@ -1,4 +1,4 @@
-import { isMindroomUiHref, isRecognizedDestinationHttpHref } from '../destinations/destinationUrl';
+import { isInAppDestinationHref, isMindroomUiHref } from '../destinations/destinationUrl';
 import sanitizeHtml, { type IOptions, type Transformer } from 'sanitize-html';
 
 /** Escapes text for use as HTML content or a quoted attribute value. */
@@ -165,13 +165,12 @@ const footnoteIdOnly: Transformer = (tagName, attribs) => ({
 
 const cleanAnchor = (attribs: Record<string, string>) => {
   const cleaned = stripNonFootnoteId(attribs);
+  const href = cleaned.href ?? '';
   // sanitize-html and browsers ignore whitespace in some scheme checks.
   // eslint-disable-next-line no-control-regex
-  if (
-    /^mindroom:/i.test(cleaned.href?.replace(/[\x00-\x20]/g, '') ?? '') &&
-    !isMindroomUiHref(cleaned.href ?? '')
-  ) {
-    const { href: _href, target: _target, ...rest } = cleaned;
+  const compact = href.replace(/[\x00-\x20]/g, '');
+  if (/^mindroom:/i.test(compact) && !isMindroomUiHref(href)) {
+    const { href: _href, ...rest } = cleaned;
     return rest;
   }
   return cleaned;
@@ -184,12 +183,7 @@ const composedAnchor: Transformer = (tagName, attribs) => ({
 const linkInNewTab: Transformer = (tagName, attribs) => {
   const cleaned = cleanAnchor(attribs);
   const href = cleaned.href;
-  if (
-    !href ||
-    isFootnoteHref(href) ||
-    isMindroomUiHref(href) ||
-    isRecognizedDestinationHttpHref(href)
-  ) {
+  if (!href || isFootnoteHref(href) || isInAppDestinationHref(href)) {
     const { target: _target, rel: _rel, ...rest } = cleaned;
     return { tagName, attribs: rest };
   }
@@ -364,6 +358,7 @@ const buildOptions = ({
     BASE_ATTRIBUTES,
     customHtmlSanitizerPolicy.allowedAttributes
   );
+  const linkSchemes = allowedLinkSchemes(additionalAllowedUriSchemes);
   return {
     allowedTags: union(
       FORMATTING_TAGS,
@@ -376,9 +371,9 @@ const buildOptions = ({
     ),
     allowedStyles: mergeStyles(BASE_STYLES, policy?.allowedStyles),
     allowedClasses: mergeClasses(BASE_CLASSES, policy?.allowedClasses),
-    allowedSchemes: allowedLinkSchemes(additionalAllowedUriSchemes),
+    allowedSchemes: linkSchemes,
     allowedSchemesByTag: {
-      a: [...allowedLinkSchemes(additionalAllowedUriSchemes), 'mindroom'],
+      a: [...linkSchemes, 'mindroom'],
       img: imageSource ? ['mxc', 'https'] : ['mxc'],
     },
     allowedSchemesAppliedToAttributes: ['href', 'src', 'cite'],

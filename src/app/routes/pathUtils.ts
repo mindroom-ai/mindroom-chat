@@ -1,23 +1,17 @@
 import { generatePath, matchPath } from 'react-router-dom';
 import { getAppBasePath } from '../lib/basePath';
 import {
-  ACTIVITY_INVITES_PATH,
   ACTIVITY_PATH,
   ACTIVITY_ROOM_PATH,
   CANVASES_PATH,
   CONNECT_PATH,
   CONNECTIONS_PATH,
   CONNECTIONS_ALIAS_PATH,
-  DIRECT_CREATE_PATH,
   DIRECT_PATH,
   DIRECT_ROOM_PATH,
-  EXPLORE_FEATURED_PATH,
-  EXPLORE_PATH,
   EXPLORE_SERVER_PATH,
-  HOME_CREATE_PATH,
   HOME_PATH,
   HOME_ROOM_PATH,
-  HOME_SEARCH_PATH,
   LOGIN_PATH,
   QUICK_CAPTURE_PATH,
   SHELL_APPROVAL_PATH,
@@ -32,13 +26,12 @@ import {
   THREADS_PATH,
   THREADS_ROOM_PATH,
   USAGE_PATH,
-  AUDIT_PATH,
 } from './paths';
 
 type HashRouterSettings = { enabled?: boolean; basename?: string };
 
 /** Hash router settings from the client config; `true` means enabled without a basename. */
-export type HashRouterOption = HashRouterSettings | boolean | undefined;
+type HashRouterOption = HashRouterSettings | boolean | undefined;
 
 /** Routing mode and basename used by the mounted router and the paint before it mounts. */
 export const getAppRouterAddressing = (hashRouter?: HashRouterSettings) => {
@@ -204,13 +197,10 @@ const roomInSectionPath = (pattern: string, roomIdOrAlias: string, eventId?: str
 const fixedPath = (path: string) => (): string => path;
 
 export const getHomePath = fixedPath(HOME_PATH);
-export const getHomeCreatePath = fixedPath(HOME_CREATE_PATH);
-export const getHomeSearchPath = fixedPath(HOME_SEARCH_PATH);
 export const getHomeRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(HOME_ROOM_PATH, roomIdOrAlias, eventId);
 
 export const getDirectPath = fixedPath(DIRECT_PATH);
-export const getDirectCreatePath = fixedPath(DIRECT_CREATE_PATH);
 export const getDirectRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(DIRECT_ROOM_PATH, roomIdOrAlias, eventId);
 
@@ -222,7 +212,6 @@ export type ActivitySearchTab = 'saved' | 'reminders';
 
 export const getActivityPath = (tab?: ActivitySearchTab): string =>
   withSearchParam(ACTIVITY_PATH, { tab });
-export const getActivityInvitesPath = fixedPath(ACTIVITY_INVITES_PATH);
 export const getActivityRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(ACTIVITY_ROOM_PATH, roomIdOrAlias, eventId);
 export const getCanvasesPath = (): string => CANVASES_PATH;
@@ -269,8 +258,6 @@ export const isConnectionsHandoff = (
   );
 };
 
-export const getAuditPath = fixedPath(AUDIT_PATH);
-
 export const getSpacePath = (spaceIdOrAlias: string): string =>
   generatePath(SPACE_PATH, { spaceIdOrAlias });
 export const getSpaceLobbyPath = (spaceIdOrAlias: string): string =>
@@ -288,8 +275,6 @@ export const getSpaceRoomPath = (space: string, room: string, event?: string): s
     eventId: optionalSegment(event),
   });
 
-export const getExplorePath = fixedPath(EXPLORE_PATH);
-export const getExploreFeaturedPath = fixedPath(EXPLORE_FEATURED_PATH);
 /** The public room directory of another homeserver. */
 export const getExploreServerPath = (server: string): string =>
   getServerPath(EXPLORE_SERVER_PATH, server);

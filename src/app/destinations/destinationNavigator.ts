@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { createContext, useContext, type MouseEvent } from 'react';
 import { APP_PAGE_DESTINATIONS } from './destinationDefinitions';
 import type {
@@ -49,15 +50,7 @@ export const useDestinationPageLink = (destination: keyof typeof APP_PAGE_DESTIN
   return {
     to: APP_PAGE_DESTINATIONS[destination].path,
     onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.altKey
-      )
-        return;
+      if (event.defaultPrevented || !isPlainClick(event)) return;
       event.preventDefault();
       open({ destination });
     },

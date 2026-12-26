@@ -31,6 +31,7 @@ import {
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
@@ -784,6 +785,22 @@ describe('Thread Peek on message links', () => {
     expect(screen.getAllByRole('dialog')).toEqual([
       screen.getByRole('dialog', { name: 'Berth plans' }),
     ]);
+  });
+
+  it.each([false, true])('does not follow a bare destination in a peek (HTML: %s)', (html) => {
+    const open = vi.fn();
+    const destination = 'mindroom://ui/room/panel/members';
+    edit(f.first, {
+      body: destination,
+      ...(html && { format: 'org.matrix.custom.html', formatted_body: `<p>${destination}</p>` }),
+    });
+    render(<OpenDestinationLinkContext value={{ open }}>{f.view()}</OpenDestinationLinkContext>);
+    const link = openPeek().getByRole('link', { name: destination });
+    expect(fireEvent.click(link)).toBe(false);
+    expect(fireEvent.contextMenu(link)).toBe(false);
+    expect(link.getAttribute('target')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
 
   it('renders a question passively without plugin controls, URL previews, attachment loads or nested peeks', () => {

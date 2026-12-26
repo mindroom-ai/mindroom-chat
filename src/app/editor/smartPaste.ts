@@ -13,7 +13,7 @@ import {
   type NodeEntry,
 } from 'slate';
 import { HistoryEditor } from 'slate-history';
-import { find as findLinks } from 'linkifyjs';
+import { findLinks } from '../rich-text/linkifyMindroomUrls';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
 import { parseHttpUrl } from '../lib/httpUrl';
 import { claimedSite, stripBidiControls } from '../rich-text/linkDestination';

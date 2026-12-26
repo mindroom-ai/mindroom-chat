@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatDestinationUrl, isMindroomUiHref, parseDestinationHref } from './destinationUrl';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
+import {
+  formatDestinationUrl,
+  isInAppDestinationHref,
+  isMindroomUiHref,
+  normalizeDestinationForCompare,
+  parseDestinationHref,
+} from './destinationUrl';
 
 describe('UI destination link syntax', () => {
   it('roundtrips a room and thread without treating the room alias like a URL fragment', () => {
@@ -30,6 +37,20 @@ describe('UI destination link syntax', () => {
     expect(
       parseDestinationHref(`https://outside.test${link}`, { baseUrl: 'https://example.test/chat' })
     ).toBeUndefined();
+  });
+
+  it('recognizes only portable and trusted absolute message links', () => {
+    const baseUrl = 'https://example.test/deploy/#/chat';
+    const canonical = 'mindroom://ui/settings/appearance?setting=messageSpacing';
+    const path = '/ui/settings/appearance?setting=messageSpacing';
+    for (const href of [canonical, `${baseUrl}${path}`, `${NATIVE_APP_WEB_ORIGIN}${path}`]) {
+      expect(isInAppDestinationHref(href, { baseUrl })).toBe(true);
+      expect(normalizeDestinationForCompare(href, { baseUrl })).toBe(canonical);
+    }
+    for (const href of [path, `${baseUrl}/settings/appearance`, `https://outside.test${path}`]) {
+      expect(isInAppDestinationHref(href, { baseUrl })).toBe(false);
+      expect(normalizeDestinationForCompare(href, { baseUrl })).toBeUndefined();
+    }
   });
 
   it.each([

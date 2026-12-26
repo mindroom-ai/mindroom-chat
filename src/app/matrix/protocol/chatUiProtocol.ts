@@ -5,6 +5,7 @@ import {
 } from '../../destinations/destinationUrl';
 import type { DestinationRequest } from '../../destinations/destinationRegistry';
 import { type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { isRecord } from '../../lib/isRecord';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import type { IEncryptedFile } from '../types/common';
 import { readEncryptedFile } from './encryptedFile';
@@ -85,15 +86,12 @@ const MAX_CANVAS_TITLE_LENGTH = 200;
 // The backend sizes canvases against the Matrix event limit; this only bounds hostile input.
 const MAX_CANVAS_HTML_LENGTH = 128 * 1024;
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-
 const isMxc = (value: unknown): value is string =>
   typeof value === 'string' && value.startsWith('mxc://');
 
 const readCanvasDocument = (value: unknown): ChatUiCanvasDocument | undefined => {
   if (
-    !record(value) ||
+    !isRecord(value) ||
     value.mimetype !== 'text/html' ||
     typeof value.size !== 'number' ||
     !Number.isSafeInteger(value.size) ||
@@ -135,7 +133,7 @@ const readPresentation = (value: Record<string, unknown>): ChatUiCanvasPresentat
 });
 
 const readCanvas = (value: unknown): ChatUiCanvas | undefined => {
-  if (!record(value) || typeof value.title !== 'string') return undefined;
+  if (!isRecord(value) || typeof value.title !== 'string') return undefined;
   const title = value.title.trim();
   if (!title || title.length > MAX_CANVAS_TITLE_LENGTH) return undefined;
   if (typeof value.html === 'string') {
@@ -150,7 +148,7 @@ const readCanvas = (value: unknown): ChatUiCanvas | undefined => {
 const readCanvasNoticeData = (content: Record<string, unknown>) => {
   const data = content[CHAT_UI_ACTION_KEY];
   return content.msgtype === 'm.notice' &&
-    record(data) &&
+    isRecord(data) &&
     data.version === 1 &&
     data.action === 'show_canvas'
     ? data
@@ -198,8 +196,8 @@ export const readCanvasEdit = (
     return undefined;
   }
   const newContent = edit.getContent<Record<string, unknown>>()['m.new_content'];
-  const updated = record(newContent) ? newContent[CHAT_UI_ACTION_KEY] : undefined;
-  if (!record(updated) || AUTHORITY_FIELDS.some((field) => updated[field] !== original[field])) {
+  const updated = isRecord(newContent) ? newContent[CHAT_UI_ACTION_KEY] : undefined;
+  if (!isRecord(updated) || AUTHORITY_FIELDS.some((field) => updated[field] !== original[field])) {
     return undefined;
   }
   const canvas = readCanvas(updated.canvas);
@@ -237,7 +235,7 @@ export const readCanvasNoticeRevision = (
   const original = readCanvasNoticeData(event.getOriginalContent());
   if (!original) return undefined;
   const editedContent = edit?.getContent<Record<string, unknown>>()['m.new_content'];
-  if (record(editedContent) && editedContent.msgtype !== 'm.notice') return undefined;
+  if (isRecord(editedContent) && editedContent.msgtype !== 'm.notice') return undefined;
   return readLatestCanvas(eventId, sender, original, edit);
 };
 
@@ -252,7 +250,7 @@ export const readCanvasVersion = (
   const eventId = request.getId();
   const sender = request.getSender();
   const original = request.getOriginalContent<Record<string, unknown>>()[CHAT_UI_ACTION_KEY];
-  if (!eventId || !sender || !record(original)) return undefined;
+  if (!eventId || !sender || !isRecord(original)) return undefined;
   if (version.getId() === eventId) {
     const canvas = readCanvas(original.canvas);
     return canvas ? { canvas, revisionEventId: eventId } : undefined;
@@ -291,9 +289,9 @@ export const readChatUiAction = (
   const data = content[CHAT_UI_ACTION_KEY];
   if (
     content.msgtype !== 'm.notice' ||
-    (record(content['m.relates_to']) && content['m.relates_to'].rel_type === 'm.replace') ||
-    (!!event.replacingEventId() && (!record(data) || data.action !== 'show_canvas')) ||
-    !record(data) ||
+    (isRecord(content['m.relates_to']) && content['m.relates_to'].rel_type === 'm.replace') ||
+    (!!event.replacingEventId() && (!isRecord(data) || data.action !== 'show_canvas')) ||
+    !isRecord(data) ||
     data.version !== 1 ||
     typeof data.requester_id !== 'string' ||
     (data.requester_id !== viewerId && data.action !== 'show_canvas') ||
@@ -305,11 +303,11 @@ export const readChatUiAction = (
   const relation = content['m.relates_to'];
   let threadId: string | undefined;
   if (data.thread_id === null) {
-    if (record(relation) && relation.rel_type !== undefined) return undefined;
+    if (isRecord(relation) && relation.rel_type !== undefined) return undefined;
   } else if (
     typeof data.thread_id === 'string' &&
     data.thread_id.startsWith('$') &&
-    record(relation) &&
+    isRecord(relation) &&
     relation.rel_type === 'm.thread' &&
     relation.event_id === data.thread_id
   ) {

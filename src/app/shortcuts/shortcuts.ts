@@ -1,4 +1,5 @@
 import type { ParseKeys } from 'i18next';
+import { hasNoModifiers } from '../lib/keyboard';
 import { KeySymbol } from '../lib/key-symbol';
 import { isIOS, isMacOS } from '../lib/user-agent';
 
@@ -341,6 +342,10 @@ export type ClickModifierEvent = Pick<
   MouseEvent,
   'button' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'
 >;
+
+/** A primary click with no modifier. Callers decide whether to consume it. */
+export const isPlainClick = (event: ClickModifierEvent): boolean =>
+  event.button === 0 && hasNoModifiers(event);
 
 /** Whether a primary click carries only the platform's command modifier (Cmd on Apple, Ctrl elsewhere). */
 export const isModClick = (event: ClickModifierEvent, apple = usesCommandKey()): boolean =>

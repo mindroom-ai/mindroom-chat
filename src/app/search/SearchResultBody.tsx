@@ -15,7 +15,7 @@ import { settingsAtom } from '../preferences/settings';
 import { getMemberDisplayName } from '../matrix/room';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { MessageEvent, StateEvent } from '../matrix/types/room';
-import { getSearchResultOpenTarget } from './searchResultOpenTarget';
+import { getSearchResultOpenTarget, resolveSyncSearchHitThread } from './searchResultOpenTarget';
 import {
   getSearchResultEffectiveContent,
   getSearchResultLightweightCustomBody,
@@ -173,6 +173,7 @@ export function SearchResultBody({
     return <MarkedText text={preview} highlightRegex={highlightRegex} />;
   }
 
+  const { threadRootId } = resolveSyncSearchHitThread(event, target, room);
   const edited = isSearchResultEdited(event);
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
@@ -199,7 +200,7 @@ export function SearchResultBody({
       <RenderMessageContent
         mEvent={matrixEvent}
         eventId={target.mainEventId}
-        threadId={target.threadRootId}
+        threadId={threadRootId}
         roomId={room.roomId}
         eventType={event.type}
         msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
@@ -219,7 +220,7 @@ export function SearchResultBody({
   }
 
   return (
-    <MessageDestinationSourceContext value={{ roomId: room.roomId, threadId: target.threadRootId }}>
+    <MessageDestinationSourceContext value={{ roomId: room.roomId, threadId: threadRootId }}>
       <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
         {body}
         {quotesAnotherMessage(content) && (

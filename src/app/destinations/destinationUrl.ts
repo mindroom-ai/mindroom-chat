@@ -1,10 +1,9 @@
-import type { HashRouterOption } from '../routes/pathUtils';
 import { getAppPathFromHref, getOriginBaseUrl } from '../routes/pathUtils';
 import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 import { isRecord } from '../lib/isRecord';
 
 export const DESTINATION_SCHEME = 'mindroom://ui/';
-const ROUTE_PREFIX = '/ui/';
+export const DESTINATION_ROUTE_PREFIX = '/ui/';
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Neither URL normalization nor form decoding should silently remove these characters.
 // eslint-disable-next-line no-control-regex
@@ -12,7 +11,7 @@ const unsafe = /[\\\u0000-\u001f\u007f-\u009f\uD800-\uDFFF]/u;
 
 export type DestinationParams = Readonly<Record<string, string>>;
 export type ParsedDestinationHref = { destination: string; params: DestinationParams };
-export type DestinationAddressing = { baseUrl?: string; hashRouter?: HashRouterOption };
+export type DestinationAddressing = { baseUrl?: string };
 
 export const isDestinationPath = (path: unknown): path is string => {
   if (typeof path !== 'string' || path.length > 389 || unsafe.test(path)) return false;
@@ -27,7 +26,7 @@ export const areDestinationParams = (params: unknown): params is DestinationPara
     entries.length <= 8 &&
     entries.every(
       ([name, value]) =>
-        /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) &&
+        SEGMENT.test(name) &&
         typeof value === 'string' &&
         value.length <= 510 &&
         [...value].length <= 255 &&
@@ -68,16 +67,12 @@ const parseTarget = (target: string): ParsedDestinationHref | undefined => {
 const parseSchemeHref = (href: string) => {
   if (!href.startsWith(DESTINATION_SCHEME) || /[\s<>"]/.test(href)) return undefined;
   const target = href.slice(DESTINATION_SCHEME.length);
-  const [path, ...query] = target.split('?');
+  const queryIndex = target.indexOf('?');
   if (
-    !path ||
-    (query.length > 0 &&
-      query
-        .join('?')
-        .split('&')
-        .some((pair) => !pair.includes('=')))
-  )
+    queryIndex !== -1 && target.slice(queryIndex + 1).split('&').some((pair) => !pair.includes('='))
+  ) {
     return undefined;
+  }
   return parseTarget(target);
 };
 
@@ -87,12 +82,14 @@ export const isMindroomUiHref = (href: string): boolean => !!parseSchemeHref(hre
 const appPath = (href: string, options?: DestinationAddressing): string => {
   if (href.startsWith('/') && !href.startsWith('//')) return href;
   if (!/^https?:\/\//i.test(href) || unsafe.test(href)) return '';
-  const base = options?.baseUrl ?? getOriginBaseUrl(options?.hashRouter);
+  const base = options?.baseUrl ?? getOriginBaseUrl();
   const official = getAppPathFromHref(NATIVE_APP_WEB_ORIGIN, href);
   const local = base && getAppPathFromHref(base, href);
   const hash = !options && getAppPathFromHref(getOriginBaseUrl(true), href);
   return hash || local || official;
 };
+
+const parseUiPath = (path: string) => parseTarget(path.slice(DESTINATION_ROUTE_PREFIX.length));
 
 export function parseDestinationHref(
   href: string,
@@ -100,7 +97,7 @@ export function parseDestinationHref(
 ): ParsedDestinationHref | undefined {
   if (href.startsWith(DESTINATION_SCHEME)) return parseSchemeHref(href);
   const path = appPath(href, options);
-  if (path.startsWith(ROUTE_PREFIX)) return parseTarget(path.slice(ROUTE_PREFIX.length));
+  if (path.startsWith(DESTINATION_ROUTE_PREFIX)) return parseUiPath(path);
   const legacy = /^\/settings(?:\/([^/?#]+))?\/?(?:\?([^#]*))?$/.exec(path);
   if (!legacy || unsafe.test(path)) return undefined;
   try {
@@ -113,12 +110,17 @@ export function parseDestinationHref(
   }
 }
 
-/** Match only Share/Universal Link URLs, not auth, redirects, or legacy portal handoffs. */
-export const isRecognizedDestinationHttpHref = (href: string, options?: DestinationAddressing) => {
-  if (!/^https?:\/\//i.test(href)) return false;
+// Message links must be portable scheme URLs or absolute Share/Universal Link URLs, not
+// relative routes, auth links or legacy portal handoffs.
+const parseInAppDestinationHref = (href: string, options?: DestinationAddressing) => {
+  if (href.startsWith(DESTINATION_SCHEME)) return parseSchemeHref(href);
+  if (href.startsWith('/')) return undefined;
   const path = appPath(href, options);
-  return path.startsWith(ROUTE_PREFIX) && !!parseTarget(path.slice(ROUTE_PREFIX.length));
+  return path.startsWith(DESTINATION_ROUTE_PREFIX) ? parseUiPath(path) : undefined;
 };
+
+export const isInAppDestinationHref = (href: string, options?: DestinationAddressing): boolean =>
+  !!parseInAppDestinationHref(href, options);
 
 const formatTarget = (destination: string, params: DestinationParams = {}): string => {
   const pairs = Object.keys(params)
@@ -134,9 +136,12 @@ export const formatDestinationUrl = (destination: string, params?: DestinationPa
   `${DESTINATION_SCHEME}${formatTarget(destination, params)}`;
 
 export const formatDestinationWebPath = (destination: string, params?: DestinationParams): string =>
-  `${ROUTE_PREFIX}${formatTarget(destination, params)}`;
+  `${DESTINATION_ROUTE_PREFIX}${formatTarget(destination, params)}`;
 
-export const normalizeDestinationForCompare = (href: string): string | undefined => {
-  const target = parseSchemeHref(href);
+export const normalizeDestinationForCompare = (
+  href: string,
+  options?: DestinationAddressing
+): string | undefined => {
+  const target = parseInAppDestinationHref(href, options);
   return target && formatDestinationUrl(target.destination, target.params);
 };

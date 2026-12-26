@@ -6,7 +6,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { isMindroomUiHref, isRecognizedDestinationHttpHref } from '../destinations/destinationUrl';
+import { isInAppDestinationHref } from '../destinations/destinationUrl';
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { copyToClipboard } from '../lib/dom';
 import {
   OpenDestinationLinkContext,
@@ -33,9 +34,8 @@ export function CheckedMessageLink({
   const { href } = props;
   const destination = useContext(OpenDestinationLinkContext);
   const source = useContext(MessageDestinationSourceContext);
-  const inApp =
-    !!href &&
-    (isMindroomUiHref(href) || isRecognizedDestinationHttpHref(href, destination?.addressing));
+  const addressing = destination?.addressing;
+  const inApp = !!href && isInAppDestinationHref(href, addressing);
   const [choosing, setChoosing] = useState(false);
   const [asking, setAsking] = useState(false);
   const anchor = useRef<HTMLAnchorElement | null>(null);
@@ -45,7 +45,7 @@ export function CheckedMessageLink({
   const host = useContext(MessageLinkHostContext);
 
   const misleads = (link: HTMLAnchorElement) =>
-    !!href && linkTextMisleads(link.textContent ?? '', href);
+    !!href && linkTextMisleads(link.textContent ?? '', href, addressing);
 
   const ask = (evt: MouseEvent<HTMLAnchorElement>) => {
     if (!misleads(evt.currentTarget)) return;
@@ -61,16 +61,7 @@ export function CheckedMessageLink({
       const canceled = evt.defaultPrevented;
       evt.preventDefault();
       evt.stopPropagation();
-      if (
-        canceled ||
-        passive ||
-        evt.button !== 0 ||
-        evt.ctrlKey ||
-        evt.metaKey ||
-        evt.shiftKey ||
-        evt.altKey
-      )
-        return;
+      if (canceled || passive || !isPlainClick(evt)) return;
       if (misleads(evt.currentTarget)) setAsking(true);
       else destination?.open(href, source);
       return;
@@ -84,7 +75,7 @@ export function CheckedMessageLink({
     ask(evt);
     if (evt.defaultPrevented) return;
     // A plain click on a link a plugin takes shows its card; a click that opens elsewhere follows the link.
-    if (evt.button !== 0 || evt.ctrlKey || evt.metaKey || evt.shiftKey || evt.altKey) return;
+    if (!isPlainClick(evt)) return;
     if (showCard?.(evt.currentTarget, href)) {
       evt.preventDefault();
       evt.stopPropagation();

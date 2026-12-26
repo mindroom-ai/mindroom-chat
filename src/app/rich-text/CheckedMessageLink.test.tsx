@@ -117,6 +117,23 @@ describe('CheckedMessageLink with a link card', () => {
   });
 });
 
+it('confirms a different visible destination under the same hash router basename', () => {
+  const open = vi.fn();
+  const baseUrl = 'https://chat.example.org/deploy/#/chat';
+  const href = `${baseUrl}/ui/settings/appearance`;
+  render(
+    <OpenDestinationLinkContext value={{ open, addressing: { baseUrl } }}>
+      <CheckedMessageLink href={href}>{`${baseUrl}/ui/settings/notifications`}</CheckedMessageLink>
+    </OpenDestinationLinkContext>
+  );
+  expect(fireEvent.click(screen.getByRole('link'))).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText(href)).toBeTruthy();
+  fireEvent.click(dialog.getByRole('button', { name: 'Open link' }));
+  expect(open).toHaveBeenCalledExactlyOnceWith(href, undefined);
+});
+
 it('only activates a destination after a primary click and preserves its source', () => {
   const open = vi.fn(() => true);
   const href = 'mindroom://ui/room/panel/members';

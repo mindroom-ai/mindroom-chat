@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { useEffect } from 'react';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { parseHttpUrl } from '../lib/httpUrl';
@@ -41,8 +42,7 @@ export function AgentConnectLinkFeature() {
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.defaultPrevented || !isPlainClick(event)) return;
       const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute('download')) return;
       const url = linkUrl(anchor.href);

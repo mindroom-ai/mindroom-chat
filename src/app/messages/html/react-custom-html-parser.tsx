@@ -1,4 +1,4 @@
-import { isMindroomUiHref } from '../../destinations/destinationUrl';
+import { isInAppDestinationHref, isMindroomUiHref } from '../../destinations/destinationUrl';
 import React, {
   ComponentPropsWithoutRef,
   KeyboardEvent,
@@ -21,8 +21,7 @@ import {
 import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
 import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
-import { type IntermediateRepresentation, type Opts as LinkifyOpts } from 'linkifyjs';
-import '../../rich-text/linkifyMindroomUrls';
+import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
 import { Avatar, Icon, Icons, Text, config, toRem } from 'folds';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import * as css from '../../rich-text/CustomHtml.css';
@@ -43,6 +42,7 @@ import { customHtmlSanitizerPolicy, isFootnoteHref, isFootnoteId } from '../../r
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
 import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
+import { OpenDestinationLinkContext } from '../../rich-text/messageDestinationLinks';
 import { Callout } from '../../rich-text/Callout';
 import { extractCallout } from '../../rich-text/extractCallout';
 import { TaskListItem, extractTaskListItem, hasTaskListMarker } from '../../rich-text/TaskList';
@@ -83,16 +83,46 @@ import {
 /** Links that leave the app open in a new tab and do not hand it their opener. */
 const NEW_TAB_LINK = { rel: 'noreferrer noopener', target: '_blank' } as const;
 
+function LinkifiedAnchor({
+  children,
+  passive,
+  ...props
+}: ComponentPropsWithoutRef<'a'> & { passive: boolean }) {
+  const addressing = useContext(OpenDestinationLinkContext)?.addressing;
+  return props.href && isInAppDestinationHref(props.href, addressing) ? (
+    <CheckedMessageLink {...props} passive={passive}>
+      {children}
+    </CheckedMessageLink>
+  ) : (
+    // Leave ordinary links alone on surfaces without a custom mention or link renderer.
+    <a {...props}>{children}</a>
+  );
+}
+
+const renderLinkified =
+  (passive: boolean) =>
+  ({ tagName, attributes, content }: IntermediateRepresentation) =>
+    tagName === 'a' ? (
+      <LinkifiedAnchor {...attributesToProps(attributes)} passive={passive}>
+        {content}
+      </LinkifiedAnchor>
+    ) : (
+      React.createElement(tagName, attributes, content)
+    );
+
 /** Linkify options for message text: links with a scheme, or starting with `www.`. */
 export const LINKIFY_OPTS: LinkifyOpts = {
   ...NEW_TAB_LINK,
   defaultProtocol: 'https',
+  render: renderLinkified(false),
   // A bare domain such as `example.com` stays text.
   validate: {
     url: (value: string) =>
       isMindroomUiHref(value) || isExplicitWebUrl(value) || /^(?:ftp|mailto|magnet):/i.test(value),
   },
 };
+
+export const PASSIVE_LINKIFY_OPTS: LinkifyOpts = { ...LINKIFY_OPTS, render: renderLinkified(true) };
 
 type StyledText = Array<string | JSX.Element>;
 
@@ -1113,7 +1143,7 @@ export const getPassiveMessageHtmlParser = (
   noninteractive = false
 ) =>
   getReactCustomHtmlParser(mx, roomId, {
-    linkifyOpts: LINKIFY_OPTS,
+    linkifyOpts: PASSIVE_LINKIFY_OPTS,
     matrixMentions: false,
     mxcImages: false,
     passive: true,

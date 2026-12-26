@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -436,8 +437,7 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
     if (!panel) return undefined;
     const closeOnLink = (event: MouseEvent) => {
       // Not a click that goes nowhere (a drag's end) or opens elsewhere (a modifier, a middle button).
-      if (event.defaultPrevented || event.button !== 0) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.defaultPrevented || !isPlainClick(event)) return;
       if (event.target instanceof Element && event.target.closest('a[href]')) close();
     };
     panel.addEventListener('click', closeOnLink, true);
