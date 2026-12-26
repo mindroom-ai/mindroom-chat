@@ -11,6 +11,7 @@ import { type TFunction } from 'i18next';
 import {
   KeyboardEventHandler,
   type RefObject,
+  type ReactNode,
   useEffect,
   useId,
   useRef,
@@ -69,6 +70,7 @@ type CommandPaletteProps = {
   /** Server message search: a hook, called on every render with the typed text. */
   useMessages: UseCommandPaletteMessages;
   useRecall?: UseCommandPaletteRecall;
+  useRecallNotice?: (visible: boolean) => ReactNode;
   /** The server's user directory: a hook, called on every render with the typed text. */
   usePeople: UseCommandPalettePeople;
   /** The tab it opens on; it remembers no tab between openings. */
@@ -283,12 +285,14 @@ function PaletteTabs({ listRef, tab, tabId, panelId, onChoose }: PaletteTabsProp
 }
 
 const noRecall: UseCommandPaletteRecall = () => undefined;
+const noRecallNotice = () => undefined;
 
 export function CommandPalette({
   requestClose,
   source,
   useMessages,
   useRecall = noRecall,
+  useRecallNotice = noRecallNotice,
   usePeople,
   initialTab = 'all',
   mobileSheet = false,
@@ -320,6 +324,9 @@ export function CommandPalette({
     parsed,
     !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
     tab === 'threads'
+  );
+  const recallNotice = useRecallNotice(
+    !page && !chatStart && (tab === 'all' || tab === 'messages')
   );
   const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
@@ -398,7 +405,8 @@ export function CommandPalette({
       const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
       return [{ ...threads, items: [...threads.items, ...rows] }];
     }
-    if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
+    if (!getCommandPaletteSectionOrder(tab, !!searchText || !!recallNotice).includes('messages'))
+      return sections;
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...extra, ...messages.items]) {
       if (listed.has(row.id) || isRelated(row)) continue;
@@ -433,10 +441,10 @@ export function CommandPalette({
       id: 'messages',
       title: t(TAB_LABEL_KEYS.messages),
       items,
-      trailingNotes: notes.map((text, i) => ({
-        id: i ? 'messages-reason' : 'messages-note',
-        text,
-      })),
+      trailingNotes: [
+        ...notes.map((text, i) => ({ id: i ? 'messages-reason' : 'messages-note', text })),
+        ...(recallNotice ? [{ id: 'meaning-setup', text: recallNotice }] : []),
+      ],
       busy: messages.status === 'loading' || recall?.busy,
     };
     if (messagesFirst) sections.unshift(messageSection);
@@ -633,6 +641,17 @@ export function CommandPalette({
     }
 
     const plainTab = event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey;
+    if (plainTab && !event.shiftKey) {
+      const setup = resultsRef.current?.querySelector<HTMLButtonElement>(
+        '[data-note="meaning-setup"] button:not(:disabled)'
+      );
+      if (setup) {
+        event.preventDefault();
+        event.stopPropagation();
+        setup.focus();
+        return;
+      }
+    }
     if (plainTab && !event.shiftKey && (page || tab === COMMAND_PALETTE_TABS.at(-1))) {
       const dialog = event.currentTarget.closest('[role="dialog"]');
       const selector = '[data-dialog-notice-slot] button:not(:disabled)';

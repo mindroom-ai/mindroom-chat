@@ -1,3 +1,4 @@
+import { useRecallNotice } from './RecallNotice';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 import { useCallback, useState } from 'react';
 import { useAtom } from 'jotai';
@@ -94,6 +95,7 @@ function PaletteDialog({ mobile, initialTab, requestClose, onLogout }: PaletteDi
             source={source}
             useMessages={useCommandPaletteMessages}
             useRecall={useCommandPaletteRecall}
+            useRecallNotice={useRecallNotice}
             usePeople={useCommandPalettePeople}
             initialTab={initialTab}
             mobileSheet={mobile}

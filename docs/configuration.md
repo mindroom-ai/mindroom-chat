@@ -571,14 +571,26 @@ Use the room's offline download to include older events that are not on the devi
 Messages already saved in the device's cache are searchable while you are joined to the room.
 When a saved encrypted message has no key on this device, indexing asks the homeserver's key backup for it, as Chat's background download already does.
 
-**Keywords + meaning** requires approval for a specific provider, destination and model for your account on this device.
-The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.
+When you have not chosen a search mode, **Keywords + meaning** turns on automatically if a fresh site `config.json` names an HTTPS MindRoom server in `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls` and that server has recall enabled.
+Native apps use their bundled config.
+Without fresh site config, Chat does not turn meaning search on automatically.
+The site config is loaded at startup, so an open tab learns of a server withdrawn from the file on its next start.
+**Find anything** shows which server is in use and lets you turn off meaning search, which keeps **Keywords** selected across reloads.
+You can also change the search mode in **Settings > Storage & offline**.
+
+On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint.
+The hint is not trusted and does not cause a request to the server.
+One tap tests and approves that host, and dismissing the offer hides it for this account on this device.
+The connection test sends fixed sample text only.
+When meaning search is on, Chat sends eligible downloaded and future message and title text, including unencrypted direct messages, and search queries to the provider.
 Encrypted room content is never sent, and a provider can charge for processing.
 
-A discovered MindRoom server must offer recall at its authenticated HTTPS origin.
-Its operator configures embedding access, the model and the provider destination; Chat pins the server's signature and vector width and does not fall back to Matrix HTTP or a different host.
-If instance-wide access is not available, choose a joined room where an agent advertises that exact origin before testing the connection.
-Chat uses the approved room for admission only, not the room where a result was found, and stops using it if the room or agent is no longer available.
+A MindRoom server must offer recall at its authenticated HTTPS origin.
+Its operator configures embedding access, the model and the provider destination.
+Chat pins the server's signature and vector width and does not follow redirects or fall back to Matrix HTTP or a different host.
+Automatic and one-tap setup try instance-wide access first and, if denied, try up to three joined rooms in which agents advertise that exact origin.
+In the full settings form, you can choose the access room yourself.
+Chat uses the access room for admission only, not the room where a result was found, and stops using it if the room or agent is no longer available.
 For a **Custom OpenAI-compatible endpoint**, enter the complete embeddings URL, model and any literal prefixes the model expects.
 The endpoint must accept `POST` with `model`, `input`, `encoding_format: "float"` and optional `dimensions`, and return an indexed float vector for each input.
 The endpoint must use browser-trusted HTTPS, except for HTTP loopback where supported by the web browser.
@@ -586,5 +598,6 @@ A cross-origin endpoint must permit the Chat origin through CORS, including `Con
 Browser local-network and mixed-content policies still apply, and redirects are not followed.
 A custom access key is only held in memory, so a keyed provider must be tested and approved again after reopening the app.
 
-Changing destinations or settings requires new consent.
-If the provider fails or changes its signature or vector width, keyword search continues without silently resending text to another provider.
+Changing an approved destination or model requires new consent.
+If the model changes on an automatically selected server, Chat can retest on that same site-named origin and discard vectors from the old model.
+If meaning search fails, keyword search continues without silently resending text to another provider.

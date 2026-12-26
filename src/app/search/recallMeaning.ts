@@ -361,7 +361,8 @@ export function createRecallMeaning(
       const score = async (rows: CachedRecallVector[]) => {
         if (!allowed()) return;
         const block = rows.flatMap((row): RecallVectorPart[] => {
-          if (row.signature !== model.signature) return [];
+          if (row.signature !== model.signature || row.vector.length !== model.dimensions)
+            return [];
           const [key, start] = parseRowKey(row.key);
           const entry = eligible(key);
           if (!entry || entry.stamp !== row.revision) return [];

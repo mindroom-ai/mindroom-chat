@@ -4035,6 +4035,12 @@
     "close": "Chiudi ricerca"
   },
   "recall": {
+    "automaticNotice": "La ricerca per significato è attiva tramite {{host}}.",
+    "meaningOffer": "Cerca anche per significato tramite {{host}}",
+    "meaningDisclosure": "Invia le tue ricerche e i messaggi e i titoli delle stanze non cifrate, inclusi i messaggi diretti.",
+    "turnMeaningOn": "Attiva",
+    "turnMeaningOff": "Disattiva la ricerca per significato",
+    "dismissMeaning": "Ignora",
     "title": "Cerca nella cronologia scaricata",
     "description": "La ricerca per parole chiave è attiva per impostazione predefinita. Trova vecchi messaggi e titoli delle discussioni in Trova qualsiasi cosa usando la cronologia su questo dispositivo.",
     "off": "Disattivata",

@@ -5,7 +5,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/closeClient';
 import { useOpenIdBinding } from '../../computer/useAgentServers';
 import { useRoomRoutingRevision } from '../../computer/useRoomMindroomServer';
-import { directMindroomTransport } from '../../computer/mindroomTransport';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
@@ -17,8 +16,8 @@ import {
   useRecallOrigins,
   useRecallRuntime,
 } from '../../search/RecallFeature';
-import { customRecallCandidate, type CustomRecallSettings } from '../../search/recallDirect';
-import { inspectRecallServer, recallRoomAdmission } from '../../search/recallServer';
+import type { CustomRecallSettings } from '../../search/recallDirect';
+import { recallRoomAdmission } from '../../search/recallServer';
 import {
   recallSessionId,
   setRecallSettings,
@@ -27,6 +26,7 @@ import {
   type RecallSettingsValue,
 } from '../../search/recallSettings';
 import { RecallProviderError, type RecallProvider } from '../../search/recallProvider';
+import { probeRecallApproval } from '../../search/recallSetup';
 import { ModeChoices } from './RecallSettings.css';
 
 const MODES = ['off', 'keywords', 'meaning'] as const;
@@ -41,7 +41,12 @@ export function RecallSettings() {
   const [failed, setFailed] = useState(false);
   const coverage = runtime?.history.coverage();
   const status = runtime?.meaning?.status();
-  const providerState = settings.mode === 'keywords' && settings.review ? 'changed' : status?.state;
+  const providerState =
+    settings.mode === 'keywords' && settings.review
+      ? 'changed'
+      : settings.mode === 'meaning' || runtime?.worked
+        ? status?.state
+        : undefined;
   const change = (next: RecallSettingsValue) => {
     if (!session || isClientDeactivated(mx)) return false;
     try {
@@ -49,6 +54,7 @@ export function RecallSettings() {
       setFailed(false);
       return true;
     } catch {
+      if (next.mode !== 'meaning') runtime?.meaning?.stop();
       setFailed(true);
       return false;
     }
@@ -64,7 +70,8 @@ export function RecallSettings() {
           aria-label={t('recall.title')}
         >
           {MODES.map((mode) => {
-            const pressed = settings.mode === mode;
+            const pressed =
+              (status?.ready && settings.mode === 'keywords' ? 'meaning' : settings.mode) === mode;
             return (
               <KitButton
                 key={mode}
@@ -194,27 +201,14 @@ function ProviderSetup({
     const authorize = () => !signal.aborted && !isClientDeactivated(mx);
     setProbeState({ status: 'testing' });
     try {
-      const custom = choice === 'custom';
-      const route = mindroom && roomAvailable ? directMindroomTransport(mx, choice) : undefined;
-      const settings = { ...draft, needsKey: !!key };
-      const candidate = custom
-        ? customRecallCandidate(settings, key)
-        : route
-          ? await inspectRecallServer(route, choice, signal, authorize, admission)
-          : undefined;
-      if (!candidate) throw new Error('Provider not available');
-      const provider = await candidate.probe(signal, authorize);
-      const { destination, model, tags, signature, dimensions, provider: name } = provider;
-      const info = { destination, model, tags, signature, dimensions, provider: name };
-      if (authorize()) {
-        setProbeState({
-          status: 'checked',
-          provider,
-          approval: custom
-            ? { ...info, kind: 'custom', settings: { ...settings, endpoint: destination } }
-            : { ...info, kind: 'mindroom', admissionRoomId: roomId || undefined },
-        });
-      }
+      if (choice !== 'custom' && (!mindroom || !roomAvailable)) throw new RecallProviderError();
+      const checked = await probeRecallApproval(
+        mx,
+        choice === 'custom' ? { settings: draft, key } : { origin: choice, admission },
+        signal,
+        authorize
+      );
+      if (authorize()) setProbeState({ status: 'checked', ...checked });
     } catch (error) {
       if (!authorize()) return;
       let message: SetupFailure = 'recall.setupFailed';

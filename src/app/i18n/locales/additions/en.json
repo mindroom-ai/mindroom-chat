@@ -3909,6 +3909,12 @@
     "close": "Close find"
   },
   "recall": {
+    "automaticNotice": "Meaning search is on using {{host}}.",
+    "meaningOffer": "Also search by meaning using {{host}}",
+    "meaningDisclosure": "Sends your searches and messages and titles from unencrypted rooms, including direct messages.",
+    "turnMeaningOn": "Turn on",
+    "turnMeaningOff": "Turn off meaning search",
+    "dismissMeaning": "Dismiss",
     "title": "Search downloaded history",
     "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
     "off": "Off",

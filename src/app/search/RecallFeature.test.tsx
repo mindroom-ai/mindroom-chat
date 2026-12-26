@@ -4,9 +4,13 @@ import { webcrypto } from 'node:crypto';
 import { BroadcastChannel } from 'node:worker_threads';
 import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, type PropsWithChildren } from 'react';
-import { renderHook } from '@testing-library/react';
+import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi, type MockInstance } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { ClientConfigProvider, type ClientConfigAuthority } from '../config/useClientConfig';
+import { useRecallNotice } from '../command-palette/RecallNotice';
+import '../ui/__tests__/kitSetup';
+import { afterEach, expect, it, vi, type MockInstance } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { readCachedRedactedEventIds } from '../event-store/cache/recallRepository';
@@ -23,10 +27,12 @@ import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { parseRecallQuery, RecallIndex } from './recallIndex';
-import { setRecallSettings } from './recallSettings';
-import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
+import { getRecallSettings, setRecallSettings } from './recallSettings';
+import { clearRecallSettings, recallNoticeKey, recallSettingsKey } from './recallSettingsStorage';
 import { createRecallWorker } from './recallWorkerClient';
 import type { RecallWorkInput } from './recall.worker';
+
+afterEach(() => localStorage.clear());
 
 // jsdom does not run workers. Use the real keyword index in process.
 vi.mock('./recallWorkerClient', () => ({
@@ -247,7 +253,14 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
   }
 );
 
-const mountRecall = (off = false) => {
+const mountRecall = (
+  off = false,
+  options?: {
+    prepare?: (mx: ReturnType<typeof createClient>, session: string) => void;
+    authority: () => ClientConfigAuthority;
+    notice?: boolean;
+  }
+) => {
   const login = {
     baseUrl: 'https://matrix.example.test',
     userId: '@reader:example.test',
@@ -257,10 +270,19 @@ const mountRecall = (off = false) => {
   const mx = createClient({ ...login });
   const { sessionId } = putSession(login);
   if (off) setRecallSettings(sessionId, { mode: 'off' });
+  options?.prepare?.(mx, sessionId);
+  const Notice = () => useRecallNotice(true);
   const wrapper = ({ children }: PropsWithChildren) => (
     <MatrixClientProvider value={mx}>
-      <RecallFeature />
-      {children}
+      <ClientConfigProvider value={siteConfig} authority={options?.authority()}>
+        <RecallFeature />
+        {options?.notice && (
+          <MemoryRouter>
+            <Notice />
+          </MemoryRouter>
+        )}
+        {children}
+      </ClientConfigProvider>
     </MatrixClientProvider>
   );
   const view = renderHook(() => useRecallRuntime(mx).runtime, { wrapper });
@@ -269,9 +291,10 @@ const mountRecall = (off = false) => {
     login,
     sessionId,
     result: view.result,
-    cleanup: () => {
+    rerender: view.rerender,
+    cleanup: (clear = true) => {
       view.unmount();
-      localStorage.clear();
+      if (clear) localStorage.clear();
     },
   };
 };
@@ -347,3 +370,298 @@ it.each(['same tab', 'record first', 'clear all'] as const)(
     }
   }
 );
+
+const origin = 'https://words.example.test:8443';
+const otherOrigin = 'https://second.example.test';
+const siteConfig = { mindroom: { computers: { apiUrl: origin, trustedApiUrls: [otherOrigin] } } };
+
+const meaningFixture = (scenario?: {
+  authority?: ClientConfigAuthority;
+  stored?: string;
+  notice?: boolean;
+  denyInstance?: boolean;
+  denyRooms?: boolean;
+  hint?: boolean;
+  deferStatus?: Promise<void>;
+  deferQuery?: Promise<void>;
+}) => {
+  let authority = scenario?.authority ?? siteConfig;
+  let signature = 'sample-v1';
+  const requests: { url: URL; texts?: string[]; pin?: string }[] = [];
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const wire = vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const body = init?.body
+      ? (JSON.parse(String(init.body)) as { texts?: string[]; expectedSignature?: string })
+      : undefined;
+    requests.push({ url, texts: body?.texts, pin: body?.expectedSignature });
+    if (url.pathname.endsWith('/versions'))
+      return Response.json({
+        versions: [],
+        unstable_features: { 'io.mindroom.openid_audience': true },
+      });
+    if (url.pathname.endsWith('client-sessions'))
+      return Response.json({ session_token: 'test-token', expires_at: Date.now() / 1000 + 600 });
+    if (url.pathname.endsWith('/status')) {
+      await scenario?.deferStatus;
+      if (
+        scenario?.denyInstance &&
+        (scenario.denyRooms || !url.searchParams.get('room_id')?.includes('match3'))
+      )
+        return new Response(null, { status: 403 });
+      return Response.json({
+        enabled: true,
+        model: signature,
+        provider: 'sample',
+        tags: [],
+        signature,
+        dimensions: 2,
+        maxTextsPerRequest: 16,
+        maxCharsPerText: 2000,
+        maxRequestBytes: 131072,
+        maxResponseBytes: 262144,
+      });
+    }
+    if (body?.texts?.includes('First invented question')) await scenario?.deferQuery;
+    if (body?.expectedSignature !== signature) return new Response(null, { status: 409 });
+    return Response.json({ signature, dimensions: 2, vectors: ['AACAPwAAAAA='] });
+  });
+  vi.stubGlobal('fetch', wire);
+  const mount = () =>
+    mountRecall(false, {
+      authority: () => authority,
+      notice: scenario?.notice,
+      prepare: (mx, session) => {
+        vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ access_token: 'fixture' });
+        if (scenario?.stored !== undefined)
+          localStorage.setItem(recallSettingsKey(session), scenario.stored);
+        const advertise = (name: string, apiUrl: string, hint?: boolean) => {
+          const room = new Room(`!${name}:example.test`, mx, mx.getSafeUserId());
+          mx.store.storeRoom(room);
+          room.updateMyMembership(KnownMembership.Join);
+          const agent = '@mindroom_fixture:example.test';
+          room.currentState.setStateEvents([
+            new MatrixEvent({
+              type: 'm.room.create',
+              room_id: room.roomId,
+              state_key: '',
+              sender: mx.getSafeUserId(),
+              content: {},
+            }),
+            new MatrixEvent({
+              type: 'm.room.member',
+              room_id: room.roomId,
+              state_key: agent,
+              sender: agent,
+              content: { membership: 'join' },
+            }),
+            new MatrixEvent({
+              type: 'io.mindroom.server',
+              room_id: room.roomId,
+              state_key: agent,
+              sender: agent,
+              content: { api_origin: apiUrl, recall: hint ? { v: 1 } : undefined },
+            }),
+          ]);
+        };
+        if (scenario?.notice) advertise('offer', otherOrigin, scenario.hint);
+        if (scenario?.denyInstance) {
+          advertise('wrong', otherOrigin);
+          ['match1', 'match2', 'match3', 'match4'].forEach((name) => advertise(name, origin));
+        }
+      },
+    });
+  const view = mount();
+  const ready = () =>
+    waitFor(() => expect(view.result.current?.meaning?.status().ready).toBe(true));
+  const query = (text: string) =>
+    view.result.current?.meaning?.query(text, new AbortController().signal);
+  return {
+    ...view,
+    ready,
+    requests,
+    query,
+    mount,
+    drift: () => {
+      signature = 'sample-v2';
+    },
+    config: (next: ClientConfigAuthority) => {
+      authority = next;
+      view.rerender();
+    },
+  };
+};
+
+it.each([
+  ['off', '{"mode":"off"}'],
+  ['keywords', '{"mode":"keywords"}'],
+  ['corrupt', '{broken'],
+  [
+    'approved',
+    JSON.stringify({
+      mode: 'meaning',
+      approval: {
+        kind: 'mindroom',
+        destination: otherOrigin,
+        signature: 'explicit',
+        model: 'explicit',
+        dimensions: 2,
+        tags: [],
+        provider: 'test',
+      },
+    }),
+  ],
+])('does not automatically replace %s', async (_label, stored) => {
+  const { requests, sessionId } = meaningFixture({ stored });
+  await act(async () => undefined);
+  expect(requests.every(({ url }) => url.origin !== origin)).toBe(true);
+  expect(localStorage.getItem(recallSettingsKey(sessionId))).toBe(stored);
+});
+
+it('does not start automatic meaning when its setting cannot be read', async () => {
+  const read = Storage.prototype.getItem;
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+    if (key.startsWith('history-search-v1')) throw new Error('Blocked');
+    return read.call(this, key);
+  });
+  const { requests, result } = meaningFixture();
+  await act(async () => undefined);
+  expect(result.current?.meaning).toBeUndefined();
+  expect(requests).toEqual([]);
+});
+
+it.each(['unavailable', 'pending'] as const)(
+  'keeps Keywords with %s authority even when a cached config names a server',
+  async (authority) => {
+    const { result, requests } = meaningFixture({ authority });
+    await act(async () => undefined);
+    expect(result.current?.history).toBeDefined();
+    expect(result.current?.meaning).toBeUndefined();
+    expect(requests).toEqual([]);
+  }
+);
+
+it('will not dispatch or accept an in-flight result after fresh config stops naming the origin', async () => {
+  let finish!: () => void;
+  const deferQuery = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const fixture = meaningFixture({ deferQuery });
+  await fixture.ready();
+  const pending = fixture.query('First invented question');
+  await waitFor(() => expect(fixture.requests.at(-1)?.texts).toEqual(['First invented question']));
+  fixture.config({ mindroom: { computers: { apiUrl: otherOrigin } } });
+  finish();
+  expect(await pending).toBeUndefined();
+  const count = fixture.requests.length;
+  expect(await fixture.query('No longer authorized')).toBeUndefined();
+  expect(fixture.requests).toHaveLength(count);
+});
+
+it('probes once on the named origin using at most three eligible rooms after 403 and re-probes on drift', async () => {
+  const fixture = meaningFixture({ denyInstance: true });
+  await fixture.ready();
+  const statuses = () =>
+    fixture.requests
+      .filter(({ url }) => url.pathname.endsWith('/status'))
+      .map(({ url }) => url.searchParams.get('room_id'));
+  const rooms = [null, '!match1:example.test', '!match2:example.test', '!match3:example.test'];
+  expect(statuses()).toEqual(rooms);
+  expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
+  fixture.drift();
+  await act(async () => {
+    expect(await fixture.query('Invented question')).toBeUndefined();
+  });
+  await fixture.ready();
+  expect(statuses()).toEqual([...rooms, ...rooms]);
+  expect(await fixture.query('A new question')).toBeDefined();
+  expect(fixture.requests.at(-1)?.pin).toBe('sample-v2');
+  expect(fixture.requests.every(({ url }) => url.origin === origin)).toBe(true);
+});
+
+it('stops at three rooms when every room denies instance access', async () => {
+  const fixture = meaningFixture({ denyInstance: true, denyRooms: true });
+  await waitFor(() => expect(fixture.result.current?.meaning?.status().state).toBe('unavailable'));
+  expect(fixture.requests.filter(({ url }) => url.pathname.endsWith('/status'))).toHaveLength(4);
+  expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
+});
+
+it.each(['choice in another tab', 'logout'] as const)(
+  'blocks dispatch immediately on %s',
+  async (revoke) => {
+    const fixture = meaningFixture();
+    await fixture.ready();
+    const count = fixture.requests.length;
+    await act(async () => {
+      if (revoke === 'logout') {
+        markClientDeactivated(fixture.mx);
+        removeSession(fixture.sessionId);
+        clearRecallSettings(fixture.sessionId);
+      } else localStorage.setItem(recallSettingsKey(fixture.sessionId), '{"mode":"keywords"}');
+      expect(await fixture.query('Must not leave')).toBeUndefined();
+    });
+    expect(fixture.requests).toHaveLength(count);
+  }
+);
+
+it.each(['tap', 'dismiss', 'no hint', 'logout during tap'] as const)(
+  'handles the hint offer: %s',
+  async (action) => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const fixture = meaningFixture({
+      authority: 'unavailable',
+      notice: true,
+      hint: action !== 'no hint',
+      deferStatus: gate,
+    });
+    const button = (key: string) => screen.queryByRole('button', { name: key });
+    expect(fixture.requests).toEqual([]);
+    if (action === 'no hint') {
+      expect(button('Turn on')).toBeNull();
+      return;
+    }
+    expect(button('Turn on')).not.toBeNull();
+    if (action === 'dismiss') {
+      fireEvent.click(button('Dismiss')!);
+      expect(button('Turn on')).toBeNull();
+      expect(localStorage.getItem(recallNoticeKey(fixture.sessionId))).toBe('1');
+      fixture.cleanup(false);
+      fixture.mount();
+      expect(button('Turn on')).toBeNull();
+      expect(fixture.requests).toEqual([]);
+      return;
+    }
+    fireEvent.click(button('Turn on')!);
+    await waitFor(() =>
+      expect(fixture.requests.find(({ url }) => url.pathname.endsWith('/status'))).toBeDefined()
+    );
+    fixture.rerender();
+    if (action === 'logout during tap') act(() => markClientDeactivated(fixture.mx));
+    await act(async () => finish());
+    if (action === 'logout during tap') {
+      expect(getRecallSettings(fixture.sessionId).mode).toBe('keywords');
+      expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
+    } else
+      await waitFor(() =>
+        expect(getRecallSettings(fixture.sessionId)).toMatchObject({
+          mode: 'meaning',
+          approval: { destination: otherOrigin },
+        })
+      );
+  }
+);
+
+it('turns automatic meaning off persistently from Find anything', async () => {
+  const fixture = meaningFixture({ notice: true });
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn off meaning search' }));
+  const stored = localStorage.getItem(recallSettingsKey(fixture.sessionId));
+  expect(stored).toBe('{"mode":"keywords"}');
+  fixture.cleanup();
+  const reload = meaningFixture({ stored: stored ?? undefined });
+  await act(async () => undefined);
+  expect(reload.result.current?.history).toBeDefined();
+  expect(reload.requests).toEqual([]);
+});

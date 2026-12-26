@@ -3909,6 +3909,12 @@
     "close": "Suche schließen"
   },
   "recall": {
+    "automaticNotice": "Die Bedeutungssuche über {{host}} ist aktiv.",
+    "meaningOffer": "Auch nach Bedeutung suchen über {{host}}",
+    "meaningDisclosure": "Sendet deine Suchanfragen sowie Nachrichten und Titel aus unverschlüsselten Räumen, einschließlich Direktnachrichten.",
+    "turnMeaningOn": "Aktivieren",
+    "turnMeaningOff": "Bedeutungssuche deaktivieren",
+    "dismissMeaning": "Ausblenden",
     "title": "Heruntergeladenen Verlauf durchsuchen",
     "description": "Die Stichwortsuche ist standardmäßig aktiviert. Suche in „Alles finden“ nach alten Nachrichten und Thread-Titeln im Verlauf auf diesem Gerät.",
     "off": "Aus",

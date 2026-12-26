@@ -182,7 +182,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   useEffect(() => refresh.current?.(), [revision]);
   if (!history || !text || !coverage) return undefined;
   const words = lexical?.key === key ? lexical.ranks : [];
-  const related = !status?.state && semantic?.scope === scope ? semantic.ranks.values() : [];
+  const related = ready && semantic?.scope === scope ? semantic.ranks.values() : [];
   const items = [...words, ...related].flatMap(
     ({ key: id, start, ...rank }): ExecutableCommandPaletteItem[] => {
       const byMeaning = !('tier' in rank);

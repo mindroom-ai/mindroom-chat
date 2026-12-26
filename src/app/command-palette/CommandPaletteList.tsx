@@ -31,7 +31,7 @@ import * as css from './CommandPalette.css';
 /** A quiet line in a section, such as its loading state or why some rooms are missing. */
 export type CommandPaletteListNote = {
   id: string;
-  text: string;
+  text: ReactNode;
 };
 
 export type CommandPaletteListSection = {

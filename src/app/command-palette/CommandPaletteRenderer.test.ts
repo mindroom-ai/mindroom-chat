@@ -99,6 +99,8 @@ vi.mock('./useCommandPaletteRecall', () => ({
   useCommandPaletteRecall: () => undefined,
 }));
 
+vi.mock('./RecallNotice', () => ({ useRecallNotice: () => undefined }));
+
 vi.mock('./useCommandPalettePeople', () => ({
   useCommandPalettePeople: () => ({ status: 'idle', items: [] }),
 }));

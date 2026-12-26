@@ -47,6 +47,18 @@ describe('MindRoom server state', () => {
     expect(parseAgentServer(serverEvent(content))).toBeUndefined();
   });
 
+  it.each([
+    [1, true],
+    ['1', undefined],
+    [2, undefined],
+    [undefined, undefined],
+  ])('recognizes only recall hint version 1 (%j)', (v, expected) => {
+    expect(
+      parseAgentServer(serverEvent({ api_origin: 'https://words.example.test', recall: { v } }))
+        ?.recall
+    ).toBe(expected);
+  });
+
   it('orders the servers newest first', () => {
     const servers = selectAgentServers([
       serverEvent({ api_origin: 'http://localhost:8765' }, { ts: 1 }),

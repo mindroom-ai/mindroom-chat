@@ -13,6 +13,7 @@ export type { RecallApproval, RecallSettingsValue } from './recallSettingsStorag
 
 const OFF: RecallSettingsValue = { mode: 'off' };
 const KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
+const DEFAULT_KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
 const NEEDS_REVIEW: RecallSettingsValue = { mode: 'keywords', review: true };
 export const recallSessionId = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -21,7 +22,7 @@ export const recallSessionId = (mx: MatrixClient) => {
 };
 
 const parse = (raw: string | null): RecallSettingsValue => {
-  if (raw === null) return KEYWORDS;
+  if (raw === null) return DEFAULT_KEYWORDS;
   try {
     const input: unknown = JSON.parse(raw);
     if (!isRecord(input)) return OFF;
@@ -119,7 +120,7 @@ const storeRecallSettings = (session: string, value: RecallSettingsValue) => {
   const storageKey = recallSettingsKey(session);
   const raw = JSON.stringify(value);
   localStorage.setItem(storageKey, raw);
-  values.set(storageKey, { raw, value });
+  values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
   publish(storageKey);
 };
 
@@ -153,6 +154,8 @@ export function getRecallSettings(session?: string): RecallSettingsValue {
     return OFF;
   }
 }
+export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
+
 export const setRecallSettings = (session: string, value: RecallSettingsValue) =>
   storeRecallSettings(session, value);
 

@@ -27,9 +27,9 @@ export const useComputerApiUrl = (discoveredUrl?: string): string | undefined =>
  * `pending` and `unavailable` describe eligible published servers waiting on that check or blocked by
  * a failed check, respectively.
  */
-export const useComputerApiUrls = () => {
+export const useComputerApiUrls = (discover = true) => {
   const { apiUrl: configured, disabled } = useResolvedComputerApiUrl();
-  const discovery = useAgentServerDiscovery(!disabled && configured === undefined);
+  const discovery = useAgentServerDiscovery(discover && !disabled && configured === undefined);
   return configured
     ? { urls: [configured], discovered: false, pending: false, unavailable: false }
     : { ...discovery, discovered: true };

@@ -4035,6 +4035,12 @@
     "close": "Cerrar búsqueda"
   },
   "recall": {
+    "automaticNotice": "La búsqueda por significado está activada con {{host}}.",
+    "meaningOffer": "Buscar también por significado con {{host}}",
+    "meaningDisclosure": "Envía tus búsquedas y los mensajes y títulos de salas sin cifrar, incluidos los mensajes directos.",
+    "turnMeaningOn": "Activar",
+    "turnMeaningOff": "Desactivar la búsqueda por significado",
+    "dismissMeaning": "Descartar",
     "title": "Buscar en el historial descargado",
     "description": "La búsqueda por palabras clave está activada de forma predeterminada. Encuentra mensajes antiguos y títulos de hilos con «Buscar cualquier cosa», usando el historial de este dispositivo.",
     "off": "Desactivado",
