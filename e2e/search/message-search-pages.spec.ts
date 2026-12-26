@@ -440,8 +440,8 @@ const checkPlaceholderHits = async (page: Page, shot: string) => {
   const rows = messageOptions(page);
   // The human message and the reply that still says it; not the reply whose final text dropped it.
   await expect(rows).toHaveCount(2);
-  await expect(palette(page).locator(`[data-item-id$="${changedReply}"]`)).toHaveCount(0);
-  const kept = palette(page).locator(`[data-item-id$="${keptReply}"]`);
+  await expect(palette(page).locator(`[data-item-id*="${changedReply}"]`)).toHaveCount(0);
+  const kept = palette(page).locator(`[data-item-id*="${keptReply}"]`);
   await expect(kept).toContainText(
     'I was thinking about the launch plan: start with the checklist.'
   );

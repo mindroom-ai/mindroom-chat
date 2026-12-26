@@ -174,7 +174,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
           await palette.getByRole('tab', { name: 'Threads', exact: true }).click();
           await palette.getByRole('combobox').fill(TITLE);
           await expect(
-            palette.locator(`[data-kind="thread"][data-item-id$="${rootId}"]`)
+            palette.locator(`[data-kind="thread"][data-thread-root="${rootId}"]`)
           ).toContainText(TITLE);
           await page.keyboard.press('Escape');
           await page.reload();

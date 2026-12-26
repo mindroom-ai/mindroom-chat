@@ -18,30 +18,7 @@ const matchStrength = (word: string, term: string, title: boolean) => {
   if (word.startsWith(term)) return 2;
   return title && word.length >= 3 && term.startsWith(word) ? 1 : 0;
 };
-const tokenize = (
-  passage: string,
-  wanted?: ReadonlySet<string>,
-  title = false,
-  onTerm?: (term: string, start: number) => void
-) => {
-  const text = passage.normalize('NFKC');
-  const terms: string[] = [];
-  const matches = wanted && new Map<string, { strength: number; ranges: TextRange[] }>();
-  const emit = (term: string, start: number, end: number) => {
-    if (!wanted || !matches) {
-      onTerm?.(term, start);
-      terms.push(term);
-      return;
-    }
-    for (const query of wanted) {
-      const strength = matchStrength(term, query, title);
-      if (!strength) continue;
-      const prior = matches.get(query);
-      if (strength === prior?.strength) prior.ranges.push([start, end]);
-      else if (!prior || strength > prior.strength)
-        matches.set(query, { strength, ranges: [[start, end]] });
-    }
-  };
+const tokenize = (text: string, emit: (word: string, start: number, end: number) => void) => {
   for (const { 0: word, index } of text.matchAll(wordPattern)) {
     if (cjkWords && cjk.test(word)) {
       for (const { segment, index: i, isWordLike } of cjkWords.segment(word)) {
@@ -49,19 +26,36 @@ const tokenize = (
       }
     } else emit(fold(word), index, index + word.length);
   }
-  const ranges = matches
-    ? [...matches.values()].flatMap((match) => match.ranges).sort(([a], [b]) => a - b)
-    : [];
-  if (!ranges.length || text === passage) return { terms, ranges: mergeRanges(ranges) };
+};
+export const recallTerms = (text: string) => {
+  const terms: string[] = [];
+  tokenize(text.normalize('NFKC'), (word) => terms.push(word));
+  return terms;
+};
+export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) => {
+  const text = passage.normalize('NFKC');
+  const matches = new Map<string, { strength: number; ranges: TextRange[] }>();
+  tokenize(text, (word, start, end) => {
+    for (const term of terms) {
+      const strength = matchStrength(word, term, title);
+      if (!strength) continue;
+      const prior = matches.get(term);
+      if (strength === prior?.strength) prior.ranges.push([start, end]);
+      else if (!prior || strength > prior.strength)
+        matches.set(term, { strength, ranges: [[start, end]] });
+    }
+  });
+  const ranges = [...matches.values()].flatMap((match) => match.ranges).sort(([a], [b]) => a - b);
+  if (!ranges.length || text === passage) return mergeRanges(ranges);
   // Decomposed lengths align even when compatibility normalization joins two characters.
   const length = (value: string) => value.normalize('NFKD').length;
   const offset = (at: number) => length(text.slice(0, at));
-  const spans = ranges.map(([a, b]): TextRange => [offset(a), offset(b)]);
-  return { terms, ranges: originalRanges(passage, spans, length) };
+  return originalRanges(
+    passage,
+    ranges.map(([a, b]) => [offset(a), offset(b)]),
+    length
+  );
 };
-export const recallTerms = (text: string) => tokenize(text).terms;
-export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) =>
-  tokenize(passage, terms, title).ranges;
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
@@ -165,13 +159,12 @@ export class RecallIndex {
     for (const { key, text: raw, starts, ts } of puts) {
       this.remove(key);
       const offsets: number[] = [];
-      let offset = 0;
-      const terms = tokenize(raw, undefined, false, (term, at) => {
+      let text = ' ';
+      tokenize(raw.normalize('NFKC'), (term, at) => {
         while (starts[offsets.length] !== undefined && starts[offsets.length]! <= at)
-          offsets.push(offset);
-        offset += term.length + 1;
-      }).terms;
-      const text = ` ${terms.join(' ')} `;
+          offsets.push(text.length - 1);
+        text += `${term} `;
+      });
       const size = 64 + 2 * (key.length + text.length) + 16 * starts.length;
       if (size > budget && !isTitle(key)) continue;
       this.docs.set(key, { text, starts, offsets, size, ts });

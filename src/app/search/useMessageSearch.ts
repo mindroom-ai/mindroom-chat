@@ -23,6 +23,7 @@ export type ResultItem = {
   context: IResultContext;
   /** The server's relevance score for this hit. */
   rank: number;
+  editedAway?: boolean;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -110,25 +111,19 @@ const searchHitText = (event: IEventWithRoomId): string =>
 const searchTermWords = (term: string): string[] =>
   term.split(/[^\p{Alphabetic}\p{N}]+/u).filter(Boolean);
 
-/**
- * Drops hits the server found in a message's first text that its latest edit no longer has.
- * Servers index each event as it was sent, so an agent's reply that began as "Thinking..." stays a
- * hit for "Thinking" after it was edited to its answer. Both texts are read as the server reads
- * them, by whole words. A hit whose own text does not have any of the term's words (the server
- * may stem words) is kept, since there is nothing to compare.
- */
+// Servers can index a message's first text even after an edit changes it.
+const wasEditedAway = (result: ISearchResult, words: string[]) => {
+  const event = result.result;
+  if (!getSameSenderBundledEdit(event) || editTarget(result) !== undefined) return false;
+  return (
+    findFirstHighlight(bodyOf(event.content), words) >= 0 &&
+    findFirstHighlight(bodyOf(getSearchResultEffectiveContent(event)), words) < 0
+  );
+};
+
 export const dropEditedAwayResults = (results: ISearchResult[], term: string): ISearchResult[] => {
   const words = searchTermWords(term);
-  if (words.length === 0) return results;
-  const has = (text: string) => findFirstHighlight(text, words) >= 0;
-  return results.filter((result) => {
-    const edit = getSameSenderBundledEdit(result.result);
-    if (!edit || editTarget(result) !== undefined) return true;
-    // The edit's text as the app shows it: an agent's tool calls are in it, as the server
-    // indexed them in the first text.
-    const latest = bodyOf(getSearchResultEffectiveContent(result.result));
-    return !has(bodyOf(result.result.content)) || has(latest);
-  });
+  return results.filter((result) => !wasEditedAway(result, words));
 };
 
 /** Starts a new group whenever the room changes, so the order of the results is kept. */
@@ -153,7 +148,8 @@ export const collapseThreadTitleHits = (
   query?: RecallQuery
 ): InfiniteData<MessageSearchPage, string | undefined> => {
   const listed = new Set<string>();
-  const keep = ({ event }: ResultItem) => {
+  const keep = ({ event, editedAway }: ResultItem) => {
+    if (editedAway) return false;
     if (query?.strict && !recallTextTier(query, searchHitText(event))) return false;
     const { threadTitle, threadRootId } = getSearchResultOpenTarget(event);
     const key = `${event.room_id}\u0000${threadRootId}`;
@@ -216,11 +212,17 @@ export const useMessageSearch = ({
       const response = await mx.search({ body, next_batch: pageParam }, signal);
       const roomEvents = response.search_categories.room_events;
       const results = roomEvents.results ?? [];
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm);
+      const shown = deduplicateResults(results);
+      const words = searchTermWords(searchTerm);
       return {
         highlights: roomEvents.highlights ?? [],
         groups: groupByRoom(
-          shown.map((hit) => ({ rank: hit.rank, event: hit.result, context: hit.context }))
+          shown.map((hit) => ({
+            rank: hit.rank,
+            event: hit.result,
+            context: hit.context,
+            editedAway: wasEditedAway(hit, words),
+          }))
         ),
         count: roomEvents.count,
         hidden: results.length - shown.length,

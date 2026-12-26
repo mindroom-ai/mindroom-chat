@@ -419,45 +419,27 @@ export function CommandPaletteList({
     if (!viewport) return undefined;
     const controller = new AbortController();
     const options = { signal: controller.signal, passive: true };
-    let wheel: ReturnType<typeof setTimeout> | undefined;
-    const forgetRow = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = () => {
+      clearTimeout(timer);
+      timer = undefined;
       // Keep the coordinates so a scroll cannot move the resting mouse highlight.
       if (mouse.current) mouse.current.id = undefined;
     };
-    const end = () => {
-      if (wheel === undefined) return;
-      clearTimeout(wheel);
-      wheel = undefined;
-      forgetRow();
+    const track = (event: Event) => {
+      if ((event.type === 'scroll' || event.type === 'scrollend') && timer === undefined) return;
+      if (
+        event.type === 'pointerdown' &&
+        !(event.target instanceof Element && event.target.closest('[role=scrollbar]'))
+      )
+        return;
+      end();
+      if (event.type !== 'scrollend') timer = setTimeout(end, 150);
     };
-    const waitForEnd = () => {
-      clearTimeout(wheel);
-      wheel = setTimeout(end, 150);
-    };
-    const userScroll = () => {
-      forgetRow();
-      waitForEnd();
-    };
-    viewport.addEventListener('wheel', userScroll, options);
-    viewport.addEventListener('touchmove', userScroll, options);
-    viewport.addEventListener(
-      'pointerdown',
-      (event) => {
-        if (event.target instanceof Element && event.target.closest('[role=scrollbar]'))
-          userScroll();
-      },
-      options
-    );
-    viewport.addEventListener(
-      'scroll',
-      () => {
-        if (wheel !== undefined) waitForEnd();
-      },
-      options
-    );
-    viewport.addEventListener('scrollend', end, options);
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'scroll', 'scrollend'])
+      viewport.addEventListener(type, track, options);
     return () => {
-      clearTimeout(wheel);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [scrollRef]);

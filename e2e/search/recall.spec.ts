@@ -352,6 +352,7 @@ for (const tab of ['All', 'Messages'] as const) {
       const first = await reopenedRows.first().boundingBox();
       if (!first) throw new Error('Missing scrolled result bounds');
       const wheelPoint = { x: first.x + first.width / 2, y: first.y + first.height / 2 };
+      await page.mouse.move(wheelPoint.x - 10, wheelPoint.y);
       await page.mouse.move(wheelPoint.x, wheelPoint.y);
       const [beforeWheel, afterWheel] = await reopenedRows.evaluateAll((rows) =>
         rows.map(({ id }) => id)

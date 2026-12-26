@@ -198,7 +198,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
       const room = client.getRoom(roomId);
       const summaries =
         summaryMaps?.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId);
-      return groupHits.map(({ event }) => {
+      return groupHits.map(({ event, editedAway }) => {
         const target = getSearchResultOpenTarget(event);
         const { mainEventId: id } = target;
         const editKey = getCrossRoomThreadIndexKey(roomId, id);
@@ -221,6 +221,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
           target,
           sync,
           fetchIdx,
+          editedAway,
           ...getSearchResultRevision(event),
         };
       });
@@ -265,6 +266,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
       fetchIdx,
       content,
       edit,
+      editedAway,
     } of syncHits) {
       if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) continue;
       const authorize = () =>
@@ -282,6 +284,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
       const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
       const rootId = sync.threadRootId ?? placement?.threadRootId;
       const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
+      if (editedAway && !isTitle) continue;
       const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
       const entry = key ? threadIndex.entries.get(key) : undefined;
       const info = entry?.threadRecord.presentation.summaryInfo;
