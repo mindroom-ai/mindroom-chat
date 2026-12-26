@@ -42,12 +42,15 @@ import {
   pushSessionToSW,
   waitForServiceWorkerControl,
 } from './sw/swSession';
-import { APP_BUILD_VERSION, startAppVersionMonitor } from './app/config/appVersion';
+import { APP_BUILD_VERSION } from './app/config/appVersion';
 import { watchForNewVersion } from './app/config/appUpdate';
 import { watchNativeUpdate } from './app/native/nativeUpdate';
 import {
+  appServiceWorkerScriptUrl,
+  findStagedAppServiceWorker,
   getAppServiceWorkerRegistration,
   registerAppServiceWorker,
+  waitForWorkerInstallation,
 } from './app/config/serviceWorkerRegistration';
 import { markServiceWorkerUnavailable } from './app/matrix/hooks/useMediaAuthentication';
 import { AUTHENTICATION_RECOVERY_NAVIGATION_PARAM } from './boot/serviceWorkerNavigation';
@@ -55,6 +58,7 @@ import { appUrl } from './app/lib/basePath';
 import { isAuxiliaryWindowPath } from './app/routes/pathUtils';
 import { installErrorCapture } from './app/bug-reports/error-reporting/errorReporting';
 import { leavePage } from './boot/inviteFragment';
+import { clearNavigationMarkers, reloadWithNavigationMarker } from './boot/navigationReload';
 import { markPageStartup } from './app/lib/startupTimeline';
 import { desktopBridge, isDesktopApp, markDesktopShell } from './app/lib/nativeShell';
 import { isMacOS } from './app/lib/user-agent';
@@ -216,30 +220,13 @@ const recoverServiceWorkerControl = async (): Promise<void> => {
   // A worker that just finished activating has claimed this page, or does so in a moment.
   if (await waitForServiceWorkerControl(1_000)) return;
 
-  const url = new URL(window.location.href);
-  url.searchParams.set(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM, '1');
   try {
-    window.history.replaceState(window.history.state, '', url.href);
+    reloadWithNavigationMarker(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM, () => {
+      window.sessionStorage.setItem(SW_CONTROL_RELOAD_KEY, '1');
+      leavePage();
+    });
   } catch {
     // Without a way to mark the navigation, a reload could loop; stay on this page.
-    return;
-  }
-  try {
-    window.sessionStorage.setItem(SW_CONTROL_RELOAD_KEY, '1');
-  } catch {
-    return;
-  }
-  leavePage();
-};
-
-const clearRecoveryMarker = (): void => {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM)) return;
-  url.searchParams.delete(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM);
-  try {
-    window.history.replaceState(window.history.state, '', url.href);
-  } catch {
-    // The marker stays in the address bar; it does nothing on the next load.
   }
 };
 
@@ -252,9 +239,24 @@ const startServiceWorker = (): void => {
     return;
   }
   const { serviceWorker } = navigator;
-  Promise.resolve(registerAppServiceWorker(serviceWorker, APP_BUILD_VERSION))
-    .then((registration: ServiceWorkerRegistration | undefined) => {
-      if (!registration) markServiceWorkerUnavailable();
+  getAppServiceWorkerRegistration(serviceWorker)
+    .catch(() => undefined)
+    .then(async (existing) => {
+      const script = appServiceWorkerScriptUrl(APP_BUILD_VERSION);
+      // An old shell can start while a newer worker waits. Don't register over it.
+      if (existing?.active?.scriptURL === script.href) return;
+      const registration = await registerAppServiceWorker(serviceWorker, script);
+      if (!registration) {
+        markServiceWorkerUnavailable();
+        return;
+      }
+      const worker = findStagedAppServiceWorker(registration, script);
+      if (!worker) return;
+      void waitForWorkerInstallation(worker)
+        .then(() => {
+          if (worker.state === 'installed') worker.postMessage({ type: 'takeOver' });
+        })
+        .catch(() => undefined);
     })
     .catch((error: unknown) => {
       markServiceWorkerUnavailable();
@@ -272,9 +274,6 @@ const startServiceWorker = (): void => {
   Promise.resolve(serviceWorker.ready)
     .then(() => pushActiveSession())
     .catch(() => undefined);
-  runSafely('version monitor', () => {
-    startAppVersionMonitor();
-  });
   recoverServiceWorkerControl().catch(() => undefined);
 };
 
@@ -299,9 +298,9 @@ runSafely('app update watch', () => {
   // An update the Mac app downloaded itself offers the same card (src/app/native/nativeUpdate.ts).
   watchNativeUpdate();
 });
-// The proxy and worker have already seen the navigation. Keep its marker out of the router's
+// The proxy and worker have already seen the navigation. Keep its markers out of the router's
 // initial location, even when cached config renders immediately.
-runSafely('recovery marker', clearRecoveryMarker);
+runSafely('navigation markers', clearNavigationMarkers);
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
