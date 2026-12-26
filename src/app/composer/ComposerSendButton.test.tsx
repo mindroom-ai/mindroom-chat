@@ -6,6 +6,7 @@ import { Provider, createStore } from 'jotai';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import type { MidTurnMode } from '../preferences/midTurnModes';
+import { DEFAULT_SETTINGS } from '../preferences/settings';
 import { ComposerSendButton } from './ComposerSendButton';
 import * as css from './RoomInput.css';
 
@@ -46,7 +47,7 @@ describe('the Send button', () => {
 
   const setup = (
     agentReplying: boolean,
-    defaultMode: MidTurnMode = 'auto',
+    defaultMode: MidTurnMode = DEFAULT_SETTINGS.midTurnSend,
     hasContent = true,
     upArrow = false
   ) => {
@@ -104,9 +105,9 @@ describe('the Send button', () => {
     expect(button.getAttribute('aria-expanded')).toBe('true');
     const items = screen.getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
-      'SteerStop the reply and carry on with this message',
+      'Steer (default)Stop the reply and carry on with this message',
       'QueueSend after the reply finishes',
-      'Auto (default)Let the agent decide',
+      'AutoLet the agent decide',
     ]);
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Queue' }));
@@ -189,7 +190,7 @@ describe('the Send button', () => {
   it('sends with the row the keys pick once the hold is released', () => {
     const { onSend, button } = setup(true);
     hold(button);
-    screen.getByRole('menuitem', { name: 'Steer' }).focus();
+    screen.getByRole('menuitem', { name: 'Steer (default)' }).focus();
     // The trap advances focus on ArrowDown.
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', keyCode: 40, which: 40 });
     const row = document.activeElement as HTMLElement;
@@ -246,8 +247,8 @@ describe('the Send button', () => {
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(onSend).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Steer' }));
-    expect(onSend.mock.calls).toEqual([['steer']]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Auto' }));
+    expect(onSend.mock.calls).toEqual([['auto']]);
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
@@ -362,7 +363,7 @@ describe('the Send button', () => {
     expect(document.activeElement).toBe(text);
 
     // Once focus is in the menu, the arrows move through it.
-    screen.getByRole('menuitem', { name: 'Steer' }).focus();
+    screen.getByRole('menuitem', { name: 'Steer (default)' }).focus();
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', keyCode: 40, which: 40 });
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Queue' }));
   });

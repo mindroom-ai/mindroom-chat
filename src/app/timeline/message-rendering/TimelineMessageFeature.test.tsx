@@ -725,6 +725,7 @@ describe('steered reply seam', () => {
       }
     );
     expect(renderedContent(renderer)[0]?.props.readOnly).toBe(readOnly);
+    expect(seams(renderer)[0]!.findAllByType('button')).toHaveLength(readOnly ? 0 : 1);
     const tail = renderer.root.findAll(
       (node) =>
         typeof node.type === 'string' &&

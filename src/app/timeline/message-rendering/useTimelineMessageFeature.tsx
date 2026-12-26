@@ -1150,7 +1150,7 @@ export const useTimelineMessageFeature = ({
               {isAgentReply &&
                 kind === 'message' &&
                 !editNotDecrypted &&
-                shouldShowSteeredSeam(content) && <SteeredSeam />}
+                shouldShowSteeredSeam(content) && <SteeredSeam readOnly={readOnly} />}
               {!attachmentSend && editNotDecrypted && (
                 <div>
                   <MessageEditNotDecryptedContent />

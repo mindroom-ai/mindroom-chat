@@ -212,6 +212,30 @@ describe('bindRoamingSettings', () => {
     app.unbind();
   });
 
+  it('ignores legacy device Auto but keeps an explicit Auto across reload and sync', async () => {
+    storeDevice({ midTurnSend: 'auto' });
+    const server = homeserver();
+    const phone = login(server, ALICE, 'PHONE');
+    const app = open(phone);
+    await settle();
+    expect(phone.setAccountData).not.toHaveBeenCalled();
+    expect(app.shown().midTurnSend).toBe('steer');
+
+    phone.goOffline();
+    app.change('midTurnSend', 'auto');
+    app.unbind();
+    const reloaded = open(phone);
+    expect(reloaded.shown().midTurnSend).toBe('auto');
+    phone.goOnline();
+    await vi.waitFor(() => expect(server.content).toEqual({ version: 1, midTurnSend: 'auto' }));
+    await vi.waitFor(() => expect(reloaded.pending()).toEqual({}));
+    reloaded.unbind();
+
+    const other = open(login(server, ALICE, 'LAPTOP'));
+    expect(other.shown().midTurnSend).toBe('auto');
+    other.unbind();
+  });
+
   it('sends an edit at once, over the stored content, and keeps the keys it does not know', async () => {
     const server = homeserver();
     server.put({ version: 1, isMarkdown: false, laterKey: 'kept' });

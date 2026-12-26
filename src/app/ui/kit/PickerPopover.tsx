@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import classNames from 'classnames';
+import type { Position } from 'folds';
 import { stopPropagation } from '../../lib/keyboard';
 import { PopOut } from '../directional';
 import { Menu, Surface } from '../glass/GlassPrimitives';
@@ -129,11 +130,13 @@ export function PickerPopover({
   trigger,
   open,
   popoutClassName,
+  position = 'Bottom',
   ...props
 }: Omit<Parameters<typeof TrappedPicker>[0], 'contentRef' | 'triggerWidth'> & {
   trigger: ReactNode;
   open: boolean;
   popoutClassName?: string;
+  position?: Position;
 }) {
   const { triggerRef, close } = props;
   const contentRef = useRef<HTMLDivElement>(null);
@@ -142,7 +145,7 @@ export function PickerPopover({
   useRowInteraction(open && !!anchor);
   return (
     <PopOut
-      position="Bottom"
+      position={position}
       align="Start"
       offset={4}
       anchor={anchor}
