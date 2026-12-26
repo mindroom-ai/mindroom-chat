@@ -66,6 +66,8 @@ test.beforeEach(async () => {
 });
 
 const notice = (page: Page) => page.locator('[data-new-version-card]');
+const reloadButton = (page: Page) =>
+  notice(page).getByRole('button', { name: 'Reload', exact: true });
 const announcement = (page: Page) => page.getByText('A new version of MindRoom is available.');
 
 /** The build the page runs, by its entry script; empty while the page navigates. */
@@ -93,10 +95,11 @@ const shot = async (page: Page, name: string) => {
 
 /** Serves the first build, then `deploy()` puts the second in its place. */
 const withDeployment = async (
-  run: (origin: string, deploy: () => void) => Promise<void>
+  run: (origin: string, deploy: () => void) => Promise<void>,
+  options?: Parameters<typeof serveBuild>[1]
 ): Promise<void> => {
   let served = FIRST!;
-  const server = await serveBuild(() => served);
+  const server = await serveBuild(() => served, options);
   try {
     await run(server.origin, () => {
       served = second!;
@@ -118,7 +121,7 @@ const signInOnFirstBuild = async (page: Page, name: string) => {
 
 /** Reload from the notice lands on the second build, under its worker, and says nothing more. */
 const reloadsIntoSecondBuild = async (page: Page) => {
-  await notice(page).getByRole('button', { name: 'Reload', exact: true }).click();
+  await reloadButton(page).click();
   await expect.poll(() => runningEntry(page), { timeout: 60_000 }).toBe(entryOf(second!));
   await expect
     .poll(() => controllerScript(page), { timeout: 60_000 })
@@ -143,8 +146,7 @@ const longOpenTab = async (page: Page, name: string, deploy: () => void) => {
   // Nothing tells the page; only its five-minute check can.
   await page.clock.fastForward('05:05');
   await expect(announcement(page)).toBeVisible({ timeout: 30_000 });
-  // The second build's worker waits for Reload: it takes over at once only from another app's
-  // worker, and the first build's worker says it is this client's.
+  // The second build's worker stays waiting while this page runs the first build.
   await expect
     .poll(() => waitingScript(page), { timeout: 60_000 })
     .toContain(`version=${encodeURIComponent(versionOf(second!))}`);
@@ -187,31 +189,152 @@ const onWebKitPhone = async (origin: string, check: (page: Page) => Promise<void
   }
 };
 
+const withChromiumDeployment = (
+  browser: Browser,
+  run: (page: Page, deploy: () => void) => Promise<void>,
+  options?: Parameters<typeof serveBuild>[1]
+) =>
+  withDeployment(async (origin, deploy) => {
+    const context = await browser.newContext({ baseURL: origin });
+    try {
+      await run(await context.newPage(), deploy);
+    } finally {
+      await context.close();
+    }
+  }, options);
+
+const checkForDeployment = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+const expectSignedIn = (page: Page) =>
+  expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible({ timeout: 60_000 });
+
+const deployToOpenPage = async (page: Page, name: string, deploy: () => void) => {
+  await signInOnFirstBuild(page, name);
+  await putPhoneDrawerAway(page);
+  deploy();
+  await checkForDeployment(page);
+};
+
 test('a long-open tab offers the next build within five minutes and reloads into it (Chromium)', async ({
   browser,
 }) => {
   test.setTimeout(240_000);
-  await withDeployment(async (origin, deploy) => {
-    const context = await browser.newContext({ baseURL: origin });
-    try {
-      await longOpenTab(await context.newPage(), 'chromium-open', deploy);
-    } finally {
-      await context.close();
-    }
-  });
+  await withChromiumDeployment(browser, (page, deploy) =>
+    longOpenTab(page, 'chromium-open', deploy)
+  );
 });
 
 test('a page the previous worker serves after a deployment offers the next build at once (Chromium)', async ({
   browser,
 }) => {
   test.setTimeout(240_000);
-  await withDeployment(async (origin, deploy) => {
-    const context = await browser.newContext({ baseURL: origin });
-    try {
-      await reloadAfterDeployment(await context.newPage(), 'chromium-reload', deploy);
-    } finally {
-      await context.close();
+  await withChromiumDeployment(browser, (page, deploy) =>
+    reloadAfterDeployment(page, 'chromium-reload', deploy)
+  );
+});
+
+for (const held of ['install', 'sw.js'] as const) {
+  test(`Reload reaches the server while the new worker's ${held} stalls (Chromium)`, async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    let deployed = false;
+    let sawStall = false;
+    await withChromiumDeployment(
+      browser,
+      async (page, deploy) => {
+        await page.clock.install();
+        await deployToOpenPage(page, `stalled-${held.replace('.', '-')}`, () => {
+          deploy();
+          deployed = true;
+        });
+        await expect.poll(() => sawStall).toBe(true);
+        // Let the card's readiness deadline expire without releasing the held requests.
+        await page.clock.fastForward(121_000);
+        await expect(reloadButton(page)).toBeEnabled();
+        await reloadButton(page).click({ noWaitAfter: true });
+        // Less than the old click's 10 s install wait, even if the registration call returns.
+        await expect.poll(() => runningEntry(page), { timeout: 8_000 }).toBe(entryOf(second!));
+        await expectSignedIn(page);
+        const firstVersion = `version=${encodeURIComponent(versionOf(FIRST!))}`;
+        expect(await controllerScript(page)).toContain(firstVersion);
+
+        // The old worker still controls this page, but has retired its stale shell.
+        await page.reload();
+        await expect.poll(() => runningEntry(page)).toBe(entryOf(second!));
+        await expectSignedIn(page);
+        expect(await controllerScript(page)).toContain(firstVersion);
+      },
+      {
+        intercept: (request, _response, url) => {
+          if (!deployed) return false;
+          const stall =
+            held === 'sw.js'
+              ? url.pathname === '/sw.js'
+              : url.pathname.startsWith('/assets/') &&
+                (request.headers.referer ?? '').includes('/sw.js?');
+          sawStall ||= stall;
+          return stall;
+        },
+      }
+    );
+  });
+}
+
+test('a 502 during Reload keeps the old build usable and Reload works when the server recovers (Chromium)', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  let unavailable = true;
+  let failedNavigations = 0;
+  await withChromiumDeployment(
+    browser,
+    async (page, deploy) => {
+      await deployToOpenPage(page, 'bad-gateway', deploy);
+      await expect(reloadButton(page)).toBeEnabled({ timeout: 30_000 });
+      await Promise.all([
+        page.waitForEvent('load'),
+        reloadButton(page).click({ noWaitAfter: true }),
+      ]);
+      await expect.poll(() => failedNavigations).toBe(1);
+      await expectSignedIn(page);
+      expect(await runningEntry(page)).toBe(entryOf(FIRST!));
+      expect(page.url()).not.toContain('new-version-navigation');
+      await expect(reloadButton(page)).toBeEnabled({ timeout: 30_000 });
+
+      unavailable = false;
+      await reloadsIntoSecondBuild(page);
+    },
+    {
+      intercept: (_request, response, url) => {
+        if (!unavailable || url.searchParams.get('new-version-navigation') !== '1') return false;
+        failedNavigations += 1;
+        response.writeHead(502, { 'Content-Type': 'text/html' }).end('<title>Bad Gateway</title>');
+        return true;
+      },
     }
+  );
+});
+
+test('cancelling beforeunload gives the Reload button back (Chromium)', async ({ browser }) => {
+  test.setTimeout(120_000);
+  await withChromiumDeployment(browser, async (page, deploy) => {
+    await deployToOpenPage(page, 'cancel-reload', deploy);
+    await expect(reloadButton(page)).toBeEnabled({ timeout: 30_000 });
+    await page.evaluate(() => {
+      window.addEventListener('beforeunload', (event) => event.preventDefault(), { once: true });
+    });
+    const dismissed = page.waitForEvent('dialog').then(async (dialog) => {
+      await dialog.dismiss();
+      return dialog.type();
+    });
+    await reloadButton(page).click({ noWaitAfter: true });
+    expect(await dismissed).toBe('beforeunload');
+    expect(await runningEntry(page)).toBe(entryOf(FIRST!));
+    await expect(reloadButton(page)).toBeEnabled({ timeout: 9_000 });
+    expect(page.url()).not.toContain('new-version-navigation');
+    await reloadsIntoSecondBuild(page);
   });
 });
 
