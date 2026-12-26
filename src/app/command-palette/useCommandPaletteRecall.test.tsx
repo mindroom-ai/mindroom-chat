@@ -126,7 +126,8 @@ const renderRecall = (
 
 const filler = 'plonvek '.repeat(48);
 
-it('marks a downloaded title found only by meaning as related', async () => {
+it('marks a meaning-only title as related and ranks new vectors without re-embedding', async () => {
+  const late = makeEntry('message', '$late-vector', 'Field notes on harbor currents.');
   const meaning: RecallMeaning = {
     requestConnection: vi.fn(),
     ready: vi.fn(),
@@ -135,14 +136,35 @@ it('marks a downloaded title found only by meaning as related', async () => {
     remove: vi.fn(),
     stop: vi.fn(),
     status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
-    query: async () => Float32Array.of(1),
-    rank: async (_, __, publish) => publish([{ key: title.key, start: 0 }]),
+    query: vi.fn(async () => Float32Array.of(1)),
+    rank: vi
+      .fn<RecallMeaning['rank']>(async (_, __, publish) =>
+        publish([
+          { key: title.key, start: 0 },
+          { key: late.key, start: 0 },
+        ])
+      )
+      .mockImplementationOnce(async (_, __, publish) => publish([{ key: title.key, start: 0 }])),
   };
-  const { result } = renderRecall([], undefined, { hit: title, meaning });
-  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
-  expect(result.current.recall?.items).toMatchObject([
-    { id: title.key, kind: 'thread', related: true },
-  ]);
+  vi.useFakeTimers();
+  try {
+    const { history, result, rerender } = renderRecall([late], undefined, { hit: title, meaning });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(result.current.recall?.items).toMatchObject([
+      { id: title.key, kind: 'thread', related: true },
+    ]);
+    vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history, meaning }, revision: 1 });
+    await act(async () => rerender());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(result.current.recall?.items.map(({ id }) => id)).toEqual([title.key, late.key]);
+    expect(meaning.query).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 const expectExcerpt = async (

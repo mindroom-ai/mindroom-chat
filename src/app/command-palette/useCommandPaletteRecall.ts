@@ -140,7 +140,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       setSemantic({ key, ranks, provider: meaning })
     );
     return () => controller.abort();
-  }, [key, meaning, coverage?.warming, status?.state, vector]);
+  }, [key, meaning, revision, status?.state, vector]);
   if (!history || !text || !coverage) return undefined;
   const words = lexical?.key === key ? lexical.ranks : [];
   const related =
