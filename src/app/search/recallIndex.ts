@@ -151,12 +151,17 @@ export class RecallIndex {
     this.budget = budget;
     for (const { key, text: raw, starts, ts } of puts) {
       this.remove(key);
+      let normalizedLength = 0;
+      const normalizedStarts = starts.map((start, i) => {
+        normalizedLength += raw.slice(starts[i - 1] ?? 0, start).normalize('NFKC').length;
+        return normalizedLength;
+      });
       const offsets: number[] = [];
       let text = ' ';
       tokenize(raw.normalize('NFKC'), (term, at, end) => {
         const edge = cjk.test(term) ? end - 1 : at;
-        while ((starts[offsets.length] ?? Infinity) <= edge) {
-          const start = starts[offsets.length]!;
+        while ((normalizedStarts[offsets.length] ?? Infinity) <= edge) {
+          const start = normalizedStarts[offsets.length]!;
           offsets.push(start <= at ? text.length - 1 : text.length + start - at);
         }
         text += `${term} `;

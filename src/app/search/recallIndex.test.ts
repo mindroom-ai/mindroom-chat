@@ -7,6 +7,7 @@ import {
   recallMatchRanges,
   recallTerms,
 } from './recallIndex';
+import { splitRecallText } from './recallSources';
 
 const fixtureIndex = (budget?: number, Index = RecallIndex) => {
   const index = new Index(budget);
@@ -99,6 +100,32 @@ it('finds the excerpt passage for a late match in an unbroken CJK run', () => {
   const index = fixtureIndex();
   index.put('reply', `${'山'.repeat(866)}紅葉`, 0, [0, 700]);
   expect(index.search('"紅葉"')[0]).toMatchObject({ key: 'reply', start: 700 });
+});
+
+it.each([
+  { change: 'shrinks', text: `${'ｶﾞ'.repeat(450)}紅葉`, term: '紅葉' },
+  {
+    change: 'grows',
+    text: `${'…'.repeat(20).padEnd(689, 'a')} beacon${' room'.repeat(40)}`,
+    term: 'beacon',
+  },
+])('shows and highlights the match when normalization $change the text', ({ text, term }) => {
+  const passages = splitRecallText(text);
+  const index = fixtureIndex();
+  index.put(
+    'reply',
+    text,
+    0,
+    passages.map(({ start }) => start)
+  );
+  const [hit] = index.search(`"${term}"`);
+  expect(hit?.key).toBe('reply');
+  const { start, end } = passages.find((passage) => passage.start === hit?.start)!;
+  const excerpt = text.slice(start, end);
+  expect(excerpt, `excerpt starting at ${start}`).toContain(term);
+  expect(recallMatchRanges(excerpt, new Set([term])).map(([a, b]) => excerpt.slice(a, b))).toEqual([
+    term,
+  ]);
 });
 
 it('ranks a contiguous CJK phrase above its dictionary terms apart', () => {
