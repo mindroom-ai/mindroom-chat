@@ -17,6 +17,37 @@ const missingHref = 'mindroom://ui/room/panel/plugin/missing-example/inspector';
 
 test.use({ video: 'off', permissions: ['clipboard-read', 'clipboard-write'] });
 
+test('sidebar Jump to Time restores focus to the room options button without navigating', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const password = randomUUID();
+  const viewer = await registerDisposableUser(`dest_row_${randomUUID().slice(0, 8)}`, password);
+  const roomId = await createRoom(HOMESERVER, viewer.accessToken, { name: 'Sidebar jump source' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+  await page.goto('/home/');
+  const sourceUrl = page.url();
+  const row = page.getByTestId('room-nav-category').locator(`[data-room-id="${roomId}"]`);
+  const options = row.getByRole('button', { name: 'More Options', exact: true });
+  await row.getByRole('link', { name: 'Sidebar jump source' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(options).toBeFocused();
+  await page.keyboard.press('Enter');
+  const entry = page.getByRole('menuitem', { name: 'Jump to Time', exact: true });
+  await entry.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Jump to Time' });
+  await expect(dialog).toBeFocused();
+  await expect(entry).toHaveCount(0);
+  await expect(options).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(options).toBeFocused();
+  await expect(options).toBeVisible();
+  await expect(page).toHaveURL(sourceUrl);
+});
+
 test('ordinary agent and human destination links open only on activation and preserve drafts', async ({
   page,
   context,

@@ -295,6 +295,17 @@ const pointerAnchor = (event: React.MouseEvent): RectCords => ({
   height: 0,
 });
 
+/** Reveal the button before the dialog's focus return runs, even after hover and focus have left. */
+const revealRoomOptionsForFocus = (opener: HTMLButtonElement) => {
+  requestAnimationFrame(() => {
+    const { activeElement, body } = opener.ownerDocument;
+    if (activeElement !== body || !opener.isConnected || opener.closest('[inert]')) return;
+    opener.setAttribute('data-restoring-room-options-focus', '');
+    // Focus in the row keeps the button shown after the temporary reveal ends.
+    requestAnimationFrame(() => opener.removeAttribute('data-restoring-room-options-focus'));
+  });
+};
+
 /**
  * One room in the sidebar: avatar or privacy icon, name, unread badge, a mark
  * for a call, local draft or agent background jobs, and a menu on hover or focus, by right-click
@@ -333,7 +344,9 @@ export function RoomNavRow({
 }: RoomNavItemProps & { showDialog: (dialog: RoomActionDialog) => void }) {
   const { t } = useTranslation();
   const [engaged, engagementProps] = useRowEngagement();
-  const [optionsAnchor, setOptionsAnchor] = useState<RectCords>();
+  const [options, setOptions] = useState<{ anchor: RectCords; opener?: HTMLButtonElement }>();
+  const optionsAnchor = options?.anchor;
+  const opener = options?.opener;
   const roomName = useRoomName(room);
   // Direction controls in the name show as code points, so they cannot reorder it.
   const name = revealDirectionControls(nameOverride ?? roomName);
@@ -369,11 +382,11 @@ export function RoomNavRow({
   // A long press opens the menu at the row, below or above it.
   const openAtRow = () => {
     const rowElement = rowRef.current;
-    if (rowElement) setOptionsAnchor(rowElement.getBoundingClientRect());
+    if (rowElement) setOptions({ anchor: rowElement.getBoundingClientRect() });
   };
   const longPress = useLongPress(openAtRow, isRoomMenuTarget);
   useEffect(() => {
-    if (dragging) setOptionsAnchor(undefined);
+    if (dragging) setOptions(undefined);
   }, [dragging]);
 
   const openContextMenu = (event: React.MouseEvent) => {
@@ -381,7 +394,18 @@ export function RoomNavRow({
     event.preventDefault();
     // Android fires contextmenu for the same long press: the menu stays at the row.
     if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') openAtRow();
-    else setOptionsAnchor(pointerAnchor(event));
+    else setOptions({ anchor: pointerAnchor(event) });
+  };
+
+  const showMenuDialog = (dialog: RoomActionDialog) => {
+    if (!opener) return showDialog(dialog);
+    return showDialog((close) =>
+      dialog(() => {
+        close();
+        // Queue the reveal before roomActionDialogs queues its focus return.
+        revealRoomOptionsForFocus(opener);
+      })
+    );
   };
 
   const row = (
@@ -423,15 +447,16 @@ export function RoomNavRow({
         shown={showOptions}
         buttonAnchorRef={branch ? rowRef : undefined}
         anchor={optionsAnchor}
-        onAnchorChange={setOptionsAnchor}
+        onAnchorChange={(anchor, button) => setOptions(anchor && { anchor, opener: button })}
         renderMenu={(close) => (
           <RoomActionsMenu
             room={room}
             spaceId={spaceId}
             removeFromSpaceId={removeFromSpaceId}
+            opener={opener}
             submenuSide="Right"
             close={close}
-            showDialog={showDialog}
+            showDialog={showMenuDialog}
           />
         )}
       />
