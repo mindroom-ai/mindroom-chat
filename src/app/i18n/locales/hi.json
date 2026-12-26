@@ -1694,8 +1694,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "कंप्यूटर देखें",
-      "openMembers": "सदस्य खोलें",
       "openCanvas": "पैनल खोलें",
       "canvasDisabled": "इस ऐप में इंटरैक्टिव पैनल बंद हैं।",
       "canvasDuringCall": "इंटरैक्टिव पैनल खोलने के लिए कॉल समाप्त करें।",

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'node:events';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
@@ -821,7 +822,9 @@ describe('About tour', () => {
       renderer = create(
         <Provider store={store}>
           <ScreenSizeProvider value={screenSize}>
-            <About {...callbacks} />
+            <DestinationTestProvider>
+              <About {...callbacks} />
+            </DestinationTestProvider>
           </ScreenSizeProvider>
         </Provider>
       );

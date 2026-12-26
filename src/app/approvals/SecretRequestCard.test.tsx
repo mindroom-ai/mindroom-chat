@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getDefaultStore } from 'jotai';
@@ -151,7 +152,9 @@ const render = (value: SecretRequest = request(), readOnly?: boolean) => {
   act(() =>
     root.render(
       <ClientConfigProvider value={{ mindroom: { computers } }}>
-        <SecretRequestCard request={value} roomId={ROOM} agentUserId={AGENT} readOnly={readOnly} />
+        <DestinationTestProvider>
+          <SecretRequestCard request={value} roomId={ROOM} agentUserId={AGENT} readOnly={readOnly} />
+        </DestinationTestProvider>
       </ClientConfigProvider>
     )
   );
@@ -465,6 +468,7 @@ describe('SecretRequestCard', () => {
       expect(getDefaultStore().get(settingsModalAtom)).toEqual({
         initialPage: SettingsPages.MindroomPage,
         initialSetting: 'computerServerInUse',
+        requestId: expect.any(String),
       });
     });
 

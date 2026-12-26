@@ -2910,8 +2910,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "コンピューターを表示",
-      "openMembers": "メンバーを開く",
       "openCanvas": "パネルを開く",
       "canvasDisabled": "このアプリではインタラクティブパネルがオフになっています。",
       "canvasDuringCall": "インタラクティブパネルを開くには通話を終了してください。",

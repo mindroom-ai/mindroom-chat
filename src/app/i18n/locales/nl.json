@@ -2924,8 +2924,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Computer bekijken",
-      "openMembers": "Leden openen",
       "openCanvas": "Paneel openen",
       "canvasDisabled": "Interactieve panelen staan uit in deze app.",
       "canvasDuringCall": "Beëindig het gesprek om interactieve panelen te openen.",

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
+import { helpMenuOpenAtom } from '../../navigation/tourState';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESOLVE_TIP_ID, type ContextualTip } from '../../tour/contextualTips';
 import { useContextualTip } from '../../tour/useContextualTip';
@@ -36,6 +38,33 @@ afterEach(() => {
 });
 
 describe('HelpTab', () => {
+  it.each([false, true])(
+    'anchors a pending Help open and clears it on unmount (top bar: %s)',
+    async (inTopBar) => {
+      mockTip(undefined);
+      const store = createStore();
+      store.set(helpMenuOpenAtom, true);
+      const { unmount } = render(
+        <Provider store={store}>
+          <ScreenSizeProvider value={inTopBar ? ScreenSize.Mobile : ScreenSize.Desktop}>
+            <HelpTab inTopBar={inTopBar} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      const placement = inTopBar ? 'below' : 'beside';
+      await vi.waitFor(() =>
+        expect(document.querySelector(`[data-help-menu-mock="${placement}"]`)).toBeTruthy()
+      );
+      const button = screen.getByRole('button', { name: 'Help & guides' });
+      expect(button.getAttribute('aria-expanded')).toBe('true');
+      expect(store.get(helpMenuOpenAtom)).toBe(true);
+
+      unmount();
+      expect(store.get(helpMenuOpenAtom)).toBe(false);
+    }
+  );
+
   it('renders cleanly without a dot when no tip applies and toggles HelpMenu beside the rail', async () => {
     mockTip(undefined);
     render(

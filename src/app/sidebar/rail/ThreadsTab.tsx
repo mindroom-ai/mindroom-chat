@@ -13,13 +13,8 @@ import { ActivityBadge } from '../../activity/ActivityBadge';
 import { useThreadsSelected } from '../../routes/useThreadsSelected';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
-type ThreadsTabProps = {
-  /** Lets the navigation panel take the click, given whether Threads is shown; true when it did. */
-  onSelect?: (selected: boolean) => boolean;
-};
-
 /** The Threads button of the icon rail: threads across every room, counting those that wait for you. */
-export function ThreadsTab({ onSelect }: ThreadsTabProps) {
+export function ThreadsTab() {
   const openDestination = useOpenDestination();
   const active = useThreadsSelected();
   const { t } = useTranslation();
@@ -27,18 +22,13 @@ export function ThreadsTab({ onSelect }: ThreadsTabProps) {
   const railMenuProps = useRailVisibilityMenuTrigger('threads');
   const label = waiting > 0 ? t('threadsPage.needsYouLabel', { count: waiting }) : t('nav.threads');
 
-  const openThreads = () => {
-    if (onSelect?.(active)) return;
-    openDestination({ destination: 'page/threads' });
-  };
-
   const renderButton = (tooltipAnchor: RefCallback<HTMLElement>) => (
     <SidebarAvatar
       ref={tooltipAnchor}
       as="button"
       aria-label={label}
       outlined
-      onClick={openThreads}
+      onClick={() => openDestination({ destination: 'page/threads' })}
       {...railMenuProps}
     >
       <Icon filled={active} src={Icons.Thread} />

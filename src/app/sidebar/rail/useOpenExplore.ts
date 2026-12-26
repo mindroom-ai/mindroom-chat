@@ -30,11 +30,9 @@ export function useOpenExplore(): () => void {
       void navigate(joinPathComponent(lastPath));
       return;
     }
-    if (featuredCommunities?.openAsDefault) {
-      openDestination({ destination: 'page/explore/featured' });
-      return;
-    }
-    const server = getMxIdServer(client.getUserId() ?? '');
+    const server = featuredCommunities?.openAsDefault
+      ? undefined
+      : getMxIdServer(client.getUserId() ?? '');
     if (server) void navigate(getExploreServerPath(server));
     else openDestination({ destination: 'page/explore/featured' });
   };

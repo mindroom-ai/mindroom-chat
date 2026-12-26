@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, type FocusEvent, type MouseEvent } from 'react';
+import { useId, type FocusEvent, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Icon, Icons, Text, type IconSrc } from 'folds';
@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { KitButton } from '../ui/kit/Button';
 import { stopPropagation } from '../lib/keyboard';
 import { useOpenDestination } from '../navigation/destinationContext';
-import { type TourLevel } from '../navigation/tourState';
+import type { TourLevel, TourStepId } from '../navigation/tourState';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { PopOut } from '../ui/directional';
 import { Line, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
@@ -16,10 +16,7 @@ import { useViewportMenuPlacement } from '../ui/useViewportMenuPlacement';
 import { useContextualTip } from './useContextualTip';
 import * as css from './HelpMenu.css';
 
-type GuideStep =
-  'conversation' | 'resolve' | 'filters' | 'snooze' | 'pinAndTag' | 'views' | 'activity';
-
-const GUIDES: readonly (readonly [step: GuideStep, level: TourLevel, icon: IconSrc])[] = [
+const GUIDES = [
   ['conversation', 'quick', Icons.Thread],
   ['resolve', 'full', Icons.Check],
   ['filters', 'full', Icons.Filter],
@@ -27,7 +24,7 @@ const GUIDES: readonly (readonly [step: GuideStep, level: TourLevel, icon: IconS
   ['pinAndTag', 'full', Icons.Pin],
   ['views', 'full', Icons.Category],
   ['activity', 'full', Icons.Bell],
-];
+] as const satisfies readonly (readonly [TourStepId, TourLevel, IconSrc])[];
 
 type HelpMenuProps = {
   /** The trigger button this popover opens from; clicking it again toggles closed. */
@@ -48,11 +45,6 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
   const openDestination = useOpenDestination();
   const { tip, dismissTip, openTipTour } = useContextualTip();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
-
-  useLayoutEffect(() => {
-    setHelpMenuOpen(true);
-    return () => setHelpMenuOpen(false);
-  }, [setHelpMenuOpen]);
 
   const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
 
@@ -176,7 +168,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
                   onClick={closeThen(() =>
                     openDestination({
                       destination: 'dialog/tour',
-                      params: { level, ...(step && { step }) },
+                      params: { level, step },
                     })
                   )}
                 >

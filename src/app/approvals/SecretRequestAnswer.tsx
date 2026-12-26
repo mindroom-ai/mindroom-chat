@@ -9,7 +9,6 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { formatLifetime } from '../lib/time';
 import type { SecretKeep, SecretRequest } from '../matrix/protocol/secretRequest';
-import { SettingsPages } from '../navigation/settingsPages';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import {
@@ -128,12 +127,7 @@ export function SecretRequestAnswer({
         </Text>
         <div className={sectionCss.Actions}>
           <KitButton
-            onClick={() =>
-              openSettings({
-                initialPage: SettingsPages.MindroomPage,
-                initialSetting: 'computerServerInUse',
-              })
-            }
+            onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}
           >
             {t('commandPalette.actions.openSettings')}
           </KitButton>

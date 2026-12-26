@@ -63,7 +63,6 @@ const {
       userId: '@alice:example.org',
       directRooms: [] as Array<{ roomId: string }>,
       homeAgents: [] as Array<Record<string, unknown>>,
-      directTabShown: true,
       createSpaceOffered: true,
       selectedRoomId: undefined as string | undefined,
       routeKey: 'home',
@@ -250,11 +249,7 @@ vi.mock('../../ui/nav/NavCategoryHeader', async () => {
 
 vi.mock('../../routes/pathUtils', async (original) => ({
   ...(await original<typeof import('../../routes/pathUtils')>()),
-  getDirectCreatePath: () => '/direct/create',
-  getExplorePath: () => '/explore',
-  getHomeCreatePath: () => '/home/create',
   getHomeRoomPath: (roomId: string) => `/home/${roomId}`,
-  getHomeSearchPath: () => '/home/search',
   withSearchParam: (path: string) => path,
 }));
 
@@ -492,9 +487,6 @@ vi.mock('../space/SpaceRoomSection', () => {
   };
   return { SpaceRoomSection: MockSpaceRoomSection };
 });
-vi.mock('../../ui/nav/useCategoryHandler', async (importOriginal) =>
-  importOriginal<typeof import('../../ui/nav/useCategoryHandler')>()
-);
 vi.mock('../../ui/page/Page', async () => {
   const reactModule = await import('react');
   const passthrough = ({ children }: { children?: React.ReactNode }) =>
@@ -559,7 +551,6 @@ vi.mock('./homeAgents', () => ({
   agentNameIn: (_room: unknown, userId: string) => userId.replace(/^@mindroom_/, '').split(':')[0],
 }));
 vi.mock('../../settings/railButtons', () => ({
-  useRailButtons: () => ({ direct: homeState.directTabShown, createSpace: false }),
   useOfferedRailButtons: () => ({ createSpace: homeState.createSpaceOffered }),
 }));
 vi.mock('../useRoomListShortcuts', () => ({
@@ -602,6 +593,16 @@ const makeStore = (
   return store;
 };
 
+const homeTree = (store: ReturnType<typeof createStore>) =>
+  React.createElement(
+    Provider,
+    { store },
+    React.createElement(DestinationTestProvider, {
+      navigate,
+      children: React.createElement(Home),
+    })
+  );
+
 const renderHome = (
   rooms: string[],
   parents: Record<string, string[]> = {},
@@ -611,11 +612,7 @@ const renderHome = (
   const store = existingStore ?? makeStore(rooms, parents);
   let renderer!: ReactTestRenderer;
   act(() => {
-    const home = React.createElement(DestinationTestProvider, {
-      navigate,
-      children: React.createElement(Home),
-    });
-    renderer = create(React.createElement(Provider, { store }, home), {
+    renderer = create(homeTree(store), {
       createNodeMock: (element) =>
         (element.props as { 'data-page-nav-content'?: boolean })['data-page-nav-content']
           ? document.createElement('div')
@@ -780,7 +777,6 @@ describe('Home', () => {
     homeState.userId = '@alice:example.org';
     homeState.directRooms = [];
     homeState.homeAgents = [];
-    homeState.directTabShown = true;
     homeState.createSpaceOffered = true;
     homeState.selectedRoomId = undefined;
     homeState.routeKey = 'home';
@@ -848,7 +844,7 @@ describe('Home', () => {
     show('dms');
     expect(field().props.value).toBe('person-8');
     homeState.selectedRoomId = '!person-0:example.org';
-    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    act(() => renderer.update(homeTree(store)));
     expect(field().props.value).toBe('');
     expect(shortcutCalls.at(-1)).toContain('!person-0:example.org');
     show('agents');
@@ -879,7 +875,7 @@ describe('Home', () => {
 
     homeState.routeKey = 'agent-dm';
     homeState.selectedRoomId = dm.roomId;
-    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    act(() => renderer.update(homeTree(store)));
     expect(tab('dms').props['aria-selected']).toBe(true);
     expect(field().props.value).toBe('planning');
     type('updated');
@@ -1362,7 +1358,7 @@ describe('Home', () => {
     sortState.mode = 'recent';
     sortState.showTimes = true;
     act(() => {
-      renderer.update(React.createElement(Provider, { store }, React.createElement(Home)));
+      renderer.update(homeTree(store));
     });
     expect(
       renderer.root.findByProps({ 'data-sortable-list': 'home' }).props['data-reorder-disabled']
@@ -1822,7 +1818,7 @@ describe('Home', () => {
       renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } });
     });
     homeState.userId = '@bob:example.org';
-    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    act(() => renderer.update(homeTree(store)));
     selectTab(renderer, 'agents');
     expect(renderer.root.findByType('input').props.value).toBe('');
     act(() => renderer.unmount());

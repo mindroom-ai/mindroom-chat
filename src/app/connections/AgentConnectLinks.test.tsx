@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentConnectLinkFeature, personalOAuthPath } from './AgentConnectLinks';
 
@@ -55,7 +56,12 @@ describe('AgentConnectLinkFeature', () => {
   let location: ReturnType<typeof useLocation>;
   function Subject() {
     location = useLocation();
-    return <AgentConnectLinkFeature />;
+    const navigate = useNavigate();
+    return (
+      <DestinationTestProvider navigate={(path) => void navigate(path)}>
+        <AgentConnectLinkFeature />
+      </DestinationTestProvider>
+    );
   }
   const tree = () => (
     <MemoryRouter initialEntries={['/home/room/%21test%3Aexample.org/?tab=thread#focused']}>

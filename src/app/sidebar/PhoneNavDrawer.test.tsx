@@ -1,5 +1,3 @@
-import { DestinationNavigatorContext } from '../navigation/destinationContext';
-import { resolveDestination } from '../destinations/destinationRegistry';
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
 import { Profiler, type ReactNode } from 'react';
@@ -35,6 +33,7 @@ import {
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { edgeSwipeBackCountAtom, useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -356,19 +355,9 @@ describe('PhoneNavDrawer', () => {
             Menu
           </button>
           {pathname === '/home/' ? <HomeSectionRoot /> : <main>Harbor Plans</main>}
-          <DestinationNavigatorContext
-            value={{
-              open: ({ destination, params }) => {
-                const result = resolveDestination(destination, params);
-                if (result.ok && result.path) void navigate(result.path);
-              },
-              openHref: () => true,
-              evaluate: () => undefined,
-              registerRoom: () => () => undefined,
-            }}
-          >
+          <DestinationTestProvider navigate={(path) => void navigate(path)}>
             <PhoneNavDrawer nav={<HomeTab onSelect={() => false} />} />
-          </DestinationNavigatorContext>
+          </DestinationTestProvider>
         </>
       );
     }

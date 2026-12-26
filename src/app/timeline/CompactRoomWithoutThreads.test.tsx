@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -33,7 +34,9 @@ const showRoomStart = () => {
   const store = createStore();
   const { container } = render(
     <Provider store={store}>
-      <CompactRoomWithoutThreads room={{ roomId: '!room:example.org' } as Room} />
+      <DestinationTestProvider>
+        <CompactRoomWithoutThreads room={{ roomId: '!room:example.org' } as Room} />
+      </DestinationTestProvider>
     </Provider>
   );
   return { store, root: container.firstElementChild };

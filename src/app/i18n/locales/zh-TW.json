@@ -2910,8 +2910,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "檢視電腦",
-      "openMembers": "開啟成員清單",
       "openCanvas": "開啟面板",
       "canvasDisabled": "此應用程式已關閉互動式面板。",
       "canvasDuringCall": "結束通話後才能開啟互動式面板。",

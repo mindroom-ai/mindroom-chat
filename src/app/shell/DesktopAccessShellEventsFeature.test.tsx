@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { act, cleanup, render } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +36,9 @@ describe('DesktopAccessShellEventsFeature', () => {
     const store = createStore();
     render(
       <Provider store={store}>
-        <DesktopAccessShellEventsFeature />
+        <DestinationTestProvider>
+          <DesktopAccessShellEventsFeature />
+        </DestinationTestProvider>
       </Provider>
     );
 

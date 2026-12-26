@@ -1,12 +1,10 @@
-import { useOpenDestination } from '../../navigation/destinationContext';
 import { Suspense, type CSSProperties } from 'react';
 import { color } from 'folds';
 import { ErrorBoundary } from 'react-error-boundary';
-import { matchPath, useLocation, useNavigate } from 'react-router-dom';
+import { matchPath, useLocation } from 'react-router-dom';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { pluginFailure } from '../../plugins/pluginFailure';
-import { pluginRoutePath } from '../../plugins/pluginPages';
 import { usePluginRailTabs, type RegisteredRailTab } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
 import { PLUGIN_PAGE_PATH } from '../../routes/paths';
@@ -18,6 +16,7 @@ import {
   SidebarItemTooltip,
 } from '../../ui/sidebar/SidebarItem';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
+import { useOpenPluginRailTab } from './useOpenPluginRailTab';
 
 const DOT_STYLE: CSSProperties = {
   display: 'block',
@@ -32,13 +31,11 @@ const useDefaultTabState = () => undefined;
 
 function RailTab({ tab }: { tab: RegisteredRailTab }) {
   const { pathname } = useLocation();
-  const navigate = useNavigate();
-  const openDestination = useOpenDestination();
+  const { path: targetPath, open } = useOpenPluginRailTab(tab);
   const railMenuProps = useRailVisibilityMenuTrigger(`plugin:${tab.key}`);
   // Registration snapshots the hook, so this instance always calls the same one.
   const useTabState = tab.useState ?? useDefaultTabState;
   const state = useTabState();
-  const targetPath = pluginRoutePath(tab.pluginId, tab.path);
   const active =
     tab.path === ''
       ? matchPath(PLUGIN_PAGE_PATH, pathname)?.params.pluginId === tab.pluginId
@@ -55,11 +52,7 @@ function RailTab({ tab }: { tab: RegisteredRailTab }) {
             as="button"
             aria-label={tab.label}
             outlined
-            onClick={() =>
-              'id' in tab.destination
-                ? openDestination({ destination: tab.destination.id })
-                : void navigate(targetPath)
-            }
+            onClick={open}
             {...railMenuProps}
           >
             <tab.icon active={active} />

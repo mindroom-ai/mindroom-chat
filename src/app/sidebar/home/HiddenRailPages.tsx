@@ -3,7 +3,6 @@ import { Suspense, type ComponentProps } from 'react';
 import { Icons } from 'folds';
 import { IconPlug } from '@tabler/icons-react';
 import { ErrorBoundary } from 'react-error-boundary';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { useOpenConnections } from '../../destinations/useOpenConnections';
@@ -17,12 +16,12 @@ import { useOpenCreateSpaceModal } from '../../navigation/useCreateSpaceModal';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { pluginFailure } from '../../plugins/pluginFailure';
-import { pluginRoutePath } from '../../plugins/pluginPages';
 import { type RegisteredRailTab, usePluginRailTabs } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
 import { useHasCanvases } from '../rail/CanvasesTab';
 import { useHasUsage } from '../rail/UsageTab';
 import { useOpenExplore } from '../rail/useOpenExplore';
+import { useOpenPluginRailTab } from '../rail/useOpenPluginRailTab';
 import { HiddenPageRow } from './HiddenRailPages.css';
 
 function HiddenPageEntry(props: ComponentProps<typeof MenuEntry>) {
@@ -37,8 +36,7 @@ type HiddenPluginPageProps = { tab: RegisteredRailTab; onClose: () => void };
 const useDefaultTabState = () => undefined;
 
 function PluginPageEntry({ tab, onClose }: HiddenPluginPageProps) {
-  const navigate = useNavigate();
-  const openDestination = useOpenDestination();
+  const { open } = useOpenPluginRailTab(tab);
   const useTabState = tab.useState ?? useDefaultTabState;
   if (useTabState()?.visible === false) return null;
 
@@ -48,9 +46,7 @@ function PluginPageEntry({ tab, onClose }: HiddenPluginPageProps) {
       before={<tab.icon active={false} />}
       onSelect={() => {
         onClose();
-        'id' in tab.destination
-          ? openDestination({ destination: tab.destination.id })
-          : void navigate(pluginRoutePath(tab.pluginId, tab.path));
+        open();
       }}
     />
   );

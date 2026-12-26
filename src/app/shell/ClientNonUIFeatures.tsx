@@ -61,23 +61,17 @@ function DesktopMacRelayGate() {
   );
 }
 
-let desktopSettingsRequestSeq = 0;
-
 /** Opens Settings -> This Mac when the macOS menu-bar tray requests it. */
 export function DesktopAccessShellEventsFeature() {
-  const setSettingsModal = useOpenSettings();
+  const openSettings = useOpenSettings();
   useEffect(() => {
     const bridge = desktopBridge();
     if (!bridge) return undefined;
     return bridge.onShellEvent((event) => {
       if (event.type !== 'open-desktop-access-settings') return;
-      desktopSettingsRequestSeq += 1;
-      setSettingsModal({
-        initialPage: SettingsPages.ThisMacPage,
-        requestId: `desktop-access-settings-${desktopSettingsRequestSeq}`,
-      });
+      openSettings({ initialPage: SettingsPages.ThisMacPage });
     });
-  }, [setSettingsModal]);
+  }, [openSettings]);
   return null;
 }
 

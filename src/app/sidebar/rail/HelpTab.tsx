@@ -3,7 +3,7 @@ import { helpMenuOpenAtom } from '../../navigation/tourState';
 import { useOpenDestination } from '../../navigation/destinationContext';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { Suspense, useCallback, useRef, type RefCallback } from 'react';
+import { Suspense, useCallback, useLayoutEffect, useState, type RefCallback } from 'react';
 import { IconHelpCircle } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { lazyPart } from '../../lib/lazyPart';
@@ -36,11 +36,16 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
   const { t } = useTranslation();
   const { tip } = useContextualTip();
   const [open, setOpen] = useAtom(helpMenuOpenAtom);
-  const button = useRef<HTMLElement>(null);
+  const [button, setButton] = useState<HTMLElement | null>(null);
   const openDestination = useOpenDestination();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const menuButton = open && phone === inTopBar ? button.current : undefined;
+  const active = phone === inTopBar;
+  const menuButton = open && active ? button : null;
   const closeMenu = useCallback(() => setOpen(false), [setOpen]);
+  useLayoutEffect(() => {
+    if (active) return closeMenu;
+    return undefined;
+  }, [active, closeMenu]);
   const railMenuProps = useRailVisibilityMenuTrigger('help', {
     disabled: inTopBar,
     onBeforeOpen: closeMenu,
@@ -62,9 +67,7 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
     return (
       <span className={css.TopBarFrame}>
         <IconButton
-          ref={(element) => {
-            button.current = element;
-          }}
+          ref={setButton}
           className={className}
           size="400"
           radii="400"
@@ -85,7 +88,7 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
   const renderButton = (tooltipAnchor: RefCallback<HTMLElement>) => (
     <SidebarAvatar
       ref={(element) => {
-        button.current = element;
+        setButton(element);
         tooltipAnchor(element);
       }}
       as="button"

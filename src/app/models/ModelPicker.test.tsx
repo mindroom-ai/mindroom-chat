@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -1481,14 +1482,18 @@ describe('ModelPicker inline provider usage', () => {
 
   let currentLocation: ReturnType<typeof useLocation>;
   let back: () => void;
-  function LocationObserver() {
+  function WithDestinations({ children }: { children: React.ReactNode }) {
     const navigate = useNavigate();
     back = () => {
       void navigate(-1);
     };
     currentLocation = useLocation();
     currentPathname = currentLocation.pathname;
-    return null;
+    return (
+      <DestinationTestProvider navigate={(path) => void navigate(path)}>
+        {children}
+      </DestinationTestProvider>
+    );
   }
 
   beforeEach(() => {
@@ -1533,8 +1538,9 @@ describe('ModelPicker inline provider usage', () => {
     act(() =>
       root.render(
         <MemoryRouter initialEntries={['/home/']}>
-          <LocationObserver />
-          <ModelPicker state={state} room={room} />
+          <WithDestinations>
+            <ModelPicker state={state} room={room} />
+          </WithDestinations>
         </MemoryRouter>
       )
     );
@@ -1605,8 +1611,9 @@ describe('ModelPicker inline provider usage', () => {
     act(() =>
       root.render(
         <MemoryRouter initialEntries={['/home/room/test/?tab=one#reply']}>
-          <LocationObserver />
-          <ModelPicker state={createState()} />
+          <WithDestinations>
+            <ModelPicker state={createState()} />
+          </WithDestinations>
         </MemoryRouter>
       )
     );
@@ -1635,10 +1642,11 @@ describe('ModelPicker inline provider usage', () => {
     act(() =>
       root.render(
         <MemoryRouter initialEntries={['/home/']}>
-          <LocationObserver />
-          <PersonalCodexUsageAvailable value>
-            <ModelPicker state={createState()} />
-          </PersonalCodexUsageAvailable>
+          <WithDestinations>
+            <PersonalCodexUsageAvailable value>
+              <ModelPicker state={createState()} />
+            </PersonalCodexUsageAvailable>
+          </WithDestinations>
         </MemoryRouter>
       )
     );

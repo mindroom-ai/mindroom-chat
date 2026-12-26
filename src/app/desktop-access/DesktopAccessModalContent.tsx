@@ -5,7 +5,6 @@ import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
 import type { UiaRunner } from '../account/watch/connectWatch';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
-import { SettingsPages } from '../navigation/settingsPages';
 import {
   accessibleAgents,
   requireOwnedPairedController,
@@ -43,8 +42,6 @@ import {
 import { PairedComputersSection } from './PairedComputersSection';
 import { usePairedComputersRoster } from './usePairedComputersRoster';
 
-let browserSettingsRequestSeq = 0;
-
 export type DesktopAccessModalContentProps = {
   mx: MatrixClient;
   agent?: RoomMindroomAgent;
@@ -80,7 +77,7 @@ export function DesktopAccessModalContent({
       restoreCloseFocus.current = button.ownerDocument.activeElement === button;
     };
   }, []);
-  const setSettingsModal = useOpenSettings();
+  const openSettings = useOpenSettings();
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
   const { snapshot, deviceSnapshot, loading } = useDesktopAccessSnapshot({
@@ -183,12 +180,7 @@ export function DesktopAccessModalContent({
 
   const openBrowserSettings = () => {
     handleClose();
-    browserSettingsRequestSeq += 1;
-    setSettingsModal({
-      initialPage: SettingsPages.ThisMacPage,
-      initialSetting: 'thisMacBrowserControl',
-      requestId: `desktop-access:browser-control:${browserSettingsRequestSeq}`,
-    });
+    openSettings({ initialSetting: 'thisMacBrowserControl' });
   };
 
   const runPair = async (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {

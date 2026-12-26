@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'events';
 import { createElement } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -518,7 +519,7 @@ describe('useContextualTip', () => {
     vi.mocked(useSelectedRoom).mockReturnValue(undefined);
 
     const wrapper = ({ children }: { children: React.ReactNode }) =>
-      createElement(Provider, { store }, children);
+      createElement(Provider, { store }, createElement(DestinationTestProvider, { children }));
 
     vi.mocked(useMatrixClient).mockReturnValue(
       alice.client as unknown as ReturnType<typeof useMatrixClient>

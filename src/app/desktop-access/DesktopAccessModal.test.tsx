@@ -1,3 +1,4 @@
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
@@ -376,7 +377,9 @@ const makeRoomClient = (
 const renderWithStore = (node: React.ReactNode, store = createStore()) =>
   render(
     <Provider store={store}>
-      <ScreenSizeProvider value={ScreenSize.Desktop}>{node}</ScreenSizeProvider>
+      <DestinationTestProvider>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>{node}</ScreenSizeProvider>
+      </DestinationTestProvider>
     </Provider>
   );
 
@@ -2021,6 +2024,7 @@ describe('DesktopAccessModal', () => {
       initialPage: 'thisMac',
       initialSetting: 'thisMacBrowserControl',
     });
+    expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
     expect(access.updateLimits).not.toHaveBeenCalled();
     expect(access.setBrowserConfig).not.toHaveBeenCalled();
   });

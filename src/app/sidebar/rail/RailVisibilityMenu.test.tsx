@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -171,7 +172,9 @@ const wrap = (
     <MatrixClientProvider value={client}>
       <MemoryRouter initialEntries={['/home/']}>
         <NavToActivePathProvider value={navToActivePathAtom}>
-          <ScreenSizeProvider value={screenSize}>{children}</ScreenSizeProvider>
+          <ScreenSizeProvider value={screenSize}>
+            <DestinationTestProvider>{children}</DestinationTestProvider>
+          </ScreenSizeProvider>
         </NavToActivePathProvider>
       </MemoryRouter>
     </MatrixClientProvider>

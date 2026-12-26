@@ -1,5 +1,4 @@
 import { useOpenSettings } from '../../navigation/useOpenSettings';
-import { useRef } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
@@ -26,17 +25,8 @@ const LOGO_FIT = { objectFit: 'contain' } as const;
  */
 export function LocalMindroomTab() {
   const { t } = useTranslation();
-  const setSettingsModal = useOpenSettings();
-  const settingsRequestSeq = useRef(0);
+  const openSettings = useOpenSettings();
   const railMenuProps = useRailVisibilityMenuTrigger('localMindroom');
-
-  const openSettings = () => {
-    settingsRequestSeq.current += 1;
-    setSettingsModal({
-      initialPage: LOCAL_MINDROOM_SETTINGS_PAGE,
-      requestId: `local-mindroom-settings-${settingsRequestSeq.current}`,
-    });
-  };
 
   return (
     <SidebarItem>
@@ -46,7 +36,7 @@ export function LocalMindroomTab() {
             as="button"
             ref={triggerRef}
             outlined
-            onClick={openSettings}
+            onClick={() => openSettings({ initialPage: LOCAL_MINDROOM_SETTINGS_PAGE })}
             {...railMenuProps}
           >
             <img

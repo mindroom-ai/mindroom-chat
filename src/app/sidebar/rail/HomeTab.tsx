@@ -3,7 +3,6 @@ import { Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useHomeIndexSelected, useHomeSelected } from '../../routes/useHomeSelected';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
-import { getHomePath } from '../../routes/pathUtils';
 import { useHomeRooms } from '../../matrix/state/useHomeRooms';
 import { useRailButtons } from '../../settings/railButtons';
 import { MenuGroup } from '../../ui/MenuEntry';
@@ -38,9 +37,7 @@ export function HomeTab({ onSelect }: HomeTabProps) {
   return (
     <SectionTab
       section="home"
-      path={getHomePath()}
       selected={selected}
-      returnToRoot
       atRoot={atRoot}
       label={t('nav.home')}
       icon={Icons.Home}

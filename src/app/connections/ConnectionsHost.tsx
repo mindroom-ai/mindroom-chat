@@ -165,12 +165,7 @@ function SignedInConnections() {
             )}
             {!pending && !retry && origins.length === 0 && (
               <KitButton
-                onClick={() =>
-                  openSettings({
-                    initialPage: SettingsPages.MindroomPage,
-                    initialSetting: 'computerServerInUse',
-                  })
-                }
+                onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}
               >
                 {t('commandPalette.actions.openSettings')}
               </KitButton>

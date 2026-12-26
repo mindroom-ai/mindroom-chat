@@ -1,3 +1,4 @@
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import React, { useEffect, useState, type ReactNode } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
@@ -72,8 +73,10 @@ const render = (store = createStore()) => {
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <LocalMindroomTab />
-        <SettingsModalRenderer />
+        <DestinationTestProvider>
+          <LocalMindroomTab />
+          <SettingsModalRenderer />
+        </DestinationTestProvider>
       </Provider>
     );
   });

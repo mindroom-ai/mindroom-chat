@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
@@ -118,10 +119,12 @@ const show = (
   if (synced) sync(false);
   render(
     <Provider store={store}>
-      <ClientConfigProvider value={config}>
-        {withNewVersion && <NewVersionNotice />}
-        <TourOffer />
-      </ClientConfigProvider>
+      <DestinationTestProvider>
+        <ClientConfigProvider value={config}>
+          {withNewVersion && <NewVersionNotice />}
+          <TourOffer />
+        </ClientConfigProvider>
+      </DestinationTestProvider>
     </Provider>
   );
   return {
