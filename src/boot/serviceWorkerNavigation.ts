@@ -89,8 +89,11 @@ const fetchNewVersionNavigation = async (
     const body = response.body ? await response.clone().text() : '';
     clearTimeout(timeout);
     if (response.ok && forgetCachedShell) {
-      const shell = await cachedShell;
-      if (shell?.ok && body !== (await shell.clone().text())) await forgetCachedShell();
+      await cachedShell
+        .then(async (shell) => {
+          if (shell?.ok && body !== (await shell.text())) await forgetCachedShell();
+        })
+        .catch(() => undefined); // Unavailable cache storage must not block a successful reload.
     }
     return response;
   } catch (error) {
@@ -107,9 +110,6 @@ export const fetchNavigationWithShellFallback = async (
   loadCachedShell: LoadShell,
   forgetCachedShell?: () => Promise<void>
 ): Promise<Response> => {
-  if (new URL(request.url).searchParams.get(NEW_VERSION_NAVIGATION_PARAM) === '1') {
-    return fetchNewVersionNavigation(request, loadCachedShell, forgetCachedShell);
-  }
   if (isAuthenticationRecoveryNavigation(request.url)) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), NETWORK_NAVIGATION_TIMEOUT_MS);
@@ -128,6 +128,10 @@ export const fetchNavigationWithShellFallback = async (
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  if (new URL(request.url).searchParams.get(NEW_VERSION_NAVIGATION_PARAM) === '1') {
+    return fetchNewVersionNavigation(request, loadCachedShell, forgetCachedShell);
   }
 
   try {

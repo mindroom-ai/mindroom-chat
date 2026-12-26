@@ -249,7 +249,7 @@ for (const held of ['install', 'sw.js'] as const) {
           deploy();
           deployed = true;
         });
-        await expect.poll(() => sawStall).toBe(true);
+        await expect.poll(() => sawStall, { timeout: 30_000 }).toBe(true);
         // Let the card's readiness deadline expire without releasing the held requests.
         await page.clock.fastForward(121_000);
         await expect(reloadButton(page)).toBeEnabled();

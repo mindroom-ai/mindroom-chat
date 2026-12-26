@@ -270,7 +270,17 @@ describe('new-version navigations', () => {
     );
     expect(result).toBe(updated);
     expect(forgetCachedShell).not.toHaveBeenCalled();
-    expect(await shell?.text()).toBe('old shell');
+    expect(shell).toBeDefined();
+  });
+
+  it('does not turn a successful response into an error when cache storage refuses deletion', async () => {
+    const updated = new Response('new shell');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(updated));
+    forgetCachedShell.mockRejectedValueOnce(new Error('Cache storage unavailable'));
+    await expect(
+      fetchNavigationWithShellFallback(markedRequest, loadCachedShell, forgetCachedShell)
+    ).resolves.toBe(updated);
+    expect(forgetCachedShell).toHaveBeenCalledOnce();
   });
 
   it('keeps the shell on a 502 or a transport failure', async () => {

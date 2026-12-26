@@ -256,7 +256,7 @@ describe('service worker control recovery at startup', () => {
         scriptURL: scriptUrl('test-build').replace('%2Fconnections', '%2Freports'),
       };
       const own = Object.assign(new EventTarget(), {
-        state: state as ServiceWorkerState,
+        state,
         scriptURL: scriptUrl('test-build'),
         postMessage: vi.fn(),
       });
