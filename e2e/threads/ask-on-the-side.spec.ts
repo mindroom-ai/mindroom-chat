@@ -25,8 +25,9 @@ const replyTo = (rootId: string, body: string) => ({
 const parent = (page: Page) => page.getByTestId('thread-column');
 const side = (page: Page) => page.getByTestId('second-thread-panel');
 const composer = (pane: Locator) => pane.locator('[data-editable-name="RoomInput"]');
+const row = (pane: Locator, id: string) => pane.locator(`[data-message-id="${id}"]`);
 const body = (pane: Locator, id: string) =>
-  pane.locator(`[data-message-id="${id}"] [data-find-searchable="body"]`).first();
+  row(pane, id).locator('[data-find-searchable="body"]').first();
 const action = (page: Page) => page.getByRole('button', { name: 'Ask on the side', exact: true });
 const threadUrl = (roomId: string, rootId: string) =>
   `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`;
@@ -95,6 +96,7 @@ test('asks in the main column while the parent stays live beside it', async ({ p
   await composer(parent(page)).fill('Keep this parent draft');
   await expect(action(page)).toHaveCount(0);
   const streaming = body(parent(page), replyId);
+  await row(parent(page), replyId).focus();
   await selectBody(streaming);
   const growing = 'The fern needs shade. It also likes humidity.';
   await agentMessage({
@@ -103,7 +105,15 @@ test('asks in the main column while the parent stays live beside it', async ({ p
     'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
     'm.new_content': { msgtype: 'm.text', body: growing, 'io.mindroom.stream_status': 'streaming' },
   });
-  await action(page).click();
+  const askAction = action(page);
+  await expect(askAction).toBeVisible();
+  for (let tab = 0; tab < 12; tab += 1) {
+    await page.keyboard.press('Tab');
+    await expect(composer(parent(page))).not.toBeFocused();
+    if (await askAction.and(page.locator(':focus')).count()) break;
+  }
+  await expect(askAction).toBeFocused();
+  await page.keyboard.press('Enter');
 
   await expect.poll(() => new URL(page.url()).searchParams.get('forkAt')).toBe(replyId);
   const ask = composer(parent(page));

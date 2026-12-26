@@ -830,7 +830,12 @@ function RoomContent() {
                   showRoomName={!!overviewOrigin || kept.roomId !== roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
-                  onAskOnTheSide={(ref, text) => askOnTheSide(ref, text, secondRoom.roomId)}
+                  // A second fork point would reuse the open fork's staged attachments.
+                  onAskOnTheSide={
+                    isForkDraft
+                      ? undefined
+                      : (ref, text) => askOnTheSide(ref, text, secondRoom.roomId)
+                  }
                   autoFocus={second.focus}
                   verified={second.verified}
                   onClose={closeSecond}
@@ -891,10 +896,6 @@ function RoomContent() {
       },
       createParagraphElement(),
     ]);
-    if (destination === roomId && ref.threadId === threadId && ref.eventId === sameRoomForkAt) {
-      conversationRef.current?.querySelector<HTMLElement>(THREAD_COLUMN_COMPOSER)?.focus();
-      return;
-    }
     // An overview's existing origin keeps its pane scope through the fork and first send.
     const origin = overviewOrigin
       ? resolveRecordedOverviewOrigin(

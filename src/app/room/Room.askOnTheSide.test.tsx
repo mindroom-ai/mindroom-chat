@@ -28,6 +28,8 @@ import { Room } from './Room';
 const ME = '@gardener:example.org';
 const ROOM = '!greenhouse:example.org';
 const REF = { threadId: '$greenhouse', eventId: '$reply' };
+const NEXT_REPLY = '$potting-notes';
+const NEXT_ASK = 'Ask about the potting notes';
 const OTHER = '$orchard';
 const QUOTE = 'The fern needs shade.\nMist the leaves.';
 
@@ -50,17 +52,27 @@ vi.mock('../timeline/RoomTimeline', () => ({
       {threadHeader}
       {threadId && <p data-testid={forkAt ? 'fork-timeline' : 'live-timeline'}>{threadId}</p>}
       {threadId && onAskOnTheSide && (
-        <button
-          type="button"
-          onClick={() =>
-            onAskOnTheSide(
-              { threadId, eventId: threadId === REF.threadId ? REF.eventId : threadId },
-              QUOTE
-            )
-          }
-        >
-          Ask on the side
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              onAskOnTheSide(
+                { threadId, eventId: threadId === REF.threadId ? REF.eventId : threadId },
+                QUOTE
+              )
+            }
+          >
+            Ask on the side
+          </button>
+          {threadId === REF.threadId && (
+            <button
+              type="button"
+              onClick={() => onAskOnTheSide({ threadId, eventId: NEXT_REPLY }, 'Use clay pots.')}
+            >
+              {NEXT_ASK}
+            </button>
+          )}
+        </>
       )}
     </>
   ),
@@ -104,6 +116,7 @@ async function openRoom({
     [REF.threadId, 'Greenhouse plan'],
     [OTHER, 'Orchard plan'],
     [REF.eventId, QUOTE],
+    [NEXT_REPLY, 'Use clay pots.'],
   ] as const) {
     room.addKnownEvent(
       new MatrixEvent({
@@ -114,7 +127,7 @@ async function openRoom({
         content: {
           msgtype: 'm.text',
           body,
-          ...(id === REF.eventId && {
+          ...((id === REF.eventId || id === NEXT_REPLY) && {
             'm.relates_to': { rel_type: 'm.thread', event_id: REF.threadId },
           }),
         },
@@ -246,12 +259,27 @@ it('asks from the kept thread without moving or replacing it', async () => {
   expect(composer(side)).toBe(liveComposer);
   await waitFor(() => expect(document.activeElement).toBe(draft));
 
-  ask.focus();
-  const url = window.location.href;
-  await act(async () => fireEvent.click(ask));
-  expect(window.location.href).toBe(url);
-  expect(draft?.querySelectorAll('blockquote')).toHaveLength(2);
-  expect(document.activeElement).toBe(draft);
+  expect(within(side).queryByRole('button', { name: 'Ask on the side' })).toBeNull();
+});
+
+it('does not let the kept thread retarget a fork draft with a staged file', async () => {
+  await openRoom();
+  const main = screen.getByTestId('thread-column');
+  expect(within(main).getByRole('button', { name: NEXT_ASK })).toBeTruthy();
+  await act(async () =>
+    fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+  );
+  const side = screen.getByTestId('second-thread-panel');
+  const file = new File(['Water after repotting.'], 'fern-notes.txt', { type: 'text/plain' });
+  await act(async () =>
+    fireEvent.drop(main.querySelector('[data-room-area]')!, {
+      dataTransfer: { types: ['Files'], files: [file] },
+    })
+  );
+  expect(await within(main).findByTitle(file.name, {}, { timeout: 3000 })).toBeTruthy();
+  expect(within(side).getByTestId('live-timeline').textContent).toBe(REF.threadId);
+  expect(within(side).queryByRole('button', { name: NEXT_ASK })).toBeNull();
+  expect(new URLSearchParams(window.location.search).get('forkAt')).toBe(REF.eventId);
 });
 
 it.each([false, true])(

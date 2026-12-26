@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import parse from 'html-react-parser';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
+import { renderLive } from '../rich-text/markdown/markdownCore';
 import { renderAttachmentSendContent } from './message-rendering/renderAttachmentSendContent';
 import { readThreadSelection, ThreadSelectionAction } from './ThreadSelectionAction';
 
@@ -72,6 +75,58 @@ it('quotes the visible parts of a range spanning closed details and unrevealed s
   select(body!.firstElementChild!.firstChild!, body!.lastElementChild!.lastChild!);
   expect(readThreadSelection(scroll, roomId)?.text).toBe(
     'Before the note\nClosed summary\nOpen summary\nVisible notes\nAfter the reveal.'
+  );
+});
+
+it('keeps Markdown table cells and rows, headings, and code lines separate', () => {
+  const table = renderToStaticMarkup(
+    parse(renderLive('| Name | Count |\n| --- | --- |\n| Fern | 12 |\n| Moss | 34 |'))
+  );
+  const scroll = scroller(
+    row(
+      '$owner',
+      '$reply',
+      `<h2>Measurements</h2><p>From the greenhouse.</p>${table}<pre><code>count\n  next</code></pre>`
+    )
+  );
+  select(scroll.querySelector('h2')!.firstChild!, scroll.querySelector('code')!.firstChild!);
+  expect(readThreadSelection(scroll, roomId)?.text.split(/\n+/)).toEqual([
+    'Measurements',
+    'From the greenhouse.',
+    'Name | Count',
+    'Fern | 12',
+    'Moss | 34',
+    'count',
+    '  next',
+  ]);
+});
+
+it('keeps a native table caption separate from the rows', () => {
+  const scroll = scroller(
+    row(
+      '$owner',
+      '$reply',
+      '<table><caption>Plants</caption><tr><th>Fern</th><td>12</td></tr></table>'
+    )
+  );
+  select(scroll.querySelector('caption')!.firstChild!, scroll.querySelector('td')!.firstChild!);
+  expect(readThreadSelection(scroll, roomId)?.text).toBe('Plants\nFern | 12');
+});
+
+it('quotes the phone table reader as distinct labels and values, without the hidden table', () => {
+  const scroll = scroller(
+    row(
+      '$owner',
+      '$reply',
+      'Plants<div hidden><table><tr><td>Duplicate</td></tr></table></div><ol>' +
+        '<li><dl><div><dt>Name</dt><dd>Fern</dd></div><div><dt>Count</dt><dd>12</dd></div></dl></li>' +
+        '<li><dl><div><dt>Name</dt><dd>Moss</dd></div><div><dt>Count</dt><dd>34</dd></div></dl></li>' +
+        '</ol>'
+    )
+  );
+  select(bodies(scroll)[0]!.firstChild!, [...scroll.querySelectorAll('dd')].at(-1)!.firstChild!);
+  expect(readThreadSelection(scroll, roomId)?.text).toBe(
+    'Plants\nName: Fern\nCount: 12\nName: Moss\nCount: 34'
   );
 });
 
@@ -206,7 +261,9 @@ it('leaves the native selection and link alone until the docked action is presse
 
 it('does not clear the selection if an accepted ask has moved it to the composer', async () => {
   const scroll = scroller(row('$owner', '$reply', 'Selected text'));
-  const composer = scroll.parentElement!.appendChild(document.createElement('div'));
+  const area = scroll.parentElement!;
+  const slot = area.appendChild(document.createElement('div'));
+  const composer = area.appendChild(document.createElement('div'));
   const draft = composer.appendChild(document.createTextNode('Draft'));
   render(
     <ThreadSelectionAction
@@ -214,12 +271,14 @@ it('does not clear the selection if an accepted ask has moved it to the composer
       roomId={roomId}
       phone
       onAsk={() => select(draft, draft)}
-    />
+    />,
+    { container: slot }
   );
   const text = bodies(scroll)[0]!.firstChild!;
   select(text, text);
   document.dispatchEvent(new Event('selectionchange'));
   const button = await screen.findByRole('button', { name: 'Ask on the side' });
+  expect(button.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async () => fireEvent.click(button));
   expect(document.getSelection()?.toString()).toBe('Draft');
 });

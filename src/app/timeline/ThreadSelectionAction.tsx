@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
 import { Icon, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadForkRef } from '../event-store/threads/threadFork';
@@ -8,6 +7,7 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { ForkIcon } from '../messages/ForkIcon';
 import { Chip } from '../ui/glass/GlassPrimitives';
 import { ROOM_AREA_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
+import { isFindBlock } from './find/timelineFindText';
 import * as css from './ThreadSelectionAction.css';
 
 const MESSAGE_TEXT = '[data-find-searchable="body"], [data-find-searchable="caption"]';
@@ -29,6 +29,37 @@ function isExcluded(element: Element | null): boolean {
     if (!firstSummary(details)?.contains(element)) return true;
   }
   return false;
+}
+
+function quoteText(fragment: DocumentFragment): string {
+  let text = '';
+  const lineBreak = () => {
+    if (text && !text.endsWith('\n')) text += '\n';
+  };
+  const read = (parent: ParentNode) => {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        text += node.textContent ?? '';
+      } else if (node instanceof Element) {
+        const tag = node.localName;
+        const previous = node.previousElementSibling?.localName;
+        if (tag === 'br') {
+          text += '\n';
+          continue;
+        }
+        const cell = tag === 'td' || tag === 'th';
+        if (cell && (previous === 'td' || previous === 'th')) text += ' | ';
+        // The phone's table reader uses a definition list of label and value pairs.
+        if (tag === 'dd' && previous === 'dt') text += ': ';
+        const block = !cell && isFindBlock(tag);
+        if (block) lineBreak();
+        read(node);
+        if (block) lineBreak();
+      }
+    }
+  };
+  read(fragment);
+  return text.trim();
 }
 
 /** Read selected message text in render order, regardless of drag direction. */
@@ -67,11 +98,7 @@ export function readThreadSelection(scroller: HTMLElement, roomId: string) {
       details.replaceChildren(...(summary ? [summary] : []));
     }
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
-    fragment.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-    fragment
-      .querySelectorAll('p, li, pre, blockquote, summary')
-      .forEach((block) => block.append('\n'));
-    const text = fragment.textContent?.trim();
+    const text = quoteText(fragment);
     if (!text) continue;
     const row = body.closest<HTMLElement>(ROW);
     const {
@@ -201,7 +228,8 @@ export function ThreadSelectionAction({
   }, [area, phone, roomId, scroller]);
 
   if (!area || !action) return null;
-  return createPortal(
+  // Mount beside the rows so Tab reaches the action before the composer takes the selection.
+  return (
     <div
       className={action.position ? css.Anchor : `${css.Anchor} ${css.Docked}`}
       style={action.position}
@@ -228,7 +256,6 @@ export function ThreadSelectionAction({
         <Icon src={ForkIcon} size="100" aria-hidden="true" />
         <Text size="B300">{t('thread.askOnTheSide')}</Text>
       </Chip>
-    </div>,
-    area
+    </div>
   );
 }
