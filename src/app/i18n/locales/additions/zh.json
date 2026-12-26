@@ -3013,6 +3013,7 @@
       "thread": "讨论串"
     },
     "peopleSearch": {
+      "more": "更多用户",
       "failed": "无法在服务器上搜索人员。",
       "messageUserId": "给 {{userId}} 发消息"
     },

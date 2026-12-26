@@ -1029,13 +1029,65 @@ describe('CommandPalette people from the server', () => {
     ]);
   });
 
-  it('adds on All only as many as fit, and then a Matrix ID typed in full', async () => {
+  it.each(['done', 'error'] as const)(
+    'appends the %s directory answer on All without moving the rows above it',
+    async (status) => {
+      const action = {
+        id: 'action-alice-settings',
+        kind: 'action' as const,
+        title: 'Alice settings',
+        onSelect: vi.fn(),
+      };
+      const reply = { ...messageHit(1), snippet: 'I asked Alice' };
+      const other = serverPerson('Alison', { displayName: 'Alice Alison' });
+      const props = { source: { ...FIXTURE_SOURCE, actions: [action], threads: [] } };
+      setMessages({ status: 'done', items: [reply] });
+      setPeople({ status: 'loading' });
+      const renderer = renderPalette(props);
+      await type(renderer, 'alice');
+      const before = ['@alice:example.org', action.id, reply.id, 'search-page'];
+      expect(optionIds(renderer)).toEqual(before);
+      expect(peopleSection(renderer).props['aria-busy']).toBe(true);
+      const groups = () =>
+        renderer.root.findAll((node) => node.type === 'div' && node.props.role === 'group');
+      expect(groups().map((group) => group.props['data-section'])).toEqual([
+        'users',
+        'actions',
+        'messages',
+      ]);
+      await press(renderer, 'ArrowDown');
+      expect(selectedId(renderer)).toBe(action.id);
+
+      setPeople({ status, items: status === 'done' ? [serverPerson('Alice'), other] : [] });
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(optionIds(renderer)).toEqual(status === 'done' ? [...before, other.id] : before);
+      expect(peopleLines(renderer)).toEqual(['@alice:example.org']);
+      expect(peopleSection(renderer).props['aria-busy']).toBeUndefined();
+      const last = groups().at(-1)!;
+      expect(last.props['data-section']).not.toBe('users');
+      expect(textOf(last.findByProps({ id: last.props['aria-labelledby'] }))).toContain(
+        'More people'
+      );
+      if (status === 'error') {
+        expect(textOf(last.findByProps({ 'data-note': 'people-error' }))).toContain(
+          "Couldn't search the server for people."
+        );
+      }
+      expect(selectedId(renderer)).toBe(action.id);
+      await press(renderer, 'Enter');
+      expect(action.onSelect).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('caps the separate directory section on All, plus a Matrix ID typed in full', async () => {
     const renderer = renderPalette();
     setPeople({
       status: 'done',
       items: [
         serverPerson('Quentin'),
         serverPerson('Rosa'),
+        serverPerson('Sam'),
+        serverPerson('Tara'),
         serverPerson('Zed', { typedId: true }),
       ],
     });
@@ -1048,6 +1100,8 @@ describe('CommandPalette people from the server', () => {
       '@alice:example.org',
       '@bob:example.org',
       'user:@quentin:example.org',
+      'user:@rosa:example.org',
+      'user:@sam:example.org',
       'user:@zed:example.org',
     ]);
   });

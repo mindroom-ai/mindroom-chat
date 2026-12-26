@@ -123,45 +123,40 @@ const messageNote = (
   return undefined;
 };
 
-/**
- * The people found locally and the server's people the palette does not list already, ranked
- * together by how well they match the text: equal matches keep the local ones above, so those
- * rows stay put, while the server's exact match goes above near local ones. All takes only as
- * many as fit its limit, plus a Matrix ID typed in full. A spinner beside the title shows while
- * the server is asked, and a failed search adds one quiet line after the rows.
- */
+/** Rank directory people with local matches on People, or alone in All's trailing section. */
 const buildPeopleSection = (
   local: CommandPaletteLocalSection,
   people: CommandPalettePeople,
   source: CommandPaletteSource,
   tab: CommandPaletteTab,
   query: RecallQuery,
-  t: TFunction
+  t: TFunction,
+  separate: boolean
 ): CommandPaletteListSection | undefined => {
-  let { items, marks } = local;
+  let items = separate ? [] : local.items;
+  let marks = separate ? undefined : local.marks;
   if (people.items.length > 0) {
     const listed = new Set(
       source.getUsers({ exhaustive: true, includeRelatedRooms: true }).map((user) => user.userId)
     );
     const found = people.items.filter((item) => !listed.has(item.userId));
-    const limit = Math.max(getCommandPaletteSectionLimit('users', tab), items.length);
-    const localPeople = items.filter(
-      (item): item is ExecutableCommandPaletteUserItem => item.kind === 'user'
-    );
+    const localPeople = items.filter((item) => item.kind === 'user');
     const ranked = rankCommandPalettePeople(
       [...localPeople, ...found.filter((item) => !item.typedId)],
       query
-    ).slice(0, limit);
+    ).slice(0, getCommandPaletteSectionLimit('users', tab));
     items = [...ranked.map(({ item }) => item), ...found.filter((item) => item.typedId)];
     marks = new Map(ranked.map(({ item, marks: itemMarks }) => [item.id, itemMarks]));
   }
-  const busy = people.status === 'loading';
+  const busy = !separate && people.status === 'loading';
   const trailingNotes =
     people.status === 'error'
       ? [{ id: 'people-error', text: t('commandPalette.peopleSearch.failed') }]
       : undefined;
   if (items.length === 0 && !busy && !trailingNotes) return undefined;
-  return { id: 'users', title: t(TAB_LABEL_KEYS.users), items, marks, busy, trailingNotes };
+  const id = separate ? 'directory-users' : 'users';
+  const title = t(separate ? 'commandPalette.peopleSearch.more' : TAB_LABEL_KEYS.users);
+  return { id, title, items, marks, busy, trailingNotes };
 };
 
 /** Asking before a direct chat starts, then starting it; a failure can be retried. */
@@ -372,22 +367,22 @@ export function CommandPalette({
         },
       ];
     }
-    let directoryOnly: CommandPaletteListSection | undefined;
+    const directoryLast = tab === 'all' && !!searchText;
+    let directory: CommandPaletteListSection | undefined;
     const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
       if (section.id === 'users') {
-        const peopleSection = buildPeopleSection(section, people, source, tab, parsed, t);
-        if (tab === 'all' && searchText && !section.items.length) {
-          directoryOnly = peopleSection;
-          return [];
-        }
-        return peopleSection ? [peopleSection] : [];
+        const separate = directoryLast && section.items.length > 0;
+        const answer = buildPeopleSection(section, people, source, tab, parsed, t, separate);
+        if (!directoryLast) return answer ? [answer] : [];
+        directory = answer;
+        if (!separate) return [];
       }
-      const recentVisits = getSectionRecentVisits(section, searchText, tab, t);
       return [
         {
           ...section,
           title: t(TAB_LABEL_KEYS[section.id]),
-          ...(recentVisits ? { recentVisits } : undefined),
+          busy: section.id === 'users' && people.status === 'loading',
+          recentVisits: getSectionRecentVisits(section, searchText, tab, t),
         },
       ];
     });
@@ -453,7 +448,7 @@ export function CommandPalette({
     );
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
-    if (directoryOnly) sections.push(directoryOnly);
+    if (directory) sections.push(directory);
     return sections;
   };
   const visibleSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();

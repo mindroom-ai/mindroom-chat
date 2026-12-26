@@ -3013,6 +3013,7 @@
       "thread": "スレッド"
     },
     "peopleSearch": {
+      "more": "その他のユーザー",
       "failed": "サーバーで人物を検索できませんでした。",
       "messageUserId": "{{userId}} にメッセージを送る"
     },

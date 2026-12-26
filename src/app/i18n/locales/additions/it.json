@@ -3205,6 +3205,7 @@
       "thread": "Thread"
     },
     "peopleSearch": {
+      "more": "Altre persone",
       "failed": "Impossibile cercare persone sul server.",
       "messageUserId": "Scrivi a {{userId}}"
     },

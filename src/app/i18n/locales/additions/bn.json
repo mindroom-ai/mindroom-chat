@@ -3109,6 +3109,7 @@
       "thread": "থ্রেড"
     },
     "peopleSearch": {
+      "more": "আরও মানুষ",
       "failed": "সার্ভারে মানুষ খোঁজা যায়নি।",
       "messageUserId": "{{userId}}-কে বার্তা পাঠান"
     },

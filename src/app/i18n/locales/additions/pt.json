@@ -3205,6 +3205,7 @@
       "thread": "Tópico"
     },
     "peopleSearch": {
+      "more": "Mais pessoas",
       "failed": "Não foi possível pesquisar pessoas no servidor.",
       "messageUserId": "Enviar mensagem para {{userId}}"
     },

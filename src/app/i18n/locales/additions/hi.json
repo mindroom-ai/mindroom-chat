@@ -3109,6 +3109,7 @@
       "thread": "थ्रेड"
     },
     "peopleSearch": {
+      "more": "और लोग",
       "failed": "सर्वर पर लोगों को खोजा नहीं जा सका।",
       "messageUserId": "{{userId}} को संदेश भेजें"
     },

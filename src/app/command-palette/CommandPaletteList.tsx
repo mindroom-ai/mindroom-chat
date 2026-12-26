@@ -35,7 +35,7 @@ export type CommandPaletteListNote = {
 };
 
 export type CommandPaletteListSection = {
-  id: CommandPaletteSectionId | 'related';
+  id: CommandPaletteSectionId | 'related' | 'directory-users';
   title: string;
   items: CommandPaletteItem[];
   /** What to mark in each row that matched typed text, by row ID. */

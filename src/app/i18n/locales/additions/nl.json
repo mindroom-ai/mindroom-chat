@@ -3109,6 +3109,7 @@
       "thread": "Thread"
     },
     "peopleSearch": {
+      "more": "Meer personen",
       "failed": "Personen zoeken op de server is mislukt.",
       "messageUserId": "Bericht aan {{userId}}"
     },

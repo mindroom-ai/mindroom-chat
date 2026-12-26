@@ -3109,6 +3109,7 @@
       "thread": "Konu"
     },
     "peopleSearch": {
+      "more": "Diğer kişiler",
       "failed": "Sunucuda kişi aranamadı.",
       "messageUserId": "{{userId}} kullanıcısına mesaj gönder"
     },

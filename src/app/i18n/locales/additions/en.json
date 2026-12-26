@@ -3109,6 +3109,7 @@
       "thread": "Thread"
     },
     "peopleSearch": {
+      "more": "More people",
       "failed": "Couldn't search the server for people.",
       "messageUserId": "Message {{userId}}"
     },

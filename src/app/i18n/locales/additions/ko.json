@@ -3013,6 +3013,7 @@
       "thread": "스레드"
     },
     "peopleSearch": {
+      "more": "다른 사람",
       "failed": "서버에서 사람을 검색하지 못했습니다.",
       "messageUserId": "{{userId}}에게 메시지 보내기"
     },

@@ -3013,6 +3013,7 @@
       "thread": "討論串"
     },
     "peopleSearch": {
+      "more": "更多使用者",
       "failed": "無法在伺服器上搜尋人員。",
       "messageUserId": "傳訊息給 {{userId}}"
     },

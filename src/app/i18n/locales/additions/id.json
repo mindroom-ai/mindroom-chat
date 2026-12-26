@@ -3013,6 +3013,7 @@
       "thread": "Utas"
     },
     "peopleSearch": {
+      "more": "Orang lainnya",
       "failed": "Tidak dapat mencari orang di server.",
       "messageUserId": "Kirim pesan ke {{userId}}"
     },
