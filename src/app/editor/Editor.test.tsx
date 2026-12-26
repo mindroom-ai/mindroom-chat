@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Editor, Transforms, type Descendant } from 'slate';
+import { Editor, Node, Transforms, type Descendant } from 'slate';
 import { createComposerEditor, CustomEditor, useEditor } from './Editor';
 import { toPlainText } from './output';
 import { BlockType } from './types';
@@ -165,6 +165,47 @@ describe('CustomEditor', () => {
       },
     } as unknown as DataTransfer;
   };
+
+  it('preserves quote provenance across typing, undo, redo, and both paste forms', () => {
+    const editor = createComposerEditor();
+    const quoted = { text: 'Secret', bold: true, fromEncryptedMessage: true as const };
+    const draft: Descendant[] = [{ type: BlockType.Paragraph, children: [quoted] }];
+    const leaves = () => Array.from(Node.texts(editor), ([leaf]) => leaf);
+    editor.children = draft;
+    Transforms.select(editor, { path: [0, 0], offset: 2 });
+    Editor.insertText(editor, 'new');
+    expect(leaves()).toEqual([
+      { ...quoted, text: 'Se' },
+      { text: 'new', bold: true },
+      { ...quoted, text: 'cret' },
+    ]);
+    editor.undo();
+    expect(leaves()).toEqual([quoted]);
+    editor.redo();
+    expect(leaves()).toEqual([
+      { ...quoted, text: 'Se' },
+      { text: 'new', bold: true },
+      { ...quoted, text: 'cret' },
+    ]);
+
+    Transforms.select(editor, { path: [0, 1], offset: 0 });
+    editor.insertData({
+      getData: (type: string) => (type === 'text/plain' ? 'plain\nclipboard' : ''),
+    } as unknown as DataTransfer);
+    const plain = leaves().filter((leaf) => !leaf.fromEncryptedMessage);
+    expect(plain.map((leaf) => leaf.text).join('')).toBe('plainclipboardnew');
+    expect(
+      leaves()
+        .filter((leaf) => leaf.fromEncryptedMessage)
+        .map((leaf) => leaf.text)
+        .join('')
+    ).toBe('Secret');
+
+    Transforms.select(editor, Editor.end(editor, []));
+    editor.insertData(slateFragmentData(draft, quoted.text));
+    const privateLeaves = leaves().filter((leaf) => leaf.fromEncryptedMessage);
+    expect(privateLeaves.map((leaf) => leaf.text).join('')).toBe('SecretSecret');
+  });
 
   it('keeps list formatting on select-all rich fragment paste and restores the draft in one undo', () => {
     const editor = createComposerEditor();

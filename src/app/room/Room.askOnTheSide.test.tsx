@@ -6,7 +6,7 @@ import { createClient, MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Editor, Transforms } from 'slate';
+import { Editor, Node, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import {
   getRoomInputDraftKey,
@@ -422,5 +422,43 @@ it.each([false, true])(
       expect(storedText()).toContain('Could I use a clay pot?');
       expect(storedText()).not.toContain('The fern needs shade.');
     }
+  }
+);
+
+it.each(['middle', 'end'] as const)(
+  'keeps only newly typed characters at the %s of an encrypted quote in storage',
+  async (where) => {
+    await openRoom({ phone: true, encrypted: true });
+    const main = screen.getByTestId('thread-column');
+    await act(async () =>
+      fireEvent.click(within(main).getByRole('button', { name: 'Ask on the side' }))
+    );
+    const input = composer(main);
+    const editor = [...editors].findLast((candidate) => {
+      try {
+        return ReactEditor.toDOMNode(candidate, candidate) === input;
+      } catch {
+        return false;
+      }
+    })!;
+    const quote = editor.children.findIndex(
+      (node) => 'type' in node && node.type === BlockType.BlockQuote
+    );
+    const path = [quote, where === 'middle' ? 0 : 1, 0];
+    const original = Node.string(Node.get(editor, path));
+    const offset = where === 'middle' ? 9 : original.length;
+    const typed = 'NEW NOTE';
+    await act(async () => {
+      Transforms.select(editor, { path, offset });
+      Editor.insertText(editor, typed);
+    });
+    expect(input?.querySelector('blockquote')?.textContent).toBe(
+      QUOTE.replace(original, original.slice(0, offset) + typed + original.slice(offset)).replace(
+        '\n',
+        ''
+      )
+    );
+    const kept = readStoredMsgDraft(getRoomInputDraftKey(ME, ROOM, threadForkDraftId(REF)));
+    expect(toPlainText(kept).trim()).toBe(`Keep the unsent question\n> ${typed}`);
   }
 );

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { buildLoginPath } from '../env';
-import { activeAccountButtonNamePattern } from '../helpers/auth';
+import { activeAccountButtonNamePattern, loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as homeserver,
@@ -8,6 +8,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { joinRoom, redactEvent, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import { setRoomCompact } from '../helpers/roomViewSwitch';
 
 const password = 'side-chat-test-password';
 const streamText = 'The fern needs shade.';
@@ -223,6 +224,71 @@ test('does not quote a redacted edit or original message', async ({ page }) => {
   await expect(action(page)).toHaveCount(0);
   await expect(composer(parent(page)).locator('blockquote')).toHaveCount(0);
   expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
+});
+
+test('keeps only typed characters after reloading an encrypted fork', async ({ page }) => {
+  test.setTimeout(240_000);
+  test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${homeserver}`);
+  const reader = await registerDisposableUser(`side_private_${Date.now().toString(36)}`, password);
+  const roomId = await createRoom(homeserver, reader.accessToken, {
+    name: 'Private greenhouse',
+    encrypted: true,
+  });
+  await loginWithPassword(page, { homeserver, ...reader });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await setRoomCompact(page, true);
+
+  const sendEncrypted = async (text: string) => {
+    await page.locator('[data-editable-name="RoomInput"]').fill(text);
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().method() === 'PUT' && r.url().includes('/send/m.room.encrypted/'),
+        { timeout: 20_000 }
+      ),
+      page.keyboard.press('Enter'),
+    ]);
+    expect(response.ok()).toBe(true);
+    return ((await response.json()) as { event_id: string }).event_id;
+  };
+  const root = await sendEncrypted('Encrypted greenhouse plan');
+  await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === root);
+  const secret = 'Rare orchid prefers fog.';
+  const reply = await sendEncrypted(secret);
+  await expect(body(parent(page), reply)).toHaveText(secret);
+  await selectBody(body(parent(page), reply));
+  await action(page).click({ timeout: 10_000 });
+  const input = composer(parent(page));
+  const quote = input.locator('blockquote');
+  await expect(quote).toHaveText(secret);
+
+  await quote.evaluate((element) => {
+    const leaf = element.querySelector('[data-slate-string]')?.firstChild;
+    if (!leaf) throw new Error('Missing quoted text');
+    window.getSelection()?.collapse(leaf, 'Rare orchid'.length);
+  });
+  await page.keyboard.type(' note');
+  await expect(quote).toHaveText('Rare orchid note prefers fog.');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' tail');
+  await expect(quote).toHaveText('Rare orchid note prefers fog. tail');
+  await input.locator(':scope > p').last().click();
+  await page.keyboard.type('Water tomorrow');
+  await expect(input).toHaveText('Rare orchid note prefers fog. tailWater tomorrow');
+  const stored = await page.evaluate(
+    (id) =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith('roomInputDraft:') && key.includes(id))
+        .map((key) => localStorage.getItem(key))
+        .join(''),
+    roomId
+  );
+  expect(stored).toContain(' note');
+  expect(stored).toContain(' tail');
+  expect(stored).toContain('Water tomorrow');
+  expect(stored).not.toMatch(/Rare orchid|prefers fog/);
+  await page.reload();
+  await expect(quote).toHaveText('note tail');
+  await expect(input).toHaveText('note tailWater tomorrow');
 });
 
 test.describe('on a touch phone', () => {

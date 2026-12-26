@@ -891,8 +891,7 @@ export const useTimelineMessageFeature = ({
         linkifyOpts: rowLinkifyOpts,
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
-      const selectionThreadId =
-        selectionEnabled && !historicalActivity && !shelved ? rowThreadId : undefined;
+      const selectionThreadId = selectionEnabled && !shelved ? rowThreadId : undefined;
       const selectionSourceFor = (original: MatrixEvent, owner: string, edit?: MatrixEvent) => {
         const target = forkTargetFor(original, room.roomId);
         return {
