@@ -2672,6 +2672,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "Memeriksa ketersediaan model…",
         "useRoomModel": "Gunakan model ruangan",
         "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",

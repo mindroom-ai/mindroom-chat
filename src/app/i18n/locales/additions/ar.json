@@ -3132,6 +3132,7 @@
     },
     "models": {
       "modelPicker": {
+        "checkingAvailability": "جارٍ التحقق من توفر النماذج…",
         "useRoomModel": "استخدام نموذج الغرفة",
         "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
         "effort": "الجهد",

@@ -32,7 +32,8 @@ const encodeField = (id: string, entries: unknown[]): string =>
 export const loadBoundedRoomStorage = <T>(
   key: string | undefined,
   parseEntry: (value: unknown) => T | undefined,
-  entryId: (entry: T) => string
+  entryId: (entry: T) => string,
+  canPersist?: (entry: T) => boolean
 ) => {
   const storage = key ? getSafeLocalStorage() : undefined;
   let saved = key ? getStorageItemSafe(storage, key) : null;
@@ -52,13 +53,13 @@ export const loadBoundedRoomStorage = <T>(
   let persistedRooms = new Set(fields.map(([id]) => id));
   let retryWrite = false;
 
-  // Callers editing the map directly must name each changed or deleted room.
+  // Callers editing the map or changing which entries can persist must name affected rooms.
   const persist = (changedRoomIds: string | Iterable<string> = []) => {
     if (!storage || !key) return;
     let changed = retryWrite;
     for (const id of typeof changedRoomIds === 'string' ? [changedRoomIds] : changedRoomIds) {
-      const entries = rooms.get(id);
-      if (!entries) {
+      const entries = canPersist ? rooms.get(id)?.filter(canPersist) : rooms.get(id);
+      if (!entries?.length) {
         changed = encoded.delete(id) || changed;
         continue;
       }

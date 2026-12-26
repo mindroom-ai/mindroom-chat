@@ -3,7 +3,7 @@
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelCatalogEntry } from './modelProtocol';
@@ -19,6 +19,8 @@ import {
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import { TrappedModelPickerPanel } from './ModelPickerPanel';
 import { ModelIcon } from './ModelIcon';
+import { disposeModelController } from './modelController';
+import { modelCatalogStorageKey } from '../preferences/accountStorageKeys';
 import * as css from './ModelPicker.css';
 import '../ui/__tests__/kitSetup';
 
@@ -34,8 +36,10 @@ const mocks = vi.hoisted(() => {
     runtimes: [],
     snapshotsByRuntime: {},
   };
+  const matrixClient: Pick<MatrixClient, 'getUserId'> = { getUserId: () => '@viewer:example.org' };
   return {
     useModelPicker: vi.fn(),
+    matrixClient,
     ensureUsageLoaded: vi.fn(),
     usage,
     mxcUrlToHttp: vi.fn(() => 'https://matrix.example/media/icon'),
@@ -111,7 +115,7 @@ vi.mock('../ui/IconTooltip', () => ({
 vi.mock('../lib/user-agent', () => ({ mobileOrTablet: () => mocks.touch }));
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getUserId: () => '@viewer:example.org' }),
+  useMatrixClient: () => mocks.matrixClient,
 }));
 
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
@@ -761,7 +765,7 @@ describe('composer model picker', () => {
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('revalidates a usable model list without reserving space for loading status', async () => {
+  it('shows quiet checking feedback when retrying over readable models', async () => {
     const state = createState({ loading: true });
     await open(state);
     expect(state.refresh).toHaveBeenCalledOnce();
@@ -769,10 +773,15 @@ describe('composer model picker', () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(optionNamed('Quick helper').getAttribute('aria-disabled')).toBe('false');
 
-    const error = 'Previous discovery failed.';
+    const error = 'Model discovery unavailable.';
+    act(() => root.render(<ModelPicker state={{ ...state, error, loading: false }} />));
+    expect(screen.queryByRole('status')).toBeNull();
+    await click(screen.getByRole('button', { name: 'Retry' }));
+    expect(state.refresh).toHaveBeenCalledTimes(2);
     act(() => root.render(<ModelPicker state={{ ...state, error }} />));
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
-    expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull();
   });
 
   it('offers an explicit keyboard reset without marking or naming a current model', async () => {
@@ -804,16 +813,67 @@ describe('composer model picker', () => {
     expect(list()).toBe(document.activeElement);
   });
 
-  it('shows a cached catalog without presenting it as the current choice', async () => {
-    await open(createState({ runtime: undefined, loading: true, canMutate: false }));
-
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
-    expect(trigger().hasAttribute('aria-labelledby')).toBe(false);
-    expect(trigger().hasAttribute('data-effort')).toBe(false);
-    expect(options().length).toBeGreaterThan(0);
-    expect(
-      options().every((option) => rowOf(option).getAttribute('aria-selected') === 'false')
-    ).toBe(true);
+  it('shows the trigger and read-only cached rows before the room roster loads', async () => {
+    const viewer = '@viewer:example.org';
+    const mx = createClient({ userId: viewer, baseUrl: 'https://example.org' });
+    const room = new Room('!example:example.org', mx, viewer, { lazyLoadMembers: true });
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: room.roomId,
+        type: 'm.room.member',
+        state_key: viewer,
+        sender: viewer,
+        content: { membership: 'join' },
+      }),
+    ]);
+    vi.spyOn(mx, 'members').mockReturnValue(new Promise(() => {}));
+    mocks.matrixClient = mx;
+    const { useModelPicker } =
+      await vi.importActual<typeof import('./useModelPicker')>('./useModelPicker');
+    mocks.useModelPicker.mockImplementation(useModelPicker);
+    const storageKey = modelCatalogStorageKey(viewer);
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        version: 1,
+        rooms: {
+          [room.roomId]: [
+            {
+              runtime: {
+                deviceId: 'GROVE',
+                curveKey: 'spruce-key',
+                userId: '@mindroom_spruce:example.org',
+              },
+              models: [
+                { key: 'spruce', display_name: 'Spruce', provider: 'Grove', id: 'spruce-model' },
+              ],
+              agentUserIds: ['@mindroom_willow:example.org'],
+              inherited: [],
+            },
+          ],
+        },
+      })
+    );
+    try {
+      act(() => root.render(<ThreadModelPicker room={room} threadId="$thread" />));
+      expect(screen.getByRole('button', { name: 'Choose model' })).toBe(trigger());
+      expect(room.membersLoaded()).toBe(false);
+      await click(trigger());
+      expect(list()).toBe(document.activeElement);
+      expect(optionNamed('Spruce').getAttribute('aria-disabled')).toBe('true');
+      expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(screen.queryByRole('row', { selected: true })).toBeNull();
+      await keyDown(list()!, 'Escape');
+      expect(trigger()).toBe(document.activeElement);
+    } finally {
+      act(() => {
+        root.render(null);
+        disposeModelController(mx);
+      });
+      mocks.matrixClient = { getUserId: () => viewer };
+      localStorage.removeItem(storageKey);
+    }
   });
 
   it('renders distinct option IDs for cached keys with and without a lone surrogate', async () => {
@@ -831,7 +891,7 @@ describe('composer model picker', () => {
   it('keeps cached models searchable during discovery without enabling changes', async () => {
     await open(createState({ models: longCatalog(), loading: true, canMutate: false }));
 
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
+    expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
     input(search(), 'studio-model-6');
     expect(options()).toEqual([optionNamed('Studio model 6')]);
     expect(options()[0]?.getAttribute('aria-disabled')).toBe('true');
