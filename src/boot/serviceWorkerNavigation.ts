@@ -66,22 +66,9 @@ export const navigationFallbackExcludePathPattern = (path: string): RegExp => {
   return new RegExp(`^${escapedPath}(?:/|\\?|$)`);
 };
 
-// Vite emits an external module entry in both the current and legacy shells.
-const moduleEntry = (html: string): string | undefined => {
-  const scripts =
-    /<!--[\s\S]*?-->|<script(?=[\s>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi;
-  const attrs = /\s+([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+)))?/g;
-  for (const [, attributes = ''] of html.matchAll(scripts)) {
-    const { type, src } = Object.fromEntries(
-      Array.from(attributes.matchAll(attrs), ([, name, double, single, bare]) => [
-        name?.toLowerCase() ?? '',
-        double ?? single ?? bare,
-      ])
-    );
-    if (type?.toLowerCase() === 'module' && src) return src;
-  }
-  return undefined;
-};
+/** The entry script Vite writes into index.html, whose hashed name identifies the build. */
+const moduleEntry = (html: string): string | undefined =>
+  /<script type="module"[^>]*\ssrc="([^"]+)"/.exec(html)?.[1];
 
 type LoadShell = () => Promise<Response | undefined>;
 
@@ -105,10 +92,7 @@ const fetchNewVersionNavigation = async (
     // Buffer a clone within the deadline, leaving the original response intact for the browser.
     const body = response.body ? await response.clone().text() : '';
     clearTimeout(timeout);
-    const entry =
-      response.ok && /^text\/html(?:\s*;|$)/i.test(response.headers.get('Content-Type') ?? '')
-        ? moduleEntry(body)
-        : undefined;
+    const entry = response.ok ? moduleEntry(body) : undefined;
     if (entry && forgetCachedShell) {
       await cachedShell
         .then(async (shell) => {

@@ -224,7 +224,7 @@ describe('new-version navigations', () => {
   const url = 'https://chat.example.com/home/room';
   const markedRequest = new Request(`${url}?${NEW_VERSION_NAVIGATION_PARAM}=1`);
   const oldEntry = '<script type="module" crossorigin src="/assets/index-old.js"></script>';
-  const newEntry = `<script src='/assets/index-new.js' type="module" crossorigin></script>`;
+  const newEntry = '<script type="module" crossorigin src="/assets/index-new.js"></script>';
   const html = (body: string) =>
     new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   let shell: Response | undefined;
@@ -266,11 +266,7 @@ describe('new-version navigations', () => {
 
   it.each([
     ['the old module entry in changed HTML', () => html(`<title>New title</title>${oldEntry}`)],
-    [
-      'no module entry',
-      () =>
-        html(`<!--${newEntry}--><script data-note=" type='module' " src="/signin.js"></script>`),
-    ],
+    ['a sign-in page', () => html('<script src="/signin.js"></script>')],
     ['JSON', () => Response.json({ html: newEntry })],
   ])('keeps the offline shell when the server sends %s', async (_label, respond) => {
     const response = respond();

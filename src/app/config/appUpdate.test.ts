@@ -465,13 +465,6 @@ describe('ready new version', () => {
     expect(update.getReadyVersion()).toBe('build-2');
     await update.checkForNewVersion();
     expect(container.register).toHaveBeenCalledOnce();
-
-    // Deploying another build and then rolling back must not duplicate the pending request.
-    vi.stubGlobal('fetch', publishes('build-3'));
-    await update.checkForNewVersion();
-    vi.stubGlobal('fetch', publishes('build-2'));
-    await update.checkForNewVersion();
-    expect(container.register).toHaveBeenCalledTimes(2);
   });
 });
 

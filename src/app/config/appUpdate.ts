@@ -45,8 +45,6 @@ const PRELOAD_ERROR_EVENT = 'vite:preloadError';
 let newVersion: string | undefined;
 /** The published version last staged or being staged, unless its registration request failed. */
 let stagedVersion: string | undefined;
-// A deployment can change again while an earlier registration request is pending.
-const pendingStages = new Map<string, Promise<ServiceWorker | undefined>>();
 /** The new version once its worker is ready for a quick reload, or the wait for it gave up. */
 let readyVersion: string | undefined;
 /** Build files whose module preload failed in this page (Vite preloads every chunk it imports). */
@@ -217,19 +215,10 @@ const stageNewWorker = async (
 };
 
 const stagePublishedVersion = (container: ServiceWorkerContainer, version: string): void => {
-  const staging =
-    pendingStages.get(version) ??
-    (async () => {
-      try {
-        return await stageNewWorker(container, version);
-      } catch {
-        if (stagedVersion === version) stagedVersion = undefined;
-        return undefined;
-      } finally {
-        pendingStages.delete(version);
-      }
-    })();
-  pendingStages.set(version, staging);
+  const staging = stageNewWorker(container, version).catch(() => {
+    if (stagedVersion === version) stagedVersion = undefined;
+    return undefined;
+  });
   if (readyVersion !== undefined) return;
 
   const ready = () => {
@@ -242,7 +231,6 @@ const stagePublishedVersion = (container: ServiceWorkerContainer, version: strin
   const timer = setTimeout(ready, NEW_WORKER_READY_TIMEOUT_MS);
   void staging
     .then((worker) => worker && waitForWorkerInstallation(worker, NEW_WORKER_READY_TIMEOUT_MS))
-    .catch(() => undefined)
     .finally(ready);
 };
 
