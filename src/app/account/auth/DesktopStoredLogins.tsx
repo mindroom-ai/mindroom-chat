@@ -31,7 +31,7 @@ export default function DesktopStoredLogins({ profiles }: { profiles?: DesktopPr
       .catch(() => setState('failed'));
   };
   return (
-    <Box direction="Column" gap="200" alignItems="Center">
+    <Box direction="Column" gap="200" alignItems="Center" style={{ inlineSize: '100%' }}>
       {sessions.map((session) => (
         <KitButton
           key={session.sessionId}
