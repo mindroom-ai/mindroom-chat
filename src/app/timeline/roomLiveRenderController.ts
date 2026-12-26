@@ -32,7 +32,9 @@ import {
 } from '../matrix/protocol/silentScheduleRun';
 import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
+  getLiveTimeline,
   getRoomUnreadInfo,
+  roomWindowFollowsEnd,
   type RoomUnreadInfo,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -61,6 +63,7 @@ import {
 } from './bottomFollowOwner';
 import { isNearLatestEnd } from './roomTimelineScroll';
 import { getLiveCollapsibleMessageExpandId } from './threadCollapsibleMessages';
+import { getRoomRowEntries } from './roomTimelineClassicRows';
 import { useReaderSees } from './useReaderSees';
 
 type LiveRenderOptions = {
@@ -95,8 +98,8 @@ type LiveRenderOptions = {
   onStoreThreadSummary: ThreadSummaryWriter;
   paginatingBackRef?: RefObject<boolean>;
   room: Room;
-  /** The displayed room chain, including a detached historical window. */
-  roomTimelines?: readonly EventTimeline[];
+  /** The displayed room window and its source chain, including detached context. */
+  roomTimeline?: Timeline;
   scrollRef: RefObject<HTMLDivElement | null>;
   /** The shared bottom-pin request, applied by the scroll controller at its next commit. */
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
@@ -179,7 +182,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     hideActivity,
     mx,
     room,
-    roomTimelines,
+    roomTimeline,
     scrollRef,
     scrollToBottomRef,
     threadId,
@@ -235,6 +238,28 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const followsLatest = (area: HTMLElement | null) =>
     o.bottomFollow?.isFollowing(area, o.latestAtTopRef?.current) ??
     (!!area && isAtLatestEdge(area, o.latestAtTopRef?.current));
+
+  const followsRoomLiveEnd = (requireAtBottom = false) => {
+    const area = scrollRef.current;
+    if (!followsLatest(area)) return false;
+    if (atLiveEndRef.current) return !requireAtBottom || atBottomRef.current;
+    // A removal and arrival can share a commit. Use the resolver's live transition
+    // against the current rows. At-bottom state is false in history even at the scroll edge.
+    if (!roomTimeline?.window.after || !area || !isAtLatestEdge(area, o.latestAtTopRef?.current))
+      return false;
+    const { linkedTimelines, window } = roomTimeline;
+    if (!linkedTimelines.includes(getLiveTimeline(room))) return false;
+    const { renderableEventEntries } = getRoomRowEntries(linkedTimelines, {
+      ...o,
+      threadId: undefined,
+      showThreadRepliesInRoom: !!o.classicRows,
+    });
+    return roomWindowFollowsEnd(
+      window,
+      renderableEventEntries.map(({ event }) => event),
+      true
+    );
+  };
 
   const isThreadActivity = (event: MatrixEvent, openThreadId: string): boolean =>
     touchesOpenThread(event, openThreadId, o.threadEventIndexMapRef?.current ?? EMPTY_MAP);
@@ -392,18 +417,12 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // A thread's card changes, and Classic may show its reply as a room row.
       storeThreadSummary(event);
       repaint();
-      if (
-        !(isEdit(event) && event.status) &&
-        atBottomRef.current &&
-        atLiveEndRef.current &&
-        followsLatest(scrollRef.current)
-      )
+      if (!(isEdit(event) && event.status) && followsRoomLiveEnd(true))
         requestBottomPin(scrollToBottomRef, !isEdit(event), { followGrowth: true });
       if (!isEdit(event)) readClassicReply(event);
       return;
     }
 
-    const atLiveEnd = atLiveEndRef.current;
     // A root arriving on its thread's timeline is not a new room message.
     const onThreadTimeline =
       !!timeline && timeline.getTimelineSet() !== room.getUnfilteredTimelineSet();
@@ -420,8 +439,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       );
     // Measured at this moment, so that a streamed edit cannot hold a reader at the bottom who
     // has just scrolled away.
-    const area = scrollRef.current;
-    const followsLiveEnd = atLiveEnd && followsLatest(area);
+    const followsLiveEnd = followsRoomLiveEnd();
     if (followsLiveEnd && atBottomRef.current && readerSees()) {
       if (o.readsMainTimeline !== false) void markMainTimelineAsRead(mx, room.roomId, hideActivity);
     } else if (isRoomRow) {
@@ -545,6 +563,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     };
   }, [mx, o.paginatingBackRef, paintAudits, room, threadId]);
 
+  const roomTimelines = roomTimeline?.linkedTimelines;
   useEffect(() => {
     // These ciphertext events never reach a row that would ask for their decryption.
     if (threadId || !roomTimelines?.length) return undefined;

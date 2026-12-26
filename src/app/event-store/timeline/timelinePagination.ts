@@ -127,6 +127,22 @@ export const anchorTimelineWindow = (
   classic: classic || undefined,
 });
 
+/** The row just beyond a live-linked window may leave before the next commit. */
+export const roomWindowFollowsEnd = (
+  window: TimelineWindow,
+  rows: MatrixEvent[],
+  liveLinked: boolean
+): boolean => {
+  const after = window.after;
+  const afterId = after?.getId();
+  return isRoomTimelineAtLiveEnd(
+    liveLinked,
+    window.followEnd ||
+      (!!after &&
+        !rows.some((row) => row === after || (afterId !== undefined && row.getId() === afterId)))
+  );
+};
+
 /** Resolve in chain order, never in sent-time order. */
 export const resolveTimelineWindow = (
   window: TimelineWindow,
@@ -138,20 +154,10 @@ export const resolveTimelineWindow = (
   const { anchors } = window;
   const latest = () => getLatestTimelineRange(rows.length, limit);
   if (!anchors.length || (classic && !window.classic)) return latest();
-  // A removal and the next arrival can be delivered before the same render.
-  const after = window.after;
-  const afterId = after?.getId();
-  const follows = isRoomTimelineAtLiveEnd(
-    liveLinked,
-    window.followEnd ||
-      (!!after &&
-        !rows.some((row) => row === after || (afterId !== undefined && row.getId() === afterId)))
-  );
+  const follows = roomWindowFollowsEnd(window, rows, liveLinked);
   const withRevealedAudits = (start: number) => {
-    for (const audit of window.awaitingAudits ?? []) {
-      const index = rows.indexOf(audit);
-      if (index >= 0) start = Math.min(start, Math.max(index, rows.length - limit));
-    }
+    // Reveal startup audits adjoining the opening edge, not history beyond them.
+    while (start > 0 && window.awaitingAudits?.includes(rows[start - 1]!)) start -= 1;
     return start;
   };
   const first = rows.indexOf(anchors[0]!);
@@ -172,20 +178,21 @@ export const resolveTimelineWindow = (
     const index = byRef.get(row) ?? (id === undefined ? undefined : byId.get(id));
     return index === undefined ? [] : [{ row, index }];
   });
-  const leading = survivors[0];
-  const trailing = survivors.at(-1);
-  if (!leading || !trailing) return latest();
-  // An echoed boundary can move past the conversation it used to border. The
-  // txn ID survives the SDK clearing the pending status.
-  const stable = survivors.filter(({ row }) => !pending(row));
-  const start = pending(leading.row)
-    ? Math.min(leading.index, (stable[0] ?? survivors[1])?.index ?? leading.index)
-    : leading.index;
-  const end = follows
-    ? rows.length - 1
-    : pending(trailing.row)
-      ? Math.max(trailing.index, (stable.at(-1) ?? survivors.at(-2))?.index ?? trailing.index)
-      : trailing.index;
+  if (!survivors.length) return latest();
+  // An echoed boundary may no longer border the conversation. Keep walking inward
+  // until an edge still does, rather than following the moved row across a gap.
+  const edgeIndex = (edge: number, inward: 1 | -1) => {
+    let candidate = survivors[edge]!;
+    while (pending(candidate.row)) {
+      const next = survivors[edge + inward];
+      if (!next || candidate.index + inward === next.index) break;
+      candidate = next;
+      edge += inward;
+    }
+    return candidate.index;
+  };
+  const start = edgeIndex(0, 1);
+  const end = follows ? rows.length - 1 : edgeIndex(survivors.length - 1, -1);
   return { start: withRevealedAudits(Math.min(start, end)), end: Math.max(start, end) + 1 };
 };
 

@@ -227,7 +227,7 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       mx,
       onStoreThreadSummary: vi.fn(),
       paginatingBackRef: roomPaginatingBackRef,
-      roomTimelines: timeline.linkedTimelines,
+      roomTimeline: timeline,
       scrollRef: { current: null },
       scrollToBottomRef,
       setTimeline,
@@ -486,6 +486,27 @@ describe('silent scheduled audits', () => {
     expect(setUnreadInfo).not.toHaveBeenCalled();
     expect(markExpansion).not.toHaveBeenCalled();
     expect(scrollToBottomRef.current.count).toBe(0);
+  });
+
+  it('reveals the opening audit beside a full window without mounting older history', async () => {
+    const { mx, room } = fixture();
+    const openingRows = [event('$first', 30), event('$latest', 40)];
+    const events = [
+      cipher('$old-audit', 0),
+      event('$older-message', 10),
+      cipher('$opening-audit', 20),
+      ...openingRows,
+    ];
+    for (const item of events) {
+      room.getUnfilteredTimelineSet().addLiveEvent(item, { addToState: false });
+    }
+    mockAuditDecrypt(mx);
+    const { result, committedRows } = renderRoomAuditWindow(mx, room, openingRows.length);
+    expect(result.current.shown).toEqual(ids(openingRows));
+    await waitFor(() =>
+      expect(result.current.shown).toEqual(['$opening-audit', ...ids(openingRows)])
+    );
+    expect(committedRows.every((rows) => rows.at(-1) === '$latest')).toBe(true);
   });
 
   it('keeps the scroll window stable when a backward audit decrypts before the rest of its page', async () => {

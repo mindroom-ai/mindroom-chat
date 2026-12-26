@@ -7,11 +7,14 @@ import {
   createControlledRoomTimelineHarness,
   flushAsyncWork,
   getRenderedEventIds,
+  isTimelineAtLiveEndMock,
   loadCachedRoomPaginationTokenMock,
   makeEvent,
   makeRoom,
   makeTimeline,
   matrixClientMock,
+  roomTimelineVirtualizerState,
+  scrollType,
   type ViewModeControl,
   virtualPaginatorState,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -65,10 +68,12 @@ const renderRoom = async (
     room = makeRoom({ liveTimeline }),
     eventId,
     viewModeControl,
+    scrollElement,
   }: {
     room?: TestRoom;
     eventId?: string;
     viewModeControl?: ViewModeControl;
+    scrollElement?: object;
   } = {}
 ) => {
   const emit = keepEveryListener(room);
@@ -82,7 +87,8 @@ const renderRoom = async (
         initialViewMode,
         eventId,
         viewModeControl,
-      })
+      }),
+      { createNodeMock: (element) => (element.type === scrollType ? scrollElement : null) }
     );
     await flushAsyncWork();
   });
@@ -379,9 +385,50 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     act(() => renderer.unmount());
   });
 
-  it.each([false, true])(
-    'follows arrivals after the last row beyond a permalink disappears (batched: %s)',
-    async (batched) => {
+  it('keeps a historical window when its pending last row moves to the live tail', async () => {
+    const events = makeEvents(260);
+    const pending = makeEvent('~sending', { ts: 80, isSending: true, txnId: 'local-1' });
+    events.splice(80, 0, pending);
+    const live = makeTimeline(events);
+    const { renderer, room, emit } = await renderRoom(live);
+    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 81 }));
+    const shown = getRenderedEventIds(renderer);
+    expect(shown[0]).toBe('$e40');
+    expect(shown.at(-1)).toBe('~sending');
+
+    act(() => {
+      removeFromTimeline(emit, room, live, pending);
+      Object.assign(pending, { getId: () => '$echo', isSending: () => false });
+      events.push(pending);
+      emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(getRenderedEventIds(renderer)).toEqual(shown.slice(0, -1));
+    act(() => renderer.unmount());
+  });
+
+  it.each([
+    { batched: false, atEdge: true },
+    { batched: true, atEdge: true },
+    { batched: true, atEdge: false },
+  ])(
+    'follows arrivals after the last row beyond a permalink disappears ($batched, $atEdge)',
+    async ({ batched, atEdge }) => {
+      const { isTimelineAtLiveEnd } = await vi.importActual<
+        typeof import('../../event-store/timeline/timelineScrollUtils')
+      >('../../event-store/timeline/timelineScrollUtils');
+      isTimelineAtLiveEndMock.mockImplementation(isTimelineAtLiveEnd);
+      const scrollElement = {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        scrollHeight: 2000,
+        clientHeight: 600,
+        scrollTop: 1400,
+        scrollTo: vi.fn(),
+        style: {},
+      };
       const events = makeEvents(230);
       const [target] = events.splice(29, 1);
       const live = makeTimeline(events);
@@ -389,13 +436,19 @@ describe('RoomTimeline rows that leave the room timeline', () => {
         events.splice(29, 0, target!);
         return live;
       });
-      const { renderer, room, emit } = await renderRoom(live, 'classic', { eventId: '$e29' });
+      const { renderer, room, emit } = await renderRoom(live, 'classic', {
+        eventId: '$e29',
+        scrollElement,
+      });
       expect(edges(renderer)).toEqual(['$e0', '$e228']);
       const remove = () => removeFromTimeline(emit, room, live, events[229]!);
       if (!batched) {
         act(remove);
         expect(edges(renderer)).toEqual(['$e0', '$e228']);
       }
+      const pin = roomTimelineVirtualizerState.scrollToIndexMock;
+      pin.mockClear();
+      if (!atEdge) scrollElement.scrollTop = 1100;
       const arrival = makeEvent('$arrival', { ts: 40 });
       act(() => {
         if (batched) remove();
@@ -403,6 +456,11 @@ describe('RoomTimeline rows that leave the room timeline', () => {
         emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
       });
       expect(edges(renderer)).toEqual(['$e0', '$arrival']);
+      if (atEdge) {
+        expect(pin).toHaveBeenCalledWith(roomTimelineVirtualizerState.lastOptions!.count - 1, {
+          align: 'end',
+        });
+      } else expect(pin).not.toHaveBeenCalled();
       act(() => renderer.unmount());
     }
   );

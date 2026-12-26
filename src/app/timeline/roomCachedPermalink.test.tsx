@@ -167,7 +167,7 @@ describe('opening a saved room permalink', () => {
         ...filters,
         mx,
         room,
-        roomTimelines: timeline.linkedTimelines,
+        roomTimeline: timeline,
         setTimeline,
         scrollRef,
         scrollToBottomRef,

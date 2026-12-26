@@ -630,7 +630,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     onStoreThreadSummary: props.onStoreThreadSummary,
     paginatingBackRef: roomPaginatingBackRef,
     room,
-    roomTimelines: timeline.linkedTimelines,
+    roomTimeline: timeline,
     scrollRef,
     scrollToBottomRef,
     setTimeline,
