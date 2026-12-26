@@ -2,14 +2,18 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import parse from 'html-react-parser';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { useRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
 import { renderLive } from '../rich-text/markdown/markdownCore';
 import { renderAttachmentSendContent } from './message-rendering/renderAttachmentSendContent';
 import { readThreadSelection, ThreadSelectionAction } from './ThreadSelectionAction';
+import { useTimelineSelectionRange } from './timelineSelection';
+import { useThreadTurnFolds } from './useThreadTurnFolds';
 
 const roomId = '!reading:example.org';
 const row = (
@@ -58,6 +62,104 @@ it('uses the last original event in render order, excluding sender and control t
     target: { threadId: '$owner', eventId: '$a-last' },
     text: 'Start here\n\nStreamed reply\nstill growing',
   });
+});
+
+it('preserves a quote across intermediate rows when the selected answer finishes streaming', async () => {
+  const viewerId = '@gardener:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: viewerId });
+  const room = new Room(roomId, mx, viewerId);
+  trustAgentsOfViewer(viewerId);
+  const message = (
+    id: string,
+    text: string,
+    status?: string,
+    sender = '@mindroom_ops:example.org'
+  ) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: roomId,
+      sender,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: text, 'io.mindroom.stream_status': status },
+    });
+  const prefix = [
+    message('$owner', 'Check the fern', undefined, viewerId),
+    message('$soil', 'Checking soil'),
+    message('$shade', 'Checking shade'),
+  ];
+  const streaming = [...prefix, message('$answer', 'The fern looks healthy.', 'streaming')];
+  const finished = [...prefix, message('$answer', 'The fern looks healthy.', 'completed')];
+
+  function Timeline({ events }: { events: MatrixEvent[] }) {
+    const scroll = useRef<HTMLDivElement>(null);
+    const inner = useRef<HTMLDivElement>(null);
+    const { view } = useThreadTurnFolds({
+      room,
+      threadId: '$owner',
+      events,
+      viewerId,
+      getContent: (event) => event.getContent(),
+      timelineSet: room.getUnfilteredTimelineSet(),
+      isSkipped: () => false,
+      isQuietMarker: () => false,
+      pinnedIds: new Set(),
+      selectionScroller: scroll.current,
+      backgroundState: undefined,
+    });
+    useTimelineSelectionRange({
+      innerRef: inner,
+      getScrollElement: () => scroll.current,
+      viewKey: '$owner',
+      count: events.length,
+      getItemKey: (index) => events[index]!.getId()!,
+      minSelectableIndex: 0,
+    });
+    return (
+      <div ref={scroll} data-testid="timeline">
+        <div ref={inner}>
+          {events.map((event, index) => {
+            const id = event.getId()!;
+            if (view.hiddenIds.has(id)) return null;
+            return (
+              <div key={id} data-index={index}>
+                {view.breaks.has(id) ? (
+                  <button type="button">Show earlier messages</button>
+                ) : (
+                  <article
+                    data-message-id={id}
+                    data-selection-event={id}
+                    data-selection-room={roomId}
+                    data-selection-thread="$owner"
+                  >
+                    <div data-find-searchable="body">{event.getContent().body}</div>
+                  </article>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  const { rerender } = render(<Timeline events={streaming} />);
+  const start = screen.getByText('Checking soil').firstChild!;
+  const end = screen.getByText('The fern looks healthy.').firstChild!;
+  await act(async () => {
+    select(start, end);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  rerender(<Timeline events={finished} />);
+  expect(readThreadSelection(screen.getByTestId('timeline'), roomId)).toMatchObject({
+    text: 'Checking soil\n\nChecking shade\n\nThe fern looks healthy.',
+    target: { threadId: '$owner', eventId: '$answer' },
+  });
+  await act(async () => {
+    document.getSelection()?.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  expect(screen.getByRole('button', { name: 'Show earlier messages' })).toBeTruthy();
+  expect(screen.queryByText('Checking soil')).toBeNull();
 });
 
 it('quotes the visible parts of a range spanning closed details and unrevealed spoilers', () => {

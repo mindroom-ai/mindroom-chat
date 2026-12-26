@@ -1036,6 +1036,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isSkipped: isTurnRowSkipped,
     isQuietMarker: isTurnQuietMarker,
     pinnedIds: pinnedRowIds,
+    selectionScroller: onAskOnTheSide ? scrollElement : undefined,
     backgroundState,
   });
   const closedBreakKeys = useMemo(
