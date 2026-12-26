@@ -8,10 +8,13 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { bounds, expectPageZoom } from '../helpers/hitAreas';
 import {
+  allowActiveRunsState,
   allowBackgroundJobsState,
   joinRoom,
   matrixFetch,
+  publishActiveRuns,
   redactEvent,
   registerAgentAccount,
   sendRoomMessage,
@@ -54,7 +57,7 @@ const threadUrl = (roomId: string, rootId: string) =>
 
 test.use({ viewport: { width: 1600, height: 900 }, colorScheme: 'light' });
 
-async function setup(page: Page, withProgress = false) {
+async function setup(page: Page, withProgress = false, prepare?: () => Promise<void>) {
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${homeserver}`);
   const nonce = Math.random().toString(36).slice(2, 9);
   const owner = await registerDisposableUser(`side_${nonce}`, password);
@@ -87,6 +90,7 @@ async function setup(page: Page, withProgress = false) {
   await expect(
     page.getByRole('button', { name: activeAccountButtonNamePattern }).first()
   ).toBeVisible({ timeout: 120_000 });
+  await prepare?.();
   await page.goto(threadUrl(roomId, rootId));
   await expect(body(parent(page), replyId)).toBeVisible({ timeout: 30_000 });
   return {
@@ -474,68 +478,76 @@ test('keeps an encrypted fork draft in memory until reload', async ({ page }) =>
   expect(await stored()).toContain('An ordinary follow-up');
 });
 
+async function setupScrollableThread(page: Page, prepare?: () => Promise<void>) {
+  const fixture = await setup(page, false, prepare);
+  let latest = fixture.replyId;
+  for (let n = 1; n <= 28; n += 1)
+    latest = await fixture.agentMessage(
+      replyTo(fixture.rootId, `Greenhouse note ${n}\nCheck the soil and water the ferns.`)
+    );
+  const thread = parent(page);
+  const scroller = thread.locator('[data-thread-count]').locator('xpath=../..');
+  await expect(body(thread, latest)).toBeInViewport();
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeGreaterThan(400);
+  const selectOlder = async () => {
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+    const older = body(thread, fixture.replyId);
+    await expect(older).toBeAttached();
+    await selectBody(older);
+  };
+  return { ...fixture, thread, latest, selectOlder };
+}
+
+async function expectSeparate(ask: Locator, jump: Locator, phone: boolean) {
+  const [a, j] = await Promise.all([ask.boundingBox(), jump.boundingBox()]);
+  if (!a || !j) throw new Error('Both controls must have hit areas');
+  const halfWidth = (box: typeof a) => Math.max(box.width, phone ? 44 : 0) / 2;
+  const halfHeight = (box: typeof a) => Math.max(box.height, phone ? 44 : 0) / 2;
+  const horizontal = Math.abs(a.x + a.width / 2 - (j.x + j.width / 2));
+  const vertical = Math.abs(a.y + a.height / 2 - (j.y + j.height / 2));
+  expect(
+    Math.max(horizontal - halfWidth(a) - halfWidth(j), vertical - halfHeight(a) - halfHeight(j)),
+    'the hit areas should not intersect'
+  ).toBeGreaterThanOrEqual(0);
+  if (phone) {
+    for (const control of [ask, jump]) {
+      expect(
+        await control.evaluate((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return [
+            [0, -21],
+            [0, 21],
+            [-21, 0],
+            [21, 0],
+          ].every(([dx, dy]) =>
+            button.contains(document.elementFromPoint(x + width / 2 + dx!, y + height / 2 + dy!))
+          );
+        }),
+        'the 44 px touch target must take its own hits'
+      ).toBe(true);
+    }
+  }
+}
+
 for (const phone of [false, true]) {
   test.describe(phone ? 'on a touch phone' : 'on desktop', () => {
     if (phone) test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     test('keeps Ask and Jump to Latest independently usable', async ({ page }) => {
       test.setTimeout(240_000);
-      const { owner, agent, roomId, rootId, replyId, agentMessage } = await setup(page);
-      let latest = replyId;
-      for (let n = 1; n <= 28; n += 1)
-        latest = await agentMessage(
-          replyTo(rootId, `Greenhouse note ${n}\nCheck the soil and water the ferns.`)
-        );
-      const thread = parent(page);
-      const scroller = thread.locator('[data-thread-count]').locator('xpath=../..');
+      const { owner, agent, roomId, rootId, replyId, thread, latest, selectOlder } =
+        await setupScrollableThread(page);
       const jump = thread.getByRole('button', { name: 'Jump to Latest', exact: true });
       const ask = action(page);
       const press = (control: Locator) => (phone ? control.tap() : control.click());
-      const selectOlder = async () => {
-        await selectBody(body(thread, replyId));
+      const showBoth = async () => {
+        await selectOlder();
         await expect(jump).toBeVisible();
         await expect(ask).toBeVisible();
       };
-      const separate = async () => {
-        const [a, j] = await Promise.all([ask.boundingBox(), jump.boundingBox()]);
-        if (!a || !j) throw new Error('Both controls must have hit areas');
-        const halfWidth = (box: typeof a) => Math.max(box.width, phone ? 44 : 0) / 2;
-        const halfHeight = (box: typeof a) => Math.max(box.height, phone ? 44 : 0) / 2;
-        const horizontal = Math.abs(a.x + a.width / 2 - (j.x + j.width / 2));
-        const vertical = Math.abs(a.y + a.height / 2 - (j.y + j.height / 2));
-        expect(
-          Math.max(
-            horizontal - halfWidth(a) - halfWidth(j),
-            vertical - halfHeight(a) - halfHeight(j)
-          ),
-          'the hit areas should not intersect'
-        ).toBeGreaterThanOrEqual(0);
-        if (phone) {
-          for (const control of [ask, jump]) {
-            expect(
-              await control.evaluate((button) => {
-                const { x, y, width, height } = button.getBoundingClientRect();
-                return [
-                  [0, -21],
-                  [0, 21],
-                  [-21, 0],
-                  [21, 0],
-                ].every(([dx, dy]) =>
-                  button.contains(
-                    document.elementFromPoint(x + width / 2 + dx!, y + height / 2 + dy!)
-                  )
-                );
-              }),
-              'the 44 px touch target must take its own hits'
-            ).toBe(true);
-          }
-        }
-      };
-      await expect(body(thread, latest)).toBeInViewport();
-      await expect
-        .poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight))
-        .toBeGreaterThan(400);
-      await selectOlder();
-      await separate();
+      await showBoth();
+      await expectSeparate(ask, jump, phone);
       const shots = process.env.ASK_SIDE_JUMP_SHOTS;
       if (shots) {
         const device = phone ? 'phone' : 'desktop';
@@ -549,6 +561,13 @@ for (const phone of [false, true]) {
       await expect(jump).toHaveCount(0);
       await expect(body(thread, latest)).toBeInViewport();
       expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
+
+      if (shots && !phone) {
+        await selectBody(body(thread, latest));
+        await expect(ask).toBeVisible();
+        await expect(jump).toHaveCount(0);
+        await page.screenshot({ path: join(shots, 'desktop-jump-hidden.png') });
+      }
 
       // Full-width jobs lift the jump control back into the center, including on a phone.
       await allowBackgroundJobsState(homeserver, owner.accessToken, roomId);
@@ -573,8 +592,8 @@ for (const phone of [false, true]) {
         }
       );
       await expect(thread.locator('[data-jobs-bar]')).toBeVisible();
-      await selectOlder();
-      await separate();
+      await showBoth();
+      await expectSeparate(ask, jump, phone);
       await press(ask);
       await expect(page).toHaveURL((url) => url.searchParams.get('forkAt') === replyId);
       await expect(composer(thread).locator('blockquote')).toHaveText(streamText);
@@ -582,8 +601,88 @@ for (const phone of [false, true]) {
   });
 }
 
+test.describe('on a 360px touch phone', () => {
+  test.use({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+  test('fits the long French Ask label at 150% Page Zoom', async ({ page }) => {
+    test.setTimeout(240_000);
+    const { thread, replyId, latest, selectOlder } = await setupScrollableThread(page, async () => {
+      await page.evaluate(() => {
+        localStorage.setItem('i18nextLng', 'fr');
+        const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+        localStorage.setItem('settings', JSON.stringify({ ...settings, pageZoom: 150 }));
+      });
+    });
+    await expectPageZoom(page, 150);
+    const ask = thread.getByRole('button', {
+      name: 'Poser une question dans un chat à côté',
+      exact: true,
+    });
+    const jump = thread.getByRole('button', { name: 'Accéder au plus récent', exact: true });
+    const area = thread.locator('[data-room-area]');
+    const showBoth = async () => {
+      await selectOlder();
+      await expect(jump).toBeVisible();
+      await expect(ask).toBeVisible();
+    };
+    await showBoth();
+    const pane = await bounds(area);
+    for (const control of [ask, jump]) {
+      const box = await bounds(control);
+      expect(box.left).toBeGreaterThanOrEqual(pane.left);
+      expect(box.right).toBeLessThanOrEqual(pane.right);
+      expect(box.top).toBeGreaterThanOrEqual(pane.top);
+      expect(box.bottom).toBeLessThanOrEqual(pane.bottom);
+    }
+    await expectSeparate(ask, jump, true);
+    const shots = process.env.ASK_SIDE_JUMP_SHOTS;
+    if (shots) await page.screenshot({ path: join(shots, 'phone-french-150.png') });
+    await jump.tap();
+    await expect(jump).toHaveCount(0);
+    await expect(body(thread, latest)).toBeInViewport();
+    await showBoth();
+    await ask.tap();
+    await expect(page).toHaveURL((url) => url.searchParams.get('forkAt') === replyId);
+    await expect(composer(thread).locator('blockquote')).toHaveText(streamText);
+  });
+});
+
 test.describe('on a touch phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test('leaves the typing dismiss touch target usable while Ask is shown', async ({ page }) => {
+    test.setTimeout(240_000);
+    const { owner, agent, roomId, rootId, thread, replyId } = await setupScrollableThread(page);
+    const roomPath = `/rooms/${encodeURIComponent(roomId)}`;
+    const agentPath = encodeURIComponent(agent.userId);
+    const put = (path: string, content: object) =>
+      matrixFetch(homeserver, path, {
+        method: 'PUT',
+        accessToken: agent.accessToken,
+        body: JSON.stringify(content),
+      });
+    await put(`/profile/${agentPath}/displayname`, { displayname: 'Helper' });
+    await allowActiveRunsState(homeserver, owner.accessToken, roomId);
+    await publishActiveRuns(homeserver, agent, roomId, [rootId]);
+    await put(`${roomPath}/typing/${agentPath}`, { typing: true, timeout: 120_000 });
+    const dismiss = thread.getByRole('button', { name: 'Drop Typing Status' });
+    await expect(dismiss).toBeVisible();
+    await selectBody(body(thread, replyId));
+    await expect(action(page)).toBeVisible();
+    await expect(thread.getByRole('button', { name: 'Jump to Latest', exact: true })).toBeVisible();
+    const editor = thread.locator('[data-footer-of="thread"] [data-editor-layout]').locator('..');
+    const { top } = await bounds(editor);
+    const point = await dismiss.evaluate((button, y) => {
+      const { left, width } = button.getBoundingClientRect();
+      const x = left + width / 2;
+      return { x, y, ownsHit: button.contains(document.elementFromPoint(x, y)) };
+    }, top - 43);
+    expect(point.ownsHit, 'the top of the typing dismiss target should take its own tap').toBe(
+      true
+    );
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(dismiss).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
+  });
+
   for (const colorScheme of ['light', 'dark'] as const) {
     test(`taps the docked action after native selection clears (${colorScheme})`, async ({
       page,

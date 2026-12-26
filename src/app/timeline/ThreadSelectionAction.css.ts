@@ -1,5 +1,8 @@
 import { style } from '@vanilla-extract/css';
 import { config } from 'folds';
+import { composerGutter, footerInset } from '../ui/styles/RoomOverlay.css';
+import { MIN_TARGET } from '../ui/styles/touchTarget';
+import { FloatingAction } from './RoomTimeline.css';
 
 export const Docked = style({
   position: 'absolute',
@@ -8,7 +11,12 @@ export const Docked = style({
   display: 'flex',
   justifyContent: 'center',
   insetInline: 0,
-  insetBlockEnd: `calc(var(--room-footer-height, 0px) + ${config.space.S200})`,
+  paddingInline: composerGutter,
+  // Reserve Jump's highest lane, even when Jump is hidden or shares the dock row.
+  insetBlockEnd: `calc(${footerInset} + ${config.space.S400} + max(${MIN_TARGET}, 2.5rem) + ${config.space.S200})`,
 });
 
-export const Action = style({ pointerEvents: 'auto' });
+export const Action = style([
+  FloatingAction,
+  { selectors: { '&&&': { whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'start' } } },
+]);
