@@ -432,7 +432,6 @@ function RoomContent() {
     setDesktopAccessModal({ roomId });
   }, [roomId, setDesktopAccessModal]);
 
-  const location = useLocation();
   const origin = useSecondThreadOrigin(client, roomId, threadId);
   const overviewOrigin = origin?.overview;
   const startFork = useStartThreadFork(room);

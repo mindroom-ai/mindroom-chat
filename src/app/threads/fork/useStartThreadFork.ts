@@ -10,6 +10,8 @@ import {
   type RoomThreadExitTarget,
 } from '../../routes/roomNavigateState';
 
+type ForkOverviewOrigin = Omit<RoomThreadExitTarget, 'roomId' | 'threadId'>;
+
 /**
  * Opens a fork draft at `ref` in `targetRoomId ?? room.roomId`:
  * - Same-room (`sourceRoomId === destRoomId`): `?threadId=<thread>&forkAt=<event>` with the event
@@ -20,10 +22,10 @@ import {
  */
 export const useStartThreadFork = (
   room: Room
-): ((ref: ThreadForkRef, targetRoomId?: string, overviewOrigin?: RoomThreadExitTarget) => void) => {
+): ((ref: ThreadForkRef, targetRoomId?: string, overviewOrigin?: ForkOverviewOrigin) => void) => {
   const { navigatePath, roomPath } = useRoomNavigate();
   return useCallback(
-    (ref: ThreadForkRef, targetRoomId?: string, overviewOrigin?: RoomThreadExitTarget) => {
+    (ref: ThreadForkRef, targetRoomId?: string, overviewOrigin?: ForkOverviewOrigin) => {
       const sourceRoomId = ref.roomId ?? room.roomId;
       const destRoomId = targetRoomId ?? room.roomId;
       const isCrossRoom = sourceRoomId !== destRoomId;
