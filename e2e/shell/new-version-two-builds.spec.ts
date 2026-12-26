@@ -189,19 +189,28 @@ const onWebKitPhone = async (origin: string, check: (page: Page) => Promise<void
   }
 };
 
+const onChromium = async (
+  browser: Browser,
+  origin: string,
+  check: (page: Page) => Promise<void>
+) => {
+  const context = await browser.newContext({ baseURL: origin });
+  try {
+    await check(await context.newPage());
+  } finally {
+    await context.close();
+  }
+};
+
 const withChromiumDeployment = (
   browser: Browser,
   run: (page: Page, deploy: () => void) => Promise<void>,
   options?: Parameters<typeof serveBuild>[1]
 ) =>
-  withDeployment(async (origin, deploy) => {
-    const context = await browser.newContext({ baseURL: origin });
-    try {
-      await run(await context.newPage(), deploy);
-    } finally {
-      await context.close();
-    }
-  }, options);
+  withDeployment(
+    (origin, deploy) => onChromium(browser, origin, (page) => run(page, deploy)),
+    options
+  );
 
 const checkForDeployment = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -234,18 +243,21 @@ test('a page the previous worker serves after a deployment offers the next build
   );
 });
 
-for (const held of ['install', 'sw.js'] as const) {
-  test(`Reload reaches the server while the new worker's ${held} stalls (Chromium)`, async ({
-    browser,
-  }) => {
-    test.setTimeout(120_000);
-    let deployed = false;
-    let sawStall = false;
-    await withChromiumDeployment(
-      browser,
-      async (page, deploy) => {
+type Held = 'install' | 'sw.js';
+
+/** Reload works while the second build's worker cannot finish: its files or its script never arrive. */
+const reloadsPastStalledWorker = async (
+  held: Held,
+  name: string,
+  onPage: (origin: string, check: (page: Page) => Promise<void>) => Promise<void>
+) => {
+  let deployed = false;
+  let sawStall = false;
+  await withDeployment(
+    (origin, deploy) =>
+      onPage(origin, async (page) => {
         await page.clock.install();
-        await deployToOpenPage(page, `stalled-${held.replace('.', '-')}`, () => {
+        await deployToOpenPage(page, `${name}-stalled-${held.replace('.', '-')}`, () => {
           deploy();
           deployed = true;
         });
@@ -265,20 +277,36 @@ for (const held of ['install', 'sw.js'] as const) {
         await expect.poll(() => runningEntry(page)).toBe(entryOf(second!));
         await expectSignedIn(page);
         expect(await controllerScript(page)).toContain(firstVersion);
+      }),
+    {
+      intercept: (request, _response, url) => {
+        if (!deployed) return false;
+        const stall =
+          held === 'sw.js'
+            ? url.pathname === '/sw.js'
+            : url.pathname.startsWith('/assets/') &&
+              (request.headers.referer ?? '').includes('/sw.js?');
+        sawStall ||= stall;
+        return stall;
       },
-      {
-        intercept: (request, _response, url) => {
-          if (!deployed) return false;
-          const stall =
-            held === 'sw.js'
-              ? url.pathname === '/sw.js'
-              : url.pathname.startsWith('/assets/') &&
-                (request.headers.referer ?? '').includes('/sw.js?');
-          sawStall ||= stall;
-          return stall;
-        },
-      }
+    }
+  );
+};
+
+for (const held of ['install', 'sw.js'] as const) {
+  test(`Reload reaches the server while the new worker's ${held} stalls (Chromium)`, async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    await reloadsPastStalledWorker(held, 'chromium', (origin, check) =>
+      onChromium(browser, origin, check)
     );
+  });
+
+  test(`Reload reaches the server while the new worker's ${held} stalls (WebKit phone)`, async () => {
+    test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+    test.setTimeout(120_000);
+    await reloadsPastStalledWorker(held, 'webkit', onWebKitPhone);
   });
 }
 
