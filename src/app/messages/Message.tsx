@@ -332,7 +332,12 @@ type MessageAppearance = {
 };
 
 /** The original event represented by a selectable message body (not its edit or display group). */
-export type MessageSelectionSource = { roomId: string; threadId: string; eventId: string };
+export type MessageSelectionSource = {
+  roomId: string;
+  threadId: string;
+  eventId: string;
+  editId?: string;
+};
 
 export type MessageProps = MessageSubject &
   MessageAbilities &
@@ -1611,6 +1616,7 @@ export function Message({
         data-selection-room={selectionSource?.roomId}
         data-selection-thread={selectionSource?.threadId}
         data-selection-event={selectionSource?.eventId}
+        data-selection-edit={selectionSource?.editId}
         {...props}
       >
         {floatingToolbar && options}

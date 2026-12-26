@@ -10,7 +10,6 @@ import { getPasteAttachmentFile } from '../../matrix/protocol/pasteAttachmentMar
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { getMediaCaption } from '../../messages/content/bodyUrls';
-import type { MessageSelectionSource } from '../../messages/Message';
 import {
   hasTextFilePreview,
   readImageAttachment,
@@ -32,7 +31,6 @@ type Attachment = {
   after: ReactNode;
   shownInCaption: boolean;
   plain: boolean;
-  selectionSource?: MessageSelectionSource;
 };
 
 const MAX_TILES = 4;
@@ -103,13 +101,7 @@ export function AttachmentSendFiles({
     if (items.length === 1)
       return (
         (!first.shownInCaption || first.after) && (
-          <div
-            key={first.id}
-            className={css.file}
-            data-selection-room={first.selectionSource?.roomId}
-            data-selection-thread={first.selectionSource?.threadId}
-            data-selection-event={first.selectionSource?.eventId}
-          >
+          <div key={first.id} className={css.file}>
             {!first.shownInCaption && first.body(true)}
             {first.after}
           </div>

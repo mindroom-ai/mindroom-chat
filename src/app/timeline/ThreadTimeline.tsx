@@ -1900,7 +1900,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           key={viewKey}
           scroller={scrollElement}
           room={room}
-          phone={phone}
           onAsk={onAskOnTheSide}
         />
       )}

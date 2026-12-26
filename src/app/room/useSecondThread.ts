@@ -90,7 +90,7 @@ export const useSecondThreadOrigin = (
     roomId,
     sessionId,
     { action, replace: true }
-  )?.overview;
+  );
 };
 
 /** The live pick follows its scope across hosts, even if storage is unavailable. Only identities persist. */

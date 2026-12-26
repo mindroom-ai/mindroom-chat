@@ -27,8 +27,6 @@ import { useInert } from '../lib/hooks/useInert';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
-import { resolveRecordedOverviewOrigin } from '../navigation/threadNavigation';
-import { getActiveSession } from '../matrix/session/sessions';
 import { useStartThreadFork } from '../threads/fork/useStartThreadFork';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
@@ -435,7 +433,8 @@ function RoomContent() {
   }, [roomId, setDesktopAccessModal]);
 
   const location = useLocation();
-  const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
+  const origin = useSecondThreadOrigin(client, roomId, threadId);
+  const overviewOrigin = origin?.overview;
   const startFork = useStartThreadFork(room);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
@@ -901,14 +900,11 @@ function RoomContent() {
     const keep = !sideRoom && secondFits ? keepMain : undefined;
     const openFork = () => {
       // Only a kept conversation needs its overview pane scope through the first send.
-      const origin =
-        overviewOrigin && (keep || sideRoom)
-          ? resolveRecordedOverviewOrigin(
-              { mx: client, location, currentThreadId: threadId },
-              getActiveSession()?.sessionId
-            )?.target
-          : undefined;
-      startFork({ ...ref, roomId: destination }, destination, origin);
+      startFork(
+        { ...ref, roomId: destination },
+        destination,
+        keep || sideRoom ? origin?.target : undefined
+      );
     };
     if (keep) keep(openFork);
     else openFork();

@@ -9,7 +9,6 @@ import {
 } from '../../matrix/room';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import type { MessageSelectionSource } from '../../messages/Message';
-import { getMediaCaption } from '../../messages/content/bodyUrls';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { readFileName } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
@@ -119,12 +118,11 @@ export const renderAttachmentSendContent = ({
       </>
     );
     const plain = !edited && !editWarning && !sendState.status && !shownInCaption;
-    const selectionSource =
-      event === group.caption || getMediaCaption(content) ? getSelectionSource?.(event) : undefined;
-    return { event, id, content, body, edit, after, shownInCaption, plain, selectionSource };
+    return { event, id, content, body, edit, after, shownInCaption, plain };
   });
   const caption = members.find((member) => member.event === group.caption);
   const files = members.filter((member) => member.event !== group.caption);
+  const selectionSource = caption && getSelectionSource?.(caption.event);
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;
@@ -147,9 +145,10 @@ export const renderAttachmentSendContent = ({
     <div className={css.content}>
       {caption && (
         <div
-          data-selection-room={caption.selectionSource?.roomId}
-          data-selection-thread={caption.selectionSource?.threadId}
-          data-selection-event={caption.selectionSource?.eventId}
+          data-selection-room={selectionSource?.roomId}
+          data-selection-thread={selectionSource?.threadId}
+          data-selection-event={selectionSource?.eventId}
+          data-selection-edit={caption.edit?.getId()}
         >
           <PasteAttachmentsContext
             value={

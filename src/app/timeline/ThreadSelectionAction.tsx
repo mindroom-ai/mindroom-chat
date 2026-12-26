@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
@@ -6,7 +6,6 @@ import type { ThreadForkRef } from '../event-store/threads/threadFork';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { getEditedEvent } from '../matrix/room';
 import { ForkIcon } from '../messages/ForkIcon';
 import { Chip } from '../ui/glass/GlassPrimitives';
 import { floatingChipSurface } from '../ui/glass/Surface.css';
@@ -17,7 +16,7 @@ import * as css from './ThreadSelectionAction.css';
 const MESSAGE_TEXT = '[data-find-searchable="body"], [data-find-searchable="caption"]';
 const ROW = '[data-selection-thread]';
 const EXCLUDED =
-  '[inert], [hidden], [aria-hidden="true"], [data-slate-editor], [data-find-ignore], button, [data-mx-spoiler][aria-pressed="true"]';
+  '[inert], [hidden], [aria-hidden="true"], [data-find-ignore], button, [data-mx-spoiler][aria-pressed="true"]';
 const CLOSED_DETAILS = 'details:not([open])';
 const elementOf = (node: Node | null) =>
   node instanceof Element ? node : node && node.parentElement;
@@ -109,7 +108,12 @@ export function readThreadSelection(
     fragment.querySelectorAll(EXCLUDED).forEach((element) => element.remove());
     const text = quoteText(fragment).trim();
     if (!text) continue;
-    const { selectionEvent: eventId, selectionThread: threadId, selectionRoom } = row.dataset;
+    const {
+      selectionEvent: eventId,
+      selectionEdit,
+      selectionThread: threadId,
+      selectionRoom,
+    } = row.dataset;
     if (
       selectionRoom !== roomId ||
       !isConfirmedMatrixEventId(threadId) ||
@@ -121,31 +125,10 @@ export function readThreadSelection(
       target = { threadId, eventId };
       sources.add(eventId);
     }
+    if (selectionEdit) sources.add(selectionEdit);
     fragments.push(text);
   }
   return target ? { target, text: fragments.join('\n\n'), sources, range, selection } : undefined;
-}
-
-function floatingStyle(
-  range: Range,
-  scroller: HTMLElement,
-  area: HTMLElement
-): CSSProperties | undefined {
-  const visible = scroller.getBoundingClientRect();
-  const line = Array.from(range.getClientRects()).find(
-    (rect) => rect.bottom > visible.top && rect.top < visible.bottom && rect.width > 0
-  );
-  if (!line) return undefined;
-  const bounds = area.getBoundingClientRect();
-  // The holder spans the pane; constrain the translated center without estimating text width.
-  const center = (line.left + line.right) / 2 - bounds.left;
-  const width = Math.min(bounds.width, 220);
-  const left = Math.max(0, Math.min(bounds.width - width, center - width / 2));
-  const rtl = area.ownerDocument.defaultView?.getComputedStyle(area).direction === 'rtl';
-  const inline = { insetInlineStart: rtl ? bounds.width - width - left : left, inlineSize: width };
-  return line.top - visible.top > 50
-    ? { ...inline, insetBlockEnd: bounds.bottom - line.top + 6 }
-    : { ...inline, insetBlockStart: line.bottom - bounds.top + 6 };
 }
 
 type AskSelection = {
@@ -153,18 +136,15 @@ type AskSelection = {
   text: string;
   sources: Set<string>;
   selection: Selection;
-  position?: CSSProperties;
 };
 
 export function ThreadSelectionAction({
   scroller,
   room,
-  phone,
   onAsk,
 }: {
   scroller: HTMLElement;
   room: Room;
-  phone: boolean;
   onAsk: (target: ThreadForkRef, selectedText: string) => void;
 }) {
   const { t } = useTranslation();
@@ -179,7 +159,6 @@ export function ThreadSelectionAction({
     const { signal } = controller;
     const capture = { capture: true, signal };
     let previous: Range | undefined;
-    let touch = phone;
     let dragging = false;
     let keyboardMove = false;
     let frame = 0;
@@ -204,19 +183,7 @@ export function ThreadSelectionAction({
       }
       const { range, ...quote } = picked;
       previous = range;
-      for (const id of Array.from(quote.sources)) {
-        const event = room.findEventById(id);
-        const edit =
-          event &&
-          getEditedEvent(
-            id,
-            event,
-            event.getThread()?.timelineSet ?? room.getUnfilteredTimelineSet()
-          );
-        const editId = edit?.getId();
-        if (editId) quote.sources.add(editId);
-      }
-      setAction({ ...quote, position: touch ? undefined : floatingStyle(range, scroller, area) });
+      setAction(quote);
     };
     const schedule = () => {
       if (!frame) frame = win.requestAnimationFrame(settle);
@@ -225,8 +192,7 @@ export function ThreadSelectionAction({
       if (!(event.target instanceof Node) || button.current?.contains(event.target)) return;
       dismiss();
       if (!scroller.contains(event.target)) return;
-      touch = phone || event.pointerType !== 'mouse';
-      dragging = !touch && event.button === 0;
+      dragging = event.pointerType === 'mouse' && event.button === 0;
     };
     const release = () => {
       if (dragging) schedule();
@@ -244,32 +210,16 @@ export function ThreadSelectionAction({
     for (const type of ['pointerup', 'pointercancel']) doc.addEventListener(type, release, capture);
     doc.addEventListener('keydown', keyDown, capture);
 
-    // After scrolling or changing the rendered rows, dock rather than float over another row.
-    const dock = () =>
-      setAction((current) => (current?.position ? { ...current, position: undefined } : current));
-    const edits = new MutationObserver(dock);
-    edits.observe(scroller, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributeFilter: ['hidden', 'open'],
-    });
-    scroller.addEventListener('scroll', dock, { signal, passive: true });
-    win.addEventListener('resize', dock, { signal });
     return () => {
       win.cancelAnimationFrame(frame);
       controller.abort();
-      edits.disconnect();
     };
-  }, [area, phone, room, scroller]);
+  }, [area, room, scroller]);
 
   if (!area || !action) return null;
   // Mount beside the rows so Tab reaches the action before the composer takes the selection.
   return (
-    <div
-      className={action.position ? css.Anchor : `${css.Anchor} ${css.Docked}`}
-      style={action.position}
-    >
+    <div className={css.Docked}>
       <Chip
         ref={button}
         className={`${css.Action} ${floatingChipSurface()}`}

@@ -893,11 +893,12 @@ export const useTimelineMessageFeature = ({
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const selectionThreadId =
         selectionEnabled && !historicalActivity && !shelved ? rowThreadId : undefined;
-      const selectionSourceFor = (original: MatrixEvent, owner: string) => {
+      const selectionSourceFor = (original: MatrixEvent, owner: string, edit?: MatrixEvent) => {
         const target = forkTargetFor(original, room.roomId);
         return {
           roomId: eventRoom.roomId,
           threadId: owner,
+          editId: edit?.getId(),
           eventId:
             forksAnswered &&
             !original.isSending() &&
@@ -1116,7 +1117,7 @@ export const useTimelineMessageFeature = ({
             }
             selectionSource={
               selectionThreadId && !hidden && !attachmentSend
-                ? selectionSourceFor(event, selectionThreadId)
+                ? selectionSourceFor(event, selectionThreadId, editedEvent)
                 : undefined
             }
             resolvedMessageContent={content}

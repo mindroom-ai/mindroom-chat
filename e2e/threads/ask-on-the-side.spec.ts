@@ -200,10 +200,21 @@ test('keeps the quote through an automatic fold and a keyboard close', async ({ 
   await expect(composer(parent(page)).locator('blockquote')).toHaveText(progress[0]!);
 });
 
-test('does not quote a redacted message', async ({ page }) => {
+test('does not quote a redacted edit or original message', async ({ page }) => {
   test.setTimeout(240_000);
-  const { replyId, redact } = await setup(page);
+  const { replyId, agentMessage, redact } = await setup(page);
   const reply = body(parent(page), replyId);
+  const edited = 'The fern needs afternoon shade.';
+  const editId = await agentMessage(edit(replyId, edited));
+  await expect(reply).toHaveText(edited);
+  await selectBody(reply);
+  await expect(action(page)).toBeVisible();
+  await redact(editId);
+  await expect(reply).toHaveText(streamText);
+  await action(page).click({ timeout: 10_000 });
+  await expect(action(page)).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has('forkAt')).toBe(false);
+
   await selectBody(reply);
   await expect(action(page)).toBeVisible();
   await redact(replyId);

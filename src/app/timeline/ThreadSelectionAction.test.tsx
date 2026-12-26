@@ -159,7 +159,7 @@ it('folds a finished turn and keeps its quote even after closing the reopened tu
             })}
           </div>
         </div>
-        {scroll && <ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />}
+        {scroll && <ThreadSelectionAction scroller={scroll} room={room} onAsk={onAsk} />}
       </div>
     );
   }
@@ -285,51 +285,57 @@ it.each([false, true])(
   }
 );
 
-it('uses the individual media event for a caption in a grouped send', () => {
-  const userId = '@reader:example.org';
-  const mx = createClient({ baseUrl: 'https://example.org', userId });
-  const room = new Room(roomId, mx, userId);
-  const media = (id: string, body: string) =>
-    new MatrixEvent({
-      event_id: id,
-      room_id: roomId,
-      sender: userId,
-      type: 'm.room.message',
-      content: { msgtype: 'm.file', body, filename: 'map.pdf', url: 'mxc://example.org/map' },
+it.each([false, true])(
+  'marks only the primary caption of a grouped send (primary: %s)',
+  (primary) => {
+    const userId = '@reader:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room(roomId, mx, userId);
+    const media = (id: string, body: string) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        sender: userId,
+        type: 'm.room.message',
+        content: { msgtype: 'm.file', body, filename: 'map.pdf', url: 'mxc://example.org/map' },
+      });
+    const anchor = media('$anchor', 'map.pdf');
+    const captioned = media('$captioned', 'The orchard trail');
+    const { node } = renderAttachmentSendContent({
+      group: { anchor, caption: primary ? captioned : undefined, members: [anchor, captioned] },
+      getSelectionSource: (event) => ({ roomId, threadId: '$owner', eventId: event.getId()! }),
+      room,
+      timelineSet: room.getUnfilteredTimelineSet(),
+      template: {
+        displayName: 'Reader',
+        msgType: 'm.file',
+        ts: 1,
+        getContent: <T,>() => anchor.getContent<T>(),
+        htmlReactParserOptions: {},
+        linkifyOpts: {},
+      },
+      CaptionContent: RenderMessageContent,
+      pasteAttachments: undefined,
+      liveExpansionIds: new Set(),
+      consumeLiveExpansion: () => undefined,
+      isAgentReply: false,
     });
-  const anchor = media('$anchor', 'map.pdf');
-  const captioned = media('$captioned', 'The orchard trail');
-  const { node } = renderAttachmentSendContent({
-    group: { anchor, caption: undefined, members: [anchor, captioned] },
-    getSelectionSource: (event) => ({ roomId, threadId: '$owner', eventId: event.getId()! }),
-    room,
-    timelineSet: room.getUnfilteredTimelineSet(),
-    template: {
-      displayName: 'Reader',
-      msgType: 'm.file',
-      ts: 1,
-      getContent: <T,>() => anchor.getContent<T>(),
-      htmlReactParserOptions: {},
-      linkifyOpts: {},
-    },
-    CaptionContent: RenderMessageContent,
-    pasteAttachments: undefined,
-    liveExpansionIds: new Set(),
-    consumeLiveExpansion: () => undefined,
-    isAgentReply: false,
-  });
-  const { container } = render(
-    <MatrixClientProvider value={mx}>
-      <ClientConfigProvider value={{}}>{node}</ClientConfigProvider>
-    </MatrixClientProvider>
-  );
-  const text = screen.getByText('The orchard trail').firstChild!;
-  select(text, text);
-  expect(readThreadSelection(container, roomId)).toMatchObject({
-    target: { threadId: '$owner', eventId: '$captioned' },
-    text: 'The orchard trail',
-  });
-});
+    const { container } = render(
+      <MatrixClientProvider value={mx}>
+        <ClientConfigProvider value={{}}>{node}</ClientConfigProvider>
+      </MatrixClientProvider>
+    );
+    const text = screen.getByText('The orchard trail').firstChild!;
+    select(text, text);
+    const selection = readThreadSelection(container, roomId);
+    if (primary)
+      expect(selection).toMatchObject({
+        target: { threadId: '$owner', eventId: '$captioned' },
+        text: 'The orchard trail',
+      });
+    else expect(selection).toBeUndefined();
+  }
+);
 
 it.each(['', '~pending'])('skips a local echo (%s) as the cutoff but quotes its text', (id) => {
   const scroll = scroller(row('$owner', '$reply', 'Server reply'), row('$owner', id, 'My note'));
@@ -357,7 +363,7 @@ it.each([
 it('keeps the settled quote across a streaming text replacement', async () => {
   const scroll = scroller(row('$owner', '$reply', 'First frame'));
   const onAsk = vi.fn();
-  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
+  render(<ThreadSelectionAction scroller={scroll} room={room} onAsk={onAsk} />);
   const [body] = bodies(scroll);
   select(body!.firstChild!, body!.firstChild!);
   selectionChanged();
@@ -377,7 +383,7 @@ it('keeps the settled quote across a streaming text replacement', async () => {
 it('accepts a docked tap after the browser clears the selection before activation', async () => {
   const scroll = scroller(row('$owner', '$reply', 'Selected text'));
   const onAsk = vi.fn();
-  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
+  render(<ThreadSelectionAction scroller={scroll} room={room} onAsk={onAsk} />);
   const text = bodies(scroll)[0]!.firstChild!;
   select(text, text);
   selectionChanged();
@@ -398,7 +404,7 @@ it.each(['outside press', 'Escape', 'ArrowLeft', 'thread exit'])(
   async (input) => {
     const scroll = scroller(row('$owner', '$reply', 'Selected text'));
     const { rerender } = render(
-      <ThreadSelectionAction scroller={scroll} room={room} phone onAsk={vi.fn()} />
+      <ThreadSelectionAction scroller={scroll} room={room} onAsk={vi.fn()} />
     );
     const text = bodies(scroll)[0]!.firstChild!;
     select(text, text);
@@ -425,7 +431,7 @@ it('replaces the quote when a new selection settles', async () => {
   );
   const [before, after] = bodies(scroll).map((body) => body.firstChild!);
   const onAsk = vi.fn();
-  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
+  render(<ThreadSelectionAction scroller={scroll} room={room} onAsk={onAsk} />);
   select(before!, before!);
   selectionChanged();
   await askButton();
@@ -476,7 +482,7 @@ it('leaves the native selection and link alone until the docked action is presse
     row('$owner', '$reply', '<a href="https://example.org">Selected text</a>')
   );
   const onAsk = vi.fn();
-  render(<ThreadSelectionAction scroller={scroll} room={room} phone onAsk={onAsk} />);
+  render(<ThreadSelectionAction scroller={scroll} room={room} onAsk={onAsk} />);
   expect(screen.queryByRole('button', { name: 'Ask on the side' })).toBeNull();
   const text = scroll.querySelector('a')!.firstChild!;
   select(text, text);
@@ -501,12 +507,7 @@ it('does not clear the selection if an accepted ask has moved it to the composer
   const composer = area.appendChild(document.createElement('div'));
   const draft = composer.appendChild(document.createTextNode('Draft'));
   render(
-    <ThreadSelectionAction
-      scroller={scroll}
-      room={room}
-      phone
-      onAsk={() => select(draft, draft)}
-    />,
+    <ThreadSelectionAction scroller={scroll} room={room} onAsk={() => select(draft, draft)} />,
     { container: slot }
   );
   const text = bodies(scroll)[0]!.firstChild!;
