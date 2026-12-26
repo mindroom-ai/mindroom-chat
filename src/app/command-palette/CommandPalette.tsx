@@ -96,7 +96,7 @@ type Snapshot = {
   messagesFirst?: boolean;
 };
 const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {} };
-type OpenPage = { id: CommandPalettePageId; query: string; snapshot: Snapshot };
+type OpenPage = { id: CommandPalettePageId; query: string; cursor: Cursor };
 const PAGE_LIMIT = 50;
 
 const isPhrase = (item: ExecutableCommandPaletteItem) =>
@@ -319,7 +319,7 @@ export function CommandPalette({
   const messages = useMessages(query, !page && (tab === 'all' || tab === 'messages'), parsed);
   const recall = useRecall(
     query,
-    !page && !chatStart && (tab === 'all' || tab === 'messages' || tab === 'threads'),
+    !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
     tab === 'threads',
     parsed
   );
@@ -346,7 +346,7 @@ export function CommandPalette({
       shown,
       ranked,
       limit,
-      (row) => !cursor.interacted && isPhrase(row),
+      (row) => (!cursor.interacted && isPhrase(row) ? (row.recallRank?.tier ?? 0) : 0),
       grow
     );
     const ids = rows.map((row) => row.id);
@@ -466,7 +466,7 @@ export function CommandPalette({
       ? rowIds.indexOf(cursor.id)
       : getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index);
   const selectedItem = visibleItems[selectedIndex];
-  const target = cursor.id ?? selectedItem?.id;
+  const target = cursor.id ?? (selectedItem?.kind === 'search-page' ? undefined : selectedItem?.id);
   const index = selectedIndex < 0 ? cursor.index : selectedIndex;
   if (
     pin &&
@@ -535,7 +535,7 @@ export function CommandPalette({
   /** Opens a page with its choice in effect highlighted, keeping the text and `row` for Back. */
   const openPage = (id: CommandPalettePageId, row: Cursor) => {
     const current = source.pages[id].items.find((choice) => choice.current === true);
-    setPage({ id, query, snapshot: { ...snapshot, cursor: row } });
+    setPage({ id, query, cursor: row });
     setQuery('');
     // Without a choice in effect, the index puts the highlight on the first one.
     setSnapshot({ ...emptySnapshot, cursor: { id: current?.id, index: 0 } });
@@ -547,7 +547,7 @@ export function CommandPalette({
   const goBack = () => {
     if (!page) return;
     setQuery(page.query);
-    setSnapshot(page.snapshot);
+    setSnapshot({ ...emptySnapshot, cursor: page.cursor });
     setPage(undefined);
     navigatingRef.current = false;
   };

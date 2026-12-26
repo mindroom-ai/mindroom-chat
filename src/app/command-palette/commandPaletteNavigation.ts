@@ -80,7 +80,7 @@ export const holdPaletteRows = <T extends { id: string }>(
   shownIds: readonly string[],
   ranked: readonly T[],
   limit: number,
-  leads: (row: T) => boolean,
+  leadTier: (row: T) => number,
   canGrow = true
 ): T[] => {
   const positions = new Map(shownIds.map((id, i) => [id, i]));
@@ -90,11 +90,14 @@ export const holdPaletteRows = <T extends { id: string }>(
   for (const row of ranked) {
     const at = positions.get(row.id);
     if (at !== undefined) kept[at] = row;
-    else if (canGrow) (leads(row) ? lead : tail).push(row);
+    else if (canGrow) (leadTier(row) ? lead : tail).push(row);
   }
   const rows = kept.filter(Boolean);
-  const at = rows.findIndex((row) => !leads(row));
-  const insert = at < 0 ? rows.length : at;
-  rows.splice(insert, 0, ...lead.slice(0, Math.max(0, limit - insert)));
+  for (const row of lead) {
+    const tier = leadTier(row);
+    const at = rows.findIndex((shown) => leadTier(shown) < tier);
+    const insert = at < 0 ? rows.length : at;
+    if (insert < limit) rows.splice(insert, 0, row);
+  }
   return [...rows, ...tail.slice(0, Math.max(0, limit - rows.length))];
 };

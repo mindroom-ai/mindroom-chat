@@ -290,7 +290,14 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (_text, enab
       const info = entry?.threadRecord.presentation.summaryInfo;
       const title =
         rootId && key
-          ? resolveSearchThreadTitle(room, rootHits.get(key), rootId, summaries, info)
+          ? resolveSearchThreadTitle(
+              room,
+              rootHits.get(key),
+              rootId,
+              summaries,
+              info,
+              isTitle ? event : undefined
+            )
           : '';
       const { mainEventId: id } = target;
       const openTarget: SearchResultOpenTarget = rootId

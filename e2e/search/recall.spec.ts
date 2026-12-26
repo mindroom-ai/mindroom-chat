@@ -166,7 +166,7 @@ test.describe('phone', () => {
 });
 
 for (const tab of ['All', 'Messages'] as const) {
-  test(`server-only phrase ranks above downloaded history and opens the exact event on ${tab}`, async ({
+  test(`server-only phrase ranks above downloaded history and opens the exact event on ${tab} @webkit`, async ({
     page,
   }) => {
     const exact = recallEvent('$server_phrase', 'The blue spark appeared by the pier.', 5);
@@ -218,7 +218,7 @@ for (const tab of ['All', 'Messages'] as const) {
     }
   });
 
-  test(`resting mouse and Enter stay on their message through index and vector blocks on ${tab}`, async ({
+  test(`resting mouse and Enter stay on their message through index and vector blocks on ${tab} @webkit`, async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -256,10 +256,10 @@ for (const tab of ['All', 'Messages'] as const) {
     const query = 'blue spark';
     const kept = recallEvent('$kept', 'A spark behind some blue glass.', 50);
     const under = recallEvent('$under', 'A spark in the blue display.', 51);
-    const newest = recallEvent('$newest', 'The blue spark appeared later.', 100);
     const fill = Array.from({ length: 265 }, (_, i) =>
       recallEvent(`$background_${i}`, `Sample background entry ${i}`, i)
     );
+    const newest = recallEvent('$newest', 'The blue spark appeared later.', fill.length);
     const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under, ...fill] });
     try {
       const endpoint = await fixture.provider(false);
@@ -275,6 +275,9 @@ for (const tab of ['All', 'Messages'] as const) {
           { timeout: 60_000 }
         )
         .toBeGreaterThan(256);
+      // Closing Storage opened Home, so return to the room before checking its timeline.
+      await page.getByRole('link', { name: 'Project archive', exact: true }).click();
+      await expect(roomMoreOptions(page)).toBeVisible();
       const palette = await findInHistory(page, query, false, tab);
       const messages = palette.getByRole('group', { name: 'Messages', exact: true });
       const rows = messages.locator('[data-kind="message"]');
@@ -315,7 +318,7 @@ for (const tab of ['All', 'Messages'] as const) {
       await expect(input).toHaveAttribute('aria-activedescendant', selected!);
 
       fixture.pushEvent({
-        ...recallEvent('$removed', '', 101),
+        ...recallEvent('$removed', '', fill.length + 1),
         type: 'm.room.redaction',
         content: { redacts: '$under' },
       });
