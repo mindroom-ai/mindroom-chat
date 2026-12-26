@@ -289,6 +289,34 @@ const followLinkAndBack = async (
     expect(Math.abs(avatar!.width - 36)).toBeLessThanOrEqual(1);
     expect(Math.abs(avatar!.height - 36)).toBeLessThanOrEqual(1);
     expect(Math.abs(avatar!.width - avatar!.height)).toBeLessThanOrEqual(1);
+    const sampler = await page.evaluateHandle(
+      ({ sourceRootId, linkedRootId }) => {
+        const frames: (number | 'hidden' | 'link not mounted')[] = [];
+        const { port1, port2 } = new MessageChannel();
+        // Read in a task after paint, not between the frame's callbacks.
+        const next = () => requestAnimationFrame(() => port2.postMessage(0));
+        let finish: ((result: typeof frames) => void) | undefined;
+        port1.onmessage = () => {
+          const atSource = new URLSearchParams(location.search).get('threadId') === sourceRootId;
+          if (atSource && !document.querySelector('[data-thread-swipe-preview]')) {
+            const rows = document.querySelector('[data-testid=thread-column] [data-thread-count]');
+            const row = rows?.querySelector('[data-message-id]');
+            const port = rows?.closest('[data-message-scrollport]');
+            const link = rows?.querySelector(`a[data-mention-event-id="${linkedRootId}"]`);
+            if (!row || getComputedStyle(row).visibility !== 'visible') frames.push('hidden');
+            else if (!link || !port) frames.push('link not mounted');
+            else frames.push(link.getBoundingClientRect().top - port.getBoundingClientRect().top);
+          }
+          if (!finish) return void next();
+          port1.close();
+          port2.close();
+          finish(frames);
+        };
+        next();
+        return () => new Promise<typeof frames>((resolve) => (finish = resolve));
+      },
+      { sourceRootId, linkedRootId }
+    );
     await touchBack(page, 'finish');
     await expectThread(page, sourceRootId, sourceReplyId, 'the swipe returns to the source');
     await expect(preview(page)).toHaveCount(0);
@@ -309,6 +337,13 @@ const followLinkAndBack = async (
       }
     });
     await expect.poll(async () => Math.abs((await relativeLinkTop()) - oldTop)).toBeLessThan(12);
+    const visible = (await sampler.evaluate((stop) => stop())).filter((top) => top !== 'hidden');
+    await sampler.dispose();
+    expect(visible, 'painted source frames').not.toHaveLength(0);
+    const misplaced = visible.filter(
+      (top) => typeof top !== 'number' || Math.abs(top - oldTop) > 12
+    );
+    expect(misplaced, `visible frames away from saved top ${oldTop}`).toEqual([]);
     await swipeBack(page);
     await expectRoom(page, 'the second swipe returns to the room');
     await openSource();
