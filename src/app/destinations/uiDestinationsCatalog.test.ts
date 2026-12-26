@@ -33,6 +33,23 @@ it('publishes a fresh, unique catalog that roundtrips through the live client', 
   );
 });
 
+it('publishes the Canvas panel as a passive destination', () => {
+  const { destinations } = buildDestinationsCatalog();
+  expect(destinations.find(({ id }) => id === 'room/panel/canvas')).toMatchObject({
+    auto_openable: false,
+    url: 'mindroom://ui/room/panel/canvas',
+  });
+});
+
+it('does not claim extra feature gates for Room Settings tabs', () => {
+  const { destinations } = buildDestinationsCatalog();
+  for (const id of ['room/settings/mindroom', 'room/settings/developer-tools']) {
+    expect(destinations.find((entry) => entry.id === id)).toMatchObject({
+      availability: { requires: [] },
+    });
+  }
+});
+
 it('projects fixed settings as only that tile while retaining room and thread parameters', () => {
   const { destinations } = buildDestinationsCatalog();
   for (const entry of destinations.filter(({ fixed_params }) => fixed_params)) {

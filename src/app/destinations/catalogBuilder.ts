@@ -60,7 +60,7 @@ const metadata = (id: string, def: DestinationDefinition, fixed?: DestinationPar
     title,
     description: lookup(def.descriptionKey),
     keywords: [...new Set(words(`${title} ${id} ${lookup(def.keywordsKey)}`))].sort(compare),
-    auto_openable: true,
+    auto_openable: def.autoOpenable ?? true,
     params: destinationParameters(id, def).map((spec) => {
       const value = fixed?.[spec.name];
       return value === undefined ? spec : { ...spec, enum: [value] };

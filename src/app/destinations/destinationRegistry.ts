@@ -220,6 +220,9 @@ export function evaluateDestinationAvailability(
   const { definition, settingPage, params, id } = target;
   const { request, platform, settings, controlling } = context;
   if (request.initiator === 'agent') {
+    // The dedicated Canvas notice carries a validated event out of band, never as a URL parameter.
+    if (definition.autoOpenable === false && !(id === 'room/panel/canvas' && request.canvasEvent))
+      return 'unavailable';
     if (
       isRoomDestination(id) &&
       (!request.source?.roomId ||

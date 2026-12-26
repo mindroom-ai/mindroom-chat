@@ -59,6 +59,8 @@ export type DestinationDefinition = {
   path?: string;
   platforms?: readonly DestinationPlatform[];
   requires?: readonly string[];
+  /** False for destinations that generic agent notices must not open. */
+  autoOpenable?: boolean;
   wire?: DestinationWire;
 };
 
@@ -165,6 +167,7 @@ export const OVERLAY_DESTINATIONS = {
   }),
   'room/panel/subagents': panel('mindroomUi.subagents.title', { requires: ['active_subagents'] }),
   'room/panel/canvas': panel('mindroomUi.canvases.canvas', {
+    autoOpenable: false,
     params: [
       optional('eventId', 'Open this canvas by its Matrix event ID.', {
         pattern: '^\\$[^\\s]{1,254}$',
@@ -183,7 +186,6 @@ export const OVERLAY_DESTINATIONS = {
     'featureUi.destinations.mindroom',
     {
       params: [settingParam(ROOM_MINDROOM_SETTINGS.map(({ key }) => key))],
-      requires: ['mindroom_room'],
     }
   ),
   [`room/settings/${RoomSettingsPage.MembersPage}`]: room(
@@ -200,8 +202,7 @@ export const OVERLAY_DESTINATIONS = {
   ),
   [`room/settings/${RoomSettingsPage.DeveloperToolsPage}`]: room(
     'room_settings_page',
-    'settings.nav.developerTools',
-    { requires: ['developer_tools'] }
+    'settings.nav.developerTools'
   ),
   'room/dialog/triggers': roomDialog('featureUi.destinations.triggers', {
     params: [optional('triggerId', 'Focus this trigger by its ID.')],

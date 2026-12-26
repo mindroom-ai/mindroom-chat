@@ -1,9 +1,16 @@
+import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
 import { SETTINGS, SETTINGS_PAGES, type SettingsContext } from '../preferences/settingsRegistry';
 import { ROOM_SETTING_SECTIONS } from '../preferences/roomSettingDefinitions';
 import { CONNECTIONS_VIEWS, isConnectionsHandoff } from '../routes/pathUtils';
 import { stepsOf } from '../tour/tourSteps';
-import { evaluateDestinationAvailability, resolveDestination } from './destinationRegistry';
+import {
+  evaluateDestinationAvailability,
+  resolveDestination,
+  type DestinationRequest,
+} from './destinationRegistry';
+import { parseDestinationHref } from './destinationUrl';
 
 const settings: SettingsContext = {
   native: false,
@@ -125,6 +132,40 @@ describe('shared UI destinations', () => {
     expect(resolveDestination('connections/keys', { agent: 'researcher' })).toMatchObject({
       ok: true,
     });
+  });
+
+  it('allows the Canvas link and dedicated show_canvas, but not generic agent opens', () => {
+    const destination = 'room/panel/canvas';
+    const roomId = '!room:example.test';
+    const sender = { eventId: '$notice', agentUserId: '@mindroom_dev:example.test' };
+    const availability = (request: DestinationRequest) => {
+      const target = resolveDestination(request.destination, request.params);
+      if (!target.ok) throw new Error('Expected a Canvas destination');
+      return evaluateDestinationAvailability(target, { platform: 'web', settings, request });
+    };
+    const link = parseDestinationHref('mindroom://ui/room/panel/canvas?eventId=%24canvas');
+    if (!link) throw new Error('Expected a Canvas link');
+    expect(availability(link)).toBeUndefined();
+    expect(availability({ destination })).toBeUndefined();
+    for (const params of [undefined, link.params]) {
+      const generic = chatUiActionToDestination(
+        { ...sender, action: 'open_destination', destination, params },
+        roomId
+      );
+      expect(availability(generic)).toBe('unavailable');
+    }
+    const dedicated = chatUiActionToDestination(
+      {
+        ...sender,
+        action: 'show_canvas',
+        canvas: { title: 'Example', html: '<p>Example</p>' },
+        event: new MatrixEvent({ event_id: sender.eventId, room_id: roomId }),
+        requesterId: '@alice:example.test',
+        revisionEventId: sender.eventId,
+      },
+      roomId
+    );
+    expect(availability(dedicated)).toBeUndefined();
   });
 
   it.each([
