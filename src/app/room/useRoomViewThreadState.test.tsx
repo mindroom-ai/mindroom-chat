@@ -950,6 +950,57 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     expect(typeof forwardOptions?.begin).toBe('function');
   });
 
+  it('returns from a cross-room destination to the exact source entry by Back and by swipe', async () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const { stage } = mountPhoneStage('Destination thread');
+    const enterLiveRoomPeek = vi.fn();
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const sessionId = createSessionId('https://example.org', USER_ID);
+    vi.spyOn(historyStack, 'historyAt').mockReturnValue({
+      index: 1,
+      entries: [
+        {
+          key: 'source',
+          pathname: '/home/!source%3Aexample.org/',
+          search: '?threadId=%24draftThread',
+          hash: '#source',
+          sessionId,
+        },
+        {
+          key: 'memory-entry',
+          pathname: `/home/${encodeURIComponent(ROOM_ID)}/`,
+          search: '?threadId=%24thread',
+          hash: '',
+          sessionId,
+        },
+      ],
+    });
+    const { current } = mountThreadState({
+      threadId: '$thread',
+      enterLiveRoomPeek,
+      locationState: { roomDestination: true, returnToOrigin: true },
+    });
+
+    act(() => current().handleExitThread());
+    expect(back).toHaveBeenCalledTimes(1);
+
+    const scene = vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2]?.begin?.({
+      axisSign: 1,
+      dirSign: 1,
+    });
+    expect(stage.querySelector('[data-swipe-backdrop]')).not.toBeNull();
+    await scene!.settle(true, 0, 260);
+    act(() => {
+      scene!.commit();
+      scene!.cleanup(true);
+    });
+    expect(back).toHaveBeenCalledTimes(2);
+    expect(enterLiveRoomPeek).not.toHaveBeenCalled();
+    expect(navigation.navigatePath).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+  });
+
   it('cancelled back and forward drags leave route navigation and lastExitedThreadAtom untouched', async () => {
     const { page } = mountPhoneStage('Thread');
     const { liveStage, under, over } = makeLiveLayers(page);
