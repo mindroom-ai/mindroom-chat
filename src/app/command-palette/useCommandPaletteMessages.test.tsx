@@ -345,7 +345,8 @@ describe('useCommandPaletteMessages', () => {
     setIndex([makeEntry('$root', name)]);
     const { result } = renderMessages('"blue spark"');
     await waitFor(() => expect(pending).toHaveLength(1));
-    const title = hitOf('$old', 'Blue spark', {
+    const title = hitOf('$old', name === 'blue spark' ? 'Blue glass' : 'Blue spark', {
+      msgtype: 'm.notice',
       'io.mindroom.thread_summary': { version: 1 },
       'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
     });
