@@ -38,6 +38,63 @@ it('keeps independent replies and the best passage of a long message', () => {
   expect(index.search('upload')).toEqual([]);
 });
 
+it('puts the newest equal message first even beyond the result limit', () => {
+  const index = new RecallIndex();
+  for (let i = 0; i < 60; i++) {
+    index.put(`["message","room","${i}"]`, [{ start: 0, text: 'deploy' }], i);
+  }
+  const results = index.search('deploy');
+  expect(results).toHaveLength(50);
+  expect(results[0]?.key).toBe('["message","room","59"]');
+});
+
+it('keeps an equally relevant older title ahead of more than 50 messages', () => {
+  const index = new RecallIndex();
+  for (let i = 0; i < 60; i++) {
+    index.put(`["message","room","${i}"]`, [{ start: 0, text: 'deploy' }], i + 1);
+  }
+  const title = '["title","room","root"]';
+  index.put(title, [{ start: 0, text: 'deploy' }]);
+  expect(index.search('deploy')[0]?.key).toBe(title);
+});
+
+it('ranks a rare term above a common term and counts each document once', () => {
+  const index = new RecallIndex();
+  index.put('a-common', [{ start: 0, text: 'the room' }], 10);
+  index.put('b-common', [{ start: 0, text: 'the guide' }], 20);
+  index.put('c-rare', [
+    { start: 0, text: 'deploy' },
+    { start: 700, text: 'deploy' },
+    { start: 1400, text: 'deploy' },
+  ]);
+  expect(index.search('the deploy').map(({ key }) => key)).toEqual([
+    'c-rare',
+    'b-common',
+    'a-common',
+  ]);
+});
+
+it('puts a full prefix match above an exact match for one rare term', () => {
+  const index = new RecallIndex();
+  for (let i = 0; i < 30; i++) index.put(`common${i}`, [{ start: 0, text: 'phone' }]);
+  index.put('a-partial', [{ start: 0, text: 'deploy' }]);
+  index.put('z-full', [{ start: 0, text: 'phones deployed' }]);
+  expect(
+    index
+      .search('phone deploy')
+      .slice(0, 2)
+      .map(({ key }) => key)
+  ).toEqual(['z-full', 'a-partial']);
+});
+
+it('preserves the input order when fusing only keyword results', () => {
+  const keyword = [
+    { key: 'z', start: 700 },
+    { key: 'a', start: 0, exact: true },
+  ];
+  expect(fuseRecallRanks(keyword, [])).toEqual(keyword.map((hit) => ({ ...hit, related: false })));
+});
+
 it('protects exact identifiers and ranks a meaning-only match independently', () => {
   const keyword = [
     { key: 'exact', start: 0, exact: true },
@@ -81,7 +138,7 @@ it('retains titles and new messages under pressure, independent of scan order', 
   expect(index.search('old')[0]?.key).toBe('old');
   expect(put('new', `sector new ${'sample '.repeat(10)}`, 3)).toBe(true);
   expect(put(title, 'sector title', 0)).toBe(true);
-  expect(index.search('sector').map(({ key }) => key)).toEqual([title, 'current', 'new']);
+  expect(index.search('sector').map(({ key }) => key)).toEqual([title, 'new', 'current']);
   expect(put('lateold', `sector old ${'sample '.repeat(10)}`, 0)).toBe(false);
   index.remove('new');
   expect(index.search('new')).toEqual([]);
@@ -107,8 +164,9 @@ it('allows a reverse prefix of at least three characters only for history titles
   const title = '["title","room","partial"]';
   index.put('message', [{ start: 0, text: 'Cam conf sheet' }]);
   index.put(title, [{ start: 0, text: 'Cam conf sheet' }]);
+  index.put('forward', [{ start: 0, text: 'Cameras configured' }]);
   index.put('exact', [{ start: 0, text: 'camera config' }]);
-  expect(index.search('camera config').map(({ key }) => key)).toEqual(['exact', title]);
+  expect(index.search('camera config').map(({ key }) => key)).toEqual(['exact', 'forward', title]);
   expect(index.search('sheets', true)[0]?.key).toBe(title);
   expect(index.search('coaster')).toEqual([]);
 });

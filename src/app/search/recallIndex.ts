@@ -61,14 +61,11 @@ export const recallQueryTerms = (text: string) =>
   [...new Set(recallTerms(text.slice(0, 2000)))].slice(0, 40);
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
-// Prefer coverage, then exact words, then forward prefixes (at most 40 terms).
-const TERM_MATCH = 4096;
-const EXACT_MATCH = TERM_MATCH + 64;
-const PREFIX_MATCH = TERM_MATCH + 1;
 
 const isTitle = (key: string) => key.startsWith('["title",');
 type Put = { key: string; parts: RecallIndexPart[]; ts: number };
 type Document = { parts: RecallIndexPart[]; size: number; ts: number };
+type PassageMatch = { start: number; strengths: Uint8Array };
 
 /** Passages keep folded, space-delimited words so matching can scan strings without tokenizing again. */
 export class RecallIndex {
@@ -129,38 +126,86 @@ export class RecallIndex {
       };
     });
     if (!terms.length) return [];
-    const winners: (RecallRank & { score: number })[] = [];
-    for (const [key, { parts }] of this.docs) {
+    // Count a term once per document, including matches outside its best passage.
+    const frequencies = new Uint32Array(terms.length);
+    const lastSeen = new Uint32Array(terms.length);
+    const strengths = new Uint8Array(terms.length);
+    let documents = 0;
+    const matches: {
+      key: string;
+      ts: number;
+      title: boolean;
+      coverage: number;
+      passages: PassageMatch[];
+    }[] = [];
+    for (const [key, { parts, ts }] of this.docs) {
       const title = isTitle(key);
       if (titlesOnly && !title) continue;
-      let best = 0;
-      let start = 0;
+      documents++;
+      let coverage = 0;
+      const passages: PassageMatch[] = [];
       for (const part of parts) {
-        let score = 0;
-        for (const { needle, exact, forward, reverse } of terms) {
+        let matched = 0;
+        for (let i = 0; i < terms.length; i++) {
+          const { needle, exact, forward, reverse } = terms[i]!;
           const at = part.text.indexOf(needle);
+          let strength = 0;
           if (at >= 0) {
-            score +=
+            strength =
               !forward || part.text[at + needle.length] === ' ' || part.text.includes(exact, at + 1)
-                ? EXACT_MATCH
-                : PREFIX_MATCH;
-          } else if (title && reverse.some((short) => part.text.includes(short)))
-            score += TERM_MATCH;
+                ? 3
+                : 2;
+          } else if (title && reverse.some((short) => part.text.includes(short))) strength = 1;
+          strengths[i] = strength;
+          if (!strength) continue;
+          matched++;
+          if (lastSeen[i] !== documents) {
+            lastSeen[i] = documents;
+            frequencies[i] = frequencies[i]! + 1;
+          }
         }
-        if (score > best) {
-          best = score;
-          start = part.start;
+        if (matched && matched >= coverage) {
+          if (matched > coverage) passages.length = 0;
+          coverage = matched;
+          passages.push({ start: part.start, strengths: strengths.slice() });
         }
       }
-      if (best)
-        winners.push({
-          key,
-          start,
-          score: best,
-          exact: terms.length === 1 && best === EXACT_MATCH,
-        });
+      if (coverage) matches.push({ key, ts, title, coverage, passages });
     }
-    return winners.sort((a, b) => b.score - a.score || order(a.key, b.key)).slice(0, limit);
+
+    const weights = Array.from(frequencies, (count) => 1 + Math.log((documents + 1) / (count + 1)));
+    const winners = matches.map(({ key, ts, title, coverage, passages }) => {
+      let score = 0;
+      let best = passages[0]!;
+      for (const passage of passages) {
+        let weighted = 0;
+        for (let i = 0; i < weights.length; i++) weighted += weights[i]! * passage.strengths[i]!;
+        if (weighted > score) {
+          score = weighted;
+          best = passage;
+        }
+      }
+      return {
+        key,
+        ts,
+        title,
+        coverage,
+        score,
+        start: best.start,
+        exact: terms.length === 1 && best.strengths[0] === 3,
+      };
+    });
+    return winners
+      .sort(
+        (a, b) =>
+          b.coverage - a.coverage ||
+          b.score - a.score ||
+          Number(b.title) - Number(a.title) ||
+          b.ts - a.ts ||
+          order(a.key, b.key)
+      )
+      .slice(0, limit)
+      .map(({ key, start, exact }) => ({ key, start, exact }));
   }
 }
 
@@ -185,6 +230,7 @@ export const recallCosine = (query: Float32Array, row: QuantizedRecallVector) =>
 };
 
 export const fuseRecallRanks = (word: RecallRank[], meaning: RecallRank[]): RecallRankedHit[] => {
+  if (!meaning.length) return word.map((entry) => ({ ...entry, related: false }));
   const hits = new Map<string, RecallRankedHit & { score: number }>();
   word.forEach((entry, rank) =>
     hits.set(entry.key, { ...entry, related: false, score: 1 / (61 + rank) })
