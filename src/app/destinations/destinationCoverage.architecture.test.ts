@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as ts from 'typescript';
 import { APP_PAGE_DESTINATIONS } from './destinationDefinitions';
 import { NON_NAVIGABLE_UI_EXCLUSIONS } from './nonNavigableExclusions';
-import { resolveDestination } from './destinationRegistry';
+import { resolveDestination, type DestinationId } from './destinationRegistry';
 import * as paths from '../routes/paths';
 import { AUTH_PAGE_PATHS } from '../routes/brandedRoutes';
 
@@ -20,23 +20,62 @@ const appFiles = (dir: string): string[] =>
       : [];
   });
 
-/** Existing renderer atoms, not a second list of discoverable destinations. */
+const runner = 'shell/destinationDispatch.ts';
+/** Existing renderer state, with a representative destination for each atom. */
 const overlayBindings = {
-  settingsModalAtom: 'settings',
-  createRoomModalAtom: 'dialog/create-room',
-  createSpaceModalAtom: 'dialog/create-space',
-  desktopAccessModalAtom: 'dialog/desktop-access',
-  roomDestinationDialogAtom: 'room/dialog/pins',
-  roomSchedulesDialogAtom: 'room/dialog/schedules',
-  roomTriggersDialogAtom: 'room/dialog/triggers',
-  subagentsPanelAtom: 'room/panel/subagents',
-  workflowRunPanelAtom: 'room/panel/workflow',
-  roomSettingsAtom: 'room/settings',
-  commandPaletteOpenAtom: 'dialog/command-palette',
-  shortcutHelpOpenAtom: 'dialog/shortcuts',
-  helpMenuOpenAtom: 'menu/help',
-  tourAtom: 'dialog/tour',
-} as const;
+  settingsModalAtom: {
+    destination: 'settings',
+    owners: ['navigation/settingsModal.ts', 'settings/SettingsModalRenderer.tsx'],
+  },
+  createRoomModalAtom: {
+    destination: 'dialog/create-room',
+    owners: [runner, 'navigation/useCreateRoomModal.ts'],
+  },
+  createSpaceModalAtom: {
+    destination: 'dialog/create-space',
+    owners: [runner, 'navigation/useCreateSpaceModal.ts'],
+  },
+  desktopAccessModalAtom: {
+    destination: 'dialog/desktop-access',
+    // Settings can resume an in-progress local permission flow.
+    owners: [
+      runner,
+      'desktop-access/ThisMacDesktopAccessSections.tsx',
+      'desktop-access/DesktopAccessModalDialog.tsx',
+    ],
+  },
+  roomDestinationDialogAtom: {
+    destination: 'room/dialog/pins',
+    owners: ['navigation/roomDestinationDialogs.ts', 'room/RoomViewHeader.tsx'],
+  },
+  roomSchedulesDialogAtom: {
+    destination: 'room/dialog/schedules',
+    owners: ['navigation/roomDestinationDialogs.ts', 'room/RoomViewHeader.tsx'],
+  },
+  roomTriggersDialogAtom: {
+    destination: 'room/dialog/triggers',
+    owners: ['navigation/roomDestinationDialogs.ts'],
+  },
+  subagentsPanelAtom: { destination: 'room/panel/subagents', owners: ['navigation/subagentsPanel.ts'] },
+  workflowRunPanelAtom: {
+    destination: 'room/panel/workflow',
+    owners: ['navigation/workflowPanel.ts'],
+  },
+  roomSettingsAtom: {
+    destination: 'room/settings',
+    owners: ['navigation/roomSettingsState.ts', 'navigation/useRoomSettingsState.ts'],
+  },
+  commandPaletteOpenAtom: {
+    destination: 'dialog/command-palette',
+    owners: [runner, 'command-palette/CommandPaletteRenderer.tsx'],
+  },
+  shortcutHelpOpenAtom: {
+    destination: 'dialog/shortcuts',
+    owners: [runner, 'shell/shortcuts/ShortcutRoot.tsx'],
+  },
+  helpMenuOpenAtom: { destination: 'menu/help', owners: [runner, 'sidebar/rail/HelpTab.tsx'] },
+  tourAtom: { destination: 'dialog/tour', owners: [runner, 'tour/TourRenderer.tsx'] },
+} satisfies Record<string, { destination: DestinationId; owners: string[] }>;
 
 describe('registered UI destinations', () => {
   it('requires every router path to have a destination or an explicit non-linkable reason', () => {
@@ -47,8 +86,8 @@ describe('registered UI destinations', () => {
       true,
       ts.ScriptKind.TSX
     );
-    const routes = new Set<string>([paths.CONNECTIONS_PATH, paths.CONNECTIONS_ALIAS_PATH]);
-    const routePath = (expr: ts.Expression) => {
+    const routes = new Set<string>();
+    const routePaths = (expr: ts.Expression) => {
       if (ts.isIdentifier(expr)) {
         if (expr.text === 'path') {
           let owner: ts.Node = expr;
@@ -59,39 +98,38 @@ describe('registered UI destinations', () => {
             ts.isCallExpression(call) &&
             call.expression.getText(file) === '[CONNECTIONS_PATH, CONNECTIONS_ALIAS_PATH].map'
           )
-            return paths.CONNECTIONS_PATH;
+            return [paths.CONNECTIONS_PATH, paths.CONNECTIONS_ALIAS_PATH];
         }
-        return (paths as Record<string, string>)[expr.text];
+        return [(paths as Record<string, string>)[expr.text]];
       }
       if (
         ts.isPropertyAccessExpression(expr) &&
         expr.expression.getText(file) === 'AUTH_PAGE_PATHS'
       )
-        return (AUTH_PAGE_PATHS as Record<string, string>)[expr.name.text];
-      return undefined;
+        return [(AUTH_PAGE_PATHS as Record<string, string>)[expr.name.text]];
+      return [];
     };
     const scan = (node: ts.Node) => {
       if (ts.isJsxAttribute(node) && node.name.getText(file) === 'path') {
         const value = node.initializer;
-        const path =
+        const found =
           value && ts.isStringLiteral(value)
-            ? value.text
+            ? [value.text]
             : value && ts.isJsxExpression(value) && value.expression
-              ? routePath(value.expression)
-              : undefined;
-        expect(path, node.getText(file)).toBeDefined();
-        if (path) routes.add(path);
+              ? routePaths(value.expression)
+              : [];
+        expect(found, node.getText(file)).not.toHaveLength(0);
+        for (const path of found) {
+          expect(path, node.getText(file)).toBeDefined();
+          if (path) routes.add(path);
+        }
       }
       ts.forEachChild(node, scan);
     };
     scan(file);
     const excluded = Object.keys(NON_NAVIGABLE_UI_EXCLUSIONS.routes);
-    const offered = Object.values(APP_PAGE_DESTINATIONS).flatMap(({ path }) =>
-      path ? [path] : []
-    );
-    expect([...routes].sort()).toEqual(
-      [...new Set([...excluded, ...offered, paths.CONNECTIONS_PATH])].sort()
-    );
+    const offered = Object.values(APP_PAGE_DESTINATIONS).map(({ path }) => path);
+    expect([...routes].sort()).toEqual([...excluded, ...offered, paths.CONNECTIONS_PATH].sort());
   });
 
   it('classifies all overlay atoms and prevents parallel portal path builders', () => {
@@ -101,59 +139,31 @@ describe('registered UI destinations', () => {
       if (file !== 'destinations/destinationRegistry.ts' && file !== 'routes/pathUtils.ts') {
         expect(text, file).not.toMatch(/\bgetConnectionsPath\s*\(/);
       }
-      for (const [, name] of text.matchAll(
-        /\bconst (\w+(?:Overlay|Modal|Dialog|Panel|Sheet)\w*Atom)\s*=\s*atom\b/g
-      )) {
-        if (name) discovered.add(name);
+      for (const [, name] of text.matchAll(/\bconst (\w+Atom)\s*=\s*atom\b/g)) {
+        if (
+          name &&
+          (/Overlay|Modal|Dialog|Panel|Sheet/.test(name) || Object.hasOwn(overlayBindings, name))
+        ) {
+          discovered.add(name);
+        }
       }
     }
     const classified = [
-      ...Object.keys(overlayBindings).filter((name) =>
-        /Overlay|Modal|Dialog|Panel|Sheet/.test(name)
-      ),
+      ...Object.keys(overlayBindings),
       ...Object.keys(NON_NAVIGABLE_UI_EXCLUSIONS.atoms),
     ];
     expect([...discovered].sort()).toEqual(classified.sort());
-    for (const id of Object.values(overlayBindings))
-      expect(resolveDestination(id), id).toMatchObject({ ok: true });
+    for (const { destination } of Object.values(overlayBindings))
+      expect(resolveDestination(destination), destination).toMatchObject({ ok: true });
   });
 
   it('keeps feature opens in the runner and their existing renderer owners', () => {
-    const runner = 'shell/DestinationNavigatorProvider.tsx';
-    const owners: Record<keyof typeof overlayBindings, readonly string[]> = {
-      createRoomModalAtom: [runner, 'navigation/useCreateRoomModal.ts'],
-      createSpaceModalAtom: [runner, 'navigation/useCreateSpaceModal.ts'],
-      // The desktop settings renderer also resumes an in-progress local permission flow.
-      desktopAccessModalAtom: [
-        runner,
-        'desktop-access/ThisMacDesktopAccessSections.tsx',
-        'desktop-access/DesktopAccessModalDialog.tsx',
-      ],
-      roomDestinationDialogAtom: [
-        'navigation/roomDestinationDialogs.ts',
-        'room/RoomViewHeader.tsx',
-        'room/RoomDestinationDialogs.tsx',
-      ],
-      subagentsPanelAtom: ['navigation/subagentsPanel.ts'],
-      workflowRunPanelAtom: ['navigation/workflowPanel.ts'],
-      shortcutHelpOpenAtom: [runner, 'shell/shortcuts/ShortcutRoot.tsx'],
-      helpMenuOpenAtom: [runner, 'sidebar/rail/HelpTab.tsx'],
-      tourAtom: [runner, 'tour/TourRenderer.tsx'],
-      settingsModalAtom: ['navigation/settingsModal.ts', 'settings/SettingsModalRenderer.tsx'],
-      roomSettingsAtom: ['navigation/roomSettingsState.ts', 'navigation/useRoomSettingsState.ts'],
-      commandPaletteOpenAtom: [
-        'shell/DestinationNavigatorProvider.tsx',
-        'command-palette/CommandPaletteRenderer.tsx',
-      ],
-      roomTriggersDialogAtom: ['navigation/roomDestinationDialogs.ts', 'room/RoomViewHeader.tsx'],
-      roomSchedulesDialogAtom: ['navigation/roomDestinationDialogs.ts', 'room/RoomViewHeader.tsx'],
-    };
     for (const file of appFiles('./')) {
       const text = source(file);
-      for (const [name, ownerFiles] of Object.entries(owners)) {
-        if (ownerFiles.includes(file)) continue;
+      for (const [name, { owners }] of Object.entries(overlayBindings)) {
+        if (owners.includes(file)) continue;
         const opening = new RegExp(
-          `(?:use(?:Set)?Atom\\(\\s*${name}\\b|\\.set\\(\\s*${name}\\s*,(?!\\s*undefined\\b))`
+          `(?:\\buse(?:Set)?Atom\\s*\\(\\s*${name}\\b|\\.set\\s*\\(\\s*${name}\\s*,(?!\\s*undefined\\b))`
         );
         expect(
           text,

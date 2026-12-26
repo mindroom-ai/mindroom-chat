@@ -46,6 +46,18 @@ it('projects fixed settings as only that tile while retaining room and thread pa
   }
 });
 
+it('publishes useful labels for dynamic settings without interpolation or account data', () => {
+  const { destinations } = buildDestinationsCatalog();
+  for (const { id, title, description, keywords } of destinations)
+    expect([title, description, ...keywords].join(' '), id).not.toMatch(/\{\{|\}\}/);
+
+  const setting = (id: string) =>
+    destinations.find(({ fixed_params }) => fixed_params?.setting === id);
+  expect(setting('notifyUserMention')?.title).toBe('Mention User ID');
+  expect(setting('notifyUsername')?.title).toBe('Contains Username');
+  expect(setting('voiceHoldShortcut')?.title).toMatch(/\S+ records voice messages/);
+});
+
 it('only offers downgrades understood by the original Settings wire reader', () => {
   const wires = buildDestinationsCatalog().destinations.flatMap(({ target_destination, wire }) =>
     wire?.legacy_action === 'open_settings' ? [[target_destination, wire.legacy_value]] : []

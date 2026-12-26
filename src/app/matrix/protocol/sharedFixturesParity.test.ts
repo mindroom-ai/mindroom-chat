@@ -238,13 +238,16 @@ describe.skipIf(!mindroomCheckout)('shared backend fixture parity', () => {
       delete content.body;
       return { ...item, event: { ...item.event, content } };
     };
-    const cases = chat.cases.filter(
-      ({ id }) =>
-        hasBackendCatalog || (!id.includes('/open_ui/') && !id.endsWith('/open_settings/privacy'))
-    );
+    // A backend with a packaged catalog must emit the complete contract. Do not infer the
+    // expected cases from the emitted fixture: a dropped destination case must fail parity.
+    const cases = hasBackendCatalog
+      ? chat.cases
+      : chat.cases.filter(
+          ({ id }) => !id.includes('/open_ui/') && !id.endsWith('/open_settings/privacy')
+        );
     expect(
       { ...backend, cases: backend.cases.map(withoutLabel) },
-      'Fixture drift: regenerate with `uv run --frozen --no-dev python -m tests.chat_ui_contract_fixture --include-destinations --output <path>` from the backend checkout'
+      'Fixture drift: export with `uv run --frozen --no-dev python -m tests.chat_ui_contract_fixture --output <path>` from the backend checkout, adding `--include-destinations` when it has a packaged catalog'
     ).toEqual({ ...chat, cases: cases.map(withoutLabel) });
   });
 

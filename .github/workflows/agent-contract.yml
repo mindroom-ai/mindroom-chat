@@ -202,11 +202,14 @@ jobs:
         run: |
           unset VIRTUAL_ENV
           variant=()
-          # The reusable workflow can select an older checkout on either side.
+          # Older releases use the legacy fixture. A pair advertising destinations must export all
+          # cases, even if the exporter regresses or an intermediate ref lacks the flag.
           if [[ -f src/app/destinations/__fixtures__/ui-destinations-catalog-v1.json &&
-                -f mindroom-backend/src/mindroom/custom_tools/ui_destinations_catalog_v1.json ]] &&
-             grep -Fq -- --include-destinations mindroom-backend/tests/chat_ui_contract_fixture.py; then
+                -f mindroom-backend/src/mindroom/custom_tools/ui_destinations_catalog_v1.json ]]; then
             variant+=(--include-destinations)
+            echo 'Comparing the full Chat UI contract, including destinations'
+          else
+            echo 'Comparing the legacy Chat UI contract; one checkout predates the destination catalog'
           fi
           uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture "${variant[@]}" --output /tmp/chat-ui-contract.json
 

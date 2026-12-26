@@ -1,6 +1,9 @@
 import { englishCatalog, type LocaleTree } from '../i18n/englishResources';
+import { isRecord } from '../lib/isRecord';
+import { formatShortcut, type ShortcutId } from '../shortcuts/shortcuts';
 import {
   DESTINATION_DEFINITIONS,
+  DESTINATION_PLATFORMS,
   INDIVIDUAL_SETTINGS,
   PLUGIN_DESTINATIONS,
   PLUGIN_ID_PATTERN,
@@ -9,7 +12,6 @@ import {
   destinationParameters,
   isRoomDestination,
   type DestinationDefinition,
-  type DestinationPlatform,
 } from './destinationDefinitions';
 import {
   DESTINATION_SCHEME,
@@ -18,8 +20,16 @@ import {
   type DestinationParams,
 } from './destinationUrl';
 
-const PLATFORMS: readonly DestinationPlatform[] = ['web', 'desktop', 'ios', 'android'];
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const crossPlatformShortcut = (id: ShortcutId) =>
+  `${formatShortcut(id, false)} or ${formatShortcut(id, true)}`;
+const publicInterpolation = new Map([
+  ['sendKey', 'Ctrl/Cmd'],
+  ['shortcut', crossPlatformShortcut('palette')],
+  ['helpShortcut', crossPlatformShortcut('help')],
+  ['voiceKey', formatShortcut('voiceRecord', false)],
+]);
+
 const lookup = (key: string | undefined): string => {
   if (!key) return '';
   const text = key
@@ -30,16 +40,23 @@ const lookup = (key: string | undefined): string => {
     );
   if (typeof text !== 'string' || !text.trim())
     throw new Error(`Missing destination translation: ${key}`);
-  return text;
+  // The Settings UI fills these examples from the signed-in account. The public label omits them.
+  return text
+    .replace(/ \("\{\{(?:username|userId)\}\}"\)/g, '')
+    .replace(/\{\{([^{}]+)\}\}/g, (_match, name: string) => {
+      const value = publicInterpolation.get(name);
+      if (value === undefined) throw new Error(`Unresolved public interpolation in ${key}: ${name}`);
+      return value;
+    });
 };
 
 const words = (value: string) => value.toLowerCase().match(/[a-z\d]+/g) ?? [];
-const scope = (id: string) => (isRoomDestination(id) ? 'room' : 'global');
 const metadata = (id: string, def: DestinationDefinition, fixed?: DestinationParams) => {
   const title = lookup(def.labelKey);
+  const scope = isRoomDestination(id) ? 'room' : 'global';
   return {
     kind: def.kind,
-    scope: scope(id),
+    scope,
     title,
     description: lookup(def.descriptionKey),
     keywords: [...new Set(words(`${title} ${id} ${lookup(def.keywordsKey)}`))].sort(compare),
@@ -48,7 +65,7 @@ const metadata = (id: string, def: DestinationDefinition, fixed?: DestinationPar
       const value = fixed?.[spec.name];
       return value === undefined ? spec : { ...spec, enum: [value] };
     }),
-    availability: { platforms: def.platforms ?? PLATFORMS, requires: def.requires ?? [] },
+    availability: { platforms: def.platforms ?? DESTINATION_PLATFORMS, requires: def.requires ?? [] },
   };
 };
 
@@ -133,10 +150,8 @@ export const serializeDestinationsCatalog = () =>
   `${JSON.stringify(
     buildDestinationsCatalog(),
     (_name, value: unknown) =>
-      typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>).sort(([a], [b]) => compare(a, b))
-          )
+      isRecord(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => compare(a, b)))
         : value,
     2
   )}\n`;

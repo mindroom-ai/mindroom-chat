@@ -1,11 +1,24 @@
 import type { ParseKeys } from 'i18next';
 import { ROOM_SETTING_SECTIONS, RoomSettingsPage } from '../preferences/roomSettingDefinitions';
-import { SETTINGS, SETTINGS_PAGES, type SettingDefinition } from '../preferences/settingsRegistry';
+import {
+  SETTINGS,
+  SETTINGS_PAGES,
+  type SettingDefinition,
+  type SettingsPageId,
+} from '../preferences/settingsRegistry';
 import { CONNECTIONS_VIEWS, type ConnectionsView } from '../routes/pathUtils';
 import * as paths from '../routes/paths';
 import type { DestinationParams } from './destinationUrl';
 
-export type DestinationPlatform = 'web' | 'desktop' | 'ios' | 'android';
+export const DESTINATION_PLATFORMS = ['web', 'desktop', 'ios', 'android'] as const;
+export type DestinationPlatform = (typeof DESTINATION_PLATFORMS)[number];
+
+export const PALETTE_DESTINATION_MODES = ['all', 'rooms', 'actions', 'messages'] as const;
+export const isPaletteDestinationMode = (
+  value: unknown
+): value is (typeof PALETTE_DESTINATION_MODES)[number] =>
+  PALETTE_DESTINATION_MODES.some((mode) => mode === value);
+
 export type DestinationParameter = {
   name: string;
   required: boolean;
@@ -206,7 +219,7 @@ export const OVERLAY_DESTINATIONS = {
     requires: ['new_sub_room'],
   }),
   'dialog/command-palette': dialog('featureUi.destinations.commandPalette', [
-    optional('mode', 'Choose what to find.', { enum: ['all', 'rooms', 'actions', 'messages'] }),
+    optional('mode', 'Choose what to find.', { enum: PALETTE_DESTINATION_MODES }),
     optional('query', 'Prefill the search field.'),
   ]),
   'dialog/shortcuts': dialog('featureUi.destinations.shortcuts'),
@@ -226,10 +239,7 @@ export const OVERLAY_DESTINATIONS = {
 } as const satisfies Record<string, DestinationDefinition>;
 
 const settingsAvailability: Partial<
-  Record<
-    (typeof SETTINGS_PAGES)[number]['id'],
-    Pick<DestinationDefinition, 'platforms' | 'requires'>
-  >
+  Record<SettingsPageId, Pick<DestinationDefinition, 'platforms' | 'requires'>>
 > = {
   'apple-watch': { platforms: ['ios'] },
   plugins: { requires: ['plugins_enabled'] },

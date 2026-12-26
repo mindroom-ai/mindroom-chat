@@ -1,9 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS, SETTINGS_PAGES } from '../preferences/settingsRegistry';
+import { SETTINGS, SETTINGS_PAGES, type SettingsContext } from '../preferences/settingsRegistry';
 import { ROOM_SETTING_SECTIONS } from '../preferences/roomSettingDefinitions';
 import { CONNECTIONS_VIEWS, isConnectionsHandoff } from '../routes/pathUtils';
 import { stepsOf } from '../tour/tourSteps';
-import { resolveDestination } from './destinationRegistry';
+import { evaluateDestinationAvailability, resolveDestination } from './destinationRegistry';
+
+const settings: SettingsContext = {
+  native: false,
+  capacitor: false,
+  nativeIOS: false,
+  nativeAndroid: false,
+  diagnostics: false,
+  localMindroom: false,
+  serverAdmin: false,
+  useSystemTheme: false,
+  developerTools: false,
+  errorReporting: false,
+  railButtons: {},
+  nativeUpdate: false,
+  macApp: false,
+  hasPlugins: false,
+  desktopAccess: false,
+  meetingCapture: false,
+};
 
 describe('shared UI destinations', () => {
   it('resolves every app page and setting from the Settings registry, including Advanced', () => {
@@ -103,5 +122,31 @@ describe('shared UI destinations', () => {
     expect(resolveDestination('connections/keys', { agent: 'researcher' })).toMatchObject({
       ok: true,
     });
+  });
+
+  it.each([
+    [undefined, undefined],
+    ['dev', undefined],
+    ['@mindroom_dev:example.test', undefined],
+    ['other', 'agentScope'],
+    ['mindroom_dev', 'agentScope'],
+    ['@mindroom_other:example.test', 'agentScope'],
+    ['@mindroom_dev:other.test', 'agentScope'],
+  ] as const)('checks Computer agent scope against the trusted sender for %s', (agent, error) => {
+    const target = resolveDestination('room/panel/computer', agent ? { agent } : {});
+    if (!target.ok) throw new Error('Expected a Computer destination');
+    expect(
+      evaluateDestinationAvailability(target, {
+        platform: 'web',
+        settings,
+        request: {
+          destination: target.id,
+          params: target.params,
+          initiator: 'agent',
+          senderAgentUserId: '@mindroom_dev:example.test',
+          source: { roomId: '!room:example.test' },
+        },
+      })
+    ).toBe(error);
   });
 });

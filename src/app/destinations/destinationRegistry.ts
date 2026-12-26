@@ -1,5 +1,6 @@
 import type { ParseKeys } from 'i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { getMxIdLocalPart } from '../lib/matrixIds';
 import {
   isSettingsPageShown,
   getSettingDefinition,
@@ -8,7 +9,12 @@ import {
   type SettingsPageId,
   type SettingsPageRequest,
 } from '../preferences/settingsRegistry';
-import { CONNECTIONS_VIEWS, getConnectionsPath, withSearchParam } from '../routes/pathUtils';
+import {
+  CONNECTIONS_VIEWS,
+  getConnectionsPath,
+  withSearchParam,
+  type ConnectionsView,
+} from '../routes/pathUtils';
 import { areDestinationParams, isDestinationPath, type DestinationParams } from './destinationUrl';
 import {
   APP_PAGE_DESTINATIONS,
@@ -31,7 +37,7 @@ export type DestinationId =
   | 'settings'
   | `settings/${SettingsPageRequest}`
   | 'connections'
-  | `connections/${(typeof CONNECTIONS_VIEWS)[number]}`
+  | `connections/${ConnectionsView}`
   | `room/panel/plugin/${string}/${string}`
   | `page/plugin/${string}`;
 export type NonNavigableReason =
@@ -161,9 +167,9 @@ export function resolveDestination(
     return { ok: false, code: 'invalid' };
   for (const [name, value] of Object.entries(params)) {
     const param = accepted.find((entry) => entry.name === name);
-    const allowed = param && parameterEnum(param, params);
+    if (!param) return { ok: false, code: 'invalid' };
+    const allowed = parameterEnum(param, params);
     if (
-      !param ||
       (allowed && !allowed.includes(value)) ||
       (param.pattern && !new RegExp(param.pattern, 'u').test(value))
     ) {
@@ -172,16 +178,14 @@ export function resolveDestination(
   }
   if (params.server !== undefined && !isConnectionsServerOrigin(params.server))
     return { ok: false, code: 'invalid' };
-  const view =
-    definition.kind === 'connections' &&
-    CONNECTIONS_VIEWS.find((candidate) => id === `connections/${candidate}`);
+  const view = CONNECTIONS_VIEWS.find((candidate) => id === `connections/${candidate}`);
   const path = view
     ? getConnectionsPath(view, { server: params.server, agent: params.agent })
-    : id === 'page/search' && definition.path
-      ? withSearchParam(definition.path, { term: params.term, rooms: params.room })
-      : definition.path
-        ? withSearchParam(definition.path, params)
-        : undefined;
+    : definition.path &&
+      withSearchParam(
+        definition.path,
+        id === 'page/search' ? { term: params.term, rooms: params.room } : params
+      );
   return {
     ok: true,
     id,
@@ -201,6 +205,10 @@ export type DestinationAvailabilityContext = {
   controlling?: boolean;
 };
 
+/** A short name never replaces a trusted agent's Matrix identity. */
+export const matchesComputerAgentIdentifier = (userId: string, identifier: string): boolean =>
+  userId === identifier || getMxIdLocalPart(userId)?.replace(/^mindroom_/, '') === identifier;
+
 /** Checks that do not require a mounted room or a supplied plugin. */
 export function evaluateDestinationAvailability(
   target: ResolvedDestination,
@@ -219,7 +227,7 @@ export function evaluateDestinationAvailability(
     if (
       id === 'room/panel/computer' &&
       params.agent !== undefined &&
-      params.agent !== request.senderAgentUserId
+      !matchesComputerAgentIdentifier(request.senderAgentUserId, params.agent)
     )
       return 'agentScope';
     if (controlling) return 'locked';
