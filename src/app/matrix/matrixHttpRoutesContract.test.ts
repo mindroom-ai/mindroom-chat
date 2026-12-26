@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { isMatrixHttpRoute, isPinnedSecretRequestRoute } from './isMatrixHttpRoute';
+import { isMatrixHttpRoute } from './isMatrixHttpRoute';
+import { isPinnedSecretRequestRoute } from './matrixHttpFields';
 
 type RouteEntry = { path: string; methods: string[] };
 type MatrixHttpRoutesContract = {

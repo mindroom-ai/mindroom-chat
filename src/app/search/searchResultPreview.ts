@@ -10,8 +10,8 @@ import { shouldUseLongTextSearchResultBody } from '../messages/content/searchRes
 import { parseInlineMD } from '../rich-text/markdown/inline/parser';
 import { parseBlockMD } from '../rich-text/markdown/block/parser';
 import { matchesEnum } from '../lib/matchesEnum';
-import { SPACED_WORD_CHAR_PATTERN, WORD_CHAR_PATTERN } from '../lib/regex';
 import { findFirstHighlight } from './highlightRegex';
+import { SPACED_WORD_CHAR_PATTERN, WORD_CHAR_PATTERN } from './searchWords';
 
 const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ').trim();
 export const SEARCH_RESULT_BODY_CHAR_LIMIT = 1600;

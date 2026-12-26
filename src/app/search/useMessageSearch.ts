@@ -8,12 +8,12 @@ import {
   RelationType,
   SearchOrderBy,
 } from 'matrix-js-sdk';
-import { splitSearchTerms } from '../lib/regex';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
+import { splitSearchTerms } from './searchWords';
 
 /** One server search hit with the messages around it. */
 export type ResultItem = {
