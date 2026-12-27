@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { alignUiActionSync } from '../helpers/uiActionSync';
-import { createThreadFixture, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import {
+  createThreadFixture,
+  joinRoom,
+  matrixFetch,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
 import { expectRoomCompact } from '../helpers/roomViewSwitch';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -233,6 +239,59 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(page).toHaveURL(/\/usage\/$/);
   await page.goBack();
   await expect(page).toHaveURL(threadUrl);
+
+  const sendApproval = (id: string) =>
+    matrixFetch(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(fixture.roomId)}/send/io.mindroom.tool_approval/${id}`,
+      {
+        method: 'PUT',
+        accessToken: agent.access_token,
+        body: JSON.stringify({
+          msgtype: 'io.mindroom.tool_approval',
+          body: 'Approval required: save_note',
+          approval_id: id,
+          tool_name: 'save_note',
+          agent_name: 'assistant',
+          status: 'pending',
+          approvable: true,
+          approver_user_id: viewer.user_id,
+          requester_id: viewer.user_id,
+          approval_scope: {
+            id: 'save-note',
+            entity_name: 'assistant',
+            invoking_agent: 'assistant',
+            operation: { tool_name: 'save_note' },
+          },
+          arguments: { title: id },
+          requested_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 600_000).toISOString(),
+          thread_id: otherRoot,
+          ...threadRelation(otherRoot),
+        }),
+      }
+    );
+  await sendApproval('note-one');
+  await sendApproval('note-two');
+  const review = page.getByRole('region', { name: 'Thread approvals' });
+  await review.getByRole('button', { name: 'Review 2', exact: true }).click();
+  const approvalDialog = page.getByRole('dialog', { name: /wants to do 2 things/ });
+  await approvalDialog.getByRole('button', { name: 'Show 2 calls' }).click();
+  await approvalDialog.getByRole('button', { name: 'Deny', exact: true }).first().click();
+  const expectReasonSurvives = async (label: string, text: string) => {
+    const reason = approvalDialog.getByLabel(label, { exact: true });
+    await reason.fill(text);
+    const delivered = await sendAction(otherRoot, usageAction, `Open Usage during ${label}`);
+    await expect(page.locator(`[data-message-id="${delivered}"]`)).toBeAttached();
+    await expect(page).toHaveURL(threadUrl);
+    await expect(reason).toHaveValue(text);
+  };
+  await expectReasonSurvives('Reason for denying call 1 (optional)', 'Keep my individual reason');
+  await approvalDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await approvalDialog.getByRole('button', { name: 'Deny all 2', exact: true }).click();
+  await expectReasonSurvives('Reason for denying all (optional)', 'Keep my group reason');
+  await approvalDialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(approvalDialog).toBeHidden();
 
   const composer = page.getByTestId('thread-column').locator('[data-editable-name="RoomInput"]');
   const draft = 'Keep this ordinary draft';

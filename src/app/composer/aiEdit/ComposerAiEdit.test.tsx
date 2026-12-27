@@ -18,6 +18,10 @@ import {
   ConversationDraftViewContext,
   createComposerWorkSignal,
 } from '../../navigation/conversationView';
+import {
+  createUnsavedAnswers,
+  UnsavedAnswersContext,
+} from '../../navigation/unsavedMessageAnswers';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { ThreadBannerStepShortcuts } from '../../threads/ThreadBannerChrome';
@@ -150,6 +154,7 @@ async function mount({
     throw new Error('Unexpected rewrite');
   });
   const store = createStore();
+  const unsavedWork = createUnsavedAnswers();
   const editor = withHistory(withReact(createEditor()));
   const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
@@ -237,16 +242,18 @@ async function mount({
     act(async () =>
       root.render(
         <Provider store={store}>
-          <ConversationDraftViewContext value={draftView}>
-            {next && <ThreadBannerStepShortcuts editingTitle={false} step={next} />}
-            <Harness
-              id={id}
-              autocomplete={autocomplete}
-              recipient={recipient}
-              phoneLayout={phoneLayout}
-              hidden={hidden}
-            />
-          </ConversationDraftViewContext>
+          <UnsavedAnswersContext value={unsavedWork}>
+            <ConversationDraftViewContext value={draftView}>
+              {next && <ThreadBannerStepShortcuts editingTitle={false} step={next} />}
+              <Harness
+                id={id}
+                autocomplete={autocomplete}
+                recipient={recipient}
+                phoneLayout={phoneLayout}
+                hidden={hidden}
+              />
+            </ConversationDraftViewContext>
+          </UnsavedAnswersContext>
         </Provider>
       )
     );
@@ -273,6 +280,7 @@ async function mount({
     pillRendered,
     roomId,
     draftView,
+    unsavedWork,
   };
 }
 const find = (name: string) =>
@@ -818,6 +826,18 @@ it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to
   expect(content()).toBe('A sentence.');
   expect(find('Keep')).toBeUndefined();
   await act(async () => editor.undo());
+  expect(content()).toBe('A rough sentence.');
+});
+
+it('reports a local AI prompt to the room until it is cleared, not its ordinary draft', async () => {
+  const { content, store, unsavedWork } = await mount();
+  expect(store.get(unsavedWork)).toHaveLength(0);
+  await click('AI edit');
+  const prompt = host.querySelector<HTMLInputElement>('input')!;
+  prompt.value = 'Be precise';
+  expect(store.get(unsavedWork)).toHaveLength(1);
+  await key(prompt, 'Escape');
+  expect(store.get(unsavedWork)).toHaveLength(0);
   expect(content()).toBe('A rough sentence.');
 });
 
