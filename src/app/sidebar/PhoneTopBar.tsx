@@ -191,9 +191,11 @@ function usePageBackOwner(enabled: boolean) {
   const getSnapshot = useCallback(
     () =>
       activePage !== null &&
-      Array.from(activePage.querySelectorAll('[data-page-back-owner]')).some(
-        (owner) => !owner.closest('[aria-hidden="true"], [hidden]')
-      ),
+      Array.from(activePage.querySelectorAll('[data-page-back-owner]')).some((owner) => {
+        const hidden = owner.closest('[aria-hidden="true"], [hidden]');
+        // An open drawer or sheet hides the active page, not its ownership of Back.
+        return !hidden || hidden === activePage;
+      }),
     [activePage]
   );
   return useSyncExternalStore(subscribe, getSnapshot);
