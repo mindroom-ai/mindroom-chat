@@ -2314,8 +2314,8 @@ it.each(['camera configuration', 'configuration camera'])(
       ...downloadedHit(n),
       snippet: `Camera ${n} is waiting for configuration.`,
     }));
-    const close = { ...downloadedHit(52), snippet: 'Webcam configuration for the camera' };
-    const useRecall = paletteHistory([title], [close, ...replies], [title, close]);
+    const close = replies.at(-4)!;
+    const useRecall = paletteHistory([title], replies, [title, close]);
     setMessages({ status: 'done' });
     const all = renderPalette({ useRecall });
     await type(all, query);
@@ -2337,6 +2337,20 @@ it.each(['camera configuration', 'configuration camera'])(
     expect(optionIds(threads)).toEqual([title.id]);
   }
 );
+
+it.each([false, true])('lists a late word hit once after interaction=%s', async (interacted) => {
+  const row = downloadedHit(1);
+  const props = { useRecall: paletteHistory([], [], [row]) };
+  setMessages({ status: 'done' });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  expect(sectionOptionIds(view, 'related')).toEqual([row.id]);
+  if (interacted) await chooseHistoryRow(view, row.id, 'hover');
+  props.useRecall.add([row]);
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual(interacted ? ['search-page', row.id] : [row.id, 'search-page']);
+  expect(sectionOptionIds(view, 'related')).toEqual(interacted ? [row.id] : []);
+});
 
 it('reports no message hits when the only meaning match is already in Threads', async () => {
   const title = historyTitle(1, 'Cam conf sheet');
