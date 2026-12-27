@@ -19,11 +19,13 @@ struct MeetingPlaybackRoute: Equatable {
 
     var kind: Kind {
         if sources == [0x6864706e] && streams == 1 { return .isolated } // 'hdpn'
-        if (jack != 1 && MeetingSpeakerRoute.isLoudspeaker(transport: transport, sources: sources, streamCount: streams)) ||
-            ((transport == kAudioDeviceTransportTypeHDMI || transport == kAudioDeviceTransportTypeDisplayPort) && streams == 1) {
+        // A display connector with no data source can feed either speakers or headphones.
+        guard jack != 1, sources == [0x6973706b], streams == 1 else { return .observe } // 'ispk'
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort:
             return .speaker
+        default: return .observe
         }
-        return .observe
     }
 
     init(id: AudioObjectID, transport: UInt32?, sources: [UInt32]?, streams: Int?, jack: UInt32? = nil) {

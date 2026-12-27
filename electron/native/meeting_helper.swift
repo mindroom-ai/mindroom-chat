@@ -351,6 +351,9 @@ private final class MeetingHelper {
     }
 
     private func startAudio(_ active: MeetingSession, scope: [AudioObjectID]?, approval: MeetingInputPin? = nil) throws {
+        guard micPipe?.waitForRelease(until: Date(timeIntervalSinceNow: 0.15)) != false else {
+            throw MeetingAudioError.unavailable
+        }
         guard active.audio == nil, !active.paused, !sleep.sleeping, consented(active, by: config),
               let scope, !scope.isEmpty, let pin = active.pin,
               let input = inputReader.read(excluding: nil)?.resolve(pin), pin.mayOpen(approval: approval) else {
@@ -358,9 +361,6 @@ private final class MeetingHelper {
         }
         guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
         guard process.alive(active.app) else { throw MeetingAudioError.app }
-        guard micPipe?.waitForRelease(until: Date(timeIntervalSinceNow: 0.15)) != false else {
-            throw MeetingAudioError.unavailable
-        }
         let audio = MeetingAudio()
         if let micPipe, !pin.bluetooth {
             audio.browser = MeetingBrowserLane(pipe: micPipe, sessionID: active.id) { [weak self] type, fields in
@@ -476,7 +476,7 @@ private final class MeetingHelper {
         defer { if session === active { updateSession(active) } }
         guard audio.trustedBinding, active.choice(device, revision: revision)?.pin == requested.pin,
               let input = inventory?.resolve(requested.pin), input.isLive(),
-              let scope = snapshot.scope(active.app), !scope.isEmpty else { return }
+              snapshot.scope(active.app)?.isEmpty == false else { return }
         if input.pin == active.pin { return }
         if input.pin.bluetooth && !approved {
             if approval == nil { active.proposal = proposal }
@@ -484,14 +484,14 @@ private final class MeetingHelper {
         }
         recover(active)
         active.pin = input.pin
-        do { try startAudio(active, scope: scope, approval: approved ? input.pin : nil) }
-        catch { handleRepairError(error, active: active, deadline: active.recoverBy ?? now) }
+        pump(active, snapshot: snapshot, inventory: inventory, approval: approved ? input.pin : nil)
         if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
     }
 
     private func recover(_ active: MeetingSession, preserveAudio: Bool = true, waitingForScope: Bool = false) {
         active.proposal = nil
-        active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio))
+        active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio),
+                            browserBinding: { currentBrowserBinding(active) })
         updateActivity()
         updateChoices(active, inventory: active.inventory)
         updateSession(active)
@@ -565,7 +565,14 @@ private final class MeetingHelper {
             return
         }
         if active.recoverBy == nil { recover(active) }
-        guard active.audio == nil, let deadline = active.recoverBy else { return }
+        // An stdin command must return before stdin can read the browser's release acknowledgement.
+        // Native approval is a panel action, independent of command ingress.
+        guard let deadline = active.repairDeadline(micPipe: approval == nil ? micPipe : nil) else {
+            if active.audio == nil, let deadline = active.recoverBy, now >= deadline {
+                handleRepairError(MeetingAudioError.unavailable, active: active, deadline: deadline)
+            }
+            return
+        }
         if !input.pin.mayOpen(approval: approval) {
             pause(active, true)
             return
@@ -604,11 +611,16 @@ private final class MeetingHelper {
     }
 
     private func micCommand(_ status: MeetingMicStatus, generation: UUID, active: MeetingSession) {
-        guard !sleep.sleeping, !active.paused, let audio = active.audio, let browser = audio.browser, validate(active) else { return }
+        guard !sleep.sleeping, !active.paused else { return }
+        guard let audio = active.audio else {
+            if status != .bound, active.repairDeadline(micPipe: micPipe) != nil { tick() }
+            return
+        }
+        guard let browser = audio.browser, validate(active) else { return }
         guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
         audio.pollPlayback()
         // Before switching producers, confirm the pin again against a live HAL inventory.
-        let binding = status == .bound ? active.browserMicBinding(inputReader.read(excluding: audio.aggregate)) : nil
+        let binding = status == .bound ? currentBrowserBinding(active) : nil
         do { try browser.command(status, generation: generation, binding: binding, audio: audio) {
             sendStretch(active, source: $0, stretch: $1)
         } } catch { recover(active, preserveAudio: false) }
@@ -646,8 +658,13 @@ private final class MeetingHelper {
         return { self.sendStretch(active, source: $0, stretch: $1) }
     }
 
+    private func currentBrowserBinding(_ active: MeetingSession) -> MeetingMicBinding? {
+        active.browserMicBinding(inputReader.read(excluding: active.audio?.aggregate))
+    }
+
     private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil, flush: Bool = true, silentEnd: Bool = false) {
-        active.closeAudio(final: finalAudio(active, allowed: flush && !silentEnd), flushMicPipe: flush && !silentEnd, afterSealing: {
+        active.closeAudio(final: finalAudio(active, allowed: flush && !silentEnd), browserBinding: { currentBrowserBinding(active) },
+                          waitForMicTail: true, afterSealing: {
             if reason == "user-stop", error == nil, flush, !silentEnd {
                 emit("session-stopping", ["sessionId": active.id])
                 panel.stopping()
@@ -737,13 +754,7 @@ struct MeetingHelperMain {
                 guard count > 0 else { break }
                 for line in reader.append(Data(chunk.prefix(count))) {
                     guard let command = MeetingCommand.decode(line) else { continue }
-                    if case .microphone(_, let generation, let status) = command, status != .bound {
-                        pipe?.acknowledge(generation)
-                        // Let later control messages release a retired lease even while the main loop is in repair.
-                        DispatchQueue.main.async { helper.command(command) }
-                    } else {
-                        DispatchQueue.main.sync { helper.command(command) }
-                    }
+                    command.dispatch(micPipe: pipe) { helper.command($0) }
                 }
             }
             DispatchQueue.main.async { helper.quit() }

@@ -205,7 +205,8 @@ export const guardMeetingMicSession = (
     wc.mainFrame.origin === MEETING_MIC_ORIGIN;
   session.setPermissionCheckHandler(
     (wc, permission, origin, details) =>
-      origin === MEETING_MIC_ORIGIN &&
+      // Electron may serialize the requesting origin with a slash, unlike the frame origin.
+      (origin === MEETING_MIC_ORIGIN || origin === `${MEETING_MIC_ORIGIN}/`) &&
       details.mediaType === 'audio' &&
       allowed(wc, permission, details.isMainFrame, details.requestingUrl)
   );

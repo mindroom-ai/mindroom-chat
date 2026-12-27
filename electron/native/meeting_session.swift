@@ -140,6 +140,11 @@ final class MeetingSession {
         return .reconnecting
     }
 
+    func repairDeadline(micPipe: MeetingMicPipe?) -> TimeInterval? {
+        guard !paused, audio == nil, micPipe?.released != false else { return nil }
+        return recoverBy
+    }
+
     func clearRepair() {
         recoverBy = nil
         wakeUntil = nil
@@ -162,21 +167,23 @@ final class MeetingSession {
 
     @discardableResult
     func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                    final: ((String, MeetingStretch) -> Void)? = nil, flushMicPipe: Bool = false, afterSealing: () -> Void = {}) -> Bool {
+                    final: ((String, MeetingStretch) -> Void)? = nil, browserBinding: () -> MeetingMicBinding? = { nil },
+                    waitForMicTail: Bool = false, afterSealing: () -> Void = {}) -> Bool {
         clock.setRecording(false, now: now)
         guard let audio else {
             afterSealing()
             return false
         }
-        let discardedSpeech = audio.close(final: paused ? nil : final, flushMicPipe: flushMicPipe, afterSealing: afterSealing)
+        let discardedSpeech = audio.close(final: paused ? nil : final, browserBinding: browserBinding,
+                                         waitForMicTail: waitForMicTail, afterSealing: afterSealing)
         self.audio = nil
         return discardedSpeech
     }
 
     func rebuildRoute(now: TimeInterval, waitingForScope: Bool = false,
-                      final: ((String, MeetingStretch) -> Void)?) {
+                      final: ((String, MeetingStretch) -> Void)?, browserBinding: () -> MeetingMicBinding? = { nil }) {
         // Seal and flush the previous scoped route before a new capture graph may deliver buffers.
-        if closeAudio(now: now, final: final) { discardedDuringRepair = true }
+        if closeAudio(now: now, final: final, browserBinding: browserBinding) { discardedDuringRepair = true }
         guard !paused, !waitingForScope, recoverBy == nil else { return }
         recoverBy = wakeUntil ?? now + 3
     }

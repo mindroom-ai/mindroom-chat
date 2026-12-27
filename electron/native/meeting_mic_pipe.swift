@@ -158,6 +158,12 @@ final class MeetingMicPipe: @unchecked Sendable {
         condition.broadcast()
     }
 
+    var released: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return generation == nil
+    }
+
     func waitForRelease(until deadline: Date) -> Bool {
         condition.lock()
         defer { condition.unlock() }
@@ -181,5 +187,18 @@ final class MeetingMicPipe: @unchecked Sendable {
         packets = []
         samples = 0
         return (batch, hostOffset, ended || retiring || generation == nil)
+    }
+}
+
+// Only the pipe lease is released on ingress. The main loop still handles commands in order.
+extension MeetingCommand {
+    func dispatch(micPipe: MeetingMicPipe?, handle: @escaping @MainActor @Sendable (MeetingCommand) -> Void) {
+        switch self {
+        case .microphone(_, let generation, let status) where status != .bound:
+            micPipe?.acknowledge(generation)
+            DispatchQueue.main.async { handle(self) }
+        default:
+            DispatchQueue.main.sync { handle(self) }
+        }
     }
 }

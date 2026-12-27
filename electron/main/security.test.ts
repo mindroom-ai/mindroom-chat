@@ -722,7 +722,8 @@ describe('shouldRefuseUnsandboxedAppImage', () => {
 
 it('allows only active microphone requests from the private document in its own session', () => {
   const ses = createFakeSession();
-  const { contents } = createFakeWebContents({ url: MEETING_MIC_URL, origin: MEETING_MIC_ORIGIN });
+  const frame = { url: MEETING_MIC_URL, origin: MEETING_MIC_ORIGIN };
+  const { contents } = createFakeWebContents(frame);
   const foreign = createFakeWebContents({
     url: MEETING_MIC_URL,
     origin: MEETING_MIC_ORIGIN,
@@ -735,28 +736,41 @@ it('allows only active microphone requests from the private document in its own 
     () => opening
   );
   const details = { isMainFrame: true, requestingUrl: MEETING_MIC_URL, mediaType: 'audio' };
+  const callbackOrigin = `${MEETING_MIC_ORIGIN}/`;
   expect(isAllowedAppPage(MEETING_MIC_URL)).toBe(false);
   expect(ses.runBeforeRequest(MEETING_MIC_URL, 'mainFrame')).toEqual({ cancel: false });
   expect(ses.runBeforeRequest(MEETING_MIC_URL, 'subFrame')).toEqual({ cancel: true });
   expect(ses.runBeforeRequest('https://example.org/', 'mainFrame')).toEqual({ cancel: true });
   expect(ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, details)).toBe(true);
+  expect(ses.runPermissionCheck(contents, 'media', callbackOrigin, details)).toBe(true);
+  expect(ses.runPermissionCheck(contents, 'media', MEETING_MIC_URL, details)).toBe(false);
   expect(
-    ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, {
+    ses.runPermissionCheck(contents, 'media', callbackOrigin, {
+      ...details,
+      requestingUrl: `${MEETING_MIC_URL}?other`,
+    })
+  ).toBe(false);
+  frame.origin = callbackOrigin;
+  expect(ses.runPermissionCheck(contents, 'media', callbackOrigin, details)).toBe(false);
+  frame.origin = MEETING_MIC_ORIGIN;
+  frame.url = `${MEETING_MIC_URL}#other`;
+  expect(ses.runPermissionCheck(contents, 'media', callbackOrigin, details)).toBe(false);
+  frame.url = MEETING_MIC_URL;
+  expect(
+    ses.runPermissionCheck(contents, 'media', callbackOrigin, {
       ...details,
       isMainFrame: false,
     })
   ).toBe(false);
   expect(
-    ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, {
+    ses.runPermissionCheck(contents, 'media', callbackOrigin, {
       ...details,
       mediaType: 'video',
     })
   ).toBe(false);
-  expect(ses.runPermissionCheck(foreign, 'media', MEETING_MIC_ORIGIN, details)).toBe(false);
+  expect(ses.runPermissionCheck(foreign, 'media', callbackOrigin, details)).toBe(false);
   expect(ses.runPermissionCheck(contents, 'media', 'https://example.org', details)).toBe(false);
-  expect(ses.runPermissionCheck(contents, 'display-capture', MEETING_MIC_ORIGIN, details)).toBe(
-    false
-  );
+  expect(ses.runPermissionCheck(contents, 'display-capture', callbackOrigin, details)).toBe(false);
   expect(ses.runPermissionRequest(contents, 'media', { ...details, mediaTypes: ['audio'] })).toBe(
     false
   );
@@ -768,5 +782,5 @@ it('allows only active microphone requests from the private document in its own 
     ses.runPermissionRequest(contents, 'media', { ...details, mediaTypes: ['audio', 'video'] })
   ).toBe(false);
   owner = undefined;
-  expect(ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, details)).toBe(false);
+  expect(ses.runPermissionCheck(contents, 'media', callbackOrigin, details)).toBe(false);
 });

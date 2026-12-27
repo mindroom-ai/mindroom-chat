@@ -782,14 +782,16 @@ final class MeetingAudio {
         try mic?.drain { emit("self", $0) }
     }
 
-    func close(final: ((String, MeetingStretch) -> Void)? = nil, flushMicPipe: Bool = false, afterSealing: () -> Void = {}) -> Bool {
+    func close(final: ((String, MeetingStretch) -> Void)? = nil, browserBinding: () -> MeetingMicBinding? = { nil },
+               waitForMicTail: Bool = false, afterSealing: () -> Void = {}) -> Bool {
         let cutoff = monotonicNow()
         remote?.inbox.seal(discard: final == nil)
-        if nativeMicRunning || final == nil || !flushMicPipe { mic?.inbox.seal(discard: final == nil) }
+        if nativeMicRunning || final == nil { mic?.inbox.seal(discard: final == nil) }
         // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
         let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
         // Present Stop before any teardown, converter drain, or bounded mic wait.
         afterSealing()
+        let drainBrowser = final != nil && browser?.isOpen(for: browserBinding) == true
         if final != nil, micIO != nil || browser == nil { pollPlayback() }
         stopNativeMic()
         if let io {
@@ -801,7 +803,7 @@ final class MeetingAudio {
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap); tap = kAudioObjectUnknown }
         if let final {
             remote?.finish { final("remote", $0) }
-            if flushMicPipe { try? browser?.drain(into: self, cutoff: cutoff, final) }
+            if drainBrowser { try? browser?.drain(into: self, cutoff: cutoff, waitForTail: waitForMicTail, final) }
         }
         browser?.revoke(waitForClose: false)
         if let final { finishMic(final) }

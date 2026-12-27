@@ -101,7 +101,13 @@ final class MeetingBrowserLane {
         emit("mic-revoke", producer)
     }
 
-    func drain(into audio: MeetingAudio, cutoff: Double? = nil, closing: Bool = false, _ emitAudio: (String, MeetingStretch) -> Void) throws {
+    func isOpen(for binding: () -> MeetingMicBinding?) -> Bool {
+        guard case .open(let producer, _) = phase else { return false }
+        return producer.binding == binding()
+    }
+
+    func drain(into audio: MeetingAudio, cutoff: Double? = nil, waitForTail: Bool = false,
+               closing: Bool = false, _ emitAudio: (String, MeetingStretch) -> Void) throws {
         guard case .open(let producer, _) = phase else { return }
         // A few 10 ms callback intervals plus the accepted clock round trip and IPC/pipe transit.
         // Keep this deadline absolute, including remote teardown and converter tail time.
@@ -110,7 +116,7 @@ final class MeetingBrowserLane {
         // calibration contributes at most 5 ms plus Chromium's sub-ms quantization.
         let limit = cutoff.map { $0 - 0.006 }
         while true {
-            let remaining = cutoff.map { $0 + maxWait - audio.monotonicNow() } ?? 0
+            let remaining = waitForTail ? (cutoff.map { $0 + maxWait - audio.monotonicNow() } ?? 0) : 0
             let batch = pipe.take(until: remaining > 0 ? Date(timeIntervalSinceNow: remaining) : nil)
             let now = audio.monotonicNow()
             for packet in batch.frames {
