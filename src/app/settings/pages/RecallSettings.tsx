@@ -55,7 +55,6 @@ export function RecallSettings() {
       setFailed(false);
       return true;
     } catch {
-      if (next.mode !== 'meaning') runtime?.meaning?.stop();
       setFailed(true);
       return false;
     }

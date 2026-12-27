@@ -1,5 +1,5 @@
-import { ClientConfigProvider } from '../../config/useClientConfig';
 // @vitest-environment jsdom
+import { ClientConfigProvider } from '../../config/useClientConfig';
 import { color } from 'folds';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { createElement } from 'react';
@@ -338,5 +338,47 @@ it('asks for the key only when the exact approval has no retained provider offli
     act(() => rendered.unmount());
     setRecallSettings(session, { mode: 'off' });
     offline.mockRestore();
+  }
+});
+
+it('tests and approves an existing keyed custom provider without a key', async () => {
+  const destination = 'https://embeddings.example.test/v1/embeddings';
+  const approval: RecallApproval = {
+    kind: 'custom',
+    destination,
+    model: 'fixture',
+    provider: 'OpenAI-compatible',
+    tags: [],
+    signature: 'previous',
+    dimensions: 2,
+    settings: {
+      endpoint: destination,
+      model: 'fixture',
+      queryPrefix: '',
+      documentPrefix: '',
+      needsKey: true,
+    },
+  };
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ data: [{ index: 0, embedding: [1, 0] }] }));
+  const view = mountSettings(false, approval);
+  try {
+    await view.click('recall.meaning');
+    view.enterText('recall.key', 'temporary-fixture');
+    view.enterText('recall.key', '');
+    await view.click('recall.test');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[0]).toBe(destination);
+    expect(new Headers(request.mock.calls[0]?.[1]?.headers).has('Authorization')).toBe(false);
+    await view.click('recall.approve');
+    expect(getRecallSettings(view.session)).toMatchObject({
+      mode: 'meaning',
+      approval: { destination, settings: { needsKey: false } },
+    });
+  } finally {
+    view.close();
   }
 });

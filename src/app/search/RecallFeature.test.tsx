@@ -20,6 +20,7 @@ import {
   type ClientConfigAuthority,
 } from '../config/useClientConfig';
 import { useRecallNotice } from '../command-palette/RecallNotice';
+import { RecallSettings } from '../settings/pages/RecallSettings';
 import '../ui/__tests__/kitSetup';
 import { afterEach, expect, it, vi, type MockInstance } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
@@ -281,6 +282,7 @@ const mountRecall = (
     authority: () => ClientConfigAuthority;
     displayed?: ClientConfig;
     notice?: boolean;
+    settings?: boolean;
   }
 ) => {
   const login = {
@@ -295,16 +297,20 @@ const mountRecall = (
   options?.prepare?.(mx, sessionId);
   const Notice = () => useRecallNotice(true);
   let setOpen!: (open: boolean) => void;
+  let setHistory!: (mounted: boolean) => void;
   const Wrapper = ({ children }: PropsWithChildren) => {
     const [open, toggle] = useState(options?.notice);
     setOpen = toggle;
+    const [history, toggleHistory] = useState(true);
+    setHistory = toggleHistory;
     return (
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider
           value={options?.displayed ?? siteConfig}
           authority={options?.authority()}
         >
-          <RecallFeature />
+          {history && <RecallFeature />}
+          {options?.settings && <RecallSettings />}
           {open && (
             <MemoryRouter>
               <Notice />
@@ -323,6 +329,7 @@ const mountRecall = (
     result: view.result,
     rerender: view.rerender,
     setOpen: (open: boolean) => act(() => setOpen(open)),
+    setHistory: (mounted: boolean) => act(() => setHistory(mounted)),
     cleanup: (clear = true) => {
       view.unmount();
       if (clear) localStorage.clear();
@@ -412,6 +419,7 @@ const meaningFixture = (scenario?: {
   lazyMember?: boolean;
   stored?: string;
   notice?: boolean;
+  settings?: boolean;
   denyInstance?: boolean;
   denyRooms?: boolean;
   hint?: boolean;
@@ -471,6 +479,7 @@ const meaningFixture = (scenario?: {
         scenario?.displayed ??
         (scenario?.authority === 'unavailable' && scenario.notice ? {} : siteConfig),
       notice: scenario?.notice,
+      settings: scenario?.settings,
       prepare: (mx, session) => {
         vi.spyOn(mx, 'getSyncState').mockReturnValue(
           scenario?.startFromCache ? SyncState.Prepared : SyncState.Syncing
@@ -748,6 +757,48 @@ it('shows the automatic notice every time Find anything opens until dismissed', 
   expect(fixture.result.current?.meaning?.status().ready).toBe(true);
 });
 
+const seedRecallVector = async (session: string) => {
+  const roomId = '!vectors:example.test';
+  const raw = {
+    event_id: '$sample',
+    room_id: roomId,
+    sender: '@writer:example.test',
+    origin_server_ts: 1,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'A synthetic document' },
+  };
+  const lease = captureCacheStoreWriteLease(session, roomId);
+  await act(async () => {
+    expect(await saveRoomEventsToCacheCommitted(session, roomId, [raw])).toBe(true);
+  });
+  const record = {
+    roomId,
+    key: 'chunk',
+    signature: 'sample-v1',
+    revision: 'sample',
+    sourceIds: [raw.event_id],
+    vector: Int8Array.of(127, 0),
+    scale: 1 / 127,
+  };
+  expect(
+    await writeRecallVectors(
+      session,
+      roomId,
+      lease,
+      new Map([[raw.event_id, recallRawEvidence(raw)!]]),
+      [record],
+      () => true
+    )
+  ).toBe(true);
+  expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual([
+    record.key,
+  ]);
+  return {
+    key: record.key,
+    readKeys: async () => (await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key),
+  };
+};
+
 it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const)(
   'handles existing automatic vectors when switching to %s',
   async (choice) => {
@@ -764,41 +815,7 @@ it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const
       );
     else if (choice !== 'no authority') await fixture.ready();
     const session = fixture.sessionId;
-    const roomId = '!vectors:example.test';
-    const raw = {
-      event_id: '$sample',
-      room_id: roomId,
-      sender: '@writer:example.test',
-      origin_server_ts: 1,
-      type: 'm.room.message',
-      content: { msgtype: 'm.text', body: 'A synthetic document' },
-    };
-    const lease = captureCacheStoreWriteLease(session, roomId);
-    await act(async () => {
-      expect(await saveRoomEventsToCacheCommitted(session, roomId, [raw])).toBe(true);
-    });
-    const record = {
-      roomId,
-      key: 'chunk',
-      signature: 'sample-v1',
-      revision: 'sample',
-      sourceIds: [raw.event_id],
-      vector: Int8Array.of(127, 0),
-      scale: 1 / 127,
-    };
-    expect(
-      await writeRecallVectors(
-        session,
-        roomId,
-        lease,
-        new Map([[raw.event_id, recallRawEvidence(raw)!]]),
-        [record],
-        () => true
-      )
-    ).toBe(true);
-    expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual([
-      record.key,
-    ]);
+    const { readKeys, key } = await seedRecallVector(session);
     await act(async () =>
       setRecallSettings(
         session,
@@ -819,9 +836,7 @@ it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const
       )
     );
     await waitFor(async () =>
-      expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual(
-        choice === 'matching approval' ? [record.key] : []
-      )
+      expect(await readKeys()).toEqual(choice === 'matching approval' ? [key] : [])
     );
   }
 );
@@ -978,4 +993,79 @@ it('turns automatic meaning off persistently from Find anything', async () => {
   await act(async () => undefined);
   expect(reload.result.current?.history).toBeDefined();
   expect(reload.requests).toEqual([]);
+});
+
+const refuseRecallWrite = (session: string) => {
+  const original = Storage.prototype.setItem;
+  return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+    this: Storage,
+    key,
+    value
+  ) {
+    if (key === recallSettingsKey(session))
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    original.call(this, key, value);
+  });
+};
+
+it.each(['Keywords', 'Off'])(
+  'honors %s from Settings before live sync even if the write is refused',
+  async (choice) => {
+    const fixture = meaningFixture({ startFromCache: true, settings: true });
+    const { readKeys } = await seedRecallVector(fixture.sessionId);
+    expect(fixture.requests).toEqual([]);
+    const refused = refuseRecallWrite(fixture.sessionId);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: choice }));
+      await act(async () => {
+        vi.mocked(fixture.mx.getSyncState).mockReturnValue(SyncState.Syncing);
+        fixture.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+      });
+      expect(fixture.requests).toEqual([]);
+      expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
+      expect(screen.getByRole('button', { name: choice }).getAttribute('aria-pressed')).toBe(
+        'true'
+      );
+      expect(screen.getByRole('alert').textContent).toBe('History search limited on this device.');
+      await waitFor(async () => expect(await readKeys()).toEqual([]));
+    } finally {
+      refused.mockRestore();
+      act(() => clearRecallSettings(fixture.sessionId));
+      fixture.cleanup();
+    }
+  }
+);
+
+it('honors a refused palette opt-out across a runtime restart but resets on logout', async () => {
+  const fixture = meaningFixture({ notice: true });
+  const turnOff = await screen.findByRole('button', { name: 'Turn off meaning search' });
+  const runtime = fixture.result.current;
+  const count = fixture.requests.length;
+  const refused = refuseRecallWrite(fixture.sessionId);
+  try {
+    await act(async () => {
+      fireEvent.click(turnOff);
+      expect(await fixture.query('Do not send after opting out')).toBeUndefined();
+    });
+    fixture.setHistory(false);
+    expect(fixture.result.current).toBeUndefined();
+    fixture.setHistory(true);
+    await act(async () => undefined);
+    expect(fixture.result.current).toBeDefined();
+    expect(fixture.result.current).not.toBe(runtime);
+    expect(fixture.requests).toHaveLength(count);
+    expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+  } finally {
+    refused.mockRestore();
+    act(() => {
+      markClientDeactivated(fixture.mx);
+      removeSession(fixture.sessionId);
+      clearRecallSettings(fixture.sessionId);
+    });
+    fixture.cleanup(false);
+  }
+  const login = meaningFixture();
+  await login.ready();
+  expect(login.sessionId).toBe(fixture.sessionId);
+  expect(statusRequests(login)).toHaveLength(1);
 });

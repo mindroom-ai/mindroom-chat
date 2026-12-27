@@ -91,6 +91,7 @@ const parse = (raw: string | null): RecallSettingsValue => {
 };
 
 const values = new Map<string, { raw: string | null; value: RecallSettingsValue }>();
+const refused = new Map<string, Exclude<RecallSettingsValue, { mode: 'meaning' }>>();
 const listeners = new Map<string, Set<() => void>>();
 const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
 const onStorage = (event: StorageEvent) => {
@@ -106,8 +107,7 @@ const onStorage = (event: StorageEvent) => {
   }
 };
 
-const readRecallSettingsCached = (session: string): RecallSettingsValue => {
-  const storageKey = recallSettingsKey(session);
+const readRecallSettingsCached = (storageKey: string): RecallSettingsValue => {
   const raw = localStorage.getItem(storageKey);
   const old = values.get(storageKey);
   if (old?.raw === raw) return old.value;
@@ -116,16 +116,23 @@ const readRecallSettingsCached = (session: string): RecallSettingsValue => {
   return value;
 };
 
-const storeRecallSettings = (session: string, value: RecallSettingsValue) => {
+export const setRecallSettings = (session: string, value: RecallSettingsValue) => {
   const storageKey = recallSettingsKey(session);
-  const raw = JSON.stringify(value);
-  localStorage.setItem(storageKey, raw);
-  values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
-  publish(storageKey);
+  if (value.mode !== 'meaning')
+    refused.set(storageKey, value === DEFAULT_KEYWORDS ? KEYWORDS : value);
+  try {
+    const raw = JSON.stringify(value);
+    localStorage.setItem(storageKey, raw);
+    refused.delete(storageKey);
+    values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
+  } finally {
+    publish(storageKey);
+  }
 };
 
 setRecallSettingsClearListener((storageKey) => {
   values.delete(storageKey);
+  refused.delete(storageKey);
   publish(storageKey);
 });
 
@@ -147,17 +154,14 @@ export const subscribeRecallSettings = (session: string | undefined, notify: () 
 };
 
 export function getRecallSettings(session?: string): RecallSettingsValue {
-  if (!session) return OFF;
   try {
-    return readRecallSettingsCached(session);
+    const key = session && recallSettingsKey(session);
+    return key ? (refused.get(key) ?? readRecallSettingsCached(key)) : OFF;
   } catch {
     return OFF;
   }
 }
 export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
-
-export const setRecallSettings = (session: string, value: RecallSettingsValue) =>
-  storeRecallSettings(session, value);
 
 export const useRecallSettings = (session?: string) =>
   useSyncExternalStore(

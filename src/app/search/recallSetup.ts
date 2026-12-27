@@ -52,10 +52,14 @@ export const mindroomRecallCandidate = (
 
 export async function probeRecallApproval(
   mx: MatrixClient,
-  target: MindroomTarget | CustomTarget,
+  input: MindroomTarget | CustomTarget,
   signal: AbortSignal,
   authorize: DispatchAuthority
 ) {
+  const target =
+    'settings' in input
+      ? { ...input, settings: { ...input.settings, needsKey: !!input.key } }
+      : input;
   const candidate =
     'origin' in target
       ? await mindroomRecallCandidate(mx, target, signal, authorize)
@@ -66,11 +70,7 @@ export async function probeRecallApproval(
   const approval: RecallApproval =
     'origin' in target
       ? { ...info, kind: 'mindroom', admissionRoomId: target.admission?.roomId }
-      : {
-          ...info,
-          kind: 'custom',
-          settings: { ...target.settings, needsKey: !!target.key, endpoint: info.destination },
-        };
+      : { ...info, kind: 'custom', settings: { ...target.settings, endpoint: info.destination } };
   return { approval, provider };
 }
 

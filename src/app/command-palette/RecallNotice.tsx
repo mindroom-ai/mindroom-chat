@@ -72,9 +72,7 @@ export function useRecallNotice(visible: boolean) {
       try {
         setRecallSettings(session, { mode: 'keywords' });
       } catch {
-        runtime.meaning?.stop();
         runtime.failed = true;
-        notifyRecall(mx);
       }
       return;
     }
