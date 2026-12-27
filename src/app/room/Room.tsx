@@ -75,7 +75,7 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useIsAgentDirectRoom } from '../matrix/hooks/useIsAgentDirectRoom';
 import { useMembersDrawer } from '../members/useMembersDrawer';
 import { ResizableMembersPanel } from '../members/ResizableMembersPanel';
-import { PanelRow, useMembersOverlay } from '../members/PanelRow';
+import { isPhoneMembersViewport, PanelRow, useMembersOverlay } from '../members/PanelRow';
 import {
   CONVERSATION_MIN_WIDTH,
   ResizablePanel,
@@ -518,7 +518,7 @@ function RoomContent() {
   // Incoming opens and evictions only affect this visit. An overlay always uses the shared
   // drawer state, so navigation, Skip to Content and dictation can still dismiss it.
   const presentMembers = (open: boolean) => {
-    if (membersOverPage) setMembersOpen(open);
+    if (membersOverPage || isPhoneMembersViewport()) setMembersOpen(open);
     else setMembersOverride(open);
   };
   const chooseMembers = (open: boolean) => {
