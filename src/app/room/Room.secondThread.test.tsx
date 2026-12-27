@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { type MutableRefObject, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getDefaultStore, useAtomValue } from 'jotai';
-import { ThreadEvent } from 'matrix-js-sdk';
+import { ThreadEvent, type MatrixClient, type Room as MatrixRoom } from 'matrix-js-sdk';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { useTypeToCompose } from '../composer/typeToCompose';
+import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
@@ -33,12 +34,17 @@ import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
-import { useDestinationNavigator } from '../navigation/destinationContext';
+import {
+  pendingRoomDestinationAtom,
+  useDestinationNavigator,
+} from '../navigation/destinationContext';
+import { resolveDestination } from '../destinations/destinationRegistry';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
+import { useAppThreadDraft } from './threadHandoff';
 
 // The second thread (B) beside the one the room page shows (A): a side panel of the room, which
 // the thread menu's Open in second column opens through the page's SecondThreadContext.
@@ -58,6 +64,7 @@ const { mx, room, state } = vi.hoisted(() => {
       inView: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
       readOnly: false,
+      trackSideDraft: false,
       reportUnavailable: undefined as (() => void) | undefined,
       second: undefined as SecondThreadControl | undefined,
       focusComposer: vi.fn(),
@@ -216,6 +223,7 @@ vi.mock('./ThreadView', () => ({
     return (
       <div data-thread-view={threadId} data-auto-focus={String(focusOnMount)}>
         {header}
+        {state.trackSideDraft && !loadingRoot && <SideDraftProbe threadId={threadId} />}
         {!loadingRoot && (
           <div
             ref={composer}
@@ -357,6 +365,32 @@ importBeforeTests(() => import('./Room'));
 
 const storageKey = secondThreadStorageKey('@alice:example.org');
 const panel = () => screen.queryByTestId('second-thread-panel');
+
+function SideDraftProbe({ threadId }: { threadId: string }) {
+  const draft = useAppThreadDraft(
+    activeClient as unknown as MatrixClient,
+    room as unknown as MatrixRoom,
+    threadId,
+    true
+  );
+  const reply = composerReplyDraftAtom(room.roomId, draft?.view ?? '');
+  const value = useAtomValue(reply);
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        getDefaultStore().set(reply, {
+          userId: mx.getUserId(),
+          eventId: '$reply',
+          body: 'Unsent side reply',
+        })
+      }
+    >
+      {value?.body ?? 'Stage side reply'}
+    </button>
+  );
+}
+
 const setMembersPreferences = (open: boolean) => {
   const store = getDefaultStore();
   store.set(settingsAtom, {
@@ -435,6 +469,7 @@ afterEach(() => {
   cleanup();
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
+  store.set(pendingRoomDestinationAtom, undefined);
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
   store.set(conversationBehindPanelAtom, false);
@@ -442,6 +477,12 @@ afterEach(() => {
   store.set(conversationCoveredAtom, false);
   state.inView = undefined;
   state.inMembers = undefined;
+  if (state.trackSideDraft) {
+    for (const draft of store.get(appThreadDraftsAtom).values()) {
+      if (Object.is(draft.client, activeClient)) draft.dispose();
+    }
+    state.trackSideDraft = false;
+  }
   clearCallWindowStore('@alice:example.org');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -941,6 +982,54 @@ describe('the second thread beside the open one', () => {
     state.thread = '$b';
     await rerenderRoom?.();
     expect(panel()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+  });
+
+  it('restores the saved side thread and draft after Back from a destination visit', async () => {
+    state.trackSideDraft = true;
+    await renderRoom('$a');
+    await openBeside('$b');
+    fireEvent.click(screen.getByRole('button', { name: 'Stage side reply' }));
+    expect(screen.getByRole('button', { name: 'Unsent side reply' })).toBeTruthy();
+    const saved = localStorage.getItem(storageKey);
+    expect(saved).toBe('{"!r":"$b"}');
+
+    const store = getDefaultStore();
+    const request = {
+      destination: 'room/panel/members',
+      params: { room: room.roomId, thread: '$b' },
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    const visit = { roomDestination: true, roomDestinationVisit: 'visit-b' };
+    store.set(pendingRoomDestinationAtom, {
+      visitId: visit.roomDestinationVisit,
+      roomId: room.roomId,
+      threadId: '$b',
+      request,
+      destination,
+    });
+    const goTo = async (thread: string, origin?: Record<string, unknown>) => {
+      state.thread = thread;
+      state.origin = origin;
+      state.pathname = `/home/!r/${thread}`;
+      await rerenderRoom?.();
+    };
+    await goTo('$b', visit);
+    expect(state.view?.shownPanel).toBe('members');
+    expect(panel()).toBeNull();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+
+    await goTo('$a');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Unsent side reply' })).toBeTruthy();
+    expect(localStorage.getItem(storageKey)).toBe(saved);
+
+    await goTo('$b', visit);
+    expect(state.view?.shownPanel).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    expect(localStorage.getItem(storageKey)).toBe(saved);
   });
 
   it('drops a saved side pick when history is forbidden and never composes into an unknown root', async () => {

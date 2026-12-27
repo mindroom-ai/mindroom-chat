@@ -354,7 +354,14 @@ vi.mock('../plugins/pluginEntries', () => ({
               );
             },
           },
-          { id: 'sketch', label: 'Sketch', frame: 'own', remember: true, Component: Sketch },
+          {
+            id: 'sketch',
+            label: 'Sketch',
+            frame: 'own',
+            remember: true,
+            opensOverMembers: true,
+            Component: Sketch,
+          },
         ],
         headerActions: [{ id: 'add', label: 'Add a note', icon: () => null, run: () => undefined }],
       },
@@ -1481,6 +1488,83 @@ describe('the side panels of a room', () => {
   const withRoomControls = () => {
     state.inView = [<Card key="panel" panel="panel" />, <RoomControls key="room" />];
   };
+
+  function SketchRootCard() {
+    const thread = useContext(PluginPanelControlsContext)?.thread;
+    const openBeside = useRoomSidePanel('notes', 'sketch')?.openBesideThread;
+    useLayoutEffect(() => {
+      if (thread) openBeside?.(thread, 'root request');
+    }, [openBeside, thread]);
+    return null;
+  }
+
+  it.each([false, true])(
+    'restores an opensOverMembers plugin with the right Members preference (destination: %s)',
+    async (destination) => {
+      signIn();
+      const saved = '{"id":"notes/sketch","request":"kept"}';
+      localStorage.setItem(rememberedPanelKey, saved);
+      store.set(membersOpenAtom, true);
+      state.inView = <RoomControls />;
+      if (destination) state.routeState = { roomDestination: true };
+
+      await renderRoom();
+      expect(roomControls?.showsRequest('notes/sketch', 'kept')).toBe(true);
+      expect(store.get(membersOpenAtom)).toBe(destination);
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    }
+  );
+
+  it('lets an ordinary root card open over Members and save its request', async () => {
+    signIn();
+    store.set(membersOpenAtom, true);
+    state.inView = [<SketchRootCard key="root" />, <RoomControls key="room" />];
+
+    await renderRoom();
+    expect(roomControls?.showsRequest('notes/sketch', 'root request')).toBe(true);
+    expect(store.get(membersOpenAtom)).toBe(false);
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      '{"id":"notes/sketch","request":"root request"}'
+    );
+  });
+
+  it('keeps a saved root request when a shared visit opens its plugin target', async () => {
+    signIn();
+    const saved = '{"id":"notes/sketch","request":"kept"}';
+    localStorage.setItem(rememberedPanelKey, saved);
+    store.set(membersOpenAtom, true);
+    state.roomId = '!source:example.org';
+    state.threadId = null;
+    state.inView = [<SketchRootCard key="root" />, <Card key="sketch" panel="sketch" />];
+    const showRoom = await renderRoom();
+    const request = {
+      destination: 'room/panel/plugin/notes/board',
+      params: { room: room.roomId, thread: '$thread' },
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    store.set(pendingRoomDestinationAtom, {
+      visitId: 'plugin-visit',
+      roomId: room.roomId,
+      threadId: '$thread',
+      request,
+      destination,
+    });
+    state.routeState = { roomDestination: true, roomDestinationVisit: 'plugin-visit' };
+    await showRoom(room.roomId, '$thread');
+
+    expect(state.view?.shownPanel).toBe('notes/board');
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    expect(store.get(membersOpenAtom)).toBe(true);
+
+    await act(async () => controls.sketch?.open('explicit SDK'));
+    expect(state.view?.shownPanel).toBe('notes/sketch');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      '{"id":"notes/sketch","request":"explicit SDK"}'
+    );
+    expect(store.get(membersOpenAtom)).toBe(false);
+  });
 
   it("tells whether a plugin's panel shows a request", async () => {
     withRoomControls();
