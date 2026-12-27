@@ -847,7 +847,7 @@ it('shows the bound Matrix router list in the dialog while its foreground read i
   ]);
 
   // The foreground read is still pending; rebinding must stop the old list from filling it.
-  await act(() => {
+  act(() => {
     room.currentState.setStateEvents([
       new MatrixEvent({
         type: MINDROOM_ROUTER_STATE_EVENT,
