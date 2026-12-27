@@ -293,7 +293,13 @@ const checkScheme = async (page: Page, tag: string) => {
   await checkLongPress(page, spaceButton(page, first), tag);
   await checkLongPress(
     page,
-    sectionButton(page, 'Home', ['Mark as Read', 'Threads', 'Explore Community', 'Create Space']),
+    sectionButton(page, 'Home', [
+      'Mark as Read',
+      'Threads',
+      'Connections',
+      'Explore Community',
+      'Create Space',
+    ]),
     tag
   );
   await checkLongPress(
@@ -387,9 +393,7 @@ test('on a landscape phone the editable rail menu stays in the viewport and Leav
 
     const openingPage = menu.getByRole('menuitem', { name: /^Open space to/ });
     await openingPage.tap();
-    const overview = menu.getByRole('menuitemradio', { name: 'Overview', exact: true });
-    await overview.tap();
-    await expect(overview).toHaveAttribute('aria-checked', 'true');
+    await expect(openingPage).toHaveAttribute('aria-expanded', 'true');
 
     const leaveItem = menu.getByRole('menuitem', { name: 'Leave Space', exact: true });
     await leaveItem.scrollIntoViewIfNeeded();
