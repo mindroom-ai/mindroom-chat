@@ -1587,6 +1587,12 @@ describe('the side panels of a room', () => {
       expect(board()).toBeNull();
       expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
 
+      if (source === 'link') {
+        await act(async () => state.view?.onPanelToggle?.('notes/sketch'));
+        expect(state.view?.shownPanel).toBeUndefined();
+        expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+      }
+
       cleanup();
       await renderRoom();
       expect(screen.getByText('Board request {"item":"kept"}')).toBeTruthy();

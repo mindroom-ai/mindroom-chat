@@ -572,6 +572,32 @@ describe('the second thread beside the open one', () => {
     });
   });
 
+  it('opens a new second thread over linked Members without closing saved Members', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    setMembersPreferences(true);
+    state.origin = withRoomThreadExitTargetState(undefined, {
+      roomId: '!r',
+      threadId: '$a',
+      exitPath: '/threads/',
+      returnToOrigin: true,
+    });
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom('$a');
+    await openBeside('$b');
+    expect(state.view?.shownPanel).toBe('thread');
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('members');
+
+    await openBeside('$c');
+    expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close thread' }));
+    expect(state.view?.shownPanel).toBe('members');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+  });
+
   it('leaves saved Members unchanged when a linked panel takes its place', async () => {
     setMembersPreferences(true);
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
