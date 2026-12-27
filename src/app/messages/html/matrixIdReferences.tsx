@@ -26,8 +26,8 @@ const LOCALPART = /[^:\s\u0000-\u001f\u007f\uD800-\uDFFF]+/u.source;
 const ROOM = `!${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}`;
 const EVENT = String.raw`\$(?:${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}|[A-Za-z0-9_-]{16,})`;
 const TOKEN_END = String.raw`(?=$|[\s)\]}"'”’!?、。！？،؛؟]|[.,;:](?=$|[\s)\]}"'”’]))`;
-// The closing parenthesis already delimits a pair, even before a run of prose punctuation.
-const PAIR = String.raw`\s*\(\s*[Rr][Oo][Oo][Mm]\s+(?<target>${ROOM})\s*\)(?=$|[\s)\]}"'”’!?、。！？،؛؟.,;:…])`;
+// A pair ends at its closing parenthesis, regardless of what follows.
+const PAIR = String.raw`\s*\(\s*[Rr][Oo][Oo][Mm]\s+(?<target>${ROOM})\s*\)`;
 const REFERENCES = new RegExp(
   String.raw`(?<![^\s([{"'“‘])(?:(?<event>${EVENT})(?:${PAIR}|${TOKEN_END})|(?<room>${ROOM})${TOKEN_END})`,
   'gu'
