@@ -327,6 +327,8 @@ export function useDestinationDispatch(
           isRoomDestination(parsed.destination)
         ) {
           const address = parsed.params.room;
+          // Workflow needs the first live job snapshot, even in a cached joined room.
+          if (address && parsed.destination === 'room/panel/workflow') return false;
           const roomId =
             address && (environment.resolveRoomId ? environment.resolveRoomId(address) : address);
           // A cold URL may arrive before membership is known. Cached joined rooms still open offline.
