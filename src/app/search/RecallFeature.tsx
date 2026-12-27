@@ -19,7 +19,8 @@ import {
   useRecallSettings,
   type RecallApproval,
 } from './recallSettings';
-import { clearRecallSettings } from './recallSettingsStorage';
+import { getSafeLocalStorage, removeStorageItemSafe } from '../lib/safeLocalStorage';
+import { recallSettingsKey } from './recallSettingsStorage';
 import { customRecallCandidate } from './recallDirect';
 import { startRecallConnection } from './recallConnection';
 import { recallRoomAdmission } from './recallServer';
@@ -144,12 +145,11 @@ function useRecallMeaning(
         return;
       }
       // Drift revokes the approval even if the provider later returns the old signature.
-      // Removing it first leaves room for the shorter value when storage is full.
-      clearRecallSettings(session);
       try {
         setRecallSettings(session, { mode: 'keywords', review: true });
       } catch {
-        // The refused value still holds in this page.
+        // The review holds in this page; the next one must not find the old approval.
+        removeStorageItemSafe(getSafeLocalStorage(), recallSettingsKey(session));
       }
     };
     let connection: ReturnType<typeof startRecallConnection> | undefined;
