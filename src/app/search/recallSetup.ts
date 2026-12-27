@@ -1,4 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk';
+import { readOpenIdBinding } from '../matrix/openidAudience';
 import { getAuthoritativeClientConfig, getClientConfig } from '../config/useClientConfig';
 import { trustedServerOrigins, trustedServers } from '../computer/agentServer';
 import {
@@ -88,6 +89,8 @@ export async function probeMindroomRecall(
       return await probeRecallApproval(mx, { origin, admission }, signal, authorize);
     } catch (error) {
       if (!(error instanceof RecallProviderError) || error.httpStatus !== 403) throw error;
+      // eslint-disable-next-line no-await-in-loop
+      if (!rooms && (await readOpenIdBinding(mx)) !== true) throw error;
       rooms ??= mx
         .getRooms()
         .map(({ roomId }) => recallRoomAdmission(mx, origin, roomId))

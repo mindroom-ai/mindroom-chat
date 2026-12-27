@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { createSessionId } from '../matrix/session/sessions';
+import { createSessionId, getSessionScopedStorageKey } from '../matrix/session/sessions';
+import * as safeStorage from '../lib/safeLocalStorage';
 import { isRecord } from '../lib/isRecord';
 import { validDimensions } from './recallProvider';
 import {
@@ -165,6 +166,13 @@ export function getRecallSettings(session?: string): RecallSettingsValue {
   }
 }
 export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
+
+export const canStoreOptOut = (session: string) => {
+  const storage = safeStorage.getSafeLocalStorage();
+  const key = getSessionScopedStorageKey(session, 'history-search-write-check-v1');
+  const written = safeStorage.setStorageItemSafe(storage, key, JSON.stringify(KEYWORDS));
+  return written && safeStorage.removeStorageItemSafe(storage, key);
+};
 
 export const useRecallSettings = (session?: string) =>
   useSyncExternalStore(

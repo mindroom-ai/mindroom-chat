@@ -12,6 +12,7 @@ import { purgeRecallVectors } from '../event-store/cache/eventRepository';
 import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
+  canStoreOptOut,
   getRecallSettings,
   recallSessionId,
   recallUnchosen,
@@ -67,7 +68,7 @@ export const rememberRecallProvider = (
   approval: RecallApproval,
   provider: RecallProvider
 ) => {
-  approved.set(mx, { approval, provider });
+  if (approval.kind === 'custom') approved.set(mx, { approval, provider });
 };
 export const retainedRecallProvider = (mx: MatrixClient, approval: RecallApproval) => {
   const verified = approved.get(mx);
@@ -124,8 +125,10 @@ function useRecallMeaning(
     if (!runtime || !session || !target) return;
     const automatic = typeof target === 'string';
     const origin = automatic ? target : target.destination;
-    if (automatic && runtime.checking) return;
-    if (automatic) runtime.automatic = origin;
+    if (automatic) {
+      if (runtime.checking || (runtime.automatic === undefined && !canStoreOptOut(session))) return;
+      runtime.automatic = origin;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     let pin = automatic ? undefined : target;
@@ -172,16 +175,13 @@ function useRecallMeaning(
         room = admit(mx, pin);
         return checked.provider;
       }
-      const retained = retainedRecallProvider(mx, pin);
-      if (retained && pin.kind === 'mindroom') approved.delete(mx);
-      const resume = async (pin: RecallApproval) => {
-        const candidate =
-          pin.kind === 'custom'
-            ? customRecallCandidate(pin.settings)
-            : await mindroomRecallCandidate(mx, { origin, admission: room }, signal, authorize);
-        return candidate.resume(pin);
-      };
-      const provider = retained ?? (await resume(pin));
+      const provider =
+        pin.kind === 'custom'
+          ? (retainedRecallProvider(mx, pin) ??
+            (await customRecallCandidate(pin.settings).resume(pin)))
+          : await (
+              await mindroomRecallCandidate(mx, { origin, admission: room }, signal, authorize)
+            ).resume(pin);
       // Only synthetic input checks recovery after a failed POST.
       if (checkEmbed) await provider.embed('query', [RECALL_PROBE], signal, authorize);
       return provider;

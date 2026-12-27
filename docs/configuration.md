@@ -574,6 +574,7 @@ When a saved encrypted message has no key on this device, indexing asks the home
 When you have not chosen a search mode, **Keywords + meaning** turns on automatically if a fresh site `config.json` names an HTTPS MindRoom server in `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls` and that server has recall enabled and is available under your **Computer service URL** setting.
 Native apps use their bundled config.
 Without fresh site config, Chat does not turn meaning search on automatically.
+Automatic meaning search also requires enough space in local storage to save an opt-out.
 The site config is loaded at startup, so an open tab learns of a server withdrawn from the file on its next start.
 **Find anything** shows which server is in use until you dismiss the notice and lets you turn off meaning search, which keeps **Keywords** selected across reloads and removes the stored meaning-search vectors.
 You can also see the automatic server and change the search mode in **Settings > Storage & offline**.

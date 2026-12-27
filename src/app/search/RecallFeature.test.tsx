@@ -27,8 +27,8 @@ import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventReposi
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
+import * as recallRepository from '../event-store/cache/recallRepository';
 import {
-  readRecallVectorBlock,
   recallRawEvidence,
   writeRecallVectors,
   readCachedRedactedEventIds,
@@ -529,11 +529,12 @@ const meaningFixture = (scenario?: {
         };
         const rooms = scenario?.rooms;
         if (rooms) for (let i = 0; i < rooms.count; i++) advertise(`${rooms.prefix}-${i}`, origin);
-        if (scenario?.notice) advertise('offer', otherOrigin, scenario.hint);
         if (scenario?.denyInstance) {
           advertise('wrong', otherOrigin);
-          ['match1', 'match2', 'match3', 'match4'].forEach((name) => advertise(name, origin));
-        }
+          ['match1', 'match2', 'match3', 'match4'].forEach((name) =>
+            advertise(name, origin, name === 'match3' && scenario.hint)
+          );
+        } else if (scenario?.notice) advertise('offer', otherOrigin, scenario.hint);
       },
     });
   const view = mount();
@@ -644,7 +645,15 @@ it('probes once on the named origin using at most three eligible rooms after 403
   expect(statuses()).toEqual([...rooms, ...rooms]);
   expect(await fixture.query('A new question')).toBeDefined();
   expect(fixture.requests.at(-1)?.pin).toBe('sample-v2');
-  expect(fixture.requests.every(({ url }) => url.origin === origin)).toBe(true);
+  const versions = ({ url }: (typeof fixture.requests)[number]) =>
+    url.pathname.endsWith('/versions');
+  expect(fixture.requests.filter(versions).map(({ url }) => url.origin)).toEqual([
+    fixture.login.baseUrl,
+    fixture.login.baseUrl,
+  ]);
+  expect(
+    fixture.requests.every((request) => versions(request) || request.url.origin === origin)
+  ).toBe(true);
 });
 
 it('stops at three rooms when every room denies instance access', async () => {
@@ -797,12 +806,13 @@ const seedRecallVector = async (session: string) => {
       () => true
     )
   ).toBe(true);
-  expect((await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)).toEqual([
-    record.key,
-  ]);
+  expect(
+    (await recallRepository.readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key)
+  ).toEqual([record.key]);
   return {
     key: record.key,
-    readKeys: async () => (await readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key),
+    readKeys: async () =>
+      (await recallRepository.readRecallVectorBlock(session, roomId)).rows.map(({ key }) => key),
   };
 };
 
@@ -957,11 +967,64 @@ it('keeps one tap in progress across closing and reopening Find anything', async
   fixture.setOpen(true);
   const disabled = (turnOn() as HTMLButtonElement).disabled;
   tapOffer();
-  await act(async () => release());
-  expect(disabled).toBe(true);
   expect(statusRequests(fixture)).toHaveLength(1);
+  await act(async () => release());
+  await fixture.ready();
+  expect(disabled).toBe(true);
+  expect(statusRequests(fixture)).toHaveLength(2);
   expect(fixture.requests.filter(({ texts }) => texts)).toHaveLength(1);
   expect(getRecallSettings(fixture.sessionId).mode).toBe('meaning');
+});
+
+it.each(['automatic', 'tap'] as const)(
+  'rejects room fallback during %s on a homeserver without OpenID binding',
+  async (mode) => {
+    const tap = mode === 'tap';
+    const fixture = meaningFixture({
+      authority: tap ? 'unavailable' : siteConfig,
+      displayed: siteConfig,
+      notice: tap,
+      hint: tap,
+      preference: origin,
+      denyInstance: true,
+      unbound: true,
+    });
+    if (tap) fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
+    await act(async () => undefined);
+    expect(statusRequests(fixture).map(({ url }) => url.searchParams.get('room_id'))).toEqual([
+      null,
+    ]);
+    expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
+    expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
+    expect(getRecallSettings(fixture.sessionId).mode).toBe('keywords');
+    if (tap) expect(unavailable()).not.toBeNull();
+    else expect(fixture.result.current?.meaning?.status().state).toBe('unavailable');
+    const decisions = fixture.requests.filter(({ url }) =>
+      /\/(status|versions)$/.test(url.pathname)
+    );
+    expect(decisions.map(({ url }) => url.origin)).toEqual([origin, fixture.login.baseUrl]);
+  }
+);
+
+it('rechecks the MindRoom model when Settings approves it after testing', async () => {
+  const fixture = meaningFixture({ settings: true, stored: '{"mode":"keywords"}' });
+  fireEvent.click(screen.getByRole('button', { name: 'Keywords + meaning' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Embedding provider' }));
+  fireEvent.click(await screen.findByText(origin));
+  fireEvent.click(screen.getByRole('button', { name: 'Test with sample text' }));
+  const approve = await screen.findByRole('button', { name: 'Allow meaning search' });
+  expect(statusRequests(fixture)).toHaveLength(1);
+  fixture.drift();
+  await act(async () => fireEvent.click(approve));
+  await act(async () => {
+    expect(await fixture.query('Invented query after approval')).toBeUndefined();
+  });
+  expect(
+    fixture.requests.some(({ texts }) => texts?.includes('Invented query after approval'))
+  ).toBe(false);
+  expect(statusRequests(fixture)).toHaveLength(2);
+  expect(getRecallSettings(fixture.sessionId)).toEqual({ mode: 'keywords', review: true });
+  expect(screen.getByText('Search provider changed. Review settings.')).toBeDefined();
 });
 
 it('does not offer a discovered server when the homeserver does not bind sign-in tokens', async () => {
@@ -1024,6 +1087,69 @@ it.each(['no new choice', 'same-tab approval', 'cross-tab approval', 'keywords']
   }
 );
 
+const saveInventedHistory = (session: string, rooms: Room[], count: number) =>
+  Promise.all(
+    rooms.map(({ roomId }, i) => {
+      const events = Array.from({ length: count }, (_, j) => ({
+        event_id: `$load-${i}-${j}`,
+        room_id: roomId,
+        origin_server_ts: j + 1,
+        type: 'm.room.message',
+        sender: '@writer:example.test',
+        content: { body: `Invented history ${i} ${j}`, msgtype: 'm.text' },
+      }));
+      return saveRoomEventsToCacheCommitted(session, roomId, events);
+    })
+  );
+
+it('bounds joined-room walks during ranking and does not publish after authority is revoked', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const config = { mindroom: { computers: { trustedApiUrls: [origin] } } };
+  const fixture = meaningFixture({
+    authority: config,
+    displayed: config,
+    rooms: { count: 20, prefix: 'ranking' },
+  });
+  const { mx, result, sessionId } = fixture;
+  const readPage = recallRepository.readRecallVectorBlock;
+  const read = vi.spyOn(recallRepository, 'readRecallVectorBlock');
+  try {
+    await fixture.ready();
+    const rooms = mx.getRooms();
+    await act(async () => {
+      expect((await saveInventedHistory(sessionId, rooms, 1)).every(Boolean)).toBe(true);
+    });
+    await waitFor(() => {
+      const { history } = result.current!;
+      const eligible = [...history.entries.values()].filter(history.current);
+      expect(new Set(eligible.map(({ roomId }) => roomId)).size).toBe(rooms.length);
+    });
+    const getRooms = vi.spyOn(mx, 'getRooms');
+    const publish = vi.fn();
+    const rank = () =>
+      result.current!.meaning!.rank(Float32Array.of(1, 0), new AbortController().signal, publish);
+    read.mockClear();
+    await rank();
+    expect(read).toHaveBeenCalledTimes(rooms.length);
+    expect(publish).toHaveBeenCalledOnce();
+    const walks = getRooms.mock.calls.length;
+
+    publish.mockClear();
+    read.mockImplementationOnce(async (...args) => {
+      const page = await readPage(...args);
+      localStorage.setItem(recallSettingsKey(sessionId), '{"mode":"keywords"}');
+      return page;
+    });
+    await rank();
+    expect(publish).not.toHaveBeenCalled();
+    expect(walks).toBeLessThan(10);
+  } finally {
+    fixture.cleanup();
+    hidden.mockRestore();
+    read.mockRestore();
+  }
+});
+
 it.each(['connecting', 'connected while hidden'] as const)(
   'bounds joined-room walks for cached entries: %s',
   async (state) => {
@@ -1051,19 +1177,7 @@ it.each(['connecting', 'connected while hidden'] as const)(
       const getRooms = vi.spyOn(mx, 'getRooms');
       const put = result.current?.meaning && vi.spyOn(result.current.meaning, 'put');
       await act(async () => {
-        const saved = await Promise.all(
-          rooms.map(({ roomId }, i) => {
-            const events = Array.from({ length: 20 }, (_, j) => ({
-              event_id: `$load-${i}-${j}`,
-              room_id: roomId,
-              origin_server_ts: j + 1,
-              type: 'm.room.message',
-              sender: '@writer:example.test',
-              content: { body: `Invented history ${i} ${j}`, msgtype: 'm.text' },
-            }));
-            return saveRoomEventsToCacheCommitted(sessionId, roomId, events);
-          })
-        );
+        const saved = await saveInventedHistory(sessionId, rooms, 20);
         expect(saved.every(Boolean)).toBe(true);
       });
       await waitFor(() => expect(result.current?.history.coverage().passages).toBe(400));
@@ -1105,6 +1219,49 @@ it('turns automatic meaning off persistently from Find anything', async () => {
   expect(reload.result.current?.history).toBeDefined();
   expect(reload.requests).toEqual([]);
 });
+
+it.each(['first start', 'reload after a refused opt-out'] as const)(
+  'keeps Keywords when storage will not accept a new key: %s',
+  async (start) => {
+    const fresh = start === 'first start';
+    const fixture = meaningFixture({ notice: true, startFromCache: fresh });
+    const key = recallSettingsKey(fixture.sessionId);
+    const turnOff = fresh
+      ? undefined
+      : await screen.findByRole('button', { name: 'Turn off meaning search' });
+    const original = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      item,
+      value
+    ) {
+      if (this.getItem(item) === null) throw new DOMException('Storage full', 'QuotaExceededError');
+      original.call(this, item, value);
+    });
+    try {
+      if (turnOff) {
+        fireEvent.click(turnOff);
+        expect(unavailable()).not.toBeNull();
+        expect(localStorage.getItem(key)).toBeNull();
+        fixture.cleanup(false);
+        // No preference persisted, and a new page has no in-memory refusal.
+        clearRecallSettings(fixture.sessionId);
+      }
+      fixture.requests.length = 0;
+      const view = fresh ? fixture : fixture.mount();
+      if (fresh) await act(async () => goLive(view.mx));
+      else await act(async () => undefined);
+      expect(fixture.requests).toEqual([]);
+      expect(view.result.current?.history).toBeDefined();
+      expect(view.result.current?.meaning).toBeUndefined();
+      expect(getRecallSettings(view.sessionId).mode).toBe('keywords');
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+    } finally {
+      full.mockRestore();
+    }
+  }
+);
 
 const refuseRecallWrite = (session: string) => {
   const original = Storage.prototype.setItem;

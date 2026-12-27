@@ -350,8 +350,8 @@ export function createRecallMeaning(
       publish: (ranks: RecallRank[]) => void
     ) => {
       const model = provider;
-      const allowed = () => baseAuthority() && model === provider && !signal.aborted;
-      if (!model || !allowed()) return;
+      const allowed = () => !stopped && model === provider && !signal.aborted;
+      if (!model || !allowed() || !baseAuthority()) return;
       const entries = new Map(history.entries);
       const eligible = (key: string) => {
         const entry = entries.get(key);
@@ -404,7 +404,7 @@ export function createRecallMeaning(
       } catch {
         if (allowed()) limitCache();
       }
-      if (allowed()) publish(best.filter(({ key }) => eligible(key)));
+      if (allowed() && baseAuthority()) publish(best.filter(({ key }) => eligible(key)));
     },
   };
 }

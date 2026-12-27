@@ -50,6 +50,7 @@ vi.mock('../../command-palette/useCommandPaletteMessages', () => ({
   useCommandPaletteMessages: () => ({ status: 'idle', items: [] }),
   useSettledText: (text: string) => text,
 }));
+vi.mock('../../command-palette/RecallNotice', () => ({ useRecallNotice: () => undefined }));
 vi.mock('../../command-palette/useCommandPaletteRecall', () => ({
   useCommandPaletteRecall: () => undefined,
 }));

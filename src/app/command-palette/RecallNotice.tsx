@@ -11,7 +11,6 @@ import { KitButton } from '../ui/kit/Button';
 import {
   hasRecallLogin,
   notifyRecall,
-  rememberRecallProvider,
   useRecallOrigins,
   useRecallRuntime,
 } from '../search/RecallFeature';
@@ -93,11 +92,8 @@ export function useRecallNotice(visible: boolean) {
       recallRouteCurrent(mx, origin) &&
       hintedRecallOrigins(mx).includes(origin);
     try {
-      const { approval, provider } = await probeMindroomRecall(mx, origin, signal, authorize);
-      if (authorize()) {
-        setRecallSettings(session, { mode: 'meaning', approval });
-        rememberRecallProvider(mx, approval, provider);
-      }
+      const { approval } = await probeMindroomRecall(mx, origin, signal, authorize);
+      if (authorize()) setRecallSettings(session, { mode: 'meaning', approval });
     } catch {
       if (authorize()) runtime.failedChoice = settings;
     } finally {
