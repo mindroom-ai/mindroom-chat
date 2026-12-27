@@ -993,7 +993,7 @@ it('revokes access on pause before native revoke but waits for the release recei
 });
 
 it('requests native fallback when the private renderer fails while leaving the remote session alive', () => {
-  const { manager, helper, mic, close, startMic } = micFixture();
+  const { manager, helper, mic, startMic } = micFixture();
   startMic();
   mic({ type: 'failed' });
   mic({ type: 'failed' });

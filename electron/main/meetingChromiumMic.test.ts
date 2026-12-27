@@ -103,6 +103,7 @@ it('maps page time using the lowest round-trip latency, not frame delivery time'
 
 const fake = vi.hoisted(() => ({
   createWindow: vi.fn(),
+  createView: vi.fn(),
   getMediaAccessStatus: vi.fn<() => string>(),
   ipcRenderer: {
     on: vi.fn<(channel: string, listener: (event: unknown, generation: string) => void) => void>(),
@@ -116,9 +117,10 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock('electron', () => ({
   ipcRenderer: fake.ipcRenderer,
-  BrowserWindow: class {
+  BrowserWindow: fake.createWindow,
+  WebContentsView: class {
     constructor(options: unknown) {
-      return fake.createWindow(options) as object;
+      return fake.createView(options) as object;
     }
   },
   session: { fromPartition: () => ({ protocol: { handle: vi.fn() } }) },
@@ -137,28 +139,24 @@ it.each(proofCases)('retires the pinned document only on %s', async (proof) => {
   const contents = Object.assign(new EventEmitter(), {
     ipc,
     mainFrame: frame,
+    loadURL: vi.fn(async () => undefined),
+    close: vi.fn(),
     isDestroyed: () => false,
     forcefullyCrashRenderer: vi.fn(),
   });
-  const win = {
-    webContents: contents,
-    loadURL: vi.fn(async () => undefined),
-    destroy: vi.fn(),
-    isDestroyed: () => false,
-  };
-  fake.createWindow.mockClear().mockReturnValue(win);
+  fake.createView.mockClear().mockReturnValue({ webContents: contents });
   const prepare = createMeetingChromiumMic();
   const receive = vi.fn();
   fake.getMediaAccessStatus.mockReturnValue('not-determined');
   expect(() => prepare(request, receive)).toThrow();
-  expect(fake.createWindow).not.toHaveBeenCalled();
+  expect(fake.createView).not.toHaveBeenCalled();
   fake.getMediaAccessStatus.mockReturnValue('granted');
   const doc = prepare(request, receive);
   await Promise.resolve();
-  expect(win.loadURL).toHaveBeenCalledWith(MEETING_MIC_URL);
-  expect(fake.createWindow).toHaveBeenCalledWith(
+  expect(fake.createWindow).not.toHaveBeenCalled();
+  expect(contents.loadURL).toHaveBeenCalledWith(MEETING_MIC_URL);
+  expect(fake.createView).toHaveBeenCalledWith(
     expect.objectContaining({
-      show: false,
       webPreferences: expect.objectContaining({
         sandbox: true,
         contextIsolation: true,
@@ -189,17 +187,17 @@ it.each(proofCases)('retires the pinned document only on %s', async (proof) => {
   ipc.emit(channels.event, { ...native, senderFrame: { ...frame } }, receipt);
   ipc.emit(channels.event, native, { ...receipt, generation: 'old' });
   expect(receive.mock.calls).toEqual([[{ type: 'bound' }]]);
-  expect(win.destroy).not.toHaveBeenCalled();
+  expect(contents.close).not.toHaveBeenCalled();
   if (proof !== 'renderer exit') ipc.emit(channels.event, native, receipt);
   else {
     vi.runOnlyPendingTimers();
     expect(contents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
-    expect(win.destroy).not.toHaveBeenCalled();
+    expect(contents.close).not.toHaveBeenCalled();
     contents.emit('destroyed');
     expect(receive.mock.calls).toEqual([[{ type: 'bound' }]]);
     contents.emit('render-process-gone');
   }
-  expect(win.destroy).toHaveBeenCalledOnce();
+  expect(contents.close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false });
   expect(receive.mock.calls).toEqual([
     [{ type: 'bound' }],
     [{ type: proof === 'receipt' ? 'closed' : 'failed' }],

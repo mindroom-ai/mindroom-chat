@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { BrowserWindow, session, systemPreferences } from 'electron';
+import { session, systemPreferences, WebContentsView } from 'electron';
 import { isRecord } from '../../src/app/lib/isRecord';
 import {
   meetingMicChannels as ipc,
@@ -15,10 +15,10 @@ export type PrepareMeetingMic = (
   receive: (event: MeetingMicEvent) => void
 ) => MeetingMicDocument;
 
-// One memory-only partition and one document per live producer.
+// Own an unattached view so a vetoed app.quit cannot close the capture document.
 export function createMeetingChromiumMic(): PrepareMeetingMic {
   let partition: Electron.Session | undefined;
-  let current: Electron.WebContents | undefined;
+  let current: Electron.WebContentsView | undefined;
   let access: 'binding' | 'open' | 'closed' | 'failed' = 'binding';
   const micAuthorized = () => systemPreferences.getMediaAccessStatus('microphone') === 'granted';
   return (request, receive) => {
@@ -28,12 +28,11 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       serveMeetingMicDocument(partition.protocol);
       guardMeetingMicSession(
         partition,
-        () => (access === 'binding' || access === 'open' ? current : undefined),
+        () => (access === 'binding' || access === 'open' ? current?.webContents : undefined),
         () => access === 'open' && micAuthorized()
       );
     }
-    const win = new BrowserWindow({
-      show: false,
+    const view = new WebContentsView({
       webPreferences: {
         session: partition,
         preload: path.join(__dirname, 'meetingMicPreload.cjs'),
@@ -44,37 +43,33 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
         backgroundThrottling: false,
       },
     });
-    const contents = win.webContents;
-    current = contents;
+    const contents = view.webContents;
+    current = view;
     access = 'binding';
     let frame: Electron.WebFrameMain | undefined;
     let bound = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const authorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
-      current === contents &&
+      current === view &&
       event.sender === contents &&
       frame !== undefined &&
       event.senderFrame === frame &&
       frame === contents.mainFrame &&
       frame.origin === MEETING_MIC_ORIGIN &&
       frame.url === MEETING_MIC_URL;
-    const destroy = () => {
-      if (!win.isDestroyed()) win.destroy();
-    };
     const finish = (type: 'closed' | 'failed') => {
-      if (current !== contents) return;
+      if (current !== view) return;
       current = undefined;
       clearTimeout(timeout);
-      destroy();
+      if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
       receive({ type });
     };
     const close = (reason: 'closed' | 'failed') => {
-      if (current !== contents) return;
+      if (current !== view) return;
       if (access !== 'failed') access = reason;
       if (timeout) return;
       if (!frame) return finish(reason); // The preload never received an acquisition request.
-      // A window destroy request is not proof of release. Terminate the private renderer
-      // on timeout, then destroy the window on confirmed renderer exit.
+      // A termination request is not proof of release. Wait for confirmed renderer exit.
       timeout = setTimeout(() => {
         if (!contents.isDestroyed()) contents.forcefullyCrashRenderer();
       }, 500).unref();
@@ -128,17 +123,17 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
         receive({ type: 'frame', frame: { hostTime, rate, samples } });
       }
     });
-    void win
+    void contents
       .loadURL(MEETING_MIC_URL)
       .then(() => {
-        if (current !== contents) return;
+        if (current !== view) return;
         frame = contents.mainFrame;
         frame.send(ipc.prepare, request);
       })
       .catch(fail);
     return {
       open() {
-        if (current !== contents || !frame || !bound || access !== 'binding') return;
+        if (current !== view || !frame || !bound || access !== 'binding') return;
         if (!micAuthorized()) {
           fail();
           return;
