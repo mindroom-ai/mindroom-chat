@@ -531,7 +531,8 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       expect(readDestinationVisit(location.state)).toMatchObject({ kind: 'room' });
       expect(show).not.toHaveBeenCalled();
       await act(async () => resolveThread());
-      expect(show).toHaveBeenCalledTimes(scenario === 'directory alias after departure' ? 0 : 1);
+      if (scenario === 'directory alias after departure') expect(show).not.toHaveBeenCalled();
+      else expect(show).toHaveBeenCalledExactlyOnceWith('presentation');
       expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
       act(() => renderer.unmount());
       queryClient.clear();

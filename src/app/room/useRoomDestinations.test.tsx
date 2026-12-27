@@ -186,7 +186,7 @@ it.each(['room', 'thread'] as const)(
       await openMembers();
     }
     expect(store.get(destinationNoticeAtom)).toBeUndefined();
-    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledExactlyOnceWith('presentation');
   }
 );
 
@@ -287,7 +287,7 @@ it('locks only a user Computer link that switches the controlled agent', () => {
 
   open('mindroom://ui/room/panel/members');
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
-  expect(show).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledExactlyOnceWith('presentation');
 
   requestPanel.mockClear();
   showComputer.mockClear();
