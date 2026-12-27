@@ -442,8 +442,8 @@ describe('PhoneTopBar return ownership', () => {
 
   it('offers Back to chat instead of a second chevron for a direct Connections detail', async () => {
     openDestinationOnPhone('/manage-connections/?view=models');
-    expect(screen.queryByRole('button', { name: 'Back', exact: true })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to chat', exact: true }));
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to chat' }));
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 });

@@ -184,13 +184,21 @@ test.describe('phone section destinations', () => {
 
     await link.tap();
     await expect(page).toHaveURL(/\/manage-connections\/\?view=overview$/);
+    const overviewUrl = page.url();
     await expect(page.getByText(/Choose and save a trusted MindRoom server/)).toBeVisible();
     const back = page.getByRole('button', { name: 'Back to chat', exact: true });
     const topBar = page.locator('[data-phone-top-bar]');
+    const menu = topBar.getByRole('button', { name: 'Navigation', exact: true });
     await expect(back).toHaveCount(1);
     await expect(back).toBeVisible();
     await expect(topBar.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
-    await expect(topBar.getByRole('button', { name: 'Navigation', exact: true })).toBeVisible();
+    await expect(menu).toBeVisible();
+    await menu.tap();
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await menu.tap();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#phone-nav-drawer')).not.toHaveAttribute('data-open');
+    await expect(page).toHaveURL(overviewUrl);
     await back.tap();
     await expect(page).toHaveURL(sourceUrl);
     await expect(link).toBeVisible();
