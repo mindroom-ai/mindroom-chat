@@ -338,9 +338,19 @@ describe('matchCommandPaletteSection rows', () => {
     ['follow-up', 'Follow up notes'],
     ['カメラ設定ガイド', 'カメラ設定 ガイド'],
     ['cameraの設定', 'Camera の設定'],
-  ])('leaves %s, which history search splits, to history for %s', (query, title) => {
-    expect(searchThreads([thread('$split', title)], query)).toEqual([]);
+    ['fix: login bug', 'Fix login bug'],
+    ['win-win deal', 'Win win deal'],
+    ['win-win deal', 'A deal to win'],
+  ])('leaves %s to history search, which reads %s as no shorter form of it', (query, title) => {
+    expect(searchThreads([thread('$history', title)], query)).toEqual([]);
   });
+
+  it.each(['camera, config?', 'camera-config sheets'])(
+    'finds a shortened title for %s',
+    (query) => {
+      expect(searchThreads([thread('$sheet', 'Cam conf sheet')], query)).toEqual(['$sheet']);
+    }
+  );
 
   it('matches a label or excerpt normally, but not as a shortened title', () => {
     const items = [thread('$fallback', 'Thread in Conf', { hasTitle: false })];

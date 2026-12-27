@@ -298,7 +298,7 @@ const scoreRow = <T>(
   index: number,
   words: readonly string[],
   phrase: string | undefined,
-  shortest: readonly number[]
+  readings: readonly RecallQuery[]
 ): Scored<T> | undefined => {
   const phraseMatch = (match: Found): Scored<T> => ({
     item,
@@ -321,9 +321,12 @@ const scoreRow = <T>(
   let usedShortened = false;
   for (const [i, word] of words.entries()) {
     let best = findBest(word, texts);
-    if (!best && shortened && shortest[i]) {
-      const match = matchShortenedWord(word, shortened.prepared, shortest[i]);
-      if (match) {
+    const reading = readings[i];
+    if (!best && shortened && reading) {
+      const match = matchShortenedWord(word, shortened.prepared, phrase ? 3 : 4);
+      // Only where history search too reads the title as shortening the word (tier 2). It ranks one
+      // that holds the word whole (`fix:`, `win-win`) higher, and only a part of it lower.
+      if (match && recallTextTier(reading, shortened.prepared.text, true) === 2) {
         usedShortened = true;
         best = { text: shortened, ...match };
       }
@@ -417,10 +420,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   }
 
   const phrase = words.length > 1 ? words.join(' ') : undefined;
-  // One title word cannot stand for a typed word that history search splits, such as `follow-up`.
-  const shortest = words.map((word) =>
-    literal.strict || parseRecallQuery(word).terms.length > 1 ? 0 : phrase ? 3 : 4
-  );
+  const readings = literal.strict ? [] : words.map((word) => parseRecallQuery(word));
   const phraseQuery = literal.strict ? { ...literal, required: [] } : literal;
   // Only what a row is called by leads, so a room's name does not lift every thread in it.
   const phraseTier = ({ context, weight, written, prepared }: RowText) => {
@@ -436,7 +436,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
       !row.texts.some(({ written, prepared }) => recallTextTier(literal, written ?? prepared.text))
     )
       return;
-    const result = scoreRow(row, index, words, phrase, shortest);
+    const result = scoreRow(row, index, words, phrase, readings);
     if (result) {
       result.phrase = result.shortened ? 0 : Math.max(...row.texts.map(phraseTier));
       scored.push(result);
