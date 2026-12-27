@@ -2718,9 +2718,13 @@ it('keeps downloaded rows visible but inactive until the next query answers', as
     answered = false;
     await type(view, 'copper lantern');
     expect(optionIds(view)).toEqual([next.id]);
-    await act(async () => vi.advanceTimersByTimeAsync(599));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(599);
+    });
     expect(optionIds(view)).toEqual([next.id]);
-    await act(async () => vi.advanceTimersByTimeAsync(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect.soft(optionIds(view)).toEqual([]);
     expect(selectedId(view)).toBeUndefined();
     expect(countLabel()).toBe('No results');
