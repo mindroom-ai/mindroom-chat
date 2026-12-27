@@ -55,15 +55,15 @@ export function createRecallMeaning(
   let cacheLimited = false;
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
-  const active = () => baseAuthority() && !!provider;
+  const active = () => !!provider && baseAuthority();
   const background = () =>
-    active() &&
     isCacheWritable() &&
     !cacheLimited &&
     !document.hidden &&
     !metered()?.saveData &&
     metered()?.type !== 'cellular' &&
-    mx.getSyncState() === SyncState.Syncing;
+    mx.getSyncState() === SyncState.Syncing &&
+    active();
   const guard = (entry: RecallEntry) => history.current(entry) && !entry.encrypted;
   const resetHot = () => {
     hot.clear();
@@ -258,7 +258,7 @@ export function createRecallMeaning(
     );
   };
   const connectivity = () => {
-    if (!background()) indexing?.controller.abort();
+    if (indexing && !background()) indexing.controller.abort();
     changed();
     schedule();
   };

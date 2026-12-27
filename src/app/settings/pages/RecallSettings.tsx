@@ -42,12 +42,9 @@ export function RecallSettings() {
   const coverage = runtime?.history.coverage();
   const status = runtime?.meaning?.status();
   const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
+  const showMeaning = settings.mode === 'meaning' || status?.ready || runtime?.worked;
   const providerState =
-    settings.mode === 'keywords' && settings.review
-      ? 'changed'
-      : settings.mode === 'meaning' || runtime?.worked
-        ? status?.state
-        : undefined;
+    settings.mode === 'keywords' && settings.review ? 'changed' : showMeaning && status?.state;
   const change = (next: RecallSettingsValue) => {
     if (!session || isClientDeactivated(mx)) return false;
     try {
@@ -70,8 +67,7 @@ export function RecallSettings() {
           aria-label={t('recall.title')}
         >
           {MODES.map((mode) => {
-            const pressed =
-              (status?.ready && settings.mode === 'keywords' ? 'meaning' : settings.mode) === mode;
+            const pressed = (automatic ? 'meaning' : settings.mode) === mode;
             return (
               <KitButton
                 key={mode}
@@ -100,7 +96,9 @@ export function RecallSettings() {
         </Text>
       )}
       {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
-      {status && <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>}
+      {showMeaning && status && (
+        <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>
+      )}
       {providerState && (
         <Text size="T200" role="status">
           {t(`recall.${providerState}`)}

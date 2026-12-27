@@ -16,6 +16,7 @@ import {
   useRecallRuntime,
 } from '../search/RecallFeature';
 import {
+  getRecallSettings,
   recallSessionId,
   recallUnchosen,
   setRecallSettings,
@@ -38,7 +39,7 @@ export function useRecallNotice(visible: boolean) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
-  const { mode } = useRecallSettings(session);
+  const settings = useRecallSettings(session);
   const { runtime } = useRecallRuntime(mx);
   const roomId = useSelectedRoom();
   const key = session ? recallNoticeKey(session) : '';
@@ -46,9 +47,10 @@ export function useRecallNotice(visible: boolean) {
   const [hidden, setHidden] = useState(() => !!key && getStorageItemSafe(storage, key) !== null);
 
   const status = runtime?.meaning?.status();
-  const automatic = status?.ready && mode === 'keywords' && runtime?.automatic;
+  const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
   const eligible = visible && !hidden && runtime && recallUnchosen(session);
-  const offer = eligible && runtime.automatic === undefined && !runtime.failed && !runtime.checking;
+  const failedChoice = runtime?.failedChoice === settings;
+  const offer = eligible && !runtime.automatic && !failedChoice && !runtime.checking;
   const authority = useAuthoritativeClientConfig();
   const computers = chosenServerComputers(useClientConfig(), authority);
   const revision = useRoomRoutingRevision(mx, !!offer);
@@ -59,7 +61,8 @@ export function useRecallNotice(visible: boolean) {
   }, [computers, mx, offer, revision, roomId]);
   const { origins } = useRecallOrigins(!!hinted.length);
   if (!visible || !runtime) return undefined;
-  const failed = runtime.failed || (status?.state && (mode === 'meaning' || runtime.worked));
+  const failed =
+    settings.mode === 'meaning' ? status?.state : failedChoice || (runtime.worked && status?.state);
   if (navigator.onLine && failed) return t('recall.unavailable');
   const checking = runtime.checking;
   const named = siteRecallOrigins(authority);
@@ -72,7 +75,8 @@ export function useRecallNotice(visible: boolean) {
       try {
         setRecallSettings(session, { mode: 'keywords' });
       } catch {
-        runtime.failed = true;
+        runtime.failedChoice = getRecallSettings(session);
+        notifyRecall(mx);
       }
       return;
     }
@@ -95,7 +99,7 @@ export function useRecallNotice(visible: boolean) {
         rememberRecallProvider(mx, approval, provider);
       }
     } catch {
-      if (authorize()) runtime.failed = true;
+      if (authorize()) runtime.failedChoice = settings;
     } finally {
       unlisten();
       runtime.checking = undefined;

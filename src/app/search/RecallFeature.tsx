@@ -35,10 +35,10 @@ import {
 export type RecallRuntime = {
   history: RecallHistory;
   meaning?: RecallMeaning;
-  automatic?: string | false;
+  automatic?: string;
   worked?: boolean;
   checking?: string;
-  failed?: boolean;
+  failedChoice?: ReturnType<typeof getRecallSettings>;
   purging?: Promise<void>;
 };
 export const hasRecallLogin = (mx: MatrixClient, session: string) =>
@@ -221,7 +221,7 @@ export function RecallFeature() {
   const approval = settings.mode === 'meaning' ? settings.approval : undefined;
   const unchosen = recallUnchosen(session);
   const named = siteRecallOrigins(authority);
-  const auto = runtime?.automatic !== false && !runtime?.failed && unchosen && named?.size;
+  const auto = unchosen && runtime?.failedChoice !== settings && named?.size;
   const sync = useClientSyncReadiness(auto && runtime?.automatic === undefined ? mx : undefined);
   const { origins, pending } = useRecallOrigins(approval?.kind === 'mindroom' || !!auto);
   useEffect(() => {
@@ -252,6 +252,7 @@ export function RecallFeature() {
     };
   }, [enabled, mx, session]);
   useEffect(() => {
+    if (runtime && runtime.failedChoice !== settings) runtime.failedChoice = undefined;
     const previous = previousApproval.get(mx);
     if (unchosen && previous === undefined) previousApproval.set(mx, null);
     if (unchosen && (!previous || previous.automatic)) return;
@@ -266,18 +267,11 @@ export function RecallFeature() {
     if (approved.get(mx)?.approval !== approval) approved.delete(mx);
     if (approval) previousApproval.set(mx, approval);
     else previousApproval.delete(mx);
-  }, [approval, mx, session, unchosen]);
+  }, [approval, mx, runtime, session, settings, unchosen]);
   const candidate = sync === 'live' ? origins.find((url) => named?.has(url)) : undefined;
   const automatic = unchosen && !runtime?.checking ? (runtime?.automatic ?? candidate) : undefined;
-  const target = approval ?? (automatic || undefined);
-  const origin = approval?.destination ?? (automatic || '');
-  useRecallMeaning(
-    mx,
-    runtime,
-    session,
-    target,
-    approval?.kind === 'custom' || origins.includes(origin),
-    !origins.includes(origin) && pending
-  );
+  const routed =
+    approval?.kind === 'custom' || origins.includes(approval?.destination ?? automatic ?? '');
+  useRecallMeaning(mx, runtime, session, approval ?? automatic, routed, pending && !routed);
   return null;
 }
