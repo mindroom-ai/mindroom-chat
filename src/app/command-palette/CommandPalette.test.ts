@@ -2222,16 +2222,24 @@ const paletteHistory = (
   replies: ReturnType<typeof downloadedHit>[] = []
 ) => {
   const index = new RecallIndex();
-  const rows = new Map([...titles, ...replies].map((row) => [row.id, row]));
-  index.update(
-    [...rows.values()].map((row, ts) => ({
-      key: row.id,
-      text: row.kind === 'thread' ? row.summaryText : row.snippet,
-      starts: [0],
-      ts,
-    }))
-  );
-  return (query: RecallQuery, enabled: boolean, titlesOnly: boolean) => ({
+  type Hit = ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>;
+  const rows = new Map<string, Hit>();
+  let ts = 0;
+  const add = (hits: Hit[]) => {
+    index.update(
+      hits.map((row) => {
+        rows.set(row.id, row);
+        return {
+          key: row.id,
+          text: row.kind === 'thread' ? row.summaryText : row.snippet,
+          starts: [0],
+          ts: ts++,
+        };
+      })
+    );
+  };
+  add([...titles, ...replies]);
+  const search = (query: RecallQuery, enabled: boolean, titlesOnly: boolean) => ({
     items: enabled
       ? index
           .search(query, titlesOnly)
@@ -2239,6 +2247,7 @@ const paletteHistory = (
       : [],
     ready: true,
   });
+  return Object.assign(search, { add });
 };
 
 const sectionOptionIds = (view: ReturnType<typeof create>, section: string) =>
@@ -2247,6 +2256,26 @@ const sectionOptionIds = (view: ReturnType<typeof create>, section: string) =>
     .flatMap((group) =>
       group.findAllByProps({ role: 'option' }).map(({ props }) => props['data-item-id'])
     );
+
+const chooseHistoryRow = async (
+  view: ReturnType<typeof create>,
+  id: string,
+  method: 'arrow' | 'hover'
+) => {
+  if (method === 'arrow') {
+    const count = optionIds(view).length;
+    for (let n = 0; n < count; n++) {
+      await press(view, 'ArrowDown');
+      if (selectedId(view) === id) break;
+    }
+  } else {
+    const row = view.root.findByProps({ role: 'option', 'data-item-id': id });
+    await act(async () =>
+      row.props.onPointerMove({ pointerType: 'mouse', clientX: 1, clientY: 2 })
+    );
+  }
+  expect(selectedId(view)).toBe(id);
+};
 
 it.each(['camera configuration', 'configuration camera'])(
   'finds the title ahead of crowded message results on All and on Threads for %s',
@@ -2288,6 +2317,7 @@ it.each([
   ['fix: straße', 'Fix Straße', 'messages'],
   ['カメラ設定ガイド', 'カメラ設定 ガイド', 'threads'],
   ['kubernetes', 'Kube upgrade notes', 'threads'],
+  ['git', 'Pairing on Git basics', 'threads'],
   ['android', 'And now for tea', 'messages'],
   ['documentation', 'DocuSign Doc review', 'messages'],
   ['12345', 'Batch 1234 release', 'messages'],
@@ -2364,13 +2394,7 @@ it.each(['arrow', 'hover'])(
     const view = renderPalette(props);
     await type(view, 'camera configuration');
     expect(optionIds(view)).toEqual([reply.id, 'search-page']);
-    if (method === 'arrow') await press(view, 'ArrowDown');
-    else {
-      const row = view.root.findByProps({ role: 'option', 'data-item-id': 'search-page' });
-      await act(async () =>
-        row.props.onPointerMove({ pointerType: 'mouse', clientX: 1, clientY: 2 })
-      );
-    }
+    await chooseHistoryRow(view, 'search-page', method);
     answered = true;
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)).toEqual([reply.id, 'search-page']);
@@ -2411,7 +2435,7 @@ it.each([
 );
 
 it.each(['arrow', 'hover'])(
-  'keeps a whole-phrase title above late See all results after %s',
+  'keeps a whole-phrase title above See all results after %s',
   async (method) => {
     const title = historyTitle(1, 'Camera configurations');
     const reply = { ...downloadedHit(1), snippet: 'Camera configuration is ready' };
@@ -2419,15 +2443,8 @@ it.each(['arrow', 'hover'])(
     setMessages({ status: 'loading' });
     const view = renderPalette(props);
     await type(view, 'camera configuration');
-    expect(optionIds(view)).toEqual([reply.id, title.id]);
-    if (method === 'arrow') await press(view, 'ArrowDown');
-    else {
-      const row = view.root.findByProps({ role: 'option', 'data-item-id': title.id });
-      await act(async () =>
-        row.props.onPointerMove({ pointerType: 'mouse', clientX: 1, clientY: 2 })
-      );
-    }
-    expect(selectedId(view)).toBe(title.id);
+    expect(optionIds(view)).toEqual([reply.id, title.id, 'search-page']);
+    await chooseHistoryRow(view, title.id, method);
     setMessages({ status: 'done' });
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)).toEqual([reply.id, title.id, 'search-page']);
@@ -2452,7 +2469,7 @@ it('keeps a server title in Messages when the same whole-phrase title arrives fr
   setMessages({ status: 'done', items: [server] });
   const view = renderPalette(props);
   await type(view, 'camera configuration');
-  expect(optionIds(view)).toEqual([title.id]);
+  expect(optionIds(view)).toEqual([title.id, 'search-page']);
   answered = true;
   await act(async () => view.update(paletteElement(props)));
   expect(optionIds(view)).toEqual([title.id, 'search-page']);
@@ -2474,3 +2491,76 @@ it('shows the eligible one-word history title even below fifty messages and five
   expect(optionIds(view)[0]).toBe(title.id);
   expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
 });
+
+it('leaves eligible history titles in Messages on the Messages tab', async () => {
+  const title = historyTitle(1, 'Cam conf sheet');
+  setMessages({ status: 'done' });
+  const view = renderPalette({ initialTab: 'messages', useRecall: paletteHistory([title]) });
+  await type(view, 'camera configuration');
+  expect(sectionOptionIds(view, 'threads')).toEqual([]);
+  expect(sectionOptionIds(view, 'messages')).toEqual([title.id, 'search-page']);
+});
+
+it.each([
+  [1, 'arrow'],
+  [1, 'hover'],
+  [5, 'arrow'],
+  [5, 'hover'],
+] as const)(
+  'holds %i shown history titles after %s when stronger candidates are indexed',
+  async (shown, method) => {
+    const title = historyTitle(0, 'Cam conf sheet');
+    const initial = Array.from({ length: shown - 1 }, (_, i) =>
+      historyTitle(i + 1, `Cam conf notes ${i}`)
+    );
+    const props = { useRecall: paletteHistory([title, ...initial]) };
+    setMessages({ status: 'done' });
+    const view = renderPalette(props);
+    await type(view, 'camera configuration');
+    const before = optionIds(view);
+    expect(sectionOptionIds(view, 'threads')).toHaveLength(shown);
+    await chooseHistoryRow(view, title.id, method);
+
+    props.useRecall.add(
+      Array.from({ length: 6 - shown }, (_, i) =>
+        historyTitle(
+          i + shown,
+          shown === 1 ? `Cam conf digest ${i}` : 'Camera test configuration digest'
+        )
+      )
+    );
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual(before);
+    expect(selectedId(view)).toBe(title.id);
+    await press(view, 'Enter');
+    expect(title.openRecall).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['arrow', 'hover'] as const)(
+  'keeps a selected history thread in place after %s when the server adds no hits',
+  async (method) => {
+    vi.useFakeTimers();
+    try {
+      const title = historyTitle(1, 'Cam conf sheet');
+      const reply = { ...downloadedHit(1), snippet: 'Camera configuration is ready' };
+      const props = { useRecall: paletteHistory([title], [reply]) };
+      setMessages({ status: 'loading' });
+      const view = renderPalette(props);
+      await type(view, 'camera configuration');
+      await act(async () => vi.advanceTimersByTimeAsync(600));
+      const before = optionIds(view);
+      await chooseHistoryRow(view, title.id, method);
+
+      setMessages({ status: 'done' });
+      await act(async () => view.update(paletteElement(props)));
+      expect(optionIds(view)).toEqual(before);
+      expect(before).toEqual([reply.id, 'search-page', title.id]);
+      expect(selectedId(view)).toBe(title.id);
+      await press(view, 'Enter');
+      expect(title.openRecall).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);

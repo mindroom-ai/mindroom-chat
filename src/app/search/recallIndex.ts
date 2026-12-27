@@ -249,7 +249,7 @@ export class RecallIndex {
       term && /^ ?\p{L}{4}/u.test(term.exact)
         ? { ...query, terms: [{ ...term, reverse: term.reverse.slice(1) }] }
         : undefined;
-    let remaining = 5;
+    let remaining = limit;
     for (const hit of ranked) {
       if (hit.tier < 2) break;
       if (hit.tier >= PHRASE_TIER || !isTitle(hit.key)) continue;

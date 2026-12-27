@@ -434,7 +434,7 @@ export function CommandPalette({
       messagesFirst =
         Math.max(0, ...items.map(phraseTier)) >
         Math.max(0, ...localSections.map(({ phrase }) => phrase));
-    if (searchText && complete)
+    if (searchText && (complete || messagesFirst))
       items.push({
         id: 'search-page',
         kind: 'search-page',
