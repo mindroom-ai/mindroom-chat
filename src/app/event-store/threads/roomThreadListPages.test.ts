@@ -241,6 +241,46 @@ describe('room thread list pages', () => {
     expect(hasCompleteServerThreadList(room)).toBe(true);
   });
 
+  it.each(['root', 'latest_event', 'io.mindroom.latest_reply', 'other sender'] as const)(
+    'pages past old threads with a recent bundled edit (%s)',
+    async (key) => {
+      const cutoff = 600_000;
+      const { room, requests } = serve(undefined, undefined, (roots, start) => {
+        if (start !== 0) return roots;
+        const root = roots[0]!;
+        const bundle = root.unsigned['m.relations']?.['m.thread'] as {
+          latest_event: IEvent;
+          'io.mindroom.latest_reply'?: IEvent;
+        };
+        const target = key === 'root' ? root : bundle.latest_event;
+        const edited = {
+          ...target,
+          unsigned: {
+            ...target.unsigned,
+            'm.relations': {
+              ...target.unsigned?.['m.relations'],
+              'm.replace': {
+                sender: key === 'other sender' ? WRITER : target.sender,
+                origin_server_ts: cutoff,
+                event_id: '$recent-edit',
+                type: 'm.room.message',
+                content: { 'm.new_content': { msgtype: 'm.text', body: 'Edited notes' } },
+              },
+            },
+          },
+        };
+        if (key === 'root') roots[0] = edited;
+        else bundle[key === 'other sender' ? 'latest_event' : key] = edited;
+        return roots;
+      });
+      await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+      expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual(
+        key === 'other sender' ? [null] : [null, '30']
+      );
+      expect(roomThreadListIsComplete(room)).toBe(false);
+    }
+  );
+
   it('settles the bounded caller while a shared unbounded load continues from the same cursor', async () => {
     const { room, requests } = serve();
     const recent = loadRoomThreads(room, undefined, undefined, { cutoff: 480_000 });
@@ -301,6 +341,31 @@ describe('room thread list pages', () => {
     });
     afterEach(() => {
       vi.useRealTimers();
+    });
+
+    it('widens the bounded range without duplicating an in-flight unbounded page', async () => {
+      const { room, requests } = serve();
+      const narrow = new AbortController();
+      const recent = watch(loadRoomThreads(room, undefined, narrow.signal, { cutoff: 510_000 }));
+      const anyTime = watch(loadRoomThreads(room));
+      await runClockUntil(() => roomPages(requests).includes('30'), 100, 1);
+      expect(recent.settled).toBe(true);
+      expect(anyTime.settled).toBe(false);
+      expect(roomPages(requests)).toEqual([null, '30']);
+      expect(roomThreadListIsComplete(room)).toBe(false);
+
+      narrow.abort();
+      const wider = watch(
+        loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 420_000 })
+      );
+      await runClockUntil(() => wider.settled, 500, 1);
+      expect(wider).toEqual({ settled: true });
+      expect(roomPages(requests).slice(0, 4)).toEqual([null, '30', '60', '90']);
+      expect(anyTime.settled).toBe(false);
+      await runClockUntil(() => anyTime.settled, 2_000, 5);
+      expect(anyTime).toEqual({ settled: true });
+      expect(roomThreadListIsComplete(room)).toBe(true);
+      expect(roomPages(requests)).toEqual(PAGES);
     });
 
     it('goes on from the page a dropped connection lost, waiting longer while it stays down', async () => {

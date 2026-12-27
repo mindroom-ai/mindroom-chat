@@ -11,6 +11,7 @@ import {
   type RoomReceiptLookup,
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
+import { getBundledEditActivityTs } from '../../matrix/editEvent';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
@@ -166,23 +167,22 @@ const lastFullPageActivity = new WeakMap<EventTimeline, number>();
 
 const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
   if (roots.length < limit) return;
-  let newest = -Infinity;
+  let newest = 0;
   for (const root of roots) {
     const bundle = root.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
       { latest_event?: IEvent; 'io.mindroom.latest_reply'?: IEvent } | undefined;
     for (const event of [root, bundle?.latest_event, bundle?.['io.mindroom.latest_reply']]) {
-      const ts = event?.origin_server_ts;
-      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) newest = Math.max(newest, ts);
+      if (event) newest = Math.max(newest, getBundledEditActivityTs(event));
     }
   }
-  return Number.isFinite(newest) ? newest : undefined;
+  return newest || undefined;
 };
 
 const settleCoveredConsumers = (load: RoomThreadListLoad, timeline: EventTimeline) => {
   const newest = lastFullPageActivity.get(timeline);
   if (newest === undefined) return;
   // Tuwunel orders by ingestion, not event time. A full old page is a heuristic:
-  // a burst of late or redacted replies, or a fast sender clock, can hide a recent row behind it.
+  // Late or redacted replies, clock skew, or edits (which don't move threads) can hide recent rows behind it.
   load.consumers.forEach(({ cutoff, covered }) => {
     if (cutoff !== undefined && newest < cutoff) covered?.();
   });

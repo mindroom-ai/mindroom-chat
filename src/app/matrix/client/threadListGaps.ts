@@ -18,7 +18,7 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getSameSenderBundledEdit } from '../editEvent';
+import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
 import { isKnownRedactedEventId } from '../eventRevision';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
@@ -69,14 +69,10 @@ const getRootBundle = (thread: Thread) =>
   thread.rootEvent?.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name);
 
 const wireActivityTs = (root: Partial<IEvent>, bundle?: ThreadBundle): number =>
-  [root, ...bundleKeys.map((key) => bundle?.[key])].reduce((latest, event) => {
-    if (!event) return latest;
-    return Math.max(
-      latest,
-      finiteTs(event.origin_server_ts),
-      finiteTs(getSameSenderBundledEdit(event)?.origin_server_ts)
-    );
-  }, 0);
+  [root, ...bundleKeys.map((key) => bundle?.[key])].reduce(
+    (latest, event) => (event ? Math.max(latest, getBundledEditActivityTs(event)) : latest),
+    0
+  );
 
 const bundleEventChanged = (before?: IEvent, after?: IEvent) =>
   before?.event_id !== after?.event_id ||

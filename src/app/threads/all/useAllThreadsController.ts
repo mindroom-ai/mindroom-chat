@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Capacitor } from '@capacitor/core';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -68,7 +67,9 @@ import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { collectSectionHighlights, useSectionHighlightUpdates } from './useSectionHighlights';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
-import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import { isListedRoom, useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import { roomThreadListIsComplete } from '../../event-store/threads/roomThreadList';
+import { isNativeIOS } from '../../native/nativeSso';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
@@ -133,7 +134,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
-  const nativeIOS = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
+  const nativeIOS = isNativeIOS();
   const defaultFilterState = useMemo(
     () => ({
       ...createDefaultThreadFilterState(),
@@ -523,6 +524,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [mx, navigateRoom, navigateRoomThread]
   );
 
+  const countPartial =
+    nativeIOS &&
+    !outsideView &&
+    [...roomById.values()].some((room) => isListedRoom(room) && !roomThreadListIsComplete(room));
   const countPending = !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
     !countPending &&
@@ -577,6 +582,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     metaVersion,
     isSettled,
     countPending,
+    countPartial,
     showLoading,
     allIgnored,
     hideEmptyState,

@@ -75,6 +75,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     metaVersion,
     isSettled,
     countPending,
+    countPartial,
     showLoading,
     emptyKey,
     allIgnored,
@@ -223,6 +224,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
               countPending={countPending}
+              countPartial={countPartial}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}

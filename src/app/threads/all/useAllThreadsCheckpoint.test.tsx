@@ -1209,11 +1209,11 @@ it('keeps the last viewport across a quick tap, Back without scrolling, and cold
   expect(cold.scrollMemory.get('all')).toEqual(position);
 });
 
-const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
+const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench', ts = 10) => {
   const event = new MatrixEvent({
     room_id: room.roomId,
     event_id: eventId,
-    origin_server_ts: 10,
+    origin_server_ts: ts,
     sender: ME,
     type: 'm.room.message',
     content: { msgtype: 'm.text', body: text },
@@ -1449,6 +1449,75 @@ it('settles the recent range without dropping an older saved row, then resumes w
     expect(tokens()).toEqual([null, 'older']);
     expect(result.current.result.effectiveFilterState.time).toBeUndefined();
     expect(result.current.displayKeys).toContain(getCrossRoomThreadIndexKey(ORCHARD, '$retained'));
+  } finally {
+    Thread.hasServerSideListSupport = old;
+  }
+});
+
+it('shows matching counts without a total until the iOS thread list finishes after clearing Time', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  stubResizeObserver();
+  const visit = setup(false, '', false, false, [ORCHARD]);
+  const room = visit.roomById.get(ORCHARD)!;
+  const old = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const now = Date.now();
+    const live = [
+      liveBench(room, '$bench', 'Orchard bench', now),
+      liveBench(room, '$gate', 'Garden gate'),
+    ];
+    visit.store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+      ...snapshot,
+      bootstrapped: true,
+      entries: new Map(live.map((entry) => [entry.key, entry])),
+    }));
+    visit.store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      freeText: 'bench',
+      time: { kind: 'within', days: 14 },
+    });
+    const chunk = Array.from({ length: 30 }, (_, i) => ({
+      room_id: ORCHARD,
+      sender: ME,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Old thread' },
+      event_id: `$sample-${i}`,
+      origin_server_ts: Date.now() - 20 * DAY_MS,
+    }));
+    const listing = vi.spyOn(visit.mx, 'createThreadListMessagesRequest');
+    const tail = deferred<{ chunk: never[] }>();
+    listing.mockImplementation((_id, from, _limit, _dir, filter) => {
+      if (filter !== ThreadFilterType.All) return Promise.resolve({ chunk: [] });
+      return from === null ? Promise.resolve({ chunk, end: 'older' }) : tail.promise;
+    });
+    const { container } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, {
+      wrapper: controllerWrapper(visit),
+    });
+    const info = await screen.findByRole('button', { name: 'Thread statistics: 1 thread' });
+    await waitFor(() => expect(listing).toHaveBeenCalled());
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(container.querySelector('[data-space-threads-loading]')).toBeNull();
+    fireEvent.click(info);
+    const infoHeading = () => screen.getByRole('dialog').firstElementChild?.textContent;
+    const spoken = () => container.querySelector('[aria-live="polite"]')?.textContent;
+    expect.soft(infoHeading()).toBe('1 thread');
+    expect.soft(screen.queryByText('Showing 1 of 2 thread')).toBeNull();
+    expect.soft(screen.queryByText('Showing 1 thread')).not.toBeNull();
+    fireEvent.click(info);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+    await waitFor(() => expect(listing.mock.calls.some(([, from]) => from === 'older')).toBe(true));
+    expect(spoken()).toBe('Showing 1 thread');
+    fireEvent.click(info);
+    expect(infoHeading()).toBe('1 thread');
+
+    await act(async () => tail.resolve({ chunk: [] }));
+    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    expect(infoHeading()).toBe('Showing 1 of 2');
+    expect(spoken()).toBe('Showing 1 of 2 thread');
   } finally {
     Thread.hasServerSideListSupport = old;
   }
