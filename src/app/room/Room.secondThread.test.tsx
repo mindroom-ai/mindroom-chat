@@ -10,6 +10,7 @@ import { useTypeToCompose } from '../composer/typeToCompose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
+import { phoneSheetSlotAtom } from '../navigation/phoneNavDrawer';
 import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
@@ -435,6 +436,7 @@ afterEach(() => {
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
   store.set(phoneDrawerOpenAtom, {});
+  store.set(phoneSheetSlotAtom, null);
   store.set(conversationBehindPanelAtom, false);
   store.set(conversationUnderThreadAtom, false);
   store.set(conversationCoveredAtom, false);
@@ -511,6 +513,25 @@ describe('the second thread beside the open one', () => {
     await rerenderRoom?.();
     expect(state.view?.shownPanel).toBeUndefined();
     expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
+  });
+
+  it('opens linked Members on a phone before the responsive render catches up', async () => {
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom();
+    const store = getDefaultStore();
+    store.set(phoneSheetSlotAtom, document.body);
+
+    // The viewport has resized, but this click still sees the desktop Room render.
+    vi.spyOn(document.body, 'clientWidth', 'get').mockReturnValue(390);
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    size = ScreenSize.Mobile;
+    await rerenderRoom?.();
+
+    expect(screen.getByRole('dialog', { name: 'Members' })).toBeTruthy();
+    expect(store.get(settingsAtom)).toMatchObject({
       isPeopleDrawer: false,
       membersBesideNarrowRoom: false,
     });

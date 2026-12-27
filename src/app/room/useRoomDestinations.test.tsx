@@ -229,12 +229,12 @@ it('opens a historical trigger in place after the last agent leaves, without ena
   expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
 
   act(() => store.set(roomTriggersDialogAtom, undefined));
-  act(() =>
+  act(() => {
     result.current.navigator.openHref('mindroom://ui/room/dialog/triggers?triggerId=daily', {
       roomId: ROOM,
       threadId: THREAD,
-    })
-  );
+    });
+  });
   expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBe('unavailable');
 });
