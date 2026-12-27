@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { Capacitor } from '@capacitor/core';
 import { IDBFactory } from 'fake-indexeddb';
 import {
   ClientEvent,
@@ -15,6 +16,7 @@ import {
   RoomEvent,
   RoomStateEvent,
   SyncState,
+  ThreadFilterType,
 } from 'matrix-js-sdk';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -66,6 +68,7 @@ import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import {
   clearRoomThreadFiltersStore,
+  getRoomThreadFilterStorageKey,
   roomThreadFilterAtomFamily,
 } from '../overview/roomThreadFilterState';
 import {
@@ -120,6 +123,7 @@ import {
   saveAllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
 import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils';
+import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -1258,6 +1262,109 @@ it.each(['catalogue', 'viewport'])(
     expect(cold.scrollMemory.get('all')?.scrollTop).toBe(600);
   }
 );
+
+it.each([
+  ['ios', true, 14],
+  ['android', true, undefined],
+  ['ios', false, undefined],
+  ['web', false, undefined],
+] as const)('defaults Time only in native iOS (%s, native=%s)', async (platform, native, days) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
+  const visit = coldVisit();
+  const view = visit.multi('all');
+  const space = visit.multi('space');
+  await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+  const expected = days === undefined ? undefined : { kind: 'within', days };
+  expect(view.result.current.result.effectiveFilterState.time).toEqual(expected);
+  expect(space.result.current.result.effectiveFilterState.time).toEqual(expected);
+});
+
+it.each([undefined, { kind: 'within', days: 7 }] as const)(
+  'restores the saved iOS Time choice %j on mount',
+  async (time) => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const visit = coldVisit();
+    visit.store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      time,
+    });
+    const view = visit.multi('all');
+    await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+    expect(view.result.current.result.effectiveFilterState.time).toEqual(time);
+  }
+);
+
+it('shows the existing Time chip and remembers choosing Any time after remount', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const { wrapper } = coldVisit();
+  const page = <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+  const view = render(page, { wrapper });
+  fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+  expect(screen.getByRole('button', { name: 'Time' })).toBeTruthy();
+  const key = getRoomThreadFilterStorageKey(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  expect(localStorage.getItem(key)).not.toBeNull();
+  view.unmount();
+
+  render(page, { wrapper: coldVisit().wrapper });
+  expect(screen.getByRole('button', { name: 'Time' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Time: Last 14 days' })).toBeNull();
+});
+
+it('settles the recent range without dropping an older saved row, then resumes when Time is cleared', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const visit = setup(false, '', false, false, [ORCHARD]);
+  const room = visit.roomById.get(ORCHARD)!;
+  const listing = vi.spyOn(visit.mx, 'createThreadListMessagesRequest');
+  const ts = Date.now() - 20 * DAY_MS;
+  const chunk = Array.from({ length: 30 }, (_, i) => ({
+    room_id: ORCHARD,
+    sender: ME,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: `Sample thread ${i}` },
+    event_id: `$sample-${i}`,
+    origin_server_ts: ts,
+  }));
+  listing.mockImplementation((_id, from, _limit, _dir, filter) => {
+    if (filter !== ThreadFilterType.All) return Promise.resolve({ chunk: [] });
+    if (from === null) return Promise.resolve({ chunk, end: 'older' });
+    return Promise.resolve({ chunk: [{ ...chunk[0]!, event_id: '$retained' }] });
+  });
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$retained', 'Old bench'), indexed: true },
+  ]);
+  const old = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    visit.store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+    const { result } = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: controllerWrapper(visit),
+    });
+    const tokens = () =>
+      listing.mock.calls.filter((call) => call[4] === ThreadFilterType.All).map((call) => call[1]);
+    await waitFor(() => expect(result.current.isSettled).toBe(true));
+    expect(result.current.showLoading).toBe(false);
+    expect(tokens()).toEqual([null]);
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(result.current.displayKeys).toEqual([]);
+    expect(result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId)).toContain(
+      '$retained'
+    );
+    expect(await savedIds(ORCHARD)).toContain('$retained');
+
+    act(() => result.current.updateFilter((state) => ({ ...state, time: undefined })));
+    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    expect(tokens()).toEqual([null, 'older']);
+    expect(result.current.result.effectiveFilterState.time).toBeUndefined();
+    expect(result.current.displayKeys).toContain(getCrossRoomThreadIndexKey(ORCHARD, '$retained'));
+  } finally {
+    Thread.hasServerSideListSupport = old;
+  }
+});
 
 it('honors a complete listing that arrives before the cold catalogue', async () => {
   const client = setup();

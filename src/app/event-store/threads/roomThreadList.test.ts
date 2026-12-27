@@ -378,6 +378,7 @@ describe('loadRoomThreads', () => {
     expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
     expect(paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(liveTimeline, {
       backwards: true,
+      onThreadListPage: expect.any(Function) as unknown,
     });
   });
 

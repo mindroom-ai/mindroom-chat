@@ -9,6 +9,7 @@ import {
   roomThreadListIsListed,
   roomThreadListRevision,
 } from '../../event-store/threads/roomThreadList';
+import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
@@ -35,7 +36,8 @@ export const isListedRoom = (room: Room | null): room is Room =>
  * server's count. A room's thread list adds its other threads and resets their counts to the
  * server's, as opening the room does. Each room loads once per visit, a few at a time.
  *
- * With `allPages`, answers whether every targeted list has arrived or this visit's attempts ended.
+ * With `allPages`, answers whether every targeted list has arrived or this range's attempts ended.
+ * `withinDays` bounds the visit; `null` resumes unbounded after clearing the time filter.
  */
 export const useJoinedRoomThreadLists = (
   allPages = false,
@@ -44,38 +46,50 @@ export const useJoinedRoomThreadLists = (
   mode: 'foreground' | 'background' | 'all-threads' = 'foreground',
   priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
   onListed?: (room: Room) => void,
-  onPage?: () => void
+  onPage?: () => void,
+  withinDays?: number | null
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const listedRef = useRef<{
+  const attemptsRef = useRef<{
     client: typeof mx;
     rooms: Set<string>;
     initialRevisions: WeakMap<Room, number>;
+    withinDays?: number | null;
   }>(undefined);
   const targetRooms = useMemo(
     () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
     [mx, targetRoomIds]
   );
   const priority = useLatestRef(priorityRoomIds);
-  const [finishedRooms, setFinishedRooms] = useState<Room[]>();
+  const [finished, setFinished] = useState<{ rooms: Room[]; withinDays?: number | null }>();
 
   useEffect(() => {
     if (!enabled) return undefined;
-    if (listedRef.current?.client !== mx) {
-      listedRef.current = { client: mx, rooms: new Set(), initialRevisions: new WeakMap() };
+    if (attemptsRef.current?.client !== mx) {
+      attemptsRef.current = { client: mx, rooms: new Set(), initialRevisions: new WeakMap() };
     }
-    const { rooms: listed, initialRevisions } = listedRef.current;
+    if (attemptsRef.current.withinDays !== withinDays) {
+      attemptsRef.current.withinDays = withinDays;
+      attemptsRef.current.rooms.clear();
+    }
+    const { rooms: attempted, initialRevisions } = attemptsRef.current;
     const background = mode === 'background';
     const breadthFirst = allPages && mode === 'all-threads';
+    const resume = breadthFirst || withinDays !== undefined;
+    const cutoff = typeof withinDays === 'number' ? Date.now() - withinDays * DAY_MS : undefined;
     const needsList = (room: Room) =>
-      !listed.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
+      !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
     const waiting = targetRooms.filter(needsList);
-    if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
+    const finish = () => setFinished({ rooms: targetRooms, withinDays });
+    if (allPages) {
+      if (waiting.length === 0) finish();
+      else setFinished(undefined);
+    }
     if (waiting.length === 0) return undefined;
-    if (breadthFirst && onListed) {
+    if (resume && onListed) {
       // Start before the first-page pass. A shared load can also finish while we are paused.
       for (const room of waiting) {
         if (!initialRevisions.has(room)) initialRevisions.set(room, roomThreadListRevision(room));
@@ -129,18 +143,20 @@ export const useJoinedRoomThreadLists = (
       try {
         await loadRoomThreads(
           room,
-          allPages ? (breadthFirst ? onResumePage(room) : onPage) : leave,
+          allPages ? (resume ? onResumePage(room) : onPage) : leave,
           page.signal,
-          breadthFirst ? { resume: true } : undefined
+          resume ? { resume, cutoff } : undefined
         );
         if (
           !visit.signal.aborted &&
           onListed &&
           roomThreadListIsListed(room) &&
-          (!breadthFirst || initialRevisions.get(room) !== roomThreadListRevision(room))
-        )
+          (!resume || initialRevisions.get(room) !== roomThreadListRevision(room))
+        ) {
+          initialRevisions.set(room, roomThreadListRevision(room));
           onListed(room);
-        if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
+        }
+        if ((allPages || page.signal.aborted) && !visit.signal.aborted) attempted.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
       } finally {
@@ -184,7 +200,8 @@ export const useJoinedRoomThreadLists = (
           } finally {
             visit.signal.removeEventListener('abort', abort);
           }
-          if (!roomThreadListHasFirstPage(room) && !visit.signal.aborted) listed.add(room.roomId);
+          if (!roomThreadListHasFirstPage(room) && !visit.signal.aborted)
+            attempted.add(room.roomId);
           await firstNext();
         };
         lane = firstNext;
@@ -195,14 +212,17 @@ export const useJoinedRoomThreadLists = (
       // A refused list can finish without being listed. Settle this visit without changing
       // shared list readiness or retry behavior for other callers.
       void run().then(() => {
-        if (!visit.signal.aborted) setFinishedRooms(targetRooms);
+        if (!visit.signal.aborted) finish();
       });
     } else void run();
 
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed, onPage]);
+  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed, onPage, withinDays]);
 
-  return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
+  return (
+    (allPages && finished?.rooms === targetRooms && finished.withinDays === withinDays) ||
+    targetRooms.every(roomThreadListIsListed)
+  );
 };

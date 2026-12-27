@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -132,7 +133,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
-  const defaultFilterState = useMemo(() => createDefaultThreadFilterState(), []);
+  const nativeIOS = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
+  const defaultFilterState = useMemo(
+    () => ({
+      ...createDefaultThreadFilterState(),
+      time: nativeIOS && !outsideView ? { kind: 'within' as const, days: 14 } : undefined,
+    }),
+    [nativeIOS, outsideView]
+  );
   const filterState = outsideView ? defaultFilterState : (storedFilterState ?? defaultFilterState);
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
@@ -240,7 +248,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
     checkpoint.onListed,
-    checkpoint.refresh
+    checkpoint.refresh,
+    nativeIOS ? (filterState.time?.kind === 'within' ? filterState.time.days : null) : undefined
   );
   const mergedEntries = useMemo(
     () =>
@@ -509,7 +518,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     (outsideView || (threadListsSettled && standalonesReady));
   const showLoading =
     !isSettled &&
-    (countPending ? displayKeys.length === 0 : result.scopedTotalCount === 0) &&
+    (countPending || nativeIOS ? displayKeys.length === 0 : result.scopedTotalCount === 0) &&
     (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
   const allIgnored =

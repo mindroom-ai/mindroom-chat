@@ -8,7 +8,12 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadRoomThreads, roomThreadListIsComplete } from './roomThreadList';
+import {
+  hasCompleteServerThreadList,
+  loadRoomThreads,
+  roomThreadListIsComplete,
+  roomThreadListIsListed,
+} from './roomThreadList';
 import { restoreCachedRoomThreads } from '../sdk/roomTimelineSdk';
 
 const ROOM = '!big:example.org';
@@ -66,7 +71,8 @@ type Failure = 'dropped' | number;
  */
 const serve = (
   beforePage?: (room: Room) => void,
-  fail?: (request: ListRequest) => Failure | undefined
+  fail?: (request: ListRequest) => Failure | undefined,
+  pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[]
 ) => {
   const all = Array.from({ length: THREADS }, (_, index) => listedRoot(index));
   const lists: Record<string, IEvent[]> = {
@@ -111,8 +117,9 @@ const serve = (
       const list = lists[include ?? 'all'] ?? [];
       const start = Number(from ?? 0);
       const end = start + Number(url.searchParams.get('limit'));
+      const roots = list.slice(start, end);
       return json({
-        chunk: list.slice(start, end),
+        chunk: include === 'all' && pageRoots ? pageRoots(roots, start) : roots,
         next_batch: end < list.length ? String(end) : undefined,
       });
     },
@@ -192,6 +199,62 @@ describe('room thread list pages', () => {
       pages
     );
   });
+  it('uses a whole wire page, not a single old root, an empty page, or a stale reply summary', async () => {
+    const cutoff = 400_000;
+    const { room, requests } = serve(undefined, undefined, (roots, start) => {
+      if (start === 30) return [];
+      const old = (root: IEvent) => ({ ...root, unsigned: {}, origin_server_ts: cutoff - 1 });
+      if (start === 0) return roots.map((root, i) => (i === 10 ? old(root) : root));
+      if (start === 60) return roots.map((root) => ({ ...old(root), origin_server_ts: undefined }));
+      if (start === 90) {
+        return roots.map((root, i) => {
+          if (i !== 15) return old(root);
+          return {
+            ...old(root),
+            unsigned: {
+              'm.relations': {
+                'm.thread': { 'io.mindroom.latest_reply': { origin_server_ts: cutoff } },
+              },
+            },
+          };
+        });
+      }
+      return roots;
+    });
+    const tokens = () =>
+      requests.filter(({ include }) => include === 'all').map(({ from }) => from);
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+
+    expect(tokens()).toEqual([null, '30', '60', '90', '120']);
+    expect(roomThreadListIsComplete(room)).toBe(false);
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(hasCompleteServerThreadList(room)).toBe(false);
+
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+    expect(tokens()).toEqual([null, '30', '60', '90', '120']);
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 350_000 });
+    expect(tokens()).toEqual([null, '30', '60', '90', '120', '150', '180']);
+    expect(roomThreadListIsListed(room)).toBe(false);
+
+    await loadRoomThreads(room, undefined, undefined, { resume: true });
+    expect(tokens().slice(0, 8)).toEqual([null, '30', '60', '90', '120', '150', '180', '210']);
+    expect(hasCompleteServerThreadList(room)).toBe(true);
+  });
+
+  it('settles the bounded caller while a shared unbounded load continues from the same cursor', async () => {
+    const { room, requests } = serve();
+    const recent = loadRoomThreads(room, undefined, undefined, { cutoff: 480_000 });
+    const anyTime = loadRoomThreads(room);
+
+    await recent;
+    expect(roomThreadListIsListed(room)).toBe(false);
+    await anyTime;
+    expect(roomThreadListIsListed(room)).toBe(true);
+    const all = requests.filter(({ include }) => include === 'all');
+    expect(all).toHaveLength(Math.ceil(THREADS / 30));
+    expect(all.every(({ open }) => open === 1)).toBe(true);
+  });
+
   describe('a read that stops before the end', () => {
     /** The room list's pages in order, each once: `null` is the first page. */
     const PAGES = Array.from({ length: Math.ceil(THREADS / 30) }, (_, page) =>
