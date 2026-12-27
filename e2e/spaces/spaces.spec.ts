@@ -338,7 +338,7 @@ test('space shortcuts use the opening page chosen in either space menu', async (
 
   const tab = (id: string) => page.locator(`button[data-id="${id}"]`);
   const home = page.getByRole('button', { name: 'Home', exact: true });
-  const path = (id: string, next?: string) => `/${encodeURIComponent(id)}${next ?? ''}`;
+  const path = (id: string, next: string) => `/${encodeURIComponent(id)}${next}`;
   const choose = async (name: string, current: string) => {
     const menu = page.getByRole('menu').filter({ hasText: 'Open space to' });
     const openingPage = menu.getByRole('menuitem', { name: /^Open space to/ });
@@ -362,7 +362,7 @@ test('space shortcuts use the opening page chosen in either space menu', async (
   await tab(garden).click();
   await expect(page).toHaveURL(path(garden, '/threads'));
   await tab(meadow).click();
-  await expect(page).toHaveURL(path(meadow));
+  await expect(page).toHaveURL(path(meadow, '/lobby'));
   await tab(garden).click();
   await expect(page).toHaveURL(path(garden, '/threads'));
 
