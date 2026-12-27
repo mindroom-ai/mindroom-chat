@@ -12,6 +12,7 @@ import {
   createThreadFixture,
   joinRoom,
   sendRoomMessage,
+  setAccountData,
   setDirectAccountData,
   threadRelation,
 } from '../helpers/matrix';
@@ -154,6 +155,36 @@ test('ordinary agent and human destination links open only on activation and pre
 
 test.describe('phone section destinations', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('reselecting Threads closes the phone drawer on the same URL', async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const password = randomUUID();
+    const viewer = await registerDisposableUser(`dest_threads_${randomUUID().slice(0, 8)}`, password);
+    await setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'io.mindroom.settings', {
+      showThreadsInSidebar: true,
+      tourOffered: true,
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+    await page.goto('/home/');
+
+    const menu = page.locator('[data-phone-top-bar]').getByRole('button', { name: 'Navigation' });
+    const drawer = page.locator('#phone-nav-drawer');
+    const threads = drawer
+      .getByRole('navigation', { name: 'Main', exact: true })
+      .getByRole('button', { name: 'Threads', exact: true });
+    await threads.tap();
+    await expect(page).toHaveURL(/\/threads\/$/);
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    const threadsUrl = page.url();
+
+    await menu.tap();
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await threads.tap();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawer).not.toHaveAttribute('data-open');
+    await expect(page).toHaveURL(threadsUrl);
+  });
 
   test('Connections overview keeps one Back to chat and the phone navigation menu', async ({
     page,
