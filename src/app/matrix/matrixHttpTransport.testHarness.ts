@@ -10,6 +10,7 @@ import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, vi } from 'vitest';
 import { P2_RESPONSE, P4_REQUEST, P4_RESPONSE } from './matrixHttp.testFixtures';
 import {
+  HTTP_CANCEL_TYPE,
   HTTP_HELLO_REQUEST_TYPE,
   HTTP_HELLO_RESPONSE_TYPE,
   HTTP_REQUEST_TYPE,
@@ -102,6 +103,7 @@ export const setup = (
     });
   };
   const requests: Outgoing[] = [];
+  const cancels: { content: Outgoing; userId: string; device: string }[] = [];
   const requestUsers = new WeakMap<Outgoing, string>();
   const hellos: Outgoing[] = [];
   const helloRecipientCounts: number[] = [];
@@ -157,6 +159,10 @@ export const setup = (
     expect(batch).toHaveLength(1);
     const [device, payload] = batch[0]!;
     const { type, content } = messages.get(JSON.stringify(payload))!;
+    if (type === HTTP_CANCEL_TYPE) {
+      cancels.push({ content, userId, device });
+      return Response.json({});
+    }
     expect(type).toBe(HTTP_REQUEST_TYPE);
     if (!requests.includes(content)) requests.push(content);
     requestUsers.set(content, userId);
@@ -180,6 +186,7 @@ export const setup = (
     onHttp,
     onHello,
     requests,
+    cancels,
     hellos,
     helloRecipientCounts,
     members,

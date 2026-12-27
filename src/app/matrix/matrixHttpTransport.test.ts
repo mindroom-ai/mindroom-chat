@@ -1,5 +1,6 @@
 import { ClientEvent, MatrixEvent, Method, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { markClientClosed } from './client/closeClient';
 import { roomBoundRoster } from './protocol/roomAgentTrust';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -900,4 +901,96 @@ it('sends the time left after uploading an encrypted request body', async () => 
     timeout_ms: 5_000 - (Date.now() - startedAt),
     expires_at_ms: P2_RESPONSE.server_time_ms + 5_000,
   });
+});
+
+const admissionRefusal = (code = 'overloaded', delay = { retry_after_ms: 1_000 }) => ({
+  v: 1,
+  error: { code, message: 'Try later.', retryable: true, ...delay },
+});
+
+it('resends a refused write with a new ID after the delay without holding a slot', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.onHttp.mockImplementationOnce((request) => t.reply(request, admissionRefusal()));
+  const write = t.carrier.send(rewritePath, { method: 'POST' });
+  const result = Promise.allSettled([write]);
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 4; i += 1) t.onHttp.mockImplementationOnce(() => undefined);
+  const reads = Promise.allSettled(Array.from({ length: 4 }, () => t.carrier.send(getPath)));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(t.requests.map(({ method }) => method)).toEqual(['POST', 'GET', 'GET', 'GET', 'GET']);
+  for (const request of t.requests.slice(1)) t.reply(request);
+  await reads;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
+  expect(t.requests[5]).toMatchObject({ method: 'POST', path: rewritePath, timeout_ms: 29_000 });
+  expect(t.requests[5]?.request_id).not.toBe(t.requests[0]?.request_id);
+});
+
+it.each([
+  ['deadline', 2_500, 3],
+  ['retry cap', undefined, 4],
+  ['abort', undefined, 1],
+  ['missing hint', undefined, 1],
+] as const)('bounds admission retries on %s', async (reason, timeoutMs, sends) => {
+  vi.useFakeTimers();
+  const t = setup();
+  const caller = new AbortController();
+  t.onHttp.mockImplementation((request) =>
+    t.reply(request, admissionRefusal('rate_limited', reason === 'missing hint' ? {} : undefined))
+  );
+  const result = t.carrier
+    .send(rewritePath, { method: 'POST', timeoutMs, signal: caller.signal })
+    .catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  if (reason === 'abort') {
+    caller.abort();
+    await expect(result).resolves.toMatchObject({ name: 'AbortError' });
+  }
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).resolves.toMatchObject({ status: reason === 'abort' ? 0 : 429 });
+  expect(t.requests).toHaveLength(sends);
+  expect(new Set(t.requests.map(({ request_id }) => request_id)).size).toBe(sends);
+});
+
+it('cancels only abandoned GET and HEAD requests, once and to the original device', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.onHttp.mockImplementation(() => undefined);
+  const aborts = ['GET', 'HEAD', 'POST', 'HEAD'].map((method) => {
+    const controller = new AbortController();
+    const pending = t.carrier.send(getPath, {
+      method,
+      idempotent: true,
+      signal: controller.signal,
+    });
+    return { controller, pending };
+  });
+  const results = Promise.allSettled(aborts.map(({ pending }) => pending));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(4);
+  t.reply(t.requests[3]!, P7_NULL); // Abort in the same turn as the authenticated reply.
+  aborts.forEach(({ controller }) => controller.abort());
+  t.reply(t.requests[0]!, P7_NULL); // A reply after the abort does not undo cancellation.
+  await results;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.cancels).toEqual(
+    t.requests.slice(0, 2).map(({ request_id }) => ({
+      content: { v: 1, request_id },
+      userId: agent,
+      device: deviceId,
+    }))
+  );
+
+  const caller = new AbortController();
+  const ended = Promise.allSettled([
+    t.carrier.send(getPath, { timeoutMs: 100 }),
+    t.carrier.send(getPath, { signal: caller.signal }),
+  ]);
+  await vi.advanceTimersByTimeAsync(100);
+  markClientClosed(t.mx);
+  caller.abort();
+  await ended;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.cancels).toHaveLength(2);
 });

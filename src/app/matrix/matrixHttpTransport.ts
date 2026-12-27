@@ -23,6 +23,7 @@ import {
   type MatrixHttpTargetSpec,
 } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
+import { abortableDelay } from '../lib/waitForScheduledWork';
 import { onClientClose } from './client/closeClient';
 import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
 import {
@@ -33,6 +34,7 @@ import {
 } from './matrixHttpMedia';
 import {
   cannotReachPeer,
+  cancelHttpRequest,
   dispatchHttpRequest,
   currentHttpPeer,
   discoverHttpPeer,
@@ -190,16 +192,20 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const read = isMindroomReadRequest(init);
     const mutation = !!pinned || !isMindroomReplayable(init);
     const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
+    const budget = requested ?? DEFAULT_TIMEOUT_MS;
+    const budgetLeft = () => budget - (Date.now() - startedAt);
+    let admissionResends = 0;
+    let refreshedPeer = false;
     const remaining = () => {
-      // Reads get a fresh exchange timeout after discovery, which may be paced.
-      if (read || requested === undefined) return undefined;
-      const ms = requested - (Date.now() - startedAt);
+      // Paced discovery does not spend the initial read's exchange timeout.
+      if (!admissionResends && (read || requested === undefined)) return undefined;
+      const ms = budgetLeft();
       if (ms <= 0) throw timedOut();
       return ms;
     };
     const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
-      for (let attempt = 0; ; attempt += 1) {
+      for (;;) {
         const helloMs = remaining();
         const helloDeadline = helloMs === undefined ? undefined : abortDeadline(helloMs, signal);
         let peer: HttpPeer;
@@ -213,7 +219,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         } finally {
           helloDeadline?.stop();
         }
-        const exchangeMs = remaining() ?? requested ?? DEFAULT_TIMEOUT_MS;
+        const exchangeMs = remaining() ?? budget;
         try {
           return await this.exchange(
             peer,
@@ -227,16 +233,28 @@ export class MatrixHttpCarrier implements MindroomCarrier {
             authorize
           );
         } catch (error) {
-          // A stale peer was forgotten before the request could reach it.
-          if (!attempt && error instanceof MatrixHttpDiscoveryError) continue;
+          const body =
+            error instanceof MindroomServerError && isRecord(error.body) ? error.body : undefined;
           if (
-            attempt ||
-            mutation ||
-            !(error instanceof MindroomServerError) ||
-            !isRecord(error.body) ||
-            error.body.code !== 'epoch_mismatch'
+            !refreshedPeer &&
+            (error instanceof MatrixHttpDiscoveryError ||
+              (!mutation && body?.code === 'epoch_mismatch'))
+          ) {
+            refreshedPeer = true;
+            continue;
+          }
+          const delay = body?.retry_after_ms;
+          if (
+            pinned ||
+            (body?.code !== 'overloaded' && body?.code !== 'rate_limited') ||
+            typeof delay !== 'number' ||
+            admissionResends >= 3 ||
+            delay >= budgetLeft()
           )
             throw error;
+          await abortableDelay(delay, signal);
+          if (signal.aborted) throw cancelled();
+          admissionResends += 1;
         }
       }
     } finally {
@@ -260,6 +278,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const { pinned } = this.target;
     const localTimeout = Math.min(caps.max_timeout_ms, exchangeMs);
     const expiresAt = Date.now() + localTimeout;
+    const request = correlation();
     const deadline = abortDeadline(localTimeout, caller);
     const wireTimes = () => {
       const now = Date.now();
@@ -294,7 +313,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         if (!headers) throw invalidRequest();
         if (init.body instanceof FormData && contentType) headers['content-type'] = contentType;
         const envelope: HttpRequest = {
-          ...correlation(),
+          ...request,
           method,
           path,
           query,
@@ -329,17 +348,16 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           (sent) => {
             ambiguous = sent;
           },
+          () => {
+            replied = true;
+          },
           pinned
         );
-        replied = true;
         // Match the authenticated reply to the peer as it is now, not just its old Olm session.
         await checkPeer();
         if (response.error) {
           const { code, message } = response.error;
-          if (code === 'epoch_mismatch') {
-            refusedHttpEpochs(this.mx).add(hello.epoch);
-            this.forget(peer);
-          }
+          if (code === 'epoch_mismatch') refusedHttpEpochs(this.mx).add(hello.epoch);
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown: mutation && handlerMayHaveRun(code),
@@ -357,7 +375,16 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         return reply;
       });
     } catch (error) {
-      if (ambiguous && !replied) this.forget(peer);
+      if (ambiguous && !replied) {
+        this.forget(peer);
+        if (
+          isMindroomRead(method) &&
+          init.signal?.aborted &&
+          !deadline.expired() &&
+          !this.stop.signal.aborted
+        )
+          void cancelHttpRequest(this.mx, runtime, request, this.stop.signal);
+      }
       if (caller.aborted) throw cancelled(mutation && ambiguous);
       if (parsed) throw error;
       if (mutation && ambiguous)
