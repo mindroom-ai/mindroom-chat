@@ -60,6 +60,7 @@ const start = `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponen
 const otherRoom = getHomeRoomPath(alias);
 const otherThread = withSearchParam(getHomeRoomPath(alias), { threadId });
 const roomDestination = `room/panel/members?room=${encodeURIComponent(alias)}&thread=${encodeURIComponent(threadId)}`;
+const workflowIngress = `/ui/room/panel/workflow?room=${encodeURIComponent(sourceAlias)}&thread=${encodeURIComponent(threadId)}`;
 const openInRoom = vi.fn();
 let visit = 0;
 
@@ -399,23 +400,41 @@ it('opens an aliased cached joined room before any server sync', () => {
   expect(screen.queryByRole('button', { name: 'Back to chat' })).toBeNull();
 });
 
-it('offers a way back to Chat when a cold room link is waiting on cached sign-in', () => {
-  const ingress = '/ui/room/panel/members?room=%21unknown%3Aexample.org';
-  const store = mount(ingress, 'cached');
-  expect(path()).toBe(ingress);
-  expect(within(screen.getByRole('main')).getByRole('status').textContent).toBe('Loading...');
-  button('Begin catchup');
-  expect(path()).toBe(ingress);
-
-  button('Back to chat');
-  expect(path()).toBe('/home/');
-  button('Back');
-  expect(path()).toBe('/home/');
-  button('Finish sync');
-  expect(path()).toBe('/home/');
+it('waits for server sync before handing off a cold workflow link to a cached room thread', () => {
+  const store = mount(workflowIngress, 'cached');
+  expect(path()).toBe(workflowIngress);
   expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
-  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  button('Begin catchup');
+  expect(path()).toBe(workflowIngress);
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  button('Finish sync');
+  expect(path()).toBe(withSearchParam(getHomeRoomPath(sourceAlias), { threadId }));
+  expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
+    roomId,
+    threadId,
+    destination: { id: 'room/panel/workflow' },
+  });
 });
+
+it.each(['/ui/room/panel/members?room=%21unknown%3Aexample.org', workflowIngress])(
+  'offers a way back to Chat without replaying a cold room link waiting on cached sign-in: %s',
+  (ingress) => {
+    const store = mount(ingress, 'cached');
+    expect(path()).toBe(ingress);
+    expect(within(screen.getByRole('main')).getByRole('status').textContent).toBe('Loading...');
+    button('Begin catchup');
+    expect(path()).toBe(ingress);
+
+    button('Back to chat');
+    expect(path()).toBe('/home/');
+    button('Back');
+    expect(path()).toBe('/home/');
+    button('Finish sync');
+    expect(path()).toBe('/home/');
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  }
+);
 
 it('replaces a canceled warm ingress without losing its preceding page or replaying on Forward', () => {
   const store = mount(start, 'cached');
