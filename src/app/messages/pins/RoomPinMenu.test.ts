@@ -114,6 +114,7 @@ vi.mock('folds', () => {
       User: 'User',
     },
     Menu: ForwardedDiv,
+    MenuItem: ButtonLike,
     Scroll: ForwardedDiv,
     Spinner: () => React.createElement('span', null, 'spinner'),
     Text: ({ as: Tag = 'span', children, ...props }: any) =>
@@ -450,7 +451,10 @@ describe('RoomPinMenu', () => {
         );
       });
       act(() => {
-        renderer!.root.findAll((node) => node.props['data-pin-jump'] === true)[0]!.props.onClick();
+        const jumpButton = renderer!.root
+          .findAllByType('button')
+          .find((node) => node.props['data-pin-jump'] === true);
+        jumpButton!.props.onClick();
       });
       expect(navigateRoomMock).toHaveBeenCalledWith(roomMock.roomId, undefined, { replace: true });
       expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();

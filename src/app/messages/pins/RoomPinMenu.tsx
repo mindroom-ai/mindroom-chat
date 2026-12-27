@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, useId, type MouseEvent, type Ref } from 'rea
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Avatar, Box, Icon, Icons, Scroll, Spinner, Text, config } from 'folds';
-import { Menu, Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { Menu, MenuItem, Chip, IconButton } from '../../ui/glass/GlassPrimitives';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import {
   MessageBadEncryptedContent,
@@ -168,9 +168,9 @@ function PinnedSender({ room, event, timeFormat, timeId, contentId, onOpen }: Pi
   const name = getMemberDisplayName(room, senderId) ?? getMxIdLocalPart(senderId) ?? senderId;
   const pictureUrl = usePinnedSenderPicture(room, senderId);
   return (
-    // eslint-disable-next-line mindroom/no-raw-button -- The sender and time row is the keyboard jump target, separate from Unpin and message controls.
-    <button
+    <MenuItem
       type="button"
+      size="300"
       className={css.PinnedJump}
       data-pin-jump
       aria-label={t('mindroomUi.messages.mindroomRoomPinMenu.jumpToMessageFrom', { name })}
@@ -191,7 +191,7 @@ function PinnedSender({ room, event, timeFormat, timeId, contentId, onOpen }: Pi
         </Text>
       </Box>
       <Time id={timeId} ts={event.getTs()} {...timeFormat} style={{ flexShrink: 0 }} />
-    </button>
+    </MenuItem>
   );
 }
 
