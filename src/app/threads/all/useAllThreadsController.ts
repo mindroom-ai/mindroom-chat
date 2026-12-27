@@ -137,11 +137,23 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const defaultFilterState = useMemo(
     () => ({
       ...createDefaultThreadFilterState(),
-      time: nativeIOS && !outsideView ? { kind: 'within' as const, days: 14 } : undefined,
+      ...(nativeIOS && !outsideView ? { time: { kind: 'within' as const, days: 14 } } : {}),
     }),
     [nativeIOS, outsideView]
   );
-  const filterState = outsideView ? defaultFilterState : (storedFilterState ?? defaultFilterState);
+  const resolveFilterState = useCallback(
+    (stored: ThreadFilterState | null) => {
+      if (!stored) return defaultFilterState;
+      return defaultFilterState.time && !Object.hasOwn(stored, 'time')
+        ? { ...stored, time: defaultFilterState.time }
+        : stored;
+    },
+    [defaultFilterState]
+  );
+  const filterState = useMemo(
+    () => (outsideView ? defaultFilterState : resolveFilterState(storedFilterState)),
+    [outsideView, defaultFilterState, resolveFilterState, storedFilterState]
+  );
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
   );
@@ -463,9 +475,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
 
   const commitFilter = useCallback(
     (mutate: (prev: ThreadFilterState) => ThreadFilterState) => {
-      if (!outsideView) setFilterState((prev) => mutate(prev ?? defaultFilterState));
+      if (!outsideView) setFilterState((prev) => mutate(resolveFilterState(prev)));
     },
-    [defaultFilterState, outsideView, setFilterState]
+    [resolveFilterState, outsideView, setFilterState]
   );
   const {
     update: updateFilter,
@@ -485,7 +497,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     if (outsideView) return;
     clearPendingSearch();
     setThreadSortFreezeState(null);
-    setFilterState(state);
+    setFilterState({ ...state, time: state.time });
     setSearchResetKey((key) => key + 1);
   };
   const resetFilters = () => applyView(createDefaultThreadFilterState());

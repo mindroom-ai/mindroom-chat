@@ -108,6 +108,33 @@ describe('roomThreadFilterState', () => {
     unmount();
   });
 
+  it('distinguishes legacy unset Time from explicit Any time only in local storage', async () => {
+    const { createDefaultThreadFilterState, serializeThreadFilterState } =
+      await import('../../event-store/threads/roomThreadOverviewModel');
+    const { getRoomThreadFilterStorageKey, roomThreadFilterAtomFamily } =
+      await import('./roomThreadFilterState');
+    const userId = '@alice:example.org';
+    const roomId = '!room-a:example.org';
+    const key = getRoomThreadFilterStorageKey(userId, roomId);
+    const state = { ...createDefaultThreadFilterState(), unread: 'include' as const };
+    const canonical = serializeThreadFilterState(state);
+    localStorageMock.setItem(key, JSON.stringify(canonical));
+
+    const atom = roomThreadFilterAtomFamily(userId, roomId);
+    const store = createStore();
+    const unmount = store.sub(atom, () => undefined);
+    expect(store.get(atom)).not.toHaveProperty('time');
+    store.set(atom, { ...state, time: undefined });
+    expect(JSON.parse(storageState.get(key)!)).toEqual({ ...canonical, time: null });
+    unmount();
+
+    const restarted = createStore();
+    const unmountRestarted = restarted.sub(atom, () => undefined);
+    expect(restarted.get(atom)).toStrictEqual({ ...state, time: undefined });
+    expect(serializeThreadFilterState(restarted.get(atom)!)).toStrictEqual(canonical);
+    unmountRestarted();
+  });
+
   it('keeps a chosen filter that equals the default, and removes the key when cleared', async () => {
     const { createDefaultThreadFilterState } =
       await import('../../event-store/threads/roomThreadOverviewModel');

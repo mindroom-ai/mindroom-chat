@@ -149,7 +149,12 @@ import * as allThreadsModel from './allThreadsModel';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultThreadFilterState,
+  hasActiveThreadFilters,
+  serializeThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
+import { findMatchingSavedView } from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 
 vi.mock('../../composer/RoomInput', () => ({ RoomInput: () => null }));
@@ -1280,19 +1285,102 @@ it.each([
   expect(space.result.current.result.effectiveFilterState.time).toEqual(expected);
 });
 
-it.each([undefined, { kind: 'within', days: 7 }] as const)(
-  'restores the saved iOS Time choice %j on mount',
-  async (time) => {
+it.each([
+  ['all', 'ios', true, 14],
+  ['space', 'ios', true, 14],
+  ['all', 'ios', false, undefined],
+  ['all', 'web', false, undefined],
+  ['space', 'android', true, undefined],
+] as const)(
+  'preserves legacy %s filters on %s (native=%s) while defaulting unset Time',
+  async (scope, platform, native, days) => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
+    const visit = coldVisit();
+    const scopeKey =
+      scope === 'all' ? getAllThreadsScopeKey(ALL_THREADS_SCOPE) : visit.space.roomId;
+    const legacy = {
+      ...createDefaultThreadFilterState(),
+      unread: 'include' as const,
+      sortDirection: 'asc' as const,
+      tags: new Map([['garden', 'exclude' as const]]),
+    };
+    localStorage.setItem(
+      getRoomThreadFilterStorageKey(ME, scopeKey),
+      JSON.stringify(serializeThreadFilterState(legacy))
+    );
+    const view = visit.multi(scope);
+    await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+    const time = days === undefined ? undefined : { kind: 'within', days };
+    const effective = () => view.result.current.result.effectiveFilterState;
+    expect(effective()).toMatchObject(legacy);
+    expect(effective().time).toEqual(time);
+    act(() => view.result.current.updateFilter((state) => ({ ...state, sortDirection: 'desc' })));
+    expect(effective()).toMatchObject({ ...legacy, sortDirection: 'desc' });
+    expect(effective().time).toEqual(time);
+  }
+);
+
+it.each([
+  { kind: 'within', days: 7 },
+  { kind: 'olderThan', days: 30 },
+] as const)('restores the saved iOS Time choice %j on mount', async (time) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  localStorage.setItem(
+    getRoomThreadFilterStorageKey(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)),
+    JSON.stringify(serializeThreadFilterState({ ...createDefaultThreadFilterState(), time }))
+  );
+  const view = coldVisit().multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+  expect(view.result.current.result.effectiveFilterState.time).toEqual(time);
+});
+
+it.each(['reset', 'saved view'] as const)(
+  'remembers Any time on iOS after applying %s and editing other filters',
+  async (action) => {
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    const visit = coldVisit();
-    visit.store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
-      ...createDefaultThreadFilterState(),
-      time,
+    const defaults = createDefaultThreadFilterState();
+    const saved = {
+      id: 'saved',
+      name: 'New replies',
+      state: { ...defaults, unread: 'include' as const },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const first = coldVisit().multi('space');
+    expect(first.result.current.result.effectiveFilterState.time).toEqual({
+      kind: 'within',
+      days: 14,
     });
-    const view = visit.multi('all');
-    await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
-    expect(view.result.current.result.effectiveFilterState.time).toEqual(time);
+    act(() => {
+      if (action === 'reset') first.result.current.resetFilters();
+      else first.result.current.applyView(saved.state);
+    });
+    first.unmount();
+
+    const next = coldVisit().multi('space');
+    await waitFor(() => expect(next.result.current.checkpoint.ready).toBe(true));
+    const effective = () => next.result.current.result.effectiveFilterState;
+    expect(effective().time).toBeUndefined();
+    expect(serializeThreadFilterState(effective())).not.toHaveProperty('time');
+    if (action === 'reset') expect(hasActiveThreadFilters(effective())).toBe(false);
+    else {
+      expect(
+        findMatchingSavedView([saved], effective(), defaults, {
+          grouped: false,
+          hasMindroomAgents: false,
+        })
+      ).toBe(saved);
+    }
+    act(() => next.result.current.updateFilter((state) => ({ ...state, sortDirection: 'asc' })));
+    expect(effective().time).toBeUndefined();
+    next.unmount();
+    const last = coldVisit().multi('space');
+    await waitFor(() => expect(last.result.current.checkpoint.ready).toBe(true));
+    expect(last.result.current.result.effectiveFilterState.time).toBeUndefined();
+    expect(last.result.current.result.effectiveFilterState.sortDirection).toBe('asc');
   }
 );
 
