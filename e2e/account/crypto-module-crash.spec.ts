@@ -47,7 +47,7 @@ const switchAccount = async (page: Page, username: string) => {
   await chooseFromAccountMenu(page, new RegExp(userId));
 };
 
-test('an account opens after the encryption module crashed', async ({ page }) => {
+test('Reload opens an account after the encryption module crashed', async ({ page }) => {
   test.slow();
   const primary = getPrimaryCredentials();
   const secondary = getSecondaryCredentials();
@@ -68,19 +68,12 @@ test('an account opens after the encryption module crashed', async ({ page }) =>
 
   await crashCryptoModule(page);
   await switchAccount(page, primary.username);
+  await expect(failure).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+  expect(loads).toBe(0);
+  await page.getByRole('button', { name: 'Reload page', exact: true }).click();
   await expect.poll(() => loads).toBe(1);
   await expectLoggedInShellStable(page);
   await expectActiveStoredUsername(page, primary.username);
-  expect(loads).toBe(1);
-
-  // A second crash within a minute must not reload in a loop: the person decides.
-  await crashCryptoModule(page);
-  await switchAccount(page, secondary!.username);
-  await expect(failure).toBeVisible();
-  expect(loads).toBe(1);
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect.poll(() => loads).toBe(2);
-  await expectLoggedInShellStable(page);
-  await expectActiveStoredUsername(page, secondary!.username);
   await expect(failure).toHaveCount(0);
 });
