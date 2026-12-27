@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MatrixClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
 import type { PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { resolveDestination, type DestinationRequest } from '../destinations/destinationRegistry';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { RoomProvider } from '../matrix/hooks/useRoom';
+import { TriggerHealthNotice } from '../messages/TriggerHealthNotice';
 import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { readChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import {
@@ -36,6 +38,7 @@ type Options = {
   computerOpen?: boolean;
   canvasPending?: boolean;
   visitId?: string;
+  historicalTrigger?: boolean;
 };
 
 function mount(pending?: ReturnType<typeof makePending>, initialProps: Options = {}) {
@@ -64,7 +67,17 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
   const wrapper = ({ children }: PropsWithChildren) => (
     <Provider store={store}>
       <MatrixClientProvider value={mx}>
-        <DestinationTestProvider>{children}</DestinationTestProvider>
+        <DestinationTestProvider>
+          {children}
+          {initialProps.historicalTrigger && (
+            <RoomProvider value={room}>
+              <TriggerHealthNotice
+                roomId={ROOM}
+                health={{ status: 'failed', triggerId: 'daily', rawBody: 'Trigger failed.' }}
+              />
+            </RoomProvider>
+          )}
+        </DestinationTestProvider>
       </MatrixClientProvider>
     </Provider>
   );
@@ -203,6 +216,25 @@ it('does not offer the sub-agents panel without runs in the conversation', () =>
       source: { roomId: ROOM, threadId: THREAD },
     })
   ).toBe('unavailable');
+});
+
+it('opens a historical trigger in place after the last agent leaves, without enabling links', () => {
+  const { store, result } = mount(undefined, { hasAgent: false, historicalTrigger: true });
+  const opener = screen.getByRole('button');
+  fireEvent.click(opener);
+  expect(store.get(roomTriggersDialogAtom)).toEqual({ roomId: ROOM, triggerId: 'daily', opener });
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+
+  act(() => store.set(roomTriggersDialogAtom, undefined));
+  act(() =>
+    result.current.navigator.openHref('mindroom://ui/room/dialog/triggers?triggerId=daily', {
+      roomId: ROOM,
+      threadId: THREAD,
+    })
+  );
+  expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('unavailable');
 });
 
 it.each([

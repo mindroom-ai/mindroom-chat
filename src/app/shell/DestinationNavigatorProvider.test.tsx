@@ -3,11 +3,13 @@ import { useLayoutEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { atom, createStore, Provider, useAtomValue } from 'jotai';
 import {
+  ClientEvent,
   KnownMembership,
   MatrixClient,
   MatrixEvent,
   MemoryStore,
   Room,
+  SyncState,
   type Capabilities,
 } from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -173,7 +175,7 @@ function Journey({ controlling }: { controlling: boolean }) {
 
 function mount(
   path = start,
-  afterSync = false,
+  startup: 'live' | 'empty' | 'cached' = 'live',
   loadCapabilities?: () => Promise<Capabilities>,
   controlling = true
 ) {
@@ -196,19 +198,37 @@ function mount(
     ]);
     mx.store.storeRoom(room);
   };
-  if (!afterSync) [roomId, other].forEach(addRoom);
+  if (startup === 'live') [roomId, other].forEach(addRoom);
+  else if (startup === 'cached') addRoom(roomId);
+  const syncState = vi
+    .spyOn(mx, 'getSyncState')
+    .mockReturnValue(
+      startup === 'cached' ? SyncState.Prepared : startup === 'live' ? SyncState.Syncing : null
+    );
+  const syncData = vi
+    .spyOn(mx, 'getSyncStateData')
+    .mockReturnValue({ fromCache: startup === 'cached' });
   function Startup() {
-    const [ready, setReady] = useState(!afterSync);
+    const [phase, setPhase] = useState<'empty' | 'cached' | 'catchup' | 'live'>(startup);
+    const advance = (next: 'catchup' | 'live') => {
+      if (next === 'live') [roomId, other].forEach(addRoom);
+      const previous = mx.getSyncState();
+      const state = next === 'live' ? SyncState.Prepared : SyncState.Catchup;
+      const data = { fromCache: false };
+      syncState.mockReturnValue(state);
+      syncData.mockReturnValue(data);
+      mx.emit(ClientEvent.Sync, state, previous, data);
+      setPhase(next);
+    };
     return (
-      <ClientStartupProvider hasCompletedInitialSync={ready}>
-        {!ready && (
-          <button
-            type="button"
-            onClick={() => {
-              [roomId, other].forEach(addRoom);
-              setReady(true);
-            }}
-          >
+      <ClientStartupProvider hasCompletedInitialSync={phase !== 'empty'}>
+        {phase === 'cached' && (
+          <button type="button" onClick={() => advance('catchup')}>
+            Begin catchup
+          </button>
+        )}
+        {phase !== 'live' && (
+          <button type="button" onClick={() => advance('live')}>
             Finish sync
           </button>
         )}
@@ -287,7 +307,7 @@ it.each([roomId, sourceAlias])(
 );
 
 it('does not redirect an agent from its thread to an explicit room timeline', () => {
-  const store = mount(start, false, undefined, false);
+  const store = mount(start, 'live', undefined, false);
   button('Agent timeline request');
   expect(path()).toBe(start);
   expect(openInRoom).not.toHaveBeenCalled();
@@ -348,12 +368,45 @@ it.each(['passive', 'warm', 'cold'] as const)(
 
 it('waits for room membership to load on cold URL entry before leaving ingress', () => {
   const ingress = `/ui/room/panel/members?room=${encodeURIComponent(other)}`;
-  const store = mount(ingress, true);
+  const store = mount(ingress, 'empty');
   expect(path()).toBe(ingress);
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
   button('Finish sync');
   expect(path()).toBe(otherRoom);
   expect(store.get(pendingRoomDestinationAtom)?.roomId).toBe(other);
+});
+
+it.each([other, alias])('waits past cached Prepared and catchup for a cold room: %s', (address) => {
+  const ingress = `/ui/room/panel/members?room=${encodeURIComponent(address)}`;
+  const store = mount(ingress, 'cached');
+  expect(path()).toBe(ingress);
+  button('Begin catchup');
+  expect(path()).toBe(ingress);
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  button('Finish sync');
+  expect(path()).toBe(otherRoom);
+  expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: other });
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  button('Back');
+  expect(path()).toBe(otherRoom);
+});
+
+it('opens an aliased cached joined room before any server sync', () => {
+  const store = mount(`/ui/room/panel/members?room=${encodeURIComponent(sourceAlias)}`, 'cached');
+  expect(path()).toBe(getHomeRoomPath(sourceAlias));
+  expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId });
+});
+
+it('does not dispatch a room ingress abandoned before the server response', () => {
+  const ingress = `/ui/room/panel/members?room=${encodeURIComponent(other)}`;
+  const store = mount(ingress, 'cached');
+  expect(path()).toBe(ingress);
+  link('Usage');
+  button('Finish sync');
+  expect(path()).toBe('/usage/');
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
 });
 
 it('retains the in-place room settings overlay from the app itself', () => {
@@ -396,7 +449,7 @@ const deferredCapabilities = () => {
 
 it('holds cold Server Accounts ingress without permission until capabilities confirm the admin', async () => {
   const capabilities = deferredCapabilities();
-  const store = mount(serverAccounts, true, () => capabilities.promise);
+  const store = mount(serverAccounts, 'empty', () => capabilities.promise);
   expect(path()).toBe(serverAccounts);
   expect(store.get(settingsModalAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
@@ -414,7 +467,7 @@ it.each(['non-admin', 'request failure'])(
   'denies cold Server Accounts ingress when capabilities settle as %s',
   async (settlement) => {
     const capabilities = deferredCapabilities();
-    const store = mount(serverAccounts, false, () => capabilities.promise);
+    const store = mount(serverAccounts, 'live', () => capabilities.promise);
     expect(path()).toBe(serverAccounts);
     expect(store.get(settingsModalAtom)).toBeUndefined();
     expect(store.get(destinationNoticeAtom)).toBeUndefined();
@@ -431,19 +484,19 @@ it.each(['non-admin', 'request failure'])(
 
 it('does not hold other routes or invalid privileged links while capabilities are pending', () => {
   const never = () => new Promise<Capabilities>(() => {});
-  const store = mount(`${serverAccounts}?setting=messageSpacing`, false, never);
+  const store = mount(`${serverAccounts}?setting=messageSpacing`, 'live', never);
   expect(path()).toBe('/home/');
   expect(store.get(settingsModalAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBe('invalid');
   cleanup();
 
-  mount('/ui/page/usage', false, never);
+  mount('/ui/page/usage', 'live', never);
   expect(path()).toBe('/usage/');
 });
 
 it('does not open abandoned Server Accounts ingress when capabilities arrive', async () => {
   const capabilities = deferredCapabilities();
-  const store = mount(serverAccounts, false, () => capabilities.promise);
+  const store = mount(serverAccounts, 'live', () => capabilities.promise);
   expect(path()).toBe(serverAccounts);
   link('Usage');
   await act(async () => capabilities.resolve(adminCapabilities));
@@ -499,7 +552,7 @@ it('rejects a warm native destination with invalid parameters without writing hi
 
 it('denies a warm native Server Accounts request while capabilities are pending without replay', async () => {
   const capabilities = deferredCapabilities();
-  const store = mount(start, false, () => capabilities.promise);
+  const store = mount(start, 'live', () => capabilities.promise);
   act(() => openUniversalLinkPath(serverAccounts));
   expect(path()).toBe(start);
   expect(store.get(settingsModalAtom)).toBeUndefined();
@@ -528,7 +581,7 @@ const captureView = (supported?: boolean): CaptureView => ({
 
 it('waits on cold Meeting Detection ingress even when Computer Access already offers This Mac', () => {
   vi.stubGlobal('mindroomDesktop', { meetingCapture: {}, desktopAccess: {} });
-  const store = mount(meetingIngress, true);
+  const store = mount(meetingIngress, 'empty');
   expect(path()).toBe(meetingIngress);
   expect(store.get(settingsModalAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
