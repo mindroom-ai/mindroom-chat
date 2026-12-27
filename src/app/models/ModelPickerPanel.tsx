@@ -162,8 +162,7 @@ function ModelPickerPanel({
     0
   );
   const activeItem = items[activeIndex];
-  const stagedEffortId =
-    stagedModel && featuredModel === stagedModel ? `${rowId(stagedModel)}-effort` : undefined;
+  const stagedEffortId = stagedModel && `${rowId(stagedModel)}-effort`;
   const activeId = activeItem !== undefined ? rowId(activeItem) : undefined;
   const disabled = !state.canMutate || state.pending;
   const disabledItem = (model: ModelCatalogEntry | null) =>
@@ -214,10 +213,10 @@ function ModelPickerPanel({
     if (!effortModel && (movedId || document.activeElement === inputRef.current)) revealActiveRow();
   }, [activeId, effortModel, movedId, revealActiveRow]);
   useLayoutEffect(() => {
-    if (!stagedEffortId || effortModel) return;
+    if (!stagedEffortId) return;
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     entryChoice(document.getElementById(stagedEffortId))?.focus({ preventScroll: true });
-  }, [stagedEffortId, effortModel]);
+  }, [stagedEffortId]);
   useLayoutEffect(() => {
     const body = scrollRef.current;
     const grid = listRef.current;
@@ -401,7 +400,7 @@ function ModelPickerPanel({
         if (!back && event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
-        if (effortModel && (back || !stagedKey)) leaveEffort();
+        if (effortModel) leaveEffort();
         else requestClose();
       }}
     >

@@ -502,7 +502,7 @@ test('a switch shows pending and rejection on the closed trigger and in the reop
   const retry = dialog.getByRole('button', { name: 'Retry' });
   await expect(retry).toBeInViewport({ ratio: 1 });
   await retry.click();
-  await expect(page.locator('main')).toHaveAttribute('data-refreshes', '4');
+  await expect(page.locator('main')).toHaveAttribute('data-refreshes', '3');
 });
 
 test('a tall effort header leaves Back and the last level reachable @webkit', async ({ page }) => {

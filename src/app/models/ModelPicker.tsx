@@ -191,7 +191,8 @@ export function ModelPicker({
 
   const openPicker = () => {
     setOpenedFor(runtimeId ?? null);
-    state.refresh();
+    // A refresh clears a rejection before it can be read; Retry is beside it.
+    if (!failure || !state.canMutate) state.refresh();
     usage.ensureLoaded();
   };
 
@@ -216,7 +217,7 @@ export function ModelPicker({
             state={{
               ...state,
               chooseRuntime: (id) => {
-                stage();
+                if (id !== runtimeId) stage();
                 setOpenedFor(id);
                 state.chooseRuntime(id);
               },

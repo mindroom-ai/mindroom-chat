@@ -999,8 +999,15 @@ describe('composer model picker', () => {
     act(() => root.render(<ModelPicker state={{ ...state, error }} />));
     expect(trigger().getAttribute('aria-busy')).toBeNull();
     expect(screen.getByRole('button', { name: /The runtime refused this model/ })).toBe(trigger());
+    vi.mocked(state.refresh).mockClear();
     await click(trigger());
     expect(screen.getByRole('alert').textContent).toContain(error);
+    // A refresh would clear the reason; an unconfirmed switch needs one to unlock the models.
+    expect(state.refresh).not.toHaveBeenCalled();
+    await keyDown(list()!, 'Escape');
+    act(() => root.render(<ModelPicker state={{ ...state, error, canMutate: false }} />));
+    await click(trigger());
+    expect(state.refresh).toHaveBeenCalledOnce();
   });
 
   it('closes an open room offer instead of targeting the newly answering runtime', async () => {
@@ -1195,6 +1202,31 @@ describe('composer model picker', () => {
       });
       expect(state.selectModel).not.toHaveBeenCalled();
       expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+    });
+
+    it('keeps the staged choice and the search focus while the list is filtered', async () => {
+      await open(levelled({ models: [...longCatalog(), deep, other] }));
+      await click(optionNamed(deep.display_name));
+      act(() => search().focus());
+      input(search(), 'draft');
+      input(search(), '');
+      expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+      expect(document.activeElement).toBe(search());
+    });
+
+    it('keeps the staged choice after looking at another effort and the same runtime', async () => {
+      const second = { ...runtime, id: 'runtime-two', deviceId: 'MOBILE' };
+      const state = levelled({ runtimes: [runtime, second] });
+      await open(state);
+      await click(optionNamed(deep.display_name));
+      await click(action());
+      await keyDown(document.activeElement!, 'Escape');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await click(screen.getByRole('button', { name: 'Runtime' }));
+      await click(screen.getByRole('menuitemradio', { name: '@runtime:example.org on DESKTOP' }));
+      expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+      await click(trigger());
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
     });
 
     it.each(['outside', 'Escape', 'trigger', 'same row', 'hidden', 'unmount'])(
