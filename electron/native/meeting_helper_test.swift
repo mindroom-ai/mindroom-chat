@@ -15,6 +15,7 @@ struct MeetingHelperTests {
         contiguousMicClock()
         longExternalSpeechClock()
         try browserMicStop()
+        try browserMicReverseHandoff()
         try browserMicOutputSwitch()
         try await browserMicDowngradeKeepsHAL()
         try browserMicCutoverPreservesSpeech()
@@ -229,7 +230,8 @@ struct MeetingHelperTests {
     private static let speaker = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: [0x6973706b], streams: 1)
 
     private static func browserMicFixture(establish: Bool = true, output: @escaping () -> MeetingPlaybackRoute? = { speaker },
-                                          monotonicNow: @escaping () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) })
+                                          monotonicNow: @escaping () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) },
+                                          startNative: @escaping (MeetingAudio) throws -> Void = { try $0.startNativeMic() })
         throws -> (MeetingAudio, MeetingSource, MeetingMicPipe, UUID) {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         let remote = try MeetingSource(format)
@@ -237,7 +239,7 @@ struct MeetingHelperTests {
         let pipe = MeetingMicPipe()
         var privateEvents = [(String, [String: Any])]()
         let session = UUID().uuidString
-        let browser = MeetingBrowserLane(pipe: pipe, sessionID: session) { privateEvents.append(($0, $1)) }
+        let browser = MeetingBrowserLane(pipe: pipe, sessionID: session, startNative: startNative) { privateEvents.append(($0, $1)) }
         audio.browser = browser
         audio.pollPlayback()
         let binding = browserMicBinding(audio)
@@ -282,6 +284,49 @@ struct MeetingHelperTests {
         precondition(pipe.waitForRelease(until: Date()))
     }
 
+    static func browserMicReverseHandoff() throws {
+        for (continuous, valid) in [(true, true), (false, true), (true, false)] {
+            let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            let native = try MeetingSource(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!)
+            var route = speaker
+            let (audio, _, pipe, generation) = try browserMicFixture(output: { route }, monotonicNow: { now }) { audio in
+                audio.mic = native
+            }
+            let start = now - pipe.take().hostOffset - 0.32
+            let voice = [Float](repeating: 0.25, count: 480)
+            var local = [MeetingStretch]()
+            func emit(_ source: String, _ stretch: MeetingStretch) {
+                precondition(source == "self")
+                local.append(stretch)
+            }
+            for index in 0..<28 {
+                pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
+            }
+            let binding = browserMicBinding(audio)
+            try audio.drain(binding: binding, emit)
+            for index in 28..<30 {
+                pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
+            }
+            route = .init(id: 73, transport: kAudioDeviceTransportTypeBuiltIn, sources: [0x6864706e], streams: 1, jack: 1)
+            try audio.drain(binding: binding, emit)
+            precondition(!audio.nativeMicRunning && !pipe.released && local.isEmpty)
+            pipe.push(.init(generation: generation, continuousTime: start + 0.30, rate: 48_000, samples: voice))
+            precondition(pipe.take().frames.isEmpty, "A revoked generation cannot extend the utterance")
+            pipe.acknowledge(generation)
+            try audio.browser!.command(.closed, generation: generation, binding: valid ? binding : nil, audio: audio, emitAudio: emit)
+            precondition(audio.mic === native)
+            let tail = [Float](repeating: 0.15, count: 14_400)
+            native.inbox.pushMic(tail, count: tail.count, host: now + (continuous ? -0.01 : 0.15), now: now)
+            _ = audio.close(final: emit)
+            if continuous && valid {
+                precondition(local.map(\.samples.count) == [9600], "Retain speech split across output switch: \(local.map(\.samples.count))")
+                precondition(local[0].samples[3200] > local[0].samples[6400])
+            } else {
+                precondition(local.isEmpty, "Do not join speech across a capture gap or an uncertain binding")
+            }
+        }
+    }
+
     static func browserMicOutputSwitch() throws {
         let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
         var route = speaker
@@ -302,8 +347,9 @@ struct MeetingHelperTests {
             precondition(source == "self")
             local.append(stretch)
         }
-        precondition(local.map(\.samples.count) == [6496], "The output switch keeps the queued final syllable")
-        precondition(audio.mic == nil && pipe.take().frames.isEmpty && !pipe.released)
+        precondition(local.isEmpty && !audio.nativeMicRunning && pipe.take().frames.isEmpty && !pipe.released)
+        _ = audio.close(final: { _, stretch in local.append(stretch) })
+        precondition(local.map(\.samples.count) == [6496], "Stop while closing keeps the queued final syllable")
     }
 
     @MainActor static func browserMicDowngradeKeepsHAL() async throws {

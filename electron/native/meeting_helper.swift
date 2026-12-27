@@ -623,7 +623,7 @@ private final class MeetingHelper {
         guard audio.trustedBinding else { recover(active, preserving: .remote); return }
         audio.pollPlayback()
         // Before switching producers, confirm the pin again against a live HAL inventory.
-        let binding = status == .bound ? currentBrowserBinding(active) : nil
+        let binding = status == .failed ? nil : currentBrowserBinding(active)
         do { try browser.command(status, generation: generation, binding: binding, audio: audio) {
             sendStretch(active, source: $0, stretch: $1)
         } } catch is MeetingMicFailure { recover(active, preserving: .remote) }

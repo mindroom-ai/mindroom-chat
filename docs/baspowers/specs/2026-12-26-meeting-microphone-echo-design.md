@@ -58,6 +58,7 @@ Chromium 156 exposes page-relative `AudioData.timestamp` by default, not raw Mac
 Calibrate page time against the continuous monotonic clock, then project onto the awake native audio clock.
 Detect gaps using adjacent capture timestamps and correct projected sample time gradually so device clock drift does not cut speech.
 Use that continuity decision for browser microphone speech while keeping its capture timestamps aligned with the remote track.
+After an output-only change, wait for browser release before reopening the same approved input in HAL, and carry pending speech only across contiguous capture timestamps.
 Do not stamp microphone audio with IPC arrival time.
 
 Revoke the producer on pause, repair, sleep, owner loss and shutdown, rejecting both late opens and late frames.

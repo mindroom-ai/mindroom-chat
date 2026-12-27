@@ -22,11 +22,15 @@ final class MeetingBrowserLane {
     private var lastAttempt: (binding: MeetingMicBinding, route: MeetingPlaybackRoute)?
     private var timeline = MeetingMicTimeline()
     private let pipe: MeetingMicPipe
+    private let startNative: (MeetingAudio) throws -> Void
     private let send: (String, [String: Any]) -> Void
     private let sessionID: String
 
-    init(pipe: MeetingMicPipe, sessionID: String, send: @escaping (String, [String: Any]) -> Void) {
+    init(pipe: MeetingMicPipe, sessionID: String,
+         startNative: @escaping (MeetingAudio) throws -> Void = { try $0.startNativeMic() },
+         send: @escaping (String, [String: Any]) -> Void) {
         self.pipe = pipe
+        self.startNative = startNative
         self.sessionID = sessionID
         self.send = send
     }
@@ -54,14 +58,20 @@ final class MeetingBrowserLane {
                 if !audio.nativeMicRunning {
                     // An output change does not invalidate the old input or its queued PCM.
                     if sameInput { try drain(into: audio, cutoff: now, emitAudio) }
-                    audio.finishMic(emitAudio)
+                    if sameInput && producer.route != route {
+                        // Retain only admitted PCM for the reverse handoff or Stop while closing.
+                        audio.mic?.inbox.seal(discard: false)
+                    } else {
+                        audio.finishMic(emitAudio)
+                    }
                 }
                 revoke(waitForClose: true, now: now)
             }
-        case .closing(_, let deadline):
-            // Never open HAL while the browser might still have the device. A stalled main
-            // process is repaired by the existing helper failure path, not a second producer.
-            if !audio.nativeMicRunning, now >= deadline { throw MeetingAudioError.failed }
+        case .closing(let producer, let deadline):
+            guard !audio.nativeMicRunning else { return }
+            if producer.binding != binding || now >= deadline { audio.finishMic(emitAudio) }
+            // A stalled close is repaired by the normal failure path, not by opening a second producer.
+            if now >= deadline { throw MeetingMicFailure() }
         }
     }
 
@@ -81,13 +91,26 @@ final class MeetingBrowserLane {
             phase = .open(producer, now + 1.5)
             emit("mic-open", producer)
         case .failed, .closed:
-            phase = .idle
+            guard pipe.released else { return }
+            defer { phase = .idle }
             // Release has already discarded unadmitted records on ingress. Keep the
             // HAL source if acquisition never produced a usable browser frame.
-            if !audio.nativeMicRunning {
-                try audio.drainRemote(emitAudio)
+            guard !audio.nativeMicRunning else { return }
+            try audio.drainRemote(emitAudio)
+            let previous: MeetingSource?
+            if case .closing = phase, status == .closed, producer.binding == binding {
+                previous = audio.mic
+            } else {
                 audio.finishMic(emitAudio)
-                do { try audio.startNativeMic() } catch { throw MeetingMicFailure() }
+                previous = nil
+            }
+            do { try startNative(audio) } catch {
+                audio.finishMic(emitAudio)
+                throw MeetingMicFailure()
+            }
+            if let previous, let mic = audio.mic {
+                do { _ = try previous.handoff(to: mic) { emitAudio("self", $0) } }
+                catch { throw MeetingMicFailure() }
             }
         }
     }

@@ -27,6 +27,7 @@ struct MeetingStretcher {
     static let rate = 16_000
     static let frameSize = rate / 50
     static let voiceRMS = 328
+    static let maxGapMs: Int64 = 100
     enum FrameDisposition { case pass, suppress, echoCandidate }
     typealias Preprocess = ([Int16], Double?) -> (pcm: [Int16], disposition: FrameDisposition)
     private static let zeroFrame = [Int16](repeating: 0, count: frameSize)
@@ -55,7 +56,7 @@ struct MeetingStretcher {
                          inferGaps: Bool = true, preprocess: Preprocess? = nil) -> [MeetingStretch] {
         guard let atMs = atMs ?? nextAt else { return [] }
         var ready = [MeetingStretch]()
-        if inferGaps, let nextAt, abs(nextAt - atMs) > 100 {
+        if inferGaps, let nextAt, abs(nextAt - atMs) > Self.maxGapMs {
             if let prior = finish() { ready.append(prior) }
         }
         let at = inferGaps ? (nextAt.map { max($0, min($0 + 1, atMs)) } ?? atMs) : atMs

@@ -522,6 +522,11 @@ final class MeetingSource {
 
     func drain(_ emit: (MeetingStretch) -> Void) throws {
         for (input, stamp, host) in inbox.take() {
+            // A browser-to-HAL handoff seeds the previous producer's capture end.
+            // Carry the speech only if HAL starts near it on the same monotonic clock.
+            if inputFrames == 0, let boundary = nextInputHost,
+               host.map({ (0...Double(MeetingStretcher.maxGapMs) / 1000).contains($0 - boundary) }) != true,
+               let prior = gate.finish(includePartial: true) { emit(prior) }
             let ratio = Double(MeetingStretcher.rate) / input.format.sampleRate
             let position = Double(inputFrames) * ratio
             if inputFrames > 0, let host,
@@ -590,6 +595,7 @@ final class MeetingSource {
         try convert(nil, atMs: nil, emit)
         next.gate = gate
         next.meter = meter
+        if external { next.nextInputHost = nextInputHost }
         return nextInputHost ?? (inputFrames > 0 ? AVAudioTime.seconds(forHostTime: mach_absolute_time()) : nil)
     }
 }
