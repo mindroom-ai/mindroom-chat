@@ -3,7 +3,7 @@
 import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore } from 'jotai';
+import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
 import { JoinRule, KnownMembership, type Room } from 'matrix-js-sdk';
 import {
   createBrowserRouter,
@@ -18,6 +18,8 @@ import {
   type Location,
 } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
@@ -32,13 +34,21 @@ import {
   roomDestinationVisit,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import { runTopEdgeBackAction, SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
+import { useCloseRoomSettings } from '../navigation/useRoomSettingsState';
+import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack';
 import { useRoom } from '../matrix/hooks/useRoom';
 import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { useRoomDestinations } from '../room/useRoomDestinations';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
-import { putSession } from '../matrix/session/sessions';
-import { isReturnToRoom, RETURN_TO_ROOM_STATE } from '../routes/historyStack';
+import { getActiveSession, putSession } from '../matrix/session/sessions';
+import {
+  isReturnToRoom,
+  RETURN_TO_ROOM_STATE,
+  useHistoryStackRecorder,
+} from '../routes/historyStack';
+import { getSpacePath } from '../routes/pathUtils';
 import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 
@@ -518,7 +528,9 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       signIn();
       const alias = '#space:example.org';
       const spaceId = '!space:example.org';
-      const source = '/home/!room%3Aexample.org';
+      const threadId = '$draft';
+      const source = '/home/!room%3Aexample.org?threadId=%24draft#here';
+      const draft = [{ children: [{ text: 'Before opening settings' }] }];
       const space = {
         ...defaultRoom,
         roomId: spaceId,
@@ -527,22 +539,54 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       } as unknown as Room;
       mockClientState.rooms = [defaultRoom, space];
       let navigate!: ReturnType<typeof useNavigate>;
+      let location!: Location;
+      let close!: ReturnType<typeof useCloseRoomSettings>;
       let open!: ReturnType<typeof useDestinationNavigator>['open'];
       let finishLookup!: (result: { room_id: string }) => void;
       getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
+      const DraftedRoom = () => {
+        const key = getRoomInputDraftKey(
+          clientStub.getSafeUserId(),
+          useRoom().roomId,
+          new URLSearchParams(useLocation().search).get('threadId') ?? undefined
+        );
+        const threadDraft = useAtomValue(roomIdToMsgDraftAtomFamily(key));
+        return <div data-drafted-room>{JSON.stringify(threadDraft)}</div>;
+      };
       const Probe = () => {
+        useHistoryStackRecorder(getActiveSession()?.sessionId);
+        useDestinationReturnBack();
         navigate = useNavigate();
+        location = useLocation();
+        close = useCloseRoomSettings();
         ({ open } = useDestinationNavigator());
         return null;
       };
-      const { renderer, queryClient, store } = await renderWithRoomRoute(source, <Probe />, {
-        destinations: true,
-      });
+      const { renderer, queryClient, store } = await renderWithRoomRoute(
+        source,
+        <ScreenSizeProvider value={ScreenSize.Mobile}>
+          <Probe />
+        </ScreenSizeProvider>,
+        {
+          destinations: true,
+          roomPage: <DraftedRoom />,
+          prepare: (draftStore) =>
+            draftStore.set(
+              roomIdToMsgDraftAtomFamily(
+                getRoomInputDraftKey(clientStub.getSafeUserId(), defaultRoom.roomId, threadId)
+              ),
+              draft
+            ),
+        }
+      );
+      const origin = location;
       await act(async () =>
         open({
           destination:
             scenario === 'MindRoom' ? 'room/settings/mindroom' : 'room/settings/developer-tools',
           params: { room: alias },
+          source: { roomId: defaultRoom.roomId, threadId },
+          returnToOrigin: true,
         })
       );
       if (scenario !== 'known') {
@@ -566,8 +610,26 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         expect(store.get(destinationNoticeAtom)).toBeUndefined();
       }
       expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
-      act(() => renderer.unmount());
-      queryClient.clear();
+      try {
+        if (scenario === 'directory') {
+          const space = getSpacePath(spaceId);
+          expect(location.pathname).toBe(space);
+          await act(async () => close());
+          await act(async () => void runTopEdgeBackAction(SWIPE_PRIORITY.PAGE - 1));
+          expect(location).toEqual(origin);
+          expect(renderer.root.findByProps({ 'data-drafted-room': true }).children).toEqual([
+            JSON.stringify(draft),
+          ]);
+          await act(async () => void navigate(1));
+          expect(location.pathname).toBe(space);
+          expect(store.get(roomSettingsAtom)).toBeUndefined();
+        } else if (scenario === 'known') {
+          expect(location).toEqual(origin);
+        }
+      } finally {
+        act(() => renderer.unmount());
+        queryClient.clear();
+      }
     }
   );
 
