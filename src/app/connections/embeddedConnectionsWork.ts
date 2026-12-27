@@ -6,7 +6,7 @@ const VENDOR_WORK = '[data-connections-overlays] [role="dialog"][data-state="ope
 
 export function hasEmbeddedConnectionsWork(pathname: string): boolean {
   if (!isConnectionsPath(pathname)) return false;
-  return Array.from(document.querySelectorAll('[data-embedded-connections]')).some(
-    (host) => !host.closest('[inert]') && host.querySelector(VENDOR_WORK) !== null
-  );
+  // The phone drawer makes the active page inert, but Connections still owns its work.
+  const host = document.querySelector('[data-embedded-connections]');
+  return Boolean(host?.querySelector(VENDOR_WORK));
 }
