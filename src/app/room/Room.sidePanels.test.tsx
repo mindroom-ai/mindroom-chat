@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useContext, useEffect, useLayoutEffect } from 'react';
+import { useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
@@ -31,6 +31,7 @@ import {
 import { getStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { phoneSheetSlotAtom } from '../navigation/phoneNavDrawer';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -2150,6 +2151,46 @@ describe('the side panels of a room', () => {
     expect(screen.queryByRole('separator', { name: 'Resize Notes' })).not.toBeNull();
     await act(async () => frameButton('Fill the room with Notes')?.click());
     expect(notes()?.textContent).toContain('Notes frame filled');
+  });
+
+  it('protects transient composer work from a covering Computer link, but not a beside panel', async () => {
+    function ComposerWithLinks() {
+      const [editing, setEditing] = useState(true);
+      useReportUnsavedAnswer(editing);
+      const { openHref } = useDestinationNavigator();
+      return (
+        <OpenDestinationLinkContext value={{ open: openHref }}>
+          <CheckedMessageLink href="mindroom://ui/room/panel/computer">
+            Open Computer
+          </CheckedMessageLink>
+          <button type="button" onClick={() => setEditing(false)}>
+            Cancel edit
+          </button>
+        </OpenDestinationLinkContext>
+      );
+    }
+    state.inView = <ComposerWithLinks />;
+    const showRoom = await renderRoom(ScreenSize.Mobile);
+    const openComputer = () => fireEvent.click(screen.getByRole('link', { name: 'Open Computer' }));
+
+    openComputer();
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(shown()).not.toContain('computer');
+    expect(hidden()).toBe(false);
+
+    await showRoom(room.roomId, state.threadId, ScreenSize.Desktop);
+    openComputer();
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    expect(shown()).toContain('computer');
+    expect(hidden()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Close computer' }));
+
+    await showRoom(room.roomId, state.threadId, ScreenSize.Mobile);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel edit' }));
+    openComputer();
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    expect(shown()).toContain('computer');
+    expect(hidden()).toBe(true);
   });
 
   it('covers the conversation on a phone with a framed panel that was folded on a wide screen', async () => {
