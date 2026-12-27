@@ -6,7 +6,7 @@ import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
 } from './protocol/routerBinding';
-import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
+import { responseTargetKeys } from '../lib/mindroomHttp';
 import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import {
   P2_RESPONSE,
@@ -103,45 +103,6 @@ it('paces background discoveries across rooms without spending their exchange ti
   expect(t.hellos).toHaveLength(19);
 });
 
-it('does not use a hello from another room when live membership disagrees with the cache', async () => {
-  vi.useFakeTimers();
-  const t = setup();
-  const id = '!stale:example.org';
-  const target = t.anchor(id);
-  await t.carrier.discover();
-  expect(t.mx.getRoom(id)?.getMember(agent)?.membership).toBe('join');
-  // The homeserver already removed the bot, but the client has not synced the departure.
-  t.onHello.mockImplementation(() => undefined);
-  const rejected = expect(
-    target.send(rewritePath, { method: 'POST', body: 'draft' })
-  ).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS);
-  await rejected;
-  expect(t.hellos).toContainEqual(expect.objectContaining({ room_id: id }));
-  expect(t.requests).toHaveLength(0);
-});
-
-it('uses the new epoch for a cold-room write after a same-device restart', async () => {
-  const t = setup();
-  const id = '!cold:example.org';
-  const target = t.anchor(id);
-  await t.carrier.discover();
-  t.restart();
-  t.onHttp.mockImplementation((request) =>
-    t.reply(
-      request,
-      request.epoch === staleEpoch
-        ? P4_RESPONSE
-        : { v: 1, error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } }
-    )
-  );
-  await expect(target.send(rewritePath, { method: 'POST' })).resolves.toMatchObject({
-    status: 200,
-  });
-  expect(t.hellos.map(({ room_id }) => room_id)).toEqual([roomId, id]);
-  expect(t.requests).toMatchObject([{ method: 'POST', epoch: staleEpoch }]);
-});
-
 it('charges every hello recipient against the background account budget', async () => {
   vi.useFakeTimers();
   const devices = [deviceId, ...Array.from({ length: 7 }, (_, i) => `OTHER${i}`)];
@@ -191,8 +152,6 @@ it.each(['timeout', 'hint'] as const)(
     const first = t.carrier.send(getPath);
     await vi.advanceTimersByTimeAsync(0);
     await first;
-    const sibling = t.anchor('!sibling:example.org');
-    await sibling.discover();
     t.onHello.mockImplementation((request, recipients) => {
       if (recipients.includes(replacement))
         t.emit(
@@ -216,12 +175,11 @@ it.each(['timeout', 'hint'] as const)(
     } else {
       t.carrier.update({ scope: 'room', roomId, hintedDeviceIds: new Map([[agent, replacement]]) });
     }
-    expect(sibling.hasPeer).toBe(reason === 'hint');
     const refreshed = t.carrier.send(getPath);
     await vi.advanceTimersByTimeAsync(0);
     await expect(refreshed).resolves.toMatchObject({ status: 200 });
     expect(t.onHttp).toHaveBeenLastCalledWith(expect.anything(), replacement);
-    expect(t.hellos).toHaveLength(3);
+    expect(t.hellos).toHaveLength(2);
   }
 );
 
@@ -247,33 +205,6 @@ it('keeps an authenticated call target agent-scoped when its election has to be 
     status: 200,
   });
   expect(t.hellos.map(({ scope }) => scope)).toEqual(['room', 'agent']);
-});
-
-it('refreshes a pinned trigger mutation after a room hello observed a restart', async () => {
-  const t = setup();
-  const targetKey = matrixPeerKey(roomId, agent);
-  const path = `/api/rooms/${encodeURIComponent(roomId)}/triggers`;
-  await t.carrier.send('/api/client/triggers', { targetKey, background: true });
-  t.restart();
-  t.onHttp.mockImplementation((request) =>
-    t.reply(
-      request,
-      request.epoch === staleEpoch
-        ? P4_RESPONSE
-        : { v: 1, error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } }
-    )
-  );
-  const list = await t.carrier.send(path);
-  expect(responseTargetKeys.get(list)).toBe(targetKey);
-  await expect(
-    t.carrier.send(`${path}/trigger`, { method: 'PATCH', targetKey: responseTargetKeys.get(list) })
-  ).resolves.toMatchObject({ status: 200 });
-  expect(t.hellos.map(({ scope }) => scope)).toEqual(['agent', 'room', 'agent']);
-  expect(t.requests).toMatchObject([
-    { method: 'GET', epoch: P2_RESPONSE.epoch },
-    { method: 'GET', epoch: staleEpoch },
-    { method: 'PATCH', epoch: staleEpoch },
-  ]);
 });
 
 it('does not dispatch a pinned write when the caller loses authority during encryption', async () => {
@@ -916,12 +847,8 @@ it('shares four FIFO slots across rooms and bots and removes an aborted waiter w
 it('rediscovers across carriers after a refusal without replaying a sent write or discarding a valid reply', async () => {
   vi.useFakeTimers();
   const t = setup();
-  const other = t.addAgent('@mindroom_other:example.org', '!other:example.org');
-  const sibling = t.anchor('!sibling:example.org');
-  await t.carrier.discover();
-  await sibling.discover();
-  await other.discover();
-  expect(t.hellos).toHaveLength(3);
+  const other = t.carrierFor('!other:example.org');
+  await Promise.all([t.carrier.discover(), other.discover()]);
   t.onHttp.mockImplementation(() => undefined);
   const sent = expect(t.carrier.send(rewritePath, { method: 'POST' })).rejects.toMatchObject({
     status: 409,
@@ -936,7 +863,6 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   const error = { code: 'epoch_mismatch', message: 'Restarted.', retryable: true };
   t.reply(t.requests[0]!, { v: 1, error });
   await sent;
-  expect([t.carrier.hasPeer, sibling.hasPeer]).toEqual([false, false]);
   await vi.advanceTimersByTimeAsync(0);
   expect(t.requests.filter(({ method }) => method === 'POST').map(({ epoch }) => epoch)).toEqual([
     P2_RESPONSE.epoch,
@@ -951,7 +877,7 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
     t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id })
   );
   await expect(t.carrier.send(getPath)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-  expect(t.hellos).toHaveLength(6); // Two hellos returned the refused epoch and did not dispatch.
+  expect(t.hellos).toHaveLength(5); // Two more hellos, but neither permits dispatch.
   expect(t.requests).toHaveLength(5);
 });
 
@@ -1095,63 +1021,4 @@ it('reserves a foreground slot, then shares capacity without starving background
   await vi.advanceTimersByTimeAsync(0);
   t.reply(t.requests[8]!);
   await Promise.all(pending);
-});
-
-it.each(['membership', 'roster', 'router', 'hint'] as const)(
-  'uses the destination room election after a %s change',
-  async (change) => {
-    const t = setup();
-    await t.carrier.discover();
-    const id = '!destination:example.org';
-    const worker = '@mindroom_worker:example.org';
-    t.addAgent(worker, id);
-    const target = t.anchor(id, [worker]);
-    const room = t.mx.getRoom(id)!;
-    const state = (type: string, state_key: string, sender: string, content: object) =>
-      new MatrixEvent({ type, room_id: id, state_key, sender, content });
-    if (change === 'membership') {
-      room.currentState.setStateEvents([
-        state('m.room.member', agent, agent, { membership: 'leave' }),
-      ]);
-    } else if (change === 'roster') {
-      room.currentState.setStateEvents([
-        state(MINDROOM_ACCOUNTS_STATE_EVENT, agent, agent, { accounts: [] }),
-      ]);
-    } else if (change === 'router') {
-      room.currentState.setStateEvents([
-        state('m.room.power_levels', '', agent, { users: { [agent]: 100, [worker]: 100 } }),
-        state(MINDROOM_ROUTER_STATE_EVENT, '', worker, { user_id: worker }),
-        state(MINDROOM_ACCOUNTS_STATE_EVENT, worker, worker, { accounts: [agent] }),
-      ]);
-      expect(roomBoundRoster(room)?.boundUserId).toBe(worker);
-    } else {
-      target.update({ scope: 'room', roomId: id, hintedDeviceIds: new Map([[worker, deviceId]]) });
-    }
-    const answer = t.onHello.getMockImplementation()!;
-    t.onHello.mockImplementation((request, recipients, user) => {
-      if (user === worker) answer(request, recipients, user);
-    });
-    const response = await target.send(getPath);
-    expect(responseTargetKeys.get(response)).toBe(matrixPeerKey(id, worker));
-    expect(t.hellos.map(({ room_id }) => room_id)).toEqual([roomId, id]);
-  }
-);
-
-it('rediscovers after caller cancellation without evicting other rooms', async () => {
-  vi.useFakeTimers();
-  const t = setup();
-  const sibling = t.anchor('!sibling:example.org');
-  await t.carrier.discover();
-  const stop = new AbortController();
-  t.onHttp.mockImplementationOnce(() => undefined);
-  const abandoned = expect(sibling.send(getPath, { signal: stop.signal })).rejects.toMatchObject({
-    name: 'AbortError',
-  });
-  await vi.advanceTimersByTimeAsync(0);
-  stop.abort();
-  await abandoned;
-  expect(t.hellos).toHaveLength(2);
-  expect(t.carrier.hasPeer).toBe(true);
-  await sibling.send(getPath);
-  expect(t.hellos).toHaveLength(3);
 });

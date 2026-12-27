@@ -3,24 +3,23 @@ import { MindroomServerError } from '../lib/mindroomRequestError';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Room } from 'matrix-js-sdk';
 import type { MindroomTransport } from '../computer/mindroomTransport';
-import { useRoomMindroomServer, useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
+import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
   deleteRoomTrigger,
   fetchRoomTriggers,
   setRoomTriggerEnabled,
   type RoomTrigger,
+  type RoomTriggerResult,
 } from './roomTriggersApi';
 import {
-  cachedSidebarRoomTriggers,
   clientTriggerServer,
   clientTriggersFailed,
   clientTriggersOptions,
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
-  matrixTriggerKey,
-  matrixTriggerRouter,
   roomTriggersQueryKey,
+  sidebarRoomTriggersQueryKey,
   triggerCacheOptions,
   useTriggerInvalidation,
 } from './useClientTriggers';
@@ -35,7 +34,6 @@ export function useRoomTriggers(room: Room) {
   const joined = room.getMyMembership() === 'join';
   const enabled = joined && !pending && Boolean(transport);
   const direct = clientTriggerServer(mx, transport);
-  useRoomRoutingRevision(mx, enabled && transport?.hasMatrix === true && !direct);
   const unsupported = direct !== undefined && isClientTriggersUnsupported(direct.key);
   const clientOptions = clientTriggersOptions(mx, direct);
   const clientQuery = useQuery({
@@ -61,7 +59,9 @@ export function useRoomTriggers(room: Room) {
     // A hybrid room's interactive request may go to a different (direct) server.
     placeholderData:
       transport && !direct
-        ? cachedSidebarRoomTriggers(queryClient, mx, room, transport.key)
+        ? queryClient.getQueryData<RoomTriggerResult | null>(
+            sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
+          )
         : undefined,
     queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });
@@ -88,17 +88,11 @@ export function useRoomTriggers(room: Room) {
     refreshOnError = false
   ) => {
     if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
-    const refresh = () => {
-      const router = matrixTriggerRouter(mx, room);
-      return invalidateTriggerQueries(queryClient, mx, {
-        keys: [
-          transport.key,
-          ...(direct ? [direct.key] : []),
-          ...(router ? [matrixTriggerKey(router)] : []),
-        ],
+    const refresh = () =>
+      invalidateTriggerQueries(queryClient, mx, {
+        keys: direct ? [transport.key, direct.key] : [transport.key],
         dialogQueryKey: useFallback ? roomQueryKey : clientOptions.queryKey,
       });
-    };
     try {
       await fn(transport);
     } catch (error) {

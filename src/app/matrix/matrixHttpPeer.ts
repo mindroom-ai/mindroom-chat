@@ -41,30 +41,13 @@ import {
   type HelloResponse,
 } from './matrixHttpProtocol';
 
-// Share invalidation, not authorization: another room must run its own hello election.
-type VerifiedRuntime = { epoch: string; invalid?: true };
-export type HttpPeer = {
-  runtime: ModelRuntime;
-  hello: HelloResponse;
-  clockOffset: number;
-  verified?: VerifiedRuntime;
-};
-const verifiedRuntimes = new WeakMap<MatrixClient, Map<string, VerifiedRuntime>>();
-export const forgetVerifiedHttpPeer = (mx: MatrixClient, peer?: HttpPeer) => {
-  if (!peer?.verified) return;
-  const runtimes = verifiedRuntimes.get(mx);
-  if (runtimes?.get(peer.runtime.id) === peer.verified) runtimes.delete(peer.runtime.id);
-  peer.verified.invalid = true;
-};
+export type HttpPeer = { runtime: ModelRuntime; hello: HelloResponse; clockOffset: number };
 const refusedEpochs = new WeakMap<MatrixClient, Set<string>>();
 export const refusedHttpEpochs = (mx: MatrixClient) => {
   const epochs = refusedEpochs.get(mx) ?? new Set<string>();
   refusedEpochs.set(mx, epochs);
   return epochs;
 };
-
-export const isUsableHttpPeer = (mx: MatrixClient, peer: HttpPeer) =>
-  !refusedHttpEpochs(mx).has(peer.hello.epoch) && !peer.verified?.invalid;
 
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
@@ -81,19 +64,12 @@ export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string)
 export const currentHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
-  runtime: ModelRuntime,
-  peer?: HttpPeer
+  runtime: ModelRuntime
 ) => {
   const joined = () => candidates(mx, target).includes(runtime.userId);
   if (!joined()) return false;
   const { pinned } = target;
-  if (!pinned) {
-    if (!(await isCurrentModelRuntime(mx, runtime))) {
-      forgetVerifiedHttpPeer(mx, peer);
-      return false;
-    }
-    return joined();
-  }
+  if (!pinned) return (await isCurrentModelRuntime(mx, runtime)) && joined();
   const currentPin = () =>
     pinned
       .pins()
@@ -275,16 +251,7 @@ export const discoverHttpPeer = async (
     const clockOffset = response.server_time_ms - Date.now();
     if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
       throw cannotReachPeer();
-    const peer: HttpPeer = { runtime, hello: response, clockOffset };
-    if (!target.pinned && isUsableHttpPeer(mx, peer)) {
-      const runtimes = verifiedRuntimes.get(mx) ?? new Map<string, VerifiedRuntime>();
-      const existing = runtimes.get(runtime.id);
-      if (existing && existing.epoch !== response.epoch) existing.invalid = true;
-      peer.verified = existing?.epoch === response.epoch ? existing : { epoch: response.epoch };
-      runtimes.set(runtime.id, peer.verified);
-      verifiedRuntimes.set(mx, runtimes);
-    }
-    return peer;
+    return { runtime, hello: response, clockOffset };
   };
 
   try {

@@ -1,10 +1,8 @@
-import type { MindroomTransport } from '../computer/mindroomTransport';
 import {
   readMindroomJson,
   readMindroomResponse,
   STATUS_READ_TIMEOUTS,
   responseTargetKeys,
-  type DispatchAuthority,
   type MindroomFetch,
   type MindroomRequestInit,
 } from '../lib/mindroomHttp';
@@ -122,16 +120,15 @@ export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] 
 
 /** Older servers reply with 404; other HTTP/envelope failures are not evidence of missing support. */
 export const fetchClientTriggers = (
-  transport: MindroomTransport,
+  transport: MindroomFetch,
   signal: AbortSignal,
-  route?: Pick<MindroomRequestInit, 'skipDirectWhenDown' | 'carrier' | 'targetKey' | 'background'>,
-  authorize?: DispatchAuthority
+  route?: Pick<MindroomRequestInit, 'skipDirectWhenDown'>
 ): Promise<ClientTriggerRooms | 'unsupported' | null> =>
-  transport.withResponse(
+  readMindroomResponse(
+    transport,
     '/api/client/triggers',
     { ...route, signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
     async (res) => {
-      if (route?.targetKey && responseTargetKeys.get(res) !== route.targetKey) return null;
       if (res.status === 404) return 'unsupported';
       if (!res.ok) return null;
       const raw = await readMindroomJson(res);
@@ -141,8 +138,7 @@ export const fetchClientTriggers = (
           Array.isArray(rows) ? [[roomId, parseTriggerRows(rows)]] : []
         )
       );
-    },
-    authorize
+    }
   );
 
 const mutateTrigger = (

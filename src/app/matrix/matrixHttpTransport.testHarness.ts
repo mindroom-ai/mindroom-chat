@@ -4,8 +4,7 @@ import {
   createClient,
   Method,
   type ICreateClientOpts,
-  MatrixEvent,
-  Room,
+  type Room,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, vi } from 'vitest';
@@ -18,10 +17,6 @@ import {
   HTTP_RESPONSE_TYPE,
 } from './matrixHttpProtocol';
 import { MatrixHttpCarrier } from './matrixHttpTransport';
-import {
-  MINDROOM_ACCOUNTS_STATE_EVENT,
-  MINDROOM_ROUTER_STATE_EVENT,
-} from './protocol/routerBinding';
 
 export const agent = '@mindroom_code:example.org';
 const viewer = '@alice:example.org';
@@ -48,27 +43,18 @@ export const setup = (
     accessToken: 'matrix-token',
     ...refresh,
   });
-  const joined = (userId: string) => ({ userId, membership: 'join' });
-  const roomMembers = new Map<string, Map<string, { userId: string; membership: string }>>();
-  const membersFor = (id: string) => {
-    const members =
-      roomMembers.get(id) ?? new Map([viewer, candidate].map((id) => [id, joined(id)]));
-    roomMembers.set(id, members);
-    return members;
-  };
-  const members = membersFor(roomId);
+  const members = new Map(
+    [viewer, candidate].map((userId) => [userId, { userId, membership: 'join' }])
+  );
   // No io.mindroom.server event: StateFailure.REFUSED does not prevent discovery.
-  vi.spyOn(mx, 'getRoom').mockImplementation((id) => {
-    if (!id) return null;
-    const anchored = mx.store.getRoom(id);
-    if (anchored) return anchored;
-    const room = membersFor(id);
-    return {
-      roomId: id,
-      getMember: (userId: string) => room.get(userId),
-      getJoinedMembers: () => [...room.values()].filter(({ membership }) => membership === 'join'),
-    } as unknown as Room;
-  });
+  vi.spyOn(mx, 'getRoom').mockImplementation(
+    (id) =>
+      ({
+        roomId: id,
+        getMember: (userId: string) => members.get(userId),
+        getJoinedMembers: () => [...members.values()],
+      }) as unknown as Room
+  );
   const agentDevices = new Map([[candidate, devices]]);
   let curveKey = 'curve-a';
   let epoch = P2_RESPONSE.epoch;
@@ -145,16 +131,14 @@ export const setup = (
   const onHttp = vi.fn<(request: Outgoing, recipient: string) => void>((request) => reply(request));
   const send = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (type, recipients) => {
     expect(type).toBe('m.room.encrypted');
-    let count = 0;
-    for (const [userId, batch] of recipients) {
-      expect(agentDevices.has(userId)).toBe(true);
-      const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
-      expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
-      if (!count) hellos.push(content);
-      count += batch.size;
-      onHello(content, [...batch.keys()], userId);
-    }
-    helloRecipientCounts.push(count);
+    expect(recipients.size).toBe(1);
+    const [userId, batch] = recipients.entries().next().value!;
+    expect(agentDevices.has(userId)).toBe(true);
+    const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
+    expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
+    hellos.push(content);
+    helloRecipientCounts.push(batch.size);
+    onHello(content, [...batch.keys()], userId);
     return {};
   });
   const put = vi.spyOn(mx.http, 'fetch').mockImplementation(async (url, init) => {
@@ -211,24 +195,8 @@ export const setup = (
     carrierFor,
     addAgent: (userId: string, room: string) => {
       agentDevices.set(userId, [deviceId]);
-      membersFor(room).set(userId, joined(userId));
+      members.set(userId, { userId, membership: 'join' });
       return carrierFor(room, userId);
-    },
-    anchor: (id: string, roster: string[] = []) => {
-      const room = new Room(id, mx, viewer);
-      const state = (type: string, state_key: string, sender: string, content: object) =>
-        new MatrixEvent({ type, room_id: id, state_key, sender, content });
-      room.currentState.setStateEvents([
-        state('m.room.create', '', agent, { creator: agent, room_version: '11' }),
-        ...[...membersFor(id).keys()].map((user) =>
-          state('m.room.member', user, user, { membership: 'join' })
-        ),
-        state('m.room.power_levels', '', agent, { users: { [agent]: 100 } }),
-        state(MINDROOM_ROUTER_STATE_EVENT, '', agent, { user_id: agent }),
-        state(MINDROOM_ACCOUNTS_STATE_EVENT, agent, agent, { accounts: roster }),
-      ]);
-      mx.store.storeRoom(room);
-      return carrierFor(id);
     },
     rotate: () => {
       curveKey = 'curve-b';

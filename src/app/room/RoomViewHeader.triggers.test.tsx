@@ -49,7 +49,6 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 vi.mock('../computer/useRoomMindroomServer', () => ({
-  useRoomRoutingRevision: () => undefined,
   useRoomMindroomServer: () => ({
     ...mocks.server,
     transport: mocks.server.apiUrl

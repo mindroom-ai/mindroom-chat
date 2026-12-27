@@ -38,9 +38,7 @@ import {
   dispatchHttpRequest,
   currentHttpPeer,
   discoverHttpPeer,
-  forgetVerifiedHttpPeer,
   hintedHttpDeviceId,
-  isUsableHttpPeer,
   refusedHttpEpochs,
   withHttpPeerSlot,
   type HttpPeer,
@@ -84,7 +82,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
 
   private get cachedPeer() {
     const peer = this.peer;
-    return peer && isUsableHttpPeer(this.mx, peer) ? peer : undefined;
+    return peer && !refusedHttpEpochs(this.mx).has(peer.hello.epoch) ? peer : undefined;
   }
 
   update(target: MatrixHttpTargetSpec) {
@@ -159,8 +157,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       });
       // The room hello already authenticated this agent. Subsequent elections on this
       // route may change devices, but must stay on the agent that owns the resource.
-      const peer = this.cachedPeer;
-      if (peer?.runtime.userId === pin.agentUserId) carrier.peer = peer;
+      if (this.peer?.runtime.userId === pin.agentUserId) carrier.peer = this.peer;
       this.agents.set(pin.agentUserId, carrier);
     }
     return carrier;
@@ -291,12 +288,9 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     let parsed = false;
     const checkPeer = async () => {
       assertDispatchAuthorized(authorize);
-      const current = await untilAborted(
-        currentHttpPeer(this.mx, this.target, runtime, peer),
-        signal
-      );
+      const current = await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal);
       assertDispatchAuthorized(authorize);
-      if (current && (replied || isUsableHttpPeer(this.mx, peer))) return;
+      if (current && (replied || !refusedHttpEpochs(this.mx).has(hello.epoch))) return;
       this.forget(peer);
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
@@ -383,7 +377,6 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     } catch (error) {
       if (ambiguous && !replied) {
         this.forget(peer);
-        if (!caller.aborted) forgetVerifiedHttpPeer(this.mx, peer);
         if (
           isMindroomRead(method) &&
           init.signal?.aborted &&
