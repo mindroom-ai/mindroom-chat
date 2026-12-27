@@ -1,12 +1,21 @@
-import { config } from 'folds';
+import { IconAlertCircle } from '@tabler/icons-react';
+import { config, Spinner } from 'folds';
 import { PopOut } from '../ui/directional';
 import { Room } from 'matrix-js-sdk';
-import { useEffect, useId, useReducer, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
 import { EffortGlyph, effortBars } from './EffortGlyph';
-import type { ModelInheritedEntry } from './modelProtocol';
+import type { ModelInheritedEntry, ReasoningLevel } from './modelProtocol';
 import { ModelIcon } from './ModelIcon';
 import { useHasPersonalCodexUsage } from '../usage/personalCodexUsageAvailable';
 import { useRuntimeProviderUsage } from '../usage/useProviderUsage';
@@ -73,8 +82,13 @@ export function ModelPicker({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const triggerId = useId();
   const triggerLabelId = useId();
-  const commandStartedRef = useRef(false);
-  const sawPendingRef = useRef(false);
+  const [staged, setStaged] = useState<{ runtimeId: string; key: string }>();
+  // Consume before sending: an outside press, a close and unmount can share the same turn.
+  const uncommitted = useRef<typeof staged>(undefined);
+  const runtimeId = state.runtime?.id;
+  const offered = (key: string) =>
+    state.models.find((model) => model.key === key && model.reasoning_levels);
+  const stagedModel = staged && staged.runtimeId === runtimeId ? offered(staged.key) : undefined;
   const selectedModel = state.models.find((model) => model.key === state.override);
   const { model: shownModel, level: active } = currentChoice(state);
   const described = describeDefault(
@@ -115,18 +129,39 @@ export function ModelPicker({
         level: t(`mindroomUi.models.modelPicker.levels.${active}`),
       })
     : modelLabel;
-  const label = state.runtime && !state.selectionUnknown ? modelAndLevel : undefined;
+  // The controller's discovery errors have their own prefix; keep them in the menu only.
+  const failure = state.error?.startsWith('Model discovery ') ? undefined : state.error;
+  const status =
+    failure ?? (state.pending ? t('mindroomUi.models.modelPicker.pending') : undefined);
+  const label = [state.runtime && !state.selectionUnknown ? modelAndLevel : undefined, status]
+    .filter(Boolean)
+    .join(' · ');
   const chooseModel = t(
     newThread
       ? 'mindroomUi.models.modelPicker.chooseNextThread'
       : 'mindroomUi.models.modelPicker.chooseModel'
   );
 
-  const close = () => {
-    setOpenedFor(undefined);
-    triggerRef.current?.focus();
+  const stage = (key?: string) => {
+    const next = key && runtimeId ? { key, runtimeId } : undefined;
+    uncommitted.current = next;
+    setStaged(next);
   };
-  const runtimeId = state.runtime?.id;
+  const commitStaged = (level?: ReasoningLevel) => {
+    const choice = uncommitted.current;
+    uncommitted.current = undefined;
+    if (!choice || choice.runtimeId !== runtimeId || !state.canMutate || state.pending) return;
+    const model = offered(choice.key);
+    if (!model) return;
+    if (level !== undefined) state.selectModel(model.key, level);
+    else if (state.selectionUnknown || state.override !== model.key || state.reasoning !== null)
+      state.selectModel(model.key);
+  };
+  const close = (level?: ReasoningLevel) => {
+    commitStaged(level);
+    stage();
+    setOpenedFor(undefined);
+  };
   if (conversationHidden && open) setOpenedFor(undefined);
   else if (!newThread && open && runtimeId && openedFor !== runtimeId) {
     // Discovery can reveal a chooser, but a new automatic target needs a fresh opening.
@@ -144,22 +179,16 @@ export function ModelPicker({
     return () => observer.disconnect();
   }, [open]);
 
-  useEffect(() => {
-    if (!open || !commandStartedRef.current) return;
-    if (state.pending) {
-      sawPendingRef.current = true;
-      return;
-    }
-    if (!sawPendingRef.current) return;
-    commandStartedRef.current = false;
-    sawPendingRef.current = false;
-    if (!state.error) close();
-  }, [open, state.pending, state.error]);
+  // Hidden conversations and navigation have no click handler to apply the staged choice.
+  const finishStaging = useEffectEvent(() => {
+    if (!open) commitStaged();
+    if (staged && (!open || !stagedModel)) stage();
+  });
+  const commitOnUnmount = useEffectEvent(() => commitStaged());
+  useLayoutEffect(() => finishStaging(), [open, staged, stagedModel]);
+  useLayoutEffect(() => () => commitOnUnmount(), []);
 
-  // A command of an earlier opening, which may have been closed while it waited, counts no more.
   const openPicker = () => {
-    commandStartedRef.current = false;
-    sawPendingRef.current = false;
     setOpenedFor(runtimeId ?? null);
     state.refresh();
     usage.ensureLoaded();
@@ -186,6 +215,7 @@ export function ModelPicker({
             state={{
               ...state,
               chooseRuntime: (id) => {
+                stage();
                 setOpenedFor(id);
                 state.chooseRuntime(id);
               },
@@ -195,11 +225,12 @@ export function ModelPicker({
             room={room}
             usageSnapshot={usage.snapshot}
             usageAvailable={usage.available || hasPersonalUsage}
-            onBeforeFooterNavigate={() => setOpenedFor(undefined)}
+            onBeforeFooterNavigate={close}
             requestClose={close}
+            staging={{ model: stagedModel, stage, apply: close, triggerRef }}
             onCommand={() => {
-              if (newThread) close();
-              else commandStartedRef.current = true;
+              stage();
+              close();
             }}
           />
         ) : undefined
@@ -214,24 +245,31 @@ export function ModelPicker({
             }}
             type="button"
             id={triggerId}
-            variant="SurfaceVariant"
+            variant={failure ? 'Critical' : 'SurfaceVariant'}
             radii="300"
             size="300"
             className={css.Trigger}
             // Named "Choose model" and then the model it stands for, as its tooltip reads.
             aria-label={chooseModel}
             aria-labelledby={label ? `${triggerId} ${triggerLabelId}` : undefined}
+            aria-busy={state.pending || undefined}
             aria-haspopup="dialog"
             aria-expanded={open}
             data-effort={bars && bars.count > 0 ? true : undefined}
-            onClick={openPicker}
+            onClick={() => (open ? close() : openPicker())}
           >
-            <ModelIcon
-              provider={shownModel?.provider}
-              id={shownModel?.id}
-              iconUrl={shownModel?.icon_url}
-              size={20}
-            />
+            {failure ? (
+              <IconAlertCircle size={20} aria-hidden />
+            ) : state.pending ? (
+              <Spinner size="100" variant="Secondary" aria-hidden />
+            ) : (
+              <ModelIcon
+                provider={shownModel?.provider}
+                id={shownModel?.id}
+                iconUrl={shownModel?.icon_url}
+                size={20}
+              />
+            )}
             {bars && bars.count > 0 && <EffortGlyph count={bars.count} filled={bars.filled} />}
             <span id={triggerLabelId} className={css.VisuallyHidden}>
               {label}

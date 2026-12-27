@@ -2859,6 +2859,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Sélectionné",
         "checkingAvailability": "Vérification de la disponibilité des modèles…",
         "useRoomModel": "Utiliser le modèle du salon",
         "currentChoiceUnknown": "Le modèle actuel de ce fil n’est pas encore connu.",

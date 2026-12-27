@@ -2767,6 +2767,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "चयनित",
         "checkingAvailability": "मॉडल की उपलब्धता जाँची जा रही है…",
         "useRoomModel": "रूम का मॉडल इस्तेमाल करें",
         "currentChoiceUnknown": "इस थ्रेड का मौजूदा मॉडल अभी पता नहीं है।",

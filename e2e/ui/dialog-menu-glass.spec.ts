@@ -177,6 +177,9 @@ for (const theme of ['silver', 'dark']) {
       );
       await page.keyboard.press('Enter');
       await expect(page.locator('output')).toHaveText('model-24');
+      await expect(dialog).toBeHidden();
+      await trigger.click();
+      await expect(dialog).toBeVisible();
       const aboveButton = async () => {
         const shrunk = (await dialog.boundingBox())!;
         return shrunk.y >= 0 && shrunk.y + shrunk.height <= (await trigger.boundingBox())!.y;
@@ -418,8 +421,19 @@ test('a short narrow picker restores the search and focus from row effort in RTL
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(action).toBeFocused();
   await expect(page.locator('output')).toBeEmpty();
-  await search.press('Enter');
-  await expect(page.locator('output')).toHaveText('model-2');
+  await search.focus();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter'); // Repeat must not apply the level on the newly focused button.
+  await page.keyboard.up('Enter');
+  const staged = dialog.getByRole('group', { name: 'Effort for Studio model 02' });
+  await expect(
+    staged.getByRole('button', { name: 'Medium, default', pressed: true })
+  ).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(page.locator('output')).toBeEmpty();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('output')).toHaveText('model-2@medium');
+  await expect(dialog).toBeHidden();
 });
 
 test('clicking a partially clipped Effort action opens its levels without moving the target @webkit', async ({
@@ -459,26 +473,36 @@ test('clicking a partially clipped Effort action opens its levels without moving
   await expect(action).toBeFocused();
 });
 
-test('a rejected pick near the end of the catalog reveals its pending message and Retry @webkit', async ({
+test('a switch shows pending and rejection on the closed trigger and in the reopened picker @webkit', async ({
   page,
 }) => {
   await page.clock.install();
   await page.goto('/e2e/fixtures/glass-surfaces.html?menus&reject');
-  await page.getByRole('button', { name: /^Choose model / }).click();
+  const trigger = page.getByRole('button', { name: /^Choose model / });
   const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+  await trigger.click();
   const last = dialog.getByRole('button', { name: /^Studio model 24 / });
   await last.click();
   await expect(page.locator('output')).toHaveText('model-24');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toHaveAccessibleName(/Waiting for model change/);
+  await expect(trigger).toHaveAttribute('aria-busy', 'true');
+  await trigger.click();
   const pending = dialog.getByRole('status').filter({ hasText: 'Waiting for model change' });
   await expect(pending).toBeInViewport({ ratio: 1 });
-  // Browse back down while the runtime is still answering. The error must reveal itself too.
-  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeDisabled();
+  const box = (await trigger.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(dialog).toBeHidden();
   await page.clock.fastForward(30_000);
+  await expect(trigger).toHaveAccessibleName(/The runtime refused this model/);
+  await expect(trigger.locator('.tabler-icon-alert-circle')).toBeVisible();
+  await trigger.click();
   await expect(dialog.getByRole('alert')).toContainText('The runtime refused this model.');
   const retry = dialog.getByRole('button', { name: 'Retry' });
   await expect(retry).toBeInViewport({ ratio: 1 });
   await retry.click();
-  await expect(page.locator('main')).toHaveAttribute('data-refreshes', '2');
+  await expect(page.locator('main')).toHaveAttribute('data-refreshes', '4');
 });
 
 test('a tall effort header leaves Back and the last level reachable @webkit', async ({ page }) => {
@@ -566,23 +590,26 @@ test.describe('a phone window with little room above the model button', () => {
     });
   }
 
-  test('another model takes one tap, and its separate Effort action applies only a picked level', async ({
-    page,
-  }) => {
+  test('tapping a model stages it and the next tap can choose its effort', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 364 });
     await page.goto('/e2e/fixtures/glass-surfaces.html?menus&theme=silver');
     const trigger = page.getByRole('button', { name: /^Choose model / });
     await trigger.tap();
     const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+    const search = dialog.getByRole('searchbox');
+    await search.fill('Studio model 02');
     await dialog.getByRole('button', { name: /^Studio model 02 / }).tap();
     const output = page.locator('output');
-    await expect(output).toHaveText('model-2');
-    await expect(dialog.getByRole('radiogroup')).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Effort for Studio model 02' }).tap();
-    await expect(output).toHaveText('model-2');
-    const levels = dialog.getByRole('radiogroup', { name: 'Effort for Studio model 02' });
-    await levels.getByRole('radio', { name: 'Low', exact: true }).tap();
+    await expect(output).toBeEmpty();
+    await expect(search).not.toBeFocused();
+    await expect(dialog.getByRole('button', { name: /Studio model 02 .*Selected/ })).toBeVisible();
+    const levels = dialog.getByRole('group', { name: 'Effort for Studio model 02' });
+    await expect(
+      levels.getByRole('button', { name: 'Medium, default', pressed: true })
+    ).toBeVisible();
+    await levels.getByRole('button', { name: 'Low', exact: true }).tap();
     await expect(output).toHaveText('model-2@low');
+    await expect(dialog).toBeHidden();
   });
 
   test('with an error over the models, swipes reach Retry and the models', async ({ page }) => {
@@ -642,6 +669,11 @@ test.describe('a phone window with little room above the model button', () => {
     await swipeTo(model);
     const row = (await model.boundingBox())!;
     await page.touchscreen.tap(row.x + row.width / 2, row.y + row.height / 2);
+    await expect(page.locator('output')).toBeEmpty();
+    // The trigger's outside press dismisses the stage back to the plain model key.
+    const chip = (await trigger.boundingBox())!;
+    await page.touchscreen.tap(chip.x + chip.width / 2, chip.y + chip.height / 2);
     await expect(page.locator('output')).toHaveText('model-1');
+    await expect(dialog).toBeHidden();
   });
 });

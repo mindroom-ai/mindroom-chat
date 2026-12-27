@@ -12,8 +12,8 @@ const filledEffortBars = (page: Page) =>
 async function chooseMaxEffort(page: Page) {
   await model(page).click();
   const picker = modelPicker(page);
-  await picker.getByRole('button', { name: 'Effort for Sketch' }).click();
-  await picker.getByRole('radio', { name: 'Max', exact: true }).click();
+  await picker.getByRole('button', { name: /^Sketch/ }).click();
+  await picker.getByRole('button', { name: 'Max', exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(filledEffortBars(page)).toHaveCount(6);
 }

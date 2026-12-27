@@ -3135,6 +3135,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "محدد",
         "checkingAvailability": "جارٍ التحقق من توفر النماذج…",
         "useRoomModel": "استخدام نموذج الغرفة",
         "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",

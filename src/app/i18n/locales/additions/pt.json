@@ -2859,6 +2859,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Selecionado",
         "checkingAvailability": "A verificar a disponibilidade dos modelos…",
         "useRoomModel": "Usar o modelo da sala",
         "currentChoiceUnknown": "Ainda não se sabe qual modelo esta conversa está usando.",

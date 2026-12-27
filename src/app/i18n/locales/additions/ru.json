@@ -2951,6 +2951,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Выбрано",
         "checkingAvailability": "Проверяем доступность моделей…",
         "useRoomModel": "Использовать модель комнаты",
         "currentChoiceUnknown": "Пока неизвестно, какая модель используется в этой ветке.",

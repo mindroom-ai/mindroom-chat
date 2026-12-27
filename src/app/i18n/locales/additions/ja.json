@@ -2675,6 +2675,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "選択済み",
         "checkingAvailability": "モデルの利用可否を確認中…",
         "useRoomModel": "ルームのモデルを使う",
         "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",

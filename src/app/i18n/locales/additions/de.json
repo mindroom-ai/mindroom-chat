@@ -2767,6 +2767,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Ausgewählt",
         "checkingAvailability": "Modellverfügbarkeit wird geprüft…",
         "useRoomModel": "Raummodell verwenden",
         "currentChoiceUnknown": "Das aktuelle Modell dieses Threads ist noch nicht bekannt.",

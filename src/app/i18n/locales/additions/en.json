@@ -2767,6 +2767,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Selected",
         "checkingAvailability": "Checking model availability…",
         "useRoomModel": "Use room model",
         "currentChoiceUnknown": "This thread’s current model is not known yet.",

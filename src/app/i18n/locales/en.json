@@ -2216,6 +2216,7 @@
   "mindroomUi": {
     "models": {
       "modelPicker": {
+        "selected": "Selected",
         "chooseModel": "Choose model",
         "roomDefault": "Room default",
         "modelForThread": "Model for this thread",
