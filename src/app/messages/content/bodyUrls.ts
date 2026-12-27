@@ -170,7 +170,7 @@ export const getBodyUrls = (
 ): string[] => {
   const urls = getRawBodyUrls(body, formattedBody);
   if (urls.length === 0) return urls;
-  // Row estimates run outside the link context. Apply the deployed basename after the cache.
+  // App permalink recognition depends on the current origin, not just the cached body.
   const hashRouter = addressing ? undefined : getClientConfig()?.hashRouter;
   const options =
     addressing ?? (hashRouter?.enabled ? { baseUrl: getOriginBaseUrl(hashRouter) } : undefined);

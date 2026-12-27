@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from 'jotai';
-import { isRecord } from '../lib/isRecord';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { isRecord } from '../lib/isRecord';
 import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { usePluginStorage } from '../plugins/pluginStorage';
 import type { RoomSidePanel } from '../plugins/sidePanels';
