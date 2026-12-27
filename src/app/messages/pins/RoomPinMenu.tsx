@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useId, type MouseEvent, type Ref } from 'react';
+import { useContext, useMemo, useRef, useState, useId, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Avatar, Box, Icon, Icons, Scroll, Spinner, Text, config } from 'folds';
@@ -28,6 +28,7 @@ import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { useOpenPin } from './useOpenPin';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
+import { OpenDestinationLinkContext } from '../../rich-text/messageDestinationLinks';
 import { Time } from '../Time';
 import { useMentionClickHandler } from '../useMentionClickHandler';
 import { isPinnedToolApprovalEvent, renderPinnedToolApprovalEvent } from './pinnedToolApproval';
@@ -303,6 +304,7 @@ function PinnedEntry({ room, eventId, timeFormat, onOpen, unpin }: PinnedEntryPr
 /** The room's pinned messages, newest first; an entry opens its message in the timeline. */
 export function RoomPinMenu({ requestClose, room, modal = false, ref }: RoomPinMenuProps) {
   const { pinnedEventIds, canPin, setPinned, updating } = useThreadPinning(room);
+  const links = useContext(OpenDestinationLinkContext);
   const [clock24] = useSetting(settingsAtom, 'hour24Clock');
   const [datePattern] = useSetting(settingsAtom, 'dateFormatString');
   const { t } = useTranslation();
@@ -391,11 +393,25 @@ export function RoomPinMenu({ requestClose, room, modal = false, ref }: RoomPinM
       </Box>
     </Menu>
   );
-  return modal ? (
-    <ModalLayer aria-label={title} onClose={() => requestClose('dismiss')}>
-      {menu}
-    </ModalLayer>
-  ) : (
-    menu
+  return (
+    <OpenDestinationLinkContext
+      value={
+        links && {
+          ...links,
+          open: (href, source) => {
+            requestClose('navigate');
+            links.open(href, source);
+          },
+        }
+      }
+    >
+      {modal ? (
+        <ModalLayer aria-label={title} onClose={() => requestClose('dismiss')}>
+          {menu}
+        </ModalLayer>
+      ) : (
+        menu
+      )}
+    </OpenDestinationLinkContext>
   );
 }

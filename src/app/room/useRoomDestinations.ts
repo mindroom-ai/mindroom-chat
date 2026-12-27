@@ -179,7 +179,17 @@ export function useRoomDestinations({
 
   const evaluate: RoomDestinationHost['evaluate'] = (target, intent) => {
     const { id } = target;
-    if (id === 'room/panel/computer' && !findComputer(target, intent)) return 'unavailable';
+    if (id === 'room/panel/computer') {
+      const agent = findComputer(target, intent);
+      if (!agent) return 'unavailable';
+      if (
+        controlling &&
+        intent.initiator !== 'agent' &&
+        target.params.agent &&
+        agent.userId !== controlledAgent
+      )
+        return 'locked';
+    }
     if (id === 'room/panel/canvas') {
       const eventId = canvasId(target);
       if (!canvas.enabled || canvas.inCall || !eventId) return 'unavailable';

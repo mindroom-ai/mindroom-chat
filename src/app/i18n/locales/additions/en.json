@@ -638,7 +638,7 @@
       "pluginUnavailable": "This destination is not offered by an enabled plugin.",
       "permission": "You do not have permission to open this destination here.",
       "agentScope": "The request does not match its room, thread, or agent.",
-      "locked": "Finish controlling the computer before opening an agent request."
+      "locked": "Finish controlling the computer, then try again."
     },
     "desktopProfiles": {
       "title": "Separate apps",
