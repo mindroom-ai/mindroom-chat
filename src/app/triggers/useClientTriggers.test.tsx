@@ -765,6 +765,28 @@ it.each([404, 503, 200])(
   }
 );
 
+it('uses per-room reads only for rooms omitted from a successful router list', async () => {
+  const mx = createMatrixClient();
+  const listed = anchor(makeRoom(mx, '!listed:example.org'));
+  const empty = anchor(makeRoom(mx, '!empty:example.org'));
+  const omitted = anchor(makeRoom(mx, '!omitted:example.org'));
+  matrixSend.mockImplementation(async (id, path) =>
+    path === '/api/client/triggers'
+      ? matrixResponse(id, { [listed.roomId]: row(listed, 'listed'), [empty.roomId]: [] })
+      : Response.json({ triggers: row(omitted, 'local') })
+  );
+  const { result } = renderHook(() => useAllRoomTriggers(true), {
+    wrapper: makeWrapper(new QueryClient(), () => mx, {}),
+  });
+  await waitFor(() => expect(result.current.get(omitted.roomId)?.[0]?.triggerId).toBe('local'));
+  expect(result.current.get(listed.roomId)?.[0]?.triggerId).toBe('listed');
+  expect(result.current.has(empty.roomId)).toBe(false);
+  expect(matrixSend.mock.calls.map(([id, path]) => [id, path])).toEqual([
+    [listed.roomId, '/api/client/triggers'],
+    [omitted.roomId, `/api/rooms/${encodeURIComponent(omitted.roomId)}/triggers`],
+  ]);
+});
+
 it('refreshes the router list in the sidebar after disabling, enabling, and deleting', async () => {
   const mx = createMatrixClient();
   const room = anchor(makeRoom(mx, '!room:example.org'));

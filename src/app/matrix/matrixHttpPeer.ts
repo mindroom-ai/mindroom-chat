@@ -12,8 +12,6 @@ import { abortableDelay } from '../lib/waitForScheduledWork';
 import { isClientDeactivated } from './client/closeClient';
 import { refreshStaleMembers } from './client/roomMemberGaps';
 import { ErrorCode } from './cs-errorcode';
-import { isMindroomAgentUserIdForViewer } from './protocol/agentIdentity';
-import { roomBoundRoster } from './protocol/roomAgentTrust';
 import {
   isCurrentModelRuntime,
   joinedModelCandidates,
@@ -43,12 +41,12 @@ import {
   type HelloResponse,
 } from './matrixHttpProtocol';
 
-type VerifiedRuntime = { latest?: HttpPeer };
+// Share invalidation, not authorization: another room must run its own hello election.
+type VerifiedRuntime = { epoch: string; invalid?: true };
 export type HttpPeer = {
   runtime: ModelRuntime;
   hello: HelloResponse;
   clockOffset: number;
-  roomId: string;
   verified?: VerifiedRuntime;
 };
 const verifiedRuntimes = new WeakMap<MatrixClient, Map<string, VerifiedRuntime>>();
@@ -56,7 +54,7 @@ export const forgetVerifiedHttpPeer = (mx: MatrixClient, peer?: HttpPeer) => {
   if (!peer?.verified) return;
   const runtimes = verifiedRuntimes.get(mx);
   if (runtimes?.get(peer.runtime.id) === peer.verified) runtimes.delete(peer.runtime.id);
-  peer.verified.latest = undefined;
+  peer.verified.invalid = true;
 };
 const refusedEpochs = new WeakMap<MatrixClient, Set<string>>();
 export const refusedHttpEpochs = (mx: MatrixClient) => {
@@ -66,7 +64,7 @@ export const refusedHttpEpochs = (mx: MatrixClient) => {
 };
 
 export const isUsableHttpPeer = (mx: MatrixClient, peer: HttpPeer) =>
-  !refusedHttpEpochs(mx).has(peer.hello.epoch) && (!peer.verified || !!peer.verified.latest);
+  !refusedHttpEpochs(mx).has(peer.hello.epoch) && !peer.verified?.invalid;
 
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
@@ -79,32 +77,6 @@ const candidates = (mx: MatrixClient, target: MatrixHttpTargetSpec) => {
 
 export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string) =>
   target.scope === 'agent' ? target.hintedDeviceId : target.hintedDeviceIds?.get(userId);
-
-export const matchesHttpPeerReuse = (
-  mx: MatrixClient,
-  target: MatrixHttpTargetSpec,
-  runtime: ModelRuntime
-) => {
-  if (target.pinned || !target.roomId.startsWith('!') || target.roomId.length > 1024) return false;
-  const room = mx.getRoom(target.roomId);
-  const bound = room && roomBoundRoster(room);
-  if (!room || !bound || !isMindroomAgentUserIdForViewer(bound.boundUserId, mx.getUserId()))
-    return false;
-  const joined = joinedModelCandidates(mx, room);
-  if (
-    !joined.includes(runtime.userId) ||
-    (target.scope === 'agent' && target.agentUserId !== runtime.userId)
-  )
-    return false;
-  const eligible = target.scope === 'agent' ? [runtime.userId] : joined;
-  // Keep the hello candidate limit even when no device scan is needed for the room.
-  return (
-    eligible.length <= 64 &&
-    joined.every((id) => id === bound.boundUserId || bound.roster.has(id)) &&
-    (hintedHttpDeviceId(target, runtime.userId) === runtime.deviceId ||
-      !eligible.some((id) => hintedHttpDeviceId(target, id) !== undefined))
-  );
-};
 
 export const currentHttpPeer = async (
   mx: MatrixClient,
@@ -227,43 +199,11 @@ const withinHelloWindow = async <T>(
   }
 };
 
-export const reusableHttpPeer = async (
-  mx: MatrixClient,
-  target: MatrixHttpTargetSpec,
-  signal: AbortSignal,
-  rejected: WeakSet<HttpPeer>
-) => {
-  const runtimes = verifiedRuntimes.get(mx);
-  if (target.pinned || !runtimes?.size) return undefined;
-  refreshStaleMembers(mx.getRoom(target.roomId));
-  return withinHelloWindow(signal, async (check) => {
-    for (const { latest: peer } of runtimes.values()) {
-      if (
-        peer &&
-        peer.roomId !== target.roomId &&
-        !rejected.has(peer) &&
-        isUsableHttpPeer(mx, peer) &&
-        matchesHttpPeerReuse(mx, target, peer.runtime) &&
-        (await untilAborted(currentHttpPeer(mx, target, peer.runtime, peer), check)) &&
-        matchesHttpPeerReuse(mx, target, peer.runtime) &&
-        isUsableHttpPeer(mx, peer) &&
-        !rejected.has(peer)
-      )
-        return peer;
-    }
-    return undefined;
-  }).catch(() => {
-    // The reuse check is optional; a fresh election handles discovery failure.
-    signal.throwIfAborted();
-    return undefined;
-  });
-};
-
 export const discoverHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
   stop: AbortSignal,
-  backgroundPeer?: () => Promise<HttpPeer | undefined>
+  backgroundPeer?: () => HttpPeer | undefined
 ): Promise<HttpPeer> => {
   const devicesForRoom = async (signal: AbortSignal) => {
     refreshStaleMembers(mx.getRoom(target.roomId));
@@ -335,15 +275,12 @@ export const discoverHttpPeer = async (
     const clockOffset = response.server_time_ms - Date.now();
     if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
       throw cannotReachPeer();
-    const peer: HttpPeer = { runtime, hello: response, clockOffset, roomId: target.roomId };
+    const peer: HttpPeer = { runtime, hello: response, clockOffset };
     if (!target.pinned && isUsableHttpPeer(mx, peer)) {
       const runtimes = verifiedRuntimes.get(mx) ?? new Map<string, VerifiedRuntime>();
       const existing = runtimes.get(runtime.id);
-      const verified = existing?.latest?.hello.epoch === response.epoch ? existing : {};
-      // Fresh room elections must not invalidate the same runtime in other carriers.
-      verified.latest = peer;
-      peer.verified = verified;
-      runtimes.set(runtime.id, verified);
+      peer.verified = existing?.epoch === response.epoch ? existing : { epoch: response.epoch };
+      runtimes.set(runtime.id, peer.verified);
       verifiedRuntimes.set(mx, runtimes);
     }
     return peer;
@@ -364,10 +301,10 @@ export const discoverHttpPeer = async (
         'background-hello',
         stop,
         async () => {
-          const cached = await backgroundPeer();
+          const cached = backgroundPeer();
           if (cached) return cached;
           const count = await waitForBackgroundHello(mx, stop);
-          const answeredWhileQueued = await backgroundPeer();
+          const answeredWhileQueued = backgroundPeer();
           if (answeredWhileQueued) return answeredWhileQueued;
           const batch = pending.splice(0, count);
           // Each batch gets its full reply window after admission. Do not restart from the

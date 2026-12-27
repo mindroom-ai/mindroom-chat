@@ -34,7 +34,12 @@ import {
   REACTIVE_TRIGGER_ID_KEY,
   EXTERNAL_TRIGGER_ID_KEY,
 } from '../matrix/protocol/triggerWake';
-import { fetchClientTriggers, fetchRoomTriggers, type RoomTrigger } from './roomTriggersApi';
+import {
+  fetchClientTriggers,
+  fetchRoomTriggers,
+  type ClientTriggerRooms,
+  type RoomTrigger,
+} from './roomTriggersApi';
 
 const CLIENT_TRIGGERS = 'client-triggers';
 const ROOM_TRIGGERS = 'room-triggers';
@@ -249,6 +254,15 @@ export const clientTriggersFailed = ({
   data: unknown;
 }) => isError || (errorUpdatedAt > 0 && data === undefined);
 
+// A partial list may omit rooms it could not check. Only an explicit [] means no triggers.
+const matrixAggregateRows = (
+  aggregate: ClientTriggerRooms | 'unsupported' | null | undefined,
+  roomId: string
+) =>
+  aggregate && aggregate !== 'unsupported' && Object.hasOwn(aggregate, roomId)
+    ? aggregate[roomId]
+    : undefined;
+
 const EMPTY_TRIGGERS: ReadonlyMap<string, readonly RoomTrigger[]> = new Map();
 
 /** Watch each room's routed server, never trusting a response's room attribution on its own. */
@@ -344,11 +358,11 @@ export const useAllRoomTriggers = (
   );
   const matrixRows = useQueries({
     queries: matrixRooms.map(({ roomId, route, router }) => {
-      const aggregate = router && byRouter.get(router);
+      const aggregate = router ? byRouter.get(router) : null;
       return {
         ...triggerCacheOptions,
         queryKey: sidebarRoomTriggersQueryKey(mx, route.key, roomId),
-        enabled: watching && (!router || aggregate === null || aggregate === 'unsupported'),
+        enabled: watching && aggregate !== undefined && !matrixAggregateRows(aggregate, roomId),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),
       };
@@ -367,11 +381,8 @@ export const useAllRoomTriggers = (
       if (!direct || directResult?.failed) {
         // The authenticated list only speaks for rooms still bound to that router.
         const router = matrixTriggerRouter(mx, mx.getRoom(roomId));
-        const aggregate = router && byRouter.get(router);
-        rows =
-          aggregate && aggregate !== 'unsupported'
-            ? (aggregate[roomId] ?? [])
-            : (fallback.get(roomId) ?? directRows);
+        const aggregate = router ? byRouter.get(router) : undefined;
+        rows = matrixAggregateRows(aggregate, roomId) ?? fallback.get(roomId) ?? directRows;
       }
       if (rows?.length) triggers.set(roomId, rows);
     }

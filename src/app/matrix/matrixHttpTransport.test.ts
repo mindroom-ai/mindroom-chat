@@ -103,16 +103,43 @@ it('paces background discoveries across rooms without spending their exchange ti
   expect(t.hellos).toHaveLength(19);
 });
 
-it('reuses one hello for 18 cold background rooms without advancing the pacing clock', async () => {
+it('does not use a hello from another room when live membership disagrees with the cache', async () => {
   vi.useFakeTimers();
   const t = setup();
-  const rooms = Array.from({ length: 18 }, (_, i) => t.anchor(`!background${i}:example.org`));
-  const pending = Promise.all(rooms.map((carrier) => carrier.send(getPath, { background: true })));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.hellos).toHaveLength(1);
-  expect(t.requests).toHaveLength(18);
-  expect(await pending).toMatchObject(rooms.map(() => ({ status: 200 })));
-  expect(t.carrier.hasPeer).toBe(false);
+  const id = '!stale:example.org';
+  const target = t.anchor(id);
+  await t.carrier.discover();
+  expect(t.mx.getRoom(id)?.getMember(agent)?.membership).toBe('join');
+  // The homeserver already removed the bot, but the client has not synced the departure.
+  t.onHello.mockImplementation(() => undefined);
+  const rejected = expect(
+    target.send(rewritePath, { method: 'POST', body: 'draft' })
+  ).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS);
+  await rejected;
+  expect(t.hellos).toContainEqual(expect.objectContaining({ room_id: id }));
+  expect(t.requests).toHaveLength(0);
+});
+
+it('uses the new epoch for a cold-room write after a same-device restart', async () => {
+  const t = setup();
+  const id = '!cold:example.org';
+  const target = t.anchor(id);
+  await t.carrier.discover();
+  t.restart();
+  t.onHttp.mockImplementation((request) =>
+    t.reply(
+      request,
+      request.epoch === staleEpoch
+        ? P4_RESPONSE
+        : { v: 1, error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } }
+    )
+  );
+  await expect(target.send(rewritePath, { method: 'POST' })).resolves.toMatchObject({
+    status: 200,
+  });
+  expect(t.hellos.map(({ room_id }) => room_id)).toEqual([roomId, id]);
+  expect(t.requests).toMatchObject([{ method: 'POST', epoch: staleEpoch }]);
 });
 
 it('charges every hello recipient against the background account budget', async () => {
@@ -194,7 +221,7 @@ it.each(['timeout', 'hint'] as const)(
     await vi.advanceTimersByTimeAsync(0);
     await expect(refreshed).resolves.toMatchObject({ status: 200 });
     expect(t.onHttp).toHaveBeenLastCalledWith(expect.anything(), replacement);
-    expect(t.hellos).toHaveLength(2);
+    expect(t.hellos).toHaveLength(3);
   }
 );
 
@@ -867,7 +894,7 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   await t.carrier.discover();
   await sibling.discover();
   await other.discover();
-  expect(t.hellos).toHaveLength(2);
+  expect(t.hellos).toHaveLength(3);
   t.onHttp.mockImplementation(() => undefined);
   const sent = expect(t.carrier.send(rewritePath, { method: 'POST' })).rejects.toMatchObject({
     status: 409,
@@ -897,7 +924,7 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
     t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id })
   );
   await expect(t.carrier.send(getPath)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-  expect(t.hellos).toHaveLength(5); // Two hellos returned the refused epoch and did not dispatch.
+  expect(t.hellos).toHaveLength(6); // Two hellos returned the refused epoch and did not dispatch.
   expect(t.requests).toHaveLength(5);
 });
 
@@ -1043,34 +1070,47 @@ it('reserves a foreground slot, then shares capacity without starving background
   await Promise.all(pending);
 });
 
-it.each(['rostered', 'mixed', 'hinted'] as const)(
-  'reuses a peer only while the roster and device hint allow it (%s)',
-  async (kind) => {
+it.each(['membership', 'roster', 'router', 'hint'] as const)(
+  'uses the destination room election after a %s change',
+  async (change) => {
     const t = setup();
     await t.carrier.discover();
-    const id = '!mixed:example.org';
+    const id = '!destination:example.org';
     const worker = '@mindroom_worker:example.org';
     t.addAgent(worker, id);
     const target = t.anchor(id, [worker]);
-    if (kind === 'mixed') {
-      await target.discover();
-      t.anchor(id); // The existing borrowed peer is no longer eligible.
-    }
-    if (kind === 'hinted')
+    const room = t.mx.getRoom(id)!;
+    const state = (type: string, state_key: string, sender: string, content: object) =>
+      new MatrixEvent({ type, room_id: id, state_key, sender, content });
+    if (change === 'membership') {
+      room.currentState.setStateEvents([
+        state('m.room.member', agent, agent, { membership: 'leave' }),
+      ]);
+    } else if (change === 'roster') {
+      room.currentState.setStateEvents([
+        state(MINDROOM_ACCOUNTS_STATE_EVENT, agent, agent, { accounts: [] }),
+      ]);
+    } else if (change === 'router') {
+      room.currentState.setStateEvents([
+        state('m.room.power_levels', '', agent, { users: { [agent]: 100, [worker]: 100 } }),
+        state(MINDROOM_ROUTER_STATE_EVENT, '', worker, { user_id: worker }),
+        state(MINDROOM_ACCOUNTS_STATE_EVENT, worker, worker, { accounts: [agent] }),
+      ]);
+      expect(roomBoundRoster(room)?.boundUserId).toBe(worker);
+    } else {
       target.update({ scope: 'room', roomId: id, hintedDeviceIds: new Map([[worker, deviceId]]) });
+    }
     const answer = t.onHello.getMockImplementation()!;
     t.onHello.mockImplementation((request, recipients, user) => {
       if (user === worker) answer(request, recipients, user);
     });
     const response = await target.send(getPath);
-    expect(responseTargetKeys.get(response)).toBe(
-      matrixPeerKey(id, kind === 'rostered' ? agent : worker)
-    );
-    expect(t.hellos).toHaveLength(kind === 'rostered' ? 1 : 2);
+    expect(responseTargetKeys.get(response)).toBe(matrixPeerKey(id, worker));
+    expect(t.hellos.map(({ room_id }) => room_id)).toEqual([roomId, id]);
   }
 );
 
-it('rediscovers after cancelling a borrowed peer without evicting other rooms', async () => {
+it('rediscovers after caller cancellation without evicting other rooms', async () => {
   vi.useFakeTimers();
   const t = setup();
   const sibling = t.anchor('!sibling:example.org');
@@ -1083,8 +1123,8 @@ it('rediscovers after cancelling a borrowed peer without evicting other rooms', 
   await vi.advanceTimersByTimeAsync(0);
   stop.abort();
   await abandoned;
-  expect(t.hellos).toHaveLength(1);
+  expect(t.hellos).toHaveLength(2);
   expect(t.carrier.hasPeer).toBe(true);
   await sibling.send(getPath);
-  expect(t.hellos).toHaveLength(2);
+  expect(t.hellos).toHaveLength(3);
 });

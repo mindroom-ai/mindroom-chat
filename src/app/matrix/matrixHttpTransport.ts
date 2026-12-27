@@ -41,9 +41,7 @@ import {
   forgetVerifiedHttpPeer,
   hintedHttpDeviceId,
   isUsableHttpPeer,
-  matchesHttpPeerReuse,
   refusedHttpEpochs,
-  reusableHttpPeer,
   withHttpPeerSlot,
   type HttpPeer,
 } from './matrixHttpPeer';
@@ -71,9 +69,6 @@ export class MatrixHttpCarrier implements MindroomCarrier {
 
   private discovery?: Promise<HttpPeer>;
 
-  // Preserve local rediscovery after caller cancellation without evicting siblings.
-  private readonly rejected = new WeakSet<HttpPeer>();
-
   private readonly agents = new Map<string, MatrixHttpCarrier>();
 
   constructor(
@@ -89,11 +84,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
 
   private get cachedPeer() {
     const peer = this.peer;
-    return peer && this.canUse(peer) && isUsableHttpPeer(this.mx, peer) ? peer : undefined;
-  }
-
-  private canUse({ roomId, runtime }: HttpPeer) {
-    return roomId === this.target.roomId || matchesHttpPeerReuse(this.mx, this.target, runtime);
+    return peer && isUsableHttpPeer(this.mx, peer) ? peer : undefined;
   }
 
   update(target: MatrixHttpTargetSpec) {
@@ -126,23 +117,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     signal.throwIfAborted();
     const cached = this.cachedPeer;
     if (cached) return cached;
-    const lookup = async () => {
-      const target = this.target;
-      const peer =
-        this.cachedPeer ?? (await reusableHttpPeer(this.mx, target, signal, this.rejected));
-      return this.cachedPeer ?? (target === this.target ? peer : undefined);
-    };
-    if (!this.target.pinned && !this.discovery) {
-      const reusable = await lookup();
-      if (reusable) {
-        this.peer = reusable;
-        return reusable;
-      }
-    }
     const target = this.target;
     if (background && !this.discovery) {
       // A foreground read must not join discovery that's queued on the sidebar's budget.
-      const peer = await discoverHttpPeer(this.mx, target, signal, lookup);
+      const peer = await discoverHttpPeer(this.mx, target, signal, () => this.cachedPeer);
       if (!this.hintChanged(target, this.target, peer)) this.peer = this.cachedPeer ?? peer;
       return this.cachedPeer ?? peer;
     }
@@ -318,7 +296,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         signal
       );
       assertDispatchAuthorized(authorize);
-      if (current && this.canUse(peer) && (replied || isUsableHttpPeer(this.mx, peer))) return;
+      if (current && (replied || isUsableHttpPeer(this.mx, peer))) return;
       this.forget(peer);
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
@@ -405,8 +383,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     } catch (error) {
       if (ambiguous && !replied) {
         this.forget(peer);
-        if (caller.aborted) this.rejected.add(peer);
-        else forgetVerifiedHttpPeer(this.mx, peer);
+        if (!caller.aborted) forgetVerifiedHttpPeer(this.mx, peer);
         if (
           isMindroomRead(method) &&
           init.signal?.aborted &&
