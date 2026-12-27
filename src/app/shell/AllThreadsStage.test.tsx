@@ -321,14 +321,17 @@ it.each([
         </MatrixClientProvider>
       </Provider>
     );
-    if (arrival === 'link') {
-      await act(async () => {
+    const visitLink = () =>
+      act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Visit linked list' }));
       });
-    }
+    if (arrival === 'link') await visitLink();
     expect.soft(main().textContent).toContain('Requested list');
     expect.soft(localStorage.getItem(storageKey)).toBe('true');
     if (arrival === 'link') {
+      const visitKey = router.state.location.key;
+      await visitLink();
+      expect(router.state.location.key).toBe(visitKey);
       await act(() => router.navigate(-1));
       expect(main().textContent).toContain('Ordinary index');
       expect(screen.queryByText('Requested list')).toBeNull();

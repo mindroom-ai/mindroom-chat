@@ -190,6 +190,34 @@ for (const [tab, label, query] of [
   });
 }
 
+test.describe('phone navigation commands', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Go Direct Messages reopens the phone drawer on the same URL', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await signIn(page, await register('direct'));
+    await page.goto('/direct/');
+
+    const topBar = page.locator('[data-phone-top-bar]');
+    const menu = topBar.getByRole('button', { name: 'Navigation', exact: true });
+    const drawer = page.locator('#phone-nav-drawer');
+    const list = drawer.getByRole('navigation', { name: 'Direct Messages', exact: true });
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(list).toBeVisible();
+    await menu.tap();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawer).not.toHaveAttribute('data-open');
+
+    await topBar.getByRole('button', { name: 'Find anything', exact: true }).tap();
+    await findRow(page, 'Go Direct Messages', 'go-direct');
+    await page.keyboard.press('Enter');
+    await expect(palette(page)).toHaveCount(0);
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(list).toBeVisible();
+    await expect(page).toHaveURL(/\/direct\/$/);
+  });
+});
+
 test('a room command', async ({ page }) => {
   test.setTimeout(120_000);
   const user = await register('room');
