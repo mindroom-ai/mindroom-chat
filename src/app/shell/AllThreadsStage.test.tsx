@@ -11,11 +11,11 @@ import {
   RouterProvider,
   type NavigateOptions,
 } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { phoneNavSectionRootAtom } from '../navigation/phoneNavDrawer';
+import { phoneNavDrawerClosedState, phoneNavSectionRootAtom } from '../navigation/phoneNavDrawer';
 import {
   createLiveBackSwipeScene,
   isLiveHandoffActive,
@@ -23,14 +23,20 @@ import {
   PHONE_STAGE,
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
-import { DESTINATION_RETURN_STATE, useHistoryStackRecorder } from '../routes/historyStack';
-import { ACTIVITY_PATH, HOME_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
+import { getDesktopPageNavCollapsedStorageKey } from '../preferences/accountStorageKeys';
+import {
+  DESTINATION_RETURN_STATE,
+  OPENED_FROM_OUTSIDE_STATE,
+  useHistoryStackRecorder,
+} from '../routes/historyStack';
+import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import {
   withRoomThreadExitTargetState,
   withPendingThreadOriginState,
   type RoomThreadExitTarget,
 } from '../routes/roomNavigateState';
 import { runShortcut } from '../shortcuts/useShortcut';
+import { NavigationProvider } from '../sidebar/Navigation';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { AllThreadsHeader } from '../threads/all/AllThreadsHeader';
 import { useIsAllThreadsPassive } from '../threads/all/allThreadsPassiveContext';
@@ -253,6 +259,67 @@ it('returns from the linked Saved list to the ordinary Activity index', async ()
   expect(main().textContent).toContain('Activity empty');
   expect(main().textContent).not.toContain('Activity list');
 });
+
+it.each([
+  [HOME_PATH, '', 'link'],
+  [DIRECT_PATH, '', 'cold'],
+  [ACTIVITY_PATH, '?tab=saved', 'link'],
+  [ACTIVITY_PATH, '?tab=reminders', 'cold'],
+] as const)(
+  'shows the collapsed desktop %s%s list for a %s arrival without saving expansion',
+  async (indexPath, search, arrival) => {
+    const userId = '@test:example.org';
+    const storageKey = getDesktopPageNavCollapsedStorageKey(userId);
+    localStorage.setItem(storageKey, 'true');
+    onTestFinished(() => localStorage.removeItem(storageKey));
+    const client = { ...mx, getUserId: () => userId } as MatrixClient;
+    function Section() {
+      useHistoryStackRecorder(undefined);
+      return (
+        <NavigationProvider>
+          <SectionPage indexPath={indexPath} nav={<nav>Requested list</nav>} />
+        </NavigationProvider>
+      );
+    }
+    const router = createMemoryRouter(
+      createRoutesFromElements(
+        <Route path={indexPath} element={<Section />}>
+          <Route index element={<SectionIndex page={<p>Ordinary index</p>} />} />
+        </Route>
+      ),
+      {
+        initialEntries: [
+          arrival === 'cold'
+            ? {
+                pathname: indexPath,
+                search,
+                state: { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState },
+              }
+            : indexPath,
+        ],
+      }
+    );
+    render(
+      <Provider store={createStore()}>
+        <MatrixClientProvider value={client}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <RouterProvider router={router} />
+          </ScreenSizeProvider>
+        </MatrixClientProvider>
+      </Provider>
+    );
+    if (arrival === 'link') {
+      await act(() => router.navigate(`${indexPath}${search}`, { state: DESTINATION_RETURN_STATE }));
+    }
+    expect.soft(main().textContent).toContain('Requested list');
+    expect.soft(localStorage.getItem(storageKey)).toBe('true');
+    if (arrival === 'link') {
+      await act(() => router.navigate(-1));
+      expect(main().textContent).toContain('Ordinary index');
+      expect(screen.queryByText('Requested list')).toBeNull();
+    }
+  }
+);
 
 it('ignores another account’s room shortcut after going back to All threads', async () => {
   const { navigate, step, router } = mountStage(homeRoom, ScreenSize.Desktop);

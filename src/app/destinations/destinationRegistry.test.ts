@@ -2,7 +2,7 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
 import { SETTINGS, SETTINGS_PAGES, type SettingsContext } from '../preferences/settingsRegistry';
-import { ROOM_SETTING_SECTIONS } from '../preferences/roomSettingDefinitions';
+import { ROOM_SETTING_SECTIONS, RoomSettingsPage } from '../preferences/roomSettingDefinitions';
 import { CONNECTIONS_VIEWS, isConnectionsHandoff } from '../routes/pathUtils';
 import { stepsOf } from '../tour/tourSteps';
 import {
@@ -63,6 +63,13 @@ describe('shared UI destinations', () => {
         params,
       });
     });
+  });
+
+  it('registers every room settings page', () => {
+    for (const page of Object.values(RoomSettingsPage)) {
+      const id = `room/settings/${page}`;
+      expect(resolveDestination(id)).toMatchObject({ ok: true, id });
+    }
   });
 
   it('accepts exactly the live steps for the requested tour length', () => {

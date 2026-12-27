@@ -4,9 +4,11 @@ import { EventEmitter } from 'events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { ClientEvent, SyncState } from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useDestinationNavigator } from '../navigation/destinationContext';
 import { PHONE_SLIDE_OUT_MS, phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { tourAtom } from '../navigation/tourState';
 import { MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE } from '../preferences/accountSettings';
@@ -88,6 +90,7 @@ const show = (
     phone = false,
     withNewVersion = false,
     store = createStore(),
+    children,
   }: {
     /** The page's store, which keeps the accounts that answered for the life of the page. */
     store?: ReturnType<typeof createStore>;
@@ -97,6 +100,7 @@ const show = (
     list?: boolean;
     phone?: boolean;
     withNewVersion?: boolean;
+    children?: ReactNode;
   } = {}
 ) => {
   vi.mocked(useMatrixClient).mockReturnValue(
@@ -123,6 +127,7 @@ const show = (
         <ClientConfigProvider value={config}>
           {withNewVersion && <NewVersionNotice />}
           <TourOffer />
+          {children}
         </ClientConfigProvider>
       </DestinationTestProvider>
     </Provider>
@@ -282,6 +287,41 @@ describe('TourOffer', () => {
     expect(card(page)).toBeNull();
     expect(alice.setAccountData).toHaveBeenCalledOnce();
   });
+
+  it.each(['link', 'agent'] as const)(
+    'does not answer onboarding when a %s opens the tour',
+    async (entry) => {
+      function OpenTour() {
+        const { open, openHref } = useDestinationNavigator();
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              if (entry === 'link') openHref('mindroom://ui/dialog/tour?level=quick');
+              else
+                open({
+                  destination: 'dialog/tour',
+                  params: { level: 'quick' },
+                  initiator: 'agent',
+                  senderAgentUserId: '@agent:example.org',
+                });
+            }}
+          >
+            Present tour
+          </button>
+        );
+      }
+      const alice = account(ALICE);
+      const { store, page, completeSync } = show(alice, { synced: false, children: <OpenTour /> });
+      fireEvent.click(screen.getByRole('button', { name: 'Present tour' }));
+      expect(store.get(tourAtom)?.level).toBe('quick');
+      completeSync();
+      await settle();
+      expect(alice.setAccountData).not.toHaveBeenCalled();
+      act(() => store.set(tourAtom, undefined));
+      expect(card(page)).toBeTruthy();
+    }
+  );
 
   it('stores an answer given before the client has synced with its server only once it has, over what the sync brought', async () => {
     const alice = account(ALICE);
