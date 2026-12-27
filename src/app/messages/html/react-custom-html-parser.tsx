@@ -456,9 +456,16 @@ const stripLinkTextBidi = (nodes: ChildNode[]): void => {
   });
 };
 
-const hasAncestor = (node: ChildNode, names: string[]): boolean => {
+const hasAncestor = (
+  node: ChildNode,
+  match: string[] | ((element: Element) => boolean)
+): boolean => {
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if (isTag(parent) && names.includes(parent.name)) return true;
+    if (
+      isTag(parent) &&
+      (typeof match === 'function' ? match(parent) : match.includes(parent.name))
+    )
+      return true;
   }
   return false;
 };
@@ -516,13 +523,6 @@ type ReactCustomHtmlParserParams = {
 /** A `<span>` or `<div>` with `data-mx-maths`, which the MindRoom renderers typeset with KaTeX. */
 const isMatrixMath = (name: string, attribs: Record<string, string>): boolean =>
   (name === 'span' || name === 'div') && typeof attribs['data-mx-maths'] === 'string';
-
-const hasMatrixMathAncestor = (node: ChildNode): boolean => {
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    if (isTag(parent) && isMatrixMath(parent.name, parent.attribs)) return true;
-  }
-  return false;
-};
 
 /** The MindRoom rendering of an element, if it has one; Matrix math typesets once KaTeX loads. */
 const renderCustomElement = (
@@ -596,7 +596,11 @@ export const getReactCustomHtmlParser = (
             {renderTextWithLatex(domNode.data, {
               linkify: !linked,
               matrixReferences:
-                !linked && !hasMatrixMathAncestor(domNode) ? matrixReferences : undefined,
+                !linked &&
+                matrixReferences &&
+                !hasAncestor(domNode, (parent) => isMatrixMath(parent.name, parent.attribs))
+                  ? matrixReferences
+                  : undefined,
               linkifyOpts: params.linkifyOpts,
               highlightRegex: params.highlightRegex,
               noninteractive: params.noninteractive,

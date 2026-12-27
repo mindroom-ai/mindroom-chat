@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
-import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getMatrixToRoom, getMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { renderTextWithLatex } from './react-custom-html-parser';
@@ -69,7 +76,11 @@ const rooms = (destination = TARGET, lazyLoadMembers = false) => {
   return { client, target };
 };
 
-const renderProse = (text: string, roomId = SOURCE, { client } = rooms()) => {
+const renderProse = (
+  text: string,
+  roomId = SOURCE,
+  { client }: Pick<ReturnType<typeof rooms>, 'client'> = rooms()
+) => {
   const { container } = render(renderTextWithLatex(text, { matrixReferences: { client, roomId } }));
   const links = [...container.querySelectorAll('a')];
   return { container, links, hrefs: links.map((link) => link.getAttribute('href')) };
@@ -205,9 +216,59 @@ describe('raw Matrix references in prose', () => {
     assertNeutral();
   });
 
+  it('updates a mounted room and bare event reference as local sync brings them in', async () => {
+    const client = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(TARGET, client, ME);
+    room.name = 'Orchard';
+    client.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+    room.updateMyMembership(KnownMembership.Join);
+    const raw = `${TARGET} and ${MESSAGE}`;
+    const { container } = renderProse(raw, TARGET, { client });
+    const hrefs = () => [...container.querySelectorAll('a')].map((link) => link.href);
+    expect(container.textContent).toBe(raw);
+    act(() => {
+      client.store.storeRoom(room);
+      client.emit(ClientEvent.Room, room);
+    });
+    expect(hrefs()).toEqual([getMatrixToRoom(TARGET)]);
+    const message = new MatrixEvent({
+      room_id: TARGET,
+      event_id: MESSAGE,
+      sender: SENDER,
+      origin_server_ts: 42,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Water the trees' },
+    });
+    let registered = false;
+    room.on(RoomEvent.KnownEventsChanged, () => {
+      registered = true;
+    });
+    await act(() => room.addLiveEvents([message], { addToState: false }));
+    expect(registered).toBe(false);
+    expect(hrefs()).toEqual([getMatrixToRoom(TARGET), getMatrixToRoomEvent(TARGET, MESSAGE)]);
+    act(() => room.updateMyMembership(KnownMembership.Leave));
+    expect(container.textContent).toBe(raw);
+  });
+
+  it.each(['...', '\u2026', '\u2013then', '\u2014then'])(
+    'ends known standalone references before prose punctuation %s',
+    (suffix) => {
+      const { hrefs, container } = renderProse(`${TARGET}${suffix} ${MESSAGE}${suffix}`, TARGET);
+      expect(hrefs).toEqual([getMatrixToRoom(TARGET), getMatrixToRoomEvent(TARGET, MESSAGE)]);
+      expect(container.textContent?.split(suffix)).toHaveLength(3);
+    }
+  );
+
+  it('does not reinterpret a malformed explicit destination as the source room', () => {
+    const raw = `${MESSAGE} (room ${TARGET}/path), ${MESSAGE} (room ${TARGET} without a close`;
+    const { container, hrefs } = renderProse(raw, TARGET);
+    expect(hrefs).toEqual([]);
+    expect(container.textContent).toBe(raw);
+  });
+
   it('does not recognize prefixes of malformed tokens or IDs inside a URL', () => {
     const url = `https://example.net/(${TARGET})`;
-    const text = `${TARGET}:oops ${TARGET}tail ${TARGET}/path x${TARGET} ${MESSAGE}:extra ${url}`;
+    const text = `${TARGET}:oops ${TARGET}tail ${TARGET}/path ${TARGET}...invalid x${TARGET} ${MESSAGE}:extra ${url}`;
     const { container, links } = renderProse(text, TARGET);
     expect(links).toHaveLength(1);
     expect(links[0]?.getAttribute('data-mention-id')).toBeNull();

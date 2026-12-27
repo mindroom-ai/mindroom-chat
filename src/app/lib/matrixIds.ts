@@ -12,7 +12,7 @@ const SERVER_NAME = new RegExp(`^${MATRIX_SERVER_NAME_PATTERN}$`);
 
 export const isUserId = (id: unknown): boolean => typeof id === 'string' && USER_ID.test(id);
 
-export const isStrictMatrixServerName = (server: string): boolean => {
+const isStrictMatrixServerName = (server: string): boolean => {
   const match = SERVER_NAME.exec(server);
   if (!match) return false;
   const [, host, port] = match;
@@ -21,13 +21,23 @@ export const isStrictMatrixServerName = (server: string): boolean => {
   return !/^\d+(?:\.\d+){3}$/.test(host) || host.split('.').every((part) => Number(part) <= 255);
 };
 
+const encoder = new TextEncoder();
+
+/** Checks length and any server part after the caller has checked the identifier's shape. */
+export const hasValidMatrixIdLengthAndServer = (id: string): boolean => {
+  const colon = id.indexOf(':');
+  return (
+    encoder.encode(id).length <= 255 &&
+    (colon === -1 || isStrictMatrixServerName(id.slice(colon + 1)))
+  );
+};
+
 /** Validates a user ID at a trust boundary, including its Matrix server name (not a URL). */
 export const isStrictMatrixUserId = (id: unknown): boolean =>
   typeof id === 'string' &&
   isUserId(id) &&
   !ASCII_CONTROL_CHARS.test(id) &&
-  new TextEncoder().encode(id).length <= 255 &&
-  isStrictMatrixServerName(id.slice(id.indexOf(':') + 1));
+  hasValidMatrixIdLengthAndServer(id);
 
 export const isRoomId = (id: unknown): boolean => typeof id === 'string' && ROOM_ID.test(id);
 export const isRoomAlias = (id: unknown): boolean => typeof id === 'string' && ROOM_ALIAS.test(id);

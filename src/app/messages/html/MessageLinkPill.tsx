@@ -1,23 +1,9 @@
-import {
-  useContext,
-  useEffect,
-  type ComponentPropsWithoutRef,
-  type MouseEventHandler,
-} from 'react';
-import {
-  MatrixEventEvent,
-  RoomEvent,
-  RoomStateEvent,
-  type MatrixClient,
-  type MatrixEvent,
-  type Room,
-  type Thread,
-} from 'matrix-js-sdk';
+import { useContext, type ComponentPropsWithoutRef, type MouseEventHandler } from 'react';
+import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { Avatar, Icon, Icons, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { UserAvatar } from '../../avatars/UserAvatar';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { getCanonicalAliasRoomId } from '../../matrix/matrix';
@@ -41,7 +27,6 @@ import {
   getRootThreadBundle,
 } from '../../event-store/threads/threadBundledPreviews';
 import { useThreadSummaryStateMap } from '../../event-store/threads/threadSummaryState';
-import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { settingsAtom } from '../../preferences/settings';
@@ -49,6 +34,7 @@ import { revealDirectionControls } from '../../ui/directional';
 import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import * as css from '../../rich-text/CustomHtml.css';
 import { Time } from '../Time';
+import { useLocalEventReference } from '../useLocalEventReference';
 
 /** Props for a mention link: it opens in a new tab unless the click handler handles it. */
 export const NEW_TAB_LINK = { rel: 'noreferrer noopener', target: '_blank' } as const;
@@ -306,52 +292,8 @@ export function RawMatrixReference({
   raw: string;
   anchorProps: LinkProps;
 }) {
-  const [, refresh] = useForceUpdate();
-  const room = client.getRoom?.(roomId);
-  const joined = !!room && isJoinedRoom(room) && !!room.name?.trim() && room.name !== roomId;
-  const thread = joined && eventId ? room.getThread?.(eventId) : undefined;
-  const event =
-    joined && eventId ? (room.findEventById?.(eventId) ?? thread?.rootEvent) : undefined;
-  useEffect(() => {
-    if (!room?.on) return undefined;
-    const redacted = (redaction: MatrixEvent) => {
-      if (redaction.getAssociatedId() === eventId) refresh();
-    };
-    const changed = (_room: Room, ids: readonly string[]) => {
-      if (eventId && ids.includes(eventId)) refresh();
-    };
-    room.on(RoomEvent.MyMembership, refresh);
-    room.on(RoomEvent.Name, refresh);
-    if (eventId) {
-      room.on(RoomEvent.KnownEventsChanged, changed);
-      room.on(RoomEvent.Redaction, redacted);
-      room.on(RoomStateEvent.Update, refresh);
-    }
-    return () => {
-      room.off(RoomEvent.MyMembership, refresh);
-      room.off(RoomEvent.Name, refresh);
-      if (eventId) {
-        room.off(RoomEvent.KnownEventsChanged, changed);
-        room.off(RoomEvent.Redaction, redacted);
-        room.off(RoomStateEvent.Update, refresh);
-      }
-    };
-  }, [room, eventId, refresh]);
-  useEffect(() => {
-    if (!event) return undefined;
-    // Cache hydration can redact this instance in place without a room-level redaction.
-    let active = true;
-    const redacted = () =>
-      queueMicrotask(() => {
-        if (active) refresh();
-      });
-    event.on(MatrixEventEvent.BeforeRedaction, redacted);
-    return () => {
-      active = false;
-      event.off(MatrixEventEvent.BeforeRedaction, redacted);
-    };
-  }, [event, refresh]);
-  if (!joined) return raw;
+  const { room, event, thread } = useLocalEventReference(client, roomId, eventId, true);
+  if (!room?.name?.trim() || room.name === roomId) return raw;
   if (!eventId)
     return (
       <RoomLinkPill

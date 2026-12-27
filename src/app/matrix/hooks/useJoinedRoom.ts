@@ -20,21 +20,21 @@ export const useJoinedRoom = (
   const [, refresh] = useForceUpdate();
 
   useEffect(() => {
-    if (!mx || !roomId) return undefined;
+    if (!mx?.on || !roomId) return undefined;
     const onMembership = (changedRoom: Room) => {
       if (changedRoom.roomId === roomId) refresh();
     };
     mx.on(RoomEvent.MyMembership, onMembership);
     mx.on(ClientEvent.Room, onMembership);
     return () => {
-      mx.removeListener(RoomEvent.MyMembership, onMembership);
-      mx.removeListener(ClientEvent.Room, onMembership);
+      mx.removeListener?.(RoomEvent.MyMembership, onMembership);
+      mx.removeListener?.(ClientEvent.Room, onMembership);
     };
   }, [mx, refresh, roomId]);
 
   if (!mx || !roomId) return undefined;
-  const candidate = mx.getRoom(roomId);
-  return candidate && matchesEnum(candidate.getMyMembership(), KnownMembership.Join)
+  const candidate = mx.getRoom?.(roomId);
+  return candidate && matchesEnum(candidate.getMyMembership?.(), KnownMembership.Join)
     ? candidate
     : undefined;
 };

@@ -201,6 +201,7 @@ describe('links to messages', () => {
     const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
     const room = new Room(ROOM_ID, sdk, STARTER_ID);
     room.name = 'Harbor operations';
+    sdk.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
     sdk.store.storeRoom(room);
     room.updateMyMembership(KnownMembership.Join);
     const message = new MatrixEvent({
@@ -210,6 +211,7 @@ describe('links to messages', () => {
     });
     room.addKnownEvent(message);
     const baseline = message.listenerCount(MatrixEventEvent.BeforeRedaction);
+    const membershipListeners = sdk.listenerCount(RoomEvent.MyMembership);
     const raw = `${EXACT_ID} (room ${ROOM_ID})`;
     const tree = render(
       renderTextWithLatex(raw, { matrixReferences: { client: sdk, roomId: ROOM_ID } })
@@ -244,7 +246,8 @@ describe('links to messages', () => {
     expect(textOf(tree)).toBe(raw);
     act(() => tree.unmount());
     renderer = undefined;
-    expect(room.listenerCount(RoomEvent.MyMembership)).toBe(0);
+    expect(sdk.listenerCount(RoomEvent.MyMembership)).toBe(membershipListeners);
+    expect(room.listenerCount(RoomEvent.RedactionCancelled)).toBe(0);
     expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
     expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
     expect(message.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(baseline);

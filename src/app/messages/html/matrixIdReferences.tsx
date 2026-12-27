@@ -1,6 +1,6 @@
 import { Fragment, type JSX, type MouseEventHandler } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { isStrictMatrixServerName, MATRIX_SERVER_NAME_PATTERN } from '../../lib/matrixIds';
+import { hasValidMatrixIdLengthAndServer, MATRIX_SERVER_NAME_PATTERN } from '../../lib/matrixIds';
 import { makeMentionCustomProps, RawMatrixReference } from './MessageLinkPill';
 import { RoomMention } from './HtmlBlocks.css';
 import { ROOM_TOKEN } from './roomMentions';
@@ -18,22 +18,13 @@ type StyledText = (string | JSX.Element)[];
 const LOCALPART = /[^:\s\u0000-\u001f\u007f\uD800-\uDFFF]{1,252}/u.source;
 const ROOM = `!(?:${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}|[A-Za-z0-9_-]{43})`;
 const EVENT = String.raw`\$(?:${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}|[A-Za-z0-9_-]{16,254})`;
-const TOKEN_END = String.raw`(?=$|[\s)\]}"'”’!?、。！？،؛؟]|[.,;:](?=$|[\s)\]}"'”’]))`;
+const TOKEN_END = String.raw`(?=$|[\s)\]}"'”’!?、。！？،؛？\u2013\u2014\u2026]|(?:\.\.\.|[.,;:])(?=$|[\s)\]}"'”’]))`;
 // A pair ends at its closing parenthesis, regardless of what follows.
-const PAIR = String.raw`\s*\(\s*[Rr][Oo][Oo][Mm]\s+(?<target>${ROOM})\s*\)`;
+const PAIR_START = String.raw`\s*\(\s*[Rr][Oo][Oo][Mm]\s+`;
+const PAIR = String.raw`${PAIR_START}(?:(?<target>${ROOM})\s*\)|(?<malformed>![^\s)]{0,254}))`;
 const REFERENCES = String.raw`(?<![^\s([{"'“‘])(?:(?<event>${EVENT})(?:${PAIR}|${TOKEN_END})|(?<room>${ROOM})${TOKEN_END})`;
 const WITH_REFERENCES = new RegExp(REFERENCES, 'gu');
 const WITH_ROOM_MENTIONS = new RegExp(`${REFERENCES}|${ROOM_TOKEN.source}`, 'gu');
-const encoder = new TextEncoder();
-
-const validId = (id: string) => {
-  const colon = id.indexOf(':');
-  return (
-    encoder.encode(id).length <= 255 &&
-    (colon === -1 || isStrictMatrixServerName(id.slice(colon + 1)))
-  );
-};
-
 /** One pass over each prose span. URLs, code and math are handled by the caller. */
 export const renderProse = (
   source: string,
@@ -48,18 +39,23 @@ export const renderProse = (
   const contextStart = Math.max(0, start - 1);
   const parts: StyledText = [];
   let cursor = start;
-  for (const match of source.slice(contextStart, end + 2).matchAll(pattern)) {
+  for (const match of source.slice(contextStart, end + 4).matchAll(pattern)) {
     const raw = match[0];
     const index = contextStart + match.index;
     const next = index + raw.length;
     if (index < start || next > end) continue;
-    const { event, target, room } = match.groups ?? {};
+    const { event, target, room, malformed } = match.groups ?? {};
+    // Never route to the source room if the text explicitly names an invalid destination.
+    if (malformed) continue;
     const destination = target ?? room ?? context?.roomId;
     const pill = raw.startsWith('@') ? (
       <span className={RoomMention} data-room-mention="" dir="ltr">
         {renderText(raw)}
       </span>
-    ) : context && destination && validId(destination) && (!event || validId(event)) ? (
+    ) : context &&
+      destination &&
+      hasValidMatrixIdLengthAndServer(destination) &&
+      (!event || hasValidMatrixIdLengthAndServer(event)) ? (
       <RawMatrixReference
         client={context.client}
         viewedRoomId={context.roomId}
