@@ -3,6 +3,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { color } from 'folds';
 import { createClient, KnownMembership, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { createElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomTransport } from '../../computer/mindroomTransport';
@@ -85,7 +86,7 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
         createElement(
           ClientConfigProvider,
           { value: { mindroom: { computers: { apiUrl: origin } } } },
-          approval ? createElement(RecallFeature) : null,
+          approval ? createElement(MemoryRouter, null, createElement(RecallFeature)) : null,
           createElement(RecallSettings)
         )
       )
