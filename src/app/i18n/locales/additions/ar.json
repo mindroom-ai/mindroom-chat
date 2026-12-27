@@ -1009,6 +1009,8 @@
       "options": "خيارات الرسائل المباشرة"
     },
     "spaceNav": {
+      "openingPage": "فتح المساحة على",
+      "resumeOpeningPage": "استئناف من حيث توقفت",
       "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
       "allThreadsIn": "كل سلاسل الرسائل في ⁨{{name}}⁩",
       "overview": "نظرة عامة",

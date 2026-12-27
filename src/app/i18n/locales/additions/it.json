@@ -961,6 +961,8 @@
       "options": "Opzioni dei messaggi diretti"
     },
     "spaceNav": {
+      "openingPage": "Apri lo spazio su",
+      "resumeOpeningPage": "Riprendi da dove avevo lasciato",
       "toggleSpaceRooms": "Mostra o nascondi le stanze in {{name}}",
       "allThreadsIn": "Tutte le discussioni in {{name}}",
       "overview": "Panoramica",

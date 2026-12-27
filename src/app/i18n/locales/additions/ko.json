@@ -929,6 +929,8 @@
       "options": "다이렉트 메시지 옵션"
     },
     "spaceNav": {
+      "openingPage": "스페이스를 열 때 표시",
+      "resumeOpeningPage": "마지막으로 보던 곳에서 이어 보기",
       "toggleSpaceRooms": "{{name}}의 방 펼치기 또는 접기",
       "allThreadsIn": "{{name}}의 모든 스레드",
       "overview": "개요",

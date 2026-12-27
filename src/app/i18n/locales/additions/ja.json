@@ -929,6 +929,8 @@
       "options": "ダイレクトメッセージのオプション"
     },
     "spaceNav": {
+      "openingPage": "スペースを開いたときに表示",
+      "resumeOpeningPage": "前回の続きから",
       "toggleSpaceRooms": "{{name}} のルームを表示・非表示",
       "allThreadsIn": "{{name}} のすべてのスレッド",
       "overview": "概要",
