@@ -1,9 +1,7 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
 import { ErrorCode } from '../../matrix/cs-errorcode';
-import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
-import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
+import { getRoomStatePermissions, getStateEvent } from '../../matrix/room';
 import { PackContent, PackImage, PackMeta } from '../custom/types';
 import {
   addEmoticonToPackContent,
@@ -14,19 +12,11 @@ import {
   packsHaveShortcode,
   ShortcodeTakenError,
 } from '../custom/utils';
-import { getStateEvent } from '../../matrix/room';
 
 /** Whether the user's power level allows adding to the room's emoji packs. */
 export const canAddServerEmoji = (mx: MatrixClient, room: Room): boolean => {
-  const createEvent = getStateEvent(room, StateEvent.RoomCreate);
-  if (!createEvent) return false;
-  const powerLevels = getPowersLevelFromMatrixEvent(
-    getStateEvent(room, StateEvent.RoomPowerLevels)
-  );
-  return getRoomPermissionsAPI(getRoomCreators(createEvent), powerLevels).stateEvent(
-    StateEvent.PoniesRoomEmotes,
-    mx.getSafeUserId()
-  );
+  if (!getStateEvent(room, StateEvent.RoomCreate)) return false;
+  return getRoomStatePermissions(room).stateEvent(StateEvent.PoniesRoomEmotes, mx.getSafeUserId());
 };
 
 /** The pack as the server has it; `undefined` when the room has no pack at that state key. */

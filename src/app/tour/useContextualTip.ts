@@ -7,12 +7,9 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { useAccountData } from '../matrix/hooks/useAccountData';
 import { useSetAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { getPowersLevelFromMatrixEvent } from '../matrix/hooks/usePowerLevels';
-import { getRoomCreators } from '../matrix/hooks/useRoomCreators';
-import { getRoomPermissionsAPI } from '../matrix/hooks/useRoomPermissions';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { useStateEventCallback } from '../matrix/hooks/useStateEventCallback';
-import { getStateEvent } from '../matrix/room';
+import { getRoomStatePermissions } from '../matrix/room';
 import { createSessionId } from '../matrix/session/sessions';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../matrix/state/roomList';
@@ -85,15 +82,7 @@ export function useContextualTip(): ContextualTipState {
     (roomId: string): boolean => {
       const room = mx.getRoom(roomId);
       if (!room) return false;
-      const createEvent = getStateEvent(room, StateEvent.RoomCreate);
-      const creators = createEvent ? getRoomCreators(createEvent) : new Set<string>();
-      const powerLevels = getPowersLevelFromMatrixEvent(
-        getStateEvent(room, StateEvent.RoomPowerLevels)
-      );
-      return getRoomPermissionsAPI(creators, powerLevels).stateEvent(
-        MINDROOM_THREAD_TAGS_EVENT,
-        myUserId
-      );
+      return getRoomStatePermissions(room).stateEvent(MINDROOM_THREAD_TAGS_EVENT, myUserId);
     },
     [mx, myUserId]
   );
