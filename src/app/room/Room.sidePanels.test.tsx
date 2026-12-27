@@ -637,18 +637,18 @@ describe('the side panels of a room', () => {
     state.inView = <ChatUiActionButton event={makeUiEvent(request)} />;
     await renderRoom();
     await open('computer');
-    const members = () => screen.getByRole('button', { name: 'Members', exact: true });
+    const members = () => screen.getByRole('button', { name: 'Members' });
     const reason = 'Finish controlling the computer, then try again.';
     expect(members().hasAttribute('disabled')).toBe(false);
     expect(screen.queryByText(reason)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Take control', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
     expect(members().hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('note').textContent).toBe(reason);
     await agentRequest(request.action, { panel: request.panel });
     expect(shown()).toEqual(['computer']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Release control', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Release control' }));
     expect(members().hasAttribute('disabled')).toBe(false);
     expect(screen.queryByText(reason)).toBeNull();
     fireEvent.click(members());
