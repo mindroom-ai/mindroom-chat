@@ -2537,28 +2537,43 @@ it.each([
   }
 );
 
-it.each(['arrow', 'hover'] as const)(
-  'keeps a selected history thread in place after %s when the server adds no hits',
-  async (method) => {
+it.each([
+  { method: 'arrow', promoted: true, serverHit: false },
+  { method: 'hover', promoted: true, serverHit: false },
+  { method: 'arrow', promoted: true, serverHit: true },
+  { method: 'hover', promoted: true, serverHit: true },
+  { method: 'arrow', promoted: false, serverHit: true },
+] as const)(
+  'keeps the selected row after $method (promoted title: $promoted, server hit: $serverHit)',
+  async ({ method, promoted, serverHit }) => {
     vi.useFakeTimers();
     try {
       const title = historyTitle(1, 'Cam conf sheet');
       const reply = { ...downloadedHit(1), snippet: 'Camera configuration is ready' };
-      const props = { useRecall: paletteHistory([title], [reply]) };
+      const hit = messageHit(2);
+      const late = {
+        ...hit,
+        snippet: 'Begin camera configuration now',
+        recallRank: { key: hit.id, ts: hit.timestamp, tier: 5, score: 0, start: 0 },
+      };
+      const props = { useRecall: paletteHistory(promoted ? [title] : [], [reply]) };
       setMessages({ status: 'loading' });
       const view = renderPalette(props);
       await type(view, 'camera configuration');
       await act(async () => vi.advanceTimersByTimeAsync(600));
       const before = optionIds(view);
-      await chooseHistoryRow(view, title.id, method);
+      expect(before).toEqual(
+        promoted ? [reply.id, 'search-page', title.id] : [reply.id, 'search-page']
+      );
+      const selected = promoted ? title : reply;
+      await chooseHistoryRow(view, selected.id, method);
 
-      setMessages({ status: 'done' });
+      setMessages({ status: 'done', items: serverHit ? [late] : [] });
       await act(async () => view.update(paletteElement(props)));
-      expect(optionIds(view)).toEqual(before);
-      expect(before).toEqual([reply.id, 'search-page', title.id]);
-      expect(selectedId(view)).toBe(title.id);
+      expect(optionIds(view)).toEqual(promoted ? before : [reply.id, late.id, 'search-page']);
+      expect(selectedId(view)).toBe(selected.id);
       await press(view, 'Enter');
-      expect(title.openRecall).toHaveBeenCalledOnce();
+      expect(selected.openRecall).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

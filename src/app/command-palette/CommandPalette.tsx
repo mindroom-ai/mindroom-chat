@@ -427,7 +427,7 @@ export function CommandPalette({
       'messages',
       [...ranked.values()].sort(compareHits),
       getCommandPaletteSectionLimit('messages', tab),
-      !cursor.interacted || !snapshot.settled
+      !cursor.interacted || (!snapshot.settled && !(messagesFirst && orders.threads?.length))
     );
     const notes = messageNotes(messages, parsed, recall, items.length, complete, t);
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
