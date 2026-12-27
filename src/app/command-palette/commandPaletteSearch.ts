@@ -298,7 +298,7 @@ const scoreRow = <T>(
   index: number,
   words: readonly string[],
   phrase: string | undefined,
-  minShortenedLength: number
+  shortest: readonly number[]
 ): Scored<T> | undefined => {
   const phraseMatch = (match: Found): Scored<T> => ({
     item,
@@ -319,10 +319,10 @@ const scoreRow = <T>(
   }
   const found: Found[] = [];
   let usedShortened = false;
-  for (const word of words) {
+  for (const [i, word] of words.entries()) {
     let best = findBest(word, texts);
-    if (!best && shortened && minShortenedLength) {
-      const match = matchShortenedWord(word, shortened.prepared, minShortenedLength);
+    if (!best && shortened && shortest[i]) {
+      const match = matchShortenedWord(word, shortened.prepared, shortest[i]);
       if (match) {
         usedShortened = true;
         best = { text: shortened, ...match };
@@ -417,7 +417,10 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   }
 
   const phrase = words.length > 1 ? words.join(' ') : undefined;
-  const minShortenedLength = literal.strict ? 0 : phrase ? 3 : 4;
+  // One title word cannot stand for a typed word that history search splits, such as `follow-up`.
+  const shortest = words.map((word) =>
+    literal.strict || parseRecallQuery(word).terms.length > 1 ? 0 : phrase ? 3 : 4
+  );
   const phraseQuery = literal.strict ? { ...literal, required: [] } : literal;
   // Only what a row is called by leads, so a room's name does not lift every thread in it.
   const phraseTier = ({ context, weight, written, prepared }: RowText) => {
@@ -433,7 +436,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
       !row.texts.some(({ written, prepared }) => recallTextTier(literal, written ?? prepared.text))
     )
       return;
-    const result = scoreRow(row, index, words, phrase, minShortenedLength);
+    const result = scoreRow(row, index, words, phrase, shortest);
     if (result) {
       result.phrase = result.shortened ? 0 : Math.max(...row.texts.map(phraseTier));
       scored.push(result);

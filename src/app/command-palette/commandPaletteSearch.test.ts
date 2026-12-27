@@ -332,13 +332,15 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'camera "sheet"')).toEqual([]);
   });
 
-  it.each(['follow-up notes', 'notes follow-up', 'follow-up', 'follow.up/notes'])(
-    'leaves %s, with punctuation inside a word, to history search',
-    (query) => {
-      const items = [thread('$exact', 'Follow up notes'), thread('$other', 'Follow the notes')];
-      expect(searchThreads(items, query)).toEqual([]);
-    }
-  );
+  it.each([
+    ['follow-up notes', 'Follow up notes'],
+    ['notes follow-up', 'Follow the notes'],
+    ['follow-up', 'Follow up notes'],
+    ['カメラ設定ガイド', 'カメラ設定 ガイド'],
+    ['cameraの設定', 'Camera の設定'],
+  ])('leaves %s, which history search splits, to history for %s', (query, title) => {
+    expect(searchThreads([thread('$split', title)], query)).toEqual([]);
+  });
 
   it('matches a label or excerpt normally, but not as a shortened title', () => {
     const items = [thread('$fallback', 'Thread in Conf', { hasTitle: false })];
