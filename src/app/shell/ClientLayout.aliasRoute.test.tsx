@@ -5,6 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
 import { JoinRule, KnownMembership, type Room } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import {
   createBrowserRouter,
   MemoryRouter,
@@ -530,7 +531,9 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const spaceId = '!space:example.org';
       const threadId = '$draft';
       const source = '/home/!room%3Aexample.org?threadId=%24draft#here';
-      const draft = [{ children: [{ text: 'Before opening settings' }] }];
+      const draft: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'Before opening settings' }] },
+      ];
       const space = {
         ...defaultRoom,
         roomId: spaceId,
