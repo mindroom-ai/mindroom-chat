@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
 import { EffortGlyph, effortBars } from './EffortGlyph';
+import { isDiscoveryError } from './modelController';
 import type { ModelInheritedEntry, ReasoningLevel } from './modelProtocol';
 import { ModelIcon } from './ModelIcon';
 import { useHasPersonalCodexUsage } from '../usage/personalCodexUsageAvailable';
@@ -129,8 +130,8 @@ export function ModelPicker({
         level: t(`mindroomUi.models.modelPicker.levels.${active}`),
       })
     : modelLabel;
-  // The controller's discovery errors have their own prefix; keep them in the menu only.
-  const failure = state.error?.startsWith('Model discovery ') ? undefined : state.error;
+  // A failed discovery shows in the menu only; the thread still runs the model it did.
+  const failure = isDiscoveryError(state.error) ? undefined : state.error;
   const status =
     failure ?? (state.pending ? t('mindroomUi.models.modelPicker.pending') : undefined);
   const label = [state.runtime && !state.selectionUnknown ? modelAndLevel : undefined, status]
