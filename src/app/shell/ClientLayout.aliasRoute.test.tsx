@@ -470,7 +470,14 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
           hasMindroomAgents: true,
           classic: false,
           powerLevels: parsePowerLevels({}),
-          panels: [{ id: 'members', open: false, destination: { id: 'room/panel/members' }, show }],
+          panels: [
+            {
+              id: 'members',
+              open: false,
+              destination: { id: 'room/panel/members' },
+              present: show,
+            },
+          ],
           request: (_id, showPanel) => showPanel(),
           computer: { agents: [], open: false, controlling: false, toggle: vi.fn(), show: vi.fn() },
           canvas: { enabled: false, inCall: false, loadContext: '', show: vi.fn() },
