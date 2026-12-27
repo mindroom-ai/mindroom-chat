@@ -70,6 +70,7 @@ import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceho
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { getPasteAttachmentFile } from '../../matrix/protocol/pasteAttachmentMarker';
 import {
+  isToolApprovalContent,
   MINDROOM_TOOL_APPROVAL_EVENT,
   parseToolApprovalContent,
 } from '../../matrix/protocol/toolApproval';
@@ -752,6 +753,23 @@ export const renderAgentMessageContent = (
   const richActions = !passive && fromMindroomAgent;
   const getMessageStateSuffix = () => getMessageStateSuffixRenderer(options);
 
+  const eventType = options.eventType ?? mEvent?.getType();
+  if (!passive && eventType && isToolApprovalContent(eventType, content)) {
+    const approval = fromMindroomAgent ? parseToolApprovalContent(eventType, content) : null;
+    if (approval) {
+      return (
+        <ToolApprovalCard
+          approval={approval}
+          roomId={options.roomId}
+          eventId={options.eventId}
+          threadId={options.threadId}
+          readOnly={options.readOnly}
+        />
+      );
+    }
+    if (eventType === MINDROOM_TOOL_APPROVAL_EVENT) return <BrokenContent />;
+  }
+
   const isTextMessage = matchesEnum(msgType, MsgType.Text);
   const isFileMessage = matchesEnum(msgType, MsgType.File);
   const canvasReceipt = !passive && isTextMessage ? readCanvasResponse(content) : undefined;
@@ -834,23 +852,6 @@ export const renderAgentMessageContent = (
         eventId={options.eventId ?? mEvent?.getId()}
         readOnly={options.readOnly}
       />
-    );
-  }
-
-  if (!passive && options.eventType === MINDROOM_TOOL_APPROVAL_EVENT) {
-    const approval = fromMindroomAgent
-      ? parseToolApprovalContent(options.eventType, content)
-      : null;
-    return approval ? (
-      <ToolApprovalCard
-        approval={approval}
-        roomId={options.roomId}
-        eventId={options.eventId}
-        threadId={options.threadId}
-        readOnly={options.readOnly}
-      />
-    ) : (
-      <BrokenContent />
     );
   }
 

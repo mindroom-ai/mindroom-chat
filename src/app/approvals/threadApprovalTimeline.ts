@@ -1,6 +1,10 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { ThreadApprovalRecord, isPendingApproval } from '../matrix/protocol/threadApprovalModel';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
+import {
+  isToolApprovalEvent,
+  MINDROOM_TOOL_APPROVAL_EVENT,
+  parseToolApprovalContent,
+} from '../matrix/protocol/toolApproval';
 
 export const planThreadApprovalTimeline = (
   records: readonly ThreadApprovalRecord[] | undefined,
@@ -24,8 +28,10 @@ export const planThreadApprovalTimeline = (
     if (
       id &&
       id !== threadId &&
-      event.getType() === MINDROOM_TOOL_APPROVAL_EVENT &&
-      !recordIds.has(id)
+      isToolApprovalEvent(event) &&
+      !recordIds.has(id) &&
+      (event.getType() === MINDROOM_TOOL_APPROVAL_EVENT ||
+        parseToolApprovalContent(event.getType(), event.getOriginalContent()))
     )
       hiddenEventIds.add(id);
   });
@@ -46,7 +52,7 @@ export const planThreadApprovalTimeline = (
     }
     const responseId = record.approval.responseEventId;
     const response = responseId ? loaded.get(responseId) : undefined;
-    if (response && response.getType() === 'm.room.message') {
+    if (response && response.getType() === 'm.room.message' && !isToolApprovalEvent(response)) {
       const group = historyByResponseId.get(responseId!) ?? [];
       group.push(record);
       historyByResponseId.set(responseId!, group);

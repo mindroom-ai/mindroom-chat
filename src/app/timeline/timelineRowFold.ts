@@ -41,7 +41,7 @@ const GROUP_MINUTES = 2;
  */
 const groupKind = (event: MatrixEvent): string => {
   const type = event.getType();
-  return getTimelineMessageKind(type) ? 'turn' : type;
+  return getTimelineMessageKind(event) ? 'turn' : type;
 };
 
 /**

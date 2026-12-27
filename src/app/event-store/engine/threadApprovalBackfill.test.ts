@@ -125,34 +125,58 @@ it('rejects without a connection, which is no history error but a wait for the c
 });
 
 describe('thread approval backfill', () => {
-  it('drains empty pages and repairs an old decision outside the visible timeline', async () => {
-    const { mx, scheduler } = setup();
-    const edit = {
-      ...original,
-      event_id: '$decision',
-      origin_server_ts: 2,
-      content: {
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
-        'm.new_content': { ...original.content, status: 'approved' },
-      },
-    };
-    const fetch = vi
-      .spyOn(mx, 'fetchRelations')
-      .mockResolvedValueOnce({ chunk: [], next_batch: 'next' })
-      .mockResolvedValueOnce({ chunk: [original] })
-      .mockResolvedValueOnce({ chunk: [edit] });
-    const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
-    expect(result.error).toBeUndefined();
-    expect(fetch.mock.calls.map((call) => [call[1], call[4]?.from])).toEqual([
-      [threadId, undefined],
-      [threadId, 'next'],
-      ['$approval', undefined],
-    ]);
-    expect(collectThreadApprovals(result.events, roomId, threadId)[0]!.approval.status).toBe(
-      'approved'
-    );
-    expect(result.repairedEventIds).toEqual(['$approval']);
-  });
+  it.each(['io.mindroom.tool_approval', 'm.room.message'])(
+    'drains empty pages and repairs a decision outside the timeline (%s)',
+    async (type) => {
+      const { mx, scheduler } = setup();
+      const card = {
+        ...original,
+        type,
+        content: {
+          ...original.content,
+          ...(type === 'm.room.message' && {
+            msgtype: 'm.notice',
+            'io.mindroom.tool_approval': true,
+          }),
+        },
+      };
+      const edit = {
+        ...card,
+        event_id: '$decision',
+        origin_server_ts: 2,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+          'm.new_content': { ...card.content, status: 'approved' },
+        },
+      };
+      const fetch = vi
+        .spyOn(mx, 'fetchRelations')
+        .mockResolvedValueOnce({ chunk: [], next_batch: 'next' })
+        .mockResolvedValueOnce({
+          chunk: [
+            card,
+            {
+              ...card,
+              event_id: '$text',
+              type: 'm.room.message',
+              content: { msgtype: 'm.text', body: 'Plain reply' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ chunk: [edit] });
+      const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
+      expect(result.error).toBeUndefined();
+      expect(fetch.mock.calls.map((call) => [call[1], call[3], call[4]?.from])).toEqual([
+        [threadId, null, undefined],
+        [threadId, null, 'next'],
+        ['$approval', type, undefined],
+      ]);
+      expect(collectThreadApprovals(result.events, roomId, threadId)[0]!.approval.status).toBe(
+        'approved'
+      );
+      expect(result.repairedEventIds).toEqual(['$approval']);
+    }
+  );
   it('retains undecrypted events for late-key recovery instead of silently discarding them', async () => {
     const { mx, room, scheduler } = setup();
     vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);

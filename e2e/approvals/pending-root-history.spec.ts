@@ -42,7 +42,6 @@ const FILLER_ROOMS = 24;
 const HISTORY = 30;
 /** How long the waiting thread gets to make the requests it should not make. */
 const QUIET_MS = 3_000;
-const APPROVAL_EVENT = 'io.mindroom.tool_approval';
 const HISTORY_ERROR = /approval history could not be/i;
 
 const PHONE: BrowserContextOptions = {
@@ -100,8 +99,7 @@ const recordApprovalHistory = (page: Page): { path: string; status: number }[] =
   const statuses: { path: string; status: number }[] = [];
   page.on('response', (response) => {
     const path = pathOf(response.url());
-    if (path.includes(`/m.thread/${APPROVAL_EVENT}`))
-      statuses.push({ path, status: response.status() });
+    if (path.endsWith('/m.thread')) statuses.push({ path, status: response.status() });
   });
   return statuses;
 };

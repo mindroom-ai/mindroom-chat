@@ -1,6 +1,7 @@
 import { ConnectionError, Direction, MatrixClient, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import {
-  MINDROOM_TOOL_APPROVAL_EVENT,
+  isToolApprovalContent,
+  isToolApprovalEvent,
   isUndecryptedApprovalCandidate,
 } from '../../matrix/protocol/toolApproval';
 import { createPreferLiveEventMapper } from '../cache/eventRepository';
@@ -37,8 +38,12 @@ export const enqueueThreadApprovalBackfill = (
       const room = mx.getRoom(roomId);
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
       const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
-      const eventType = room.hasEncryptionStateEvent() ? null : MINDROOM_TOOL_APPROVAL_EVENT;
-      const fetchPages = async (target: string, relation: RelationType): Promise<MatrixEvent[]> => {
+      // The server cannot filter by the notice marker. Scan once for both formats.
+      const fetchPages = async (
+        target: string,
+        relation: RelationType,
+        eventType: string | null
+      ): Promise<MatrixEvent[]> => {
         const events: MatrixEvent[] = [];
         let from: string | undefined;
         const seen = new Set<string>();
@@ -50,7 +55,13 @@ export const enqueueThreadApprovalBackfill = (
             ...(from ? { from } : {}),
           });
           if (signal.aborted) return events;
-          const mapped = page.chunk.map((raw) => mapEvent({ ...raw, room_id: roomId }));
+          const mapped = page.chunk
+            .filter(
+              (raw) =>
+                raw.type === 'm.room.encrypted' ||
+                isToolApprovalContent(raw.type, raw.content ?? {})
+            )
+            .map((raw) => mapEvent({ ...raw, room_id: roomId }));
           const decryptions = await Promise.allSettled(
             mapped.map((event) => mx.decryptEventIfNeeded(event))
           );
@@ -58,9 +69,7 @@ export const enqueueThreadApprovalBackfill = (
           if (signal.aborted) return events;
           // Keep unavailable ciphertext: the provider owns late-key subscriptions.
           const relevant = mapped.filter(
-            (event) =>
-              event.getType() === MINDROOM_TOOL_APPROVAL_EVENT ||
-              isUndecryptedApprovalCandidate(event)
+            (event) => isToolApprovalEvent(event) || isUndecryptedApprovalCandidate(event)
           );
           collected.push(...relevant);
           events.push(...relevant);
@@ -72,14 +81,14 @@ export const enqueueThreadApprovalBackfill = (
         return events;
       };
       try {
-        const origins = repairOrigins ?? (await fetchPages(threadId, RelationType.Thread));
+        const origins = repairOrigins ?? (await fetchPages(threadId, RelationType.Thread, null));
         for (const event of origins) {
           if (signal.aborted) break;
-          if (event.getType() !== MINDROOM_TOOL_APPROVAL_EVENT) continue;
+          if (!isToolApprovalEvent(event)) continue;
           const id = event.getId();
           const content = event.getOriginalContent();
           if (id && (content.status === 'pending' || content.auto_approval))
-            await fetchPages(id, RelationType.Replace);
+            await fetchPages(id, RelationType.Replace, event.getWireType());
           if (id) repairedEventIds.push(id);
         }
         // Relations omit redacted children. Refresh omitted retained events by ID

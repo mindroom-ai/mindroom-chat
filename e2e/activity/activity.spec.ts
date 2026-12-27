@@ -38,6 +38,8 @@ type Fixture = {
   agent: DisposableUser;
   roomId: string;
   askRoot: string;
+  approvalId: string;
+  approval: Record<string, unknown>;
   replyRoot: string;
   questionRoot: string;
 };
@@ -73,7 +75,7 @@ const seed = async (browserName: string): Promise<Fixture> => {
     'm.mentions': { user_ids: [person.userId] },
     ...thread(askRoot),
   });
-  await sendEvent(agent, roomId, 'io.mindroom.tool_approval', {
+  const approval = {
     tool_name: 'draft_inventory_report',
     arguments: {
       command: 'inventory-report preview --group warehouse',
@@ -88,6 +90,14 @@ const seed = async (browserName: string): Promise<Fixture> => {
     requested_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 3600_000).toISOString(),
     thread_id: askRoot,
+  };
+  const { event_id: approvalId } = await sendEvent(agent, roomId, 'm.room.message', {
+    ...approval,
+    msgtype: 'm.notice',
+    'io.mindroom.tool_approval': true,
+    body: 'React ✅ to approve · Reply to this message to deny',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>React ✅ to approve · Reply to this message to deny</p>',
     ...thread(askRoot),
   });
 
@@ -122,7 +132,7 @@ const seed = async (browserName: string): Promise<Fixture> => {
     },
     ...thread(questionRoot),
   });
-  return { person, agent, roomId, askRoot, replyRoot, questionRoot };
+  return { person, agent, roomId, askRoot, approvalId, approval, replyRoot, questionRoot };
 };
 
 const signIn = async (page: Page, user: DisposableUser) => {
@@ -306,6 +316,29 @@ test('the bell lists what waits and what is new, and answers an approval in plac
     .toBe(1);
   const [response] = await approvalResponses(fixture.person, fixture.roomId);
   expect(response!.content.status).toBe('approved');
+  const settled = {
+    ...fixture.approval,
+    status: 'approved',
+    resolved_by: fixture.person.userId,
+    msgtype: 'm.notice',
+    'io.mindroom.tool_approval': true,
+    body: '✅ Approved: draft_inventory_report',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>✅ Approved: draft_inventory_report</p>',
+  };
+  await sendEvent(fixture.agent, fixture.roomId, 'm.room.message', {
+    ...settled,
+    'm.relates_to': { rel_type: 'm.replace', event_id: fixture.approvalId },
+    'm.new_content': settled,
+  });
+  await page.goto(
+    `/home/${encodeURIComponent(fixture.roomId)}?threadId=${encodeURIComponent(fixture.askRoot)}`
+  );
+  await expect(
+    page.getByRole('button', { name: /^You approved draft_inventory_report/ })
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('region', { name: 'Thread approvals' })).toHaveCount(0);
+  await expect(page.getByText(settled.body, { exact: true })).toHaveCount(0);
 });
 
 test('a row opens its thread beside the Activity list, and reading it clears the row once left', async ({

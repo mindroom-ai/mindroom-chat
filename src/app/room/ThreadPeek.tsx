@@ -50,7 +50,7 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
 import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
+import { isToolApprovalEvent } from '../matrix/protocol/toolApproval';
 import { getMemberAvatarMxc, getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
@@ -192,7 +192,7 @@ export function ThreadPeek({
     if (
       ignoredSenders.has(reply.getSender() ?? '') ||
       !isVisibleThreadReplyEvent(reply, room) ||
-      reply.getType() === MINDROOM_TOOL_APPROVAL_EVENT
+      isToolApprovalEvent(reply)
     )
       return undefined;
     const content = revision?.content ?? reply.getContent();
@@ -274,8 +274,7 @@ export function ThreadPeek({
       thread.id
     );
     const candidates = [...events.values()].flatMap((event) => {
-      const edit =
-        event.getType() === MINDROOM_TOOL_APPROVAL_EVENT && getSyncedEdit(event.getId() ?? '', mx);
+      const edit = isToolApprovalEvent(event) && getSyncedEdit(event.getId() ?? '', mx);
       return edit ? [event, edit] : [event];
     });
     const now = Date.now();

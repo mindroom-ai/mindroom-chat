@@ -30,7 +30,7 @@ import {
   STREAM_STATUS_TS_KEY,
 } from './protocol/editMetadata';
 import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
+import { isToolApprovalEvent, MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
 import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
@@ -524,8 +524,16 @@ export const collectMessageEdits = (
   serializedReplacementCandidate?: MatrixEvent
 ): MatrixEvent[] => {
   const candidates: MatrixEvent[] = [];
+  const approval = isToolApprovalEvent(mEvent);
   const addCandidate = (candidate: MatrixEvent | undefined | null) => {
-    if (candidate && isSameSenderEditEvent(mEvent, candidate) && !candidate.isRedacted()) {
+    if (
+      candidate &&
+      isSameSenderEditEvent(mEvent, candidate) &&
+      !candidate.isRedacted() &&
+      (!approval ||
+        isUnreadableEdit(candidate) ||
+        (candidate.getType() === mEvent.getType() && isToolApprovalEvent(candidate)))
+    ) {
       candidates.push(candidate);
     }
   };
@@ -732,7 +740,8 @@ const EDITABLE_MSGTYPES = new Set<string>([MsgType.Text, MsgType.Emote, MsgType.
 /** Whether we may edit the event: our own text message, including one sent as long text. */
 export const canEditEvent = (mx: MatrixClient, mEvent: MatrixEvent): boolean => {
   if (mEvent.getSender() !== mx.getUserId() || mEvent.isRedacted()) return false;
-  if (!matchesEnum(mEvent.getType(), MessageEvent.RoomMessage)) return false;
+  if (!matchesEnum(mEvent.getType(), MessageEvent.RoomMessage) || isToolApprovalEvent(mEvent))
+    return false;
   const relation = mEvent.getRelation();
   if (relation && relation.rel_type !== RelationType.Thread) return false;
   const content = mEvent.getContent();

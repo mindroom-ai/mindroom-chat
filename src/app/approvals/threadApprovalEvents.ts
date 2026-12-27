@@ -7,7 +7,7 @@ import { mergeSameIdEventRevision, withoutRawReplacement } from '../matrix/event
 import { getSerializedReplacementEvent } from '../matrix/editEvent';
 import {
   isUndecryptedApprovalCandidate,
-  MINDROOM_TOOL_APPROVAL_EVENT,
+  isToolApprovalEvent,
 } from '../matrix/protocol/toolApproval';
 
 export type ThreadApprovalEvents = {
@@ -27,6 +27,7 @@ const withAttachedReplacements = (
     // for tombstones, and keep former ciphertext candidates on the full path.
     if (
       event.getType() === 'm.room.message' &&
+      !isToolApprovalEvent(event) &&
       !isUndecryptedApprovalCandidate(event) &&
       !(id && (retained.events.has(id) || retained.scopedEventIds.has(id)))
     )
@@ -116,8 +117,7 @@ export const mergeThreadApprovalEvents = (
   const scopedIds = new Set(old.scopedEventIds);
   const scopedOriginal = (event: MatrixEvent) =>
     event.getRelation()?.rel_type !== 'm.replace' &&
-    ((event.getType() === MINDROOM_TOOL_APPROVAL_EVENT &&
-      event.getOriginalContent().thread_id === threadId) ||
+    ((isToolApprovalEvent(event) && event.getOriginalContent().thread_id === threadId) ||
       (isUndecryptedApprovalCandidate(event) &&
         (event.getRelation()?.rel_type === 'm.thread'
           ? event.getRelation()?.event_id === threadId
@@ -150,9 +150,7 @@ export const mergeThreadApprovalEvents = (
     const relevant =
       event.isRedacted() ||
       scopedOriginal(event) ||
-      (scopedEdit &&
-        (event.getType() === MINDROOM_TOOL_APPROVAL_EVENT ||
-          isUndecryptedApprovalCandidate(event))) ||
+      (scopedEdit && (isToolApprovalEvent(event) || isUndecryptedApprovalCandidate(event))) ||
       event.isRedaction();
     if (!relevant) {
       changed = next.delete(id) || changed;

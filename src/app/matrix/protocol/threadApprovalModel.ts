@@ -3,7 +3,7 @@ import { getLatestEdit } from '../room';
 import {
   getEffectiveToolApprovalStatus,
   getToolApprovalRenderContent,
-  MINDROOM_TOOL_APPROVAL_EVENT,
+  isToolApprovalEvent,
   parseToolApprovalContent,
   parseToolApprovalExpiryTimestamp,
   ToolApprovalData,
@@ -37,7 +37,7 @@ export const collectThreadApprovals = (
       event.getRoomId() !== roomId ||
       event.isRedacted() ||
       redacted.has(id) ||
-      event.getType() !== MINDROOM_TOOL_APPROVAL_EVENT
+      !isToolApprovalEvent(event)
     )
       return;
     const relation = event.getRelation();
@@ -52,12 +52,12 @@ export const collectThreadApprovals = (
   origins.forEach((event, eventId) => {
     const candidates = [...(edits.get(eventId) ?? [])];
     const replacement = event.replacingEvent();
-    if (
-      replacement?.getType() === MINDROOM_TOOL_APPROVAL_EVENT &&
-      !redacted.has(replacement.getId())
-    )
+    if (replacement && isToolApprovalEvent(replacement) && !redacted.has(replacement.getId()))
       candidates.push(replacement);
-    const latest = getLatestEdit(event, candidates);
+    const latest = getLatestEdit(
+      event,
+      candidates.filter((edit) => edit.getType() === event.getType())
+    );
     const approval = parseToolApprovalContent(
       event.getType(),
       getToolApprovalRenderContent(event.getOriginalContent(), latest?.getContent())

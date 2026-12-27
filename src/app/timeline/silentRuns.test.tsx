@@ -348,7 +348,7 @@ describe('silent scheduled audits', () => {
     expect(visible(roomRun)).toBe(true);
     expect(threadRuns.some(visible)).toBe(false);
     expect(isRowlessTimelineEvent(roomRun)).toBe(false);
-    expect(getTimelineMessageKind(roomRun.getType())).toBeUndefined();
+    expect(getTimelineMessageKind(roomRun)).toBeUndefined();
     for (const invalid of [
       { version: 2 },
       { trigger_event_id: null },

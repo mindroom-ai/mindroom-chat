@@ -65,6 +65,7 @@ import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { getLongTextSource } from '../../matrix/protocol/longText';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
@@ -525,7 +526,7 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   const sender = mEvent?.getSender();
   const type = eventType ?? mEvent?.getType();
   const event: PluginEvent | undefined =
-    sender && !props.passive
+    sender && !props.passive && (!mEvent || !isToolApprovalEvent(mEvent))
       ? {
           eventId: eventId ?? mEvent?.getId(),
           roomId: roomId ?? mEvent?.getRoomId(),

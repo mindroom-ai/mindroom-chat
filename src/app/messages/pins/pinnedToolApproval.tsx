@@ -1,13 +1,7 @@
 import { type ComponentProps, type ReactNode } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { RenderMessageContent } from '../content/RenderMessageContent';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-
-/** Pinned tool approvals keep their own event type, unlike `m.room.message` pins. */
-export const MINDROOM_PINNED_TOOL_APPROVAL_EVENT = MINDROOM_TOOL_APPROVAL_EVENT;
-
-export const isPinnedToolApprovalEvent = (eventType: string): boolean =>
-  eventType === MINDROOM_PINNED_TOOL_APPROVAL_EVENT;
+import { getToolApprovalRenderContent } from '../../matrix/protocol/toolApproval';
 
 type ContentProps = ComponentProps<typeof RenderMessageContent>;
 
@@ -23,11 +17,6 @@ type PinnedToolApprovalRenderOptions = Pick<
   editedEvent?: MatrixEvent;
 };
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
 /**
  * A pinned approval request through the message renderer, so it shows the same card as in the
  * timeline and answers the request in the approval's room and thread. A relation-only edit (an
@@ -38,20 +27,18 @@ export const renderPinnedToolApprovalEvent = (
   event: MatrixEvent,
   { displayName, editedEvent, eventId, ...options }: PinnedToolApprovalRenderOptions
 ): ReactNode => {
-  const newContent = asRecord(editedEvent?.getContent()?.['m.new_content']);
-  const getContent = (() =>
-    newContent ? { ...event.getContent(), 'm.new_content': newContent } : event.getContent()) as <
-    T,
-  >() => T;
+  const content = getToolApprovalRenderContent(
+    event.getOriginalContent(),
+    editedEvent?.getContent()
+  );
 
   return (
     <RenderMessageContent
       displayName={displayName}
-      msgType={MINDROOM_PINNED_TOOL_APPROVAL_EVENT}
-      eventType={MINDROOM_PINNED_TOOL_APPROVAL_EVENT}
+      msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
+      eventType={event.getType()}
       ts={event.getTs()}
-      edited={!!newContent}
-      getContent={getContent}
+      getContent={(() => content) as <T>() => T}
       mediaAutoLoad={options.mediaAutoLoad}
       urlPreview={options.urlPreview}
       htmlReactParserOptions={options.htmlReactParserOptions}

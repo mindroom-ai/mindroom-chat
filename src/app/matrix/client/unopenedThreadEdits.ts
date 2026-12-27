@@ -11,7 +11,7 @@ import { getLatestEdit } from '../room';
 import { isKnownRedactedEventId, stripRedactedRelationsFromRawEvent } from '../eventRevision';
 import { isFoldedSecretRequestEvent } from '../protocol/secretRequestPreview';
 import { isThreadSummaryEvent } from '../protocol/threadSummary';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
+import { isToolApprovalEvent } from '../protocol/toolApproval';
 import { watchRoomThreads } from '../watchRoomThreads';
 
 // The MindRoom SDK patch leaves a thread unopened (summary only) until the app shows or opens it.
@@ -186,12 +186,8 @@ const watchRoomEdits = (room: Room) => {
     const summary = thread.replyToEvent;
     if (isThreadReply(thread, summary)) {
       // An approval can advance the SDK summary but must not evict a detached reply.
-      const previous =
-        summary.getType() === MINDROOM_TOOL_APPROVAL_EVENT
-          ? summarizedReplies.get(thread)
-          : undefined;
-      if (!previous || previous.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
-        summarizedReplies.set(thread, summary);
+      const previous = isToolApprovalEvent(summary) ? summarizedReplies.get(thread) : undefined;
+      if (!previous || isToolApprovalEvent(previous)) summarizedReplies.set(thread, summary);
     }
 
     // A redaction can remove the last buffered edit before the queued fallback runs.

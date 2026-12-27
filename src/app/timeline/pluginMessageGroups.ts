@@ -347,7 +347,7 @@ export const planPluginMessageGroups = (
       rows.isGroupingBoundary?.(event) ||
       !sender ||
       event.getStateKey() !== undefined ||
-      getTimelineMessageKind(type) !== 'message' ||
+      getTimelineMessageKind(event) !== 'message' ||
       event.isRedacted() ||
       isAwaitingDecryption(event) ||
       eventId === rows.threadId ||

@@ -2,14 +2,20 @@ import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { collectThreadApprovals, groupApprovalRecords } from './threadApprovalModel';
 
-const make = (id: string, scope = 'scope', operation = 'invite') =>
+const make = (
+  id: string,
+  scope = 'scope',
+  operation = 'invite',
+  type = 'io.mindroom.tool_approval'
+) =>
   new MatrixEvent({
-    type: 'io.mindroom.tool_approval',
+    type,
     event_id: id,
     room_id: '!room:example.org',
     sender: '@router:example.org',
     origin_server_ts: 1,
     content: {
+      ...(type === 'm.room.message' && { msgtype: 'm.notice', 'io.mindroom.tool_approval': true }),
       approval_id: id,
       tool_name: 'account_call_tool',
       agent_name: 'assistant',
@@ -32,33 +38,36 @@ const make = (id: string, scope = 'scope', operation = 'invite') =>
   });
 
 describe('thread approval collection', () => {
-  it('uses the newest same-sender decision even when it arrives before the original', () => {
-    const original = make('$one');
-    const edit = (id: string, ts: number, status: string, sender = original.getSender()) =>
-      new MatrixEvent({
-        type: original.getType(),
-        event_id: id,
-        room_id: original.getRoomId(),
-        sender,
-        origin_server_ts: ts,
-        content: {
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$one' },
-          'm.new_content': { ...original.getContent(), status },
-        },
-      });
-    const result = collectThreadApprovals(
-      [
-        edit('$new', 3, 'approved'),
-        edit('$stale', 2, 'pending'),
-        edit('$forged', 4, 'denied', '@mallory:example.org'),
-        original,
-      ],
-      '!room:example.org',
-      '$thread'
-    );
-    expect(result).toHaveLength(1);
-    expect(result[0]!.approval.status).toBe('approved');
-  });
+  it.each(['io.mindroom.tool_approval', 'm.room.message'])(
+    'uses the newest same-sender decision even when it arrives before the original (%s)',
+    (type) => {
+      const original = make('$one', undefined, undefined, type);
+      const edit = (id: string, ts: number, status: string, sender = original.getSender()) =>
+        new MatrixEvent({
+          type: original.getType(),
+          event_id: id,
+          room_id: original.getRoomId(),
+          sender,
+          origin_server_ts: ts,
+          content: {
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$one' },
+            'm.new_content': { ...original.getContent(), status },
+          },
+        });
+      const result = collectThreadApprovals(
+        [
+          edit('$new', 3, 'approved'),
+          edit('$stale', 2, 'pending'),
+          edit('$forged', 4, 'denied', '@mallory:example.org'),
+          original,
+        ],
+        '!room:example.org',
+        '$thread'
+      );
+      expect(result).toHaveLength(1);
+      expect(result[0]!.approval.status).toBe('approved');
+    }
+  );
   it('groups only the same canonical permission and keeps exact individual targets', () => {
     const records = collectThreadApprovals(
       [make('$one'), make('$two'), make('$three', 'different'), make('$four', 'scope', 'delete')],

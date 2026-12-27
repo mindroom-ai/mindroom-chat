@@ -42,7 +42,7 @@ import {
   type AllThreadsLocalEvents,
   type createAllThreadsRoomSnapshot,
 } from './allThreadsRoomSnapshot';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 
 const SEARCH_ROOM_LIMIT = 4; // The IndexedDB lane does not bound detached decryption.
 
@@ -202,9 +202,7 @@ export const readCheckpointWindow = async (
       const caption = preview ? related(presentation?.caption?.eventId) : undefined;
       const waiting = (waitingIds ?? []).flatMap((pointer) => {
         const event = related(pointer);
-        return event &&
-          (isVisibleThreadReplyEvent(event, room) ||
-            event.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
+        return event && (isVisibleThreadReplyEvent(event, room) || isToolApprovalEvent(event))
           ? [event]
           : [];
       });

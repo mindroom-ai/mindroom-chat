@@ -20,7 +20,7 @@ export const threadRowAuthor = (
   room?: RoomTrustContext
 ): ThreadRowAuthor => {
   if (event.getStateKey() !== undefined) return 'none';
-  const kind = getTimelineMessageKind(event.getType());
+  const kind = getTimelineMessageKind(event);
   if (kind !== 'message' && kind !== 'sticker' && kind !== 'encrypted') return 'none';
   const fromAgent = viewerId
     ? isTrustedMindroomAgent(event.getSender(), viewerId, room)

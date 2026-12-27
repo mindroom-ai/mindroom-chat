@@ -4,7 +4,7 @@ import { getTimelineMessageKind, isRowlessTimelineEvent } from './timelineRowTyp
 
 describe.each(['m.poll', 'org.matrix.msc3381.poll'])('poll rows (%s)', (namespace) => {
   it('uses the regular message kind for the start only', () => {
-    expect(getTimelineMessageKind(`${namespace}.start`)).toBe('message');
+    expect(getTimelineMessageKind(new MatrixEvent({ type: `${namespace}.start` }))).toBe('message');
     expect(isRowlessTimelineEvent(new MatrixEvent({ type: `${namespace}.start` }))).toBe(false);
     for (const suffix of ['response', 'end']) {
       expect(isRowlessTimelineEvent(new MatrixEvent({ type: `${namespace}.${suffix}` }))).toBe(

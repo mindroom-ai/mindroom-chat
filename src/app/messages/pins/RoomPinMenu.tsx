@@ -29,7 +29,8 @@ import { UserAvatar } from '../../avatars/UserAvatar';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import { Time } from '../Time';
 import { useMentionClickHandler } from '../useMentionClickHandler';
-import { isPinnedToolApprovalEvent, renderPinnedToolApprovalEvent } from './pinnedToolApproval';
+import { renderPinnedToolApprovalEvent } from './pinnedToolApproval';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { readPinRevision } from './pinContent';
 import * as css from './RoomPinMenu.css';
 
@@ -114,7 +115,7 @@ function PinnedContent({
       <MessageNotDecryptedContent />
     );
   }
-  if (isPinnedToolApprovalEvent(shown.getType())) {
+  if (isToolApprovalEvent(shown)) {
     return (
       <>
         {renderPinnedToolApprovalEvent(shown, {

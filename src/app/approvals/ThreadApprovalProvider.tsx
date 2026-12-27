@@ -35,7 +35,7 @@ import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRoute
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
 import { collectKnownRedactedEventIds } from '../matrix/eventRevision';
 import {
-  MINDROOM_TOOL_APPROVAL_EVENT,
+  isToolApprovalEvent,
   isUndecryptedApprovalCandidate,
   MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
 } from '../matrix/protocol/toolApproval';
@@ -287,7 +287,7 @@ function ActiveThreadApprovalProvider({
       if (event.getRoomId() !== room.roomId) return false;
       const type = event.getType();
       if (
-        type === MINDROOM_TOOL_APPROVAL_EVENT ||
+        isToolApprovalEvent(event) ||
         type === MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT ||
         isUndecryptedApprovalCandidate(event)
       ) {
@@ -297,10 +297,11 @@ function ActiveThreadApprovalProvider({
       if (id && (historyRef.current.events.has(id) || historyRef.current.scopedEventIds.has(id))) {
         return true;
       }
-      const replacementType = event.replacingEvent()?.getType();
+      const replacement = event.replacingEvent();
       return (
-        replacementType === MINDROOM_TOOL_APPROVAL_EVENT ||
-        replacementType === MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT
+        !!replacement &&
+        (isToolApprovalEvent(replacement) ||
+          replacement.getType() === MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT)
       );
     };
     const changed = (event: MatrixEvent) => {
@@ -408,7 +409,7 @@ function ActiveThreadApprovalProvider({
         ([id, event]) =>
           !repairedOrigins.current.has(id) &&
           !event.isRedacted() &&
-          event.getType() === MINDROOM_TOOL_APPROVAL_EVENT &&
+          isToolApprovalEvent(event) &&
           event.getOriginalContent().thread_id === threadId &&
           event.getRelation()?.rel_type !== 'm.replace'
       )

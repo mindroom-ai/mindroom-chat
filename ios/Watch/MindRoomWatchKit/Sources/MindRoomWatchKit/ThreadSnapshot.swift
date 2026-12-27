@@ -118,7 +118,7 @@ public struct ThreadSnapshot: Equatable, Sendable {
         }
         messages.sort { $0.timestamp < $1.timestamp }
         let latestEdits = shownEdits(of: [root] + messages, among: edits)
-        let cardEdits = edits.filter { $0["type"] as? String == ApprovalCard.eventType }
+        let cardEdits = edits.filter(ApprovalCard.isApprovalEvent)
         let edit = { (event: JSON) in latestEdits[event.eventId ?? ""] }
         // An edit replaces the whole content, what kind of message it is included (one that names no kind keeps it).
         let isAudio = { (event: JSON) in
@@ -127,7 +127,7 @@ public struct ThreadSnapshot: Equatable, Sendable {
 
         // An internal relay of a message hands it to an agent; it is not an answer.
         let isMessage = { (event: JSON) in
-            event["type"] as? String == "m.room.message" && event.content["com.mindroom.original_sender"] == nil
+            event["type"] as? String == "m.room.message" && !ApprovalCard.isApprovalEvent(event) && event.content["com.mindroom.original_sender"] == nil
         }
         let isVoiceRoot = root.content["org.matrix.msc3245.voice"] is JSON || root.content["m.voice"] is JSON
         // The voice messages a transcript can show under, as the web client's `planVoiceTranscripts` takes
@@ -146,7 +146,7 @@ public struct ThreadSnapshot: Equatable, Sendable {
         var hiddenEchoIds = Set<String>()
         for message in messages {
             // A message only: an approval card with an echo's marks stays a card.
-            guard let id = message.eventId, message["type"] as? String == "m.room.message",
+            guard let id = message.eventId, message["type"] as? String == "m.room.message", !ApprovalCard.isApprovalEvent(message),
                   let sender = message["sender"] as? String, trust.foldAccounts.contains(sender),
                   message.content["io.mindroom.thread_summary"] == nil,
                   let echo = VoiceEcho.transcript(message, latestEdit: edit(message)),
@@ -352,7 +352,7 @@ extension ThreadSnapshot {
             guard let sender = event["sender"] as? String, sender != ownUserId else { return false }
             return MindRoomAgent.sameServer(sender, ownUserId) && !MindRoomAgent.isAgent(sender, viewer: ownUserId)
         }) else { return nil }
-        let isEdit = { (event: JSON) in event.replacedEventId != nil && event["type"] as? String != ApprovalCard.eventType }
+        let isEdit = { (event: JSON) in event.replacedEventId != nil && !ApprovalCard.isApprovalEvent(event) }
         let others = events.related.filter { !isEdit($0) }
         return (events.root, others + shownEdits(of: [events.root] + others, among: events.related.filter(isEdit)).values)
     }
@@ -432,11 +432,11 @@ extension ThreadSnapshot {
     /// newer custom sender could supply the pending card instead.
     public static func pushedRequiresRoomTrust(_ event: JSON, related: [JSON], viewer: String, now: Date = Date()) -> Bool {
         guard let sender = event["sender"] as? String, MindRoomAgent.sameServer(sender, viewer) else { return false }
-        if event["type"] as? String == ApprovalCard.eventType {
+        if ApprovalCard.isApprovalEvent(event) {
             if !MindRoomAgent.isAgent(sender, viewer: viewer) { return true }
             guard let id = event.eventId else { return false }
             let cardEvents = related.filter {
-                $0["type"] as? String == ApprovalCard.eventType && $0.replacedEventId == nil
+                ApprovalCard.isApprovalEvent($0) && $0.replacedEventId == nil
                     && $0.content["io.mindroom.thread_summary"] == nil
             }
             let candidates = Set(cardEvents.compactMap { other -> String? in
@@ -468,7 +468,7 @@ extension ThreadSnapshot {
     /// The root of the thread an event belongs to: its `m.thread` relation, a card's `thread_id`, else itself.
     public static func threadRootId(of event: JSON) -> String {
         if event.relation?["rel_type"] as? String == "m.thread", let root = event.relation?["event_id"] as? String { return root }
-        if event["type"] as? String == ApprovalCard.eventType, let root = event.content["thread_id"] as? String { return root }
+        if ApprovalCard.isApprovalEvent(event), let root = event.content["thread_id"] as? String { return root }
         return event.eventId ?? ""
     }
 }

@@ -304,10 +304,7 @@ it('decrypts a room audit after its sender leaves and drops out of the roster', 
   expect(unmarked.getType()).toBe(EventType.RoomMessageEncrypted);
 
   const classic = getRenderableEvents([live], room, undefined, new Set(), false, false, false);
-  expect(classic.filter((event) => getTimelineMessageKind(event.getType()))).toEqual([
-    message,
-    unmarked,
-  ]);
+  expect(classic.filter((event) => getTimelineMessageKind(event))).toEqual([message, unmarked]);
   expect(message.getType()).toBe(EventType.RoomMessage);
   expect(planSilentRunFolds(classic, () => false)).toMatchObject([{ eventIds: ['$room-audit'] }]);
 });

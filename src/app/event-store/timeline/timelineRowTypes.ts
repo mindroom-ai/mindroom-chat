@@ -1,6 +1,6 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { POLL_START_EVENT_TYPES, isPollRelationEventType } from '../polls/pollProtocol';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { isPinnedState } from './roomPinHistory';
 import { readSilentRun } from '../../matrix/protocol/silentScheduleRun';
 import { reactionOrEditEvent } from '../../matrix/room';
@@ -27,14 +27,13 @@ const MESSAGE_KINDS: ReadonlyMap<string, TimelineMessageKind> = new Map<
 >([
   ['m.room.message', 'message'],
   ...POLL_START_EVENT_TYPES.map((type) => [type, 'message'] as const),
-  [MINDROOM_TOOL_APPROVAL_EVENT, 'approval'],
   ['m.sticker', 'sticker'],
   ['m.room.encrypted', 'encrypted'],
 ]);
 
 /** How the timeline draws a message event, or undefined for a type it shows no message row for. */
-export const getTimelineMessageKind = (eventType: string): TimelineMessageKind | undefined =>
-  MESSAGE_KINDS.get(eventType);
+export const getTimelineMessageKind = (event: MatrixEvent): TimelineMessageKind | undefined =>
+  isToolApprovalEvent(event) ? 'approval' : MESSAGE_KINDS.get(event.getType());
 
 /** Edits, reactions, redactions and unsupported event types have no timeline row. */
 export const isRowlessTimelineEvent = (event: MatrixEvent): boolean =>
@@ -43,7 +42,7 @@ export const isRowlessTimelineEvent = (event: MatrixEvent): boolean =>
   !!event.isRedaction?.() ||
   (event.getStateKey() !== undefined
     ? !NOTICE_STATE_EVENT_TYPES.has(event.getType()) && !isPinnedState(event)
-    : !getTimelineMessageKind(event.getType()) && !readSilentRun(event));
+    : !getTimelineMessageKind(event) && !readSilentRun(event));
 
 /** Text message types; their body is only as wide as their text. */
 export const TEXT_MSGTYPES: ReadonlySet<string> = new Set(['m.text', 'm.notice', 'm.emote']);

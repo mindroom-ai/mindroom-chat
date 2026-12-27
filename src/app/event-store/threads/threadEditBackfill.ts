@@ -1,7 +1,7 @@
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { mapEventDetached } from '../../matrix/eventRevision';
 import { MessageEvent } from '../../matrix/types/room';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 const getThreadEditBackfillPhase = (threadTailLoaded: boolean): number =>
@@ -45,14 +45,15 @@ export const shouldFetchThreadEditBackfill = (
   if (typeof lastAttemptPhase === 'number' && lastAttemptPhase >= currentPhase) return false;
 
   const eventType = mEvent.getType();
+  const approval = isToolApprovalEvent(mEvent);
   const supportedEventType =
     matchesEnum(eventType, MessageEvent.RoomMessage) ||
     matchesEnum(eventType, MessageEvent.RoomMessageEncrypted) ||
-    eventType === MINDROOM_TOOL_APPROVAL_EVENT;
+    approval;
   if (!supportedEventType) return false;
 
   if (targetedOpen) return true;
-  if (eventType === MINDROOM_TOOL_APPROVAL_EVENT) return true;
+  if (approval) return true;
   return likelyNeedsStreamingEditRepair(mEvent);
 };
 

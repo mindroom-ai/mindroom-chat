@@ -789,7 +789,7 @@ export const estimateRoomRowHeight = (
   const type = event.getType();
   if (event.getStateKey() !== undefined)
     return NOTICE_STATE_EVENT_TYPES.has(type) ? EXTRA.state : 0;
-  if (!getTimelineMessageKind(type)) return 0;
+  if (!getTimelineMessageKind(event)) return 0;
   const rowPx = opts.historicalActivityBody
     ? (opts.chronologicalRoom ? 4 : ROW.base) +
       20 * countWrappedLines(opts.historicalActivityBody, opts.wrapChars ?? COL.wrap) +

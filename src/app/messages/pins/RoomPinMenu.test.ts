@@ -351,7 +351,7 @@ describe('RoomPinMenu', () => {
     );
     expect(renderedApproval.props['data-event-type']).toBe(APPROVAL_EVENT_TYPE);
     expect(renderedApproval.props['data-approval-status']).toBe('denied');
-    expect(renderedApproval.props['data-edited']).toBe('true');
+    expect(renderedApproval.props['data-edited']).toBe('false');
   });
 
   it('passes the source event through ordinary pinned message rendering', () => {

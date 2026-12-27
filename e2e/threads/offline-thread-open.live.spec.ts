@@ -168,11 +168,8 @@ test('an offline thread shows no approval history error, and loads it after reco
   await expect(offline.getByText(/approval history/i)).toHaveCount(0);
   await expect(offline.getByRole('button', { name: 'Retry history' })).toHaveCount(0);
 
-  // Back online, the thread's approval history loads without a click: the room is not encrypted,
-  // so its request names the approval event type.
-  const relationsPath = `/relations/${encodeURIComponent(
-    setup.rootId
-  )}/m.thread/io.mindroom.tool_approval`;
+  // Back online, the thread's approval history loads without a click.
+  const relationsPath = `/relations/${encodeURIComponent(setup.rootId)}/m.thread`;
   const historyLoaded = offline.waitForResponse(
     (response) => response.url().includes(relationsPath) && response.ok(),
     { timeout: 45_000 }
