@@ -225,6 +225,7 @@ export function PhoneTopBar() {
           <MenuButton />
         ) : isConnectionsPath(pathname) ? (
           <DialogCloseButton
+            id={PHONE_NAV_MENU_BUTTON_ID}
             label={t('mindroomUi.local-mindroom.connect.backToChat')}
             onClick={goBack}
           />
