@@ -42,7 +42,7 @@ import {
   subagentConversation,
 } from '../messages/live/subagentRunStore';
 import { useOpenCanvasById } from '../canvas/canvasIndex';
-import type { RoomPanel } from '../ui/panels/roomPanels';
+import type { PanelMode, RoomPanel } from '../ui/panels/roomPanels';
 import {
   openRoomActionDestination,
   ROOM_ACTION_DIALOGS,
@@ -54,7 +54,7 @@ import { useRoomActionDialog } from './useRoomActionDialog';
 type DestinationPanel = Pick<RoomPanel, 'id' | 'open'> & {
   covers?: boolean;
   destination: DestinationBinding;
-  present?: () => void;
+  show?: (mode?: PanelMode) => void;
 };
 
 type RoomDestinations = {
@@ -68,7 +68,7 @@ type RoomDestinations = {
   powerLevels: IPowerLevels;
   panels: readonly DestinationPanel[];
   visiblePanel?: string;
-  request: (id: string, show: () => void, kind: 'presentation') => void;
+  request: (id: string, show: () => void, mode: PanelMode) => void;
   computer: {
     agents: readonly ComputerAgent[];
     pending?: boolean;
@@ -272,7 +272,7 @@ export function useRoomDestinations({
         return;
       }
       default: {
-        if (panel?.present) request(panel.id, panel.present, 'presentation');
+        if (panel?.show) request(panel.id, () => panel.show?.('presentation'), 'presentation');
         else store.set(destinationNoticeAtom, 'unavailable');
       }
     }

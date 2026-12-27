@@ -83,7 +83,7 @@ import {
 } from '../ui/panels/ResizablePanel';
 import { layoutParentOf, usePanelSlot } from '../ui/panels/panelPresence';
 import { type PanelFrame, PanelFrameProvider } from '../ui/panels/panelFrameContext';
-import { type RoomPanel, useRoomPanels } from '../ui/panels/roomPanels';
+import { type PanelMode, type RoomPanel, useRoomPanels } from '../ui/panels/roomPanels';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
 import {
@@ -244,9 +244,7 @@ type PanelEntry = RoomPanel & {
   ownFrame?: boolean;
   render: () => ReactNode;
   /** Opens it in its own state, for the header's toggle; panels opened otherwise have none. */
-  show?: () => void;
-  /** Opens it for a shared destination without changing a local preference. */
-  present?: () => void;
+  show?: (mode?: PanelMode) => void;
   /** Dismisses the visible panel when that differs from local arbitration. */
   dismiss?: () => void;
 };
@@ -524,18 +522,17 @@ function RoomContent() {
   );
   // Incoming opens and evictions only affect this visit. An overlay always uses the shared
   // drawer state, so navigation, Skip to Content and dictation can still dismiss it.
-  const presentMembers = (open: boolean) => {
-    if (membersOverPage || isPhoneMembersViewport()) setMembersOpen(open);
-    else setMembersOverride(open);
-  };
-  const chooseMembers = (open: boolean) => {
-    setMembersOverride(undefined);
+  const setMembers = (open: boolean, mode?: PanelMode) => {
+    if (mode === 'presentation') {
+      if (!membersOverPage && !isPhoneMembersViewport()) {
+        setMembersOverride(open);
+        return;
+      }
+    } else setMembersOverride(undefined);
     setMembersOpen(open);
   };
-  const dismissMembers = () => {
-    if (membersOverride === true && !membersOverPage) presentMembers(false);
-    else chooseMembers(false);
-  };
+  const dismissMembers = () =>
+    setMembers(false, membersOverride === true && !membersOverPage ? 'presentation' : 'local');
   // Inherited picks take precedence only over saved Members, not a requested presentation.
   const membersShown = membersOverPage
     ? membersOpen
@@ -547,8 +544,6 @@ function RoomContent() {
     show: showPluginPanel,
     close: closePluginPanel,
     dismiss: dismissPluginPanel,
-    present: presentPluginPanel,
-    displace: displacePluginPanel,
   } = usePluginPanel(
     roomId,
     pluginPanels,
@@ -561,7 +556,7 @@ function RoomContent() {
       attachmentsOpen,
     {
       beside: membersShown && !membersOverPage,
-      dismiss: () => (entryRoomDestination ? presentMembers(false) : chooseMembers(false)),
+      dismiss: () => setMembers(false, entryRoomDestination ? 'presentation' : 'local'),
     }
   );
 
@@ -694,7 +689,6 @@ function RoomContent() {
       close: subagents.close,
       // A sub-agent job writes the same store directly and arbitrates through the listener below.
       show: subagents.show,
-      present: subagents.show,
       label: t('mindroomUi.subagents.title'),
       covers: mobile,
       // Its runs' transcripts read like the live transcript, so it grows no wider.
@@ -798,13 +792,11 @@ function RoomContent() {
       id: panel.id,
       destination: getRoomSidePanelBinding(panel),
       open: pluginPanel?.id === panel.id,
-      close: closePluginPanel,
+      close: (mode) => closePluginPanel(panel.id, mode),
       dismiss: dismissPluginPanel,
-      displace: () => displacePluginPanel(panel.id),
       // Arbitration closes the other plugin entries through the same hook before showing this one.
-      show: () =>
-        showPluginPanel(panel, pluginPanel?.id === panel.id ? pluginPanel.request : undefined),
-      present: () => presentPluginPanel(panel.id),
+      show: (mode) =>
+        showPluginPanel(panel, pluginPanel?.id === panel.id ? pluginPanel.request : undefined, mode),
       label: panel.label,
       covers: mobile,
       ownFrame: panel.frame === 'own',
@@ -842,10 +834,8 @@ function RoomContent() {
       id: 'members',
       destination: { id: 'room/panel/members' },
       open: membersShown,
-      close: () => chooseMembers(false),
-      displace: () => presentMembers(false),
-      show: () => chooseMembers(true),
-      present: () => presentMembers(true),
+      close: (mode) => setMembers(false, mode),
+      show: (mode) => setMembers(true, mode),
       yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
       covers: false,
       render: () => (
@@ -860,9 +850,10 @@ function RoomContent() {
       id: 'thread',
       destination: { excluded: 'ephemeral' },
       open: !!kept,
-      close: closeSecond,
-      // Every other panel already shows ahead of this one; leave the saved pick in place.
-      displace: () => undefined,
+      // Other panels show ahead of the second thread without closing its saved pick.
+      close: (mode) => {
+        if (mode !== 'presentation') closeSecond();
+      },
       covers: false,
       render: () =>
         kept &&

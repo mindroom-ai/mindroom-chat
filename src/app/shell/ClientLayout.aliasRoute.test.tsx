@@ -487,7 +487,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
               id: 'members',
               open: false,
               destination: { id: 'room/panel/members' },
-              present: show,
+              show,
             },
           ],
           request: (_id, showPanel) => showPanel(),

@@ -170,10 +170,10 @@ afterEach(() => {
 it.each(['room', 'thread'] as const)(
   'arbitrates revealing folded Members with an edit in the %s pane',
   async (editPane) => {
-    const present = vi.fn();
+    const show = vi.fn();
     const options: Options = {
       editPane,
-      panels: [{ id: 'members', open: true, destination: { id: 'room/panel/members' }, present }],
+      panels: [{ id: 'members', open: true, destination: { id: 'room/panel/members' }, show }],
     };
     const { result, rerender, store } = mount(undefined, options);
     const openMembers = () =>
@@ -181,12 +181,12 @@ it.each(['room', 'thread'] as const)(
     await openMembers();
     if (editPane === 'room') {
       expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
-      expect(present).not.toHaveBeenCalled();
+      expect(show).not.toHaveBeenCalled();
       rerender({ ...options, visiblePanel: 'members' });
       await openMembers();
     }
     expect(store.get(destinationNoticeAtom)).toBeUndefined();
-    expect(present).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledTimes(1);
   }
 );
 
@@ -262,11 +262,11 @@ it('rejects an ambiguous short name for people, but opens the authenticated agen
 });
 
 it('locks only a user Computer link that switches the controlled agent', () => {
-  const present = vi.fn();
+  const show = vi.fn();
   const options: Options = {
     computerOpen: true,
     controlledAgent: SENDER,
-    panels: [{ id: 'members', open: false, destination: { id: 'room/panel/members' }, present }],
+    panels: [{ id: 'members', open: false, destination: { id: 'room/panel/members' }, show }],
   };
   const { store, result, rerender, showComputer, requestPanel, toggle } = mount(undefined, options);
   const open = (href: string) =>
@@ -287,7 +287,7 @@ it('locks only a user Computer link that switches the controlled agent', () => {
 
   open('mindroom://ui/room/panel/members');
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
-  expect(present).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledOnce();
 
   requestPanel.mockClear();
   showComputer.mockClear();
