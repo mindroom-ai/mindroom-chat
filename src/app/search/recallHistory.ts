@@ -80,7 +80,8 @@ export function startRecallHistory(
   sessionId: string,
   changed: () => void,
   onEntry: (entry: RecallEntry) => void,
-  onRemove: (key: string) => void
+  onRemove: (key: string) => void,
+  selectedRoom?: () => string | undefined
 ) {
   const worker = createRecallWorker();
   const budget = (window.matchMedia?.('(max-width: 600px)').matches ? 12 : 64) * 1024 * 1024;
@@ -308,8 +309,10 @@ export function startRecallHistory(
     const others = discardedRooms.size ? ready.filter((scan) => !discardedRooms.has(scan)) : ready;
     if (!others.length) discardedRooms.clear();
     const choices = others.length ? others : ready;
+    const selected = selectedRoom?.();
     const scan =
       choices.find((scan) => scan.ready && scan.pending.size) ??
+      choices.find((scan) => !scan.ready && scan.room.roomId === selected) ??
       choices.reduce((latest, next) =>
         next.room.getLastActiveTimestamp() > latest.room.getLastActiveTimestamp() ? next : latest
       );

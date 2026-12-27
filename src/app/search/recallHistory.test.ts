@@ -122,6 +122,35 @@ it('uses the active room’s cursor page after a live change and skips a room wa
   }
 });
 
+it('makes the open room searchable first and follows a room opened during the fill', async () => {
+  const ids = ['!open:example.test', '!next:example.test', '!recent:example.test'];
+  const { mx, rooms } = setup(...ids);
+  let open = ids[0];
+  const published: string[] = [];
+  for (const [i, room] of rooms.entries()) {
+    vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i);
+    await room.addLiveEvents([new MatrixEvent(raw(room.roomId, '$live', 'Saved checklist'))], {
+      addToState: false,
+    });
+  }
+  const history = startRecallHistory(
+    mx,
+    'open-scan',
+    vi.fn(),
+    ({ roomId }) => {
+      published.push(roomId);
+      open = ids[1];
+    },
+    vi.fn(),
+    () => open
+  );
+  try {
+    await vi.waitFor(() => expect(published).toEqual(ids));
+  } finally {
+    history.stop();
+  }
+});
+
 it.each(['one unfinished', 'one ready', 'two unfinished with successful queues'] as const)(
   'makes a quiet room searchable despite repeated batch invalidations (%s)',
   async (scenario) => {
@@ -132,6 +161,8 @@ it.each(['one unfinished', 'one ready', 'two unfinished with successful queues']
     const busyRooms = savedOnly ? [busy, '!also-busy:example.test'] : [busy];
     const { mx, rooms } = setup(quiet, ...busyRooms);
     rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
+    if (scenario === 'one unfinished')
+      vi.mocked(rooms[0]!.getLastActiveTimestamp).mockReturnValue(busyRooms.length + 1);
     const live = (roomId: string) => raw(roomId, '$live', 'Live history');
     if (scenario === 'one unfinished' || savedOnly)
       await rooms[1]!.addLiveEvents([new MatrixEvent(live(busy))], {
@@ -173,7 +204,8 @@ it.each(['one unfinished', 'one ready', 'two unfinished with successful queues']
         }
         if (roomId === quiet) beforeQuiet([...interrupted]);
       },
-      vi.fn()
+      vi.fn(),
+      () => busy
     );
     try {
       await vi.waitFor(() =>
