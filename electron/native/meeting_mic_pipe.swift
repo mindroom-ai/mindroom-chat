@@ -75,7 +75,8 @@ struct MeetingMicTimeline {
             start = gap ? raw : end + correction
         } else {
             start = raw
-            gap = false
+            // Retain the usual speech break if the first frame is late after HAL cutover.
+            gap = notBefore.map { raw - $0 > 0.1 } ?? false
         }
         let length = Double(packet.samples.count)
         let skip = notBefore.map { Int(min(length, max(0, (($0 - start) * rate - 1e-6).rounded(.up)))) } ?? 0

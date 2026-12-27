@@ -57,6 +57,7 @@ A gap is a discontinuity, not permission to join unrelated samples or retain a s
 Chromium 156 exposes page-relative `AudioData.timestamp` by default, not raw Mach ticks.
 Calibrate page time against the continuous monotonic clock, then project onto the awake native audio clock.
 Detect gaps using adjacent capture timestamps and correct projected sample time gradually so device clock drift does not cut speech.
+Use that continuity decision for browser microphone speech while keeping its capture timestamps aligned with the remote track.
 Do not stamp microphone audio with IPC arrival time.
 
 Revoke the producer on pause, repair, sleep, owner loss and shutdown, rejecting both late opens and late frames.

@@ -52,13 +52,13 @@ struct MeetingStretcher {
     var hasPendingSpeech: Bool { speechFrames >= Self.minFrames }
 
     mutating func append(_ input: [Int16], atMs: Int64?, hostTimeSec: Double? = nil,
-                         preprocess: Preprocess? = nil) -> [MeetingStretch] {
+                         inferGaps: Bool = true, preprocess: Preprocess? = nil) -> [MeetingStretch] {
         guard let atMs = atMs ?? nextAt else { return [] }
         var ready = [MeetingStretch]()
-        if let nextAt, abs(nextAt - atMs) > 100 {
+        if inferGaps, let nextAt, abs(nextAt - atMs) > 100 {
             if let prior = finish() { ready.append(prior) }
         }
-        let at = nextAt.map { max($0, min($0 + 1, atMs)) } ?? atMs
+        let at = inferGaps ? (nextAt.map { max($0, min($0 + 1, atMs)) } ?? atMs) : atMs
         nextAt = at + Int64(input.count * 1000 / Self.rate)
         var offset = 0
         while offset < input.count {

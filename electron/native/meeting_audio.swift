@@ -560,7 +560,8 @@ final class MeetingSource {
                     ? outputClock.map { $0 + Double(outputFrames) / Double(MeetingStretcher.rate) } : nil
                 outputFrames += samples.count
                 observePCM?(samples, host)
-                gate.append(samples, atMs: stamp, hostTimeSec: host, preprocess: preprocess).forEach(emit)
+                // The browser packet timeline detects gaps and resets this source before admitting new PCM.
+                gate.append(samples, atMs: stamp, hostTimeSec: host, inferGaps: !external, preprocess: preprocess).forEach(emit)
                 if let time = stamp { stamp = time + Int64(samples.count * 1000 / MeetingStretcher.rate) }
             }
             if status != .haveData || output.frameLength == 0 { break }

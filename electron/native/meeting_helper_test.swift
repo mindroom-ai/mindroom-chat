@@ -13,6 +13,7 @@ struct MeetingHelperTests {
         privateMicBinding()
         try externalMicPackets()
         contiguousMicClock()
+        longExternalSpeechClock()
         try browserMicStop()
         try browserMicOutputSwitch()
         try await browserMicDowngradeKeepsHAL()
@@ -182,6 +183,9 @@ struct MeetingHelperTests {
                      "Duplicate delivery must not replay PCM")
         let afterGap = reader.append(encoded(generation, at: current + 0.030, pcm))[0]
         precondition(clock.accept(afterGap, generation: generation, hostOffset: 0, now: current + 0.040, cutoff: nil)?.gap == true)
+        var handoff = MeetingMicTimeline()
+        handoff.notBefore = current - 0.15
+        precondition(handoff.accept(future, generation: generation, hostOffset: 0, now: current + 0.010, cutoff: nil)?.gap == true)
     }
 
     static func contiguousMicClock() {
@@ -197,6 +201,29 @@ struct MeetingHelperTests {
                              "Clock drift must not lose a block or break a contiguous stretch")
             }
         }
+    }
+
+    static func longExternalSpeechClock() {
+        let generation = UUID(), input = [Float](repeating: 0, count: 480)
+        let silence = [Int16](repeating: 0, count: 160), voice = [Int16](repeating: 8192, count: 160)
+        var timeline = MeetingMicTimeline(), gate = MeetingStretcher()
+        var voicedSamples = [Int](), starts = [Int64]()
+        for index in 0..<116_000 {
+            let time = 100 + Double(index) * 0.010 * (1 - 0.0001)
+            let packet = MeetingMicPacket(generation: generation, continuousTime: time, rate: 48_000, samples: input)
+            guard let frame = timeline.accept(packet, generation: generation, hostOffset: 0, now: time + 0.010, cutoff: nil),
+                  !frame.gap else { preconditionFailure("No browser block is missing or repeated") }
+            // At slow drift the nominal and capture clocks diverge by 100 ms during the first utterance.
+            let voiced = (100_520..<100_580).contains(index) || (110_200..<110_260).contains(index)
+            let stamp = Int64((frame.start * 1000).rounded())
+            for stretch in gate.append(voiced ? voice : silence, atMs: stamp, inferGaps: false) {
+                voicedSamples.append(stretch.samples.filter { $0 != 0 }.count)
+                starts.append(stretch.startedAtMs)
+            }
+        }
+        precondition(voicedSamples == [9600, 9600], "Slow drift must not split and lose 600 ms speech: \(voicedSamples)")
+        let expected: [Int64] = [1_104_799, 1_201_590]
+        precondition(zip(starts, expected).allSatisfy { abs($0 - $1) <= 1 }, "Keep speech aligned to capture time")
     }
 
     private static let speaker = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: [0x6973706b], streams: 1)
