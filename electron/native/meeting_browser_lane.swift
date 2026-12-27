@@ -39,6 +39,12 @@ final class MeetingBrowserLane {
         send(type, producer.binding.fields(sessionID: sessionID, generation: producer.generation))
     }
 
+    func revokeStaleBinding(_ binding: MeetingMicBinding?, now: Double) {
+        if case .open(let producer, _) = phase, producer.binding != binding {
+            revoke(waitForClose: true, now: now)
+        }
+    }
+
     func update(_ binding: MeetingMicBinding?, audio: MeetingAudio, emitAudio: (String, MeetingStretch) -> Void) throws {
         let now = audio.monotonicNow(), route = audio.playbackRoute
         if let lastAttempt, lastAttempt.route != route || lastAttempt.binding != binding { self.lastAttempt = nil }
@@ -53,17 +59,12 @@ final class MeetingBrowserLane {
         case .preparing(let producer, let deadline):
             if producer.route != route || producer.binding != binding || now >= deadline { revoke(waitForClose: false) }
         case .open(let producer, _):
-            let sameInput = producer.binding == binding
-            if !sameInput || producer.route != route {
+            if producer.route != route {
                 if !audio.nativeMicRunning {
-                    if sameInput {
-                        // An output change does not invalidate the old input or its queued PCM.
-                        try drain(into: audio, cutoff: now, emitAudio)
-                        // Retain only admitted PCM for the reverse handoff or Stop while closing.
-                        audio.mic?.inbox.seal(discard: false)
-                    } else {
-                        audio.finishMic(emitAudio)
-                    }
+                    // An output change does not invalidate the old input or its queued PCM.
+                    try drain(into: audio, cutoff: now, emitAudio)
+                    // Retain only admitted PCM for the reverse handoff or Stop while closing.
+                    audio.mic?.inbox.seal(discard: false)
                 }
                 revoke(waitForClose: true, now: now)
             }

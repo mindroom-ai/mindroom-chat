@@ -774,6 +774,8 @@ final class MeetingAudio {
     }
 
     func drain(binding: MeetingMicBinding? = nil, _ emit: (String, MeetingStretch) -> Void) throws {
+        // An invalid binding cannot contribute a browser tail. Revoke before emitting any stretches.
+        browser?.revokeStaleBinding(binding, now: monotonicNow())
         pollPlayback()
         do {
             try drainRemote(emit)
