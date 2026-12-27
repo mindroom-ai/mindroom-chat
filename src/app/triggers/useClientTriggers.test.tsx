@@ -793,6 +793,9 @@ it.each(['network error', 'HTTP error'] as const)(
     const mx = createMatrixClient();
     const room = anchor(makeRoom(mx, '!room:example.org'));
     const queryClient = new QueryClient();
+    const roomKey = sidebarRoomTriggersQueryKey(mx, matrixPeerKey(room.roomId), room.roomId);
+    // A fallback from an earlier list that omitted the room.
+    queryClient.setQueryData(roomKey, { rows: [] }, { updatedAt: 1 });
     matrixSend.mockImplementation(async () =>
       matrixResponse(room.roomId, { [room.roomId]: row(room, 'listed') })
     );
@@ -812,7 +815,8 @@ it.each(['network error', 'HTTP error'] as const)(
       throw new MindroomServerError('Offline', 0);
     });
     await act(() => invalidateTriggerQueries(queryClient, mx));
-    await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(queryClient.getQueryState(roomKey)?.status).toBe('error'));
+    expect(matrixSend).toHaveBeenCalledTimes(3);
     expect(shown()).toBe('listed');
 
     matrixSend.mockImplementation(async (_id, path) => {
@@ -828,7 +832,10 @@ it('shows the bound Matrix router list in the dialog while its foreground read i
   const mx = createMatrixClient();
   const carrier = anchor(makeRoom(mx, '!carrier:example.org'));
   const room = anchor(makeRoom(mx, '!destination:example.org'));
-  const wrapper = makeWrapper(new QueryClient(), () => mx, {});
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx, {});
+  const roomKey = sidebarRoomTriggersQueryKey(mx, matrixPeerKey(room.roomId), room.roomId);
+  queryClient.setQueryData(roomKey, { rows: [] }, { updatedAt: 1 });
   const list = { [carrier.roomId]: [], [room.roomId]: row(room, 'listed') };
   matrixSend.mockImplementation(async (_id, path) =>
     path === '/api/client/triggers'

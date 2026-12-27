@@ -10,10 +10,9 @@ import {
   fetchRoomTriggers,
   setRoomTriggerEnabled,
   type RoomTrigger,
-  type RoomTriggerResult,
 } from './roomTriggersApi';
 import {
-  cachedMatrixRoomTriggers,
+  cachedSidebarRoomTriggers,
   clientTriggerServer,
   clientTriggersFailed,
   clientTriggersOptions,
@@ -22,7 +21,6 @@ import {
   matrixTriggerKey,
   matrixTriggerRouter,
   roomTriggersQueryKey,
-  sidebarRoomTriggersQueryKey,
   triggerCacheOptions,
   useTriggerInvalidation,
 } from './useClientTriggers';
@@ -63,9 +61,7 @@ export function useRoomTriggers(room: Room) {
     // A hybrid room's interactive request may go to a different (direct) server.
     placeholderData:
       transport && !direct
-        ? (queryClient.getQueryData<RoomTriggerResult | null>(
-            sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
-          ) ?? cachedMatrixRoomTriggers(queryClient, mx, room))
+        ? cachedSidebarRoomTriggers(queryClient, mx, room, transport.key)
         : undefined,
     queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });

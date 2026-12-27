@@ -267,18 +267,25 @@ const matrixAggregateRows = (
     ? aggregate[roomId]
     : undefined;
 
-export const cachedMatrixRoomTriggers = (
+export const cachedSidebarRoomTriggers = (
   queryClient: QueryClient,
   mx: MatrixClient,
-  room: Room
+  room: Room,
+  routeKey: string
 ): RoomTriggerResult | undefined => {
-  const router = matrixTriggerRouter(mx, room);
-  if (!router) return undefined;
-  const list = queryClient.getQueryData<ClientTriggerRooms | 'unsupported'>(
-    matrixTriggerQueryKey(mx, router)
+  const local = queryClient.getQueryState<RoomTriggerResult | null>(
+    sidebarRoomTriggersQueryKey(mx, routeKey, room.roomId)
   );
-  const rows = matrixAggregateRows(list, room.roomId);
-  return rows && { rows: [...rows], targetKey: matrixPeerKey(room.roomId, router) };
+  const router = matrixTriggerRouter(mx, room);
+  const list = router
+    ? queryClient.getQueryState<ClientTriggerRooms | 'unsupported'>(
+        matrixTriggerQueryKey(mx, router)
+      )
+    : undefined;
+  const rows = matrixAggregateRows(list?.data, room.roomId);
+  if (router && list && rows && (!local?.data || list.dataUpdatedAt > local.dataUpdatedAt))
+    return { rows: [...rows], targetKey: matrixPeerKey(room.roomId, router) };
+  return local?.data ?? undefined;
 };
 
 const EMPTY_TRIGGERS: ReadonlyMap<string, readonly RoomTrigger[]> = new Map();
@@ -372,7 +379,11 @@ export const useAllRoomTriggers = (
       },
     })),
     combine: (results) =>
-      results.map((result) => ({ data: result.data, failed: clientTriggersFailed(result) })),
+      results.map((result) => ({
+        data: result.data,
+        dataUpdatedAt: result.dataUpdatedAt,
+        failed: clientTriggersFailed(result),
+      })),
   });
   const byRouter = useMemo(
     () => new Map([...groups.keys()].map((router, i) => [router, aggregates[i]])),
@@ -393,10 +404,11 @@ export const useAllRoomTriggers = (
           fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),
       };
     }),
-    combine: (results) => results.map((result) => result.data),
+    combine: (results) =>
+      results.map(({ data, dataUpdatedAt }) => ({ rows: data?.rows, dataUpdatedAt })),
   });
   return useMemo(() => {
-    const fallback = new Map(matrixRooms.map(({ roomId }, i) => [roomId, matrixRows[i]?.rows]));
+    const fallback = new Map(matrixRooms.map(({ roomId }, i) => [roomId, matrixRows[i]]));
     const triggers = new Map<string, readonly RoomTrigger[]>();
     for (const roomId of routes.keys()) {
       const direct = serverByRoom.get(roomId);
@@ -409,8 +421,11 @@ export const useAllRoomTriggers = (
         const router = matrixTriggerRouter(mx, mx.getRoom(roomId));
         const aggregate = router ? byRouter.get(router) : undefined;
         const listed = matrixAggregateRows(aggregate?.data, roomId);
-        rows =
-          (aggregate?.failed ? undefined : listed) ?? fallback.get(roomId) ?? listed ?? directRows;
+        const local = fallback.get(roomId);
+        // After a failed refresh, do not let an older room result hide a newer list answer.
+        const useLocal =
+          !listed || (aggregate?.failed && (local?.dataUpdatedAt ?? 0) >= aggregate.dataUpdatedAt);
+        rows = (useLocal ? local?.rows : undefined) ?? listed ?? directRows;
       }
       if (rows?.length) triggers.set(roomId, rows);
     }
