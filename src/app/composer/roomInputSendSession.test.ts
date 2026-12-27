@@ -32,6 +32,13 @@ const errorUpload = (file: File) => ({
   error: new Error('upload failed'),
 });
 
+const activeUploads = (...entries: (Upload | File)[]) =>
+  new Map(
+    entries.map((entry): [File, Upload | undefined] =>
+      'status' in entry ? [entry.file, entry] : [entry, undefined]
+    )
+  );
+
 const plainReplyDraft = (eventId = '$reply'): IReplyDraft => ({
   userId: '@alice:example.org',
   eventId,
@@ -48,19 +55,11 @@ describe('roomInputSendSession', () => {
     });
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [loadingUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(loadingUpload(first), successUpload(second)))
     ).toEqual({ kind: 'wait' });
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual({
       kind: 'send-upload',
       file: first,
@@ -72,11 +71,7 @@ describe('roomInputSendSession', () => {
     session.rootEventId = '$root';
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual({
       kind: 'send-upload',
       file: second,
@@ -87,11 +82,7 @@ describe('roomInputSendSession', () => {
     session.sentFiles.add(second);
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual({ kind: 'send-text' });
     expect(getSendSessionRelation(session)).toEqual({
       'm.in_reply_to': { event_id: '$root' },
@@ -103,11 +94,7 @@ describe('roomInputSendSession', () => {
     session.textPending = false;
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual({ kind: 'complete' });
   });
 
@@ -118,7 +105,7 @@ describe('roomInputSendSession', () => {
       hasText: true,
     });
 
-    expect(resolveRoomInputSendStep(session, [successUpload(only)], [only])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(successUpload(only)))).toEqual({
       kind: 'send-upload',
       file: only,
       mxc: 'mxc://mindroom/only.png',
@@ -128,7 +115,7 @@ describe('roomInputSendSession', () => {
     session.sentFiles.add(only);
     session.rootEventId = '$root';
 
-    expect(resolveRoomInputSendStep(session, [successUpload(only)], [only])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(successUpload(only)))).toEqual({
       kind: 'send-text',
     });
   });
@@ -145,8 +132,7 @@ describe('roomInputSendSession', () => {
     expect(
       resolveRoomInputSendStep(
         session,
-        [successUpload(first), successUpload(second), successUpload(third)],
-        [first, second, third]
+        activeUploads(successUpload(first), successUpload(second), successUpload(third))
       )
     ).toEqual({
       kind: 'send-upload',
@@ -161,8 +147,7 @@ describe('roomInputSendSession', () => {
     expect(
       resolveRoomInputSendStep(
         session,
-        [successUpload(first), successUpload(second), successUpload(third)],
-        [first, second, third]
+        activeUploads(successUpload(first), successUpload(second), successUpload(third))
       )
     ).toEqual({
       kind: 'send-upload',
@@ -179,7 +164,7 @@ describe('roomInputSendSession', () => {
       hasText: false,
     });
 
-    expect(resolveRoomInputSendStep(session, [successUpload(only)], [only])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(successUpload(only)))).toEqual({
       kind: 'send-upload',
       file: only,
       mxc: 'mxc://mindroom/only.png',
@@ -196,14 +181,12 @@ describe('roomInputSendSession', () => {
       threadId: '$thread',
     });
 
-    expect(resolveRoomInputSendStep(session, [], [first, second])).toEqual({ kind: 'wait' });
+    expect(resolveRoomInputSendStep(session, activeUploads(first, second))).toEqual({
+      kind: 'wait',
+    });
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual({
       kind: 'send-upload',
       file: first,
@@ -215,11 +198,7 @@ describe('roomInputSendSession', () => {
     session.sentFiles.add(second);
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual({ kind: 'send-text' });
     expect(session.rootEventId).toBeUndefined();
     expect(getSendSessionRelation({ ...session, threadId: '$thread' })).toEqual({
@@ -248,7 +227,7 @@ describe('roomInputSendSession', () => {
       ...context,
     });
 
-    expect(resolveRoomInputSendStep(session, [successUpload(first)], [first])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(successUpload(first)))).toEqual({
       kind: 'send-upload',
       file: first,
       mxc: 'mxc://mindroom/first.png',
@@ -271,14 +250,13 @@ describe('roomInputSendSession', () => {
     expect(
       resolveRoomInputSendStep(
         session,
-        [errorUpload(first), successUpload(second), successUpload(third)],
-        [first, second, third]
+        activeUploads(errorUpload(first), successUpload(second), successUpload(third))
       )
     ).toEqual({ kind: 'wait' });
 
     for (const remaining of [[second], [second, third]]) {
-      const uploads = remaining.map((file) => successUpload(file));
-      expect(resolveRoomInputSendStep(session, uploads, remaining)).toEqual({
+      const uploads = activeUploads(...remaining.map((file) => successUpload(file)));
+      expect(resolveRoomInputSendStep(session, uploads)).toEqual({
         kind: 'send-upload',
         file: second,
         mxc: 'mxc://mindroom/second.png',
@@ -302,8 +280,7 @@ describe('roomInputSendSession', () => {
     expect(
       resolveRoomInputSendStep(
         session,
-        [successUpload(first), errorUpload(second), successUpload(third)],
-        [first, second, third]
+        activeUploads(successUpload(first), errorUpload(second), successUpload(third))
       )
     ).toEqual({
       kind: 'send-upload',
@@ -317,8 +294,7 @@ describe('roomInputSendSession', () => {
     expect(
       resolveRoomInputSendStep(
         session,
-        [successUpload(first), successUpload(second), successUpload(third)],
-        [first, second, third]
+        activeUploads(successUpload(first), successUpload(second), successUpload(third))
       )
     ).toEqual({
       kind: 'send-upload',
@@ -341,21 +317,13 @@ describe('roomInputSendSession', () => {
     session.failedFiles.add(second);
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), errorUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), errorUpload(second)))
     ).toEqual({ kind: 'send-text' });
 
     session.textPending = false;
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(first), errorUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(successUpload(first), errorUpload(second)))
     ).toEqual({ kind: 'wait' });
   });
 
@@ -363,7 +331,7 @@ describe('roomInputSendSession', () => {
     const first = createFile('first.png');
     const session = createRoomInputSendSessionState({ files: [first], hasText: true });
 
-    expect(resolveRoomInputSendStep(session, [errorUpload(first)], [first])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(errorUpload(first)))).toEqual({
       kind: 'send-text',
     });
     // No thread exists yet, so the caption goes to the room, still replying where it was written.
@@ -372,10 +340,10 @@ describe('roomInputSendSession', () => {
     });
 
     session.textPending = false;
-    expect(resolveRoomInputSendStep(session, [errorUpload(first)], [first])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(errorUpload(first)))).toEqual({
       kind: 'wait',
     });
-    expect(isRoomInputSendSessionStalled(session, [errorUpload(first)], [first])).toBe(true);
+    expect(isRoomInputSendSessionStalled(session, activeUploads(errorUpload(first)))).toBe(true);
   });
 
   it('sends the caption on its own while a root whose send failed waits to be sent again', () => {
@@ -383,14 +351,14 @@ describe('roomInputSendSession', () => {
     const session = createRoomInputSendSessionState({ files: [first], hasText: true });
     session.blockedRoot = true;
 
-    expect(resolveRoomInputSendStep(session, [successUpload(first)], [first])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(successUpload(first)))).toEqual({
       kind: 'send-text',
     });
     session.textPending = false;
-    expect(resolveRoomInputSendStep(session, [successUpload(first)], [first])).toEqual({
+    expect(resolveRoomInputSendStep(session, activeUploads(successUpload(first)))).toEqual({
       kind: 'wait',
     });
-    expect(isRoomInputSendSessionStalled(session, [successUpload(first)], [first])).toBe(true);
+    expect(isRoomInputSendSessionStalled(session, activeUploads(successUpload(first)))).toBe(true);
   });
 
   // MindRoom holds a submission only briefly after its last event: a photo sent while a long
@@ -409,15 +377,13 @@ describe('roomInputSendSession', () => {
       expect(
         resolveRoomInputSendStep(
           session,
-          [successUpload(first), loadingUpload(second)],
-          [first, second]
+          activeUploads(successUpload(first), loadingUpload(second))
         )
       ).toEqual({ kind: 'wait' });
       expect(
         resolveRoomInputSendStep(
           session,
-          [successUpload(first), successUpload(second)],
-          [first, second]
+          activeUploads(successUpload(first), successUpload(second))
         )
       ).toEqual({
         kind: 'send-upload',
@@ -428,7 +394,7 @@ describe('roomInputSendSession', () => {
     }
     // Nor does the caption while the root waits for a retry and another file uploads.
     expect(
-      resolveRoomInputSendStep(rooted, [errorUpload(first), loadingUpload(second)], [first, second])
+      resolveRoomInputSendStep(rooted, activeUploads(errorUpload(first), loadingUpload(second)))
     ).toEqual({ kind: 'wait' });
   });
 
@@ -442,11 +408,7 @@ describe('roomInputSendSession', () => {
     });
 
     expect(
-      resolveRoomInputSendStep(
-        session,
-        [errorUpload(first), successUpload(second)],
-        [first, second]
-      )
+      resolveRoomInputSendStep(session, activeUploads(errorUpload(first), successUpload(second)))
     ).toEqual({
       kind: 'send-upload',
       file: second,
@@ -468,8 +430,7 @@ describe('roomInputSendSession', () => {
     expect(
       isRoomInputSendSessionStalled(
         session,
-        [loadingUpload(first), errorUpload(second)],
-        [first, second]
+        activeUploads(loadingUpload(first), errorUpload(second))
       )
     ).toBe(false);
     // Only a failed upload and a failed send are left: both wait for a retry.
@@ -477,8 +438,7 @@ describe('roomInputSendSession', () => {
     expect(
       isRoomInputSendSessionStalled(
         session,
-        [successUpload(first), errorUpload(second)],
-        [first, second]
+        activeUploads(successUpload(first), errorUpload(second))
       )
     ).toBe(true);
     // A file ready to send is progress.
@@ -486,8 +446,7 @@ describe('roomInputSendSession', () => {
     expect(
       isRoomInputSendSessionStalled(
         session,
-        [successUpload(first), errorUpload(second)],
-        [first, second]
+        activeUploads(successUpload(first), errorUpload(second))
       )
     ).toBe(false);
   });
@@ -501,16 +460,15 @@ type SentEvent = { event: string; id: string | undefined; more: boolean | undefi
  */
 const sendWhatCanGo = (
   session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: File[],
+  uploads: ReturnType<typeof activeUploads>,
   failing: Set<File> = new Set()
 ): SentEvent[] => {
   const sent: SentEvent[] = [];
   for (;;) {
-    const step = resolveRoomInputSendStep(session, uploads, activeFiles);
+    const step = resolveRoomInputSendStep(session, uploads);
     if (step.kind === 'wait' || step.kind === 'complete') return sent;
     const sending = step.kind === 'send-upload' ? step.file : undefined;
-    const marker = getSubmissionMarker(session, uploads, activeFiles, sending);
+    const marker = getSubmissionMarker(session, uploads, sending);
     if (step.kind === 'send-text') {
       session.textPending = false;
     } else if (failing.has(step.file)) {
@@ -539,7 +497,7 @@ describe('getSubmissionMarker', () => {
 
     expect(session.submissionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(
-      sendWhatCanGo(session, [successUpload(first), successUpload(second)], [first, second])
+      sendWhatCanGo(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual([
       marked(session, 'first.png', true),
       marked(session, 'second.png', true),
@@ -553,10 +511,10 @@ describe('getSubmissionMarker', () => {
     const session = createRoomInputSendSessionState({ files: [first, second], hasText: false });
 
     expect(
-      sendWhatCanGo(session, [successUpload(first), loadingUpload(second)], [first, second])
+      sendWhatCanGo(session, activeUploads(successUpload(first), loadingUpload(second)))
     ).toEqual([]);
     expect(
-      sendWhatCanGo(session, [successUpload(first), successUpload(second)], [first, second])
+      sendWhatCanGo(session, activeUploads(successUpload(first), successUpload(second)))
     ).toEqual([marked(session, 'first.png', true), marked(session, 'second.png', false)]);
   });
 
@@ -569,20 +527,17 @@ describe('getSubmissionMarker', () => {
       hasText: true,
       threadId: '$thread',
     });
-    const files = [first, second, third];
 
     expect(
       sendWhatCanGo(
         session,
-        [successUpload(first), errorUpload(second), loadingUpload(third)],
-        files
+        activeUploads(successUpload(first), errorUpload(second), loadingUpload(third))
       )
     ).toEqual([]);
     expect(
       sendWhatCanGo(
         session,
-        [successUpload(first), errorUpload(second), successUpload(third)],
-        files
+        activeUploads(successUpload(first), errorUpload(second), successUpload(third))
       )
     ).toEqual([
       marked(session, 'first.png', true),
@@ -593,8 +548,7 @@ describe('getSubmissionMarker', () => {
     expect(
       sendWhatCanGo(
         session,
-        [successUpload(first), successUpload(second), successUpload(third)],
-        files
+        activeUploads(successUpload(first), successUpload(second), successUpload(third))
       )
     ).toEqual([marked(session, 'second.png', false)]);
   });
@@ -603,7 +557,7 @@ describe('getSubmissionMarker', () => {
     const file = createFile('file.png');
     const session = createRoomInputSendSessionState({ files: [file], hasText: false });
 
-    expect(sendWhatCanGo(session, [successUpload(file)], [file])).toEqual([
+    expect(sendWhatCanGo(session, activeUploads(successUpload(file)))).toEqual([
       marked(session, 'file.png', false),
     ]);
   });
@@ -611,7 +565,7 @@ describe('getSubmissionMarker', () => {
   it('leaves a text sent without attachments unmarked', () => {
     const session = createRoomInputSendSessionState({ files: [], hasText: true });
 
-    expect(sendWhatCanGo(session, [], [])).toEqual([
+    expect(sendWhatCanGo(session, activeUploads())).toEqual([
       { event: 'text', id: undefined, more: undefined },
     ]);
   });
@@ -629,8 +583,7 @@ describe('getSubmissionMarker', () => {
     expect(
       sendWhatCanGo(
         session,
-        [successUpload(first), errorUpload(second), successUpload(third)],
-        [first, second, third]
+        activeUploads(successUpload(first), errorUpload(second), successUpload(third))
       )
     ).toEqual([marked(session, 'first.png', true), marked(session, 'third.png', false)]);
   });
@@ -643,8 +596,7 @@ describe('getSubmissionMarker', () => {
     expect(
       sendWhatCanGo(
         session,
-        [successUpload(first), successUpload(second)],
-        [first, second],
+        activeUploads(successUpload(first), successUpload(second)),
         new Set([second])
       )
     ).toEqual([marked(session, 'first.png', true), marked(session, 'text', false)]);
@@ -654,15 +606,15 @@ describe('getSubmissionMarker', () => {
     const first = createFile('first.png');
     const second = createFile('second.png');
     const session = createRoomInputSendSessionState({ files: [first, second], hasText: true });
-    const uploads = [successUpload(first), successUpload(second)];
+    const uploads = activeUploads(successUpload(first), successUpload(second));
 
-    expect(sendWhatCanGo(session, uploads, [first, second], new Set([first]))).toEqual([
+    expect(sendWhatCanGo(session, uploads, new Set([first]))).toEqual([
       marked(session, 'text', false),
     ]);
 
     // Send again: the root goes with the file after it, which ends the submission once more.
     session.blockedRoot = false;
-    expect(sendWhatCanGo(session, uploads, [first, second])).toEqual([
+    expect(sendWhatCanGo(session, uploads)).toEqual([
       marked(session, 'first.png', true),
       marked(session, 'second.png', false),
     ]);
@@ -676,17 +628,15 @@ describe('getSubmissionMarker', () => {
       hasText: true,
       threadId: '$thread',
     });
-    const uploads = [successUpload(first), successUpload(second)];
+    const uploads = activeUploads(successUpload(first), successUpload(second));
 
-    expect(sendWhatCanGo(session, uploads, [first, second], new Set([first]))).toEqual([
+    expect(sendWhatCanGo(session, uploads, new Set([first]))).toEqual([
       marked(session, 'second.png', true),
       marked(session, 'text', false),
     ]);
 
     session.failedFiles.clear();
-    expect(sendWhatCanGo(session, uploads, [first, second])).toEqual([
-      marked(session, 'first.png', false),
-    ]);
+    expect(sendWhatCanGo(session, uploads)).toEqual([marked(session, 'first.png', false)]);
   });
 
   it('gives each submission its own id', () => {

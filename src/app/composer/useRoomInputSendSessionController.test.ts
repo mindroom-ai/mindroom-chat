@@ -2598,6 +2598,24 @@ describe('useRoomInputSendSessionController submission markers', () => {
     ]);
   });
 
+  it('uses the first transformed item and the last defined upload for a repeated original', async () => {
+    const { api, mx } = renderHarness();
+    const originalFile = createFile('original.txt');
+    const files = ['first.zip', 'second.zip', 'unstarted.zip'].map(createFile);
+    api.selectedFilesRef.current = files.map((file) => ({
+      ...createUploadItem(file),
+      originalFile,
+    }));
+    api.uploadsRef.current = [loadingUpload(files[0]!), successUpload(files[1]!)];
+
+    await act(async () => api.startSendSession());
+
+    expect(sentBodies(mx)).toEqual(['first.zip']);
+    expect(mx.sendMessage.mock.calls[0]?.[1]).toMatchObject({ url: 'mxc://mindroom/second.zip' });
+    const { id } = markerOf(mx, 0) as { id: string };
+    expect(markerOf(mx, 0)).toEqual(part(id, 0, 3, false));
+  });
+
   it('holds the files while one uploads, and marks what goes out once its upload fails', async () => {
     const { api, mx } = renderHarness({ replyDraft: plainReplyDraft });
     const first = createFile('first.png');
@@ -2675,26 +2693,34 @@ describe('useRoomInputSendSessionController submission markers', () => {
     ]);
   });
 
-  it('ends the submission with the caption when the root upload fails, and the files after its retry', async () => {
+  it('reads a root upload retried while the closing caption awaits delivery', async () => {
     const { api, mx } = renderHarness();
     const first = createFile('first.png');
     const second = createFile('second.png');
     api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
     api.uploadsRef.current = [prepErrorUpload(first), successUpload(second)];
+    const caption = createDeferred<{ event_id: string }>();
+    mx.sendMessage.mockReturnValueOnce(caption.promise);
 
+    let sending!: Promise<void>;
     await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
+      sending = api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
     });
     expect(sentBodies(mx)).toEqual(['Caption']);
     expect(relationOf(mx, 0)).toBeUndefined();
     const { id } = markerOf(mx, 0) as { id: string };
     expect(markerOf(mx, 0)).toEqual(part(id, 2, 3, false, 'caption'));
 
-    api.uploadsRef.current = [successUpload(first), successUpload(second)];
+    api.uploadsRef.current = [
+      successUpload(first, 'mxc://mindroom/retried-root'),
+      successUpload(second),
+    ];
     await act(async () => {
-      await api.processSendSession();
+      caption.resolve({ event_id: '$caption' });
+      await sending;
     });
     expect(sentBodies(mx)).toEqual(['Caption', 'first.png', 'second.png']);
+    expect(mx.sendMessage.mock.calls[1]?.[1]).toMatchObject({ url: 'mxc://mindroom/retried-root' });
     expect([markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
       part(id, 0, 3, true),
       part(id, 1, 3, false),
@@ -2702,30 +2728,34 @@ describe('useRoomInputSendSessionController submission markers', () => {
   });
 
   // A file dropped on a closed board has no card to start its upload: it goes once that starts.
-  it('sends the ready root while another file has not started uploading', async () => {
-    const { api, mx } = renderHarness();
-    const first = createFile('first.png');
-    const second = createFile('second.png');
-    api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
-    api.uploadsRef.current = [successUpload(first), { file: second, status: UploadStatus.Idle }];
+  it.each([UploadStatus.Idle, undefined])(
+    'sends the ready root with a %s upload',
+    async (status) => {
+      const { api, mx } = renderHarness();
+      const first = createFile('first.png');
+      const second = createFile('second.png');
+      api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
+      api.uploadsRef.current = [successUpload(first)];
+      if (status === UploadStatus.Idle) api.uploadsRef.current.push({ file: second, status });
 
-    await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
-    });
-    expect(sentBodies(mx)).toEqual(['first.png']);
-    const { id } = markerOf(mx, 0) as { id: string };
-    expect(markerOf(mx, 0)).toEqual(part(id, 0, 3, true));
+      await act(async () => {
+        await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
+      });
+      expect(sentBodies(mx)).toEqual(['first.png']);
+      const { id } = markerOf(mx, 0) as { id: string };
+      expect(markerOf(mx, 0)).toEqual(part(id, 0, 3, true));
 
-    api.uploadsRef.current = [successUpload(second)];
-    await act(async () => {
-      await api.processSendSession();
-    });
-    expect(sentBodies(mx)).toEqual(['first.png', 'second.png', 'Caption']);
-    expect([markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
-      part(id, 1, 3, true),
-      part(id, 2, 3, false, 'caption'),
-    ]);
-  });
+      api.uploadsRef.current = [successUpload(second)];
+      await act(async () => {
+        await api.processSendSession();
+      });
+      expect(sentBodies(mx)).toEqual(['first.png', 'second.png', 'Caption']);
+      expect([markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
+        part(id, 1, 3, true),
+        part(id, 2, 3, false, 'caption'),
+      ]);
+    }
+  );
 
   it('cancels while building content, permits an immediate retry, and refuses Cancel once admitted', async () => {
     const build = createDeferred<IContent>();
@@ -2887,11 +2917,12 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(mx.sendMessage).not.toHaveBeenCalled();
     expect(api.hasActiveSendSession()).toBe(true);
 
-    api.uploadsRef.current = [successUpload(photo), successUpload(clip)];
+    api.uploadsRef.current = [successUpload(photo), successUpload(clip, 'mxc://mindroom/retried')];
     await act(async () => {
       await api.processSendSession();
     });
     expect(sentBodies(mx)).toEqual(['photo.png', 'clip.mp4', 'Look']);
+    expect(mx.sendMessage.mock.calls[1]?.[1]).toMatchObject({ url: 'mxc://mindroom/retried' });
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
       part(id, 0, 3, true),
