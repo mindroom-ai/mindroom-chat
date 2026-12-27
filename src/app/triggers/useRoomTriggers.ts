@@ -9,15 +9,19 @@ import {
   deleteRoomTrigger,
   fetchRoomTriggers,
   setRoomTriggerEnabled,
+  type MatrixClientTriggers,
   type RoomTrigger,
   type RoomTriggerResult,
 } from './roomTriggersApi';
 import {
+  acceptedMatrixRoomTriggers,
   clientTriggerServer,
   clientTriggersFailed,
   clientTriggersOptions,
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
+  matrixTriggerGroup,
+  matrixTriggersQueryKey,
   roomTriggersQueryKey,
   sidebarRoomTriggersQueryKey,
   triggerCacheOptions,
@@ -51,6 +55,19 @@ export function useRoomTriggers(room: Room) {
     useFallback ? (transport?.key ?? '') : '',
     useFallback ? room.roomId : ''
   );
+  const groupKey = transport?.hasMatrix
+    ? matrixTriggerGroup(mx, room.roomId, transport).key
+    : undefined;
+  const matrixPlaceholder =
+    transport && groupKey && joined && !direct
+      ? acceptedMatrixRoomTriggers(
+          mx,
+          room.roomId,
+          transport,
+          groupKey,
+          queryClient.getQueryData<MatrixClientTriggers>(matrixTriggersQueryKey(mx, groupKey))
+        )
+      : undefined;
   const roomQuery = useQuery({
     ...triggerCacheOptions,
     queryKey: roomQueryKey,
@@ -59,9 +76,10 @@ export function useRoomTriggers(room: Room) {
     // A hybrid room's interactive request may go to a different (direct) server.
     placeholderData:
       transport && !direct
-        ? queryClient.getQueryData<RoomTriggerResult | null>(
+        ? (matrixPlaceholder ??
+          queryClient.getQueryData<RoomTriggerResult | null>(
             sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
-          )
+          ))
         : undefined,
     queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });
@@ -90,7 +108,7 @@ export function useRoomTriggers(room: Room) {
     if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
     const refresh = () =>
       invalidateTriggerQueries(queryClient, mx, {
-        keys: direct ? [transport.key, direct.key] : [transport.key],
+        keys: [transport.key, ...(direct ? [direct.key] : []), ...(groupKey ? [groupKey] : [])],
         dialogQueryKey: useFallback ? roomQueryKey : clientOptions.queryKey,
       });
     try {
