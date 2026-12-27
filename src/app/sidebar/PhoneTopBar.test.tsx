@@ -99,6 +99,7 @@ vi.mock('folds', async (importOriginal) => {
       Phone: 'Phone',
       MicMute: 'MicMute',
       ChevronLeft: 'ChevronLeft',
+      Cross: 'Cross',
     },
     Text: ({ children }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
@@ -436,6 +437,13 @@ describe('PhoneTopBar return ownership', () => {
   it('supplies Back to the exact draft when only an inactive preview has a Back button', async () => {
     openDestinationOnPhone('/threads/!room:example.org/', 'parked');
     fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
+  });
+
+  it('offers Back to chat instead of a second chevron for a direct Connections detail', async () => {
+    openDestinationOnPhone('/manage-connections/?view=models');
+    expect(screen.queryByRole('button', { name: 'Back', exact: true })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to chat', exact: true }));
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 });

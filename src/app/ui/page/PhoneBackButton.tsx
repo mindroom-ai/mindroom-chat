@@ -56,6 +56,7 @@ function BackChevron({ label, onBack }: { label: string; onBack: () => void }) {
           aria-label={label}
           onClick={onBack}
           className={BackTarget}
+          data-page-back-owner=""
           style={targetStyle}
         >
           <Icon

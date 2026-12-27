@@ -1,7 +1,8 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useDestinationReturnActive } from '../routes/historyStack';
+import { isConnectionsPath } from '../routes/pathUtils';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
-import { BackTarget } from '../ui/page/PhoneBackButton.css';
+import { DialogCloseButton } from '../ui/DialogChrome';
 import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
@@ -181,7 +182,7 @@ function usePageBackOwner(enabled: boolean) {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-hidden', 'hidden'],
+        attributeFilter: ['aria-hidden', 'hidden', 'data-page-back-owner'],
       });
       return () => observer.disconnect();
     },
@@ -190,8 +191,8 @@ function usePageBackOwner(enabled: boolean) {
   const getSnapshot = useCallback(
     () =>
       activePage !== null &&
-      Array.from(activePage.querySelectorAll(`.${BackTarget}`)).some(
-        (button) => !button.closest('[aria-hidden="true"], [hidden]')
+      Array.from(activePage.querySelectorAll('[data-page-back-owner]')).some(
+        (owner) => !owner.closest('[aria-hidden="true"], [hidden]')
       ),
     [activePage]
   );
@@ -204,16 +205,28 @@ function usePageBackOwner(enabled: boolean) {
  * bell, the account and the way back to a call running out of view.
  */
 export function PhoneTopBar() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const returning = useDestinationReturnActive();
   const hasOwnBack = usePageBackOwner(returning);
   const showReturn = returning && !hasOwnBack;
   const workspace = useWorkspaceThemeProps(css.PhoneChrome);
   const shown = useRailButtons();
+  const goBack = () => void navigate(-1);
   return (
     <div {...workspace} data-phone-top-bar>
       <div className={css.PhoneTopBar}>
-        {showReturn ? <PhoneBackButton onBack={() => void navigate(-1)} /> : <MenuButton />}
+        {!showReturn ? (
+          <MenuButton />
+        ) : isConnectionsPath(pathname) ? (
+          <DialogCloseButton
+            label={t('mindroomUi.local-mindroom.connect.backToChat')}
+            onClick={goBack}
+          />
+        ) : (
+          <PhoneBackButton onBack={goBack} />
+        )}
         {hasCustomTitlebar() ? (
           <div className={css.SearchField} aria-hidden />
         ) : (

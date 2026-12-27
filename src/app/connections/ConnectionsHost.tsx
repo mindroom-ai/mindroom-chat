@@ -87,6 +87,8 @@ function SignedInConnections() {
   const transport = useConnectionsTransport(origin);
   const view = getConnectionsView(search);
   const agentName = params.get('agent') || undefined;
+  // These workspace views call onBack instead of navigating inside Connections.
+  const workspaceReturnsToChat = view === 'overview' || (view === 'agents' && !agentName);
 
   const onBack = () => {
     if (returning) {
@@ -154,7 +156,11 @@ function SignedInConnections() {
 
   return (
     <Page>
-      <div className={css.HostSurface} data-theme={theme.kind}>
+      <div
+        className={css.HostSurface}
+        data-theme={theme.kind}
+        data-page-back-owner={workspaceReturnsToChat ? '' : undefined}
+      >
         {transport ? (
           <ScopedConnections
             key={transport.scopeKey}
@@ -327,7 +333,7 @@ function HostStatus({
   const { t } = useTranslation();
   return (
     <div className={css.HostStatus}>
-      <KitButton fill="None" onClick={onBack}>
+      <KitButton fill="None" onClick={onBack} data-page-back-owner="">
         {t('mindroomUi.local-mindroom.connect.backToChat')}
       </KitButton>
       <SequenceCard
