@@ -28,6 +28,7 @@ import { ClientLayout } from './ClientLayout';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import {
   pendingRoomDestinationAtom,
+  roomDestinationVisit,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { useRoom } from '../matrix/hooks/useRoom';

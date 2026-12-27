@@ -23,7 +23,7 @@ import {
   PHONE_STAGE,
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
-import { SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
+import { HOME_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import {
   withRoomThreadExitTargetState,
   withPendingThreadOriginState,
@@ -134,7 +134,10 @@ function mountStage(
     createRoutesFromElements(
       <Route element={<Outer />}>
         <Route path="/threads" element={<PageMain>Unstaged threads</PageMain>} />
-        <Route path="/home" element={<SectionPage navId="home" nav={<nav>Home list</nav>} />}>
+        <Route
+          path={HOME_PATH}
+          element={<SectionPage indexPath={HOME_PATH} navId="home" nav={<nav>Home list</nav>} />}
+        >
           <Route index element={<SectionIndex page={<p>Welcome page</p>} />} />
           <Route path=":room/:event?" element={<Thread />} />
           <Route path="search" element={<p>Search</p>} />
