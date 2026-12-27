@@ -216,18 +216,30 @@ describe('Chat UI request buttons', () => {
     expect(perform).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a live page request passive if the conversation is not ready', async () => {
-    const event = makeUiEvent({ action: 'open_destination', destination: 'page/usage' });
+  it.each([{ action: 'open_destination', destination: 'page/usage' }, { action: 'show_computer' }])(
+    'keeps a live $action request passive if the conversation is not ready',
+    async (metadata) => {
+      const event = makeUiEvent(metadata);
+      const { mx, perform, render } = setup(event);
+      render({ ready: false });
+      event.event.origin_server_ts = Date.now();
+      await act(() => mx.emit(ClientEvent.Event, event));
+      render({ ready: true });
+      expect(perform).not.toHaveBeenCalled();
+      await act(async () => container.querySelector('button')!.click());
+      expect(perform).toHaveBeenCalledWith(expect.objectContaining(metadata));
+    }
+  );
+
+  it('keeps a live panel request passive while a pane has unsaved work', async () => {
+    const event = makeUiEvent();
     const { mx, perform, render } = setup(event);
-    render({ ready: false });
+    render({ hasUnsavedWork: () => true });
     event.event.origin_server_ts = Date.now();
     await act(() => mx.emit(ClientEvent.Event, event));
-    render({ ready: true });
     expect(perform).not.toHaveBeenCalled();
     await act(async () => container.querySelector('button')!.click());
-    expect(perform).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'open_destination', destination: 'page/usage' })
-    );
+    expect(perform).toHaveBeenCalledWith(expect.objectContaining({ action: 'show_computer' }));
   });
 
   it.each([false, true])(

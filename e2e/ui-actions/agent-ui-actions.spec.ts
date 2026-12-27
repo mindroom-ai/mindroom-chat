@@ -123,11 +123,27 @@ test('agent requests open the active conversation and leave passive history butt
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
   const threadPath = (id: string) =>
     `/home/${encodeURIComponent(fixture.roomId)}?threadId=${encodeURIComponent(id)}`;
-  const waitForLiveSync = () =>
-    page.waitForRequest((request) => {
+  const waitForLiveSync = (batch?: Promise<string>) =>
+    page.waitForRequest(async (request) => {
       const url = new URL(request.url());
-      return url.pathname.endsWith('/sync') && url.searchParams.get('timeout') === '30000';
+      return (
+        url.pathname.endsWith('/sync') &&
+        url.searchParams.get('timeout') === '30000' &&
+        (!batch || url.searchParams.get('since') === (await batch))
+      );
     });
+  // A new sync from this batch's token confirms delivery even when the notice row is hidden.
+  const waitForActionSync = (body: string) =>
+    waitForLiveSync(
+      page
+        .waitForResponse(
+          async (response) =>
+            response.ok() &&
+            new URL(response.url()).pathname.endsWith('/sync') &&
+            (await response.text()).includes(body)
+        )
+        .then(async (response) => ((await response.json()) as { next_batch: string }).next_batch)
+    );
   const clearCachedClientConfig = () =>
     page.evaluate(() => localStorage.removeItem('io.mindroom.client-config:/config.json'));
   const initialLiveSync = waitForLiveSync();
@@ -182,24 +198,50 @@ test('agent requests open the active conversation and leave passive history butt
   expect(sessions).toHaveLength(2);
   await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
 
+  await sendAction(
+    otherRoot,
+    { action: 'open_destination', destination: 'room/settings/mindroom' },
+    'Open room MindRoom settings'
+  );
+  const instructions = page.getByRole('textbox', { name: 'Agent instructions', exact: true });
+  const instructionDraft = 'Keep the unsaved room instructions';
+  await instructions.fill(instructionDraft);
+  const generalBody = 'Open General while room settings are being edited';
+  const generalSync = waitForActionSync(generalBody);
+  await sendAction(
+    otherRoot,
+    { action: 'open_destination', destination: 'room/settings/general' },
+    generalBody
+  );
+  await generalSync;
+  await expect(instructions).toHaveValue(instructionDraft);
+  await page
+    .getByRole('dialog')
+    .filter({ has: instructions })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
+  await expect(instructions).toHaveCount(0);
+
   await sendAction(otherRoot, { action: 'open_settings', section: 'about' }, 'Open About settings');
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   const about = settings.getByRole('banner').getByText('About', { exact: true });
   await expect(about).toBeVisible();
   const account = settings.getByRole('banner').getByText('Account', { exact: true });
-  await sendAction(
+  const accountBody = 'Open Account while another Settings page is open';
+  const accountSync = waitForActionSync(accountBody);
+  const accountRequest = await sendAction(
     otherRoot,
     { action: 'open_settings', section: 'account' },
-    'Open Account settings'
+    accountBody
   );
-  await expect(account).toBeVisible();
-  await settings.getByRole('button', { name: 'About', exact: true }).click();
+  await accountSync;
   await expect(about).toBeVisible();
-  await sendAction(
-    otherRoot,
-    { action: 'open_settings', section: 'account' },
-    'Open Account settings again'
-  );
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await page
+    .locator(`[data-message-id="${accountRequest}"]`)
+    .getByRole('button', { name: 'Account', exact: true })
+    .click();
   await expect(account).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(account).toHaveCount(0);
@@ -318,13 +360,11 @@ test('agent requests open the active conversation and leave passive history butt
     forkFooter
   );
   await expect(fileChip).toBeVisible();
-  await sendAction(otherRoot, usageAction, 'Open Usage with a staged fork file');
-  // The fork hides both notices after its fork point; the second action proves live delivery.
-  await sendAction(otherRoot, { action: 'open_settings', section: 'about' }, 'Sync reached fork');
-  await expect(about).toBeVisible();
+  const forkUsageBody = 'Open Usage with a staged fork file';
+  const forkSync = waitForActionSync(forkUsageBody);
+  await sendAction(otherRoot, usageAction, forkUsageBody);
+  await forkSync;
   await expect(page).toHaveURL(forkUrl);
-  await page.keyboard.press('Escape');
-  await expect(about).toHaveCount(0);
   await expect(fileChip).toBeVisible();
 
   await forkFooter.getByRole('button', { name: 'Cancel Upload', exact: true }).click();
