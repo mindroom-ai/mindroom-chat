@@ -346,6 +346,50 @@ describe('useThreadTurnFolds', () => {
     return [[...result!.view.hiddenIds], [...result!.view.breaks.keys()]];
   };
 
+  const threadReply = (targetId: string, isFallingBack = false) => ({
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: '$q',
+      is_falling_back: isFallingBack,
+      'm.in_reply_to': { event_id: targetId },
+    },
+  });
+
+  it.each([2, 10])(
+    'keeps an edited direct reply visible after %i fallback run updates',
+    (count) => {
+      const reply = message('$reply', threadReply('$q'));
+      const completion = message('$completion', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', body: 'Finished answer', ...RUN },
+      });
+      reply.makeReplaced(completion);
+      const updates = Array.from({ length: count }, (_, index) =>
+        message(`$update${index}`, { ...RUN, ...threadReply('$q', true) })
+      );
+      const events = [message('$q', {}, PERSON), reply, completion, ...updates];
+      expect(folded(events)).toEqual(
+        count === 2
+          ? [[], []]
+          : [updates.slice(1, -1).map((update) => update.getId()), ['$update0']]
+      );
+    }
+  );
+
+  it('keeps replies to earlier people, but not genuine replies to agents', () => {
+    const events = [
+      message('$q', {}, PERSON),
+      message('$newer', {}, PERSON),
+      message('$note', {}),
+      message('$direct1', threadReply('$q')),
+      message('$direct2', threadReply('$newer')),
+      message('$update', {}),
+      message('$agentReply', threadReply('$direct2')),
+      message('$latest', RUN),
+    ];
+    expect(folded(events)).toEqual([['$agentReply'], ['$update']]);
+  });
+
   it('keeps a reply and its cards when an outside wake-up starts the next turn', () => {
     const events = [
       message('$q', {}, PERSON),
@@ -375,24 +419,27 @@ describe('useThreadTurnFolds', () => {
     expect(folded(events)).toEqual([['$tool', '$note'], ['$reply']]);
   });
 
-  it('opens recalled turns on the first render, but not on a subsequent mount', () => {
+  it('opens recalled groups on the first render, but not on a subsequent mount', () => {
     const events = [
       message('$q', {}, PERSON),
       message('$earlier', {}),
       message('$link', {}),
       message('$answer', {}),
     ];
-    const memory: ThreadReadingMemory = { recalledTurnKeys: new Set(['$q']) };
+    const memory: ThreadReadingMemory = { recalledTurnKeys: new Set(['$earlier']) };
     expect(folded(events, undefined, memory)).toEqual([[], ['$earlier']]);
-    expect(memory.openTurnKeys).toEqual(new Set(['$q']));
+    expect(memory.openTurnKeys).toEqual(new Set(['$earlier']));
     expect(folded(events, undefined, memory)).toEqual([['$link'], ['$earlier']]);
   });
 
-  it('reveals the break row and hidden rows idempotently without pinning them', () => {
+  it('toggles and reveals separate groups in the same turn independently', () => {
     const events = [
       message('$q', {}, PERSON),
       message('$a1', {}),
       message('$a2', {}),
+      message('$direct', threadReply('$q')),
+      message('$b1', {}),
+      message('$b2', {}),
       message('$ans', {}),
     ];
     const relations = { getChildEventsForEvent: () => undefined };
@@ -420,14 +467,16 @@ describe('useThreadTurnFolds', () => {
     act(() => {
       create(React.createElement(Probe));
     });
-    const state = () => [[...result!.view.hiddenIds], result!.view.breaks.get('$a1')?.open];
-    expect(state()).toEqual([['$a2'], false]);
+    const hidden = () => [...result!.view.hiddenIds];
+    expect(hidden()).toEqual(['$a2', '$b2']);
     act(() => result!.openForEvent('$a1'));
     act(() => result!.openForEvent('$a2'));
-    expect(state()).toEqual([[], true]);
+    expect(hidden()).toEqual(['$b2']);
+    act(() => result!.toggle(result!.view.breaks.get('$b1')!.fold));
+    expect(hidden()).toEqual([]);
     act(() => result!.toggle(result!.view.breaks.get('$a1')!.fold));
-    expect(state()).toEqual([['$a2'], false]);
+    expect(hidden()).toEqual(['$a2']);
     act(() => result!.openForEvent('$a2'));
-    expect(state()).toEqual([[], true]);
+    expect(hidden()).toEqual([]);
   });
 });

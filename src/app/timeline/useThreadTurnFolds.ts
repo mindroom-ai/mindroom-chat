@@ -38,6 +38,7 @@ import {
 } from './threadTurnFolds';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { ThreadReadingMemory } from './roomTimelineScroll';
+import { genuineReplyEventId } from './timelineRowFold';
 
 type TurnRowContext = {
   room: Room;
@@ -186,8 +187,8 @@ type UseThreadTurnFoldsOptions = {
 };
 
 /**
- * The open thread's finished turns folded behind their breaks, each open where the reader opened
- * it. The choice lives with the timeline, so it lasts while the rows remount.
+ * The open thread's fold groups, each with its own disclosure state.
+ * The choice lives with the timeline, so it lasts while the rows remount.
  */
 export const useThreadTurnFolds = ({
   room,
@@ -217,10 +218,32 @@ export const useThreadTurnFolds = ({
     void trustVersion;
     const roomFor = (event: MatrixEvent) => roomTrustContextFor(event.getRoomId?.(), room);
     if (!threadId) return [];
+    // Direct replies use the original wire relation, not the edited body used for ranking.
+    // Their targets can be in any loaded turn, not just the one that contains the reply.
+    const personIds = new Set<string>();
+    for (const event of events) {
+      const id = event.getId();
+      if (
+        id &&
+        !isRowlessTimelineEvent(event) &&
+        threadRowAuthor(event, viewerId, roomFor(event)) === 'person'
+      ) {
+        personIds.add(id);
+      }
+    }
     const now = Date.now();
     return planThreadTurnFolds(events, {
       startsTurn: (event) => startsTurn(event, viewerId, roomFor(event)),
-      keepsRow: (event) => isTurnCard(event, getContent(event), config, viewerId, roomFor(event)),
+      keepsRow: (event) => {
+        const context = roomFor(event);
+        const targetId = genuineReplyEventId(event);
+        return (
+          (!!targetId &&
+            personIds.has(targetId) &&
+            threadRowAuthor(event, viewerId, context) === 'agent') ||
+          isTurnCard(event, getContent(event), config, viewerId, context)
+        );
+      },
       isSkipped,
       isAnswer: (event) => isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event)),
       answerRank: (event) => turnAnswerRank(event, getContent),
@@ -245,7 +268,7 @@ export const useThreadTurnFolds = ({
     trustVersion,
     viewerId,
   ]);
-  // The turns the reader opened, by `ThreadTurnFold.key`.
+  // The groups the reader opened, by `ThreadTurnFold.key`.
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(
     () => readingMemory?.recalledTurnKeys ?? new Set()
   );
