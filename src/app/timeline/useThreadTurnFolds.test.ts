@@ -399,6 +399,29 @@ describe('useThreadTurnFolds', () => {
     expect(folded(events)).toEqual([['$agentReply'], ['$update']]);
   });
 
+  it.each(['off-page', 'undecrypted'])('keeps a direct reply to an %s target', (target) => {
+    const events = [message('$q', {}, PERSON)];
+    if (target === 'undecrypted') {
+      events.push(
+        new MatrixEvent({
+          event_id: '$older',
+          room_id: ROOM,
+          sender: AGENT,
+          type: 'm.room.encrypted',
+          origin_server_ts: 1,
+          content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'x' },
+        })
+      );
+    }
+    events.push(
+      message('$newer', {}, PERSON),
+      message('$direct', threadReply('$older')),
+      message('$progress', threadReply('$q', true)),
+      message('$latest', RUN)
+    );
+    expect(folded(events)).toEqual([[], []]);
+  });
+
   it.each(['quiet marker', 'completed secret request'])('folds across a direct %s', (kind) => {
     const quiet = kind === 'quiet marker';
     const row = message('$machine', {

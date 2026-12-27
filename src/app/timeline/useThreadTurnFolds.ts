@@ -222,16 +222,14 @@ export const useThreadTurnFolds = ({
     const roomFor = (event: MatrixEvent) => roomTrustContextFor(event.getRoomId?.(), room);
     if (!threadId) return [];
     // Direct replies use the original wire relation, not the edited body used for ranking.
-    // Their targets can be in any loaded turn, not just the one that contains the reply.
-    const personIds = new Set<string>();
+    // A target outside loaded history or not yet decrypted could be a person's message.
+    const knownNonPersonIds = new Set<string>();
     for (const event of events) {
       const id = event.getId();
-      if (
-        id &&
-        !isRowlessTimelineEvent(event) &&
-        threadRowAuthor(event, viewerId, roomFor(event)) === 'person'
-      ) {
-        personIds.add(id);
+      if (!id) continue;
+      const author = threadRowAuthor(event, viewerId, roomFor(event));
+      if (isRowlessTimelineEvent(event) || author === 'agent' || author === 'none') {
+        knownNonPersonIds.add(id);
       }
     }
     const now = Date.now();
@@ -242,7 +240,7 @@ export const useThreadTurnFolds = ({
       keepsRow: (event) => {
         const targetId = genuineReplyEventId(event);
         return (
-          (!!targetId && personIds.has(targetId) && isAnswer(event)) ||
+          (!!targetId && !knownNonPersonIds.has(targetId) && isAnswer(event)) ||
           isTurnCard(event, getContent(event), config, viewerId, roomFor(event))
         );
       },
