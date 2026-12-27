@@ -330,11 +330,20 @@ test('a Members link in destination-opened Pins closes the modal only on activat
     includeHidden: true,
   });
   const members = page.getByTestId('resizable-members-panel');
+  const hideMembers = page.getByRole('button', { name: 'Hide Members', exact: true });
+  const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
   const checkedLink = pins.getByRole('link', { name: misleading, exact: true });
   const confirmation = page.getByRole('dialog', { name: 'Open this link?', exact: true });
 
+  // Wide rooms can start with Members already open.
+  await expect(hideMembers.or(showMembers)).toBeVisible();
+  if (await hideMembers.isVisible()) await hideMembers.click();
+  await expect(showMembers).toBeVisible();
+  await expect(members).toHaveCount(0);
+
   await openPins.click();
   await expect(pins).toHaveAttribute('aria-modal', 'true');
+  await expect(members).toHaveCount(0);
   await checkedLink.click();
   await expect(confirmation).toContainText(membersHref);
   await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -345,7 +354,7 @@ test('a Members link in destination-opened Pins closes the modal only on activat
   await pins.getByRole('link', { name: 'Show room members', exact: true }).click();
   await expect(pins).toHaveCount(0);
   await expect(members).toBeVisible();
-  await page.getByRole('button', { name: 'Hide Members', exact: true }).click();
+  await hideMembers.click();
   await expect(members).toHaveCount(0);
 
   await openPins.click();
