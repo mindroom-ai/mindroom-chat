@@ -180,7 +180,7 @@ const filler = 'plonvek '.repeat(48);
 
 describe('Related refresh', () => {
   const late = makeEntry('message', '$late-vector', 'Field notes on harbor currents.');
-  const renderRelated = () => {
+  const renderRelated = (query = 'walrus', hit = title) => {
     const scans: { signal: AbortSignal; finish: (...entries: RecallEntry[]) => void }[] = [];
     const meaning: RecallMeaning = {
       requestConnection: vi.fn(),
@@ -202,7 +202,7 @@ describe('Related refresh', () => {
           })
         ),
     };
-    const { history, result, rerender } = renderRecall([late], undefined, { hit: title, meaning });
+    const { history, result, rerender } = renderRecall([late], undefined, { hit, meaning, query });
     return {
       history,
       result,
@@ -227,6 +227,17 @@ describe('Related refresh', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('keeps both rows when a meaning hit shares a word with the query', async () => {
+    const webcam = makeEntry('message', '$webcam', 'The webcam hangs after ten minutes');
+    const { result, scans } = renderRelated('how do I stop the camera from freezing', webcam);
+    await embedQuery();
+    await act(async () => scans[0]?.finish(webcam));
+    expect(result.current.recall?.items).toMatchObject([
+      { id: webcam.key, recallRank: { tier: 1 }, related: false },
+      { id: webcam.key, related: true },
+    ]);
   });
 
   it('publishes a slow scan and follows several revisions with exactly one more scan', async () => {

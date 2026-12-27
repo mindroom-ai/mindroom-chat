@@ -189,7 +189,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       const entry = byMeaning ? rank.entry : history.entries.get(id);
       if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
       const { tier, preview } = read(entry);
-      if (byMeaning ? tier : !tier) return [];
+      if (!byMeaning && !tier) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
       let threadRootId = entry.threadRootId;

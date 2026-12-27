@@ -568,7 +568,8 @@ On **All**, titles from downloaded history can fill free places under **Threads*
 A history title that matches the typed phrase stays under **Messages** unless it is already listed under **Threads**.
 **Messages** combines server and downloaded hits, keeps one row per message, and ranks a phrase above the same words in a different order.
 Put a phrase in straight or curly double quotes to require the complete phrase in **Find anything** and **Message Search**.
-Meaning-only matches appear below **See all results** in **Related** and are not searched for quoted phrases.
+Below **See all results**, **Related** shows the closest matches by meaning, skipping results already listed above it.
+Quoted searches do not show **Related**.
 Use the room's offline download to include older events that are not on the device yet.
 Messages already saved in the device's cache are searchable while you are joined to the room.
 When a saved encrypted message has no key on this device, indexing asks the homeserver's key backup for it, as Chat's background download already does.
