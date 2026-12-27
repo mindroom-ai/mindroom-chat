@@ -343,6 +343,8 @@ describe('matchCommandPaletteSection rows', () => {
     ['win-win deal', 'A deal to win'],
     ['how to use git?', 'How to use GitHub'],
     ['camera config?!', 'Camera configuration guide (Conf)'],
+    ['fix: straße', 'Fix Straße'],
+    ['hva er søk?', 'Hva er søk'],
   ])('leaves %s to history search, which ranks %s by more than a shorter form', (query, title) => {
     expect(searchThreads([thread('$history', title)], query)).toEqual([]);
   });

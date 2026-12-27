@@ -438,8 +438,9 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
     const result = scoreRow(row, index, words, phrase, readings);
     // History search ranks a title that holds the whole words (tier 3 and up) above a shortened one,
     // so it lists that title.
+    const title = result?.shortened && row.shortened;
     const historyLeads =
-      result?.shortened && recallTextTier(literal, row.shortened!.prepared.text, true) > 2;
+      title && recallTextTier(literal, title.written ?? title.prepared.text, true) > 2;
     if (result && !historyLeads) {
       result.phrase = result.shortened ? 0 : Math.max(...row.texts.map(phraseTier));
       scored.push(result);
