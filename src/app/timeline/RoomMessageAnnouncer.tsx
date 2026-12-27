@@ -20,6 +20,7 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { getMemberDisplayName } from '../matrix/room';
 import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
+import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 /** Announcements kept in the log; screen readers read each one as it is added. */
@@ -133,6 +134,7 @@ export function RoomMessageAnnouncer({
       (!hasTerminalStreamMetadata(content) && readStreamStatus(content) === 'approval_pending');
 
     const consider = (event: MatrixEvent) => {
+      if (parseToolApprovalContent(event.getType(), event.getOriginalContent())) return;
       const target = replacedId(event);
       if (target) {
         const original = streaming.get(target);

@@ -11,7 +11,10 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { atom } from 'jotai';
-import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
+import {
+  LoadedThreadRowsContext,
+  type LoadedThreadRows,
+} from '../event-store/threads/loadedThreadRows';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';

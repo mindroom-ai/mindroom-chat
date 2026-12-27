@@ -1,4 +1,12 @@
-import { ConnectionError, createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import {
+  ConnectionError,
+  createClient,
+  MatrixEvent,
+  RelationType,
+  Room,
+  type IEvent,
+} from 'matrix-js-sdk';
+import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { describe, expect, it, vi } from 'vitest';
 import { createBackfillScheduler } from './backfillScheduler';
 import { enqueueThreadApprovalBackfill } from './threadApprovalBackfill';
@@ -23,6 +31,24 @@ const original = {
     thread_id: threadId,
   },
 } as unknown as IEvent;
+const cardOf = (type: string) => ({
+  ...original,
+  type,
+  content: {
+    ...original.content,
+    'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId },
+    ...(type === 'm.room.message' && { msgtype: 'm.notice', 'io.mindroom.tool_approval': true }),
+  },
+});
+const decisionOf = (card: ReturnType<typeof cardOf>) => ({
+  ...card,
+  event_id: '$decision',
+  origin_server_ts: 2,
+  content: {
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: '$approval' },
+    'm.new_content': { ...card.content, status: 'approved' },
+  },
+});
 const setup = () => {
   const mx = createClient({ baseUrl: 'https://matrix.example.org' });
   const room = new Room(roomId, mx, '@alice:example.org');
@@ -129,26 +155,8 @@ describe('thread approval backfill', () => {
     'drains empty pages and repairs a decision outside the timeline (%s)',
     async (type) => {
       const { mx, scheduler } = setup();
-      const card = {
-        ...original,
-        type,
-        content: {
-          ...original.content,
-          ...(type === 'm.room.message' && {
-            msgtype: 'm.notice',
-            'io.mindroom.tool_approval': true,
-          }),
-        },
-      };
-      const edit = {
-        ...card,
-        event_id: '$decision',
-        origin_server_ts: 2,
-        content: {
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
-          'm.new_content': { ...card.content, status: 'approved' },
-        },
-      };
+      const card = cardOf(type);
+      const edit = decisionOf(card);
       const fetch = vi
         .spyOn(mx, 'fetchRelations')
         .mockResolvedValueOnce({ chunk: [], next_batch: 'next' })
@@ -177,6 +185,110 @@ describe('thread approval backfill', () => {
       expect(result.repairedEventIds).toEqual(['$approval']);
     }
   );
+  it.each(['io.mindroom.tool_approval', 'm.room.message'])(
+    'settles a plaintext %s card with a decision encrypted after room encryption was enabled',
+    async (type) => {
+      const { mx, room, scheduler } = setup();
+      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      const card = cardOf(type);
+      const decision = decisionOf(card);
+      const encrypted = {
+        ...decision,
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': decision.content['m.relates_to'], ciphertext: 'test' },
+      };
+      const fetch = vi
+        .spyOn(mx, 'fetchRelations')
+        .mockImplementation(async (_room, target, _, wire) => ({
+          chunk:
+            target === threadId
+              ? [card]
+              : wire === 'm.room.encrypted'
+                ? [
+                    encrypted,
+                    { ...encrypted, event_id: '$other-sender', sender: '@other:example.org' },
+                    { ...encrypted, event_id: '$other-type' },
+                    {
+                      ...encrypted,
+                      event_id: '$other-target',
+                      content: {
+                        ...encrypted.content,
+                        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$wrong' },
+                      },
+                    },
+                  ]
+                : [],
+        }));
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+        if (!event.isEncrypted()) return;
+        await event.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: event.getId() === '$other-type' ? 'm.reaction' : decision.type,
+              content: decision.content,
+            },
+          }),
+        } as unknown as CryptoBackend);
+      });
+      const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
+      expect(fetch.mock.calls.map((call) => [call[1], call[3]])).toEqual([
+        [threadId, null],
+        ['$approval', type],
+        ['$approval', 'm.room.encrypted'],
+      ]);
+      expect(result.events.map((event) => event.getId())).toEqual(['$approval', '$decision']);
+      expect(result.events[1]!.getWireType()).toBe('m.room.encrypted');
+      expect(result.repairedEventIds).toEqual(['$approval']);
+      expect(collectThreadApprovals(result.events, roomId, threadId)[0]!.wireStatus).toBe(
+        'approved'
+      );
+    }
+  );
+
+  it('publishes a settled card from completed thread rows before legacy discovery', async () => {
+    const { mx, scheduler } = setup();
+    const card = cardOf('m.room.message');
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [decisionOf(card)] })
+      .mockResolvedValueOnce({ chunk: [] });
+    const onEvents = vi.fn(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [], {
+      loadedReplies: [new MatrixEvent(card)],
+      onEvents,
+    });
+    expect(fetch.mock.calls.map((call) => [call[1], call[3]])).toEqual([
+      ['$approval', 'm.room.message'],
+      [threadId, 'io.mindroom.tool_approval'],
+    ]);
+    expect(onEvents).toHaveBeenCalledOnce();
+  });
+
+  it('publishes settled approvals as each page is repaired, not after the last page', async () => {
+    const { mx, scheduler } = setup();
+    const card = cardOf('m.room.message');
+    const onEvents = vi.fn<(batch: readonly MatrixEvent[]) => void>();
+    vi.spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [card], next_batch: 'older' })
+      .mockResolvedValueOnce({ chunk: [decisionOf(card)] })
+      .mockImplementationOnce(async () => {
+        const batch = onEvents.mock.calls[0]?.[0];
+        expect(batch).toBeDefined();
+        expect(collectThreadApprovals(batch!, roomId, threadId)[0]!.wireStatus).toBe('approved');
+        return { chunk: [] };
+      });
+    const result = await enqueueThreadApprovalBackfill(
+      mx,
+      scheduler,
+      roomId,
+      threadId,
+      undefined,
+      [],
+      { onEvents }
+    );
+    expect(result.error).toBeUndefined();
+  });
+
   it('retains undecrypted events for late-key recovery instead of silently discarding them', async () => {
     const { mx, room, scheduler } = setup();
     vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
@@ -197,7 +309,10 @@ describe('thread approval backfill', () => {
     const { mx, scheduler } = setup();
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
-      .mockResolvedValue({ chunk: [original], next_batch: 'same' });
+      .mockResolvedValue({
+        chunk: [{ ...original, content: { ...original.content, status: 'approved' } }],
+        next_batch: 'same',
+      });
     const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
     expect(result.error).toBeTruthy();
     expect(result.events.length).toBeGreaterThan(0);

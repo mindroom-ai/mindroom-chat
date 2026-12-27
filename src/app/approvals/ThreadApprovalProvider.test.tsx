@@ -1,4 +1,9 @@
 import React from 'react';
+import { atom, createStore, Provider as AtomProvider } from 'jotai';
+import {
+  LoadedThreadRowsContext,
+  type LoadedThreadRows,
+} from '../event-store/threads/loadedThreadRows';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
@@ -1024,6 +1029,11 @@ describe('thread approval provider rescans', () => {
     });
     act(() => renderer.update(<Both page={false} view />));
     expect(mocks.abort).not.toHaveBeenCalled();
+    act(() => {
+      mocks.backfill.mock.calls[0]![6].onEvents([event()]);
+    });
+    expect(current.records.map((record) => record.eventId)).toEqual(['$approval']);
+    expect(current.loading).toBe(true);
     await act(async () => finish({ events: [event()], repairedEventIds: [] }));
     expect(current.records.map((record) => record.eventId)).toEqual(['$approval']);
     // Discovery finished and queued the follow-up repair load for the pending approval.
@@ -1062,7 +1072,8 @@ describe('thread approval provider rescans', () => {
       room.roomId,
       '$thread',
       [expect.any(MatrixEvent)],
-      expect.any(Array)
+      expect.any(Array),
+      expect.any(Object)
     );
     await act(async () => renderer.update(<Both view />));
     mocks.abort.mockClear();
@@ -1070,6 +1081,35 @@ describe('thread approval provider rescans', () => {
     act(() => renderer.update(<Both view={false} />));
     expect(mocks.abort.mock.calls).toEqual([[room.roomId, '$thread', 'thread-approvals']]);
   });
+
+  it.each([true, false])(
+    'reuses only complete rows from the open thread (%s)',
+    async (complete) => {
+      const store = createStore();
+      const rows = atom<LoadedThreadRows | undefined>(undefined);
+      await act(async () => {
+        renderer = create(
+          <AtomProvider store={store}>
+            <LoadedThreadRowsContext.Provider value={rows}>
+              <ThreadApprovalProvider room={room} threadId="$thread">
+                <Probe />
+              </ThreadApprovalProvider>
+            </LoadedThreadRowsContext.Provider>
+          </AtomProvider>
+        );
+      });
+      const replies = [event()];
+      act(() => store.set(rows, { room, threadId: '$other', rows: replies, complete: true }));
+      expect(mocks.backfill).not.toHaveBeenCalled();
+      await act(async () =>
+        store.set(rows, { room, threadId: '$thread', rows: replies, complete })
+      );
+      expect(mocks.backfill).toHaveBeenCalledOnce();
+      expect(mocks.backfill.mock.calls[0]![6].loadedReplies).toBe(complete ? replies : undefined);
+      await act(async () => current.refresh());
+      expect(mocks.backfill.mock.calls[1]![6].loadedReplies).toBeUndefined();
+    }
+  );
 
   it('defers approval history backfill while passive and starts it on activation without remounting children', async () => {
     let childMounts = 0;
@@ -1134,7 +1174,8 @@ describe('thread approval provider rescans', () => {
       room.roomId,
       '$thread',
       undefined,
-      expect.arrayContaining([cached])
+      expect.arrayContaining([cached]),
+      expect.any(Object)
     );
     expect(current.records.map((record) => record.approval.approvalId)).toEqual(['one', 'two']);
   });

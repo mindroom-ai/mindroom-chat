@@ -12,6 +12,7 @@ import { isRestartMarkerLine } from '../../matrix/protocol/restartMarker';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
+import { parseToolApprovalContent } from '../../matrix/protocol/toolApproval';
 import { stripPreviewMath } from './previewMath';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
@@ -357,6 +358,20 @@ const resolvePreview = (
 
   if (previewContent.msgtype === MsgType.Audio && isVoiceMessageContent(previewContent)) {
     return { text: VOICE_MESSAGE_PREVIEW_TEXT, localization: { kind: 'voice' } };
+  }
+
+  const approval = parseToolApprovalContent('m.room.message', content);
+  if (approval) {
+    const label = {
+      pending: '🔒 Approval required',
+      approved: 'Approved',
+      denied: 'Denied',
+      expired: 'Expired',
+    };
+    return {
+      text: `${label[approval.status]}: ${tidy(boundPreviewSource(approval.toolName))}`,
+      localization: undefined,
+    };
   }
 
   // A canvas request's body is the fallback for other Matrix clients; Chat names the canvas.

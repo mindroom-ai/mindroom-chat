@@ -3,6 +3,7 @@ import {
   isToolApprovalContent,
   isToolApprovalEvent,
   isUndecryptedApprovalCandidate,
+  MINDROOM_TOOL_APPROVAL_EVENT,
 } from '../../matrix/protocol/toolApproval';
 import { createPreferLiveEventMapper } from '../cache/eventRepository';
 import type { BackfillJobKind, BackfillScheduler } from './backfillScheduler';
@@ -20,7 +21,14 @@ export const enqueueThreadApprovalBackfill = (
   roomId: string,
   threadId: string,
   repairOrigins?: readonly MatrixEvent[],
-  retainedEvents: readonly MatrixEvent[] = []
+  retainedEvents: readonly MatrixEvent[] = [],
+  {
+    loadedReplies,
+    onEvents,
+  }: {
+    loadedReplies?: readonly MatrixEvent[];
+    onEvents?: (events: readonly MatrixEvent[]) => void;
+  } = {}
 ): Promise<{
   events: MatrixEvent[];
   repairedEventIds: string[];
@@ -38,23 +46,18 @@ export const enqueueThreadApprovalBackfill = (
       const room = mx.getRoom(roomId);
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
       const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
-      // The server cannot filter by the notice marker. Scan once for both formats.
-      const fetchPages = async (
-        target: string,
-        relation: RelationType,
-        eventType: string | null
-      ): Promise<MatrixEvent[]> => {
-        const events: MatrixEvent[] = [];
+      async function* fetchPages(target: string, relation: RelationType, type: string | null) {
         let from: string | undefined;
         const seen = new Set<string>();
         do {
-          if (signal.aborted) return events;
-          const page = await mx.fetchRelations(roomId, target, relation, eventType, {
+          if (signal.aborted) return;
+          const page = await mx.fetchRelations(roomId, target, relation, type, {
             dir: Direction.Backward,
             limit: 100,
+            abortSignal: signal,
             ...(from ? { from } : {}),
           });
-          if (signal.aborted) return events;
+          if (signal.aborted) return;
           const mapped = page.chunk
             .filter(
               (raw) =>
@@ -66,30 +69,78 @@ export const enqueueThreadApprovalBackfill = (
             mapped.map((event) => mx.decryptEventIfNeeded(event))
           );
           decryptionFailed ||= decryptions.some((result) => result.status === 'rejected');
-          if (signal.aborted) return events;
           // Keep unavailable ciphertext: the provider owns late-key subscriptions.
-          const relevant = mapped.filter(
-            (event) => isToolApprovalEvent(event) || isUndecryptedApprovalCandidate(event)
-          );
-          collected.push(...relevant);
-          events.push(...relevant);
+          if (!signal.aborted)
+            yield mapped.filter(
+              (event) => isToolApprovalEvent(event) || isUndecryptedApprovalCandidate(event)
+            );
           from = page.next_batch ?? undefined;
           if (from && seen.has(from))
             throw new Error('Approval history pagination did not advance');
           if (from) seen.add(from);
         } while (from);
-        return events;
+      }
+      const repair = async (origins: readonly MatrixEvent[]) => {
+        const batch = repairOrigins ? [] : [...origins];
+        try {
+          for (const origin of origins) {
+            if (signal.aborted) return;
+            const id = origin.getId();
+            const { status, auto_approval, thread_id } = origin.getOriginalContent();
+            if (
+              !id ||
+              thread_id !== threadId ||
+              origin.isRedacted() ||
+              !isToolApprovalEvent(origin) ||
+              origin.getRelation()?.rel_type === RelationType.Replace
+            )
+              continue;
+            if (status === 'pending' || auto_approval) {
+              const wire = origin.getWireType();
+              // A decision can be encrypted even if its card predates room encryption.
+              const types =
+                wire !== 'm.room.encrypted' && room.hasEncryptionStateEvent()
+                  ? [wire, 'm.room.encrypted']
+                  : [wire];
+              for (const type of types) {
+                for await (const edits of fetchPages(id, RelationType.Replace, type))
+                  batch.push(
+                    ...edits.filter((edit) => {
+                      const relation = edit.getRelation();
+                      return (
+                        edit.getSender() === origin.getSender() &&
+                        relation?.rel_type === RelationType.Replace &&
+                        relation.event_id === id &&
+                        (edit.getType() === origin.getType() ||
+                          isUndecryptedApprovalCandidate(edit))
+                      );
+                    })
+                  );
+              }
+            }
+            if (!signal.aborted) repairedEventIds.push(id);
+          }
+        } finally {
+          if (!signal.aborted && batch.length) {
+            collected.push(...batch);
+            onEvents?.(batch);
+          }
+        }
       };
       try {
-        const origins = repairOrigins ?? (await fetchPages(threadId, RelationType.Thread, null));
-        for (const event of origins) {
-          if (signal.aborted) break;
-          if (!isToolApprovalEvent(event)) continue;
-          const id = event.getId();
-          const content = event.getOriginalContent();
-          if (id && (content.status === 'pending' || content.auto_approval))
-            await fetchPages(id, RelationType.Replace, event.getWireType());
-          if (id) repairedEventIds.push(id);
+        if (repairOrigins) await repair(repairOrigins);
+        else {
+          const loaded = !room.hasEncryptionStateEvent() ? loadedReplies : undefined;
+          // The server cannot filter by marker, so reuse complete thread pages for notices.
+          if (loaded)
+            await repair(
+              loaded.filter(
+                (event) => event.getType() === 'm.room.message' && isToolApprovalEvent(event)
+              )
+            );
+          const type = loaded ? MINDROOM_TOOL_APPROVAL_EVENT : null;
+          for await (const page of fetchPages(threadId, RelationType.Thread, type))
+            await repair(page);
         }
         // Relations omit redacted children. Refresh omitted retained events by ID
         // to learn explicit redactions without deleting concurrent live arrivals.

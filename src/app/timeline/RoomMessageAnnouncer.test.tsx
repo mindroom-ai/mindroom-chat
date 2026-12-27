@@ -68,7 +68,7 @@ const lateKeyMessage = (body: string, extra?: Record<string, unknown>) => {
   vi.spyOn(event, 'shouldAttemptDecryption').mockImplementation(() => state === 'pending');
   vi.spyOn(event, 'isBeingDecrypted').mockImplementation(() => state === 'running');
   vi.spyOn(event, 'isDecryptionFailure').mockImplementation(() => state === 'failed');
-  vi.spyOn(event, 'getContent').mockImplementation(() =>
+  vi.spyOn(event, 'getOriginalContent').mockImplementation(() =>
     state === 'decrypted' ? clear : { msgtype: 'm.bad.encrypted', body: '** Unable to decrypt **' }
   );
   const fail = () => {
@@ -403,6 +403,30 @@ describe('RoomMessageAnnouncer', () => {
       })
     );
     expect(logLines(view)).toEqual(['Code: Waiting for your approval']);
+  });
+
+  it('skips approval cards but still reads malformed notices', () => {
+    const { room, receive } = createRoom();
+    const view = render(room);
+    const notice = {
+      msgtype: 'm.notice',
+      'io.mindroom.tool_approval': true,
+      body: 'React or reply to decide',
+    };
+    receive(
+      message(AGENT, {
+        ...notice,
+        approval_id: 'one',
+        tool_name: 'publish',
+        agent_name: 'assistant',
+        arguments: {},
+        status: 'pending',
+        requested_at: '2026-09-12T12:00:00Z',
+        expires_at: '2999-09-12T12:00:00Z',
+      })
+    );
+    receive(message(AGENT, { ...notice, body: 'Incomplete approval notice' }));
+    expect(logLines(view)).toEqual(['Code: Incomplete approval notice']);
   });
 
   it('reads a canvas notice as its title, not the fallback body for other clients', () => {

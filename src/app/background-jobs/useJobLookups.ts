@@ -32,7 +32,7 @@ import {
   emptyLoadedThreadRows,
   LoadedThreadRowsContext,
   type LoadedThreadRows,
-} from '../threads/loadedThreadRows';
+} from '../event-store/threads/loadedThreadRows';
 import type { BackgroundJobLookups, JobActivity } from './backgroundJobsPresentation';
 import { readSubagentReceipt, type SubagentJobHint } from './subagentJobHints';
 
