@@ -134,7 +134,6 @@ function useRecallMeaning(
     let room = admit(mx, pin);
     const authorize = () => {
       if (signal.aborted || !hasRecallLogin(mx, session) || (room && !room.current())) return false;
-      if (automatic && runtime.failedChoice) return false;
       if ((automatic || target.kind === 'mindroom') && !recallRouteCurrent(mx, origin))
         return false;
       if (automatic) return recallUnchosen(session) && !!siteRecallOrigins()?.has(origin);
@@ -268,7 +267,7 @@ export function RecallFeature() {
     else previousApproval.delete(mx);
   }, [approval, mx, runtime, session, settings, unchosen]);
   const candidate = sync === 'live' ? origins.find((url) => named?.has(url)) : undefined;
-  const automatic = auto && !runtime?.checking ? (runtime?.automatic ?? candidate) : undefined;
+  const automatic = unchosen && !runtime?.checking ? (runtime?.automatic ?? candidate) : undefined;
   const routed =
     approval?.kind === 'custom' || origins.includes(approval?.destination ?? automatic ?? '');
   useRecallMeaning(mx, runtime, session, approval ?? automatic, routed, pending && !routed);

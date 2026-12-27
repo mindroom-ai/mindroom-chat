@@ -47,7 +47,12 @@ import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { parseRecallQuery, RecallIndex } from './recallIndex';
-import { getRecallSettings, recallUnchosen, setRecallSettings } from './recallSettings';
+import {
+  getRecallSettings,
+  recallUnchosen,
+  reserveRecallOptOut,
+  setRecallSettings,
+} from './recallSettings';
 import { clearRecallSettings, recallNoticeKey, recallSettingsKey } from './recallSettingsStorage';
 import { createRecallWorker } from './recallWorkerClient';
 import type { RecallWorkInput } from './recall.worker';
@@ -1299,6 +1304,47 @@ it('keeps working Keywords when the reservation cannot be written at startup', a
   }
 });
 
+it.each([
+  ['Keywords', 'before live sync'],
+  ['Off', 'before live sync'],
+  ['Keywords', 'after a failed reservation'],
+  ['Off', 'after a failed reservation'],
+] as const)('honors a refused %s choice %s when storage frees up', async (label, phase) => {
+  const fixture = meaningFixture({ startFromCache: true, settings: true, notice: true });
+  const { mx, sessionId } = fixture;
+  const release = fillLocalStorage();
+  try {
+    if (phase === 'after a failed reservation') {
+      await act(async () => goLive(mx));
+      expect(fixture.requests).toEqual([]);
+      expect(fixture.result.current?.meaning).toBeUndefined();
+      act(() => {
+        vi.mocked(mx.getSyncState).mockReturnValue(SyncState.Reconnecting);
+        mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
+      });
+    }
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(localStorage.getItem(recallSettingsKey(sessionId))).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('History search limited on this device.');
+  } finally {
+    release();
+  }
+  try {
+    await act(async () => goLive(mx));
+    expect(fixture.requests).toEqual([]);
+    expect(recallUnchosen(sessionId)).toBe(false);
+    expect(reserveRecallOptOut(sessionId)).toBe(false);
+    expect(localStorage.getItem(recallSettingsKey(sessionId))).toBeNull();
+    expect(screen.getByRole('button', { name: label, pressed: true })).toBeDefined();
+    expect(fixture.result.current?.history !== undefined).toBe(label === 'Keywords');
+    expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+    expect(turnOn()).toBeNull();
+  } finally {
+    fixture.cleanup();
+    clearRecallSettings(sessionId);
+  }
+});
+
 it.each(['named', 'unnamed', 'one-tap offer'] as const)(
   'treats the placeholder as unchosen on reload with %s authority',
   async (config) => {
@@ -1356,6 +1402,35 @@ const refuseRecallWrite = (session: string) => {
     original.call(this, key, value);
   });
 };
+
+it.each(['Keywords', 'Off'] as const)(
+  'stops automatic sending immediately after Settings cannot write %s',
+  async (label) => {
+    const fixture = meaningFixture({ settings: true, notice: true });
+    await fixture.ready();
+    const meaning = fixture.result.current!.meaning!;
+    const count = fixture.requests.length;
+    const refused = refuseRecallWrite(fixture.sessionId);
+    try {
+      const choose = screen.getByRole('button', { name: label });
+      await act(async () => {
+        choose.click();
+        expect(
+          await meaning.query('Keep this query local', new AbortController().signal)
+        ).toBeUndefined();
+      });
+      expect(fixture.requests).toHaveLength(count);
+      expect(screen.getByRole('alert').textContent).toBe('History search limited on this device.');
+      expect(screen.getByRole('button', { name: label, pressed: true })).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+      expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBe(placeholder);
+    } finally {
+      refused.mockRestore();
+      fixture.cleanup();
+      clearRecallSettings(fixture.sessionId);
+    }
+  }
+);
 
 it.each(['at quota', 'all writes refused'] as const)(
   'revokes a changed model and keeps Dismiss with storage %s',
@@ -1420,5 +1495,7 @@ it('stops automatic sending in this page if the palette opt-out cannot be writte
     expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBe(placeholder);
   } finally {
     refused.mockRestore();
+    fixture.cleanup();
+    clearRecallSettings(fixture.sessionId);
   }
 });
