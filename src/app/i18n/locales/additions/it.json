@@ -642,6 +642,7 @@
       "pluginPage": "Pagina di un plugin attivo",
       "openLink": "Link interno all’app",
       "noticeTitle": "Impossibile aprire questa destinazione",
+      "unfinishedWork": "Completa o annulla il lavoro in corso, poi riprova.",
       "unknown": "Questa versione di MindRoom Chat non riconosce questa destinazione.",
       "invalid": "Questa destinazione contiene opzioni non valide o non supportate.",
       "platform": "Questa destinazione non è disponibile su questa piattaforma.",

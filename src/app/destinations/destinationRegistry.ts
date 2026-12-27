@@ -92,7 +92,8 @@ export type DestinationError =
   | 'pluginUnavailable'
   | 'permission'
   | 'agentScope'
-  | 'locked';
+  | 'locked'
+  | 'unfinishedWork';
 export type DestinationResolution = ResolvedDestination | { ok: false; code: DestinationError };
 
 const ALIASES = new Map(

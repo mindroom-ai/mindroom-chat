@@ -197,6 +197,12 @@ export function useDestinationDispatch(
         if (warm) void navigate(-1);
         else void navigate(HOME_PATH, options);
       };
+      const blockDeparture = () => {
+        if (!presentation || !roomHost.current?.hasTransientWork?.()) return false;
+        leaveIngress();
+        store.set(destinationNoticeAtom, 'unfinishedWork');
+        return true;
+      };
       const prepared = request && prepare(request, mode);
       if (!prepared?.ok || !request) {
         leaveIngress();
@@ -213,7 +219,9 @@ export function useDestinationDispatch(
           target.id === 'page/home' || target.id === 'page/direct' || target.id === 'page/activity';
         const samePathPush =
           !replace && (!presentation || (section && !isDestinationPageState(location.state)));
-        if (path !== joinPathComponent(location) || samePathPush) {
+        const changesPage = path !== joinPathComponent(location);
+        if (changesPage && blockDeparture()) return;
+        if (changesPage || samePathPush) {
           const coldPage = { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState };
           void navigate(path, ingress && !warm ? { ...options, state: coldPage } : options);
         }
@@ -234,7 +242,9 @@ export function useDestinationDispatch(
           return;
         } else if (!ingress && mounted) {
           mounted.open(target, request);
-        } else if (ingress || !environment.openUnhostedRoom?.(roomId, target, request, threadId)) {
+        } else {
+          if (blockDeparture()) return;
+          if (!ingress && environment.openUnhostedRoom?.(roomId, target, request, threadId)) return;
           const path = withSearchParam(environment.roomPath(roomId), { threadId });
           const visitId = randomUuid();
           store.set(pendingRoomDestinationAtom, {

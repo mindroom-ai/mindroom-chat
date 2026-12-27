@@ -263,6 +263,7 @@ test('agent canvases run sandboxed, send only confirmed answers, and update in p
   await expect(membersLink).toBeVisible();
   await expect(members).toHaveCount(0);
   await membersLink.click();
+  await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
   await expect(headline).toHaveText(/Send to .+: Pro plan/);
   await expect(members).toHaveCount(0);
   expect(

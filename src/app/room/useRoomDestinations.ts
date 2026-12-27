@@ -15,6 +15,7 @@ import {
 } from '../navigation/destinationContext';
 import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { openRoomDestinationDialog } from '../navigation/roomDestinationDialogs';
+import { hasTransientWork, useUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
 import { agentRoomState } from '../matrix/protocol/agentRoomState';
 import {
@@ -76,6 +77,7 @@ type RoomDestinations = {
     enabled: boolean;
     inCall: boolean;
     firstId?: string;
+    openId?: string;
     pending?: boolean;
     loadContext: string;
     show: (event: MatrixEvent, filled?: boolean, local?: boolean) => void;
@@ -104,6 +106,7 @@ export function useRoomDestinations({
   const ownUserId = mx.getSafeUserId();
   const spaceId = useSpaceOptionally()?.roomId;
   const store = useStore();
+  const unsavedWork = useUnsavedAnswers();
   const destinations = useDestinationNavigator();
   const { registerRoom } = destinations;
   const { controlling, controlledAgent } = computer;
@@ -199,6 +202,27 @@ export function useRoomDestinations({
       openRoomActionDestination(id, { room, spaceId, threadId, opener: intent.opener }, showDialog)
     )
       return;
+    const panel = panelFor(id);
+    const run = id === 'room/panel/workflow' ? activeWorkflow() : undefined;
+    const canvasEventId = id === 'room/panel/canvas' ? canvasId(target) : undefined;
+    const replacesContent =
+      (canvasEventId !== undefined && canvasEventId !== canvas.openId) ||
+      (run !== undefined && run !== store.get(workflowRunPanelAtom)?.run);
+    if (
+      panel &&
+      (intent.returnToOrigin || intent.initiator === 'agent') &&
+      hasTransientWork(store.get(unsavedWork), (owner) => {
+        // Opening a canvas in the panel replaces that canvas's interactive inline host too.
+        if (owner.panel === undefined)
+          return canvasEventId !== undefined && owner.canvasId === canvasEventId;
+        return panels.some(
+          ({ id, open }) => open && id === owner.panel && (id !== panel.id || replacesContent)
+        );
+      })
+    ) {
+      store.set(destinationNoticeAtom, 'unfinishedWork');
+      return;
+    }
     switch (id) {
       case 'room/panel/computer': {
         const agent = findComputer(target, intent);
@@ -208,13 +232,15 @@ export function useRoomDestinations({
         return;
       }
       case 'room/panel/canvas': {
-        const eventId = canvasId(target);
         if (intent.canvasEvent) canvas.show(intent.canvasEvent, intent.fillCanvas);
-        else if (eventId) loadCanvas(eventId, { ...intent, params: { ...target.params, eventId } });
+        else if (canvasEventId)
+          loadCanvas(canvasEventId, {
+            ...intent,
+            params: { ...target.params, eventId: canvasEventId },
+          });
         return;
       }
       case 'room/panel/workflow': {
-        const run = activeWorkflow();
         if (run)
           request(
             'workflow',
@@ -224,7 +250,6 @@ export function useRoomDestinations({
         return;
       }
       default: {
-        const panel = panelFor(id);
         if (panel?.present) request(panel.id, panel.present, 'presentation');
         else store.set(destinationNoticeAtom, 'unavailable');
       }
@@ -238,10 +263,11 @@ export function useRoomDestinations({
         threadId,
         controlling,
         controlledAgent,
+        hasTransientWork: () => hasTransientWork(store.get(unsavedWork)),
         evaluate: (target, intent) => handlers.current.evaluate(target, intent),
         open: (target, intent) => handlers.current.open(target, intent),
       }),
-    [registerRoom, roomId, threadId, controlling, controlledAgent, handlers]
+    [registerRoom, roomId, threadId, controlling, controlledAgent, handlers, store, unsavedWork]
   );
   const queued = useAtomValue(pendingRoomDestinationAtom);
   const pending =

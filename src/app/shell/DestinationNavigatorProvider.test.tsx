@@ -37,6 +37,7 @@ import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 
 const meetingSnapshot = atom<CaptureView | undefined>(undefined);
+const transientWork = atom(false);
 vi.mock(import('../calls/transcription/meetingCaptureState'), async (original) => ({
   ...(await original()),
   useMeetingCapture: () => ({ state: useAtomValue(meetingSnapshot), controller: undefined }),
@@ -70,7 +71,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Journey({ controlling }: { controlling: boolean }) {
+function Journey({
+  controlling,
+  hasTransientWork,
+}: {
+  controlling: boolean;
+  hasTransientWork: () => boolean;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const openRoomSettings = useOpenRoomSettings();
@@ -86,10 +93,11 @@ function Journey({ controlling }: { controlling: boolean }) {
         roomId,
         threadId,
         controlling,
+        hasTransientWork,
         evaluate: () => undefined,
         open: openInRoom,
       }),
-    [controlling, registerRoom]
+    [controlling, hasTransientWork, registerRoom]
   );
   return (
     <>
@@ -209,6 +217,8 @@ function mount(
   const syncData = vi
     .spyOn(mx, 'getSyncStateData')
     .mockReturnValue({ fromCache: startup === 'cached' });
+  const store = createStore();
+  const hasTransientWork = () => store.get(transientWork);
   function Startup() {
     const [phase, setPhase] = useState<'empty' | 'cached' | 'catchup' | 'live'>(startup);
     const advance = (next: 'catchup' | 'live') => {
@@ -234,7 +244,7 @@ function mount(
           </button>
         )}
         <DestinationNavigatorProvider>
-          <Journey controlling={controlling} />
+          <Journey controlling={controlling} hasTransientWork={hasTransientWork} />
         </DestinationNavigatorProvider>
       </ClientStartupProvider>
     );
@@ -245,7 +255,6 @@ function mount(
     vi.spyOn(mx, 'getMediaConfig').mockImplementation(() => new Promise(() => {}));
     vi.spyOn(mx.http, 'request').mockRejectedValue(new Error('auth metadata unavailable'));
   }
-  const store = createStore();
   render(
     <Provider store={store}>
       <ClientConfigProvider value={{}}>
@@ -592,6 +601,24 @@ it('pushes a real page for a warm native page link and keeps the originating roo
   expect(path()).toBe(start);
   button('Forward');
   expect(path()).toBe('/usage/');
+});
+
+it('blocks warm native page and cross-room links until transient work is cleared', () => {
+  const store = mount();
+  act(() => store.set(transientWork, true));
+  act(() => openUniversalLinkPath('/ui/page/usage'));
+  expect(path()).toBe(start);
+  expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+
+  link('Other members');
+  expect(path()).toBe(start);
+  expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  act(() => store.set(transientWork, false));
+  expect(path()).toBe(start);
+  link('Other members');
+  expect(path()).toBe(otherRoom);
+  expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: other });
 });
 
 it('rejects a warm native destination with invalid parameters without writing history', () => {

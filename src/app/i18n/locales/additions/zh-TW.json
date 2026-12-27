@@ -614,6 +614,7 @@
       "pluginPage": "已啟用外掛程式的頁面",
       "openLink": "應用程式內連結",
       "noticeTitle": "無法開啟此目標位置",
+      "unfinishedWork": "請完成或取消目前的工作，然後再試一次。",
       "unknown": "這個版本的 MindRoom Chat 無法辨識此目標位置。",
       "invalid": "此目標位置包含無效或不支援的選項。",
       "platform": "此目標位置無法在此平台上使用。",

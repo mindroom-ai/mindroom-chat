@@ -628,6 +628,7 @@
       "pluginPage": "Enabled plugin page",
       "openLink": "In-app link",
       "noticeTitle": "Can’t open this destination",
+      "unfinishedWork": "Finish or cancel your current work, then try again.",
       "unknown": "This destination is not recognized by this version of MindRoom Chat.",
       "invalid": "This destination has invalid or unsupported options.",
       "platform": "This destination is not available on this platform.",

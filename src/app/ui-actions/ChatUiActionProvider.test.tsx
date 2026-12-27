@@ -130,6 +130,25 @@ describe('Chat UI request buttons', () => {
     expect(perform).toHaveBeenCalledTimes(1);
   });
 
+  it('does not navigate or queue a historical button when departure is blocked', async () => {
+    const { perform, navigate, render } = setup();
+    const blockDeparture = vi.fn(() => true);
+    render({ threadId: '$another', blockDeparture });
+    expect(container.querySelector('button')?.disabled).toBe(false);
+    await act(async () => container.querySelector('button')!.click());
+    expect(blockDeparture).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    render({ threadId: '$thread' });
+    expect(perform).not.toHaveBeenCalled();
+
+    blockDeparture.mockReturnValue(false);
+    render({ threadId: '$another' });
+    await act(async () => container.querySelector('button')!.click());
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('$thread');
+    render({ threadId: '$thread' });
+    expect(perform).toHaveBeenCalledTimes(1);
+  });
+
   it('revalidates membership at click time instead of trusting previously rendered content', async () => {
     const { room, perform } = setup();
     room.currentState.setStateEvents([

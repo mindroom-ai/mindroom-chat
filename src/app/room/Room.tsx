@@ -1,4 +1,5 @@
 import {
+  destinationNoticeAtom,
   pendingRoomDestinationAtom,
   roomDestinationVisit,
   useDestinationNavigator,
@@ -100,7 +101,9 @@ import { useRoomComputer } from '../computer/useRoomComputer';
 import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
 import {
   UnsavedAnswersContext,
+  UnsavedPanelContext,
   createUnsavedAnswers,
+  hasTransientWork,
   useUnsavedAnswers,
 } from '../navigation/unsavedMessageAnswers';
 import { useComputerShown, useConversationCanvases } from '../canvas/canvasIndex';
@@ -1231,6 +1234,7 @@ function RoomContent() {
       inCall,
       pending: conversationCanvases === undefined,
       firstId: conversationCanvases?.[0]?.canvasId,
+      openId: openCanvasId,
       // A later panel or conversation choice wins over any late canvas fetch.
       loadContext: [
         conversation,
@@ -1272,6 +1276,12 @@ function RoomContent() {
     },
     [navigateRoom, navigateRoomThread, roomId]
   );
+  const unsavedWork = useUnsavedAnswers();
+  const blockDeparture = useCallback(() => {
+    if (!hasTransientWork(store.get(unsavedWork))) return false;
+    store.set(destinationNoticeAtom, 'unfinishedWork');
+    return true;
+  }, [store, unsavedWork]);
 
   // With canvases off, a canvas asks for a text version in its thread's draft, never over work.
   const textRequest = useMemo(() => {
@@ -1279,18 +1289,19 @@ function RoomContent() {
       composerOfferAtom([ownUserId, roomId, threadId], [createParagraphElement(text)], confirmed);
     const fill = (action: ChatUiAction, text: string) => {
       if (store.get(offer(action.threadId, text)) !== 'empty') return;
-      const draftKey = getRoomInputDraftKey(ownUserId, roomId, action.threadId);
-      store.set(roomIdToMsgDraftAtomFamily(draftKey), [createParagraphElement(text)]);
       // Opened unless it shows: the thread in a view on screen, the room alone or beside a thread.
       const shown = store
         .get(shownConversationViewsAtom)
         .some((v) => v.roomId === roomId && v.threadId === action.threadId);
-      if (!shown && (action.threadId || threadId)) showConversation(action.threadId);
+      const departing = !shown && (action.threadId || threadId);
+      if (departing && blockDeparture()) return;
+      const draftKey = getRoomInputDraftKey(ownUserId, roomId, action.threadId);
+      store.set(roomIdToMsgDraftAtomFamily(draftKey), [createParagraphElement(text)]);
+      if (departing) showConversation(action.threadId);
     };
     return { offer, fill };
-  }, [ownUserId, roomId, showConversation, store, threadId]);
+  }, [blockDeparture, ownUserId, roomId, showConversation, store, threadId]);
 
-  const unsavedWork = useUnsavedAnswers();
   const uiActions = useChatUiActions({
     mx: client,
     room,
@@ -1298,6 +1309,7 @@ function RoomContent() {
     autoOpenFromHomeservers: clientConfig.mindroom?.uiActions?.autoOpenFromHomeservers,
     ready: routeReady,
     hasUnsavedWork: () => store.get(unsavedWork).length > 0,
+    blockDeparture,
     perform,
     navigate: showConversation,
     unavailable,
@@ -1570,7 +1582,7 @@ function RoomContent() {
         value={frame}
       >
         <PluginPanelControlsContext value={pluginPanelControls}>
-          {shown.render()}
+          <UnsavedPanelContext value={shown.id}>{shown.render()}</UnsavedPanelContext>
         </PluginPanelControlsContext>
       </PanelFrameProvider>
     ),

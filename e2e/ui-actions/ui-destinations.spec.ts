@@ -164,18 +164,17 @@ test('a Usage link preserves an active message edit until canceled', async ({ pa
   );
   const usageId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
     msgtype: 'm.text',
-    body: `[Read Usage](${usageHref})`,
+    body: `[Read Usage](${usageHref}) [Open settings](${settingsHref})`,
     format: 'org.matrix.custom.html',
-    formatted_body: `<a href="${usageHref}">Read Usage</a>`,
+    formatted_body: `<a href="${usageHref}">Read Usage</a> <a href="${settingsHref}">Open settings</a>`,
     ...threadRelation(rootId),
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1600, height: 1000 });
   await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-  const link = page
-    .locator(`[data-message-id="${usageId}"]`)
-    .getByRole('link', { name: 'Read Usage', exact: true });
+  const destinations = page.locator(`[data-message-id="${usageId}"]`);
+  const link = destinations.getByRole('link', { name: 'Read Usage', exact: true });
   const reply = page.locator(`[data-message-id="${replyId}"]`);
   await expect(link).toBeVisible();
   const sourceUrl = page.url();
@@ -185,8 +184,15 @@ test('a Usage link preserves an active message edit until canceled', async ({ pa
   await editor.fill('Keep this unsaved edit');
 
   await link.click();
+  await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
   await expect(editor).toHaveText('Keep this unsaved edit');
   await expect(page).toHaveURL(sourceUrl);
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await destinations.getByRole('link', { name: 'Open settings', exact: true }).click();
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(editor).toHaveText('Keep this unsaved edit');
   await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(editor).toHaveCount(0);
   await expect(reply).toContainText(replyBody);

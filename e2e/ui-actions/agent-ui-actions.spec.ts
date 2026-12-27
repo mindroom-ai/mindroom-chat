@@ -18,6 +18,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 const computerApi = 'http://127.0.0.1:28179';
+const usageHref = 'mindroom://ui/page/usage';
 test.use({ video: 'off' });
 test.afterEach(async ({ context }) => {
   await context.unrouteAll({ behavior: 'ignoreErrors' });
@@ -60,7 +61,9 @@ test('agent requests open the active conversation and leave passive history butt
   });
   const otherReply = await sendRoomMessage(HOMESERVER, viewer.access_token, fixture.roomId, {
     msgtype: 'm.text',
-    body: 'Another conversation reply',
+    body: `Another conversation reply [Read Usage](${usageHref})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `Another conversation reply <a href="${usageHref}">Read Usage</a>`,
     'm.relates_to': { rel_type: 'm.thread', event_id: otherRoot },
   });
   const sendAction = (
@@ -279,6 +282,7 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(page).toHaveURL(threadUrl);
   await expect(editor).toHaveText('Keep this unsaved edit');
   await openUsage.click();
+  await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
   await expect(editor).toHaveText('Keep this unsaved edit');
   await expect(page).toHaveURL(threadUrl);
   await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -369,6 +373,11 @@ test('agent requests open the active conversation and leave passive history butt
   const forkSync = waitForActionSync(forkUsageBody);
   await sendAction(otherRoot, usageAction, forkUsageBody);
   await forkSync;
+  await expect(page).toHaveURL(forkUrl);
+  await expect(fileChip).toBeVisible();
+  await reply.getByRole('link', { name: 'Read Usage', exact: true }).click();
+  await expect(page).toHaveURL(/\/usage\/$/);
+  await page.goBack();
   await expect(page).toHaveURL(forkUrl);
   await expect(fileChip).toBeVisible();
 

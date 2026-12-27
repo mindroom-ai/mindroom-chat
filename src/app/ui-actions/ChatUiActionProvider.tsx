@@ -23,8 +23,10 @@ export type ChatUiActionOptions = {
   autoOpenFromHomeservers?: readonly string[];
   /** Whether the room view can carry out an action now. */
   ready: boolean;
-  /** Whether the room or any of its panes holds transient work. */
+  /** Whether the room or any of its panes holds work that should stop automatic requests. */
   hasUnsavedWork: () => boolean;
+  /** Reports a blocked departure before a manual request can switch conversations. */
+  blockDeparture?: () => boolean;
   perform: (action: ChatUiAction) => void;
   /** Shows the conversation an action belongs to: its thread, or the room for none. */
   navigate: (threadId: string | undefined) => void;
@@ -79,6 +81,7 @@ export const useChatUiActions = (options: ChatUiActionOptions): ChatUiActions =>
     // Even an in-place request can replace a dialog or side pane. Only a click can wait.
     if (automatic && (!canPerform || current.hasUnsavedWork() || hasOpenOverlay())) return;
     if (!canPerform) {
+      if (!sameConversation && current.blockDeparture?.()) return;
       setPending(action);
       if (!sameConversation) current.navigate(action.threadId);
       return;
