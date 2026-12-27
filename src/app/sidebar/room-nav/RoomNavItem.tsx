@@ -300,9 +300,14 @@ const revealRoomOptionsForFocus = (opener: HTMLButtonElement) => {
   requestAnimationFrame(() => {
     const { activeElement, body } = opener.ownerDocument;
     if (activeElement !== body || !opener.isConnected || opener.closest('[inert]')) return;
+    const endReveal = () => opener.removeAttribute('data-restoring-room-options-focus');
     opener.setAttribute('data-restoring-room-options-focus', '');
-    // Focus in the row keeps the button shown after the temporary reveal ends.
-    requestAnimationFrame(() => opener.removeAttribute('data-restoring-room-options-focus'));
+    requestAnimationFrame(() => {
+      // The row shows the button for the focus in it only some frames later, and hiding it before
+      // then would drop the focus again.
+      if (opener.ownerDocument.activeElement !== opener) endReveal();
+      else opener.addEventListener('blur', endReveal, { once: true });
+    });
   });
 };
 
