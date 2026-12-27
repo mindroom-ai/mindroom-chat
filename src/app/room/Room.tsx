@@ -786,7 +786,9 @@ function RoomContent() {
       destination: getRoomSidePanelBinding(panel),
       open: pluginPanel?.id === panel.id,
       close: closePluginPanel,
-      show: () => showPluginPanel(panel),
+      // Arbitration closes the other plugin entries through the same hook before showing this one.
+      show: () =>
+        showPluginPanel(panel, pluginPanel?.id === panel.id ? pluginPanel.request : undefined),
       label: panel.label,
       covers: mobile,
       ownFrame: panel.frame === 'own',
