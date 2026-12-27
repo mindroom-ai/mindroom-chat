@@ -168,6 +168,29 @@ it('retires a suspended tab’s approval even when another tab restores identica
   }
 });
 
+it.each([true, false])('lets another tab replace a refused choice (one key: %s)', (oneKey) => {
+  const session = 'recall-refused';
+  const key = getSessionScopedStorageKey(session, 'history-search-v1');
+  const { result, unmount } = renderHook(() => useRecallSettings(session));
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError');
+  });
+  try {
+    act(() => expect(() => setRecallSettings(session, { mode: 'off' })).toThrow('Storage full'));
+    expect(result.current).toEqual({ mode: 'off' });
+    write.mockRestore();
+    act(() => {
+      localStorage.setItem(key, '{"mode":"keywords"}');
+      window.dispatchEvent(new StorageEvent('storage', { key: oneKey ? key : null }));
+    });
+    expect(result.current).toEqual({ mode: 'keywords' });
+  } finally {
+    write.mockRestore();
+    unmount();
+    clearRecallSettings(session);
+  }
+});
+
 it('stays off when settings storage throws', () => {
   const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
     throw new Error('Storage not allowed');

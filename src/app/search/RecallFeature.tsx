@@ -144,12 +144,12 @@ function useRecallMeaning(
         return;
       }
       // Drift revokes the approval even if the provider later returns the old signature.
+      // Removing it first leaves room for the shorter value when storage is full.
+      clearRecallSettings(session);
       try {
         setRecallSettings(session, { mode: 'keywords', review: true });
       } catch {
-        // Revoking an explicit pin must not hand this client a new provider.
-        runtime.automatic = false;
-        clearRecallSettings(session);
+        // The refused value still holds in this page.
       }
     };
     let connection: ReturnType<typeof startRecallConnection> | undefined;

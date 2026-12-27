@@ -98,11 +98,14 @@ const onStorage = (event: StorageEvent) => {
   if (event.storageArea && event.storageArea !== localStorage) return;
   // The latest raw value may match the old value after a revoke and reapproval.
   // Retire the old approval identity once, before any subscriber reads the new snapshot.
+  // A choice made in another tab is newer than one refused here.
   if (event.key === null) {
     values.clear();
+    refused.clear();
     listeners.forEach((_, storageKey) => publish(storageKey));
   } else {
     values.delete(event.key);
+    refused.delete(event.key);
     publish(event.key);
   }
 };

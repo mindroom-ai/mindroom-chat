@@ -995,14 +995,14 @@ it('turns automatic meaning off persistently from Find anything', async () => {
   expect(reload.requests).toEqual([]);
 });
 
-const refuseRecallWrite = (session: string) => {
+const refuseRecallWrite = (session: string, full = () => true) => {
   const original = Storage.prototype.setItem;
   return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
     this: Storage,
     key,
     value
   ) {
-    if (key === recallSettingsKey(session))
+    if (key === recallSettingsKey(session) && full())
       throw new DOMException('Storage full', 'QuotaExceededError');
     original.call(this, key, value);
   });
@@ -1032,6 +1032,48 @@ it.each(['Keywords', 'Off'])(
       refused.mockRestore();
       act(() => clearRecallSettings(fixture.sessionId));
       fixture.cleanup();
+    }
+  }
+);
+
+it.each(['full', 'blocked'])(
+  'asks for a review after a model change while storage is %s',
+  async (storage) => {
+    const approval = {
+      kind: 'mindroom',
+      signature: 'sample-v1',
+      destination: origin,
+      dimensions: 2,
+      tags: [],
+      model: 'sample-v1',
+      provider: 'sample',
+    };
+    const fixture = meaningFixture({ stored: JSON.stringify({ mode: 'meaning', approval }) });
+    await fixture.ready();
+    const key = recallSettingsKey(fixture.sessionId);
+    const refused = refuseRecallWrite(
+      fixture.sessionId,
+      // Full storage has room again once the old approval is gone.
+      () => storage === 'blocked' || localStorage.getItem(key) !== null
+    );
+    try {
+      fixture.drift();
+      await act(async () => {
+        expect(await fixture.query('Sent before the change is known')).toBeUndefined();
+      });
+      const review = { mode: 'keywords', review: true };
+      const count = fixture.requests.length;
+      fixture.setHistory(false);
+      fixture.setHistory(true);
+      await act(async () => undefined);
+      expect(getRecallSettings(fixture.sessionId)).toEqual(review);
+      expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual(
+        storage === 'full' ? review : null
+      );
+      expect(fixture.requests).toHaveLength(count);
+    } finally {
+      refused.mockRestore();
+      act(() => clearRecallSettings(fixture.sessionId));
     }
   }
 );
