@@ -8,7 +8,6 @@ import {
   rankCommandPaletteThreads,
 } from './commandPaletteThreadItems';
 import { withRecentVisits } from './commandPaletteRecentVisits';
-import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import {
   buildCommandPaletteDmRoomMap,
   COMMAND_PALETTE_USER_LIMIT,
@@ -378,14 +377,6 @@ describe('buildCommandPaletteThreadItems', () => {
       visits: [{ roomId, threadId, openedAt: 1 }],
     });
     expect(visited[0]).toMatchObject({ summaryText: title, recentVisit: true });
-
-    const find = (items: typeof visited, query: string) =>
-      matchCommandPaletteSection({ items, query, config: commandPaletteSearchConfig.threads });
-    expect(find(visited, 'voice')).toHaveLength(1);
-    expect(find(visited, 'voicemail')).toHaveLength(0);
-    entry.threadRecord.presentation.summaryText = 'Voice setup';
-    const titled = buildCommandPaletteThreadItems({ ...options, visits: [] });
-    expect(find(titled, 'voicemail')).toHaveLength(1);
   });
 
   it('recovers unindexed and encrypted visits without inventing or fetching a title', () => {

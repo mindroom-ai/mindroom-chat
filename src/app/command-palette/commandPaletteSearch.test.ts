@@ -46,7 +46,6 @@ const thread = (
   roomId: '!a:example.org',
   threadId: id,
   summaryText,
-  hasTitle: true,
   roomName: 'Product',
   ...rest,
 });
@@ -296,70 +295,6 @@ describe('matchCommandPaletteSection rows', () => {
 
     expect(searchThreads(items, 'crd')).toEqual([]);
     expect(searchThreads(items, 'dialog')).toEqual(['$dialog']);
-  });
-
-  it.each(['camera config', 'config camera'])('marks the longest title words for %s', (query) => {
-    const [match] = matchCommandPaletteSection({
-      items: [thread('$sheet', 'Cam conf Came sheet')],
-      query,
-      config: commandPaletteSearchConfig.threads,
-    });
-    expect(match?.phrase).toBe(0);
-    expect(
-      match?.marks.summaryText?.map(([start, end]) => match.item.summaryText.slice(start, end))
-    ).toEqual(['conf', 'Came']);
-  });
-
-  it('ranks a title with one shortened word below normal matches in other fields', () => {
-    const items = [
-      thread('$short', 'Cam config sheet', { boost: 100 }),
-      thread('$normal', 'Weekly notes', { participantNames: ['Cameras', 'Config'] }),
-      thread('$both', 'Cam config sheet', { roomName: 'Cameras' }),
-    ];
-    expect(searchThreads(items, 'camera config')).toEqual(['$both', '$normal', '$short']);
-  });
-
-  it('limits shortened words to unquoted title searches and requires every typed word', () => {
-    const items = [
-      thread('$three', 'Cam conf sheet'),
-      thread('$four', 'Came sheet'),
-      thread('$room', 'Config sheet', { roomName: 'Came' }),
-      thread('$tag', 'Config sheet', { tags: ['Came'], participantNames: ['Came'] }),
-    ];
-    expect(searchThreads(items, 'camera')).toEqual(['$four']);
-    expect(searchThreads(items, 'camera config')).toEqual(['$three']);
-    expect(searchThreads(items, '"camera config"')).toEqual([]);
-    expect(searchThreads(items, 'camera "sheet"')).toEqual([]);
-  });
-
-  it.each([
-    ['follow-up notes', 'Follow up notes'],
-    ['notes follow-up', 'Follow the notes'],
-    ['follow-up', 'Follow up notes'],
-    ['カメラ設定ガイド', 'カメラ設定 ガイド'],
-    ['cameraの設定', 'Camera の設定'],
-    ['fix: login bug', 'Fix login bug'],
-    ['win-win deal', 'Win win deal'],
-    ['win-win deal', 'A deal to win'],
-    ['how to use git?', 'How to use GitHub'],
-    ['camera config?!', 'Camera configuration guide (Conf)'],
-    ['fix: straße', 'Fix Straße'],
-    ['hva er søk?', 'Hva er søk'],
-  ])('leaves %s to history search, which ranks %s by more than a shorter form', (query, title) => {
-    expect(searchThreads([thread('$history', title)], query)).toEqual([]);
-  });
-
-  it.each(['camera, config?', 'camera-config sheets', 'sheet: camera config'])(
-    'finds a shortened title for %s',
-    (query) => {
-      expect(searchThreads([thread('$sheet', 'Cam conf sheet')], query)).toEqual(['$sheet']);
-    }
-  );
-
-  it('matches a label or excerpt normally, but not as a shortened title', () => {
-    const items = [thread('$fallback', 'Thread in Conf', { hasTitle: false })];
-    expect(searchThreads(items, 'thread conf')).toEqual(['$fallback']);
-    expect(searchThreads(items, 'configuration')).toEqual([]);
   });
 
   it('ranks recent and unresolved threads ahead of older or pinned resolved ones', () => {

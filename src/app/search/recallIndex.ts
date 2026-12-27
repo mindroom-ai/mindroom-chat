@@ -237,7 +237,10 @@ export class RecallIndex {
         0
       );
     }
-    return winners.sort(compareRecallWords).slice(0, limit);
+    const ranked = winners.sort(compareRecallWords);
+    if (titlesOnly) return ranked.slice(0, limit);
+    const titles = new Set(ranked.filter(({ key }) => isTitle(key)).slice(0, 5));
+    return ranked.filter((hit, i) => i < limit || titles.has(hit));
   }
 }
 

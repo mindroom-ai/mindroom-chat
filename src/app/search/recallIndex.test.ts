@@ -388,3 +388,22 @@ it('treats empty quotes as ordinary punctuation and keeps nonempty quotes strict
   expect(index.search('"" spark').map(({ key }) => key)).toEqual(['hit']);
   expect(index.search('“ ” "blue spark"').map(({ key }) => key)).toEqual(['hit']);
 });
+
+it('keeps the best five matching titles beyond the usual cutoff without displacing or reordering hits', () => {
+  const index = fixtureIndex();
+  const messages = Array.from({ length: 52 }, (_, i) => `reply-${i}`);
+  messages.forEach((key, i) => index.put(key, 'Camera is waiting for configuration', i));
+  const titles = Array.from({ length: 6 }, (_, i) => `["title","room","root-${i}"]`);
+  titles.forEach((key, i) =>
+    index.put(key, i === 0 ? 'Camera configuration specs' : 'Cam conf sheet', i)
+  );
+  expect(index.search('camera configuration').map(({ key }) => key)).toEqual([
+    titles[0],
+    ...messages.slice(-49).reverse(),
+    ...titles.slice(-4).reverse(),
+  ]);
+  expect(index.search('camera configuration', true).map(({ key }) => key)).toEqual([
+    titles[0],
+    ...titles.slice(1).reverse(),
+  ]);
+});

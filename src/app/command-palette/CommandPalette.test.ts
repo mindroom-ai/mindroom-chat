@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RecallQuery } from '../search/recallIndex';
+import { RecallIndex, type RecallQuery } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
@@ -2108,81 +2108,6 @@ it('ranks a local whole phrase before more recent and stronger partial thread ti
   expect(ids[0]).toBe('thread-5');
 });
 
-it('shows a shortened local thread title above Messages with both words on All', async () => {
-  const local = {
-    ...FIXTURE_SOURCE.threads[0]!,
-    id: 'local-thread',
-    summaryText: 'Cam conf sheet',
-    hasTitle: true,
-  };
-  const items = [3, 2, 1].map((n) => ({
-    ...messageHit(n),
-    snippet: `Adjust the camera before saving config (note ${n})`,
-    highlights: ['camera', 'config'],
-    recallRank: { key: `note-${n}`, start: 11, tier: 3, score: 0, ts: n },
-  }));
-  setMessages({ status: 'done', items });
-  const view = renderPalette({ source: { ...FIXTURE_SOURCE, threads: [local] } });
-  await type(view, 'camera config');
-  expect(optionIds(view)).toEqual([local.id, ...items.map(({ id }) => id), 'search-page']);
-});
-
-it.each(['automatic', 'interacted', 'normal', 'pending'] as const)(
-  'places whole-word history titles among local Threads (%s)',
-  async (mode) => {
-    const base = FIXTURE_SOURCE.threads[0]!;
-    const local = {
-      ...base,
-      id: 'short',
-      summaryText: 'Cam conf sheet',
-      hasTitle: true,
-      onSelect: vi.fn(),
-    };
-    const normal = { ...base, id: 'normal', summaryText: 'Camera setup config', onSelect: vi.fn() };
-    const history = (id: string, summaryText: string, tier: number) => ({
-      ...base,
-      id,
-      summaryText,
-      recallRank: { key: id, tier, ts: 1, score: 0, start: 0 },
-      openRecall: vi.fn(async () => true),
-    });
-    const weak = history('weak', 'Cam configure', 2);
-    const whole = history('whole', 'Camera Config', 5);
-    const words = history('words', 'Config for the camera', 3);
-    let items = [weak];
-    const leading = mode === 'normal' ? [normal] : [];
-    const props = {
-      initialTab: 'threads' as const,
-      source: { ...FIXTURE_SOURCE, threads: [...leading, local] },
-      useRecall: () => ({ items, ready: items.length > 1 }),
-    };
-    const view = renderPalette(props);
-    await type(view, 'camera config');
-    expect(optionIds(view)).toEqual([...leading.map(({ id }) => id), local.id, weak.id]);
-    if (mode === 'pending') {
-      await press(view, 'Enter');
-      expect(local.onSelect).toHaveBeenCalledOnce();
-      return;
-    }
-    if (mode === 'interacted') {
-      await press(view, 'ArrowDown');
-      await press(view, 'ArrowUp');
-    }
-    items = [whole, words, weak];
-    await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual(
-      mode === 'interacted'
-        ? ['short', 'weak', 'whole', 'words']
-        : [...leading.map(({ id }) => id), 'whole', 'words', 'short', 'weak']
-    );
-    expect(selectedId(view)).toBe(leading[0]?.id ?? (mode === 'interacted' ? local.id : whole.id));
-    await press(view, 'Enter');
-    expect(whole.openRecall).toHaveBeenCalledTimes(Number(mode === 'automatic'));
-    expect(local.onSelect).toHaveBeenCalledTimes(Number(mode === 'interacted'));
-    expect(normal.onSelect).toHaveBeenCalledTimes(Number(mode === 'normal'));
-  }
-);
-
 it.each(['blue spar', 'blue spark'])(
   'keeps a local phrase above Messages at "%s"',
   async (text) => {
@@ -2247,21 +2172,15 @@ it.each(['directory', 'messages'])(
   }
 );
 
-it.each([
-  ['Spark behind blue glass', 'blue spark', false, false],
-  ['Spark behind blue glass', 'blue spark', true, false],
-  ['Cam conf sheet', 'camera config', false, true],
-  ['Cam conf sheet', 'camera config', true, true],
-] as const)(
-  'puts a late exact message before %s for %s only before interaction (%s)',
-  async (summaryText, query, interacted, shortened) => {
+it.each([false, true])(
+  'puts a late exact message before partial local titles only before interaction (%s)',
+  async (interacted) => {
     const local = {
       id: 'local-thread',
       kind: 'thread' as const,
       roomId: '!local:example.org',
       threadId: '$local',
-      summaryText,
-      hasTitle: true,
+      summaryText: 'Spark behind blue glass',
       roomName: 'Studio',
     };
     const phrase = {
@@ -2271,15 +2190,190 @@ it.each([
     const props = { source: { ...FIXTURE_SOURCE, threads: [local] } };
     setMessages({ status: 'loading' });
     const view = renderPalette(props);
-    await type(view, query);
+    await type(view, 'blue spark');
     expect(optionIds(view)).toEqual([local.id]);
     if (interacted) await press(view, 'ArrowDown');
     setMessages({ status: 'done', items: [phrase] });
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)[0]).toBe(interacted ? local.id : phrase.id);
-    expect(selectedId(view)).toBe(shortened && !interacted ? phrase.id : local.id);
+    expect(selectedId(view)).toBe(local.id);
     setMessages({ items: [] });
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)[0]).toBe(interacted ? local.id : 'search-page');
+  }
+);
+
+const historyTitle = (n: number, summaryText: string) => {
+  const roomId = '!studio:example.org';
+  const threadId = `$history-title-${n}`;
+  return {
+    id: recallTargetKey('title', roomId, threadId),
+    kind: 'thread' as const,
+    roomId,
+    threadId,
+    roomName: 'Studio',
+    summaryText,
+    openRecall: vi.fn(async () => true),
+  };
+};
+
+const paletteHistory = (
+  titles: ReturnType<typeof historyTitle>[],
+  replies: ReturnType<typeof downloadedHit>[] = []
+) => {
+  const index = new RecallIndex();
+  const rows = new Map([...titles, ...replies].map((row) => [row.id, row]));
+  index.update(
+    [...rows.values()].map((row, ts) => ({
+      key: row.id,
+      text: row.kind === 'thread' ? row.summaryText : row.snippet,
+      starts: [0],
+      ts,
+    }))
+  );
+  return (query: RecallQuery, enabled: boolean, titlesOnly: boolean) => ({
+    items: enabled
+      ? index
+          .search(query, titlesOnly)
+          .map((recallRank) => ({ ...rows.get(recallRank.key)!, recallRank }))
+      : [],
+    ready: true,
+  });
+};
+
+const sectionOptionIds = (view: ReturnType<typeof create>, section: string) =>
+  view.root
+    .findAllByProps({ role: 'group', 'data-section': section })
+    .flatMap((group) =>
+      group.findAllByProps({ role: 'option' }).map(({ props }) => props['data-item-id'])
+    );
+
+it.each(['camera configuration', 'configuration camera'])(
+  'finds the title ahead of crowded message results on All and on Threads for %s',
+  async (query) => {
+    const title = historyTitle(1, 'Cam conf sheet');
+    const replies = Array.from({ length: 52 }, (_, n) => ({
+      ...downloadedHit(n),
+      snippet: `Camera ${n} is waiting for configuration.`,
+    }));
+    const useRecall = paletteHistory([title], replies);
+    setMessages({ status: 'done' });
+    const all = renderPalette({ useRecall });
+    await type(all, query);
+    expect(sectionOptionIds(all, 'threads')).toEqual([title.id]);
+    expect(optionIds(all)).toEqual([
+      title.id,
+      ...replies
+        .slice(-3)
+        .reverse()
+        .map(({ id }) => id),
+      'search-page',
+    ]);
+    await press(all, 'Enter');
+    expect(title.openRecall).toHaveBeenCalledOnce();
+
+    const threads = renderPalette({ initialTab: 'threads', useRecall });
+    await type(threads, query);
+    expect(optionIds(threads)).toEqual([title.id]);
+  }
+);
+
+it.each([
+  ['"camera configuration"', 'Cam conf sheet', 'none'],
+  ['"fix login bug"', 'Fix login bug', 'messages'],
+  ['camera, config?', 'Cam conf sheet', 'threads'],
+  ['fix: login bug', 'Fix login bug', 'threads'],
+  ['follow-up notes', 'Follow the notes', 'messages'],
+  ['how to use git?', 'How to use GitHub', 'threads'],
+  ['fix: straße', 'Fix Straße', 'threads'],
+  ['カメラ設定ガイド', 'カメラ設定 ガイド', 'threads'],
+  ['virtualization', 'Mac virt display', 'threads'],
+  ['android', 'And now for tea', 'messages'],
+  ['documentation', 'DocuSign Doc review', 'messages'],
+  ['12345', 'Batch 1234 release', 'messages'],
+] as const)('places %s with title %s in %s', async (query, name, section) => {
+  const title = historyTitle(1, name);
+  setMessages({ status: 'done' });
+  const view = renderPalette({ useRecall: paletteHistory([title]) });
+  await type(view, query);
+  expect(sectionOptionIds(view, 'threads')).toEqual(section === 'threads' ? [title.id] : []);
+  expect(optionIds(view)).toEqual(section === 'none' ? ['search-page'] : [title.id, 'search-page']);
+});
+
+it('does not promote a title just because a hidden Markdown address matches', async () => {
+  const published = historyTitle(1, 'Cam conf [Guide](https://example.test/config.js)');
+  // Downloaded history indexes the visible link label, not the address.
+  const indexed = { ...published, summaryText: 'Cam conf Guide' };
+  const source = { ...FIXTURE_SOURCE, threads: [published] };
+  setMessages({ status: 'done' });
+  const view = renderPalette({ source, useRecall: paletteHistory([indexed]) });
+  await type(view, 'camera config.js');
+  expect(sectionOptionIds(view, 'threads')).toEqual([]);
+  expect(sectionOptionIds(view, 'messages')).toEqual([indexed.id, 'search-page']);
+});
+
+it('keeps a whole-phrase title in Messages when the local Threads section is full', async () => {
+  const title = historyTitle(0, 'Camera configuration notebook');
+  const threads = Array.from({ length: 5 }, (_, i) =>
+    historyTitle(i + 1, `Camera configuration local ${i}`)
+  );
+  setMessages({ status: 'done' });
+  const view = renderPalette({
+    source: { ...FIXTURE_SOURCE, threads },
+    useRecall: paletteHistory([title]),
+  });
+  await type(view, 'camera configuration');
+  expect(sectionOptionIds(view, 'threads')).toHaveLength(5);
+  expect(sectionOptionIds(view, 'messages')).toEqual([title.id, 'search-page']);
+});
+
+it('waits for the server before showing a weak indexed title and opens the whole-phrase message', async () => {
+  const title = historyTitle(1, 'Cam conf sheet');
+  const query = 'camera configuration';
+  const message = messageHit(1);
+  const reply = {
+    ...message,
+    snippet: 'Begin camera configuration now',
+    recallRank: { key: message.id, ts: message.timestamp, tier: 5, score: 0, start: 0 },
+  };
+  const props = { useRecall: paletteHistory([title]) };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, query);
+  expect(optionIds(view)).toEqual([]);
+  setMessages({ status: 'done', items: [reply] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual([reply.id, 'search-page', title.id]);
+  expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
+  await press(view, 'Enter');
+  expect(reply.onSelect).toHaveBeenCalledOnce();
+});
+
+it.each(['arrow', 'hover'])(
+  'keeps shown rows in place when history arrives after %s',
+  async (method) => {
+    const title = historyTitle(1, 'Cam conf sheet');
+    const reply = { ...messageHit(1), snippet: 'Camera is waiting for configuration' };
+    const history = paletteHistory([title]);
+    let answered = false;
+    const props = {
+      useRecall: (...args: Parameters<typeof history>) =>
+        answered ? history(...args) : { items: [], ready: true },
+    };
+    setMessages({ status: 'done', items: [reply] });
+    const view = renderPalette(props);
+    await type(view, 'camera configuration');
+    expect(optionIds(view)).toEqual([reply.id, 'search-page']);
+    if (method === 'arrow') await press(view, 'ArrowDown');
+    else {
+      const row = view.root.findByProps({ role: 'option', 'data-item-id': 'search-page' });
+      await act(async () =>
+        row.props.onPointerMove({ pointerType: 'mouse', clientX: 1, clientY: 2 })
+      );
+    }
+    answered = true;
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([reply.id, 'search-page']);
+    expect(selectedId(view)).toBe('search-page');
   }
 );

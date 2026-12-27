@@ -91,9 +91,7 @@ export function useCommandPaletteRecentThreadTitles(items: Executable<CommandPal
           if (snapshot[index]?.summaryText === summaryText) continue;
           // Leave ranking and the search index alone when an unrelated title changes.
           if (next === snapshot) next = [...snapshot];
-          next[index] = title
-            ? { ...item, summaryText, isFallbackSummary: false, hasTitle: true }
-            : item;
+          next[index] = title ? { ...item, summaryText, isFallbackSummary: false } : item;
         }
         snapshot = next;
         return snapshot;
@@ -132,7 +130,6 @@ export function buildCommandPaletteThreadItems({
       threadId: entry.threadRootId,
       summaryText: threadTitleText(entry, t),
       isFallbackSummary: !entry.summaryText,
-      hasTitle: !!entry.threadRecord.presentation.summaryText,
       roomName: entry.roomName,
       tags: entry.tags,
       isResolved: entry.isResolved,
