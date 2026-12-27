@@ -65,7 +65,9 @@ const { state, mx, room, innerBackSpy } = vi.hoisted(() => {
       getThread: () => undefined,
       findEventById: (eventId: string) => {
         if (eventId === canvas.getId()) return canvas;
-        return eventId === '$thread' ? { getId: () => '$thread', isSending: () => false } : undefined;
+        return eventId === '$thread'
+          ? { getId: (): string => '$thread', isSending: (): boolean => false }
+          : undefined;
       },
       on: () => undefined,
       removeListener: () => undefined,
