@@ -23,7 +23,8 @@ import {
   PHONE_STAGE,
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
-import { HOME_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
+import { DESTINATION_RETURN_STATE, useHistoryStackRecorder } from '../routes/historyStack';
+import { ACTIVITY_PATH, HOME_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import {
   withRoomThreadExitTargetState,
   withPendingThreadOriginState,
@@ -218,6 +219,39 @@ afterEach(() => {
   act(() => skipActiveLiveSlide(false));
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('returns from the linked Saved list to the ordinary Activity index', async () => {
+  function ActivitySection() {
+    useHistoryStackRecorder(undefined);
+    return <SectionPage indexPath={ACTIVITY_PATH} nav={<nav>Activity list</nav>} />;
+  }
+  const router = createMemoryRouter(
+    createRoutesFromElements(
+      <Route path={ACTIVITY_PATH} element={<ActivitySection />}>
+        <Route index element={<SectionIndex page={<p>Activity empty</p>} />} />
+      </Route>
+    ),
+    { initialEntries: [{ pathname: ACTIVITY_PATH, key: 'ordinary-activity' }] }
+  );
+  render(
+    <Provider store={createStore()}>
+      <ScreenSizeProvider value={ScreenSize.Mobile}>
+        <RouterProvider router={router} />
+      </ScreenSizeProvider>
+    </Provider>
+  );
+  expect(main().textContent).toContain('Activity empty');
+  await act(() =>
+    router.navigate(`${ACTIVITY_PATH}?tab=saved`, { state: DESTINATION_RETURN_STATE })
+  );
+  expect(main().textContent).toContain('Activity list');
+  await act(() => router.navigate(`${ACTIVITY_PATH}?tab=reminders`, { replace: true }));
+  expect(main().textContent).toContain('Activity list');
+  await act(() => router.navigate(-1));
+  expect(router.state.location.search).toBe('');
+  expect(main().textContent).toContain('Activity empty');
+  expect(main().textContent).not.toContain('Activity list');
 });
 
 it('ignores another account’s room shortcut after going back to All threads', async () => {

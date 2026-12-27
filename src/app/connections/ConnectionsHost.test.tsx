@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvider';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { useDestinationNavigator } from '../destinations/destinationNavigator';
 import { useOpenConnections } from '../destinations/useOpenConnections';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { useHistoryStackRecorder } from '../routes/historyStack';
@@ -156,6 +157,7 @@ function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage
   useHistoryStackRecorder('fixture-session');
   const navigate = useNavigate();
   const openConnections = useOpenConnections();
+  const { openHref } = useDestinationNavigator();
   return (
     <>
       <button type="button" onClick={() => void navigate(-1)}>
@@ -163,7 +165,17 @@ function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage
       </button>
       <Routes>
         <Route path="/connections/" element={connectionsPage} />
-        <Route path="/manage-connections/" element={connectionsPage} />
+        <Route
+          path="/manage-connections/"
+          element={
+            <>
+              <button type="button" onClick={() => openHref('mindroom://ui/connections/models')}>
+                Open Models link
+              </button>
+              {connectionsPage}
+            </>
+          }
+        />
         <Route
           path="/room/example"
           element={
@@ -290,6 +302,21 @@ it('opens a scoped agent view from a conversation, changes section, and returns 
   expect(popup).toHaveBeenCalledExactlyOnceWith(first, {
     portalPath: '/connections/#model-accounts',
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
+  expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
+});
+
+it('returns to the scoped Agents entry after following a Models link', async () => {
+  origins = [first];
+  transports = {};
+  fixture(first, async () => me);
+  visit('/room/example');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Connections' }));
+  expect(await screen.findByText(`Example Owner ${first} agents demo`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Open Models link' }));
+  expect(screen.getByText(`Example Owner ${first} models`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
+  expect(screen.getByText(`Example Owner ${first} agents demo`)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
   expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
 });
