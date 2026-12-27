@@ -155,6 +155,7 @@ export function startRecallHistory(
         void purgeRecallVectors(sessionId, id).catch(() => undefined);
       dropRoom(scan);
     });
+    const seedRooms: (() => void)[] = [];
     for (const room of mx.getRooms()) {
       if (rooms.has(room.roomId) || !recallRoomVisible(mx, room)) continue;
       const { roomId } = room;
@@ -198,12 +199,15 @@ export function startRecallHistory(
       scan.stopTitles = subscribeToThreadSummaryState(sessionId, roomId, titlesChanged, {
         includeUnchangedRedactions: true,
       });
-      titlesChanged();
-      const live = room.getLiveTimeline().getEvents();
-      live.slice(-PAGE).forEach((event) => {
-        if (!event.status && event.getId()) scan.pending.add(event.getId()!);
+      seedRooms.push(() => {
+        titlesChanged();
+        const live = room.getLiveTimeline().getEvents();
+        live.slice(-PAGE).forEach((event) => {
+          if (!event.status && event.getId()) scan.pending.add(event.getId()!);
+        });
       });
     }
+    seedRooms.forEach((seed) => seed());
     schedule();
     changed();
   };

@@ -123,29 +123,39 @@ it('uses the active room’s cursor page after a live change and skips a room wa
 });
 
 it('makes the open room searchable first and follows a room opened during the fill', async () => {
-  const ids = ['!open:example.test', '!next:example.test', '!recent:example.test'];
-  const { mx, rooms } = setup(...ids);
-  let open = ids[0];
+  const [openId, nextId, recent] = [
+    '!open:example.test',
+    '!next:example.test',
+    '!recent:example.test',
+  ] as const;
+  const ids: string[] = [openId, nextId, recent];
+  const session = 'open-scan';
+  const { mx, rooms } = setup(recent, openId, nextId);
+  storeThreadSummaryInState(session, recent, '$thread', { summaryText: 'Older checklist' });
+  await ensureThreadSummaryStateLoaded(session, recent);
+  const reads = vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes');
+  let open: string = openId;
   const published: string[] = [];
-  for (const [i, room] of rooms.entries()) {
-    vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i);
+  for (const room of rooms) {
+    vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(ids.indexOf(room.roomId));
     await room.addLiveEvents([new MatrixEvent(raw(room.roomId, '$live', 'Saved checklist'))], {
       addToState: false,
     });
   }
   const history = startRecallHistory(
     mx,
-    'open-scan',
+    session,
     vi.fn(),
     ({ roomId }) => {
       published.push(roomId);
-      open = ids[1];
+      open = nextId;
     },
     vi.fn(),
     () => open
   );
   try {
     await vi.waitFor(() => expect(published).toEqual(ids));
+    expect(reads.mock.calls[0]?.[1]).toBe(openId);
   } finally {
     history.stop();
   }
