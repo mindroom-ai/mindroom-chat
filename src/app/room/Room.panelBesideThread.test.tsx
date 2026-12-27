@@ -10,6 +10,7 @@ import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window
 import { openTranscriptPanel, transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { useAppendToShownThread, useShownThread } from '../../client-sdk/room';
 import { useRoomInputDraft } from '../composer/useRoomInputDraft';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
@@ -26,6 +27,10 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
   /** The local echo of a new thread's root, which the server has not confirmed yet. */
   const PENDING = '~!room:example.org:m1';
   const listeners = new Map<string, (...args: unknown[]) => void>();
+  const clientEvents = {
+    on: (name: string, handler: (...args: unknown[]) => void) => listeners.set(name, handler),
+    removeListener: (name: string) => listeners.delete(name),
+  };
   const members = [
     { membership: 'join', userId: '@mindroom_helper:example.org', name: 'Helper' },
     { membership: 'join', userId: '@alice:example.org', name: 'Alice' },
@@ -66,11 +71,12 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
       getRoom: (id: string) => (id === state.roomId ? { ...room, roomId: id } : null),
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
-      on: (name: string, handler: (...args: unknown[]) => void) => listeners.set(name, handler),
-      removeListener: (name: string) => listeners.delete(name),
+      ...clientEvents,
     },
     room: {
       roomId: '!room:example.org',
+      name: 'Room',
+      client: clientEvents,
       getMyMembership: () => state.membership,
       currentState: { getStateEvents: (type: string) => state.roomState.get(type) ?? null },
       getLiveTimeline: () => ({ getState: () => room.currentState }),
@@ -238,7 +244,9 @@ const renderRoom = async (thread?: string, size: ScreenSize = ScreenSize.Desktop
   const { Room } = await import('./Room');
   const ui = () => (
     <ScreenSizeProvider value={size}>
-      <Room />
+      <DestinationTestProvider>
+        <Room />
+      </DestinationTestProvider>
     </ScreenSizeProvider>
   );
   const { rerender } = await act(async () => render(ui()));
