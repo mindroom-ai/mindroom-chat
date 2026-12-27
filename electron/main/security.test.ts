@@ -11,8 +11,14 @@ vi.mock('electron', () => ({
 }));
 
 import { openableHref } from '../../src/app/lib/externalUrl';
-import { APP_ORIGIN } from './bundleProtocol';
 import {
+  APP_ORIGIN,
+  MEETING_MIC_ORIGIN,
+  MEETING_MIC_URL,
+  isAllowedAppPage,
+} from './bundleProtocol';
+import {
+  guardMeetingMicSession,
   guardSession,
   guardWebContents,
   isMacOSAtLeast,
@@ -54,7 +60,7 @@ const createFakeSession = () => {
         webContents: Electron.WebContents | null,
         permission: string,
         requestingOrigin: string,
-        details: { isMainFrame: boolean; requestingUrl?: string }
+        details: { isMainFrame: boolean; requestingUrl?: string; mediaType?: string }
       ) => boolean)
     | undefined;
   let displayMediaHandler:
@@ -66,14 +72,14 @@ const createFakeSession = () => {
         webContents: Electron.WebContents,
         permission: string,
         callback: (granted: boolean) => void,
-        details: { isMainFrame: boolean; requestingUrl: string }
+        details: { isMainFrame: boolean; requestingUrl: string; mediaTypes?: string[] }
       ) => void)
     | undefined;
 
   const session = {
     webRequest: {
-      onBeforeRequest: vi.fn((_filter: unknown, listener: typeof beforeRequest) => {
-        beforeRequest = listener;
+      onBeforeRequest: vi.fn((filter: unknown, listener?: typeof beforeRequest) => {
+        beforeRequest = typeof filter === 'function' ? (filter as typeof beforeRequest) : listener;
       }),
     },
     setPermissionCheckHandler: vi.fn((handler: typeof permissionCheck) => {
@@ -109,12 +115,12 @@ const createFakeSession = () => {
       webContents: Electron.WebContents | null,
       permission: string,
       requestingOrigin: string,
-      details: { isMainFrame: boolean; requestingUrl?: string }
+      details: { isMainFrame: boolean; requestingUrl?: string; mediaType?: string }
     ) => permissionCheck?.(webContents, permission, requestingOrigin, details),
     runPermissionRequest: (
       webContents: Electron.WebContents,
       permission: string,
-      details: { isMainFrame: boolean; requestingUrl: string }
+      details: { isMainFrame: boolean; requestingUrl: string; mediaTypes?: string[] }
     ) => {
       let granted: boolean | undefined;
       permissionRequest?.(
@@ -712,4 +718,46 @@ describe('shouldRefuseUnsandboxedAppImage', () => {
       })
     ).toBe(false);
   });
+});
+
+it('allows only active microphone requests from the private document in its own session', () => {
+  const ses = createFakeSession();
+  const { contents } = createFakeWebContents({ url: MEETING_MIC_URL, origin: MEETING_MIC_ORIGIN });
+  const foreign = createFakeWebContents({
+    url: MEETING_MIC_URL,
+    origin: MEETING_MIC_ORIGIN,
+  }).contents;
+  let owner: Electron.WebContents | undefined = contents;
+  guardMeetingMicSession(ses.session, () => owner);
+  const details = { isMainFrame: true, requestingUrl: MEETING_MIC_URL, mediaType: 'audio' };
+  expect(isAllowedAppPage(MEETING_MIC_URL)).toBe(false);
+  expect(ses.runBeforeRequest(MEETING_MIC_URL, 'mainFrame')).toEqual({ cancel: false });
+  expect(ses.runBeforeRequest(MEETING_MIC_URL, 'subFrame')).toEqual({ cancel: true });
+  expect(ses.runBeforeRequest('https://example.org/', 'mainFrame')).toEqual({ cancel: true });
+  expect(ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, details)).toBe(true);
+  expect(
+    ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, {
+      ...details,
+      isMainFrame: false,
+    })
+  ).toBe(false);
+  expect(
+    ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, {
+      ...details,
+      mediaType: 'video',
+    })
+  ).toBe(false);
+  expect(ses.runPermissionCheck(foreign, 'media', MEETING_MIC_ORIGIN, details)).toBe(false);
+  expect(ses.runPermissionCheck(contents, 'media', 'https://example.org', details)).toBe(false);
+  expect(ses.runPermissionCheck(contents, 'display-capture', MEETING_MIC_ORIGIN, details)).toBe(
+    false
+  );
+  expect(ses.runPermissionRequest(contents, 'media', { ...details, mediaTypes: ['audio'] })).toBe(
+    true
+  );
+  expect(
+    ses.runPermissionRequest(contents, 'media', { ...details, mediaTypes: ['audio', 'video'] })
+  ).toBe(false);
+  owner = undefined;
+  expect(ses.runPermissionCheck(contents, 'media', MEETING_MIC_ORIGIN, details)).toBe(false);
 });

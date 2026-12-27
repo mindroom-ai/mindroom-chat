@@ -1,6 +1,13 @@
 import { openableHref } from '../../src/app/lib/externalUrl';
 import { looksLikeMediaRequest } from '../../src/sw/swMediaAuth';
-import { APP_ORIGIN, isAllowedAppPage, isFramePage, parseAppUrl } from './bundleProtocol';
+import {
+  APP_ORIGIN,
+  MEETING_MIC_ORIGIN,
+  MEETING_MIC_URL,
+  isAllowedAppPage,
+  isFramePage,
+  parseAppUrl,
+} from './bundleProtocol';
 import { handle } from './ipc';
 
 const NETWORK_PERMISSIONS = new Set(['local-network', 'local-network-access', 'loopback-network']);
@@ -172,6 +179,44 @@ export const guardSession = (
     },
     screenShare ? { useSystemPicker: true } : { useSystemPicker: false }
   );
+};
+
+// This partition never hosts app pages and has no display or device permissions by default.
+export const guardMeetingMicSession = (
+  session: Electron.Session,
+  current: () => Electron.WebContents | undefined
+): void => {
+  session.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: details.url !== MEETING_MIC_URL || details.resourceType !== 'mainFrame' });
+  });
+  const allowed = (
+    wc: Electron.WebContents | null,
+    permission: string,
+    main: boolean,
+    url?: string
+  ) =>
+    !!wc &&
+    wc === current() &&
+    permission === 'media' &&
+    main &&
+    url === MEETING_MIC_URL &&
+    wc.mainFrame.url === MEETING_MIC_URL &&
+    wc.mainFrame.origin === MEETING_MIC_ORIGIN;
+  session.setPermissionCheckHandler(
+    (wc, permission, origin, details) =>
+      origin === MEETING_MIC_ORIGIN &&
+      details.mediaType === 'audio' &&
+      allowed(wc, permission, details.isMainFrame, details.requestingUrl)
+  );
+  session.setPermissionRequestHandler((wc, permission, callback, details) => {
+    callback(
+      allowed(wc, permission, details.isMainFrame, details.requestingUrl) &&
+        'mediaTypes' in details &&
+        details.mediaTypes?.length === 1 &&
+        details.mediaTypes[0] === 'audio'
+    );
+  });
+  session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
 };
 
 export const registerExternalOpenHandler = (

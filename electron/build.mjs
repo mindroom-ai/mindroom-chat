@@ -38,6 +38,7 @@ await esbuild.build({
   entryPoints: {
     main: path.join(root, 'electron/main/index.ts'),
     preload: path.join(root, 'electron/preload.ts'),
+    meetingMicPreload: path.join(root, 'electron/meetingMicPreload.ts'),
   },
   format: 'cjs',
 });

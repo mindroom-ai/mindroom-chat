@@ -3,7 +3,8 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MeetingCaptureEvent } from '../../src/app/lib/meetingCaptureTypes';
 import { MeetingCaptureManager, meetingUnsupportedReason } from './meetingCapture';
-import { bindMeetingMic, meetingMicRequest, parseMeetingConfig } from './meetingCaptureWire';
+import { bindMeetingMic } from '../meetingMicWire';
+import { meetingMicRequest, parseMeetingConfig } from './meetingCaptureWire';
 
 class FakeHelper extends EventEmitter {
   readonly stdin = new PassThrough();
@@ -820,7 +821,7 @@ it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
 
 const routeId = '20000000-0000-4000-8000-000000000001';
 const micRequest = { sessionId: session.sessionId, routeId, names: ['USB Desk Mic'] };
-const micDevice = { kind: 'audioinput', deviceId: 'exact-input', label: 'USB Desk Mic' };
+const micDevice = { kind: 'audioinput', deviceId: 'exact-input', label: 'USB Desk Mic' } as const;
 
 it('binds only a current, unique exact browser input and never selects an alias', () => {
   expect(meetingMicRequest(micRequest)).toEqual(micRequest);

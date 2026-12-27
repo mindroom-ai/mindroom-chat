@@ -1,4 +1,5 @@
 import { createMeetingCapture, type MeetingCaptureManager } from './meetingCapture';
+import { createMeetingChromiumMic } from './meetingChromiumMic';
 import {
   meetingTransportPending,
   registerMeetingCaptureHandlers,
@@ -93,6 +94,7 @@ export function createMeetingOwner(options: Options) {
         {
           openSettings: options.openSettings,
           focus: options.focus,
+          prepareMic: createMeetingChromiumMic(),
           emit: (event) => {
             if (event.type === 'session-started') revision += 1;
             const owner = mainOwners().find((candidate) => !blocked.has(candidate));

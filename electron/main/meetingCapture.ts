@@ -28,6 +28,8 @@ import {
   type PermissionKind,
 } from './meetingCaptureWire';
 
+import type { PrepareMeetingMic } from './meetingChromiumMic';
+
 const emptyConfig: MeetingWatcherConfig = {
   enabled: false,
   destinations: [],
@@ -61,6 +63,7 @@ type Options = {
   openSettings: (url: string) => Promise<void>;
   focus: () => void;
   emit: (event: MeetingCaptureEvent) => void;
+  prepareMic?: PrepareMeetingMic;
 };
 type Helper = ReturnType<Options['spawn']>;
 

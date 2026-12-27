@@ -1,0 +1,90 @@
+import { ipcRenderer } from 'electron';
+import { acquireMeetingMic, calibrateMeetingMicClock, matchMeetingMic } from './meetingMicInput';
+import {
+  meetingMicChannels as ipc,
+  type MeetingMicEvent,
+  type MeetingMicRequest,
+} from './meetingMicWire';
+
+// Chromium exposes the audio processor on Window, alongside the video API.
+declare const MediaStreamTrackProcessor: new (options: {
+  track: MediaStreamTrack;
+  maxBufferSize: number;
+}) => {
+  readonly readable: ReadableStream<AudioData>;
+};
+
+const abort = new AbortController();
+const send = (event: MeetingMicEvent) => ipcRenderer.send(ipc.event, event);
+let track: MediaStreamTrack | undefined;
+const stop = () => {
+  abort.abort();
+  track?.stop();
+};
+const fail = () => {
+  if (abort.signal.aborted) return;
+  stop();
+  send({ type: 'failed' });
+};
+window.addEventListener('pagehide', stop, { once: true });
+
+async function capture(request: MeetingMicRequest, exact: string) {
+  if (typeof MediaStreamTrackProcessor !== 'function') throw new Error('No microphone processor');
+  const clock = calibrateMeetingMicClock((): unknown => ipcRenderer.sendSync(ipc.clock));
+  if (clock === undefined) throw new Error('No microphone clock');
+  track = await acquireMeetingMic(navigator.mediaDevices, request, abort.signal, exact);
+  if (abort.signal.aborted) {
+    track.stop();
+    return;
+  }
+  track.addEventListener('ended', fail, { once: true });
+  const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 8 }).readable.getReader();
+  try {
+    while (!abort.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      try {
+        if (abort.signal.aborted) break;
+        if (value.numberOfChannels !== 1 || value.numberOfFrames < 1 || value.numberOfFrames > 8192)
+          throw new Error('Unexpected microphone PCM');
+        const samples = new Float32Array(value.numberOfFrames);
+        value.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+        send({
+          type: 'frame',
+          frame: { hostTime: clock + value.timestamp / 1_000_000, rate: value.sampleRate, samples },
+        });
+      } finally {
+        value.close();
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+  fail();
+}
+
+ipcRenderer.once(ipc.prepare, (_event, request: MeetingMicRequest) => {
+  // No default/probe stream, even if Chromium withholds labels.
+  const devices = navigator.mediaDevices;
+  let changed = false;
+  devices.addEventListener('devicechange', () => {
+    changed = true;
+    // Revoke before acquisition if the browser's inventory changed. After open, tolerate
+    // unrelated inventory changes only if the very same exact input is still provable.
+    if (!track) fail();
+    else
+      void matchMeetingMic(devices, request).then((id) => {
+        if (id !== track?.getSettings().deviceId) fail();
+      }, fail);
+  });
+  void matchMeetingMic(devices, request).then((id) => {
+    if (!id || changed || abort.signal.aborted) {
+      fail();
+      return;
+    }
+    ipcRenderer.once(ipc.open, () => {
+      void capture(request, id).catch(fail);
+    });
+    send({ type: 'bound' });
+  }, fail);
+});
