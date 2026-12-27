@@ -75,6 +75,7 @@ test('ordinary agent and human destination links open only on activation and pre
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   const links = [
     ['Open Message spacing', settingsHref],
+    ['Open Server in use', 'mindroom://ui/settings/mindroom?setting=computerServerInUse'],
     ['Open unavailable inspector', missingHref],
     [usageHref, 'https://untrusted.invalid/ui/page/usage'],
   ];
@@ -110,6 +111,18 @@ test('ordinary agent and human destination links open only on activation and pre
   const setting = settings.locator('[data-setting-id="messageSpacing"][data-settings-highlight]');
   await expect(setting).toBeVisible();
   await expect(setting.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(composer).toContainText('Keep my unsent draft');
+  await expect(page).toHaveURL(roomPath);
+
+  await message.getByRole('link', { name: 'Open Server in use' }).focus();
+  await expect(settings).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  const server = settings.locator('[data-setting-id="computerServerInUse"]');
+  await expect(server).toHaveAttribute('data-settings-highlight', '');
+  await expect(server).toContainText('None set, so computers are off on this device.');
+  await expect(server.getByRole('button')).toHaveCount(0);
+  await expect(server).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(composer).toContainText('Keep my unsent draft');
   await expect(page).toHaveURL(roomPath);
