@@ -3,7 +3,6 @@ import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator
 import { abortDeadline } from '../lib/combineAbortSignals';
 import {
   MatrixHttpDiscoveryError,
-  isMindroomAbort,
   MindroomServerError,
   untilAborted,
 } from '../lib/mindroomRequestError';
@@ -44,16 +43,20 @@ import {
   type HelloResponse,
 } from './matrixHttpProtocol';
 
+type VerifiedRuntime = { latest?: HttpPeer };
 export type HttpPeer = {
   runtime: ModelRuntime;
   hello: HelloResponse;
   clockOffset: number;
-  electionCandidates?: ReadonlySet<string>;
+  roomId: string;
+  verified?: VerifiedRuntime;
 };
-export const verifiedHttpPeers = new WeakMap<MatrixClient, Map<string, HttpPeer>>();
-export const forgetVerifiedHttpPeer = (mx: MatrixClient, peer: HttpPeer) => {
-  const peers = verifiedHttpPeers.get(mx);
-  if (peers?.get(peer.runtime.id) === peer) peers.delete(peer.runtime.id);
+const verifiedRuntimes = new WeakMap<MatrixClient, Map<string, VerifiedRuntime>>();
+export const forgetVerifiedHttpPeer = (mx: MatrixClient, peer?: HttpPeer) => {
+  if (!peer?.verified) return;
+  const runtimes = verifiedRuntimes.get(mx);
+  if (runtimes?.get(peer.runtime.id) === peer.verified) runtimes.delete(peer.runtime.id);
+  peer.verified.latest = undefined;
 };
 const refusedEpochs = new WeakMap<MatrixClient, Set<string>>();
 export const refusedHttpEpochs = (mx: MatrixClient) => {
@@ -62,13 +65,8 @@ export const refusedHttpEpochs = (mx: MatrixClient) => {
   return epochs;
 };
 
-export const refuseHttpEpoch = (mx: MatrixClient, epoch: string, pinned: boolean) => {
-  refusedHttpEpochs(mx).add(epoch);
-  if (!pinned) {
-    for (const peer of verifiedHttpPeers.get(mx)?.values() ?? [])
-      if (peer.hello.epoch === epoch) forgetVerifiedHttpPeer(mx, peer);
-  }
-};
+export const isUsableHttpPeer = (mx: MatrixClient, peer: HttpPeer) =>
+  !refusedHttpEpochs(mx).has(peer.hello.epoch) && (!peer.verified || !!peer.verified.latest);
 
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
@@ -82,19 +80,47 @@ const candidates = (mx: MatrixClient, target: MatrixHttpTargetSpec) => {
 export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string) =>
   target.scope === 'agent' ? target.hintedDeviceId : target.hintedDeviceIds?.get(userId);
 
+export const matchesHttpPeerReuse = (
+  mx: MatrixClient,
+  target: MatrixHttpTargetSpec,
+  runtime: ModelRuntime
+) => {
+  if (target.pinned || !target.roomId.startsWith('!') || target.roomId.length > 1024) return false;
+  const room = mx.getRoom(target.roomId);
+  const bound = room && roomBoundRoster(room);
+  if (!room || !bound || !isMindroomAgentUserIdForViewer(bound.boundUserId, mx.getUserId()))
+    return false;
+  const joined = joinedModelCandidates(mx, room);
+  if (
+    !joined.includes(runtime.userId) ||
+    (target.scope === 'agent' && target.agentUserId !== runtime.userId)
+  )
+    return false;
+  const eligible = target.scope === 'agent' ? [runtime.userId] : joined;
+  // Keep the hello candidate limit even when no device scan is needed for the room.
+  return (
+    eligible.length <= 64 &&
+    joined.every((id) => id === bound.boundUserId || bound.roster.has(id)) &&
+    (hintedHttpDeviceId(target, runtime.userId) === runtime.deviceId ||
+      !eligible.some((id) => hintedHttpDeviceId(target, id) !== undefined))
+  );
+};
+
 export const currentHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
   runtime: ModelRuntime,
-  onRuntimeLost?: () => void
+  peer?: HttpPeer
 ) => {
   const joined = () => candidates(mx, target).includes(runtime.userId);
   if (!joined()) return false;
   const { pinned } = target;
   if (!pinned) {
-    const current = await isCurrentModelRuntime(mx, runtime);
-    if (!current) onRuntimeLost?.();
-    return current && joined();
+    if (!(await isCurrentModelRuntime(mx, runtime))) {
+      forgetVerifiedHttpPeer(mx, peer);
+      return false;
+    }
+    return joined();
   }
   const currentPin = () =>
     pinned
@@ -207,58 +233,28 @@ export const reusableHttpPeer = async (
   signal: AbortSignal,
   rejected: WeakSet<HttpPeer>
 ) => {
-  if (target.pinned) return undefined;
-  const peers = verifiedHttpPeers.get(mx);
-  if (!peers?.size) return undefined;
+  const runtimes = verifiedRuntimes.get(mx);
+  if (target.pinned || !runtimes?.size) return undefined;
+  refreshStaleMembers(mx.getRoom(target.roomId));
   return withinHelloWindow(signal, async (check) => {
-    const room = mx.getRoom(target.roomId);
-    refreshStaleMembers(room);
-    const eligible = candidates(mx, target);
-    const matchesElection = ({ runtime, electionCandidates }: HttpPeer, joined: string[]) => {
-      if (!joined.includes(runtime.userId)) return false;
-      const hint = hintedHttpDeviceId(target, runtime.userId);
+    for (const { latest: peer } of runtimes.values()) {
       if (
-        hint !== runtime.deviceId &&
-        joined.some((id) => hintedHttpDeviceId(target, id) !== undefined)
-      )
-        return false;
-      const bound = room && roomBoundRoster(room);
-      const anchored = bound && isMindroomAgentUserIdForViewer(bound.boundUserId, mx.getUserId());
-      const inRoster = (id: string) =>
-        anchored && (id === bound.boundUserId || bound.roster.has(id));
-      return joined.every(
-        (id) =>
-          id === runtime.userId ||
-          electionCandidates?.has(id) ||
-          (inRoster(runtime.userId) && inRoster(id))
-      );
-    };
-    const refused = refusedHttpEpochs(mx);
-    for (const peer of [...peers.values()].reverse()) {
-      check.throwIfAborted();
-      const { runtime, hello } = peer;
-      if (refused.has(hello.epoch)) {
-        forgetVerifiedHttpPeer(mx, peer);
-        continue;
-      }
-      if (rejected.has(peer) || !matchesElection(peer, eligible)) continue;
-      const current = await untilAborted(
-        currentHttpPeer(mx, target, runtime, () => forgetVerifiedHttpPeer(mx, peer)),
-        check
-      );
-      if (
-        current &&
-        peers.get(runtime.id) === peer &&
-        !refused.has(hello.epoch) &&
+        peer &&
+        peer.roomId !== target.roomId &&
         !rejected.has(peer) &&
-        matchesElection(peer, candidates(mx, target))
+        isUsableHttpPeer(mx, peer) &&
+        matchesHttpPeerReuse(mx, target, peer.runtime) &&
+        (await untilAborted(currentHttpPeer(mx, target, peer.runtime, peer), check)) &&
+        matchesHttpPeerReuse(mx, target, peer.runtime) &&
+        isUsableHttpPeer(mx, peer) &&
+        !rejected.has(peer)
       )
         return peer;
     }
     return undefined;
-  }).catch((error: unknown) => {
+  }).catch(() => {
+    // The reuse check is optional; a fresh election handles discovery failure.
     signal.throwIfAborted();
-    if (!isMindroomAbort(error)) throw error;
     return undefined;
   });
 };
@@ -276,29 +272,19 @@ export const discoverHttpPeer = async (
         if (pin.user_id !== target.agentUserId) continue;
         const runtime = modelRuntime(pin.user_id, pin.device_id, pin.curve25519);
         if (await untilAborted(currentHttpPeer(mx, target, runtime), signal))
-          return { first: [runtime], remaining: [], electionCandidates: undefined };
+          return { first: [runtime], remaining: [] };
       }
       throw cannotReachPeer();
     }
-    const electionCandidates = new Set(candidates(mx, target));
-    const devices = await untilAborted(signedModelDevices(mx, [...electionCandidates]), signal);
+    const devices = await untilAborted(signedModelDevices(mx, candidates(mx, target)), signal);
     const eligible = candidates(mx, target);
     const active = devices.filter((device) => eligible.includes(device.userId));
     const hinted = (device: ModelRuntime) =>
       device.deviceId === hintedHttpDeviceId(target, device.userId);
-    return {
-      first: active.filter(hinted),
-      remaining: active.filter((device) => !hinted(device)),
-      electionCandidates,
-    };
+    return { first: active.filter(hinted), remaining: active.filter((device) => !hinted(device)) };
   };
 
-  const probe = async (
-    first: ModelRuntime[],
-    remaining: ModelRuntime[],
-    signal: AbortSignal,
-    electionCandidates?: ReadonlySet<string>
-  ) => {
+  const probe = async (first: ModelRuntime[], remaining: ModelRuntime[], signal: AbortSignal) => {
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
@@ -349,12 +335,16 @@ export const discoverHttpPeer = async (
     const clockOffset = response.server_time_ms - Date.now();
     if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
       throw cannotReachPeer();
-    const peer = { runtime, hello: response, clockOffset, electionCandidates };
-    if (!target.pinned && !refusedHttpEpochs(mx).has(response.epoch)) {
-      const peers = verifiedHttpPeers.get(mx) ?? new Map<string, HttpPeer>();
-      peers.delete(runtime.id);
-      peers.set(runtime.id, peer);
-      verifiedHttpPeers.set(mx, peers);
+    const peer: HttpPeer = { runtime, hello: response, clockOffset, roomId: target.roomId };
+    if (!target.pinned && isUsableHttpPeer(mx, peer)) {
+      const runtimes = verifiedRuntimes.get(mx) ?? new Map<string, VerifiedRuntime>();
+      const existing = runtimes.get(runtime.id);
+      const verified = existing?.latest?.hello.epoch === response.epoch ? existing : {};
+      // Fresh room elections must not invalidate the same runtime in other carriers.
+      verified.latest = peer;
+      peer.verified = verified;
+      runtimes.set(runtime.id, verified);
+      verifiedRuntimes.set(mx, runtimes);
     }
     return peer;
   };
@@ -362,11 +352,11 @@ export const discoverHttpPeer = async (
   try {
     if (!backgroundPeer)
       return await withinHelloWindow(stop, async (signal) => {
-        const { first, remaining, electionCandidates } = await devicesForRoom(signal);
-        return probe(first, remaining, signal, electionCandidates);
+        const { first, remaining } = await devicesForRoom(signal);
+        return probe(first, remaining, signal);
       });
 
-    const { first, remaining, electionCandidates } = await withinHelloWindow(stop, devicesForRoom);
+    const { first, remaining } = await withinHelloWindow(stop, devicesForRoom);
     const pending = [...first, ...remaining];
     while (pending.length) {
       const peer = await withHttpPeerSlot(
@@ -382,9 +372,7 @@ export const discoverHttpPeer = async (
           const batch = pending.splice(0, count);
           // Each batch gets its full reply window after admission. Do not restart from the
           // first recipients when the rest have to wait for the account's budget to refill.
-          return withinHelloWindow(stop, (signal) =>
-            probe([], batch, signal, electionCandidates)
-          ).catch(() => {
+          return withinHelloWindow(stop, (signal) => probe([], batch, signal)).catch(() => {
             stop.throwIfAborted();
             return undefined;
           });
@@ -557,6 +545,7 @@ export const withHttpPeerSlot = async <T>(
     return await run();
   } finally {
     if (background) queue.backgroundActive -= 1;
+    // Keep one background exchange moving, but give foreground the other slots first.
     const wakeBackground =
       queue.background.size > 0 &&
       (queue.backgroundActive === 0 ||

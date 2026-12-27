@@ -55,11 +55,11 @@ const matrixSend = vi.hoisted(() =>
     ) => Promise<Response>
   >()
 );
-const matrixHasPeer = vi.hoisted(() => vi.fn<(_roomId: string) => boolean>(() => false));
+const matrixHasPeer = vi.hoisted(() => vi.fn(() => false));
 vi.mock('../matrix/lazyMatrixHttpCarrier', () => ({
   lazyMatrixHttpCarrier: (_mx: unknown, { roomId }: { roomId: string }) => ({
     get hasPeer() {
-      return matrixHasPeer(roomId);
+      return matrixHasPeer();
     },
     send: (path: string, init: import('../lib/mindroomHttp').MindroomRequestInit) =>
       matrixSend(roomId, path, init),
@@ -91,16 +91,15 @@ const makeRoom = (
   // Keep lazy member loading disabled in the fixture as well as in the aggregate discovery.
   vi.spyOn(room, 'membersLoaded').mockReturnValue(true);
   vi.spyOn(room, 'loadMembersIfNeeded').mockResolvedValue(true);
-  const state = (type: string, content: Record<string, unknown>, sender = agent) =>
+  const state = (type: string, content: Record<string, unknown>) =>
     new MatrixEvent({
       type,
       room_id: id,
-      state_key: sender,
-      sender,
+      state_key: agent,
+      sender: agent,
       content,
     });
   room.currentState.setStateEvents([
-    state('m.room.member', { membership: 'join' }, mx.getSafeUserId()),
     ...(agentMembership ? [state('m.room.member', { membership: agentMembership })] : []),
     ...(url || matrix
       ? [
@@ -116,24 +115,16 @@ const makeRoom = (
   return room;
 };
 
-const member = (room: Room, userId: string, membership = 'join') =>
-  new MatrixEvent({
-    type: EventType.RoomMember,
-    room_id: room.roomId,
-    state_key: userId,
-    sender: userId,
-    content: { membership },
-  });
-const anchor = (room: Room, peer: string) => {
-  const state = { room_id: room.roomId, state_key: '', sender: agent };
+const anchor = (room: Room, router = agent) => {
+  const state = (type: string, state_key: string, content: object, sender = router) =>
+    new MatrixEvent({ type, room_id: room.roomId, state_key, sender, content });
   room.currentState.setStateEvents([
-    member(room, peer),
-    new MatrixEvent({
-      ...state,
-      type: EventType.RoomPowerLevels,
-      content: { users: { [agent]: 100 } },
-    }),
-    new MatrixEvent({ ...state, type: MINDROOM_ROUTER_STATE_EVENT, content: { user_id: agent } }),
+    state(EventType.RoomCreate, '', { creator: router, room_version: '11' }),
+    ...[room.myUserId, router].map((id) =>
+      state(EventType.RoomMember, id, { membership: 'join' }, id)
+    ),
+    state(EventType.RoomPowerLevels, '', { users: { [router]: 100 } }),
+    state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
   ]);
   return room;
 };
@@ -146,10 +137,10 @@ const response = (rooms: Record<string, ReturnType<typeof row>>) =>
 const matrixResponse = (
   roomId: string,
   rooms: Record<string, ReturnType<typeof row>>,
-  responder = agent
+  router = agent
 ) => {
   const res = response(rooms);
-  responseTargetKeys.set(res, matrixPeerKey(roomId, responder));
+  responseTargetKeys.set(res, matrixPeerKey(roomId, router));
   return res;
 };
 const makeWrapper = (
@@ -339,7 +330,7 @@ it('routes an unloaded agent DM after an m.direct update', async () => {
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
 });
 
-it('falls back from one failed direct list to one authenticated Matrix list', async () => {
+it('falls back from one failed direct list to independently attributed Matrix room reads', async () => {
   const mx = createMatrixClient();
   const a = makeRoom(mx, '!a:example.org', undefined, 'join', true);
   const b = makeRoom(mx, '!b:example.org', undefined, 'join', true);
@@ -348,9 +339,10 @@ it('falls back from one failed direct list to one authenticated Matrix list', as
   send.mockImplementation(() => {
     throw new MindroomServerError('Failed to fetch', 0);
   });
-  // The exact candidate set matches in both rooms; omission in the authenticated list means empty.
-  matrixSend.mockImplementation(async (roomId) =>
-    matrixResponse(roomId, { [a.roomId]: row(a, 'matrix') })
+  matrixSend.mockImplementation(async (roomId, path) =>
+    path === `/api/rooms/${encodeURIComponent(roomId)}/triggers` && roomId === a.roomId
+      ? Response.json({ triggers: row(a, 'matrix') })
+      : new Response(null, { status: 404 })
   );
   const { result } = renderHook(() => useAllRoomTriggers(true), {
     wrapper: makeWrapper(queryClient, () => mx),
@@ -362,14 +354,17 @@ it('falls back from one failed direct list to one authenticated Matrix list', as
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
   expect(
     matrixSend.mock.calls.map(([roomId, path, init]) => [roomId, path, init.background])
-  ).toEqual([[a.roomId, '/api/client/triggers', true]]);
+  ).toEqual([
+    [a.roomId, '/api/rooms/!a%3Aexample.org/triggers', true],
+    [b.roomId, '/api/rooms/!b%3Aexample.org/triggers', true],
+  ]);
   expect(result.current.has(b.roomId)).toBe(false);
 });
 
-it('starts no routes for an empty scope and skips the aggregate for a single-room installation', async () => {
+it('starts no routes for an empty scope and watches only the requested Matrix rooms', async () => {
   const mx = createMatrixClient();
   const live = makeRoom(mx, '!live:example.org', undefined, 'join', true);
-  anchor(makeRoom(mx, '!another-installation:example.org'), '@mindroom_extra:example.org');
+  makeRoom(mx, '!no-entries:example.org', undefined, 'join', true);
   matrixSend.mockImplementation(async () => Response.json({ triggers: row(live, 'matrix') }));
   const { result, rerender } = renderHook(({ rooms }) => useAllRoomTriggers(true, rooms), {
     initialProps: { rooms: [] as string[] },
@@ -381,9 +376,7 @@ it('starts no routes for an empty scope and skips the aggregate for a single-roo
   rerender({ rooms: [live.roomId] });
   await waitFor(() => expect(result.current.get(live.roomId)?.[0]?.triggerId).toBe('matrix'));
   expect(send).not.toHaveBeenCalled();
-  expect(matrixSend.mock.calls.map(([roomId, path]) => [roomId, path])).toEqual([
-    [live.roomId, '/api/rooms/!live%3Aexample.org/triggers'],
-  ]);
+  expect(matrixSend.mock.calls.map(([roomId]) => roomId)).toEqual([live.roomId]);
 });
 
 it('uses an unadvertised Matrix route only after the configured direct origin fails', async () => {
@@ -592,11 +585,10 @@ it('keeps cached rows while paused without fetching or sharing them with another
   await waitFor(() => expect(all.result.current.get(a.roomId)?.[0]?.triggerId).toBe('new-account'));
 });
 
-it('skips a backed-off aggregate when a sibling in the installation is warm', async () => {
+it('skips a backed-off aggregate only where there are Matrix fallback rooms', async () => {
+  matrixHasPeer.mockReturnValue(true);
   const mx = createMatrixClient();
   const fallback = makeRoom(mx, '!has-matrix:example.org', primary, 'join', true);
-  const warm = makeRoom(mx, '!warm:example.org', primary);
-  matrixHasPeer.mockImplementation((id) => id === warm.roomId);
   const directOnly = makeRoom(mx, '!direct-only:example.org', secondary, null);
   send.mockImplementation(() => {
     throw new MindroomServerError('Offline', 0);
@@ -610,9 +602,7 @@ it('skips a backed-off aggregate when a sibling in the installation is warm', as
     if (origin === primary) throw new Error('Aggregate should not be called on the dead origin');
     return response({ [directOnly.roomId]: row(directOnly, 'direct') });
   });
-  matrixSend.mockImplementation(async (id) =>
-    matrixResponse(id, { [fallback.roomId]: row(fallback, 'matrix') })
-  );
+  matrixSend.mockResolvedValue(Response.json({ triggers: row(fallback, 'matrix') }));
   const { result } = renderHook(() => useAllRoomTriggers(true), {
     wrapper: makeWrapper(new QueryClient(), () => mx),
   });
@@ -622,8 +612,8 @@ it('skips a backed-off aggregate when a sibling in the installation is warm', as
   });
   expect(send.mock.calls).toEqual([[secondary, '/api/client/triggers']]);
   expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
-    warm.roomId,
-    '/api/client/triggers',
+    fallback.roomId,
+    expect.any(String),
     expect.objectContaining({ carrier: 'matrix' })
   );
 });
@@ -720,131 +710,87 @@ it('reloads the trigger aggregate during cooldown when no Matrix peer is known',
   expect(probe).not.toHaveBeenCalled();
 });
 
-it('shares one router-pinned list across scoped and global watches on 18 rooms', async () => {
+it('shares a pinned list across watches without mixing router installations', async () => {
   const mx = createMatrixClient();
-  const rooms = Array.from({ length: 18 }, (_, i) =>
-    anchor(makeRoom(mx, `!room-${i}:example.org`), `@mindroom_worker_${i}:example.org`)
+  const rooms = Array.from({ length: 18 }, (_, i) => anchor(makeRoom(mx, `!a${i}:example.org`)));
+  const other = '@mindroom_other:example.org';
+  const b = anchor(makeRoom(mx, '!b:example.org'), other);
+  const id = rooms[0]!.roomId;
+  const scoped = [id];
+  const first = Object.fromEntries([...rooms, b].map((room) => [room.roomId, row(room, 'first')]));
+  matrixSend.mockImplementation(async (id) =>
+    id === b.roomId
+      ? matrixResponse(id, { [id]: row(b, 'other') }, other)
+      : matrixResponse(id, first)
   );
-  const unrouted = new Room('!unrouted:example.org', mx, viewer);
-  const warm = rooms[3]!;
-  matrixHasPeer.mockImplementation((id) => id === warm.roomId);
-  matrixSend.mockImplementation(async (roomId) =>
-    matrixResponse(
-      roomId,
-      Object.fromEntries([...rooms, unrouted].map((room) => [room.roomId, row(room, room.roomId)]))
-    )
-  );
-  const scoped = [rooms[0]!.roomId];
   const { result } = renderHook(
     () => [useAllRoomTriggers(true, scoped), useAllRoomTriggers(true)],
     {
       wrapper: makeWrapper(new QueryClient(), () => mx, {}),
     }
   );
-  await waitFor(() => expect(result.current.map((rows) => rows.size)).toEqual([1, 18]));
-  expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
-    warm.roomId,
+  await waitFor(() => expect(result.current.map((rows) => rows.size)).toEqual([1, 19]));
+  expect(result.current[1]?.get(b.roomId)?.[0]?.triggerId).toBe('other');
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+  expect(matrixSend).toHaveBeenNthCalledWith(
+    1,
+    id,
     '/api/client/triggers',
-    expect.objectContaining({
-      carrier: 'matrix',
-      background: true,
-      targetKey: matrixPeerKey(warm.roomId, agent),
-    })
+    expect.objectContaining({ background: true, targetKey: matrixPeerKey(id, agent) })
   );
-  expect(result.current[1]?.has(unrouted.roomId)).toBe(false);
 });
 
-it('rejects a joined foreign responder for a router-pinned list and reads each room instead', async () => {
-  const mx = createMatrixClient();
-  const foreign = '@mindroom_foreign:example.org';
-  const rooms = ['!a:example.org', '!b:example.org'].map((id) => anchor(makeRoom(mx, id), foreign));
-  matrixSend.mockImplementation(async (roomId, path) =>
-    path === '/api/client/triggers'
-      ? matrixResponse(
-          roomId,
-          Object.fromEntries(rooms.map((room) => [room.roomId, row(room, 'foreign')])),
-          foreign
-        )
-      : Response.json({
-          triggers: row(
-            rooms.find((room) => room.roomId === roomId)!,
-            'local'
-          ),
-        })
-  );
-  const { result } = renderHook(() => useAllRoomTriggers(true), {
-    wrapper: makeWrapper(new QueryClient(), () => mx, {}),
-  });
-  await waitFor(() =>
-    expect([...result.current.values()].map((rows) => rows[0]?.triggerId)).toEqual([
-      'local',
-      'local',
-    ])
-  );
-  expect(matrixSend.mock.calls.map(([, path]) => path)).toEqual([
-    '/api/client/triggers',
-    '/api/rooms/!a%3Aexample.org/triggers',
-    '/api/rooms/!b%3Aexample.org/triggers',
-  ]);
-});
-
-it('keeps Matrix unsupported scoped to a client, even for the same installation and viewer', async () => {
-  const queryClient = new QueryClient();
-  const mount = () => {
+it.each([404, 503, 200])(
+  'falls back on unsupported, failed, or unauthenticated lists (%s)',
+  async (status) => {
     const mx = createMatrixClient();
-    const a = makeRoom(mx, '!a:example.org');
-    makeRoom(mx, '!b:example.org');
-    return {
-      a,
-      ...renderHook(() => useAllRoomTriggers(true), {
-        wrapper: makeWrapper(queryClient, () => mx, {}),
-      }),
-    };
-  };
-  matrixSend.mockImplementation(async (roomId, path) => {
-    if (path !== '/api/client/triggers') return Response.json({ triggers: [] });
-    const res = new Response(null, { status: 404 });
-    responseTargetKeys.set(res, matrixPeerKey(roomId, agent));
+    const a = anchor(makeRoom(mx, '!a:example.org'));
+    const b = anchor(makeRoom(mx, '!b:example.org'));
+    matrixSend.mockImplementation(async (id, path) => {
+      if (path !== '/api/client/triggers')
+        return Response.json({ triggers: row(id === a.roomId ? a : b, 'local') });
+      const res = Response.json({ rooms: { [id]: row(a, 'foreign') } }, { status });
+      responseTargetKeys.set(
+        res,
+        matrixPeerKey(id, status === 200 ? '@mindroom_other:example.org' : agent)
+      );
+      return res;
+    });
+    const { result } = renderHook(() => useAllRoomTriggers(true), {
+      wrapper: makeWrapper(new QueryClient(), () => mx, {}),
+    });
+    await waitFor(() => expect(result.current.size).toBe(2));
+    expect(result.current.get(a.roomId)?.[0]?.triggerId).toBe('local');
+    expect(matrixSend).toHaveBeenCalledTimes(3);
+  }
+);
+
+it('refreshes the router list in the sidebar after disabling, enabling, and deleting', async () => {
+  const mx = createMatrixClient();
+  const room = anchor(makeRoom(mx, '!room:example.org'));
+  let rows = row(room, 'trigger');
+  matrixSend.mockImplementation(async (id, path, init) => {
+    if (init.method === 'PATCH')
+      rows = rows.map((value) => ({ ...value, enabled: init.body === '{"enabled":true}' }));
+    if (init.method === 'DELETE') rows = [];
+    if (init.method) return new Response(null, { status: 204 });
+    if (path === '/api/client/triggers') return matrixResponse(id, { [id]: rows });
+    const res = Response.json({ triggers: rows });
+    responseTargetKeys.set(res, matrixPeerKey(id, agent));
     return res;
   });
-  const first = mount();
-  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(3));
-  first.unmount();
-  matrixSend.mockImplementation(async (roomId) =>
-    matrixResponse(roomId, { [first.a.roomId]: row(first.a, 'supported') })
+  const { result } = renderHook(
+    () => ({ sidebar: useAllRoomTriggers(true), dialog: useRoomTriggers(room) }),
+    {
+      wrapper: makeWrapper(new QueryClient(), () => mx, {}),
+    }
   );
-  const second = mount();
-  await waitFor(() =>
-    expect(second.result.current.get(second.a.roomId)?.[0]?.triggerId).toBe('supported')
-  );
-  expect(matrixSend).toHaveBeenCalledTimes(4);
-});
-
-it.each([
-  new MatrixHttpDiscoveryError(),
-  new MindroomServerError('Busy', 429),
-  new MindroomServerError('Busy', 503),
-])('does not fan out on %s for unanchored exact-candidate rooms', async (error) => {
-  const mx = createMatrixClient();
-  const a = makeRoom(mx, '!a:example.org');
-  makeRoom(mx, '!b:example.org');
-  const queryClient = new QueryClient();
-  matrixSend.mockRejectedValue(error);
-  const { rerender } = renderHook(() => useAllRoomTriggers(true), {
-    wrapper: makeWrapper(queryClient, () => mx, {}),
-  });
-  await waitFor(() =>
-    expect(
-      queryClient
-        .getQueryCache()
-        .getAll()
-        .some((query) => query.state.error === error)
-    ).toBe(true)
-  );
-  rerender();
-  expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
-    a.roomId,
-    '/api/client/triggers',
-    expect.anything()
-  );
+  const enabled = () => result.current.sidebar.get(room.roomId)?.[0]?.enabled;
+  await waitFor(() => expect(result.current.dialog.triggers).toHaveLength(1));
+  for (const value of [false, true]) {
+    await act(() => result.current.dialog.toggleTrigger('trigger', value));
+    await waitFor(() => expect(enabled()).toBe(value));
+  }
+  await act(() => result.current.dialog.deleteTrigger('trigger'));
+  await waitFor(() => expect(enabled()).toBeUndefined());
 });

@@ -4,10 +4,10 @@ import {
   createClient,
   Method,
   type ICreateClientOpts,
-  type Room,
+  MatrixEvent,
+  Room,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
-import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { afterEach, expect, vi } from 'vitest';
 import { P2_RESPONSE, P4_REQUEST, P4_RESPONSE } from './matrixHttp.testFixtures';
 import {
@@ -18,6 +18,10 @@ import {
   HTTP_RESPONSE_TYPE,
 } from './matrixHttpProtocol';
 import { MatrixHttpCarrier } from './matrixHttpTransport';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from './protocol/routerBinding';
 
 export const agent = '@mindroom_code:example.org';
 const viewer = '@alice:example.org';
@@ -44,24 +48,25 @@ export const setup = (
     accessToken: 'matrix-token',
     ...refresh,
   });
+  const joined = (userId: string) => ({ userId, membership: 'join' });
   const roomMembers = new Map<string, Map<string, { userId: string; membership: string }>>();
   const membersFor = (id: string) => {
     const members =
-      roomMembers.get(id) ??
-      new Map([viewer, candidate].map((userId) => [userId, { userId, membership: 'join' }]));
+      roomMembers.get(id) ?? new Map([viewer, candidate].map((id) => [id, joined(id)]));
     roomMembers.set(id, members);
     return members;
   };
   const members = membersFor(roomId);
-  let signed = signedByOwner;
   // No io.mindroom.server event: StateFailure.REFUSED does not prevent discovery.
   vi.spyOn(mx, 'getRoom').mockImplementation((id) => {
     if (!id) return null;
+    const anchored = mx.store.getRoom(id);
+    if (anchored) return anchored;
     const room = membersFor(id);
     return {
       roomId: id,
       getMember: (userId: string) => room.get(userId),
-      getJoinedMembers: () => [...room.values()].filter((member) => member.membership === 'join'),
+      getJoinedMembers: () => [...room.values()].filter(({ membership }) => membership === 'join'),
     } as unknown as Room;
   });
   const agentDevices = new Map([[candidate, devices]]);
@@ -85,20 +90,10 @@ export const setup = (
       new Map(
         [...agentDevices].map(([userId, ids]) => [
           userId,
-          new Map(
-            ids.map((id) => [
-              id,
-              {
-                userId,
-                deviceId: id,
-                getIdentityKey: () => curveKey,
-                getFingerprint: () => 'ed-a',
-              },
-            ])
-          ),
+          new Map(ids.map((id) => [id, { getIdentityKey: () => curveKey }])),
         ])
       ),
-    getDeviceVerificationStatus: async () => ({ signedByOwner: signed }),
+    getDeviceVerificationStatus: async () => ({ signedByOwner }),
     encryptToDeviceMessages,
   } as unknown as CryptoApi);
   const emit = (
@@ -150,18 +145,16 @@ export const setup = (
   const onHttp = vi.fn<(request: Outgoing, recipient: string) => void>((request) => reply(request));
   const send = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (type, recipients) => {
     expect(type).toBe('m.room.encrypted');
-    let first = true;
+    let count = 0;
     for (const [userId, batch] of recipients) {
       expect(agentDevices.has(userId)).toBe(true);
       const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
       expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
-      if (first) hellos.push(content);
-      first = false;
+      if (!count) hellos.push(content);
+      count += batch.size;
       onHello(content, [...batch.keys()], userId);
     }
-    helloRecipientCounts.push(
-      [...recipients.values()].reduce((count, batch) => count + batch.size, 0)
-    );
+    helloRecipientCounts.push(count);
     return {};
   });
   const put = vi.spyOn(mx.http, 'fetch').mockImplementation(async (url, init) => {
@@ -182,11 +175,6 @@ export const setup = (
     expect(batch).toHaveLength(1);
     const [device, payload] = batch[0]!;
     const { type, content } = messages.get(JSON.stringify(payload))!;
-    if (type === HTTP_HELLO_REQUEST_TYPE) {
-      hellos.push(content);
-      onHello(content, [device], userId);
-      return Response.json({});
-    }
     if (type === HTTP_CANCEL_TYPE) {
       cancels.push({ content, userId, device });
       return Response.json({});
@@ -197,16 +185,10 @@ export const setup = (
     onHttp(content, device);
     return Response.json({});
   });
-  const carrierFor = (
-    room = roomId,
-    agentUserId?: string,
-    pinned?: MatrixHttpTargetSpec['pinned']
-  ) => {
+  const carrierFor = (room = roomId, agentUserId?: string) => {
     const carrier = new MatrixHttpCarrier(
       mx,
-      agentUserId
-        ? { scope: 'agent', roomId: room, agentUserId, pinned }
-        : { scope: 'room', roomId: room }
+      agentUserId ? { scope: 'agent', roomId: room, agentUserId } : { scope: 'room', roomId: room }
     );
     carriers.push(carrier);
     return carrier;
@@ -224,17 +206,29 @@ export const setup = (
     hellos,
     helloRecipientCounts,
     members,
-    membersFor,
-    unsign: () => {
-      signed = false;
-    },
     encryptToDeviceMessages,
     carrier: carrierFor(),
     carrierFor,
-    addAgent: (userId: string, room: string, ids = [deviceId]) => {
-      agentDevices.set(userId, ids);
-      membersFor(room).set(userId, { userId, membership: 'join' });
+    addAgent: (userId: string, room: string) => {
+      agentDevices.set(userId, [deviceId]);
+      membersFor(room).set(userId, joined(userId));
       return carrierFor(room, userId);
+    },
+    anchor: (id: string, roster: string[] = []) => {
+      const room = new Room(id, mx, viewer);
+      const state = (type: string, state_key: string, sender: string, content: object) =>
+        new MatrixEvent({ type, room_id: id, state_key, sender, content });
+      room.currentState.setStateEvents([
+        state('m.room.create', '', agent, { creator: agent, room_version: '11' }),
+        ...[...membersFor(id).keys()].map((user) =>
+          state('m.room.member', user, user, { membership: 'join' })
+        ),
+        state('m.room.power_levels', '', agent, { users: { [agent]: 100 } }),
+        state(MINDROOM_ROUTER_STATE_EVENT, '', agent, { user_id: agent }),
+        state(MINDROOM_ACCOUNTS_STATE_EVENT, agent, agent, { accounts: roster }),
+      ]);
+      mx.store.storeRoom(room);
+      return carrierFor(id);
     },
     rotate: () => {
       curveKey = 'curve-b';

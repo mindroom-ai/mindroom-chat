@@ -81,26 +81,32 @@ it('runs discovery and RPC without AbortSignal.any and releases the caller liste
   }
 });
 
-it('paces room elections for distinct deployments without spending their exchange timeout in line', async () => {
+it('paces background discoveries across rooms without spending their exchange timeout in line', async () => {
   vi.useFakeTimers();
   const t = setup();
-  const rooms = Array.from({ length: 18 }, (_, i) =>
-    t.addAgent(`@mindroom_deployment_${i}:example.org`, `!background${i}:example.org`)
+  const rooms = Array.from({ length: 18 }, (_, i) => t.carrierFor(`!background${i}:example.org`));
+  const pending = Promise.allSettled(
+    rooms.map((carrier) => carrier.send(getPath, { background: true, timeoutMs: 30_000 }))
   );
-  const pending = Promise.all(rooms.map((carrier) => carrier.send(getPath, { background: true })));
   await vi.advanceTimersByTimeAsync(10_000);
   expect(t.hellos).toHaveLength(3);
-  await expect(t.carrier.send(getPath)).resolves.toMatchObject({ status: 200 });
+  const foreground = t.carrier.send(getPath);
+  await vi.advanceTimersByTimeAsync(0);
+  expect((await foreground).status).toBe(200);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(await pending).toMatchObject(rooms.map(() => ({ status: 200 })));
+  expect(await pending).toMatchObject(
+    rooms.map(() => ({ status: 'fulfilled', value: { status: 200 } }))
+  );
   expect(t.hellos).toHaveLength(19);
   expect(t.requests.map(({ timeout_ms }) => timeout_ms)).toEqual(Array(19).fill(30_000));
+  await rooms[0]?.send(getPath, { background: true });
+  expect(t.hellos).toHaveLength(19);
 });
 
 it('reuses one hello for 18 cold background rooms without advancing the pacing clock', async () => {
   vi.useFakeTimers();
   const t = setup();
-  const rooms = Array.from({ length: 18 }, (_, i) => t.carrierFor(`!background${i}:example.org`));
+  const rooms = Array.from({ length: 18 }, (_, i) => t.anchor(`!background${i}:example.org`));
   const pending = Promise.all(rooms.map((carrier) => carrier.send(getPath, { background: true })));
   await vi.advanceTimersByTimeAsync(0);
   expect(t.hellos).toHaveLength(1);
@@ -113,11 +119,9 @@ it('charges every hello recipient against the background account budget', async 
   vi.useFakeTimers();
   const devices = [deviceId, ...Array.from({ length: 7 }, (_, i) => `OTHER${i}`)];
   const t = setup(agent, true, devices);
-  const pending = [
-    t.carrier,
-    t.addAgent('@mindroom_b:example.org', '!b:example.org', devices),
-    t.addAgent('@mindroom_c:example.org', '!c:example.org', devices),
-  ].map((carrier) => carrier.send(getPath, { background: true }));
+  const pending = [t.carrier, t.carrierFor('!b:example.org'), t.carrierFor('!c:example.org')].map(
+    (carrier) => carrier.send(getPath, { background: true })
+  );
   await vi.advanceTimersByTimeAsync(9_999);
   expect(t.helloRecipientCounts).toEqual([8, 4]);
   await vi.advanceTimersByTimeAsync(1);
@@ -160,7 +164,7 @@ it.each(['timeout', 'hint'] as const)(
     const first = t.carrier.send(getPath);
     await vi.advanceTimersByTimeAsync(0);
     await first;
-    const sibling = t.carrierFor('!sibling:example.org');
+    const sibling = t.anchor('!sibling:example.org');
     await sibling.discover();
     t.onHello.mockImplementation((request, recipients) => {
       if (recipients.includes(replacement))
@@ -858,9 +862,8 @@ it('shares four FIFO slots across rooms and bots and removes an aborted waiter w
 it('rediscovers across carriers after a refusal without replaying a sent write or discarding a valid reply', async () => {
   vi.useFakeTimers();
   const t = setup();
-  const otherId = '!other:example.org';
-  const other = t.addAgent('@mindroom_other:example.org', otherId);
-  const sibling = t.carrierFor('!sibling:example.org');
+  const other = t.addAgent('@mindroom_other:example.org', '!other:example.org');
+  const sibling = t.anchor('!sibling:example.org');
   await t.carrier.discover();
   await sibling.discover();
   await other.discover();
@@ -879,8 +882,7 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   const error = { code: 'epoch_mismatch', message: 'Restarted.', retryable: true };
   t.reply(t.requests[0]!, { v: 1, error });
   await sent;
-  expect(t.carrier.hasPeer).toBe(false);
-  expect(sibling.hasPeer).toBe(false);
+  expect([t.carrier.hasPeer, sibling.hasPeer]).toEqual([false, false]);
   await vi.advanceTimersByTimeAsync(0);
   expect(t.requests.filter(({ method }) => method === 'POST').map(({ epoch }) => epoch)).toEqual([
     P2_RESPONSE.epoch,
@@ -1016,161 +1018,73 @@ it('cancels only abandoned GET and HEAD requests, once and to the original devic
   expect(t.cancels).toHaveLength(2);
 });
 
-it('reserves a fourth slot, overtakes background FIFO, and removes an aborted background waiter', async () => {
+it('reserves a foreground slot, then shares capacity without starving background', async () => {
   vi.useFakeTimers();
   const t = setup();
   await t.carrier.discover();
   t.onHttp.mockImplementation(() => undefined);
-  const stop = new AbortController();
-  const send = (i: number, background: boolean, signal?: AbortSignal) =>
-    t.carrier.send(`${getPath}&i=${i}`, { background, signal });
-  const pending = [0, 1, 2, 4].map((i) => send(i, true));
-  const aborted = expect(send(5, true, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  const send = (i: number, background = false) =>
+    t.carrier.send(`${getPath}&i=${i}`, { background });
+  const pending = [0, 1, 2, 3, 4].map((i) => send(i, true));
   const order = () => t.requests.map(({ query }) => String(query).split('&i=')[1]);
   await vi.advanceTimersByTimeAsync(0);
   expect(order()).toEqual(['0', '1', '2']);
-  pending.push(send(3, false), send(6, false));
+  pending.push(...[5, 6, 7, 8].map((i) => send(i)));
   await vi.advanceTimersByTimeAsync(0);
-  expect(order()).toEqual(['0', '1', '2', '3']);
-  stop.abort();
-  await aborted;
-  t.reply(t.requests[0]!);
+  for (const i of [0, 1, 2, 3]) {
+    t.reply(t.requests[i]!);
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  // Foreground overtakes while a background exchange is active, then one background slot runs.
+  expect(order()).toEqual(['0', '1', '2', '5', '6', '7', '3', '8']);
+  t.requests.slice(4).forEach((request) => t.reply(request));
   await vi.advanceTimersByTimeAsync(0);
-  expect(order()).toEqual(['0', '1', '2', '3', '6']);
-  t.reply(t.requests[1]!);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(order()).toEqual(['0', '1', '2', '3', '6', '4']);
-  t.requests.slice(2).forEach((request) => t.reply(request));
+  t.reply(t.requests[8]!);
   await Promise.all(pending);
 });
 
-it('admits a background waiter when none is active, even with foreground waiters', async () => {
+it.each(['rostered', 'mixed', 'hinted'] as const)(
+  'reuses a peer only while the roster and device hint allow it (%s)',
+  async (kind) => {
+    const t = setup();
+    await t.carrier.discover();
+    const id = '!mixed:example.org';
+    const worker = '@mindroom_worker:example.org';
+    t.addAgent(worker, id);
+    const target = t.anchor(id, [worker]);
+    if (kind === 'mixed') {
+      await target.discover();
+      t.anchor(id); // The existing borrowed peer is no longer eligible.
+    }
+    if (kind === 'hinted')
+      target.update({ scope: 'room', roomId: id, hintedDeviceIds: new Map([[worker, deviceId]]) });
+    const answer = t.onHello.getMockImplementation()!;
+    t.onHello.mockImplementation((request, recipients, user) => {
+      if (user === worker) answer(request, recipients, user);
+    });
+    const response = await target.send(getPath);
+    expect(responseTargetKeys.get(response)).toBe(
+      matrixPeerKey(id, kind === 'rostered' ? agent : worker)
+    );
+    expect(t.hellos).toHaveLength(kind === 'rostered' ? 1 : 2);
+  }
+);
+
+it('rediscovers after cancelling a borrowed peer without evicting other rooms', async () => {
   vi.useFakeTimers();
   const t = setup();
+  const sibling = t.anchor('!sibling:example.org');
   await t.carrier.discover();
-  t.onHttp.mockImplementation(() => undefined);
-  const pending = [0, 1, 2, 3, 4].map((i) => t.carrier.send(`${getPath}&i=${i}`));
-  pending.push(t.carrier.send(`${getPath}&i=5`, { background: true }));
+  const stop = new AbortController();
+  t.onHttp.mockImplementationOnce(() => undefined);
+  const abandoned = expect(sibling.send(getPath, { signal: stop.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
   await vi.advanceTimersByTimeAsync(0);
-  t.reply(t.requests[0]!);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.requests[4]?.query).toBe(`${P4_REQUEST.query}&i=5`);
-  t.reply(t.requests[1]!);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.requests[5]?.query).toBe(`${P4_REQUEST.query}&i=4`);
-  t.requests.slice(2).forEach((request) => t.reply(request));
-  await Promise.all(pending);
-});
-
-it('allows reuse when the target room anchors both the responder and its additional candidate', async () => {
-  const t = setup();
-  await t.carrier.discover();
-  const worker = '@mindroom_worker:example.org';
-  const viewer = t.mx.getSafeUserId();
-  const id = '!roster:example.org';
-  const room = new Room(id, t.mx, viewer);
-  const state = (
-    type: string,
-    stateKey: string,
-    sender: string,
-    content: Record<string, unknown>
-  ) => new MatrixEvent({ type, room_id: id, state_key: stateKey, sender, content });
-  room.currentState.setStateEvents([
-    ...[viewer, agent, worker].map((userId) =>
-      state('m.room.member', userId, userId, { membership: 'join' })
-    ),
-    state('m.room.power_levels', '', agent, { users: { [agent]: 100 } }),
-    state(MINDROOM_ROUTER_STATE_EVENT, '', agent, { user_id: agent }),
-    state(MINDROOM_ACCOUNTS_STATE_EVENT, agent, agent, { accounts: [worker] }),
-  ]);
-  vi.mocked(t.mx.getRoom).mockReturnValue(room);
-  const response = await t.carrierFor(id).send(getPath);
-  expect(responseTargetKeys.get(response)).toBe(matrixPeerKey(id, agent));
+  stop.abort();
+  await abandoned;
   expect(t.hellos).toHaveLength(1);
-});
-
-it.each([false, true])('elects again in a mixed deployment room (hinted: %s)', async (hinted) => {
-  const t = setup();
-  await t.carrier.discover();
-  const id = '!mixed:example.org';
-  const otherAgent = '@mindroom_other:example.org';
-  const addressed = t.addAgent(otherAgent, id);
-  // The hint must take precedence even if the previous election considered both deployments.
-  if (hinted) {
-    t.addAgent(otherAgent, roomId);
-    t.carrier.dispose();
-    await t.carrierFor(roomId).discover();
-  }
-  const mixed = t.carrierFor(id);
-  if (hinted)
-    mixed.update({ scope: 'room', roomId: id, hintedDeviceIds: new Map([[otherAgent, deviceId]]) });
-  const original = t.onHello.getMockImplementation()!;
-  t.onHello.mockImplementation((request, recipients, userId) => {
-    if (userId === otherAgent) original(request, recipients, userId);
-  });
-  expect(responseTargetKeys.get(await mixed.send(getPath))).toBe(matrixPeerKey(id, otherAgent));
-  expect(t.hellos.some(({ room_id }) => room_id === id)).toBe(true);
-  // Both an explicit agent and a room-scoped resource pin keep their exact destination.
-  await addressed.send(getPath);
-  const pinned = await mixed.send(getPath, { targetKey: matrixPeerKey(id, agent) });
-  expect(responseTargetKeys.get(pinned)).toBe(matrixPeerKey(id, agent));
-});
-
-it.each(['leave', 'rotate', 'unsign'] as const)(
-  'rechecks live trust before borrowing a peer: %s',
-  async (change) => {
-    const t = setup();
-    const id = '!sibling:example.org';
-    await t.carrier.discover();
-    if (change === 'leave') t.membersFor(id).delete(agent);
-    if (change === 'rotate') t.rotate();
-    if (change === 'unsign') t.unsign();
-    if (change === 'rotate')
-      await expect(t.carrierFor(id).send(getPath)).resolves.toHaveProperty('status', 200);
-    else
-      await expect(t.carrierFor(id).send(getPath)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-    expect(t.carrier.hasPeer).toBe(change === 'leave');
-    expect(t.hellos).toHaveLength(change === 'rotate' ? 2 : 1);
-  }
-);
-
-it.each(['timeout', 'abort'] as const)(
-  'invalidates shared peers only for an unanswered %s without caller abort',
-  async (reason) => {
-    vi.useFakeTimers();
-    const t = setup();
-    const other = t.carrierFor('!other:example.org');
-    await t.carrier.discover();
-    await other.discover();
-    const stop = new AbortController();
-    t.onHttp.mockImplementationOnce(() => undefined);
-    const abandoned = expect(
-      t.carrier.send(getPath, { signal: stop.signal, timeoutMs: 100 })
-    ).rejects.toMatchObject({ status: 0 });
-    await vi.advanceTimersByTimeAsync(0);
-    if (reason === 'abort') stop.abort();
-    else await vi.advanceTimersByTimeAsync(100);
-    await abandoned;
-    expect(other.hasPeer).toBe(reason === 'abort');
-    expect(t.carrier.hasPeer).toBe(false);
-    await t.carrier.send(getPath);
-    expect(t.hellos).toHaveLength(2);
-  }
-);
-
-it('keeps HTTPS-pinned secret hellos outside the generic verified peer registry', async () => {
-  const t = setup();
-  const pinned = t.carrierFor(roomId, agent, {
-    pins: () => [{ user_id: agent, device_id: deviceId, curve25519: 'curve-a', ed25519: 'ed-a' }],
-    beforeDispatch: vi.fn(),
-  });
-  await pinned.discover();
-  await t.carrier.discover();
-  const secondPin = t.carrierFor(roomId, agent, {
-    pins: () => [{ user_id: agent, device_id: deviceId, curve25519: 'curve-a', ed25519: 'ed-a' }],
-    beforeDispatch: vi.fn(),
-  });
-  await secondPin.discover();
-  expect(t.hellos.map(({ scope }) => scope)).toEqual(['agent', 'room', 'agent']);
   expect(t.carrier.hasPeer).toBe(true);
+  await sibling.send(getPath);
+  expect(t.hellos).toHaveLength(2);
 });

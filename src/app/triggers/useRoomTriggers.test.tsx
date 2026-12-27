@@ -23,12 +23,8 @@ import {
   clientTriggersOptions,
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
-  matrixTriggerGroup,
-  matrixTriggersQueryKey,
   roomTriggersQueryKey,
 } from './useClientTriggers';
-import { matrixPeerKey } from '../lib/mindroomHttp';
-import { parseRoomTriggersResponse } from './roomTriggersApi';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 type SendFn = (path: string, init?: RequestInit) => Promise<Response>;
@@ -42,8 +38,7 @@ const mocks = vi.hoisted(
   })
 );
 
-vi.mock('../computer/useRoomMindroomServer', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../computer/useRoomMindroomServer')>()),
+vi.mock('../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({
     ...mocks.server,
     transport:
@@ -75,7 +70,7 @@ const makeRow = (id: string, enabled = true) => ({
 const ROOM_ID = '!roomA:example.org';
 const clientResponse = (...rows: ReturnType<typeof makeRow>[]) =>
   new Response(JSON.stringify({ rooms: { [ROOM_ID]: rows } }));
-const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+const mx = { getUserId: () => '@alice:example.org' } as unknown as MatrixClient;
 const makeRoom = (roomId: string, membership = 'join'): Room =>
   ({ roomId, getMyMembership: () => membership }) as unknown as Room;
 
@@ -681,52 +676,4 @@ describe('useRoomTriggers', () => {
     expect(result.current.triggers).toEqual([]);
     expect(result.current.loadFailed).toBe(false);
   });
-});
-
-it('uses a shared Matrix list as a placeholder with a room-scoped mutation target', async () => {
-  const { client, room } = makeLiveRoom();
-  const agent = '@mindroom_helper:example.org';
-  room.currentState.setStateEvents(
-    [client.getSafeUserId(), agent].map(
-      (sender) =>
-        new MatrixEvent({
-          type: 'm.room.member',
-          room_id: room.roomId,
-          state_key: sender,
-          sender,
-          content: { membership: 'join' },
-        })
-    )
-  );
-  const send = vi.fn(async (_path: string, init?: RequestInit) =>
-    init?.method === 'PATCH'
-      ? new Response(null, { status: 204 })
-      : new Promise<Response>(() => undefined)
-  );
-  const transport = new MindroomTransport(matrixPeerKey(room.roomId), undefined, undefined, {
-    send,
-  });
-  mocks.server = { apiUrl: undefined, pending: false, transport };
-  const queryClient = new QueryClient();
-  const { key } = matrixTriggerGroup(client, room.roomId, transport);
-  const aggregateKey = matrixTriggersQueryKey(client, key);
-  queryClient.setQueryData(aggregateKey, {
-    rooms: { [room.roomId]: parseRoomTriggersResponse({ triggers: [makeRow('sidebar')] }) },
-    agentUserId: agent,
-  });
-  const { result } = renderHook(() => useRoomTriggers(room), {
-    wrapper: makeWrapper(queryClient, client),
-  });
-  expect(result.current.triggers[0]?.triggerId).toBe('sidebar');
-  const path = `/api/rooms/${encodeURIComponent(room.roomId)}/triggers`;
-  expect(send).toHaveBeenCalledWith(path, expect.anything());
-  await act(async () => {
-    void result.current.toggleTrigger('sidebar', false);
-  });
-  await waitFor(() => expect(queryClient.getQueryState(aggregateKey)?.isInvalidated).toBe(true));
-  expect(send).toHaveBeenCalledWith(
-    `${path}/sidebar`,
-    expect.objectContaining({ method: 'PATCH', targetKey: matrixPeerKey(room.roomId, agent) })
-  );
-  transport.dispose();
 });

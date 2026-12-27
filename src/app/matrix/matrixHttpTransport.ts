@@ -40,10 +40,10 @@ import {
   discoverHttpPeer,
   forgetVerifiedHttpPeer,
   hintedHttpDeviceId,
-  refuseHttpEpoch,
+  isUsableHttpPeer,
+  matchesHttpPeerReuse,
   refusedHttpEpochs,
   reusableHttpPeer,
-  verifiedHttpPeers,
   withHttpPeerSlot,
   type HttpPeer,
 } from './matrixHttpPeer';
@@ -71,6 +71,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
 
   private discovery?: Promise<HttpPeer>;
 
+  // Preserve local rediscovery after caller cancellation without evicting siblings.
   private readonly rejected = new WeakSet<HttpPeer>();
 
   private readonly agents = new Map<string, MatrixHttpCarrier>();
@@ -83,18 +84,16 @@ export class MatrixHttpCarrier implements MindroomCarrier {
   }
 
   get hasPeer() {
-    if (this.cachedPeer) return true;
-    // An exact-agent read can also warm this room, without warming unrelated carriers.
-    for (const agent of this.agents.values()) if (agent.cachedPeer) return true;
-    return false;
+    return this.cachedPeer !== undefined;
   }
 
   private get cachedPeer() {
     const peer = this.peer;
-    if (!peer || refusedHttpEpochs(this.mx).has(peer.hello.epoch)) return undefined;
-    return this.target.pinned || verifiedHttpPeers.get(this.mx)?.get(peer.runtime.id) === peer
-      ? peer
-      : undefined;
+    return peer && this.canUse(peer) && isUsableHttpPeer(this.mx, peer) ? peer : undefined;
+  }
+
+  private canUse({ roomId, runtime }: HttpPeer) {
+    return roomId === this.target.roomId || matchesHttpPeerReuse(this.mx, this.target, runtime);
   }
 
   update(target: MatrixHttpTargetSpec) {
@@ -315,11 +314,11 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const checkPeer = async () => {
       assertDispatchAuthorized(authorize);
       const current = await untilAborted(
-        currentHttpPeer(this.mx, this.target, runtime, () => forgetVerifiedHttpPeer(this.mx, peer)),
+        currentHttpPeer(this.mx, this.target, runtime, peer),
         signal
       );
       assertDispatchAuthorized(authorize);
-      if (current && (replied || !refusedHttpEpochs(this.mx).has(hello.epoch))) return;
+      if (current && this.canUse(peer) && (replied || isUsableHttpPeer(this.mx, peer))) return;
       this.forget(peer);
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
@@ -385,7 +384,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         await checkPeer();
         if (response.error) {
           const { code, message } = response.error;
-          if (code === 'epoch_mismatch') refuseHttpEpoch(this.mx, hello.epoch, !!pinned);
+          if (code === 'epoch_mismatch') refusedHttpEpochs(this.mx).add(hello.epoch);
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown: mutation && handlerMayHaveRun(code),
@@ -402,19 +401,12 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         responseTargetKeys.set(reply, matrixPeerKey(this.target.roomId, runtime.userId));
         return reply;
       };
-      return await withHttpPeerSlot(
-        this.mx,
-        queueId,
-        signal,
-        run,
-        4,
-        !pinned && Boolean(init.background)
-      );
+      return await withHttpPeerSlot(this.mx, queueId, signal, run, 4, !pinned && !!init.background);
     } catch (error) {
       if (ambiguous && !replied) {
         this.forget(peer);
         if (caller.aborted) this.rejected.add(peer);
-        else if (!pinned) forgetVerifiedHttpPeer(this.mx, peer);
+        else forgetVerifiedHttpPeer(this.mx, peer);
         if (
           isMindroomRead(method) &&
           init.signal?.aborted &&

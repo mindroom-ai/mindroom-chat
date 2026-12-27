@@ -1,9 +1,10 @@
+import type { MindroomTransport } from '../computer/mindroomTransport';
 import {
-  pinnedMatrixTarget,
   readMindroomJson,
   readMindroomResponse,
   STATUS_READ_TIMEOUTS,
   responseTargetKeys,
+  type DispatchAuthority,
   type MindroomFetch,
   type MindroomRequestInit,
 } from '../lib/mindroomHttp';
@@ -98,7 +99,7 @@ const parseTriggerRows = (rows: unknown[]): RoomTrigger[] =>
 export const parseRoomTriggersResponse = (raw: unknown): RoomTrigger[] | null =>
   isRecord(raw) && Array.isArray(raw.triggers) ? parseTriggerRows(raw.triggers) : null;
 
-export type RoomTriggerResult = { rows: readonly RoomTrigger[]; targetKey?: string };
+export type RoomTriggerResult = { rows: RoomTrigger[]; targetKey?: string };
 
 /** Returns `null` on non-OK HTTP or malformed envelope; throws on network/timeout/abort. */
 export const fetchRoomTriggers = (
@@ -119,64 +120,29 @@ export const fetchRoomTriggers = (
 
 export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] | undefined>>;
 
-type ClientTriggersRoute = Pick<
-  MindroomRequestInit,
-  'carrier' | 'background' | 'targetKey' | 'skipDirectWhenDown'
->;
-
 /** Older servers reply with 404; other HTTP/envelope failures are not evidence of missing support. */
-const readClientTriggerRooms = async (
-  res: Response
-): Promise<ClientTriggerRooms | 'unsupported' | null> => {
-  if (res.status === 404) return 'unsupported';
-  if (!res.ok) return null;
-  const raw = await readMindroomJson(res);
-  if (!isRecord(raw) || !isRecord(raw.rooms)) return null;
-  return Object.fromEntries(
-    Object.entries(raw.rooms).flatMap(([roomId, rows]) =>
-      Array.isArray(rows) ? [[roomId, parseTriggerRows(rows)]] : []
-    )
-  );
-};
-
 export const fetchClientTriggers = (
-  transport: MindroomFetch,
+  transport: MindroomTransport,
   signal: AbortSignal,
-  route?: ClientTriggersRoute
-) =>
-  readMindroomResponse(
-    transport,
+  route?: Pick<MindroomRequestInit, 'skipDirectWhenDown' | 'carrier' | 'targetKey' | 'background'>,
+  authorize?: DispatchAuthority
+): Promise<ClientTriggerRooms | 'unsupported' | null> =>
+  transport.withResponse(
     '/api/client/triggers',
     { ...route, signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
-    readClientTriggerRooms
-  );
-
-export type MatrixClientTriggers = { rooms: ClientTriggerRooms; agentUserId: string };
-
-export const fetchMatrixClientTriggers = (
-  transport: MindroomFetch,
-  signal: AbortSignal,
-  targetKey?: string
-): Promise<MatrixClientTriggers | 'unsupported' | null> =>
-  readMindroomResponse(
-    transport,
-    '/api/client/triggers',
-    {
-      signal,
-      carrier: 'matrix',
-      background: true,
-      targetKey,
-      ...STATUS_READ_TIMEOUTS,
-      redirect: 'error',
-    },
     async (res) => {
-      if (res.status === 429 || res.status === 503)
-        throw new MindroomServerError(`Request failed (${res.status}).`, res.status);
-      const agentUserId = pinnedMatrixTarget(responseTargetKeys.get(res))?.agentUserId;
-      if (!agentUserId) return null;
-      const rooms = await readClientTriggerRooms(res);
-      return rooms && rooms !== 'unsupported' ? { rooms, agentUserId } : rooms;
-    }
+      if (route?.targetKey && responseTargetKeys.get(res) !== route.targetKey) return null;
+      if (res.status === 404) return 'unsupported';
+      if (!res.ok) return null;
+      const raw = await readMindroomJson(res);
+      if (!isRecord(raw) || !isRecord(raw.rooms)) return null;
+      return Object.fromEntries(
+        Object.entries(raw.rooms).flatMap(([roomId, rows]) =>
+          Array.isArray(rows) ? [[roomId, parseTriggerRows(rows)]] : []
+        )
+      );
+    },
+    authorize
   );
 
 const mutateTrigger = (

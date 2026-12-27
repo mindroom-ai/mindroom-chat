@@ -201,7 +201,7 @@ export const matrixInstallation = (
   const peers = room ? joinedModelCandidates(mx, room) : [];
   const key = peers.length ? peers.sort().join('\0') : routeKey;
   return isMindroomAgentUserIdForViewer(router, mx.getUserId())
-    ? { key: `bound:${router}\0${key}`, anchored: true, router }
+    ? { key: `bound:${router}\0${key}`, anchored: true }
     : { key, anchored: false };
 };
 

@@ -1,8 +1,6 @@
-import { matrixPeerKey, pinnedMatrixTarget, responseTargetKeys } from '../lib/mindroomHttp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteRoomTrigger,
-  fetchMatrixClientTriggers,
   fetchRoomTriggers,
   parseRoomTriggersResponse,
   setRoomTriggerEnabled,
@@ -270,27 +268,3 @@ describe('roomTriggersApi', () => {
     );
   });
 });
-
-it.each([
-  undefined,
-  'https://direct.example.org',
-  matrixPeerKey(ROOM_ID, '@mindroom_list:example.org'),
-])(
-  'requires a Matrix responder target to accept a client trigger response (%s)',
-  async (targetKey) => {
-    const reply = Response.json({ rooms: {} });
-    if (targetKey) responseTargetKeys.set(reply, targetKey);
-    sendMock.mockResolvedValueOnce(reply);
-    expect(
-      await fetchMatrixClientTriggers(transport, new AbortController().signal, targetKey)
-    ).toEqual(
-      pinnedMatrixTarget(targetKey)
-        ? { rooms: {}, agentUserId: '@mindroom_list:example.org' }
-        : null
-    );
-    expect(sendMock).toHaveBeenCalledWith(
-      '/api/client/triggers',
-      expect.objectContaining({ carrier: 'matrix', background: true, targetKey })
-    );
-  }
-);
