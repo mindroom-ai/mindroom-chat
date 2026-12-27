@@ -10,6 +10,7 @@ import {
 import type { Atom } from 'jotai';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { resolveDestination } from '../destinations/destinationRegistry';
+import { hasOpenOverlay } from '../lib/openOverlay';
 import { listenForChatUiActions } from './chatUiController';
 import { isAppWindowFocused } from '../lib/nativeShell';
 import { type ChatUiAction, readChatUiAction } from '../matrix/protocol/chatUiProtocol';
@@ -74,14 +75,18 @@ export const useChatUiActions = (options: ChatUiActionOptions): ChatUiActions =>
   const run = useCallback((action: ChatUiAction, automatic = false) => {
     const current = committed.current;
     if (current.unavailable(action)) return;
-    if (
-      automatic &&
-      action.action === 'open_destination' &&
-      (!current.ready || action.threadId !== current.threadId || current.hasUnsavedWork())
-    ) {
+    if (automatic && action.action === 'open_destination') {
       const target = resolveDestination(action.destination, action.params);
       // A live route departure cannot wait for a later render, when it might discard work.
-      if (target.ok && (target.path || target.definition.kind === 'plugin_page')) return;
+      if (
+        target.ok &&
+        (target.path || target.definition.kind === 'plugin_page') &&
+        (!current.ready ||
+          action.threadId !== current.threadId ||
+          current.hasUnsavedWork() ||
+          hasOpenOverlay())
+      )
+        return;
     }
     if (action.threadId !== current.threadId || !current.ready) {
       setPending(action);

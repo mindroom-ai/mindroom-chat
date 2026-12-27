@@ -44,6 +44,7 @@ import {
   composerFileView,
   useConversationDraftView,
 } from '../navigation/conversationView';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { forgetPastesOutsideDraft, keepPasteText, readKeptPasteTexts } from './keptPastes';
 import {
   createUploadFamilyObserverAtom,
@@ -263,7 +264,7 @@ export const useRoomInputAttachments = ({
   }, [pendingUpload]);
 
   const mounted = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -532,13 +533,21 @@ export const useRoomInputAttachments = ({
   const restorePastesRef = useRef(restorePastes);
   restorePastesRef.current = restorePastes;
 
+  // Already-staged files and preparation that can finish offscreen do not block room exits.
+  const localStaging = useRef(0);
+  const reportLocalStaging = useReportUnsavedAnswer(localStaging);
   const beginStaging = useCallback(
-    (targetRoomId: string) => {
+    (targetRoomId: string, requiresMount: boolean) => {
       const { pendingStaging } = getTargetAtom(targetRoomId);
+      const local = requiresMount && mounted.current;
+      if (local && ++localStaging.current === 1) reportLocalStaging(true);
       store.set(pendingStaging, (count) => count + 1);
-      return () => store.set(pendingStaging, (count) => count - 1);
+      return () => {
+        store.set(pendingStaging, (count) => count - 1);
+        if (local && --localStaging.current === 0) reportLocalStaging(false);
+      };
     },
-    [getTargetAtom, store]
+    [getTargetAtom, reportLocalStaging, store]
   );
 
   const isPreparingNow = useCallback((): boolean => {
@@ -804,8 +813,9 @@ export const useRoomInputAttachments = ({
       });
 
       const stagedItems = new Array<TUploadItem>(files.length);
+      const requiresMount = !durable || asked !== undefined;
       const commit = (): boolean => {
-        if (!active() || (!mounted.current && (!durable || asked))) return false;
+        if (!active() || (requiresMount && !mounted.current)) return false;
         if (
           asked &&
           (current.current.roomId !== asked.roomId ||
@@ -830,7 +840,7 @@ export const useRoomInputAttachments = ({
 
       let committed = false;
       const startGen = getMediaCompressionGeneration();
-      const finishStaging = beginStaging(targetRoomId);
+      const finishStaging = beginStaging(targetRoomId, requiresMount);
       try {
         const compressed = await compressInlineImages(
           inlineFiles.map((entry) => entry.file),
@@ -873,13 +883,14 @@ export const useRoomInputAttachments = ({
       const fileName = getPasteFileName(id);
       const marker = { id, chars: text.length, fileName };
       const file = new File([text], fileName, { type: 'text/plain' });
-      const finishStaging = beginStaging(pasteRoomId);
+      const requiresMount = !durable;
+      const finishStaging = beginStaging(pasteRoomId, requiresMount);
       try {
         const items = await prepareLocalItems([file], () => ({
           markedAsSpoiler: false,
           mindroomPasteAttachment: marker,
         }));
-        if (!active() || (!mounted.current && !durable)) return;
+        if (!active() || (requiresMount && !mounted.current)) return;
         const destination = getDraftKey?.() ?? pasteDraftKey;
         const [item] = items;
         if (!item) return;
@@ -1018,7 +1029,7 @@ export const useRoomInputAttachments = ({
     // The export takes a moment, and this composer can move to another room or thread meanwhile:
     // the logs go only to the conversation they were asked for in.
     const { roomId, draftKey } = current.current;
-    const finishStaging = beginStaging(roomId);
+    const finishStaging = beginStaging(roomId, true);
     void buildDiagnosticsExport()
       .then(({ blob, fileName }) =>
         stageFiles([new File([blob], fileName, { type: 'application/json' })], {

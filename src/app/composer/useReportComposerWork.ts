@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect } from 'react';
 import { atom, useStore } from 'jotai';
 import { ConversationDraftViewContext } from '../navigation/conversationView';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import type { composerReplyDraftAtom, StagedList } from './roomInputDrafts';
 
 /** Reports work that would be lost if this view stepped away. Draft text survives. */
@@ -9,6 +10,7 @@ export function useReportComposerWork(
   files: StagedList,
   transientWork: boolean
 ) {
+  useReportUnsavedAnswer(transientWork);
   const context = useContext(ConversationDraftViewContext);
   const signal = context?.composerWork;
   const durable = context?.view !== undefined;
