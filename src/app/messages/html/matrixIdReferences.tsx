@@ -1,14 +1,9 @@
 import { Fragment, type JSX, type MouseEventHandler } from 'react';
-import {
-  EventType,
-  RelationType,
-  type MatrixClient,
-  type MatrixEvent,
-  type Room,
-} from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { isStrictMatrixServerName, MATRIX_SERVER_NAME_PATTERN } from '../../lib/matrixIds';
-import { getMatrixToRoom, getMatrixToRoomEvent } from '../../matrix/matrix-to';
-import { isJoinedRoom } from '../../navigation/routeVisibility';
+import { makeMentionCustomProps, RawMatrixReference } from './MessageLinkPill';
+import { RoomMention } from './HtmlBlocks.css';
+import { ROOM_TOKEN } from './roomMentions';
 
 export type MatrixReferenceContext = {
   client: MatrixClient;
@@ -16,77 +11,73 @@ export type MatrixReferenceContext = {
   handleMentionClick?: MouseEventHandler<HTMLElement>;
 };
 
-export type MatrixReferenceOptions = { exactMessage?: boolean; fallbackText?: string };
-
 type StyledText = (string | JSX.Element)[];
 
-// Only complete prose tokens. Use one-character lookbehind (also supported by JavaScriptCore).
+// Only complete prose tokens. Bound the localpart before checking the full UTF-8 byte length.
 // eslint-disable-next-line no-control-regex -- Matrix localparts cannot contain ASCII controls.
-const LOCALPART = /[^:\s\u0000-\u001f\u007f\uD800-\uDFFF]+/u.source;
-const ROOM = `!${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}`;
-const EVENT = String.raw`\$(?:${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}|[A-Za-z0-9_-]{16,})`;
+const LOCALPART = /[^:\s\u0000-\u001f\u007f\uD800-\uDFFF]{1,252}/u.source;
+const ROOM = `!(?:${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}|[A-Za-z0-9_-]{43})`;
+const EVENT = String.raw`\$(?:${LOCALPART}:${MATRIX_SERVER_NAME_PATTERN}|[A-Za-z0-9_-]{16,254})`;
 const TOKEN_END = String.raw`(?=$|[\s)\]}"'”’!?、。！？،؛؟]|[.,;:](?=$|[\s)\]}"'”’]))`;
 // A pair ends at its closing parenthesis, regardless of what follows.
 const PAIR = String.raw`\s*\(\s*[Rr][Oo][Oo][Mm]\s+(?<target>${ROOM})\s*\)`;
-const REFERENCES = new RegExp(
-  String.raw`(?<![^\s([{"'“‘])(?:(?<event>${EVENT})(?:${PAIR}|${TOKEN_END})|(?<room>${ROOM})${TOKEN_END})`,
-  'gu'
-);
+const REFERENCES = String.raw`(?<![^\s([{"'“‘])(?:(?<event>${EVENT})(?:${PAIR}|${TOKEN_END})|(?<room>${ROOM})${TOKEN_END})`;
+const WITH_REFERENCES = new RegExp(REFERENCES, 'gu');
+const WITH_ROOM_MENTIONS = new RegExp(`${REFERENCES}|${ROOM_TOKEN.source}`, 'gu');
+const encoder = new TextEncoder();
 
-const hasStrictServer = (id: string) => {
+const validId = (id: string) => {
   const colon = id.indexOf(':');
-  return colon === -1 || isStrictMatrixServerName(id.slice(colon + 1));
+  return (
+    encoder.encode(id).length <= 255 &&
+    (colon === -1 || isStrictMatrixServerName(id.slice(colon + 1)))
+  );
 };
 
-export const isUnavailableReference = (room: Room, eventId: string, event?: MatrixEvent) =>
-  room.redactedBundledEdits?.has(eventId) ||
-  event?.isRedacted?.() ||
-  event?.getType?.() === EventType.Reaction ||
-  event?.getRelation?.()?.rel_type === RelationType.Replace;
-
-/** Matches pairs before standalone tokens; all lookups stay in the named or source room. */
-export const renderMatrixIdReferences = (
+/** One pass over each prose span. URLs, code and math are handled by the caller. */
+export const renderProse = (
   source: string,
   start: number,
   end: number,
-  renderText: (start: number, end: number) => StyledText,
-  { client, roomId }: MatrixReferenceContext,
-  renderMention: (href: string, options?: MatrixReferenceOptions) => JSX.Element | undefined
+  renderText: (text: string) => StyledText,
+  context?: MatrixReferenceContext,
+  roomMention?: boolean
 ): StyledText => {
-  const parts: StyledText = [];
+  if (!context && !roomMention) return renderText(source.slice(start, end));
+  const pattern = context ? (roomMention ? WITH_ROOM_MENTIONS : WITH_REFERENCES) : ROOM_TOKEN;
   const contextStart = Math.max(0, start - 1);
+  const parts: StyledText = [];
   let cursor = start;
-  for (const match of source.slice(contextStart, end + 2).matchAll(REFERENCES)) {
+  for (const match of source.slice(contextStart, end + 2).matchAll(pattern)) {
+    const raw = match[0];
     const index = contextStart + match.index;
-    const next = index + match[0].length;
+    const next = index + raw.length;
     if (index < start || next > end) continue;
-    const { event, target, room } = match.groups!;
-    const destination = target ?? room ?? roomId;
-    if (!destination || !hasStrictServer(destination) || (event && !hasStrictServer(event)))
-      continue;
-    const joined = client.getRoom?.(destination);
-    if (!joined || !isJoinedRoom(joined)) continue;
-
-    let pill: JSX.Element | undefined;
-    if (event) {
-      const thread = joined.getThread?.(event);
-      const indexed = joined.findEventById?.(event) ?? thread?.rootEvent;
-      // A rejected pair stays whole; only explicit pairs can name an unloaded event.
-      if (isUnavailableReference(joined, event, indexed) || (!target && !thread && !indexed))
-        continue;
-      pill = renderMention(getMatrixToRoomEvent(destination, event), {
-        exactMessage: true,
-        fallbackText: match[0],
-      });
-    } else {
-      pill = renderMention(getMatrixToRoom(destination));
-    }
+    const { event, target, room } = match.groups ?? {};
+    const destination = target ?? room ?? context?.roomId;
+    const pill = raw.startsWith('@') ? (
+      <span className={RoomMention} data-room-mention="" dir="ltr">
+        {renderText(raw)}
+      </span>
+    ) : context && destination && validId(destination) && (!event || validId(event)) ? (
+      <RawMatrixReference
+        client={context.client}
+        viewedRoomId={context.roomId}
+        roomId={destination}
+        eventId={event}
+        historical={target !== undefined}
+        raw={raw}
+        anchorProps={makeMentionCustomProps(context.handleMentionClick)}
+      />
+    ) : undefined;
     if (!pill) continue;
-    if (index > cursor) parts.push(<Fragment key={cursor}>{renderText(cursor, index)}</Fragment>);
+    if (index > cursor)
+      parts.push(<Fragment key={cursor}>{renderText(source.slice(cursor, index))}</Fragment>);
     parts.push(<Fragment key={index}>{pill}</Fragment>);
     cursor = next;
   }
-  if (cursor === start) return renderText(start, end);
-  if (cursor < end) parts.push(<Fragment key={cursor}>{renderText(cursor, end)}</Fragment>);
+  if (cursor === start) return renderText(source.slice(start, end));
+  if (cursor < end)
+    parts.push(<Fragment key={cursor}>{renderText(source.slice(cursor, end))}</Fragment>);
   return parts;
 };

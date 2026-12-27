@@ -60,17 +60,23 @@ export function clearPaneFindMarkers(root: HTMLElement): void {
   revealActiveLabels(root, null);
 }
 
-type Segment = { node: Text; start: number; end: number; offset: number; length: number };
+type Segment = { node: Text | Element; start: number; end: number; offset: number; length: number };
 
 const subtreeRanges = (root: HTMLElement, pattern: RegExp): Range[] => {
   const segments: Segment[] = [];
-  const projection = createFindText<Text>((node, start, end, offset, length) => {
+  const projection = createFindText<Text | Element>((node, start, end, offset, length) => {
     segments.push({ node, start, end, offset, length });
   });
   const read = (element: Element, preserve: boolean) => {
     for (const node of element.childNodes) {
       if (node instanceof Text) projection.add(node.data, preserve, node);
       if (!(node instanceof Element) || node.matches(`${IGNORE}, ${SEARCHABLE}, ${ROW}`)) continue;
+      // Search the original prose, but select the whole visible label for a match inside a pill.
+      const source = node.getAttribute('data-find-source');
+      if (source !== null) {
+        projection.add(source, preserve, node);
+        continue;
+      }
       const tag = node.localName;
       const block = isFindBlock(tag);
       if (block) projection.blockBreak();
@@ -100,8 +106,12 @@ const subtreeRanges = (root: HTMLElement, pattern: RegExp): Range[] => {
     while ((segments[segmentIndex + 1]?.start ?? Infinity) < end) segmentIndex += 1;
     const last = segments[segmentIndex] ?? first;
     const range = root.ownerDocument.createRange();
-    range.setStart(first.node, first.offset + Math.max(0, start - first.start));
-    range.setEnd(last.node, last.offset + (end >= last.end ? last.length : end - last.start));
+    if (first.node instanceof Text)
+      range.setStart(first.node, first.offset + Math.max(0, start - first.start));
+    else range.setStart(first.node, 0);
+    if (last.node instanceof Text)
+      range.setEnd(last.node, last.offset + (end >= last.end ? last.length : end - last.start));
+    else range.setEnd(last.node, last.node.childNodes.length);
     ranges.push(range);
   }
   return ranges;

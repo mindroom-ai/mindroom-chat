@@ -12,7 +12,6 @@ import {
   makeMentionCustomProps,
   renderMatrixMention,
 } from '../../messages/html/react-custom-html-parser';
-import type { MatrixReferenceContext } from '../../messages/html/matrixIdReferences';
 import { useMentionClickHandler } from '../../messages/useMentionClickHandler';
 import { useOpenUserRoomProfile } from '../../navigation/useUserRoomProfileState';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
@@ -22,7 +21,6 @@ export type RoomMessageRenderers = {
   showUrlPreview: boolean;
   handleMentionClick: MouseEventHandler<HTMLElement>;
   linkifyOpts: LinkifyOpts;
-  matrixReferences: MatrixReferenceContext;
   htmlReactParserOptions: HTMLReactParserOptions;
   openSenderProfile: MouseEventHandler<HTMLElement>;
 };
@@ -67,8 +65,7 @@ export const useRoomMessageRenderers = ({
       const showUrlPreview = Boolean(encrypted ? encUrlPreview : urlPreview);
       const showLinkFavicons = shouldShowLinkFavicons({ mediaAutoLoad, urlPreview }, encrypted);
       const handleMentionClick: MouseEventHandler<HTMLElement> =
-        cached?.handleMentionClick ??
-        (targetRoomId === roomId
+        targetRoomId === roomId
           ? baseMentionClick
           : (evt) => {
               const mentionId = evt.currentTarget.getAttribute('data-mention-id');
@@ -83,7 +80,7 @@ export const useRoomMessageRenderers = ({
                 return;
               }
               baseMentionClick(evt);
-            });
+            };
       const linkifyOpts: LinkifyOpts = {
         ...LINKIFY_OPTS,
         render: factoryRenderLinkifyWithMention(
@@ -97,14 +94,9 @@ export const useRoomMessageRenderers = ({
           showLinkFavicons
         ),
       };
-      const matrixReferences = cached?.matrixReferences ?? {
-        client,
-        roomId: targetRoomId,
-        handleMentionClick,
-      };
       const htmlReactParserOptions = getReactCustomHtmlParser(client, targetRoomId, {
         linkifyOpts,
-        matrixReferences,
+        matrixReferences: true,
         handleMentionClick,
         useAuthentication,
         showLinkFavicons,
@@ -131,7 +123,6 @@ export const useRoomMessageRenderers = ({
         showUrlPreview,
         handleMentionClick,
         linkifyOpts,
-        matrixReferences,
         htmlReactParserOptions,
         openSenderProfile,
       };

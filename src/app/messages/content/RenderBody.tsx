@@ -13,8 +13,10 @@ import { cloneDomNodes, getReplySlot } from '../agent-run/replyDomNodes';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { InlineMediaContext, type InlineMediaContextValue } from '../html/InlineImage';
-import type { MatrixReferenceContext } from '../html/matrixIdReferences';
-import { renderTextWithLatex } from '../html/react-custom-html-parser';
+import {
+  renderTextWithLatex,
+  type MessageHtmlParserOptions,
+} from '../html/react-custom-html-parser';
 import {
   HtmlReactParserOptionsSource,
   resolveHtmlReactParserOptions,
@@ -131,7 +133,6 @@ interface RenderBodyProps {
   htmlReactParserOptions: HtmlReactParserOptionsSource;
   highlightRegex?: RegExp;
   linkifyOpts: LinkifyOpts;
-  matrixReferences?: MatrixReferenceContext;
   inlineMedia?: InlineMediaContextValue;
   roomMention?: boolean;
   noninteractive?: boolean;
@@ -148,7 +149,6 @@ export const RenderBody = memo(function RenderBody({
   parsedDom,
   highlightRegex,
   linkifyOpts,
-  matrixReferences,
   htmlReactParserOptions,
   inlineMedia,
   roomMention,
@@ -191,10 +191,11 @@ export const RenderBody = memo(function RenderBody({
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;
+    const options: MessageHtmlParserOptions = resolveHtmlReactParserOptions(htmlReactParserOptions);
     return renderTextWithLatex(body, {
       linkify: true,
       linkifyOpts,
-      matrixReferences,
+      matrixReferences: options.matrixReferences,
       highlightRegex,
       roomMention: highlightRoomMention,
       noninteractive,
@@ -204,7 +205,7 @@ export const RenderBody = memo(function RenderBody({
     customContent,
     highlightRegex,
     linkifyOpts,
-    matrixReferences,
+    htmlReactParserOptions,
     highlightRoomMention,
     noninteractive,
   ]);

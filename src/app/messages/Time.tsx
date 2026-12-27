@@ -1,6 +1,5 @@
 import { useEffect, useId, useReducer, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import dayjs from 'dayjs';
 import classNames from 'classnames';
 import { Text, as } from 'folds';
@@ -27,36 +26,6 @@ type TimeProps = {
    * Compact rows keep the short form: unfolding would push their text aside.
    */
   timing?: ReplyTiming;
-};
-
-type TimeFormat = { hour24Clock: boolean; dateFormatString: string; language: string };
-
-const formatDate = (ts: number, { dateFormatString, language }: TimeFormat) =>
-  localDigits(dayjs(ts).format(dateFormatString), language);
-
-export const formatMessageTimeStamp = (ts: number, format: TimeFormat): string =>
-  `${formatDate(ts, format)} ${timeHourMinuteSecond(ts, format.hour24Clock, format.language)}`;
-
-export const getMessageTimeParts = (ts: number, format: TimeFormat, compact = false) => {
-  const isToday = today(ts);
-  const showDate = !compact && !isToday;
-  const wasYesterday = showDate && yesterday(ts);
-  return {
-    time: timeHourMinute(ts, format.hour24Clock, format.language),
-    isToday,
-    wasYesterday,
-    date: showDate && !wasYesterday ? formatDate(ts, format) : undefined,
-  };
-};
-
-export const formatMessageTimeLabel = (
-  { time, isToday, wasYesterday, date }: ReturnType<typeof getMessageTimeParts>,
-  t: TFunction,
-  showToday = false
-): string => {
-  if (showToday && isToday) return t('sharedUi.time.todayValue1', { value1: time });
-  if (wasYesterday) return t('sharedUi.time.yesterdayValue1', { value1: time });
-  return date ? `${date} ${time}` : time;
 };
 
 /** A part of a reply's time that shows only unfolded. */
@@ -133,28 +102,39 @@ export const Time = as<'time', TimeProps>(
       return () => document.removeEventListener('pointerdown', closeElsewhere, true);
     }, [open, openId]);
 
-    const format = { hour24Clock, dateFormatString, language };
-    const stamp = (at: number) => formatMessageTimeStamp(at, format);
-    const timeParts = getMessageTimeParts(ts, format, compact);
-    const { time, date, wasYesterday } = timeParts;
+    const time = timeHourMinute(ts, hour24Clock, language);
+    const dateOf = (at: number) => localDigits(dayjs(at).format(dateFormatString), language);
+    const stamp = (at: number) =>
+      `${dateOf(at)} ${timeHourMinuteSecond(at, hour24Clock, language)}`;
+    const isToday = today(ts);
+    const showDate = !compact && !isToday;
+    const wasYesterday = showDate && yesterday(ts);
+    const date = showDate && !wasYesterday ? dateOf(ts) : undefined;
     const readingDate =
       stacked && wasYesterday ? t('mindroomUi.threads.mindroomRoomTimeline.yesterday') : date;
     const dot = streaming && <span className={css.Dot} data-reply-time-live="" aria-hidden />;
-    const label = stacked ? (
-      <span className={css.ReadingStamp}>
-        {dot}
-        {readingDate && (
-          <span className={css.ReadingDate} dir="auto">
-            {readingDate}{' '}
+    let label: ReactNode = time;
+    if (stacked) {
+      label = (
+        <span className={css.ReadingStamp}>
+          {dot}
+          {readingDate && (
+            <span className={css.ReadingDate} dir="auto">
+              {readingDate}{' '}
+            </span>
+          )}
+          <span className={css.ReadingClock} dir="auto">
+            {time}
           </span>
-        )}
-        <span className={css.ReadingClock} dir="auto">
-          {time}
         </span>
-      </span>
-    ) : (
-      formatMessageTimeLabel(timeParts, t, showToday)
-    );
+      );
+    } else if (showToday && isToday) {
+      label = t('sharedUi.time.todayValue1', { value1: time });
+    } else if (wasYesterday) {
+      label = t('sharedUi.time.yesterdayValue1', { value1: time });
+    } else if (date) {
+      label = `${date} ${time}`;
+    }
 
     if (!timing || !parts) {
       return (

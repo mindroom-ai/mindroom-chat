@@ -25,7 +25,6 @@ import {
   ToolCallWaitingStatusContext,
   type ToolCallWaitingStatus,
 } from '../messages/agent-run/toolCallStatus';
-import type { MatrixReferenceContext } from '../messages/html/matrixIdReferences';
 import { RenderBody } from '../messages/content/RenderBody';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
 import { LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
@@ -103,7 +102,6 @@ type TurnProps = {
   newest: boolean;
   now: number;
   parserOptions: HTMLReactParserOptions;
-  matrixReferences?: MatrixReferenceContext;
   onOpen: (subagent: string) => void;
 };
 
@@ -111,7 +109,7 @@ type TurnProps = {
  * One turn: the caller's task, cards for the sub-agents the turn started, then its reply as it
  * streams, with its tool calls, and why it ended when it ended badly.
  */
-function RunTurn({ room, turn, newest, now, parserOptions, matrixReferences, onOpen }: TurnProps) {
+function RunTurn({ room, turn, newest, now, parserOptions, onOpen }: TurnProps) {
   const { t } = useTranslation();
   const { run, nested } = turn;
   const { meta } = run;
@@ -179,7 +177,6 @@ function RunTurn({ room, turn, newest, now, parserOptions, matrixReferences, onO
               customBody={taskHtml}
               htmlReactParserOptions={parserOptions}
               linkifyOpts={LINKIFY_OPTS}
-              matrixReferences={matrixReferences}
             />
           </MessageTextBody>
         </RunMessage>
@@ -217,7 +214,6 @@ function RunTurn({ room, turn, newest, now, parserOptions, matrixReferences, onO
                     getContent={getContent}
                     htmlReactParserOptions={parserOptions}
                     linkifyOpts={LINKIFY_OPTS}
-                    matrixReferences={matrixReferences}
                   />
                 </ToolCallWaitingStatusContext>
               </ToolCallClockContext>
@@ -353,7 +349,6 @@ type ViewProps = {
   /** The panel's clock, in Unix milliseconds. */
   now: number;
   parserOptions: HTMLReactParserOptions;
-  matrixReferences?: MatrixReferenceContext;
   onBack: () => void;
   onOpen: (subagent: string) => void;
   onClose: () => void;
@@ -376,7 +371,6 @@ export function SubagentRunView({
   node,
   now,
   parserOptions,
-  matrixReferences,
   onBack,
   onOpen,
   onClose,
@@ -603,7 +597,6 @@ export function SubagentRunView({
               newest={index === node.turns.length - 1}
               now={now}
               parserOptions={parserOptions}
-              matrixReferences={matrixReferences}
               onOpen={onOpen}
             />
           ))}

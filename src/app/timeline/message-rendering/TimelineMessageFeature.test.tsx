@@ -2795,9 +2795,6 @@ describe('cross-room fork prefix rows', () => {
       );
       const initialContents = renderer.root.findAllByType(RenderMessageContent);
       const initialMessages = renderer.root.findAllByType(Message);
-      const firstReferences = initialContents[0]!.props.matrixReferences;
-      expect(firstReferences?.roomId).toBe(sourceRoom.roomId);
-      expect(firstReferences).toBe(initialContents[1]!.props.matrixReferences);
       const firstLinkifyOpts = initialContents[0]!.props.linkifyOpts;
       const firstHtmlParser = initialContents[0]!.props.htmlReactParserOptions;
       const firstOnUserClick = initialMessages[0]!.props.onUserClick;
@@ -2811,7 +2808,6 @@ describe('cross-room fork prefix rows', () => {
       const rerenderedContent = renderer.root.findAllByType(RenderMessageContent)[0]!;
       const rerenderedMessage = renderer.root.findAllByType(Message)[0]!;
       expect(rerenderedContent.props.linkifyOpts).toBe(firstLinkifyOpts);
-      expect(rerenderedContent.props.matrixReferences).toBe(firstReferences);
       expect(rerenderedContent.props.htmlReactParserOptions).toBe(firstHtmlParser);
       expect(rerenderedMessage.props.onUserClick).toBe(firstOnUserClick);
 

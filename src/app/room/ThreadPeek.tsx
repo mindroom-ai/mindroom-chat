@@ -54,10 +54,10 @@ import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { getMemberAvatarMxc, getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
-  getMessageLinkThreadTitle,
   getPassiveMessageHtmlParser,
   LINKIFY_OPTS,
 } from '../messages/html/react-custom-html-parser';
+import { getMessageLinkThreadTitle } from '../messages/html/MessageLinkPill';
 import { ManualExpansionStateContext } from '../messages/manualExpansionState';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';

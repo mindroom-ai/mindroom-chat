@@ -7,7 +7,7 @@ const ROOM_ID = /^![^:\s]+(?::\S+)?$/;
 const ROOM_ALIAS = /^#[^:\s]+:\S+$/;
 const EVENT_ID = /^\$\S+$/;
 /** The lexical form of a Matrix server name, without surrounding token boundaries. */
-export const MATRIX_SERVER_NAME_PATTERN = String.raw`(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9-]{1,63}(?:\.[a-zA-Z0-9-]{1,63})*)(?::(\d{1,5}))?`;
+export const MATRIX_SERVER_NAME_PATTERN = String.raw`(\[[0-9a-fA-F:.]{1,45}\]|[a-zA-Z0-9-]{1,63}(?:\.[a-zA-Z0-9-]{1,63}){0,126})(?::(\d{1,5}))?`;
 const SERVER_NAME = new RegExp(`^${MATRIX_SERVER_NAME_PATTERN}$`);
 
 export const isUserId = (id: unknown): boolean => typeof id === 'string' && USER_ID.test(id);

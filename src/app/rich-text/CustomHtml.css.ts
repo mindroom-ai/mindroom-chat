@@ -350,6 +350,10 @@ export const ThreadMessageLinkRoom = style({
   opacity: 0.85,
 });
 
+export const MessageLinkClock = style({ flexShrink: 0 });
+
+export const ExactMessageLinkRoom = style([ThreadMessageLinkRoom, { flexShrink: 1, minWidth: 0 }]);
+
 // The descendant rules need globalStyle, so the recipe takes both blocks as class names.
 const SpoilerBase = style({
   color: 'transparent',

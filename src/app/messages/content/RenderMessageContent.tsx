@@ -21,7 +21,6 @@ import {
   readFileName,
   readMediaSource,
 } from './MsgTypeRenderers';
-import type { MatrixReferenceContext } from '../html/matrixIdReferences';
 import { RenderBody } from './RenderBody';
 import { AttachmentActions } from './AttachmentActions';
 import { hasAttachmentLink } from '../MessageCopyLinkItem';
@@ -84,7 +83,6 @@ type BodyOptions = {
   hydrateLongText?: boolean;
   htmlReactParserOptions: HTMLReactParserOptions;
   linkifyOpts: LinkifyOpts;
-  matrixReferences?: MatrixReferenceContext;
 };
 
 type RenderMessageContentProps = BodyOptions & {
@@ -177,7 +175,6 @@ function CoreMessageContent({
   highlightRegex,
   htmlReactParserOptions,
   linkifyOpts,
-  matrixReferences,
   pendingSend,
   failedSend,
   hydrateLongText,
@@ -282,7 +279,6 @@ function CoreMessageContent({
     highlightRegex,
     htmlReactParserOptions,
     linkifyOpts,
-    matrixReferences,
     renderUrlsPreview,
     wrapTextBody,
     hydrateLongText,
@@ -316,7 +312,6 @@ function CoreMessageContent({
       customBody={customBody}
       highlightRegex={highlightRegex}
       linkifyOpts={linkifyOpts}
-      matrixReferences={matrixReferences}
       htmlReactParserOptions={htmlReactParserOptions}
     />
   );

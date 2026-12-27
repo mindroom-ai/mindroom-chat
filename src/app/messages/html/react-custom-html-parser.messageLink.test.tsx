@@ -13,8 +13,6 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Provider, createStore } from 'jotai';
-import { settingsAtom } from '../../preferences/settings';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import {
   clearThreadSummarySharedState,
@@ -39,6 +37,8 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
   ThreadMessageLinkLeading: 'ThreadMessageLinkLeading',
   ThreadMessageLinkLabel: 'ThreadMessageLinkLabel',
   ThreadMessageLinkRoom: 'ThreadMessageLinkRoom',
+  MessageLinkClock: 'MessageLinkClock',
+  ExactMessageLinkRoom: 'ExactMessageLinkRoom',
   Spoiler: () => 'Spoiler',
   Emoticon: () => 'Emoticon',
 }));
@@ -63,6 +63,7 @@ const ALIAS = '#harbor:example.org';
 const ROOT_ID = '$root';
 const REPLY_ID = '$reply';
 const PLAIN_ID = '$plain';
+const EXACT_ID = '$exact:example.org';
 const STARTER_ID = '@planner:example.org';
 const AVATAR_MXC = 'mxc://example.org/planner';
 const AVATAR_URL = 'https://example.org/_matrix/media/v3/thumbnail/example.org/planner';
@@ -176,129 +177,49 @@ const mention = (href: string, content?: React.ReactNode) =>
 describe('links to messages', () => {
   beforeAll(installEventContentGuard);
 
-  it('labels exact replies with the sender, preferred date and time, and the destination room', () => {
-    const exactReply = new MatrixEvent({
-      ...reply.event,
-      origin_server_ts: new Date(2021, 3, 8, 15, 45, 12).getTime(),
-    });
-    const room = {
-      name: 'Harbor operations',
-      getMyMembership: () => KnownMembership.Join,
-      findEventById: () => exactReply,
-    };
-    const exactClient = { getRoom: () => room } as unknown as MatrixClient;
-    const store = createStore();
-    store.set(settingsAtom, {
-      ...store.get(settingsAtom),
-      hour24Clock: true,
-      dateFormatString: 'YYYY/MM/DD',
-    });
-    const href = LINK(ROOM_ID, REPLY_ID);
-    const root = render(
-      <Provider store={store}>
-        {renderMatrixMention(exactClient, OTHER_ROOM_ID, href, {}, undefined, false, {
-          exactMessage: true,
-          fallbackText: REPLY_ID,
-        })}
-      </Provider>
-    );
-    expect(textOf(root)).toBe(
-      '@writer:example.org\u00a0·\u00a02021/04/08 15:45\u00a0·\u00a0#Harbor operations'
-    );
-    expect(linkOf(root).findByProps({ title: '2021/04/08 15:45:12' })).toBeTruthy();
-  });
-
-  it.each([
-    ['@writer:example.org', '@writer:example.org'],
-    [undefined, 'Message in #Harbor operations'],
-  ])(
-    'keeps the exact link readable for sender %s with an out-of-range timestamp',
-    (sender, label) => {
-      const message = new MatrixEvent({
-        ...reply.event,
-        event_id: PLAIN_ID,
-        sender,
-        origin_server_ts: 8_640_000_000_000_001,
-        content: { body: 'Harbor map' },
-      });
-      const room = {
-        name: 'Harbor operations',
-        getMyMembership: () => KnownMembership.Join,
-        findEventById: () => message,
-      };
-      const exactClient = { getRoom: () => room } as unknown as MatrixClient;
-      const root = render(
-        renderMatrixMention(exactClient, ROOM_ID, LINK(ROOM_ID, PLAIN_ID), {}, undefined, false, {
-          exactMessage: true,
-          fallbackText: PLAIN_ID,
-        })
-      );
-      expect(textOf(root)).toBe(label);
-      expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
-    }
-  );
-
-  it('invalidates exact pills on room membership and redaction changes and removes listeners', () => {
+  it('keeps a neutral exact link when the timestamp is out of range', () => {
     const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
     const room = new Room(ROOM_ID, sdk, STARTER_ID);
     sdk.store.storeRoom(room);
     room.updateMyMembership(KnownMembership.Join);
-    const message = new MatrixEvent({
-      ...reply.event,
-      event_id: PLAIN_ID,
-      content: { body: 'Harbor map' },
-    });
-    room.addKnownEvent(message);
-    const fallbackText = `${PLAIN_ID} (room ${ROOM_ID})`;
-    const root = render(
-      renderMatrixMention(sdk, ROOM_ID, LINK(ROOM_ID, PLAIN_ID), {}, undefined, false, {
-        exactMessage: true,
-        fallbackText,
+    room.name = 'Harbor operations';
+    room.addKnownEvent(
+      new MatrixEvent({
+        ...reply.event,
+        event_id: EXACT_ID,
+        origin_server_ts: 8_640_000_000_000_001,
       })
     );
-    expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
-    act(() => room.updateMyMembership(KnownMembership.Leave));
-    expect(textOf(root)).toBe(fallbackText);
-    act(() => room.updateMyMembership(KnownMembership.Join));
-    expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
-    act(() =>
-      room.tryApplyRedaction(
-        new MatrixEvent({
-          event_id: '$redaction',
-          type: 'm.room.redaction',
-          redacts: PLAIN_ID,
-        })
-      )
+    const root = render(
+      renderTextWithLatex(EXACT_ID, { matrixReferences: { client: sdk, roomId: ROOM_ID } })
     );
-    expect(textOf(root)).toBe(fallbackText);
-    act(() => root.unmount());
-    renderer = undefined;
-    expect(room.listenerCount(RoomEvent.MyMembership)).toBe(0);
-    expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
-    expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
+    expect(textOf(root)).toBe('Message in #Harbor operations');
+    expect(linkOf(root).props['data-mention-event-id']).toBe(EXACT_ID);
   });
 
-  it('drops the exact pill when cache hydration redacts the indexed event in place', async () => {
+  it('restores the raw pair on membership loss and cache redaction, and cleans up listeners', async () => {
     const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
     const room = new Room(ROOM_ID, sdk, STARTER_ID);
+    room.name = 'Harbor operations';
     sdk.store.storeRoom(room);
     room.updateMyMembership(KnownMembership.Join);
     const message = new MatrixEvent({
       ...reply.event,
-      event_id: PLAIN_ID,
+      event_id: EXACT_ID,
       content: { body: 'Harbor map' },
     });
     room.addKnownEvent(message);
     const baseline = message.listenerCount(MatrixEventEvent.BeforeRedaction);
-    const fallbackText = `${PLAIN_ID} (room ${ROOM_ID})`;
-    const root = render(
-      renderMatrixMention(sdk, ROOM_ID, LINK(ROOM_ID, PLAIN_ID), {}, undefined, false, {
-        exactMessage: true,
-        fallbackText,
-      })
+    const raw = `${EXACT_ID} (room ${ROOM_ID})`;
+    const tree = render(
+      renderTextWithLatex(raw, { matrixReferences: { client: sdk, roomId: ROOM_ID } })
     );
-    expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
-    const map = createPreferLiveEventMapper(room, (raw) => new MatrixEvent(raw));
+    expect(linkOf(tree).props['data-mention-event-id']).toBe(EXACT_ID);
+    act(() => room.updateMyMembership(KnownMembership.Leave));
+    expect(textOf(tree)).toBe(raw);
+    act(() => room.updateMyMembership(KnownMembership.Join));
+    expect(linkOf(tree).props['data-mention-event-id']).toBe(EXACT_ID);
+    const map = createPreferLiveEventMapper(room, (rawEvent) => new MatrixEvent(rawEvent));
     await act(async () => {
       expect(
         map({
@@ -309,7 +230,7 @@ describe('links to messages', () => {
               event_id: '$cachedRedaction',
               room_id: ROOM_ID,
               type: 'm.room.redaction',
-              redacts: PLAIN_ID,
+              redacts: EXACT_ID,
               sender: STARTER_ID,
               origin_server_ts: 1200,
               content: {},
@@ -320,9 +241,12 @@ describe('links to messages', () => {
       ).toBe(message);
       expect(message.isRedacted()).toBe(true);
     });
-    expect(textOf(root)).toBe(fallbackText);
-    act(() => root.unmount());
+    expect(textOf(tree)).toBe(raw);
+    act(() => tree.unmount());
     renderer = undefined;
+    expect(room.listenerCount(RoomEvent.MyMembership)).toBe(0);
+    expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
+    expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
     expect(message.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(baseline);
   });
 

@@ -76,7 +76,6 @@ describe('RenderMessageContent with a plain body', () => {
             }
           : null,
     } as unknown as MatrixClient;
-    const matrixReferences = { client: mx, roomId: ROOM };
     act(() => renderer?.unmount());
     act(() => {
       renderer = create(
@@ -93,10 +92,9 @@ describe('RenderMessageContent with a plain body', () => {
                 hydrateLongText={false}
                 htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
                   linkifyOpts: LINKIFY_OPTS,
-                  matrixReferences,
+                  matrixReferences: true,
                 })}
                 linkifyOpts={LINKIFY_OPTS}
-                matrixReferences={matrixReferences}
               />
             </ChronologicalRoom>
           </ClientConfigProvider>

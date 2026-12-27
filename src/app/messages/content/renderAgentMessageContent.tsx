@@ -36,7 +36,6 @@ import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { BrokenContent } from './BrokenContent';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import { projectChronologicalMessageDom } from '../html/chronologicalMessageDom';
-import type { MatrixReferenceContext } from '../html/matrixIdReferences';
 import { hasRoomMention } from '../html/roomMentions';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
@@ -155,7 +154,6 @@ export type RenderAgentMessageContentOptions = {
   highlightRegex?: RegExp;
   htmlReactParserOptions: HTMLReactParserOptions; // turns formatted_body HTML into React nodes
   linkifyOpts: LinkifyOpts; // links bare URLs in plain-text bodies
-  matrixReferences?: MatrixReferenceContext;
   renderUrlsPreview?: (urls: string[]) => ReactNode;
   wrapTextBody?: (body: ReactNode) => ReactNode;
   hydrateLongText?: boolean;
@@ -263,7 +261,6 @@ function AgentRenderBody({
       parsedDom={parsedDom}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}
-      matrixReferences={options.matrixReferences}
       inlineMedia={inlineMedia}
       htmlReactParserOptions={parserOptions}
     />

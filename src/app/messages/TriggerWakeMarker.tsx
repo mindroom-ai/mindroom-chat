@@ -15,7 +15,7 @@ import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-react-parser';
 import Linkify from 'linkify-react';
-import { find as findLinks, type Opts as LinkifyOpts } from 'linkifyjs';
+import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Icon, Icons, Text } from 'folds';
 import { IconBolt } from '@tabler/icons-react';
 import { copyToClipboard } from '../lib/dom';
@@ -46,14 +46,14 @@ import {
   factoryRenderLinkifyWithMention,
   makeMentionCustomProps,
   renderMatrixMention,
-  renderProseWithMatrixReferences,
 } from './html/react-custom-html-parser';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
 import { getRenderableLongTextSource } from './content/renderableLongText';
 import { useResolvedMessageContent } from './content/useResolvedMessageContent';
 import { Time } from './Time';
-import type { MatrixReferenceContext } from './html/matrixIdReferences';
+import { renderProse, type MatrixReferenceContext } from './html/matrixIdReferences';
+import { tokenizeTextWithLatex } from '../rich-text/math';
 import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './TriggerWakeMarker.css';
 
@@ -87,29 +87,20 @@ const renderPromptReferences = (
   mention: MatrixReferenceContext,
   linkifyOpts: LinkifyOpts
 ): ReactNode => {
-  const renderProse = (start: number, end: number) =>
-    renderProseWithMatrixReferences(
-      source,
-      start,
-      end,
-      (from, to) => [source.slice(from, to)],
-      mention
-    );
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  for (const { start, end } of findLinks(source, linkifyOpts)) {
-    if (cursor < start) parts.push(...renderProse(cursor, start));
-    // Leave the original link text intact for Linkify.
-    parts.push(source.slice(start, end));
-    cursor = end;
-  }
-  if (cursor < source.length) parts.push(...renderProse(cursor, source.length));
-  return parts;
+  let start = 0;
+  return tokenizeTextWithLatex(source, linkifyOpts).flatMap((segment) => {
+    const from = start;
+    start += segment.type === 'math' ? segment.sourceLength : segment.content.length;
+    return segment.type === 'text'
+      ? renderProse(source, from, start, (text) => [text], mention)
+      : [source.slice(from, start)];
+  });
 };
 
 const createPromptHtmlOptions = (mention?: MatrixReferenceContext): HTMLReactParserOptions => {
   const linkifyOpts: LinkifyOpts = {
     ...LINKIFY_OPTS,
+    ignoreTags: ['a'],
     render: factoryRenderLinkifyWithMention((href) =>
       mention
         ? renderMatrixMention(

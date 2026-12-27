@@ -275,19 +275,15 @@ export function SubagentsPanel({
 
   const useAuthentication = useMediaAuthentication();
   const openMention = useMentionClickHandler(room.roomId);
-  const { parserOptions, previewParserOptions, matrixReferences } = useMemo(() => {
-    const options = {
-      linkifyOpts: LINKIFY_OPTS,
-      useAuthentication,
-      handleMentionClick: openMention,
-    };
-    const matrixReferences = { client: mx, roomId: room.roomId, handleMentionClick: openMention };
-    return {
-      matrixReferences,
-      parserOptions: getReactCustomHtmlParser(mx, room.roomId, { ...options, matrixReferences }),
-      previewParserOptions: getReactCustomHtmlParser(mx, room.roomId, options),
-    };
-  }, [mx, openMention, room.roomId, useAuthentication]);
+  const parserOptions = useMemo(
+    () =>
+      getReactCustomHtmlParser(mx, room.roomId, {
+        linkifyOpts: LINKIFY_OPTS,
+        useAuthentication,
+        handleMentionClick: openMention,
+      }),
+    [mx, openMention, room.roomId, useAuthentication]
+  );
   const title = t('mindroomUi.subagents.title');
   // Under the title: how many are at it, then what every run of the conversation used, which only
   // the usage details show.
@@ -361,7 +357,7 @@ export function SubagentsPanel({
                   room={room}
                   node={parentNode}
                   now={now}
-                  parserOptions={previewParserOptions}
+                  parserOptions={parserOptions}
                   onBack={NOOP}
                   onOpen={NOOP}
                   onClose={NOOP}
@@ -386,7 +382,6 @@ export function SubagentsPanel({
               node={open}
               now={now}
               parserOptions={parserOptions}
-              matrixReferences={matrixReferences}
               onBack={back}
               onOpen={setOpenId}
               onClose={onClose}

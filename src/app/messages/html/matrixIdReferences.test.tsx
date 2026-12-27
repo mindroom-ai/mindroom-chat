@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getMatrixToRoom, getMatrixToRoomEvent } from '../../matrix/matrix-to';
@@ -7,6 +7,8 @@ import { renderTextWithLatex } from './react-custom-html-parser';
 
 const SOURCE = '!studio:example.org';
 const TARGET = '!orchard:example.org:8448';
+const V12 = `!${'Ab_-'.repeat(10)}AbQ`;
+const SENDER = '@gardener:example.org';
 const INVITE = '!shed:example.org';
 const ROOT = '$RootReference0001';
 const REPLY = '$ReplyReference001';
@@ -17,23 +19,24 @@ const EDIT = '$EditReference0001';
 const HISTORICAL = '$HistoricalReference';
 const ME = '@reader:example.org';
 
-const rooms = () => {
+const rooms = (destination = TARGET, lazyLoadMembers = false) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: ME });
   const addRoom = (id: string, name: string, membership = KnownMembership.Join) => {
-    const room = new Room(id, client, ME);
+    const room = new Room(id, client, ME, { lazyLoadMembers });
     room.updateMyMembership(membership);
     room.name = name;
     client.store.storeRoom(room);
     return room;
   };
   const source = addRoom(SOURCE, 'Studio');
-  const target = addRoom(TARGET, 'بستان www.example.org or maps@example.org');
+  const target = addRoom(destination, 'بستان www.example.org or maps@example.org');
   addRoom(INVITE, 'Shed', KnownMembership.Invite);
+  addRoom('!unnamed:example.org', '!unnamed:example.org');
   const add = (room: Room, id: string, fields: Partial<MatrixEvent['event']> = {}) => {
     const event = new MatrixEvent({
       event_id: id,
       room_id: room.roomId,
-      sender: '@gardener:example.org',
+      sender: SENDER,
       type: 'm.room.message',
       origin_server_ts: 42,
       content: { msgtype: 'm.text', body: 'Water the pear trees' },
@@ -63,13 +66,11 @@ const rooms = () => {
   add(source, REDACTED);
   add(source, REACTION);
   add(source, EDIT);
-  return client;
+  return { client, target };
 };
 
-const renderProse = (text: string, roomId = SOURCE) => {
-  const { container } = render(
-    renderTextWithLatex(text, { matrixReferences: { client: rooms(), roomId } })
-  );
+const renderProse = (text: string, roomId = SOURCE, { client } = rooms()) => {
+  const { container } = render(renderTextWithLatex(text, { matrixReferences: { client, roomId } }));
   const links = [...container.querySelectorAll('a')];
   return { container, links, hrefs: links.map((link) => link.getAttribute('href')) };
 };
@@ -83,6 +84,7 @@ describe('raw Matrix references in prose', () => {
     );
     expect(hrefs).toEqual([getMatrixToRoom(TARGET)]);
     expect(links[0]?.getAttribute('dir')).toBe('auto');
+    expect(links[0]?.dataset.findSource).toBe(TARGET);
     expect(links[0]?.textContent).toBe('#بستان www.example.org or maps@example.org');
     expect(links[0]?.querySelector('a')).toBeNull();
     expect(container.textContent).toBe(
@@ -104,9 +106,10 @@ describe('raw Matrix references in prose', () => {
       MESSAGE,
       HISTORICAL,
     ]);
-    expect(links[0]?.textContent).toContain('Thread in #بستان');
-    expect(links[1]?.textContent).toContain('gardener');
-    expect(links[2]?.textContent).toContain('gardener');
+    expect(links[0]?.textContent).toBe('Thread in #بستان www.example.org or maps@example.org');
+    expect(links[1]?.textContent).toContain('Message in #بستان');
+    expect(links[1]?.dataset.findSource).toBe(`${REPLY} ( ROOM ${TARGET} )`);
+    expect(links[2]?.textContent).toContain('Message in #بستان');
     expect(links[3]?.textContent).toContain('Message in #بستان');
     expect(container.textContent).not.toContain('( ROOM');
   });
@@ -117,6 +120,8 @@ describe('raw Matrix references in prose', () => {
       `${ROOT} (room ${INVITE})`,
       `${REDACTED} (room ${INVITE})`,
       `${ROOT} (room !lost:example.org)`,
+      `${ROOT} (room !unnamed:example.org)`,
+      '!unnamed:example.org',
     ].join(', ');
     const { container, hrefs } = renderProse(`${literal}. Price: $5 (room ${TARGET}).`);
     expect(hrefs).toEqual([getMatrixToRoom(TARGET)]);
@@ -145,6 +150,59 @@ describe('raw Matrix references in prose', () => {
     );
     expect(renderProse(`${ROOT} ${REPLY} ${MESSAGE}`).hrefs).toEqual([]);
     expect(renderProse(prose, INVITE).hrefs).toEqual([]);
+  });
+
+  it('routes a room, its thread and its exact reply in a v12 room without matching prefixes', () => {
+    const text = `${V12}. ${ROOT} (room ${V12}); ${REPLY} (room ${V12})! ${V12}extra ${V12}:oops`;
+    const { hrefs } = renderProse(text, SOURCE, rooms(V12));
+    expect(hrefs).toEqual([
+      getMatrixToRoom(V12),
+      getMatrixToRoomEvent(V12, ROOT),
+      getMatrixToRoomEvent(V12, REPLY),
+    ]);
+  });
+
+  it.each(['a', 'é'])(
+    'leaves overlong IDs using %s literal even when the room is stored',
+    (char) => {
+      const room = (count: number) => `!${char.repeat(count)}:example.org`;
+      const allowed = char === 'a' ? 242 : 121;
+      expect(renderProse(room(allowed), SOURCE, rooms(room(allowed))).hrefs).toHaveLength(1);
+      expect(renderProse(room(allowed + 1), SOURCE, rooms(room(allowed + 1))).hrefs).toHaveLength(
+        0
+      );
+    }
+  );
+
+  it('shows a clock without unsafe identity before the members load or after a name clash', () => {
+    const fixture = rooms(TARGET, true);
+    const { target } = fixture;
+    const member = (userId: string) =>
+      new MatrixEvent({
+        type: 'm.room.member',
+        room_id: TARGET,
+        sender: userId,
+        state_key: userId,
+        content: { membership: 'join', displayname: 'Pear Keeper' },
+      });
+    target.currentState.setStateEvents([member(SENDER)]);
+    const { links } = renderProse(`${REPLY} (room ${TARGET})`, SOURCE, fixture);
+    const link = links[0]!;
+    const neutral = 'Message in #بستان www.example.org or maps@example.org';
+    const clock = () => link.querySelector('time')?.textContent;
+    const assertNeutral = () => {
+      expect(clock()).toMatch(/\d+:\d+/);
+      expect(link.textContent).toBe(`${neutral}\u00a0·\u00a0${clock()}`);
+    };
+    assertNeutral();
+    act(() => {
+      target.currentState.markOutOfBandMembersStarted();
+      target.currentState.setOutOfBandMembers([]);
+    });
+    expect(link.textContent).toContain('Pear Keeper');
+    expect(clock()).toMatch(/\d+:\d+/);
+    act(() => target.currentState.setStateEvents([member('@other:example.org')]));
+    assertNeutral();
   });
 
   it('does not recognize prefixes of malformed tokens or IDs inside a URL', () => {
