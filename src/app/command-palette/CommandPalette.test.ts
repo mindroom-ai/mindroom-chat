@@ -2022,7 +2022,7 @@ it('inserts a late whole phrase above a longer word without stealing Enter', asy
   expect(prefix.openRecall).toHaveBeenCalledOnce();
 });
 
-it('settles weak rows, accepts a late phrase without stealing Enter, and clears a removed target', async () => {
+it('shows server rows before recall answers, accepts a late phrase, and clears a removed target', async () => {
   const rank = (n: number, tier: number) => {
     const hit = messageHit(n);
     return {
@@ -2043,7 +2043,7 @@ it('settles weak rows, accepts a late phrase without stealing Enter, and clears 
   setMessages({ status: 'done', items: [first] });
   const view = renderPalette(props);
   await type(view, 'blue spark');
-  expect(optionIds(view)).not.toContain(first.id);
+  expect(optionIds(view)).toEqual([first.id]);
   ready = true;
   await act(async () => view.update(paletteElement(props)));
   expect(selectedId(view)).toBe(first.id);
@@ -2413,7 +2413,7 @@ it('keeps an eligible title in Messages when the local Threads section is full',
   expect(sectionOptionIds(view, 'messages')).toEqual([title.id, 'search-page']);
 });
 
-it('waits for the server before showing a weak indexed title and opens the whole-phrase message', async () => {
+it('shows a promoted history title before a server phrase without stealing Enter', async () => {
   const title = historyTitle(1, 'Cam conf sheet');
   const query = 'camera configuration';
   const message = messageHit(1);
@@ -2426,13 +2426,14 @@ it('waits for the server before showing a weak indexed title and opens the whole
   setMessages({ status: 'loading' });
   const view = renderPalette(props);
   await type(view, query);
-  expect(optionIds(view)).toEqual([]);
+  expect(optionIds(view)).toEqual([title.id]);
   setMessages({ status: 'done', items: [reply] });
   await act(async () => view.update(paletteElement(props)));
   expect(optionIds(view)).toEqual([reply.id, 'search-page', title.id]);
   expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
   await press(view, 'Enter');
-  expect(reply.onSelect).toHaveBeenCalledOnce();
+  expect(title.openRecall).toHaveBeenCalledOnce();
+  expect(reply.onSelect).not.toHaveBeenCalled();
 });
 
 it.each(['arrow', 'hover'] as const)(
@@ -2508,13 +2509,16 @@ it.each(['arrow', 'hover'] as const)(
   }
 );
 
-it('keeps a server title in Messages when the same whole-phrase title arrives from history', async () => {
-  const title = historyTitle(1, 'Camera configuration guide');
+it.each([
+  ['Camera configuration guide', 5],
+  ['Configuration for the camera', 3],
+] as const)('keeps a server title in Messages when history also finds %s', async (name, tier) => {
+  const title = historyTitle(1, name);
   const server = {
     ...messageHit(1),
     id: title.id,
     snippet: title.summaryText,
-    recallRank: { key: title.id, ts: 1, tier: 5, score: 0, start: 0 },
+    recallRank: { key: title.id, ts: 1, tier, score: 0, start: 0 },
   };
   const history = paletteHistory([title]);
   let answered = false;
@@ -2525,7 +2529,7 @@ it('keeps a server title in Messages when the same whole-phrase title arrives fr
   setMessages({ status: 'done', items: [server] });
   const view = renderPalette(props);
   await type(view, 'camera configuration');
-  expect(optionIds(view)).toEqual([title.id, 'search-page']);
+  expect(optionIds(view)).toEqual([title.id, ...(tier === 5 ? ['search-page'] : [])]);
   answered = true;
   await act(async () => view.update(paletteElement(props)));
   expect(optionIds(view)).toEqual([title.id, 'search-page']);
@@ -2602,63 +2606,106 @@ it.each([
 ] as const)(
   'keeps the selected row after $method (promoted title: $promoted, server hit: $serverHit)',
   async ({ method, promoted, serverHit }) => {
-    vi.useFakeTimers();
-    try {
-      const title = historyTitle(1, 'Cam conf sheet');
-      const reply = { ...downloadedHit(1), snippet: 'Camera configuration is ready' };
-      const hit = messageHit(2);
-      const late = {
-        ...hit,
-        snippet: 'Begin camera configuration now',
-        recallRank: { key: hit.id, ts: hit.timestamp, tier: 5, score: 0, start: 0 },
-      };
-      const props = { useRecall: paletteHistory(promoted ? [title] : [], [reply]) };
-      setMessages({ status: 'loading' });
-      const view = renderPalette(props);
-      await type(view, 'camera configuration');
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(600);
-      });
-      const before = optionIds(view);
-      expect(before).toEqual(
-        promoted ? [reply.id, 'search-page', title.id] : [reply.id, 'search-page']
-      );
-      const selected = promoted ? title : reply;
-      await chooseHistoryRow(view, selected.id, method);
+    const title = historyTitle(1, 'Cam conf sheet');
+    const reply = { ...downloadedHit(1), snippet: 'Camera configuration is ready' };
+    const hit = messageHit(2);
+    const late = {
+      ...hit,
+      snippet: 'Begin camera configuration now',
+      recallRank: { key: hit.id, ts: hit.timestamp, tier: 5, score: 0, start: 0 },
+    };
+    const props = { useRecall: paletteHistory(promoted ? [title] : [], [reply]) };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'camera configuration');
+    const before = optionIds(view);
+    expect(before).toEqual(
+      promoted ? [reply.id, 'search-page', title.id] : [reply.id, 'search-page']
+    );
+    const selected = promoted ? title : reply;
+    await chooseHistoryRow(view, selected.id, method);
 
-      setMessages({ status: 'done', items: serverHit ? [late] : [] });
-      await act(async () => view.update(paletteElement(props)));
-      expect(optionIds(view)).toEqual(promoted ? before : [reply.id, late.id, 'search-page']);
-      expect(selectedId(view)).toBe(selected.id);
-      await press(view, 'Enter');
-      expect(selected.openRecall).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
+    setMessages({ status: 'done', items: serverHit ? [late] : [] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual(promoted ? before : [reply.id, late.id, 'search-page']);
+    expect(selectedId(view)).toBe(selected.id);
+    await press(view, 'Enter');
+    expect(selected.openRecall).toHaveBeenCalledOnce();
+  }
+);
+
+it.each([
+  ['all', false],
+  ['all', true],
+  ['messages', false],
+  ['messages', true],
+] as const)(
+  'shows downloaded words while the server loads on %s (warming: %s)',
+  async (initialTab, busy) => {
+    const title = historyTitle(1, 'Configuration for the camera');
+    const allWords = { ...downloadedHit(1), snippet: 'Camera needs a new configuration' };
+    const someWords = { ...downloadedHit(2), snippet: 'Camera needs a new battery' };
+    const history = paletteHistory([title], [allWords, someWords], [downloadedHit(3)]);
+    let answered = false;
+    const props = {
+      initialTab,
+      useRecall: (...args: Parameters<typeof history>) =>
+        answered ? { ...history(...args), busy } : { items: [], ready: false, busy: true },
+    };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'camera configuration');
+    expect(optionIds(view)).toEqual([]);
+    answered = true;
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([title.id, allWords.id, ...(busy ? [] : [someWords.id])]);
+    expect(sectionOptionIds(view, 'threads')).toEqual(initialTab === 'all' ? [title.id] : []);
   }
 );
 
 it('still adds a late server hit to Messages below a selected history title', async () => {
-  vi.useFakeTimers();
-  try {
-    const title = historyTitle(1, 'Cam conf sheet');
-    const reply = { ...downloadedHit(1), snippet: 'Camera is waiting for configuration' };
-    const late = { ...messageHit(2), snippet: 'Configuration of the camera' };
-    const props = { useRecall: paletteHistory([title], [reply]) };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, 'camera configuration');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    expect(optionIds(view)).toEqual([title.id, reply.id]);
-    await chooseHistoryRow(view, title.id, 'hover');
+  const title = historyTitle(1, 'Cam conf sheet');
+  const reply = { ...downloadedHit(1), snippet: 'Camera is waiting for configuration' };
+  const late = { ...messageHit(2), snippet: 'Configuration of the camera' };
+  const props = { useRecall: paletteHistory([title], [reply]) };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, 'camera configuration');
+  expect(optionIds(view)).toEqual([title.id, reply.id]);
+  await chooseHistoryRow(view, title.id, 'hover');
 
-    setMessages({ status: 'done', items: [late] });
-    await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual([title.id, reply.id, late.id, 'search-page']);
-    expect(selectedId(view)).toBe(title.id);
-  } finally {
-    vi.useRealTimers();
-  }
+  setMessages({ status: 'done', items: [late] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual([title.id, reply.id, late.id, 'search-page']);
+  expect(selectedId(view)).toBe(title.id);
+});
+
+it('keeps downloaded rows visible but inactive until the next query answers', async () => {
+  const first = { ...downloadedHit(1), snippet: 'Paint the crimson spark' };
+  const next = { ...downloadedHit(2), snippet: 'Paint the blue sprocket' };
+  const history = paletteHistory([], [first, next]);
+  let answered = false;
+  const props = {
+    useRecall: (...args: Parameters<typeof history>) =>
+      answered ? history(...args) : { items: [], ready: false, busy: true },
+    initialTab: 'messages' as const,
+  };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  answered = true;
+  await type(view, 'crimson spark');
+  expect(optionIds(view)).toEqual([first.id]);
+  answered = false;
+  await type(view, 'blue sprock');
+  expect(optionIds(view)).toEqual([first.id]);
+  expect(selectedId(view)).toBeUndefined();
+  await press(view, 'Enter');
+  const stale = view.root.findByProps({ role: 'option', 'data-item-id': first.id });
+  await act(async () => stale.props.onClick());
+  expect(first.openRecall).not.toHaveBeenCalled();
+  answered = true;
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual([next.id]);
+  await press(view, 'Enter');
+  expect(next.openRecall).toHaveBeenCalledOnce();
 });
