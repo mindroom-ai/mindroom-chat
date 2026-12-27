@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import {
   PHONE_NAV_MENU_BUTTON_ID,
+  phoneLayerOpenAtom,
   phoneNavDrawerOpenAtom,
   phonePageElementAtom,
 } from '../navigation/phoneNavDrawer';
@@ -211,8 +212,9 @@ export function PhoneTopBar() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const returning = useDestinationReturnActive();
+  const layerOpen = useAtomValue(phoneLayerOpenAtom);
   const hasOwnBack = usePageBackOwner(returning);
-  const showReturn = returning && !hasOwnBack;
+  const showReturn = returning && !layerOpen && !hasOwnBack;
   const workspace = useWorkspaceThemeProps(css.PhoneChrome);
   const shown = useRailButtons();
   const goBack = () => void navigate(-1);
