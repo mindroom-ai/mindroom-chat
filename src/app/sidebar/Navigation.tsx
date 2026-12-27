@@ -15,6 +15,7 @@ import { PageRoot } from '../ui/page/Page';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ACTIVITY_PATH } from '../routes/paths';
+import { isDestinationPageState } from '../routes/historyStack';
 import { matchesIndexPath } from '../routes/pathUtils';
 import { getActivitySearchParams } from '../routes/pathSearchParam';
 import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
@@ -60,19 +61,22 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     },
     [userId, collapsed]
   );
-  const { key, pathname, search } = useLocation();
+  const { key, pathname, search, state } = useLocation();
+  const presentation = isDestinationPageState(state);
   const navigationType = useNavigationType();
   const tab = matchesIndexPath(pathname, ACTIVITY_PATH)
     ? getActivitySearchParams(new URLSearchParams(search)).tab
     : undefined;
-  const lastArrival = useRef({ key: '', tab: undefined as typeof tab });
+  const lastArrival = useRef({ key: '', tab: undefined as typeof tab, presentation: false });
   useLayoutEffect(() => {
     const previous = lastArrival.current;
-    lastArrival.current = { key, tab };
+    lastArrival.current = { key, tab, presentation };
+    // Neither a shared arrival nor stepping back out of it is an expansion choice.
+    if (presentation || (previous.presentation && navigationType === NavigationType.Pop)) return;
     // A palette jump to the Activity index can explicitly reopen the same tab.
     const paletteJump = navigationType === NavigationType.Push && previous.key !== key;
     if (tab && collapsed && (tab !== previous.tab || paletteJump)) setCollapsed(false);
-  }, [collapsed, key, navigationType, setCollapsed, tab]);
+  }, [collapsed, key, navigationType, presentation, setCollapsed, tab]);
   const opened = useCallback(() => setOpening(false), []);
 
   const value = useMemo<DesktopPageNav>(

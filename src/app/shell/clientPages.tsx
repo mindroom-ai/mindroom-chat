@@ -5,15 +5,16 @@ import { useTranslation } from 'react-i18next';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { NavigationProvider, SectionPageRoot, CollapsibleSidebarNav } from '../sidebar/Navigation';
+import { useDesktopPageNav } from '../sidebar/desktopPageNavState';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { CreateRoomForm } from '../rooms/create/CreateRoom';
 import { JoinRoomPanel } from '../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../rooms/join/joinAddress';
 import { Page } from '../ui/page/Page';
 import { PhonePageHeader } from '../ui/page/PhonePageHeader';
-import { HOME_PATH } from '../routes/paths';
+import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath, matchesIndexPath } from '../routes/pathUtils';
-import { isColdDestinationPageState, useDestinationReturnActive } from '../routes/historyStack';
+import { isDestinationPageState, useDestinationReturnActive } from '../routes/historyStack';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
@@ -120,7 +121,7 @@ export function SignedInChrome() {
   );
 }
 
-/** A section with one list, which fills its index when opened as a destination on a phone. */
+/** A section with a list that can fill its index for a shared destination visit. */
 export function SectionPage({
   indexPath,
   nav,
@@ -131,12 +132,14 @@ export function SectionPage({
   navId?: string;
 }) {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const { collapsed } = useDesktopPageNav();
   const location = useLocation();
   const returning = useDestinationReturnActive();
+  const listIndex = indexPath === HOME_PATH || indexPath === DIRECT_PATH || indexPath === ACTIVITY_PATH;
   const inline =
-    phone &&
     matchesIndexPath(location.pathname, indexPath) &&
-    (isColdDestinationPageState(location.state) || returning);
+    (phone || (listIndex && collapsed)) &&
+    (returning || isDestinationPageState(location.state));
   return (
     <SectionPageRoot
       navId={navId}

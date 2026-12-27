@@ -288,8 +288,8 @@ describe('TourOffer', () => {
     expect(alice.setAccountData).toHaveBeenCalledOnce();
   });
 
-  it.each(['link', 'agent'] as const)(
-    'does not answer onboarding when a %s opens the tour',
+  it.each(['a link', 'an agent'] as const)(
+    'does not answer onboarding when the tour is opened by %s',
     async (entry) => {
       function OpenTour() {
         const { open, openHref } = useDestinationNavigator();
@@ -297,7 +297,7 @@ describe('TourOffer', () => {
           <button
             type="button"
             onClick={() => {
-              if (entry === 'link') openHref('mindroom://ui/dialog/tour?level=quick');
+              if (entry === 'a link') openHref('mindroom://ui/dialog/tour?level=quick');
               else
                 open({
                   destination: 'dialog/tour',

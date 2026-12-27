@@ -25,7 +25,7 @@ import * as css from './TourOffer.css';
  * Offers the interface tour, in a Quick and a Full level, on a card where the new version notice
  * shows (ui/noticeSlots.tsx): at the foot of the room list while there is one beside the page,
  * else at the top of the page. It shows once the client has synced with its server, until the
- * account answers: with one of the card's buttons, or by opening the tour from anywhere else. The
+ * account answers: with one of the card's buttons, or by choosing the tour elsewhere. The
  * answer is kept for the life of the page and stored as `tourOffered` in the account's
  * `io.mindroom.settings`, so no other start or device asks again. `tour.offerAtStart: false`
  * turns the offer off.
@@ -45,10 +45,11 @@ export function TourOffer() {
   const tour = useAtomValue(tourAtom);
   const openDestination = useOpenDestination();
   const tourOpen = tour !== undefined;
+  const answersOffer = tourOpen && !tour.presentationOnly;
   // Accounts that answered since the page loaded, so that one switched away from and back to is
   // not asked again while its stored answer is on its way; a page load starts it over.
   const [answeredSessions, setAnsweredSessions] = useAtom(tourOfferAnsweredAtom);
-  const answered = tourOpen || answeredSessions.has(sessionId);
+  const answered = answersOffer || answeredSessions.has(sessionId);
   const noteAnswer = useCallback(
     () =>
       setAnsweredSessions((sessions) =>
@@ -57,10 +58,10 @@ export function TourOffer() {
     [setAnsweredSessions, sessionId]
   );
 
-  // The tour opened from anywhere, the card or another entry, is an answer.
+  // A shared or agent presentation hides the card without answering it.
   useEffect(() => {
-    if (tourOpen) noteAnswer();
-  }, [tourOpen, noteAnswer]);
+    if (answersOffer) noteAnswer();
+  }, [answersOffer, noteAnswer]);
 
   // Stores the answer, never before the client has synced with its server: the write goes over
   // the stored settings, and before they have arrived it would replace the account's other
@@ -78,7 +79,7 @@ export function TourOffer() {
   const hasPlace = listSlot !== null || pageSlot !== null;
   const phoneLayerOpen = useAtomValue(phoneLayerOpenAtom);
   const { shown, slot, placement, leaving, settled, dismiss, onAnimationEnd } = useNoticePresence(
-    synced && offerAtStart && !stored && !answered && hasPlace,
+    synced && offerAtStart && !stored && !answered && !tourOpen && hasPlace,
     { open: phoneLayerOpen, slideOutMs: PHONE_SLIDE_OUT_MS }
   );
   if (!shown || !slot) return null;

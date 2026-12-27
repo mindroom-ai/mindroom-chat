@@ -42,6 +42,7 @@ import {
   OPENED_FROM_OUTSIDE_STATE,
   ROOM_DESTINATION_STATE,
   historyAt,
+  isDestinationPageState,
   isDestinationReturnActive,
   phoneNavDrawerClosedState,
 } from '../routes/historyStack';
@@ -178,6 +179,7 @@ export function useDestinationDispatch(
     };
     const execute = (request?: DestinationRequest, mode: DispatchMode = 'open') => {
       const ingress = mode !== 'open';
+      const presentation = ingress || request?.initiator === 'agent' || request?.returnToOrigin;
       const replace = ingress || request?.replace;
       const stack = replace
         ? historyAt(location, environment.sessionId, environment.action)
@@ -186,10 +188,7 @@ export function useDestinationDispatch(
       const state =
         ingress && !warm
           ? OPENED_FROM_OUTSIDE_STATE
-          : ingress ||
-              request?.initiator === 'agent' ||
-              request?.returnToOrigin ||
-              (stack && isDestinationReturnActive(stack))
+          : presentation || (stack && isDestinationReturnActive(stack))
             ? DESTINATION_RETURN_STATE
             : undefined;
       const options = { replace, state };
@@ -208,7 +207,16 @@ export function useDestinationDispatch(
       const path = 'path' in prepared ? prepared.path : destinationPath(target, request);
       store.set(destinationNoticeAtom, undefined);
       if (path) {
-        if (path !== joinPathComponent(location)) {
+        // Shared list indexes and explicit Saved or Reminders jumps can reveal a collapsed list
+        // at the current URL. A shared visit still needs its own history entry.
+        const section =
+          target.id === 'page/home' || target.id === 'page/direct' || target.id === 'page/activity';
+        const revealList =
+          !replace &&
+          (presentation
+            ? section && !isDestinationPageState(location.state)
+            : target.id === 'page/activity' && !!target.params.tab);
+        if (path !== joinPathComponent(location) || revealList) {
           const coldPage = { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState };
           void navigate(path, ingress && !warm ? { ...options, state: coldPage } : options);
         }
@@ -267,6 +275,7 @@ export function useDestinationDispatch(
           store.set(tourAtom, {
             level: params.level === 'quick' ? 'quick' : 'full',
             ...(initialStep ? { initialStep } : {}),
+            ...(presentation ? { presentationOnly: true } : {}),
           });
           break;
         }

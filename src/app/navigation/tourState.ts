@@ -7,7 +7,7 @@ export type TourLevel = 'quick' | 'full';
 
 /** Names a step of the tour; its title and text are `tour.steps.<id>` in the catalogs. */
 /** A request to open the interface tour at a level, optionally starting on a specific step. */
-export type TourRequest = { level: TourLevel; initialStep?: TourStepId };
+export type TourRequest = { level: TourLevel; initialStep?: TourStepId; presentationOnly?: true };
 
 /** The open interface tour (src/app/tour/) and its request; undefined while it is closed. */
 export const tourAtom = atom<TourRequest | undefined>(undefined);

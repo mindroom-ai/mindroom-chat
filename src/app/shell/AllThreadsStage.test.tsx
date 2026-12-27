@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
@@ -15,7 +15,9 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { useDestinationNavigator } from '../navigation/destinationContext';
 import { phoneNavDrawerClosedState, phoneNavSectionRootAtom } from '../navigation/phoneNavDrawer';
+import { RoutedDestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import {
   createLiveBackSwipeScene,
   isLiveHandoffActive,
@@ -273,10 +275,21 @@ it.each([
     localStorage.setItem(storageKey, 'true');
     onTestFinished(() => localStorage.removeItem(storageKey));
     const client = { ...mx, getUserId: () => userId } as MatrixClient;
+    function VisitLink() {
+      const { openHref } = useDestinationNavigator();
+      return (
+        <button type="button" onClick={() => openHref(`mindroom://ui/page${indexPath}${search}`)}>
+          Visit linked list
+        </button>
+      );
+    }
     function Section() {
       useHistoryStackRecorder(undefined);
       return (
         <NavigationProvider>
+          <RoutedDestinationTestProvider>
+            <VisitLink />
+          </RoutedDestinationTestProvider>
           <SectionPage indexPath={indexPath} nav={<nav>Requested list</nav>} />
         </NavigationProvider>
       );
@@ -309,7 +322,9 @@ it.each([
       </Provider>
     );
     if (arrival === 'link') {
-      await act(() => router.navigate(`${indexPath}${search}`, { state: DESTINATION_RETURN_STATE }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Visit linked list' }));
+      });
     }
     expect.soft(main().textContent).toContain('Requested list');
     expect.soft(localStorage.getItem(storageKey)).toBe('true');
@@ -317,6 +332,7 @@ it.each([
       await act(() => router.navigate(-1));
       expect(main().textContent).toContain('Ordinary index');
       expect(screen.queryByText('Requested list')).toBeNull();
+      expect(localStorage.getItem(storageKey)).toBe('true');
     }
   }
 );

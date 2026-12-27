@@ -74,6 +74,10 @@ const isOpenedFromOutside = (state: unknown): boolean =>
 export const isColdDestinationPageState = (state: unknown): boolean =>
   isRecord(state) && state.openedFromOutside === true && state.phoneNavDrawerClosed === true;
 
+/** A shared page visit, with or without an entry to return to. */
+export const isDestinationPageState = (state: unknown): boolean =>
+  isDestinationReturnState(state) || isColdDestinationPageState(state);
+
 /**
  * The stack after the router moved to `entry` by `action`, which `openedFromOutside` says came
  * from outside the app.
