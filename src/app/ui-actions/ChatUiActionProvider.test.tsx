@@ -215,6 +215,20 @@ describe('Chat UI request buttons', () => {
     expect(perform).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a live page request passive if the conversation is not ready', async () => {
+    const event = makeUiEvent({ action: 'open_destination', destination: 'page/usage' });
+    const { mx, perform, render } = setup(event);
+    render({ ready: false });
+    event.event.origin_server_ts = Date.now();
+    await act(() => mx.emit(ClientEvent.Event, event));
+    render({ ready: true });
+    expect(perform).not.toHaveBeenCalled();
+    await act(async () => container.querySelector('button')!.click());
+    expect(perform).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'open_destination', destination: 'page/usage' })
+    );
+  });
+
   it.each([false, true])(
     'uses committed callbacks while a replacement render suspends (blocked: %s)',
     async (blocked) => {

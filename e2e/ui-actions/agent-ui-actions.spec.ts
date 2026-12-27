@@ -48,7 +48,7 @@ test('agent requests open the active conversation and leave passive history butt
     msgtype: 'm.text',
     body: 'Another conversation',
   });
-  await sendRoomMessage(HOMESERVER, viewer.access_token, fixture.roomId, {
+  const otherReply = await sendRoomMessage(HOMESERVER, viewer.access_token, fixture.roomId, {
     msgtype: 'm.text',
     body: 'Another conversation reply',
     'm.relates_to': { rel_type: 'm.thread', event_id: otherRoot },
@@ -210,6 +210,38 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(spacing).toHaveAttribute('data-settings-highlight', '');
   await page.keyboard.press('Escape');
   await expect(spacing).toHaveCount(0);
+
+  const threadUrl = page.url();
+  const reply = page.locator(`[data-message-id="${otherReply}"]`);
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  const editor = reply.getByRole('textbox', { name: 'Edit Message', exact: true });
+  await editor.fill('Keep this unsaved edit');
+  const usageAction = { action: 'open_destination', destination: 'page/usage' };
+  const usageRequest = await sendAction(otherRoot, usageAction, 'Open Usage while editing');
+  const openUsage = page
+    .locator(`[data-message-id="${usageRequest}"]`)
+    .getByRole('button', { name: 'Usage', exact: true });
+  await expect(openUsage).toBeVisible();
+  await expect(openUsage).toBeEnabled();
+  await expect(page).toHaveURL(threadUrl);
+  await expect(editor).toHaveText('Keep this unsaved edit');
+  await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(threadUrl);
+  await openUsage.click();
+  await expect(page).toHaveURL(/\/usage\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(threadUrl);
+
+  const composer = page.getByTestId('thread-column').locator('[data-editable-name="RoomInput"]');
+  const draft = 'Keep this ordinary draft';
+  await composer.fill(draft);
+  await sendAction(otherRoot, usageAction, 'Open Usage with a persisted draft');
+  await expect(page).toHaveURL(/\/usage\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(threadUrl);
+  await expect(composer).toContainText(draft);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await sendAction(otherRoot, { action: 'open_panel', panel: 'members' }, 'Show Members');
