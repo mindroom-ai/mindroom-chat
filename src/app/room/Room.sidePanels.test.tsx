@@ -26,6 +26,7 @@ import {
 import {
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
+  useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { getStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
@@ -49,6 +50,8 @@ import {
 } from '../plugins/sidePanels';
 import { type PanelFrame, usePanelFrame } from '../ui/panels/panelFrameContext';
 import { AttachmentDockContext, describeAttachment } from '../messages/viewers/attachmentDock';
+import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { ChatUiActionButton } from '../ui-actions/ChatUiActionButton';
@@ -1177,6 +1180,16 @@ describe('the side panels of a room', () => {
     state.inView = ['panel', 'board', 'missing'].map((panel) => <Card key={panel} panel={panel} />);
   };
   const board = () => screen.queryByRole('region', { name: 'Board' });
+  function BoardDestinationLink() {
+    const { openHref } = useDestinationNavigator();
+    return (
+      <OpenDestinationLinkContext value={{ open: openHref }}>
+        <CheckedMessageLink href="mindroom://ui/room/panel/plugin/notes/board">
+          Open Board
+        </CheckedMessageLink>
+      </OpenDestinationLinkContext>
+    );
+  }
   /** Stores Alice's login in this browser, without which nothing is remembered for her. */
   const signIn = () =>
     putSession({
@@ -1489,6 +1502,30 @@ describe('the side panels of a room', () => {
     await renderRoom();
     expect(notes()).toBeNull();
   });
+
+  it.each(['open', 'folded'])(
+    'preserves the request of an already %s plugin panel when its destination link opens it',
+    async (layout) => {
+      signIn();
+      state.inView = [<Card key="board" panel="board" />, <BoardDestinationLink key="link" />];
+      await renderRoom();
+      await act(async () => controls.board?.open({ item: 'a' }));
+      const request = 'Board request {"item":"a"}';
+      expect(screen.getByText(request)).toBeTruthy();
+      if (layout === 'folded') {
+        fireEvent.click(screen.getByRole('button', { name: 'Fold Board to the edge' }));
+        expect(screen.getByRole('button', { name: 'Unfold Board' })).toBeTruthy();
+      }
+
+      fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
+      expect(screen.queryByRole('button', { name: 'Unfold Board' })).toBeNull();
+      expect(screen.getByText(request)).toBeTruthy();
+
+      cleanup();
+      await renderRoom();
+      expect(screen.getByText(request)).toBeTruthy();
+    }
+  );
 
   it('reads what the room remembers at its documented key, and opens no panel for what it cannot read or a panel that does not remember', async () => {
     const key = `mindroom.plugin:${encodeURIComponent(
