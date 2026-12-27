@@ -802,6 +802,65 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
+test.describe('direct pin link', () => {
+  test.use(PHONE);
+
+  test('shows one fitted, keyboard-operable Pins dialog on a phone', async ({ page }) => {
+    const username = `rpm_direct_${RUN}`;
+    const owner = await register(username, OWNER_NAME);
+    const roomId = await createRoom(HOMESERVER, owner.accessToken, { name: ROOM_NAME });
+    const eventId = await sendRoomMessage(HOMESERVER, owner.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: RECENT_PIN,
+    });
+    await pinEvents(owner, roomId, [eventId]);
+    const href = `mindroom://ui/room/dialog/pins?room=${encodeURIComponent(roomId)}`;
+    const linkLabel = 'Open the harbor pins';
+    const linkId = await sendRoomMessage(HOMESERVER, owner.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: `[${linkLabel}](${href})`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p><a href="${href}">${linkLabel}</a></p>`,
+    });
+    await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+    await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+    const link = timelineRow(page, linkId).getByRole('link', { name: linkLabel, exact: true });
+    const dialog = pinMenu(page);
+    await expect(link).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await link.tap();
+
+    await expect(dialog).toHaveAttribute('aria-modal', 'true');
+    await expect(dialog.getByRole('dialog')).toHaveCount(0);
+    await expect(dialog.getByText(/^Pinned Messages$/i)).toHaveCount(1);
+    const entry = dialog.locator(`[data-pinned-event-id="${eventId}"]`);
+    const jump = jumpButton(entry, OWNER_NAME);
+    const unpin = entry.getByRole('button', { name: 'Unpin Message', exact: true });
+    await expect(entry.getByText(RECENT_PIN, { exact: true })).toBeVisible();
+    await expect(unpin).toBeInViewport({ ratio: 1 });
+    const frame = await measureMenu(page);
+    expect(frame.left).toBeGreaterThanOrEqual(0);
+    expect(frame.right).toBeLessThanOrEqual(PHONE.viewport!.width);
+    expect(frame.sideways).toBe(false);
+
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(jump).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(unpin).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(jump).toBeFocused();
+    await watchHighlight(page, eventId);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(timelineRow(page, eventId)).toBeInViewport();
+    await expect.poll(() => highlighted(page, eventId)).toBe(true);
+    expect(await serverPins(owner, roomId)).toEqual([eventId]);
+  });
+});
+
 type Check = (
   page: Page,
   engine: string,

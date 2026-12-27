@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Avatar, Box, Icon, Icons, Scroll, Spinner, Text, config } from 'folds';
 import { Menu, MenuItem, Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { ModalLayer } from '../../ui/ModalLayer';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import {
   MessageBadEncryptedContent,
@@ -36,6 +37,8 @@ import * as css from './RoomPinMenu.css';
 export type RoomPinMenuProps = {
   room: Room;
   requestClose: (reason: 'dismiss' | 'navigate') => void;
+  /** Center and trap focus when Pins opens without an anchored header button. */
+  modal?: boolean;
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -298,7 +301,7 @@ function PinnedEntry({ room, eventId, timeFormat, onOpen, unpin }: PinnedEntryPr
 }
 
 /** The room's pinned messages, newest first; an entry opens its message in the timeline. */
-export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
+export function RoomPinMenu({ requestClose, room, modal = false, ref }: RoomPinMenuProps) {
   const { pinnedEventIds, canPin, setPinned, updating } = useThreadPinning(room);
   const [clock24] = useSetting(settingsAtom, 'hour24Clock');
   const [datePattern] = useSetting(settingsAtom, 'dateFormatString');
@@ -333,12 +336,13 @@ export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
     });
   };
 
-  return (
-    // The header's Pinned Messages button announces a dialog (aria-haspopup), so this is one.
+  const menu = (
+    // The header button announces a dialog; in the centered presentation the layer owns that role.
     <Menu
       ref={ref}
-      role="dialog"
-      aria-label={title}
+      role={modal ? 'none' : 'dialog'}
+      aria-label={modal ? undefined : title}
+      ownsTriggerPress={!modal}
       style={{ width: 'min(24rem, calc(100vw - 2rem))' }}
     >
       <Box direction="Column">
@@ -386,5 +390,12 @@ export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
         </Scroll>
       </Box>
     </Menu>
+  );
+  return modal ? (
+    <ModalLayer aria-label={title} onClose={() => requestClose('dismiss')}>
+      {menu}
+    </ModalLayer>
+  ) : (
+    menu
   );
 }

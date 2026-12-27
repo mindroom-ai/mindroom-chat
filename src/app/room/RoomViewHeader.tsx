@@ -47,7 +47,6 @@ import { nameInitials } from '../lib/common';
 import { getDirectPartnerId } from '../matrix/room';
 import { useParentRooms } from '../matrix/state/subRooms';
 import { RoomPinMenu } from '../messages/pins/RoomPinMenu';
-import { ActionDialog } from '../ui/ActionDialog';
 import { subagentConversation, useRoomSubagentCounts } from '../messages/live/subagentRunStore';
 import { SubagentsIcon } from '../subagents/SubagentsIcon';
 import {
@@ -908,9 +907,7 @@ export function RoomViewHeader({
         }
       />
       {pinsHere && !pinsHere.opener && (
-        <ActionDialog label={t('featureUi.destinations.pins')} busy={false} onClose={closePins}>
-          <RoomPinMenu room={room} requestClose={closePins} />
-        </ActionDialog>
+        <RoomPinMenu room={room} requestClose={closePins} modal />
       )}
       <PopOut
         anchor={menu.anchor}
