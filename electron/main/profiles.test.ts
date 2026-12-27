@@ -359,3 +359,21 @@ it('consumes a restart record once, merging it with open-on-launch profiles', as
   await launch();
   expect(open.mock.calls).toEqual([['automatic']]);
 });
+
+it.each([
+  { account: { userId: 'opal', baseUrl: 'https://matrix.example' } },
+  { openedFor: null },
+  {
+    openedFor: {
+      userId: '@opal:matrix.example',
+      baseUrl: 'https://matrix.example',
+      server: 'matrix.example\ud800',
+    },
+  },
+  {
+    openedFor: { userId: '@opal:matrix.example', baseUrl: 'https://matrix.example', server: '' },
+  },
+])('rejects malformed account metadata %j', (patch) => {
+  add({ ...record('studio'), ...patch } as DesktopProfileRecord);
+  expect(registry.read).toThrow('Invalid profile record');
+});

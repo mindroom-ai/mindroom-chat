@@ -6,6 +6,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { BrowserWindow, dialog } from 'electron';
 import {
   DESKTOP_PROFILE_PRESETS,
+  desktopAccountApp,
+  sameDesktopAccount,
+  type DesktopProfilesBridge,
   type DesktopProfileRecord,
   type DesktopProfileSave,
 } from '../../src/app/lib/desktopBridge';
@@ -14,8 +17,11 @@ import { createProfileIcons, validStageToken } from './profileIcons';
 import {
   missing,
   PRIMARY_PROFILE,
+  validAccountIdentity,
+  validAccountLaunch,
   validPreset,
   validProfileId,
+  validProfileName,
   type ProfileRegistry,
 } from './profiles';
 
@@ -23,12 +29,27 @@ const GESTURE_WINDOW_MS = 10_000;
 const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
 const parseId = (args: unknown[]) =>
   args.length === 1 && validProfileId(args[0]) ? args[0] : undefined;
+function parseOpenAccount([input, ...extra]: unknown[]):
+  Parameters<DesktopProfilesBridge['openAccount']>[0] | undefined {
+  if (extra.length || !validAccountLaunch(input)) return undefined;
+  const { userId, baseUrl, server, name, iconPng } = input as Parameters<
+    DesktopProfilesBridge['openAccount']
+  >[0];
+  if (!validProfileName(name) || (iconPng !== undefined && !(iconPng instanceof Uint8Array)))
+    return undefined;
+  return { userId, baseUrl, server, name: name.trim(), iconPng };
+}
+function parseReportAccount([input, ...extra]: unknown[]) {
+  if (extra.length || (input !== null && !validAccountIdentity(input))) return undefined;
+  return input && { userId: input.userId, baseUrl: input.baseUrl };
+}
+
 function parseSave(args: unknown[]): DesktopProfileSave | undefined {
   if (args.length !== 1 || !args[0] || typeof args[0] !== 'object') return undefined;
   const { id, name, icon, openOnLaunch } = args[0] as Partial<DesktopProfileSave>;
   if (
     (id !== undefined && !validProfileId(id)) ||
-    (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 80)) ||
+    (name !== undefined && !validProfileName(name)) ||
     (openOnLaunch !== undefined && typeof openOnLaunch !== 'boolean')
   )
     return undefined;
@@ -153,6 +174,67 @@ export function createDesktopProfiles(
     handle('desktop:profiles-open', mainOwners, parseId, async (id) =>
       (await open(id)) ? { ok: true, value: undefined } : { ok: false, code: 'UNKNOWN_PROFILE' }
     );
+    handle('desktop:profiles-open-account', mainOwners, parseOpenAccount, async (input) => {
+      const { userId, baseUrl, server } = input;
+      const id = registry.locked(() => {
+        const latest = registry.read();
+        const { profiles } = latest;
+        const reported = desktopAccountApp(profiles, activeId, input);
+        if (reported) return reported;
+        const target = profiles.find(
+          ({ id, account, openedFor }) =>
+            id !== PRIMARY_PROFILE &&
+            id !== activeId &&
+            !account &&
+            openedFor &&
+            sameDesktopAccount(openedFor, input)
+        );
+        if (target) return target.id;
+        const id = randomUUID();
+        const preset =
+          DESKTOP_PROFILE_PRESETS.find(
+            (preset) =>
+              !profiles.some(({ icon }) => icon.kind === 'preset' && icon.preset === preset)
+          ) ?? 'teal';
+        let icon: DesktopProfileRecord['icon'] = { kind: 'preset', preset };
+        if (input.iconPng) {
+          try {
+            icon = { kind: 'custom', fileName: icons.savePng(id, input.iconPng) };
+          } catch {
+            // An unusable picture must not stop the app from opening.
+          }
+        }
+        profiles.push({ id, name: input.name, icon, openedFor: { userId, baseUrl, server } });
+        registry.write(latest);
+        return id;
+      });
+      refresh();
+      await launch(id, false);
+      return { ok: true, value: undefined };
+    });
+    handle('desktop:profiles-report-account', mainOwners, parseReportAccount, async (input) => {
+      // A fresh, signed-out primary has no account to clear. Taking the lock would create
+      // the profiles directory just to report the implicit default record unchanged.
+      if (
+        input === null &&
+        activeId === PRIMARY_PROFILE &&
+        !fs.lstatSync(registry.dir, { throwIfNoEntry: false })
+      ) {
+        return { ok: true, value: undefined };
+      }
+      const result = registry.locked(() => {
+        const latest = registry.read();
+        const record = latest.profiles.find(({ id }) => id === activeId);
+        if (!record) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
+        if (!isDeepStrictEqual(record.account, input ?? undefined)) {
+          record.account = input ?? undefined;
+          registry.write(latest);
+        }
+        return { ok: true, value: undefined } as const;
+      });
+      refresh();
+      return result;
+    });
     handle('desktop:profiles-choose-image', mainOwners, noArgs, async (_arg, sender) => {
       const win = BrowserWindow.fromWebContents(sender);
       if (!win) return { ok: false, code: 'FORBIDDEN' };
@@ -198,6 +280,8 @@ export function createDesktopProfiles(
           id,
           name: input.name ?? baseline.name,
           icon,
+          account: previous?.account,
+          openedFor: previous?.openedFor,
           openOnLaunch: id !== PRIMARY_PROFILE && (input.openOnLaunch ?? baseline.openOnLaunch),
         };
         const profiles = previous

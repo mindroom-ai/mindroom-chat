@@ -6,7 +6,11 @@ import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
-import { AccountMenu, type AccountMenuAccount } from './AccountMenu';
+import { resolveAuthServer } from '../auth/authRouteUtils';
+import type { DesktopBridge, DesktopProfilesBridge } from '../../lib/desktopBridge';
+import { AccountMenu, separateAppServer, type AccountMenuAccount } from './AccountMenu';
+
+vi.mock('../../config/useClientConfig', () => ({ useOptionalClientConfig: () => ({}) }));
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
@@ -68,7 +72,6 @@ const open = (
   others: AccountMenuAccount[],
   options?: {
     withManage?: boolean;
-    withProfiles?: boolean;
     below?: boolean;
     avatarUrl?: string;
     status?: PersonalStatusControl;
@@ -87,7 +90,6 @@ const open = (
     onAddAccount: vi.fn(),
     onSignOut: vi.fn(),
     onManageAccounts: withManage ? vi.fn() : undefined,
-    onOpenProfiles: options?.withProfiles ? vi.fn() : undefined,
     onClose: vi.fn(),
   };
   render(
@@ -147,6 +149,7 @@ const heightCap = () => (screen.getByRole('menu').parentElement as HTMLElement).
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
   if (viewportHeight) {
     Object.defineProperty(document.documentElement, 'clientHeight', viewportHeight);
@@ -213,7 +216,7 @@ describe('AccountMenu', () => {
     ).toBeTruthy();
   });
 
-  it('omits Manage accounts and Profiles when the handlers are absent', () => {
+  it('omits Manage accounts when the handlers are absent', () => {
     open([]);
     expect(entryNames()).toEqual(['Add account', 'Settings', 'Log out']);
     // Settings shows its shortcut beside its name, not in it, and names it for assistive technology.
@@ -347,10 +350,82 @@ describe('AccountMenu', () => {
   });
 });
 
-it('offers the optional Profiles entry even with only one signed-in account', () => {
-  const { onOpenProfiles, onClose } = open([], { withProfiles: true });
-  expect(entryNames()).toEqual(['Add account', 'Settings', 'Profiles', 'Log out']);
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Profiles' }));
-  expect(onClose).toHaveBeenCalledOnce();
-  expect(onOpenProfiles).toHaveBeenCalledOnce();
+it('lists apps before they report without duplicating stored accounts', async () => {
+  const { userId, baseUrl } = BOB.session;
+  const openApp = vi.fn().mockResolvedValue({ ok: true });
+  const list = async () => ({
+    ok: true,
+    value: {
+      profiles: [
+        { id: 'default', name: 'Primary' },
+        { id: 'current', name: 'Current' },
+        { id: 'bob', name: 'Bob’s app', account: { userId, baseUrl } },
+        {
+          id: 'pending',
+          name: 'Intended for Bob',
+          openedFor: { userId, baseUrl, server: baseUrl },
+        },
+        { id: 'blank', name: 'Blank app' },
+        { id: 'lab', name: 'Lab', account: { userId: '@jade:example.org', baseUrl } },
+      ],
+    },
+  });
+  const anchor = document.createElement('button');
+  document.body.append(anchor);
+  vi.stubGlobal('mindroomDesktop', {
+    onShellEvent: () => () => undefined,
+    profiles: { currentId: 'current', list, open: openApp } as unknown as DesktopProfilesBridge,
+  } satisfies Partial<DesktopBridge>);
+  render(
+    <Provider store={createStore()}>
+      <AccountMenu
+        anchor={anchor}
+        active={{ displayName: 'Alice', userId: '@alice:example.org' }}
+        sessions={[BOB.session, CAROL.session]}
+        others={[BOB, CAROL]}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onSwitchAccount={vi.fn()}
+        onAddAccount={vi.fn()}
+        onSignOut={vi.fn()}
+      />
+    </Provider>
+  );
+  const blank = await screen.findByRole('menuitem', { name: 'Blank app' });
+  expect(screen.getByRole('menuitem', { name: /^Lab\s*@jade:example\.org$/ })).toBeTruthy();
+  expect(entryNames().slice(0, 4)).toEqual([
+    `Switch to account Bob (${BOB.session.userId})`,
+    `Switch to account Carol (${CAROL.session.userId})`,
+    'Open Carol as a separate app',
+    'Blank app',
+  ]);
+  expect(
+    screen.queryByRole('menuitem', { name: /Bob’s app|Intended for Bob|Primary|Current/ })
+  ).toBeNull();
+  fireEvent.click(blank);
+  expect(openApp).toHaveBeenCalledExactlyOnceWith('blank');
+});
+
+it.each(['EXAMPLE.ORG', 'HTTPS://DELEGATE.EXAMPLE:8448/MATRIX/', 'delegate.example:8448'])(
+  'passes the listed spelling %s to locked deployments',
+  (server) => {
+    const account = {
+      userId: '@alice:example.org',
+      baseUrl: 'https://delegate.example:8448/matrix',
+    };
+    const list = ['other.example', server];
+    const choice = separateAppServer(account, list);
+    expect(resolveAuthServer(choice, list[0]!, true, list)).toBe(server);
+    expect(separateAppServer(account, ['https://delegate.example:8448/other'])).toBe(
+      account.baseUrl
+    );
+  }
+);
+
+it('prefers an exact configured URL to a hostname match', () => {
+  const account = { userId: '@opal:team.example', baseUrl: 'https://chat.example/team' };
+  expect(separateAppServer(account, ['chat.example', account.baseUrl])).toBe(account.baseUrl);
+  expect(separateAppServer(account, ['chat.example', account.baseUrl, 'team.example'])).toBe(
+    'team.example'
+  );
 });

@@ -873,7 +873,7 @@ export function RoomRowsTimeline({
     isSameRoomViewSwitch || windowState.unreadScrollAnchorIndex === undefined
       ? undefined
       : rowIndexOfLoaded(roomProjection, windowState.unreadScrollAnchorIndex);
-  const endMarkerOpening = useRoomFocusScrollController({
+  const { endMarkerOpening } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     focusItem: state.focusItem,
     latestAtTopRef,

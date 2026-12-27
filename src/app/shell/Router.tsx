@@ -7,6 +7,7 @@ import {
   createBrowserRouter,
   createHashRouter,
   createRoutesFromElements,
+  matchPath,
   matchRoutes,
   useBlocker,
   useLocation,
@@ -59,6 +60,7 @@ import {
   THREADS_ROOM_PATH,
 } from '../routes/paths';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../lib/desktopBridge';
 import { desktopBridge } from '../lib/nativeShell';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
@@ -72,7 +74,6 @@ import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { AuthLayout } from '../account/auth/AuthLayout';
 import { Login } from '../account/auth/login/Login';
 import { Register } from '../account/auth/register/Register';
-import { ResetPassword } from '../account/auth/reset-password/ResetPassword';
 import { ClientRoot } from './ClientRoot';
 import { routeModule } from './routeModule';
 import { SettingsDeepLink } from '../settings/SettingsDeepLink';
@@ -125,6 +126,11 @@ const ExploreNav = fromPages((pages) => pages.ExploreNav);
 const PluginPageRoute = fromPages((pages) => pages.PluginPageRoute);
 const InvitePage = fromPages((pages) => pages.InvitePage);
 const Room = fromRoom((room) => room.Room);
+
+// The sign-in page does not need the password reset form until following its link.
+const ResetPassword = routeModule(
+  () => import('../account/auth/reset-password/ResetPassword')
+).page((page) => page.ResetPassword);
 
 // Only the local-device pairing route needs its page on a cold start.
 const ConnectPage = routeModule(() => import('../local-mindroom/ConnectPage')).page(
@@ -283,7 +289,14 @@ export const createRouter = (clientConfig: ClientConfig) => {
       <Route id={AUTH_ROUTE_ID} element={<AuthLayout />}>
         <Route path={AUTH_PAGE_PATHS.login} Component={Login} />
         <Route path={AUTH_PAGE_PATHS.register} Component={Register} />
-        <Route path={AUTH_PAGE_PATHS.resetPassword} Component={ResetPassword} />
+        <Route
+          path={AUTH_PAGE_PATHS.resetPassword}
+          element={
+            <Suspense fallback={null}>
+              <ResetPassword />
+            </Suspense>
+          }
+        />
       </Route>
       <Route
         id={SIGNED_IN_ROUTE_ID}
@@ -397,7 +410,20 @@ export const createRouter = (clientConfig: ClientConfig) => {
   // the browser router lives under the deployment base path.
   const { hashMode, basename } = getAppRouterAddressing(hashRouter);
   // A Universal Link the native app was opened with, before this router: where it starts.
-  if (hashMode) moveWaitingUniversalLinkAfterHash(basename);
+  if (hashMode) {
+    moveWaitingUniversalLinkAfterHash(basename);
+    // Electron loads the account sign-in address before it knows the router configuration.
+    const { hash, pathname, search } = window.location;
+    const accountLaunch =
+      !hash &&
+      desktopBridge() &&
+      matchPath(AUTH_PAGE_PATHS.login, pathname) &&
+      new URLSearchParams(search).has(DESKTOP_ACCOUNT_LOGIN_PARAM);
+    if (accountLaunch) {
+      const route = `${basename.replace(/\/+$/, '')}${pathname}${search}`;
+      window.history.replaceState(window.history.state, '', `/#${route}`);
+    }
+  }
   const makeRouter = hashMode ? createHashRouter : createBrowserRouter;
   return makeRouter(routes, { basename });
 };

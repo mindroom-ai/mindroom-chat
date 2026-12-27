@@ -35,6 +35,7 @@ import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex'
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
+import { leavePage } from '../../boot/inviteFragment';
 import {
   clearAllCacheAndReload,
   logoutClient,
@@ -76,6 +77,10 @@ type StartupState =
   | { status: 'loading'; mx?: MatrixClient }
   | { status: 'started'; mx: MatrixClient }
   | { status: 'error'; mx?: MatrixClient; error: unknown };
+
+// The SDK keeps one WASM instance per page, so only a reload brings a new one.
+const isWasmTrap = (error: unknown): boolean =>
+  typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError;
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -338,6 +343,8 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
   const recovery = useRecoveryActions(session, mx);
   const { busy } = recovery;
   const { reason, showDetail } = startupFailureReason(t, error);
+  const needsReload = isWasmTrap(error);
+  const retryOrReload = needsReload ? () => leavePage() : onRetry;
 
   return (
     <SplashScreen>
@@ -361,9 +368,11 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               })}
               {showDetail && <ErrorDetail error={error} />}
             </Text>
-            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={onRetry}>
+            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={retryOrReload}>
               <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.retry')}
+                {needsReload
+                  ? t('sharedUi.partUnavailable.reload')
+                  : t('sharedUi.clientRoot.retry')}
               </Text>
             </KitButton>
             <KitButton
@@ -526,6 +535,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
         if (
           hiddenDuringAttempt &&
           !autoRetriedHiddenFailureRef.current &&
+          !isWasmTrap(error) &&
           !(error instanceof MissingCryptoStoreError)
         ) {
           autoRetriedHiddenFailureRef.current = true;
