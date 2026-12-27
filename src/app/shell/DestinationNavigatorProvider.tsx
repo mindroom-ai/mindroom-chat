@@ -31,7 +31,7 @@ import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks
 import { getOriginBaseUrl } from '../routes/pathUtils';
 import { isDesktopApp } from '../lib/nativeShell';
 import { destinationReasonKey } from '../destinations/destinationRegistry';
-import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
+import { coverNoticeSlotAtom, dialogNoticeSlotsAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
 import { noticeCard } from '../ui/noticeSlots.css';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
@@ -145,10 +145,15 @@ export function DestinationNavigatorProvider({
   useLayoutEffect(
     () =>
       registerNativeDestinationOpener((appPath) => {
+        // A native handoff can arrive while a dialog still owns the page and its work.
+        if (store.get(dialogNoticeSlotsAtom).length > 0) {
+          store.set(destinationNoticeAtom, 'unfinishedWork');
+          return;
+        }
         skipActiveLiveSlide();
         openHref(appPath);
       }),
-    [openHref]
+    [openHref, store]
   );
 
   return (
