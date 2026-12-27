@@ -557,8 +557,8 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 
 **Keywords** is on by default and adds downloaded messages and thread titles to **Find anything** without sending them or your query to an embedding provider.
 Choose **Off** in **Settings > Storage & offline** to turn it off; ordinary title and server search still work.
-On **All**, downloaded history fills free places under **Threads** with matching thread titles, above messages.
-A title can shorten a typed word to at least three letters, or four for a one-word search.
+On **All**, titles from downloaded history can fill free places under **Threads** when they reorder the typed words or shorten a word to at least three letters (four for a one-word search).
+A history title that matches the typed phrase stays under **Messages** unless it is already listed under **Threads**.
 **Messages** combines server and downloaded hits, keeps one row per message, and ranks a phrase above the same words in a different order.
 Put a phrase in straight or curly double quotes to require the complete phrase in **Find anything** and **Message Search**.
 Meaning-only matches appear below **See all results** in **Related** and are not searched for quoted phrases.

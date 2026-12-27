@@ -400,10 +400,29 @@ it('keeps the best five matching titles beyond the usual cutoff without displaci
   expect(index.search('camera configuration').map(({ key }) => key)).toEqual([
     titles[0],
     ...messages.slice(-49).reverse(),
-    ...titles.slice(-4).reverse(),
-  ]);
-  expect(index.search('camera configuration', true).map(({ key }) => key)).toEqual([
-    titles[0],
     ...titles.slice(1).reverse(),
   ]);
+  expect(
+    index
+      .search('camera configuration')
+      .filter(({ promoteTitle }) => promoteTitle)
+      .map(({ key }) => key)
+  ).toEqual(titles.slice(1).reverse());
+  const titleOnly = index.search('camera configuration', true);
+  expect(titleOnly.map(({ key }) => key)).toEqual([titles[0], ...titles.slice(1).reverse()]);
+  expect(titleOnly.some(({ promoteTitle }) => promoteTitle)).toBe(false);
+});
+
+it.each([
+  ['photography', 'Photo lighting notes', 'Pho lunch'],
+  ['android', 'Andr dev', 'And then lunch'],
+])('keeps the eligible %s title instead of five newer three-letter hits', (query, title, weak) => {
+  const index = fixtureIndex();
+  const key = '["title","room","eligible"]';
+  index.put(key, title);
+  for (let i = 0; i < 52; i++) index.put(`reply-${i}`, query, i);
+  for (let i = 0; i < 5; i++) index.put(`["title","room","weak-${i}"]`, weak, i + 1);
+  const results = index.search(query);
+  expect(results).toHaveLength(51);
+  expect(results.at(-1)).toMatchObject({ key, tier: 2, promoteTitle: true });
 });

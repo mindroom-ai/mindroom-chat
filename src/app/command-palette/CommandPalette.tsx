@@ -3,7 +3,6 @@ import {
   compareRecallWords,
   parseRecallQuery,
   PHRASE_TIER,
-  recallTextTier,
   type RecallQuery,
 } from '../search/recallIndex';
 import { Icon, Icons } from 'folds';
@@ -400,23 +399,13 @@ export function CommandPalette({
       return [{ ...threads, items: [...threads.items, ...rows] }];
     }
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
-    let titlePhrase = 0;
-    if (tab === 'all' && !parsed.strict && extra.length) {
+    if (tab === 'all' && ready && extra.length) {
       const at = sections.findIndex(({ id }) => id === 'threads');
       const threads = sections[at];
       const limit = getCommandPaletteSectionLimit('threads', tab) - (threads?.items.length ?? 0);
-      const term = parsed.terms.length === 1 ? parsed.terms[0] : undefined;
-      const titles = extra.filter((row) => {
-        const tier = row.recallRank?.tier ?? 0;
-        if (row.kind !== 'thread' || tier < 2 || (!ready && !phraseTier(row))) return false;
-        if (tier > 2 || !term) return true;
-        // For one term, ignore the three-character reverse prefix without changing history ranks.
-        const query = { ...parsed, terms: [{ ...term, reverse: term.reverse.slice(1) }] };
-        return /^ ?\p{L}{4}/u.test(term.exact) && recallTextTier(query, row.summaryText, true) > 0;
-      });
+      const titles = extra.filter(({ recallRank }) => recallRank?.promoteTitle);
       const rows = hold('threads', titles, limit, !cursor.interacted);
       if (rows.length) {
-        titlePhrase = Math.max(0, ...rows.map(phraseTier));
         for (const { id } of rows) listed.add(id);
         if (threads) sections[at] = { ...threads, items: [...threads.items, ...rows] };
         else sections.push({ id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: rows });
@@ -444,7 +433,7 @@ export function CommandPalette({
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
       messagesFirst =
         Math.max(0, ...items.map(phraseTier)) >
-        Math.max(titlePhrase, ...localSections.map(({ phrase }) => phrase));
+        Math.max(0, ...localSections.map(({ phrase }) => phrase));
     if (searchText && complete)
       items.push({
         id: 'search-page',
