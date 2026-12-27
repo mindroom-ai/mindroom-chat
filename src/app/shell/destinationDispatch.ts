@@ -69,13 +69,6 @@ export type DestinationDispatchEnvironment = {
   waitingForSync?: boolean;
   capabilitiesPending?: boolean;
   meetingCapturePending?: boolean;
-  /** Isolated renderers can supply a room owner without mounting the routed room. */
-  openUnhostedRoom?: (
-    roomId: string,
-    target: ResolvedDestination,
-    request: DestinationRequest,
-    threadId?: string
-  ) => boolean;
 };
 
 type DispatchMode = 'open' | 'ingress' | 'legacy-settings';
@@ -253,7 +246,6 @@ export function useDestinationDispatch(
           mounted.open(target, request);
         } else {
           if (blockDeparture()) return;
-          if (!ingress && environment.openUnhostedRoom?.(roomId, target, request, threadId)) return;
           const path = withSearchParam(environment.roomPath(roomId), { threadId });
           const visitId = randomUuid();
           store.set(pendingRoomDestinationAtom, {

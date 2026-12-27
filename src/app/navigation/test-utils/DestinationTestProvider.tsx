@@ -1,5 +1,4 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useStore } from 'jotai';
 import { useLocation, useNavigate, useNavigationType, type To } from 'react-router-dom';
 import {
   useDestinationDispatch,
@@ -7,8 +6,6 @@ import {
 } from '../../shell/destinationDispatch';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import { DestinationNavigatorContext } from '../destinationContext';
-import { openRoomDestinationDialog } from '../roomDestinationDialogs';
-import { openRoomSettingsDestination } from '../roomSettingsState';
 import { createUnsavedAnswers, UnsavedAnswersContext } from '../unsavedMessageAnswers';
 
 type RouterEnvironment = Pick<DestinationDispatchEnvironment, 'location' | 'navigate' | 'action'>;
@@ -23,7 +20,6 @@ export function DestinationTestProvider({
   navigate?: (path: string) => void;
   router?: RouterEnvironment;
 }) {
-  const store = useStore();
   const [unsavedAnswers] = useState(createUnsavedAnswers);
   const environment = useMemo<DestinationDispatchEnvironment>(
     () => ({
@@ -55,11 +51,8 @@ export function DestinationTestProvider({
       },
       location: { pathname: '/', search: '', hash: '', state: null, key: 'test' },
       ...router,
-      openUnhostedRoom: (roomId, target, { opener }, threadId) =>
-        openRoomSettingsDestination(store, roomId, target) ||
-        openRoomDestinationDialog(store, roomId, target, opener, threadId),
     }),
-    [navigate, router, store]
+    [navigate, router]
   );
   const navigator = useDestinationDispatch(environment, unsavedAnswers);
   return (
