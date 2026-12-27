@@ -42,6 +42,7 @@ import * as membersDrawer from '../members/useMembersDrawer';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { createSessionId, putSession } from '../matrix/session/sessions';
+import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import {
   type PluginPanelControls,
   PluginPanelControlsContext,
@@ -590,6 +591,17 @@ describe('the side panels of a room', () => {
     expect(shown()).toEqual(['members']);
     expect(state.view?.viewOverride?.viewMode).toBe('threaded');
     expect(getStoredRoomViewMode(session, room.roomId)).toBe('classic');
+  });
+
+  it('keeps the saved second thread when a live agent opens Members on a phone', async () => {
+    const key = secondThreadStorageKey(ALICE);
+    const saved = JSON.stringify({ [room.roomId]: '$other' });
+    localStorage.setItem(key, saved);
+    await renderRoom(ScreenSize.Mobile);
+
+    await agentRequest('open_panel', { panel: 'members' });
+    expect(isOpen('members')).toBe(true);
+    expect(localStorage.getItem(key)).toBe(saved);
   });
 
   it.each([

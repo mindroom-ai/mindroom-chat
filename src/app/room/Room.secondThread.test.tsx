@@ -518,6 +518,41 @@ describe('the second thread beside the open one', () => {
     });
   });
 
+  it.each([
+    { width: 1200, overview: false, visible: 'second-thread-panel' },
+    { width: 680, overview: true, visible: 'second-thread-recovery' },
+  ])('linked Members covers the saved second thread at width $width', async (test) => {
+    const { width, overview, visible } = test;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const key = overview ? overviewSecondThreadStorageKey('@alice:example.org') : storageKey;
+    const saved = JSON.stringify(
+      overview ? { global: { roomId: '!other', rootId: '$b' } } : { '!r': '$b' }
+    );
+    if (overview) {
+      setMembersPreferences(true);
+      state.origin = withRoomThreadExitTargetState(undefined, {
+        roomId: '!r',
+        threadId: '$a',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
+    }
+    localStorage.setItem(key, saved);
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom('$a');
+    expect(screen.getByTestId(visible)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('members');
+    expect(screen.queryByTestId(visible)).toBeNull();
+    expect(localStorage.getItem(key)).toBe(saved);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(screen.getByTestId(visible)).toBeTruthy();
+    expect(localStorage.getItem(key)).toBe(saved);
+  });
+
   it('opens linked Members on a phone before the responsive render catches up', async () => {
     state.inView = <PanelDestinationLink panel="members" />;
     await renderRoom();
