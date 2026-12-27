@@ -63,7 +63,7 @@ const resolve = (
   preference: string | null = null,
   trust?: 'chosen' | 'room',
   authority: ClientConfigAuthority = { mindroom: { computers } },
-  httpsOnly?: boolean
+  senderHttpsOnly?: boolean
 ) => {
   const store = createStore();
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
@@ -79,9 +79,12 @@ const resolve = (
     getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
   } as unknown as MatrixClient;
   clients.push(mx);
-  return renderHook(() => useAgentMindroomServer(mx, ROOM.roomId, AGENT, { trust, httpsOnly }), {
-    wrapper,
-  }).result.current;
+  return renderHook(
+    () => useAgentMindroomServer(mx, ROOM.roomId, AGENT, { trust, senderHttpsOnly }),
+    {
+      wrapper,
+    }
+  ).result.current;
 };
 
 beforeEach(() => {

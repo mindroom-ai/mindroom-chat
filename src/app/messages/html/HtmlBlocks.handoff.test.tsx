@@ -76,7 +76,7 @@ it('reads once on activation and reads again after closing, without changing the
   );
   expect(route).toHaveBeenCalledWith(mx, scope.roomId, scope.sender, {
     trust: 'room',
-    httpsOnly: true,
+    senderHttpsOnly: true,
   });
   fireEvent.click(inspect());
   expect(screen.queryByRole('status')).toBeNull();

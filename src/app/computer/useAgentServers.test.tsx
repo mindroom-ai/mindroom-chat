@@ -343,7 +343,9 @@ it('routes a native HTTPS-only read to the original agent over Matrix after filt
   );
   const seen: ReturnType<typeof useAgentMindroomServer>[] = [];
   function Probe() {
-    seen.push(useAgentMindroomServer(mx, room.roomId, agent, { trust: 'room', httpsOnly: true }));
+    seen.push(
+      useAgentMindroomServer(mx, room.roomId, agent, { trust: 'room', senderHttpsOnly: true })
+    );
     return null;
   }
   try {

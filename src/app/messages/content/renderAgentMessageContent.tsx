@@ -50,6 +50,7 @@ import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
 import type { LongTextSource } from '../../matrix/protocol/longText';
 import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
+import { hasOpenJobInspection, useReplyInspectionBody } from './useReplyInspectionBody';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
 import { ReplyReasoning } from '../agent-run/Reasoning';
@@ -484,8 +485,7 @@ function AgentReplyBody({
   useLayoutEffect(() => {
     // Decide before moving any interactive work into a new subtree. Leave a reply being inspected
     // whole until it remounts, so closing the inspection does not take its focus away either.
-    const inspecting = bodyRef?.current?.querySelector('[data-shell-job-details]:not([hidden])');
-    setSplitWork(canSplit && !inspecting);
+    setSplitWork(canSplit && !hasOpenJobInspection(bodyRef?.current));
   }, [bodyRef, canSplit, foldEventId]);
   const split = splitWork ? fold?.split : undefined;
   return (
@@ -566,6 +566,13 @@ function AgentTextMessage({
     trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
   const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
   const bodyRef = useRef<HTMLDivElement>(null);
+  const sidecarPending =
+    !!longTextSource && resolved.toolMetadataStatus === 'loading' && !resolved.isCompleteContent;
+  const bodyContent = useReplyInspectionBody(
+    bodyRef,
+    resolved.content,
+    ended && sidecarPending && options.hydrateLongText !== false
+  );
   const interaction = useRef<Element | 'scroll' | null>(null);
   const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
   useLayoutEffect(() => {
@@ -647,7 +654,7 @@ function AgentTextMessage({
       renderStateSuffix:
         isStreaming && !isThinkingPlaceholder ? renderStreamingIndicator : undefined,
     }),
-    content: resolved.content,
+    content: bodyContent,
     // Match timeline fold detection on the sent event, not HTML supplied by a plugin or renderer.
     // A sidecar already owns its fold and has its own message body after hydration.
     previewContent: longTextSource ? undefined : outerContent,
@@ -656,7 +663,7 @@ function AgentTextMessage({
           // In the reply's own tree, so its reasoning stays as the first text replaces this.
           <AgentReplyBody
             options={options}
-            bodyContent={resolved.content}
+            bodyContent={bodyContent}
             thinkingPlaceholder={<ThinkingPlaceholder startedAt={mEvent?.getTs()} />}
             canFold={false}
             allowFallback={false}
@@ -666,7 +673,7 @@ function AgentTextMessage({
           <AgentReplyBody
             options={options}
             bodyRef={bodyRef}
-            bodyContent={resolved.content}
+            bodyContent={bodyContent}
             plainBody={props.body}
             customBody={props.customBody}
             canFold={resolved.canFold}
@@ -674,9 +681,7 @@ function AgentTextMessage({
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
             canvasBody={
-              longTextSource &&
-              resolved.toolMetadataStatus === 'loading' &&
-              !resolved.isCompleteContent
+              sidecarPending
                 ? 'loading'
                 : (!longTextSource || resolved.isCompleteContent) &&
                     getFormattedMessageBody(longTextSource ? resolved.content : outerContent)

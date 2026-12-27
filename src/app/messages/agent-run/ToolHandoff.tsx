@@ -72,7 +72,7 @@ function InspectJob({ mx, scope, jobId }: { mx: MatrixClient; scope: JobScope; j
   const joined = useJoinedRoom(mx, roomId);
   const { transport, pending } = useAgentMindroomServer(mx, roomId, sender, {
     trust: 'room',
-    httpsOnly: true,
+    senderHttpsOnly: true,
   });
   if (pending || !transport || !joined) {
     return (

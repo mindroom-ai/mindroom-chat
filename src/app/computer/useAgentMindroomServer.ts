@@ -83,7 +83,11 @@ export const useAgentMindroomServer = (
   mx: MatrixClient,
   roomId: string,
   agentUserId: string,
-  options?: { trust?: 'chosen' | 'room'; httpsOnly?: boolean }
+  options?: {
+    trust?: 'chosen' | 'room';
+    /** Use direct HTTPS only if the sender publishes that origin; otherwise discover over Matrix. */
+    senderHttpsOnly?: boolean;
+  }
 ) => {
   const trust = options?.trust ?? 'chosen';
   const binding = useOpenIdBinding();
@@ -121,11 +125,12 @@ export const useAgentMindroomServer = (
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
-  // Native Chat can strip a localhost origin but keep its Matrix hint. For a secure job read,
-  // do not shadow that Matrix target with an unrelated deployment's HTTPS origin.
-  const mismatchedOrigin = publishedServer?.matrixHttp && publishedServer.apiUrl !== apiUrl;
+  // An agent can be discoverable over Matrix without permission to publish its origin in the room.
   const directOrigin =
-    options?.httpsOnly && (mismatchedOrigin || !apiUrl?.startsWith('https:')) ? undefined : apiUrl;
+    options?.senderHttpsOnly &&
+    (!apiUrl?.startsWith('https:') || publishedServer?.apiUrl !== apiUrl)
+      ? undefined
+      : apiUrl;
   return {
     apiUrl: configPending ? undefined : apiUrl,
     isCurrentOrigin,
