@@ -86,7 +86,7 @@ const seed = async (engine: string) => {
   await setAccountData(HOMESERVER, tester.token, tester.userId, 'io.mindroom.spaces', {
     sidebar: sidebar,
   });
-  return { tester };
+  return { tester, sidebar };
 };
 
 const rail = (page: Page) => page.getByRole('group', { name: 'Spaces', exact: true });
@@ -225,11 +225,13 @@ const checkDrag = async (page: Page, tag: string) => {
     { type: 'wait', ms: 150 },
     { type: 'end' },
   ]);
+  const expected = [second, first, ...before.slice(2)];
   await expect
     .poll(() => railOrder(page), { message: `${tag}: press and move reorders` })
-    .toEqual([second, first, ...before.slice(2)]);
+    .toEqual(expected);
   await expectNoMenu(page, `${tag} after a drag`);
   expect(page.url(), `${tag}: the drop opens no space`).toBe(url);
+  return expected;
 };
 
 /** A finger that moves at once, or after a short rest, opens nothing and moves nothing. */
@@ -266,6 +268,26 @@ const checkTap = async (page: Page, spaceId: string, tag: string) => {
   await expectNoMenu(page, `${tag} after a tap`);
 };
 
+const checkOpeningPageShortcut = async (page: Page, spaceId: string) => {
+  const button = tab(page, spaceId);
+  const drawer = page.locator('#phone-nav-drawer');
+  await expect(drawer).toBeVisible();
+  await touch(button, [{ type: 'start' }, { type: 'wait', ms: HOLD_MS }, { type: 'end' }]);
+  const menu = spaceMenu(page);
+  await menu.getByRole('menuitem', { name: /^Open space to/ }).tap();
+  const threads = menu.getByRole('menuitemradio', { name: 'All threads', exact: true });
+  const before = page.url();
+  await threads.tap();
+  await expect(threads).toHaveAttribute('aria-checked', 'true');
+  await expect(page).toHaveURL(before);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  await button.tap();
+  await expect(page).toHaveURL(`/${encodeURIComponent(spaceId)}/threads`);
+  await expect(drawer).toBeHidden();
+};
+
 /**
  * A phone page. Chromium on macOS now and then starts a touch context without its touch emulation
  * (a pointer that hovers); such a context is replaced, twice at most.
@@ -286,10 +308,11 @@ const phonePage = async (owner: Browser, options: BrowserContextOptions = PHONE)
   }
 };
 
-const checkScheme = async (page: Page, tag: string) => {
+const checkScheme = async (page: Page, tag: string, expectedOrder: string[]) => {
   await page.goto('/home/');
-  await expect.poll(async () => (await railOrder(page)).length, { timeout: 60_000 }).toBe(3);
-  const [first, , third] = (await railOrder(page)) as [string, string, string];
+  // A reload can show a cached order before sync brings in the previous pass's drag.
+  await expect.poll(() => railOrder(page), { timeout: 60_000 }).toEqual(expectedOrder);
+  const [first, , third] = expectedOrder as [string, string, string];
   await checkLongPress(page, spaceButton(page, first), tag);
   await checkLongPress(
     page,
@@ -307,9 +330,10 @@ const checkScheme = async (page: Page, tag: string) => {
     sectionButton(page, 'Direct Messages', ['Mark as Read', 'Sidebar settings…']),
     tag
   );
-  await checkDrag(page, tag);
+  const reordered = await checkDrag(page, tag);
   await checkSwipe(page, third, tag);
   await checkTap(page, third, tag);
+  return reordered;
 };
 
 const run = async (browser: Browser, engine: 'chromium' | 'webkit') => {
@@ -323,12 +347,15 @@ const run = async (browser: Browser, engine: 'chromium' | 'webkit') => {
       password: PASSWORD,
     });
     await expect.poll(touchScreen).toBe(true);
+    let expectedOrder = data.sidebar;
     for (const scheme of SCHEMES) {
       // eslint-disable-next-line no-await-in-loop
       await setLook(page, scheme);
       // eslint-disable-next-line no-await-in-loop
-      await checkScheme(page, `phone-${engine}-${scheme}-rail`);
+      expectedOrder = await checkScheme(page, `phone-${engine}-${scheme}-rail`, expectedOrder);
     }
+    // Change the preference only after both themes have exercised the default short tap.
+    await checkOpeningPageShortcut(page, expectedOrder[0]!);
   } finally {
     await context.close();
     if (owner !== browser) await owner.close();
