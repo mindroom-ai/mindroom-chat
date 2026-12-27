@@ -8,7 +8,9 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import {
+  addRoomToSpace,
   createPrivateRoom,
+  createPrivateSpace,
   createThreadFixture,
   joinRoom,
   sendRoomMessage,
@@ -153,52 +155,79 @@ test('ordinary agent and human destination links open only on activation and pre
   expect(context.pages()).toHaveLength(1);
 });
 
-test('a Usage link preserves an active message edit until canceled', async ({ page }) => {
-  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
-  const password = randomUUID();
-  const viewer = await registerDisposableUser(`dest_edit_${randomUUID().slice(0, 8)}`, password);
-  const { roomId, rootId, replyId, replyBody } = await createThreadFixture(
-    HOMESERVER,
-    viewer.accessToken,
-    { name: 'Edit before Usage', rootBody: 'A conversation', replyBody: 'The original message' }
-  );
-  const usageId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: `[Read Usage](${usageHref}) [Open settings](${settingsHref})`,
-    format: 'org.matrix.custom.html',
-    formatted_body: `<a href="${usageHref}">Read Usage</a> <a href="${settingsHref}">Open settings</a>`,
-    ...threadRelation(rootId),
-  });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.setViewportSize({ width: 1600, height: 1000 });
-  await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
-  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-  const destinations = page.locator(`[data-message-id="${usageId}"]`);
-  const link = destinations.getByRole('link', { name: 'Read Usage', exact: true });
-  const reply = page.locator(`[data-message-id="${replyId}"]`);
-  await expect(link).toBeVisible();
-  const sourceUrl = page.url();
-  await reply.hover();
-  await reply.getByRole('button', { name: 'Edit Message', exact: true }).click();
-  const editor = reply.getByRole('textbox', { name: 'Edit Message', exact: true });
-  await editor.fill('Keep this unsaved edit');
+for (const scope of ['room', 'All Threads', 'Space Threads'] as const) {
+  const title = 'a Usage link preserves an active message edit until canceled';
+  test(scope === 'room' ? title : `${title} in the ${scope} second column`, async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const password = randomUUID();
+    const viewer = await registerDisposableUser(`dest_edit_${randomUUID().slice(0, 8)}`, password);
+    const { roomId, rootId, replyId, replyBody } = await createThreadFixture(
+      HOMESERVER,
+      viewer.accessToken,
+      { name: 'Edit before Usage', rootBody: 'A conversation', replyBody: 'The original message' }
+    );
+    const usageId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: `[Read Usage](${usageHref}) [Open settings](${settingsHref})`,
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        `<a href="${usageHref}">Read Usage</a> <a href="${settingsHref}">Open settings</a>`,
+      ...threadRelation(rootId),
+    });
+    let source = '/threads/';
+    if (scope === 'room') {
+      source = `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`;
+    } else if (scope === 'Space Threads') {
+      const spaceId = await createPrivateSpace(HOMESERVER, viewer.accessToken, {
+        name: 'Drafting club',
+      });
+      await addRoomToSpace(HOMESERVER, viewer.accessToken, spaceId, roomId);
+      source = `/${encodeURIComponent(spaceId)}/threads/`;
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+    await page.goto(source);
+    const secondPane = page.getByTestId('second-thread-panel');
+    const pane = scope === 'room' ? page : secondPane;
+    if (scope !== 'room') {
+      const card = page.locator(`[data-space-threads-list] [data-thread-root-id="${rootId}"]`);
+      await expect(card).toBeVisible();
+      const overviewUrl = page.url();
+      await card.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Open in second column', exact: true }).click();
+      await expect(secondPane).toBeVisible();
+      await expect(page).toHaveURL(overviewUrl);
+    }
+    const destinations = pane.locator(`[data-message-id="${usageId}"]`);
+    const link = destinations.getByRole('link', { name: 'Read Usage', exact: true });
+    const reply = pane.locator(`[data-message-id="${replyId}"]`);
+    await expect(link).toBeVisible();
+    const sourceUrl = page.url();
+    await reply.hover();
+    await reply.getByRole('button', { name: 'Edit Message', exact: true }).click();
+    const editor = reply.getByRole('textbox', { name: 'Edit Message', exact: true });
+    await editor.fill('Keep this unsaved edit');
 
-  await link.click();
-  await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
-  await expect(editor).toHaveText('Keep this unsaved edit');
-  await expect(page).toHaveURL(sourceUrl);
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await destinations.getByRole('link', { name: 'Open settings', exact: true }).click();
-  await expect(settings).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(settings).toHaveCount(0);
-  await expect(editor).toHaveText('Keep this unsaved edit');
-  await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(editor).toHaveCount(0);
-  await expect(reply).toContainText(replyBody);
-  await link.click();
-  await expect(page).toHaveURL(/\/usage\/$/);
-});
+    await link.click();
+    await expect(
+      page.getByText('Finish or cancel your current work, then try again.')
+    ).toBeVisible();
+    await expect(editor).toHaveText('Keep this unsaved edit');
+    await expect(page).toHaveURL(sourceUrl);
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await destinations.getByRole('link', { name: 'Open settings', exact: true }).click();
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(editor).toHaveText('Keep this unsaved edit');
+    await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(reply).toContainText(replyBody);
+    await link.click();
+    await expect(page).toHaveURL(/\/usage\/$/);
+  });
+}
 
 test.describe('phone section destinations', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
