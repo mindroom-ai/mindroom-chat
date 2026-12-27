@@ -61,7 +61,8 @@ vi.mock('../activity/ActivitySheet', () => ({
 vi.mock('../activity/ActivityBadge', () => ({
   ActivityBadge: ({ count }: { count: number }) => React.createElement('b', null, String(count)),
 }));
-vi.mock('../ui/sidebar/PhoneTopBar.css', () => ({
+vi.mock('../ui/sidebar/PhoneTopBar.css', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../ui/sidebar/PhoneTopBar.css')>()),
   PhoneTopBar: 'bar',
   PhoneChrome: 'chrome',
   ReturnToCallRow: 'call-row',
