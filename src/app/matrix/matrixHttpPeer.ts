@@ -240,10 +240,7 @@ export const discoverHttpPeer = async (
       parseHelloResponse,
       active,
       signal,
-      // With no alternate candidate, let the check below fail fast for HTTPS fallback.
-      (hello) =>
-        hello.request_id === request.request_id &&
-        (active.length === 1 || !refusedHttpEpochs(mx).has(hello.epoch)),
+      (hello) => hello.request_id === request.request_id,
       async () => {
         const preferred = first.length ? send(first) : undefined;
         if (preferred && remaining.length) await abortableDelay(250, signal);
@@ -252,9 +249,8 @@ export const discoverHttpPeer = async (
       }
     );
     const clockOffset = response.server_time_ms - Date.now();
-    const current = await untilAborted(currentHttpPeer(mx, target, runtime), signal);
-    // Another carrier can learn the epoch was refused while device trust is checked.
-    if (!current || refusedHttpEpochs(mx).has(response.epoch)) throw cannotReachPeer();
+    if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
+      throw cannotReachPeer();
     return { runtime, hello: response, clockOffset };
   };
 
