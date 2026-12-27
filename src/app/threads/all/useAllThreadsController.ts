@@ -228,6 +228,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
           ),
     [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
   );
+  const withinDays = nativeIOS
+    ? filterState.time?.kind === 'within'
+      ? filterState.time.days
+      : null
+    : undefined;
   // Room scope and iOS recent ranges can filter live cards without the catalogue.
   // Other cold filters and sort orders may depend on history or encrypted evidence not loaded yet.
   const showLiveWhileRestoring =
@@ -238,7 +243,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         !hasActiveThreadFilters({
           ...filterState,
           scope: {},
-          time: nativeIOS && filterState.time?.kind === 'within' ? undefined : filterState.time,
+          time: typeof withinDays === 'number' ? undefined : filterState.time,
         })));
   const checkpoint = useAllThreadsCheckpoint({
     mx,
@@ -257,11 +262,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     searchRoomIds:
       !outsideView && needsEncryptedThreadEvidence(filterState) ? allowedRoomIds : undefined,
   });
-  const withinDays = nativeIOS
-    ? filterState.time?.kind === 'within'
-      ? filterState.time.days
-      : null
-    : undefined;
   const threadListsSettled = useJoinedRoomThreadLists(
     true,
     orderedRoomIds,

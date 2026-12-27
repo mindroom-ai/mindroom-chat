@@ -155,6 +155,7 @@ type RoomThreadListLoad = {
   consumers: Set<ListConsumer>;
   promise: Promise<void>;
   wake: () => void;
+  firstPagePending: boolean;
   pageWait?: AbortController;
   paging: boolean;
   updates: Set<() => void>;
@@ -163,7 +164,8 @@ type RoomThreadListLoad = {
 
 const roomThreadListLoads = new WeakMap<Room, RoomThreadListLoad>();
 const listRevisions = new WeakMap<Room, number>();
-const lastFullPageActivity = new WeakMap<EventTimeline, number>();
+type PageActivity = { ts: number; roomTimeline: WeakRef<EventTimeline> };
+const lastFullPage = new WeakMap<EventTimeline, PageActivity | undefined>();
 
 const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
   if (roots.length < limit) return;
@@ -171,21 +173,22 @@ const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
   for (const root of roots) {
     const bundle = root.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
       { latest_event?: IEvent; 'io.mindroom.latest_reply'?: IEvent } | undefined;
+    let activity = 0;
     for (const event of [root, bundle?.latest_event, bundle?.['io.mindroom.latest_reply']]) {
-      if (event) newest = Math.max(newest, getBundledEditActivityTs(event));
+      if (event) activity = Math.max(activity, getBundledEditActivityTs(event));
     }
+    if (!activity) return;
+    newest = Math.max(newest, activity);
   }
   return newest || undefined;
 };
 
-const settleCoveredConsumers = (load: RoomThreadListLoad, timeline: EventTimeline) => {
-  const newest = lastFullPageActivity.get(timeline);
-  if (newest === undefined) return;
-  // Tuwunel orders by ingestion, not event time. A full old page is a heuristic:
-  // Late or redacted replies, clock skew, or edits (which don't move threads) can hide recent rows behind it.
-  load.consumers.forEach(({ cutoff, covered }) => {
-    if (cutoff !== undefined && newest < cutoff) covered?.();
-  });
+const committedPageActivity = (room: Room) => {
+  const timeline = getAllThreadsLiveTimeline(room);
+  const page = timeline && lastFullPage.get(timeline);
+  // A sync gap replaces the room timeline, but not the /threads timeline.
+  // Tuwunel orders by ingestion, so even a full old page is only an activity heuristic.
+  return page && page.roomTimeline.deref() === room.getLiveTimeline() ? page.ts : Infinity;
 };
 
 /** Before the first page, the room knows only what sync and the cache showed. */
@@ -263,7 +266,7 @@ const waitBeforePage = async (load: RoomThreadListLoad) => {
   load.pageWait = undefined;
 };
 
-const reportToConsumers = (load: RoomThreadListLoad) => {
+const reportToConsumers = (room: Room, load: RoomThreadListLoad) => {
   load.consumers.forEach(({ progress }) => {
     if (!progress) return;
     try {
@@ -271,6 +274,10 @@ const reportToConsumers = (load: RoomThreadListLoad) => {
     } catch (err) {
       console.warn('[threadList] progress listener failed:', err);
     }
+  });
+  const activity = committedPageActivity(room);
+  load.consumers.forEach(({ cutoff, covered }) => {
+    if (cutoff !== undefined && activity < cutoff) covered?.();
   });
 };
 
@@ -321,8 +328,7 @@ export const hasCompleteServerThreadList = (room: Room) =>
 const loadRoomThreadsOnce = async (
   room: Room,
   load: RoomThreadListLoad,
-  retry: ThreadListRetry,
-  resume: boolean
+  retry: ThreadListRetry
 ): Promise<void> => {
   const shouldContinue = () => load.consumers.size > 0;
   try {
@@ -332,25 +338,26 @@ const loadRoomThreadsOnce = async (
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
     const allThreadsLiveTimeline = getAllThreadsLiveTimeline(room);
-    // Undefined means the callback didn't run; null means it reported an unusable page.
-    let pendingPageActivity: number | null | undefined;
-    const onThreadListPage = (roots: readonly Partial<IEvent>[], limit: number) => {
-      pendingPageActivity = fullPageActivity(roots, limit) ?? null;
+    // Undefined means no callback; null means the callback reported an unusable page.
+    let pendingPage: PageActivity | null | undefined;
+    const startPage = () => {
+      pendingPage = undefined;
+      const roomTimeline = room.getLiveTimeline?.();
+      return (roots: readonly Partial<IEvent>[], limit: number) => {
+        const ts = fullPageActivity(roots, limit);
+        pendingPage = ts && roomTimeline ? { ts, roomTimeline: new WeakRef(roomTimeline) } : null;
+      };
     };
     const pageArrived = () => {
-      if (allThreadsLiveTimeline && pendingPageActivity !== undefined) {
-        if (pendingPageActivity === null) lastFullPageActivity.delete(allThreadsLiveTimeline);
-        else lastFullPageActivity.set(allThreadsLiveTimeline, pendingPageActivity);
-      }
-      pendingPageActivity = undefined;
+      if (allThreadsLiveTimeline && pendingPage !== undefined)
+        lastFullPage.set(allThreadsLiveTimeline, pendingPage ?? undefined);
       recordListPage(room);
     };
-    while (!resume || !roomThreadListHasFirstPage(room)) {
+    while (load.firstPagePending) {
       try {
-        pendingPageActivity = undefined;
-        await room.fetchRoomThreads(onThreadListPage);
+        await room.fetchRoomThreads(startPage());
         pageArrived();
-        break;
+        load.firstPagePending = false;
       } catch (err) {
         const retrying = retry.after(err, null);
         if (!retrying) {
@@ -360,34 +367,31 @@ const loadRoomThreadsOnce = async (
         if (!(await retrying)) return;
       }
     }
-    reportToConsumers(load);
+    reportToConsumers(room, load);
 
     if (!Thread.hasServerSideListSupport) return;
 
     if (!allThreadsLiveTimeline) return;
 
     for (;;) {
-      settleCoveredConsumers(load, allThreadsLiveTimeline);
       if (!shouldContinue()) return;
       const currentToken = allThreadsLiveTimeline.getPaginationToken(Direction.Backward);
       if (currentToken === null) return;
 
       // Page one stays immediate. Let each older page take its turn after paint and gestures.
       if (typeof window !== 'undefined') await waitBeforePage(load);
-      settleCoveredConsumers(load, allThreadsLiveTimeline);
       if (!shouldContinue()) return;
 
       let hasMore: boolean;
       try {
         load.paging = true;
         try {
-          pendingPageActivity = undefined;
           hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
             backwards: true,
-            onThreadListPage,
+            onThreadListPage: startPage(),
           });
           pageArrived();
-          reportToConsumers(load);
+          reportToConsumers(room, load);
         } finally {
           load.paging = false;
         }
@@ -416,13 +420,21 @@ export const loadRoomThreads = (
   if (signal?.aborted) return Promise.resolve();
 
   let load = roomThreadListLoads.get(room);
+  if (
+    resume &&
+    cutoff !== undefined &&
+    !load?.firstPagePending &&
+    committedPageActivity(room) < cutoff
+  )
+    return Promise.resolve();
   if (!load) {
     const consumers = new Set<ListConsumer>();
     const retry = createThreadListRetry(room, () => consumers.size > 0);
     const activeLoad: RoomThreadListLoad = {
       consumers,
-      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry, resume)),
+      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry)),
       wake: retry.wake,
+      firstPagePending: !resume || !roomThreadListHasFirstPage(room),
       paging: false,
       updates: new Set(),
     };

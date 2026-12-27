@@ -199,7 +199,7 @@ describe('room thread list pages', () => {
       pages
     );
   });
-  it('uses a whole wire page, not a single old root, an empty page, or a stale reply summary', async () => {
+  it('requires a full page of known old rows, including bundled replies', async () => {
     const cutoff = 400_000;
     const { room, requests } = serve(undefined, undefined, (roots, start) => {
       if (start === 30) return [];
@@ -219,19 +219,24 @@ describe('room thread list pages', () => {
           };
         });
       }
+      if (start === 120) {
+        return roots.map((root, i) =>
+          i === 15 ? { ...old(root), origin_server_ts: undefined } : old(root)
+        );
+      }
       return roots;
     });
     const tokens = () =>
       requests.filter(({ include }) => include === 'all').map(({ from }) => from);
     await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
 
-    expect(tokens()).toEqual([null, '30', '60', '90', '120']);
+    expect(tokens()).toEqual([null, '30', '60', '90', '120', '150']);
     expect(roomThreadListIsComplete(room)).toBe(false);
     expect(roomThreadListIsListed(room)).toBe(false);
     expect(hasCompleteServerThreadList(room)).toBe(false);
 
     await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
-    expect(tokens()).toEqual([null, '30', '60', '90', '120']);
+    expect(tokens()).toEqual([null, '30', '60', '90', '120', '150']);
     await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 350_000 });
     expect(tokens()).toEqual([null, '30', '60', '90', '120', '150', '180']);
     expect(roomThreadListIsListed(room)).toBe(false);
@@ -295,6 +300,58 @@ describe('room thread list pages', () => {
     expect(all.every(({ open }) => open === 1)).toBe(true);
   });
 
+  it('waits for a non-resuming first page even when the committed page covers the cutoff', async () => {
+    const { room, requests } = serve();
+    const cutoff = 510_000;
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+
+    let finishFirstPage!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishFirstPage = resolve;
+    });
+    const firstPage = vi.spyOn(room, 'fetchRoomThreads').mockReturnValueOnce(pending);
+    const refresh = loadRoomThreads(room, undefined, undefined, { resume: false, cutoff });
+    const recent = loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+    const settled = vi.fn();
+    void recent.then(settled);
+    await vi.waitFor(() => expect(firstPage).toHaveBeenCalledOnce());
+    expect(settled).not.toHaveBeenCalled();
+    finishFirstPage();
+    await Promise.all([refresh, recent]);
+    expect(firstPage).toHaveBeenCalledOnce();
+    expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual([
+      null,
+    ]);
+  });
+
+  it.each(['list reset', 'sync gap', 'in-flight sync gap'])(
+    'does not reuse coverage across a %s',
+    async (reset) => {
+      if (reset === 'in-flight sync gap') {
+        const { room, requests } = serve((listedRoom) => {
+          if (requests.at(-1)?.from === '30') listedRoom.resetLiveTimeline('sync-back', null);
+        });
+        await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 480_000 });
+        expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual(
+          [null, '30', '60']
+        );
+        return;
+      }
+      const { room, requests } = serve();
+      const range = { resume: true, cutoff: 510_000 };
+      await loadRoomThreads(room, undefined, undefined, range);
+
+      const set = room.threadsTimelineSets[0]!;
+      if (reset === 'list reset') set.resetLiveTimeline('30');
+      else room.resetLiveTimeline('sync-back', null);
+      await loadRoomThreads(room, undefined, undefined, range);
+      expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual([
+        null,
+        '30',
+      ]);
+    }
+  );
+
   describe('a read that stops before the end', () => {
     /** The room list's pages in order, each once: `null` is the first page. */
     const PAGES = Array.from({ length: Math.ceil(THREADS / 30) }, (_, page) =>
@@ -341,6 +398,25 @@ describe('room thread list pages', () => {
     });
     afterEach(() => {
       vi.useRealTimers();
+    });
+
+    it('settles a bounded caller that joins while an older shared page is in flight', async () => {
+      const { room, requests } = serve();
+      const anyTime = watch(loadRoomThreads(room));
+      await runClockUntil(() => roomPages(requests).includes('30'), 100, 1);
+      expect(roomPages(requests)).toEqual([null, '30']);
+
+      const recent = watch(
+        loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 510_000 })
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect.soft(recent).toEqual({ settled: true });
+      expect(anyTime.settled).toBe(false);
+      expect(roomPages(requests)).toEqual([null, '30']);
+      await runClockUntil(() => anyTime.settled, 2_000);
+      expect(anyTime).toEqual({ settled: true });
+      expect(roomThreadListIsComplete(room)).toBe(true);
+      expect(roomPages(requests)).toEqual(PAGES);
     });
 
     it('widens the bounded range without duplicating an in-flight unbounded page', async () => {
