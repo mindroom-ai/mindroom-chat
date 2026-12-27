@@ -2020,6 +2020,24 @@
       "mismatch": "Der Homeserver listet einen anderen Schlüssel für dieses Gerät.",
       "exportFailed": "Die Raumschlüssel konnten nicht exportiert werden. Versuche es erneut."
     },
+    "matrixAccount": {
+      "title": "Mein Matrix-Konto verbinden",
+      "accountTitle": "Matrix-Konto",
+      "description": "Agenten mit dem Matrix-Tool können in deinem Namen Nachrichten lesen und senden, wenn du sie darum bittest.",
+      "unavailable": "Die Matrix-Anmeldung ist auf diesem Server nicht verfügbar.",
+      "checkFailed": "Deine Matrix-Verbindung konnte nicht überprüft werden.",
+      "updateFailed": "Deine Matrix-Verbindung konnte nicht aktualisiert werden.",
+      "reconnect": "Erneut verbinden",
+      "expired": "Deine Matrix-Anmeldung ist abgelaufen.",
+      "disconnectTitle": "Dein Matrix-Konto trennen?",
+      "disconnectDescription": "MindRoom löscht deine gespeicherte Matrix-Anmeldung.",
+      "expires": "Code gültig bis:",
+      "instructions": "Kopiere den Code und öffne dann die Matrix-Anmeldung.",
+      "copyFailed": "Kopiere den Code manuell.",
+      "open": "Matrix-Anmeldung öffnen",
+      "unavailableLink": "Browser-Link nicht verfügbar",
+      "waiting": "Warten auf die Anmeldung…"
+    },
     "connectionsHost": {
       "saveServer": "Wähle einen vertrauenswürdigen MindRoom-Server und speichere ihn für dieses Konto auf diesem Gerät, bevor du Verbindungen verwaltest.",
       "chooseServer": "Wähle einen MindRoom-Server, um seine Verbindungen zu verwalten.",

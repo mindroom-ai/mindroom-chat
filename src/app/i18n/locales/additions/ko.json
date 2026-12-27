@@ -1990,6 +1990,24 @@
       "mismatch": "홈 서버에 이 기기의 다른 키가 등록되어 있습니다.",
       "exportFailed": "대화방 키를 내보낼 수 없습니다. 다시 시도해 주세요."
     },
+    "matrixAccount": {
+      "title": "내 Matrix 계정 연결",
+      "accountTitle": "Matrix 계정",
+      "description": "Matrix 도구가 있는 에이전트는 요청을 받으면 나를 대신해 메시지를 읽고 보낼 수 있습니다.",
+      "unavailable": "이 서버에서는 Matrix에 로그인할 수 없습니다.",
+      "checkFailed": "Matrix 연결을 확인하지 못했습니다.",
+      "updateFailed": "Matrix 연결을 갱신하지 못했습니다.",
+      "reconnect": "다시 연결",
+      "expired": "Matrix 로그인이 만료되었습니다.",
+      "disconnectTitle": "Matrix 계정 연결을 해제할까요?",
+      "disconnectDescription": "MindRoom이 저장된 Matrix 로그인 정보를 삭제합니다.",
+      "expires": "코드 만료 시간:",
+      "instructions": "코드를 복사한 다음 Matrix 로그인 페이지를 여세요.",
+      "copyFailed": "코드를 직접 복사하세요.",
+      "open": "Matrix 로그인 페이지 열기",
+      "unavailableLink": "브라우저 링크를 사용할 수 없습니다",
+      "waiting": "로그인을 기다리는 중…"
+    },
     "connectionsHost": {
       "saveServer": "연결을 관리하기 전에 이 기기에서 이 계정에 사용할 신뢰할 수 있는 MindRoom 서버를 선택하고 저장하세요.",
       "chooseServer": "연결을 관리할 MindRoom 서버를 선택하세요.",

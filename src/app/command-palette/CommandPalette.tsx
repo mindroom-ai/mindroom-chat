@@ -439,7 +439,11 @@ export function CommandPalette({
       getCommandPaletteSectionLimit('messages', tab),
       !cursor.interacted || (!snapshot.settled && !(messagesFirst && orders.threads?.length))
     );
-    const nothingElse = complete && !extra.some(isRelated);
+    for (const { id } of items) listed.add(id);
+    const relatedCandidates = complete
+      ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
+      : [];
+    const nothingElse = complete && !relatedCandidates.length;
     const notes = messageNotes(messages, parsed, recall, items.length, nothingElse, t);
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
       messagesFirst =
@@ -467,9 +471,7 @@ export function CommandPalette({
     if (directory && frozen) sections.push(directory);
     const related = hold(
       'related',
-      complete && (tab !== 'all' || people.status !== 'loading')
-        ? extra.filter((item) => isRelated(item) && !items.some((row) => row.id === item.id))
-        : [],
+      tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [],
       tab === 'all' ? 3 : 20
     );
     if (related.length)

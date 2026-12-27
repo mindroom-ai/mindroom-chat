@@ -2020,6 +2020,24 @@
       "mismatch": "होमसर्वर इस डिवाइस के लिए दूसरी कुंजी दिखा रहा है।",
       "exportFailed": "कमरों की कुंजियाँ एक्सपोर्ट नहीं हो सकीं। फिर से कोशिश करें।"
     },
+    "matrixAccount": {
+      "title": "मेरा Matrix खाता जोड़ें",
+      "accountTitle": "Matrix खाता",
+      "description": "आपके कहने पर Matrix टूल वाले एजेंट आपकी ओर से संदेश पढ़ और भेज सकते हैं।",
+      "unavailable": "इस सर्वर पर Matrix में साइन इन करना उपलब्ध नहीं है।",
+      "checkFailed": "आपका Matrix कनेक्शन जाँचा नहीं जा सका।",
+      "updateFailed": "आपका Matrix कनेक्शन अपडेट नहीं किया जा सका।",
+      "reconnect": "फिर से जोड़ें",
+      "expired": "आपके Matrix साइन-इन की समय-सीमा समाप्त हो गई है।",
+      "disconnectTitle": "अपना Matrix खाता डिस्कनेक्ट करें?",
+      "disconnectDescription": "MindRoom आपका सहेजा गया Matrix साइन-इन मिटा देगा।",
+      "expires": "कोड की समय-सीमा:",
+      "instructions": "कोड कॉपी करें, फिर Matrix साइन-इन खोलें।",
+      "copyFailed": "कोड को मैन्युअल रूप से कॉपी करें।",
+      "open": "Matrix साइन-इन खोलें",
+      "unavailableLink": "ब्राउज़र लिंक उपलब्ध नहीं है",
+      "waiting": "साइन-इन की प्रतीक्षा है…"
+    },
     "connectionsHost": {
       "saveServer": "कनेक्शन प्रबंधित करने से पहले इस डिवाइस पर इस खाते के लिए कोई विश्वसनीय MindRoom सर्वर चुनकर सहेजें।",
       "chooseServer": "कनेक्शन प्रबंधित करने के लिए कोई MindRoom सर्वर चुनें।",

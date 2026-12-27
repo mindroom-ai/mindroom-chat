@@ -1990,6 +1990,24 @@
       "mismatch": "主伺服器為此裝置列出了不同的金鑰。",
       "exportFailed": "無法匯出聊天室金鑰。請再試一次。"
     },
+    "matrixAccount": {
+      "title": "連結我的 Matrix 帳號",
+      "accountTitle": "Matrix 帳號",
+      "description": "當你提出請求時，具備 Matrix 工具的助理可以代你讀取和傳送訊息。",
+      "unavailable": "此伺服器不支援登入 Matrix。",
+      "checkFailed": "無法檢查你的 Matrix 連線。",
+      "updateFailed": "無法更新你的 Matrix 連線。",
+      "reconnect": "重新連結",
+      "expired": "你的 Matrix 登入已過期。",
+      "disconnectTitle": "要中斷你的 Matrix 帳號連結嗎？",
+      "disconnectDescription": "MindRoom 將刪除你儲存的 Matrix 登入資訊。",
+      "expires": "驗證碼有效期限：",
+      "instructions": "複製驗證碼，然後開啟 Matrix 登入頁面。",
+      "copyFailed": "請手動複製驗證碼。",
+      "open": "開啟 Matrix 登入頁面",
+      "unavailableLink": "瀏覽器連結無法使用",
+      "waiting": "正在等待登入…"
+    },
     "connectionsHost": {
       "saveServer": "管理連線前，請為這部裝置上的此帳戶選擇並儲存受信任的 MindRoom 伺服器。",
       "chooseServer": "選擇一部 MindRoom 伺服器來管理其連線。",

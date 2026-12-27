@@ -2020,6 +2020,24 @@
       "mismatch": "The homeserver lists a different key for this device.",
       "exportFailed": "Could not export room keys. Try again."
     },
+    "matrixAccount": {
+      "title": "Connect my Matrix account",
+      "accountTitle": "Matrix account",
+      "description": "Agents with the Matrix tool can read and send messages as you when you ask them.",
+      "unavailable": "Matrix sign-in is not available on this server.",
+      "checkFailed": "Could not check your Matrix connection.",
+      "updateFailed": "Could not update your Matrix connection.",
+      "reconnect": "Reconnect",
+      "expired": "Your Matrix sign-in expired.",
+      "disconnectTitle": "Disconnect your Matrix account?",
+      "disconnectDescription": "MindRoom will delete your saved Matrix sign-in.",
+      "expires": "Code expires:",
+      "instructions": "Copy the code, then open Matrix sign-in.",
+      "copyFailed": "Copy the code manually.",
+      "open": "Open Matrix sign-in",
+      "unavailableLink": "Browser link unavailable",
+      "waiting": "Waiting for sign-in…"
+    },
     "connectionsHost": {
       "saveServer": "Choose and save a trusted MindRoom server for this account on this device before managing connections.",
       "chooseServer": "Choose a MindRoom server to manage its connections.",

@@ -2020,6 +2020,24 @@
       "mismatch": "De homeserver vermeldt een andere sleutel voor dit apparaat.",
       "exportFailed": "Kon kamersleutels niet exporteren. Probeer het opnieuw."
     },
+    "matrixAccount": {
+      "title": "Mijn Matrix-account koppelen",
+      "accountTitle": "Matrix-account",
+      "description": "Agenten met de Matrix-tool kunnen namens je berichten lezen en versturen als je ze daarom vraagt.",
+      "unavailable": "Aanmelden bij Matrix is niet beschikbaar op deze server.",
+      "checkFailed": "Je Matrix-verbinding kon niet worden gecontroleerd.",
+      "updateFailed": "Je Matrix-verbinding kon niet worden bijgewerkt.",
+      "reconnect": "Opnieuw verbinden",
+      "expired": "Je Matrix-aanmelding is verlopen.",
+      "disconnectTitle": "Je Matrix-account ontkoppelen?",
+      "disconnectDescription": "MindRoom verwijdert je opgeslagen Matrix-aanmelding.",
+      "expires": "Code geldig tot:",
+      "instructions": "Kopieer de code en open de aanmeldpagina van Matrix.",
+      "copyFailed": "Kopieer de code handmatig.",
+      "open": "Aanmeldpagina van Matrix openen",
+      "unavailableLink": "Browserlink niet beschikbaar",
+      "waiting": "Wachten op aanmelding…"
+    },
     "connectionsHost": {
       "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
       "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",

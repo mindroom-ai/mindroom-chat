@@ -5,6 +5,7 @@ import { Box, Spinner, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -240,6 +241,7 @@ type ScopedProps = Pick<
 
 function ScopedConnections({ transport, ...props }: ScopedProps) {
   const { t } = useTranslation();
+  const locale = useAppLanguageCode();
   const mx = useMatrixClient();
   const openRecovery = useSetAtom(recoveryDialogAtom);
   const openSettings = useOpenSettings();
@@ -315,6 +317,36 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
         backendOrigin={transport.origin}
         request={transport.request}
         agentDevice={agentDevice}
+        matrixAccount={{
+          locale,
+          text: {
+            title: t('mindroomUi.matrixAccount.title'),
+            accountTitle: t('mindroomUi.matrixAccount.accountTitle'),
+            description: t('mindroomUi.matrixAccount.description'),
+            unavailable: t('mindroomUi.matrixAccount.unavailable'),
+            checkFailed: t('mindroomUi.matrixAccount.checkFailed'),
+            updateFailed: t('mindroomUi.matrixAccount.updateFailed'),
+            connect: t('featureUi.watch.connect'),
+            reconnect: t('mindroomUi.matrixAccount.reconnect'),
+            expired: t('mindroomUi.matrixAccount.expired'),
+            disconnect: t('featureUi.watch.disconnect'),
+            disconnectTitle: t('mindroomUi.matrixAccount.disconnectTitle'),
+            disconnectDescription: t('mindroomUi.matrixAccount.disconnectDescription'),
+            retry: t('mindroomUi.usage.retry'),
+            close: t('featureUi.desktopAccess.actions.close'),
+            expires: t('mindroomUi.matrixAccount.expires'),
+            deviceCode: {
+              instructions: t('mindroomUi.matrixAccount.instructions'),
+              copy: t('messageCodeBlock.copy'),
+              copied: t('messageCodeBlock.copied'),
+              copyFailed: t('mindroomUi.matrixAccount.copyFailed'),
+              open: t('mindroomUi.matrixAccount.open'),
+              unavailableLink: t('mindroomUi.matrixAccount.unavailableLink'),
+              waiting: t('mindroomUi.matrixAccount.waiting'),
+              cancel: t('sharedUi.kit.cancel'),
+            },
+          },
+        }}
         identity={state.identity}
         browserAction={browserFallback}
         onExternalLink={(event, url) => {

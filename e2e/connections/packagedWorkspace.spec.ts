@@ -93,3 +93,35 @@ test('turns encrypted rooms on from the packaged agent row', async ({ page }) =>
   await expect(page.getByRole('button', { name: 'Add older messages' })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Older messages added.' })).toBeVisible();
 });
+
+test('shows pending Matrix sign-in in narrow dark RTL without horizontal overflow', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto('/e2e/fixtures/connections-workspace.html?matrix=pending&dark&rtl');
+  const account = page.getByRole('group', { name: 'Connect my Matrix account' });
+  await expect(account).toBeVisible();
+  await expect(account).toHaveCSS('direction', 'rtl');
+  await expect(account).toHaveCSS('color-scheme', 'dark');
+  await expect(account.getByText('PINE-MOTH', { exact: true })).toHaveCSS('direction', 'ltr');
+  await expect(account.getByRole('link', { name: 'Open Matrix sign-in' })).toHaveAttribute(
+    'href',
+    'https://signin.willow.example/activate?code=PINE-MOTH'
+  );
+  expect(await account.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+    true
+  );
+  await account.getByRole('button', { name: 'Cancel' }).click();
+  await expect(account.getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
+});
+
+test('uses the Matrix account heading for connected and expired sign-ins', async ({ page }) => {
+  const account = page.getByRole('group', { name: 'Matrix account', exact: true });
+  await page.goto('/e2e/fixtures/connections-workspace.html?matrix=connected');
+  await expect(account.getByText('@river:willow.example', { exact: true })).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+
+  await page.goto('/e2e/fixtures/connections-workspace.html?matrix=reconnect');
+  await expect(account.getByText('Your Matrix sign-in expired.')).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
+});

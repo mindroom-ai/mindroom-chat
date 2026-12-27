@@ -2093,6 +2093,7 @@ it.each(['messages', 'all'] as const)(
     const items = [{ ...messageHit(1), related: true }];
     const props = { initialTab, useRecall: () => ({ items: [] }) };
     setMessages({ status: 'done' });
+    setPeople({ status: 'loading' });
     const view = renderPalette(props);
     await type(view, 'walrus');
     const notes = () => view.root.findAllByProps({ 'data-note': 'messages-note' }).map(textOf);
@@ -2100,7 +2101,6 @@ it.each(['messages', 'all'] as const)(
     const find = () =>
       act(async () => view.update(paletteElement({ ...props, useRecall: () => ({ items }) })));
     // All shows Related only once the people search has answered.
-    setPeople({ status: 'loading' });
     await find();
     expect(notes()).toEqual([]);
     setPeople({ status: 'done' });
@@ -2242,7 +2242,8 @@ const historyTitle = (n: number, summaryText: string) => {
 
 const paletteHistory = (
   titles: ReturnType<typeof historyTitle>[],
-  replies: ReturnType<typeof downloadedHit>[] = []
+  replies: ReturnType<typeof downloadedHit>[] = [],
+  meaning: (ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>)[] = []
 ) => {
   const index = new RecallIndex();
   type Hit = ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>;
@@ -2264,9 +2265,14 @@ const paletteHistory = (
   add([...titles, ...replies]);
   const search = (query: RecallQuery, enabled: boolean, titlesOnly: boolean) => ({
     items: enabled
-      ? index
-          .search(query, titlesOnly)
-          .map((recallRank) => ({ ...rows.get(recallRank.key)!, recallRank }))
+      ? [
+          ...index
+            .search(query, titlesOnly)
+            .map((recallRank) => ({ ...rows.get(recallRank.key)!, recallRank })),
+          ...(query.text && !query.strict && !titlesOnly
+            ? meaning.map((row) => ({ ...row, related: true }))
+            : []),
+        ]
       : [],
     ready: true,
   });
@@ -2301,14 +2307,15 @@ const chooseHistoryRow = async (
 };
 
 it.each(['camera configuration', 'configuration camera'])(
-  'finds the title ahead of crowded message results on All and on Threads for %s',
+  'finds the title once and spills a close match into Related on All for %s',
   async (query) => {
     const title = historyTitle(1, 'Cam conf sheet');
     const replies = Array.from({ length: 52 }, (_, n) => ({
       ...downloadedHit(n),
       snippet: `Camera ${n} is waiting for configuration.`,
     }));
-    const useRecall = paletteHistory([title], replies);
+    const close = replies.at(-4)!;
+    const useRecall = paletteHistory([title], replies, [title, close]);
     setMessages({ status: 'done' });
     const all = renderPalette({ useRecall });
     await type(all, query);
@@ -2320,6 +2327,7 @@ it.each(['camera configuration', 'configuration camera'])(
         .reverse()
         .map(({ id }) => id),
       'search-page',
+      close.id,
     ]);
     await press(all, 'Enter');
     expect(title.openRecall).toHaveBeenCalledOnce();
@@ -2329,6 +2337,31 @@ it.each(['camera configuration', 'configuration camera'])(
     expect(optionIds(threads)).toEqual([title.id]);
   }
 );
+
+it.each([false, true])('lists a late word hit once after interaction=%s', async (interacted) => {
+  const row = downloadedHit(1);
+  const props = { useRecall: paletteHistory([], [], [row]) };
+  setMessages({ status: 'done' });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  expect(sectionOptionIds(view, 'related')).toEqual([row.id]);
+  if (interacted) await chooseHistoryRow(view, row.id, 'hover');
+  props.useRecall.add([row]);
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual(interacted ? ['search-page', row.id] : [row.id, 'search-page']);
+  expect(sectionOptionIds(view, 'related')).toEqual(interacted ? [row.id] : []);
+});
+
+it('reports no message hits when the only meaning match is already in Threads', async () => {
+  const title = historyTitle(1, 'Cam conf sheet');
+  setMessages({ status: 'done' });
+  const view = renderPalette({ useRecall: paletteHistory([title], [], [title]) });
+  await type(view, 'camera configuration');
+  expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
+  expect(view.root.findAllByProps({ 'data-note': 'messages-note' }).map(textOf)).toEqual([
+    'No results found for “camera configuration”',
+  ]);
+});
 
 it.each([
   ['"camera configuration"', 'Cam conf sheet', 'none'],

@@ -2050,6 +2050,24 @@
       "mismatch": "Il server di appartenenza indica una chiave diversa per questo dispositivo.",
       "exportFailed": "Impossibile esportare le chiavi delle stanze. Riprova."
     },
+    "matrixAccount": {
+      "title": "Collega il mio account Matrix",
+      "accountTitle": "Account Matrix",
+      "description": "Gli agenti con lo strumento Matrix possono leggere e inviare messaggi a tuo nome quando glielo chiedi.",
+      "unavailable": "L’accesso a Matrix non è disponibile su questo server.",
+      "checkFailed": "Impossibile verificare il collegamento a Matrix.",
+      "updateFailed": "Impossibile aggiornare il collegamento a Matrix.",
+      "reconnect": "Ricollega",
+      "expired": "L’accesso a Matrix è scaduto.",
+      "disconnectTitle": "Scollegare il tuo account Matrix?",
+      "disconnectDescription": "MindRoom eliminerà l’accesso a Matrix salvato.",
+      "expires": "Il codice scade il:",
+      "instructions": "Copia il codice, poi apri la pagina di accesso a Matrix.",
+      "copyFailed": "Copia il codice manualmente.",
+      "open": "Apri la pagina di accesso a Matrix",
+      "unavailableLink": "Link non disponibile",
+      "waiting": "In attesa dell’accesso…"
+    },
     "connectionsHost": {
       "saveServer": "Scegli e salva un server MindRoom attendibile per questo account su questo dispositivo prima di gestire le connessioni.",
       "chooseServer": "Scegli un server MindRoom per gestire le sue connessioni.",

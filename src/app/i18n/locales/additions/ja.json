@@ -1990,6 +1990,24 @@
       "mismatch": "ホームサーバーにはこのデバイスの異なる鍵が登録されています。",
       "exportFailed": "ルームの鍵をエクスポートできませんでした。もう一度お試しください。"
     },
+    "matrixAccount": {
+      "title": "自分の Matrix アカウントを接続",
+      "accountTitle": "Matrix アカウント",
+      "description": "Matrix ツールを持つエージェントは、あなたが頼んだときに、あなたに代わってメッセージを読んだり送信したりできます。",
+      "unavailable": "このサーバーでは Matrix にサインインできません。",
+      "checkFailed": "Matrix の接続を確認できませんでした。",
+      "updateFailed": "Matrix の接続を更新できませんでした。",
+      "reconnect": "再接続",
+      "expired": "Matrix のサインインの有効期限が切れました。",
+      "disconnectTitle": "Matrix アカウントの接続を解除しますか？",
+      "disconnectDescription": "MindRoom に保存された Matrix のサインイン情報が削除されます。",
+      "expires": "コードの有効期限：",
+      "instructions": "コードをコピーしてから、Matrix のサインインページを開いてください。",
+      "copyFailed": "コードを手動でコピーしてください。",
+      "open": "Matrix のサインインページを開く",
+      "unavailableLink": "ブラウザー用リンクは利用できません",
+      "waiting": "サインインを待っています…"
+    },
     "connectionsHost": {
       "saveServer": "接続を管理する前に、このデバイスでこのアカウントに使用する信頼できる MindRoom サーバーを選んで保存してください。",
       "chooseServer": "接続を管理する MindRoom サーバーを選択してください。",

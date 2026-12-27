@@ -86,20 +86,23 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     const terms = new Set(parsed.terms.map(({ exact }) => exact.trim()));
     const cache = new WeakMap<
       RecallEntry,
-      { tier: number; preview: (start: number) => ReturnType<typeof excerpt> }
+      { tier: number; preview: (start: number, byMeaning: boolean) => ReturnType<typeof excerpt> }
     >();
     return (entry: RecallEntry) => {
       const cached = cache.get(entry);
       if (cached) return cached;
       const title = entry.kind === 'title';
       const tier = recallTextTier(parsed, entry.text, title);
-      let last: { start: number; value: ReturnType<typeof excerpt> } | undefined;
-      const preview = (start: number) => {
-        if (last?.start === start) return last.value;
+      const last = new Map<boolean, { start: number; value: ReturnType<typeof excerpt> }>();
+      const preview = (start: number, byMeaning: boolean) => {
+        const previous = last.get(byMeaning);
+        if (previous?.start === start) return previous.value;
         const part = splitRecallText(entry.text).find((part) => part.start === start);
         const text = entry.text.slice(start, part?.end);
-        const row = excerpt(text, tier ? recallMatchRanges(text, terms, title) : [], parsed.phrase);
-        last = { start, value: row };
+        const row = byMeaning
+          ? excerpt(text, [], [])
+          : excerpt(text, recallMatchRanges(text, terms, title), parsed.phrase);
+        last.set(byMeaning, { start, value: row });
         return row;
       };
       const result = { tier, preview };
@@ -189,7 +192,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       const entry = byMeaning ? rank.entry : history.entries.get(id);
       if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
       const { tier, preview } = read(entry);
-      if (byMeaning ? tier : !tier) return [];
+      if (!byMeaning && !tier) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
       let threadRootId = entry.threadRootId;
@@ -238,7 +241,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
               kind: 'thread',
               roomId: entry.roomId,
               threadId: entry.eventId,
-              summaryText: entry.text.length <= SNIPPET_CHARS ? entry.text : preview(start).snippet,
+              summaryText:
+                entry.text.length <= SNIPPET_CHARS ? entry.text : preview(start, byMeaning).snippet,
             },
           ]
         : [
@@ -247,7 +251,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
               kind: 'message',
               threadName,
               senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
-              ...preview(start),
+              ...preview(start, byMeaning),
               timestamp: entry.timestamp,
             },
           ];

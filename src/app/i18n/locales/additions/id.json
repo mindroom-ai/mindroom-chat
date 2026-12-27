@@ -1990,6 +1990,24 @@
       "mismatch": "Server asal mencantumkan kunci yang berbeda untuk perangkat ini.",
       "exportFailed": "Kunci ruang tidak dapat diekspor. Coba lagi."
     },
+    "matrixAccount": {
+      "title": "Hubungkan akun Matrix saya",
+      "accountTitle": "Akun Matrix",
+      "description": "Agen dengan alat Matrix dapat membaca dan mengirim pesan atas nama Anda saat Anda memintanya.",
+      "unavailable": "Login Matrix tidak tersedia di server ini.",
+      "checkFailed": "Tidak dapat memeriksa koneksi Matrix Anda.",
+      "updateFailed": "Tidak dapat memperbarui koneksi Matrix Anda.",
+      "reconnect": "Hubungkan kembali",
+      "expired": "Sesi login Matrix Anda telah kedaluwarsa.",
+      "disconnectTitle": "Putuskan akun Matrix Anda?",
+      "disconnectDescription": "MindRoom akan menghapus login Matrix yang tersimpan.",
+      "expires": "Kode kedaluwarsa pada:",
+      "instructions": "Salin kode, lalu buka halaman login Matrix.",
+      "copyFailed": "Salin kode secara manual.",
+      "open": "Buka halaman login Matrix",
+      "unavailableLink": "Tautan browser tidak tersedia",
+      "waiting": "Menunggu login…"
+    },
     "connectionsHost": {
       "saveServer": "Pilih dan simpan server MindRoom tepercaya untuk akun ini di perangkat ini sebelum mengelola koneksi.",
       "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",

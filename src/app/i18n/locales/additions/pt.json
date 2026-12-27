@@ -2050,6 +2050,24 @@
       "mismatch": "O servidor de origem indica uma chave diferente para este dispositivo.",
       "exportFailed": "Não foi possível exportar as chaves das salas. Tente novamente."
     },
+    "matrixAccount": {
+      "title": "Ligar a minha conta Matrix",
+      "accountTitle": "Conta Matrix",
+      "description": "Os agentes com a ferramenta Matrix podem ler e enviar mensagens em seu nome quando lhes pedir.",
+      "unavailable": "Não é possível iniciar sessão no Matrix neste servidor.",
+      "checkFailed": "Não foi possível verificar a ligação ao Matrix.",
+      "updateFailed": "Não foi possível atualizar a ligação ao Matrix.",
+      "reconnect": "Voltar a ligar",
+      "expired": "A sua sessão no Matrix expirou.",
+      "disconnectTitle": "Desligar a sua conta Matrix?",
+      "disconnectDescription": "O MindRoom vai apagar o início de sessão guardado do Matrix.",
+      "expires": "O código expira em:",
+      "instructions": "Copie o código e abra a página de início de sessão do Matrix.",
+      "copyFailed": "Copie o código manualmente.",
+      "open": "Abrir a página de início de sessão do Matrix",
+      "unavailableLink": "Ligação indisponível",
+      "waiting": "A aguardar o início de sessão…"
+    },
     "connectionsHost": {
       "saveServer": "Escolha e guarde um servidor MindRoom de confiança para esta conta neste dispositivo antes de gerir as ligações.",
       "chooseServer": "Escolha um servidor MindRoom para gerenciar suas conexões.",
