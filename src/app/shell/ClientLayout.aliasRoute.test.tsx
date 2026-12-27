@@ -40,8 +40,6 @@ import { isReturnToRoom, RETURN_TO_ROOM_STATE } from '../routes/historyStack';
 import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 
-// The notice places are tested in ui/noticeSlots.test.tsx.
-vi.mock('../ui/noticeSlots', () => ({ NoticeSlot: () => null }));
 vi.mock('../ui/page/Page', () => ({
   Page: ({ children }: { children?: React.ReactNode }) => children,
   PageHeader: ({ children }: { children?: React.ReactNode }) => children,
