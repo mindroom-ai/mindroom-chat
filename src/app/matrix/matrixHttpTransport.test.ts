@@ -885,7 +885,10 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   expect(t.carrier.hasPeer).toBe(false); // The carrier that saw the refusal still needs a hello.
 });
 
-const admissionRefusal = (code = 'overloaded', delay = { retry_after_ms: 1_000 }) => ({
+const admissionRefusal = (
+  code = 'overloaded',
+  delay: { retry_after_ms?: number } = { retry_after_ms: 1_000 }
+) => ({
   v: 1,
   error: { code, message: 'Try later.', retryable: true, ...delay },
 });
