@@ -162,7 +162,7 @@ afterEach(() => {
 
 it.each(['room', 'thread'] as const)(
   'arbitrates revealing folded Members with an edit in the %s pane',
-  (editPane) => {
+  async (editPane) => {
     const present = vi.fn();
     const options: Options = {
       editPane,
@@ -171,12 +171,12 @@ it.each(['room', 'thread'] as const)(
     const { result, rerender, store } = mount(undefined, options);
     const openMembers = () =>
       act(() => result.current.navigator.openHref('mindroom://ui/room/panel/members'));
-    openMembers();
+    await openMembers();
     if (editPane === 'room') {
       expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
       expect(present).not.toHaveBeenCalled();
       rerender({ ...options, visiblePanel: 'members' });
-      openMembers();
+      await openMembers();
     }
     expect(store.get(destinationNoticeAtom)).toBeUndefined();
     expect(present).toHaveBeenCalledTimes(1);
