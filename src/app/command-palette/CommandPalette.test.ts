@@ -6,7 +6,11 @@ import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';
-import type { CommandPaletteMessages } from './useCommandPaletteMessages';
+import {
+  COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS,
+  type CommandPaletteMessages,
+  useSettledText,
+} from './useCommandPaletteMessages';
 import type { CommandPalettePeople } from './useCommandPalettePeople';
 
 const { matchCommandPaletteSectionCalls } = vi.hoisted(() => ({
@@ -2734,3 +2738,66 @@ it('keeps downloaded rows visible but inactive until the next query answers', as
     vi.useRealTimers();
   }
 });
+
+it.each([350, 150])(
+  'keeps rows inert when Backspace restores settled text after %i ms',
+  async (delay) => {
+    vi.useFakeTimers();
+    try {
+      const text = 'crimson spark';
+      const first = { ...downloadedHit(1), snippet: 'Paint the crimson spark' };
+      const next = { ...downloadedHit(2), snippet: 'Sketch the crimson spark' };
+      const firstAnswer = paletteHistory([], [first]);
+      const nextAnswer = paletteHistory([], [next]);
+      const openSearchPage = vi.fn();
+      let answer: typeof firstAnswer | undefined = firstAnswer;
+      const props: Partial<React.ComponentProps<typeof CommandPalette>> = {
+        initialTab: 'messages',
+        useMessages: ({ text: term }) => {
+          const settled = useSettledText(term, COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS);
+          return {
+            status: settled === term && term === text ? 'done' : 'loading',
+            items: [],
+            encryptedRooms: false,
+            openSearchPage,
+          };
+        },
+        useRecall: (...args) => answer?.(...args) ?? { items: [], ready: false, busy: true },
+      };
+      const view = renderPalette(props);
+      await type(view, text);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
+      expect(optionIds(view)).toEqual([first.id, 'search-page']);
+      answer = undefined;
+      await type(view, `${text}l`);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(delay);
+      });
+      await press(view, 'Backspace');
+      await type(view, text);
+      expect(optionIds(view)).toEqual([first.id]);
+      expect(textOf(view.root)).not.toContain('No results found');
+      expect(getInput(view).props['aria-activedescendant']).toBeUndefined();
+      await hover(view, first.id);
+      await press(view, 'ArrowDown');
+      expect(getInput(view).props['aria-activedescendant']).toBeUndefined();
+      await press(view, 'Enter');
+      await act(async () =>
+        view.root.findByProps({ role: 'option', 'data-item-id': first.id }).props.onClick()
+      );
+      expect(first.openRecall).not.toHaveBeenCalled();
+      expect(openSearchPage).not.toHaveBeenCalled();
+      answer = nextAnswer;
+      await act(async () => view.update(paletteElement(props)));
+      expect(optionIds(view)).toEqual(
+        delay < COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS ? [next.id, 'search-page'] : [next.id]
+      );
+      await press(view, 'Enter');
+      expect(next.openRecall).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);

@@ -483,12 +483,13 @@ export function CommandPalette({
     return sections;
   };
   const visibleSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
-  const visibleItems = visibleSections.flatMap((section) => section.items);
+  const items = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
-  const bridging =
-    pin && !waited && recall?.ready === false && !visibleItems.length && !!previousSections.length;
+  const canBridge = pin && recall?.ready === false && previousSections.length > 0;
+  const bridging = canBridge && items.every(({ kind }) => kind === 'search-page');
   const displayedSections = bridging ? previousSections : visibleSections;
+  const visibleItems = bridging ? [] : items;
   const rowIds = visibleItems.map((item) => item.id);
   const selectedIndex = !pin
     ? getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index)
@@ -518,6 +519,11 @@ export function CommandPalette({
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+  useEffect(() => {
+    if (!previousSections.length) return undefined;
+    const timer = setTimeout(() => setPreviousSections([]), 600);
+    return () => clearTimeout(timer);
+  }, [previousSections]);
 
   // A page's highlighted choice shows what it would do (the Theme page: the theme), taken back
   // as the highlight moves on, the page closes or the palette goes. A row that typed text finds
