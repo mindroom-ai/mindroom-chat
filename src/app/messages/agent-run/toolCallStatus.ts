@@ -10,7 +10,7 @@ import type { ActivityTone } from '../../ui/ThreadActivity';
 import type { ReasoningSegment } from './reasoningSegments';
 
 export type ToolCallState =
-  'running' | 'waiting' | 'done' | 'unresolved' | 'failed' | 'denied' | 'expired';
+  'running' | 'waiting' | 'done' | 'unresolved' | 'handedOff' | 'failed' | 'denied' | 'expired';
 
 /**
  * The message being rendered: its event ID, so its tool calls can find their approval cards, its
@@ -22,6 +22,8 @@ export type ToolCallMessage = {
   roomId?: string;
   threadId?: string;
   sender?: string;
+  /** Scope of the original trusted timeline event, never the open thread or a copy's scope. */
+  jobScope?: { eventId: string; roomId: string; sender: string; threadId?: string };
   passive?: boolean;
   passiveApprovals?: Pick<ThreadApprovals, 'records' | 'now'>;
 };
@@ -131,6 +133,7 @@ export const TOOL_STATE_TITLE = {
   waiting: 'mindroomUi.messages.mindroomHtmlBlocks.toolCallsWaiting',
   done: 'mindroomUi.messages.mindroomHtmlBlocks.toolCallsRan',
   unresolved: 'mindroomUi.messages.mindroomHtmlBlocks.usedToolCount',
+  handedOff: 'mindroomUi.messages.mindroomHtmlBlocks.usedToolCount',
   failed: 'mindroomUi.messages.mindroomHtmlBlocks.toolCallsRanFailed',
   denied: 'mindroomUi.messages.mindroomHtmlBlocks.toolCallsDenied',
   expired: 'mindroomUi.messages.mindroomHtmlBlocks.toolCallsExpired',
@@ -141,6 +144,7 @@ export const TOOL_STATE_ICON: Record<ToolCallState, { src: IconSrc; tone: Activi
   waiting: { src: Icons.Pause, tone: 'warning' },
   done: { src: Icons.Check, tone: 'success' },
   unresolved: { src: Icons.Terminal, tone: 'neutral' },
+  handedOff: { src: Icons.Terminal, tone: 'neutral' },
   // A call that did not complete (an error, refusal, denial, cancellation or interruption: its
   // result says which) is not the green check, nor a red alarm.
   failed: { src: Icons.Warning, tone: 'warning' },
@@ -228,9 +232,16 @@ export const summarizeToolCalls = (
   if (count('waiting') > 0) return { state: 'waiting', count: count('waiting'), failed, names };
   // Failed calls and calls left without a result still ran, but only real failures count as such.
   const unresolved = count('unresolved');
-  const ran = count('done') + count('failed') + unresolved;
+  const handedOff = count('handedOff');
+  const ran = count('done') + count('failed') + unresolved + handedOff;
   if (failed) return { state: 'failed', count: ran, failed, names };
-  if (ran > 0) return { state: unresolved > 0 ? 'unresolved' : 'done', count: ran, names };
+  if (ran > 0) {
+    return {
+      state: unresolved ? 'unresolved' : handedOff ? 'handedOff' : 'done',
+      count: ran,
+      names,
+    };
+  }
   return count('denied') > 0
     ? { state: 'denied', count: count('denied'), names }
     : { state: 'expired', count: count('expired'), names };

@@ -414,3 +414,43 @@ test('a streaming reply shows the thought it writes only in an open bulb', async
   await expect(thoughtLabels).toHaveCount(2);
   await expect(thought).toBeVisible();
 });
+
+test('opens a handed-off tool with the keyboard and keeps focus on its disclosure', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const scene = await startAgentThread(page, 'handoff', 'Run the demonstration.');
+  const demo = { name: 'demo', args: '', result: '' };
+  await scene.reply({
+    ...agentReply(['The demonstration is still going.', marker(demo, 1)], [demo]),
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.tool_trace': {
+      version: 2,
+      events: [
+        { type: 'tool_call_completed', tool_name: 'demo', background_job_id: '0123456789abcdef' },
+      ],
+    },
+  });
+  await scene.open();
+  const reply = replyWith(page, 'The demonstration is still going.');
+  const cog = reply.locator('[data-tool-calls-fold] > button');
+  await expect(cog).toHaveText('1', { timeout: 60_000 });
+  await expect(reply.locator('[data-tool-calls-fold]')).toHaveAttribute('data-state', 'handedOff');
+  await cog.focus();
+  await page.keyboard.press('Enter');
+  const run = toolRows(reply).filter({ hasText: 'Used 1 tool' });
+  await run.focus();
+  await page.keyboard.press('Enter');
+  await expect(run).toBeFocused();
+  await page.keyboard.press('Tab');
+  const inspect = reply.getByRole('button', { name: 'Continued in background' });
+  await expect(inspect).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(inspect).toHaveAttribute('aria-expanded', 'true');
+  await expect(inspect).toBeFocused();
+  await expect(reply.locator('[data-shell-job-details]')).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(inspect).toBeFocused();
+  await expect(inspect).toHaveAttribute('aria-expanded', 'false');
+  await expect(reply.locator('[data-shell-job-details]')).toBeHidden();
+});

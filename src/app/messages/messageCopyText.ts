@@ -15,6 +15,7 @@ import {
 import {
   getContentToolTraceEvents,
   isToolTraceV2,
+  toolHandoffJobId,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
 import { hasReplyEnded } from '../matrix/protocol/compactions';
@@ -246,7 +247,8 @@ const formatToolCallMarkdown = (
 ): string[] => {
   const toolName = asTraceText(event?.tool_name) ?? toolRef.toolName;
   const argsPreview = asTraceCodeText(event?.args_preview);
-  const resultPreview = asTraceCodeText(event?.result_preview);
+  const handedOff = toolHandoffJobId(event) !== undefined;
+  const resultPreview = handedOff ? undefined : asTraceCodeText(event?.result_preview);
   const traceType = asTraceText(event?.type);
 
   const notes: string[] = [];
@@ -256,8 +258,9 @@ const formatToolCallMarkdown = (
   ) {
     notes.push(replyEnded ? 'no result in this reply' : 'running');
   }
+  if (handedOff) notes.push('continued in background');
   if (!event) notes.push('details unavailable');
-  if (event?.truncated === true) notes.push('preview truncated');
+  if (!handedOff && event?.truncated === true) notes.push('preview truncated');
 
   const heading = `**${MINDROOM_TOOL_REF_ICON} Tool call ${toolRef.index}${
     notes.length > 0 ? ` (${notes.join(', ')})` : ''

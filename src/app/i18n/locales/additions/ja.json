@@ -2443,6 +2443,10 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "バックグラウンドで続行",
+      "shellJobStatus": "シェルジョブ: {{status}}",
+      "shellJobUnavailable": "シェルジョブの詳細を取得できません。",
+      "shellJobPreviewTruncated": "シェルジョブの出力プレビューは一部省略されています。",
       "resumed": "再開",
       "jobAge": "ジョブ経過",
       "turnElapsed": "このターン",

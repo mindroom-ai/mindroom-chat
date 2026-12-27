@@ -2561,6 +2561,10 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Proseguito in background",
+      "shellJobStatus": "Attività della shell: {{status}}",
+      "shellJobUnavailable": "Dettagli dell’attività della shell non disponibili.",
+      "shellJobPreviewTruncated": "L’anteprima dell’output dell’attività della shell è stata troncata.",
       "resumed": "Ripreso",
       "jobAge": "Età dell’attività",
       "turnElapsed": "Questo turno",

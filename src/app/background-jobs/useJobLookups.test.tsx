@@ -14,6 +14,7 @@ import {
 } from '../matrix/protocol/longText';
 import { getLiveReplyStore, LiveReplyStore } from '../messages/live/liveReplyStore';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
+import handoff from '../messages/__fixtures__/nested-tool-handoff.json';
 import { indexJobToolCalls, useJobLookups } from './useJobLookups';
 
 const mx = vi.hoisted(() => ({ getUserId: () => '@me:example.org' }));
@@ -166,6 +167,16 @@ it("takes each job's call from its own agent's reply in its own thread, also one
     ],
   });
   expect(calls(twice, [toolJob('job_a', '$a')])).toEqual({});
+});
+
+it('does not index a handed-off nested call as the job bar’s current tool', () => {
+  const events = handoff.trace.events.map((event) => ({ ...event, tool_call_id: 'call_1' }));
+  const room = roomOf({
+    $a: [message('$a', AGENT, { 'io.mindroom.tool_trace': { version: 2, events } })],
+  });
+  expect(calls(room, [toolJob(handoff.running.job_id, '$a')])).toEqual({
+    [handoff.running.job_id]: { tool: 'shell', preview: handoff.trace.events[0]?.args_preview },
+  });
 });
 
 it('finds the call in a loaded reply however many messages came after it', () => {

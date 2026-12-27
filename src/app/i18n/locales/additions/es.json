@@ -2561,6 +2561,10 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Continuó en segundo plano",
+      "shellJobStatus": "Tarea de terminal: {{status}}",
+      "shellJobUnavailable": "Los detalles de la tarea de terminal no están disponibles.",
+      "shellJobPreviewTruncated": "La vista previa de la salida de la tarea de terminal está recortada.",
       "resumed": "Reanudado",
       "jobAge": "Edad de la tarea",
       "turnElapsed": "Este turno",

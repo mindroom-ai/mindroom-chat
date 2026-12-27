@@ -2502,6 +2502,10 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Op de achtergrond voortgezet",
+      "shellJobStatus": "Shelltaak: {{status}}",
+      "shellJobUnavailable": "Details van de shelltaak zijn niet beschikbaar.",
+      "shellJobPreviewTruncated": "Het voorbeeld van de uitvoer van de shelltaak is ingekort.",
       "resumed": "Hervat",
       "jobAge": "Taakleeftijd",
       "turnElapsed": "Deze beurt",

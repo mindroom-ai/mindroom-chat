@@ -5,6 +5,7 @@ import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfigAuthority } from '../config/useClientConfig';
+import { matrixPeerKey } from '../lib/mindroomHttp';
 import type { AgentServer } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
@@ -61,7 +62,8 @@ const resolve = (
   computers?: ComputersConfig,
   preference: string | null = null,
   trust?: 'chosen' | 'room',
-  authority: ClientConfigAuthority = { mindroom: { computers } }
+  authority: ClientConfigAuthority = { mindroom: { computers } },
+  httpsOnly?: boolean
 ) => {
   const store = createStore();
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
@@ -77,10 +79,9 @@ const resolve = (
     getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
   } as unknown as MatrixClient;
   clients.push(mx);
-  return renderHook(
-    () => useAgentMindroomServer(mx, ROOM.roomId, AGENT, trust ? { trust } : undefined),
-    { wrapper }
-  ).result.current;
+  return renderHook(() => useAgentMindroomServer(mx, ROOM.roomId, AGENT, { trust, httpsOnly }), {
+    wrapper,
+  }).result.current;
 };
 
 beforeEach(() => {
@@ -112,6 +113,18 @@ describe('useAgentMindroomServer', () => {
         warn.mockRestore();
       }
     );
+
+    it('keeps the original agent as the Matrix target when an HTTPS-only read has only HTTP', () => {
+      state.servers = [
+        publishedServer(OTHER_AGENT, OTHER_PUBLISHED, 2),
+        advertisedServer(LOOPBACK),
+      ];
+      expect(resolve({ apiUrl: LOOPBACK }, null, 'room', undefined, true).transport).toMatchObject({
+        directOrigin: undefined,
+        hasMatrix: true,
+        key: matrixPeerKey(ROOM.roomId, AGENT),
+      });
+    });
 
     it('honours a configured trust list and personal override without configured fallback', () => {
       state.servers = [publishedServer(AGENT, DEPLOYMENT)];

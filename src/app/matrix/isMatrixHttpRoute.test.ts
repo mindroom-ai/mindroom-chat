@@ -113,3 +113,13 @@ it.each(['/api/client/codex-usage', '/api/client/codex-usage/available'])(
     expect(isMatrixHttpRoute(`${path}/extra`)).toBe(false);
   }
 );
+
+it('admits GET only for a background job read', () => {
+  const path = '/api/rooms/!room:example.test/background-jobs/0123456789abcdef';
+  expect(isMatrixHttpRoute(path)).toBe(true);
+  for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+    expect(isMatrixHttpRoute(path, method), method).toBe(false);
+  }
+  expect(isMatrixHttpRoute(`${path}/extra`)).toBe(false);
+  expect(isMatrixHttpRoute('/api/rooms/!room:example.test/background-jobs')).toBe(false);
+});

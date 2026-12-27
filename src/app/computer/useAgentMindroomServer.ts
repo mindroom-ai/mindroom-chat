@@ -83,7 +83,7 @@ export const useAgentMindroomServer = (
   mx: MatrixClient,
   roomId: string,
   agentUserId: string,
-  options?: { trust?: 'chosen' | 'room' }
+  options?: { trust?: 'chosen' | 'room'; httpsOnly?: boolean }
 ) => {
   const trust = options?.trust ?? 'chosen';
   const binding = useOpenIdBinding();
@@ -121,12 +121,13 @@ export const useAgentMindroomServer = (
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
+  const directOrigin = options?.httpsOnly && !apiUrl?.startsWith('https:') ? undefined : apiUrl;
   return {
     apiUrl: configPending ? undefined : apiUrl,
     isCurrentOrigin,
     transport: matrix
       ? mindroomTransport(mx, {
-          directOrigin: apiUrl,
+          directOrigin,
           matrix: {
             scope: 'agent',
             roomId,
@@ -136,7 +137,7 @@ export const useAgentMindroomServer = (
           },
         })
       : trust === 'room'
-        ? directMindroomTransport(mx, apiUrl)
+        ? directMindroomTransport(mx, directOrigin)
         : undefined,
     pending: binding === undefined || configPending,
   };

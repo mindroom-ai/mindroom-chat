@@ -1,7 +1,7 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
-import { MatrixEvent, MsgType } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType, RelationType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Box, Text } from 'folds';
@@ -25,6 +25,8 @@ import { RenderBody } from './RenderBody';
 import { AttachmentActions } from './AttachmentActions';
 import { hasAttachmentLink } from '../MessageCopyLinkItem';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
+import { isRecord } from '../../lib/isRecord';
+import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { AttachmentViewer } from '../viewers/AttachmentViewer';
 import { isTextPreviewableFile, isXlsxFile } from './fileTextPreview';
@@ -123,6 +125,8 @@ type RenderMessageContentProps = BodyOptions & {
   readOnly?: boolean;
   /** A timeline row can route the recommended-answer shortcut. */
   recommendationShortcut?: boolean;
+  /** Only original timeline rows may offer a shell job inspection. */
+  inspectToolJobs?: boolean;
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
@@ -180,6 +184,7 @@ function CoreMessageContent({
   hydrateLongText,
   readOnly,
   recommendationShortcut,
+  inspectToolJobs,
   passive,
   passiveApprovals,
   disableRunErrorUi,
@@ -215,16 +220,54 @@ function CoreMessageContent({
   const toolThreadId = threadId ?? mEvent?.threadRootId;
   const toolRoomId = roomId ?? mEvent?.getRoomId();
   const toolSender = mEvent?.getSender();
+  const originalRoomId = mEvent?.getRoomId();
+  const originalEventId = mEvent?.getId();
+  const inspect =
+    inspectToolJobs &&
+    fromMindroomAgent &&
+    !passive &&
+    !readOnly &&
+    originalRoomId === toolRoomId &&
+    originalEventId === toolEventId &&
+    !mEvent?.isRedacted();
+  // Unlike threadRootId, the original relation stays absent when a room reply becomes a root.
+  const relation: unknown = inspect ? mEvent?.getWireContent()['m.relates_to'] : undefined;
+  const threaded = isRecord(relation) && relation.rel_type === RelationType.Thread;
+  const originalThreadId = threaded && isEventId(relation.event_id) ? relation.event_id : undefined;
+  const scoped =
+    inspect &&
+    (!threaded || !!originalThreadId) &&
+    !(isRecord(relation) && relation.rel_type === RelationType.Replace);
   const toolCallMessage = useMemo(
     () => ({
       eventId: toolEventId,
       roomId: toolRoomId,
       threadId: toolThreadId,
       sender: toolSender,
+      jobScope:
+        scoped && originalRoomId && originalEventId && toolSender
+          ? {
+              eventId: originalEventId,
+              roomId: originalRoomId,
+              sender: toolSender,
+              threadId: originalThreadId,
+            }
+          : undefined,
       passive,
       passiveApprovals,
     }),
-    [toolEventId, toolRoomId, toolThreadId, toolSender, passive, passiveApprovals]
+    [
+      toolEventId,
+      toolRoomId,
+      toolThreadId,
+      toolSender,
+      scoped,
+      originalRoomId,
+      originalEventId,
+      originalThreadId,
+      passive,
+      passiveApprovals,
+    ]
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {

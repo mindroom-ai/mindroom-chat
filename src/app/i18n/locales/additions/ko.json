@@ -2443,6 +2443,10 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "백그라운드에서 계속됨",
+      "shellJobStatus": "셸 작업: {{status}}",
+      "shellJobUnavailable": "셸 작업 세부 정보를 볼 수 없습니다.",
+      "shellJobPreviewTruncated": "셸 작업 출력 미리보기가 잘렸습니다.",
       "resumed": "재개됨",
       "jobAge": "작업 경과",
       "turnElapsed": "이번 차례",

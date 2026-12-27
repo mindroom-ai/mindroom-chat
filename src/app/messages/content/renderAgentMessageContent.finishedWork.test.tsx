@@ -11,6 +11,8 @@ import { ClientConfigProvider, type ClientConfig } from '../../config/useClientC
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { getDefaultStore } from 'jotai';
 import { getSettings, settingsAtom } from '../../preferences/settings';
+import handoff from '../__fixtures__/nested-tool-handoff.json';
+import { liveDocsContent } from '../live/useLiveReplyContent';
 import { showToolCalls } from '../../../test/utils/showToolCalls';
 import { LIVE_REASONING_KEY, LIVE_REASONING_SEGMENTS_KEY } from '../live/useLiveReplyContent';
 import {
@@ -433,6 +435,45 @@ describe('finished agent work', () => {
       });
     });
     expect(text()).toContain('The answer.');
+  });
+
+  it('projects the same handoff from live frames and hydrated sidecar content', async () => {
+    const body = '🔧 `shell` [1]\n\n🔧 `demo` [2]';
+    const url = 'mxc://example.org/handoff';
+    render(
+      liveDocsContent({
+        md: body,
+        tools: handoff.trace.events,
+        status: 'streaming',
+        reasoning: '',
+        activity: '',
+        segments: [],
+      })
+    );
+    const run = () =>
+      renderer!.root.find(
+        (node) => node.type === 'button' && textOf(node).startsWith('Used 2 tools')
+      );
+    act(() => {
+      run().props.onClick();
+    });
+    expect(text()).toContain('Continued in background');
+    sidecarHydrations.set(url, {
+      ...reply(undefined, `${marker('shell', 1)}${marker('demo', 2)}`),
+      body,
+      'io.mindroom.tool_trace': handoff.trace,
+    });
+    await act(async () => {
+      render({
+        msgtype: 'm.file',
+        body: 'Response preview',
+        url,
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+    });
+    expect(run().props['aria-expanded']).toBe(true);
+    expect(text()).toContain('Continued in background');
+    expect(text()).not.toContain('No result in this reply');
   });
 
   it('folds the work while the cog hides the tool calls', () => {

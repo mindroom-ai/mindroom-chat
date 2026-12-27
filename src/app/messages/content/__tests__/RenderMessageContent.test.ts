@@ -611,3 +611,61 @@ describe('RenderMessageContent', () => {
     renderer.unmount();
   });
 });
+
+it.each([
+  [
+    'original thread',
+    AGENT,
+    { rel_type: 'm.thread', event_id: '$real-thread' },
+    {},
+    '$real-thread',
+  ],
+  ['room-level root', AGENT, undefined, {}, undefined],
+  ['passive', AGENT, undefined, { passive: true }, false],
+  ['read-only', AGENT, undefined, { readOnly: true }, false],
+  ['another surface', AGENT, undefined, { inspectToolJobs: false }, false],
+  ['untrusted', HUMAN, undefined, {}, false],
+  ['no event', undefined, undefined, {}, false],
+  ['malformed relation', AGENT, { rel_type: 'm.thread' }, {}, false],
+  ['malformed thread ID', AGENT, { rel_type: 'm.thread', event_id: '$bad id' }, {}, false],
+  ['replacement event', AGENT, { rel_type: 'm.replace', event_id: '$original' }, {}, false],
+] as const)('uses the original event scope for %s', (_name, sender, relation, props, threadId) => {
+  const mEvent =
+    sender &&
+    new MatrixEvent({
+      type: 'm.room.message',
+      room_id: '!room:example.org',
+      event_id: '$reply',
+      sender,
+      content: { msgtype: 'm.text', 'm.relates_to': relation },
+    });
+  mEvent?.setThreadId('$rendered-view');
+  function Scope() {
+    const value = React.useContext(ToolCallMessageContext);
+    return React.createElement('span', { 'data-inspect-scope': value?.jobScope });
+  }
+  renderAgentMessageContentMock.mockReturnValue(React.createElement(Scope));
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(
+      React.createElement(RenderMessageContent, {
+        mEvent,
+        inspectToolJobs: true,
+        threadId: '$rendered-view',
+        displayName: 'Sender',
+        msgType: 'm.text',
+        ts: 0,
+        getContent: (() => ({ body: 'Example' })) as <T>() => T,
+        htmlReactParserOptions: {},
+        linkifyOpts: {},
+        ...props,
+      })
+    );
+  });
+  expect(renderer.root.findByType('span').props['data-inspect-scope']).toEqual(
+    threadId === false
+      ? undefined
+      : { eventId: '$reply', roomId: '!room:example.org', sender, threadId }
+  );
+  act(() => renderer.unmount());
+});

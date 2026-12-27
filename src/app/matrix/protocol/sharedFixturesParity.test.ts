@@ -32,6 +32,10 @@ const sharedFixtures = [
     'src/app/event-store/threads/fixtures/thread-workflow-cases.json',
   ],
   ['docs/dev/thread-links-v2.json', 'src/app/matrix/protocol/__fixtures__/thread-links-v2.json'],
+  [
+    'tests/fixtures/nested-tool-handoff.json',
+    'src/app/messages/__fixtures__/nested-tool-handoff.json',
+  ],
 ] as const;
 
 const readChatFixture = (path: string) =>

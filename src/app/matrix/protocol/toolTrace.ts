@@ -12,6 +12,8 @@ export type ToolTraceEvent = {
   ended_at?: unknown;
   // The provider's ID of the call, which a secret request names (secretRequest.ts `anchor`).
   tool_call_id?: unknown;
+  // On completion, the shell job that took over observation of this nested call.
+  background_job_id?: unknown;
   // True on a completed call that did not succeed (an error, refusal, denial, cancellation or
   // interruption; its result says which).
   is_error?: unknown;
@@ -71,6 +73,17 @@ export const toolTraceCallId = (event: ToolTraceEvent | undefined): string | und
   typeof event?.tool_call_id === 'string' && event.tool_call_id !== ''
     ? event.tool_call_id
     : undefined;
+
+/** A handoff is not a result and cannot be inferred from a receipt or a started call. */
+export const toolHandoffJobId = (event: ToolTraceEvent | undefined): string | undefined => {
+  const id = event?.background_job_id;
+  return event?.type === 'tool_call_completed' &&
+    typeof id === 'string' &&
+    (id.length === 16 || id.length === 64) &&
+    !/[^0-9a-f]/.test(id)
+    ? id
+    : undefined;
+};
 
 /**
  * The tool calls a reply runs now: those its trace still shows as started. A stream that ended

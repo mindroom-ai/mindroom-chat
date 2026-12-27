@@ -2443,6 +2443,10 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "已在背景繼續",
+      "shellJobStatus": "Shell 工作：{{status}}",
+      "shellJobUnavailable": "無法取得 Shell 工作詳細資料。",
+      "shellJobPreviewTruncated": "Shell 工作輸出預覽已截斷。",
       "resumed": "已繼續",
       "jobAge": "工作歷時",
       "turnElapsed": "本輪",

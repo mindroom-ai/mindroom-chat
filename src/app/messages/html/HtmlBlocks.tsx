@@ -35,6 +35,7 @@ import {
   ToolMetadataStatus,
   getToolTraceV2Events,
   isToolTraceV2,
+  toolHandoffJobId,
   toolStartedAt,
   toolTraceCallId,
 } from '../../matrix/protocol/toolTrace';
@@ -68,6 +69,7 @@ import {
   withFailures,
 } from '../agent-run/toolCallStatus';
 import { CompactionSeamsAt, ReasoningSegmentsAt } from '../agent-run/ReasoningAnchors';
+import { ToolHandoff } from '../agent-run/ToolHandoff';
 import { normalizeToolOutput } from '../agent-run/LiveStepRow';
 import { LiveToolPreview, type LiveToolItem } from '../agent-run/LiveToolPreview';
 import { useThreadApprovals } from '../../approvals/ThreadApprovalProvider';
@@ -232,6 +234,7 @@ type LoadedToolBlock = LiveToolItem & {
   metadataStatus?: undefined;
   pending: boolean;
   result?: string;
+  handoffJobId?: string;
   /** Whether the completed call's trace entry says it did not succeed (`is_error`). */
   failed?: boolean;
 };
@@ -259,6 +262,8 @@ const buildToolRefRenderData = (
   const pending =
     traceType === 'tool_call_started' || (traceType !== 'tool_call_completed' && toolRef.pending);
   const call = { ...marker, pending, toolCallId: toolTraceCallId(eventRaw) };
+  const handoffJobId = toolHandoffJobId(eventRaw);
+  if (handoffJobId) return { ...call, handoffJobId };
   return pending
     ? {
         ...call,
@@ -328,6 +333,7 @@ function ToolRefGroupItem({
             <ApprovalArgumentFields value={parsedTool.argsPreview} parse={toToolArgumentFields} />
           </div>
         )}
+        {parsedTool.handoffJobId && <ToolHandoff jobId={parsedTool.handoffJobId} />}
         {parsedTool.result && (
           <ActivityResult text={parsedTool.result} disclosureKey={resultDisclosureKey} />
         )}
@@ -393,7 +399,10 @@ const useToolCallStates = (reply: ReplyToolCalls): ReadonlyMap<number, ToolCallS
 
   const secretMarkers = secretRequestMarkers(reply, secrets);
   const loaded = [...reply.tools.values()]
-    .filter((tool): tool is LoadedToolBlock => isLoadedTool(tool) && !secretMarkers.has(tool.index))
+    .filter(
+      (tool): tool is LoadedToolBlock =>
+        isLoadedTool(tool) && !tool.handoffJobId && !secretMarkers.has(tool.index)
+    )
     .sort((a, b) => a.index - b.index);
   const calls = loaded.map((tool) => ({
     toolName: tool.toolName,
@@ -452,6 +461,7 @@ function ToolRefGroupBlock({
   const replyStates = useToolCallStates(replyTools);
   const metadataStatus = parsedTools.find((tool) => !isLoadedTool(tool))?.metadataStatus;
   const stateOf = (tool: ToolBlockRenderData): ToolCallState => {
+    if (isLoadedTool(tool) && tool.handoffJobId) return 'handedOff';
     const state = replyStates.get(tool.index) ?? 'done';
     // An ended reply cannot report further progress, even if work continues in a job.
     return state === 'running' && replyEnded && waitingStatus === undefined ? 'unresolved' : state;
