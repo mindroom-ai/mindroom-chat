@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { Atom } from 'jotai';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { resolveDestination } from '../destinations/destinationRegistry';
 import { listenForChatUiActions } from './chatUiController';
 import { isAppWindowFocused } from '../lib/nativeShell';
 import { type ChatUiAction, readChatUiAction } from '../matrix/protocol/chatUiProtocol';
@@ -22,6 +23,8 @@ export type ChatUiActionOptions = {
   autoOpenFromHomeservers?: readonly string[];
   /** Whether the room view can carry out an action now. */
   ready: boolean;
+  /** Whether leaving the room view would lose work that is not persisted. */
+  hasUnsavedWork: () => boolean;
   perform: (action: ChatUiAction) => void;
   /** Shows the conversation an action belongs to: its thread, or the room for none. */
   navigate: (threadId: string | undefined) => void;
@@ -68,9 +71,18 @@ export const useChatUiActions = (options: ChatUiActionOptions): ChatUiActions =>
   });
   const [pending, setPending] = useState<ChatUiAction>();
 
-  const run = useCallback((action: ChatUiAction) => {
+  const run = useCallback((action: ChatUiAction, automatic = false) => {
     const current = committed.current;
     if (current.unavailable(action)) return;
+    if (
+      automatic &&
+      action.action === 'open_destination' &&
+      (!current.ready || action.threadId !== current.threadId || current.hasUnsavedWork())
+    ) {
+      const target = resolveDestination(action.destination, action.params);
+      // A live route departure cannot wait for a later render, when it might discard work.
+      if (target.ok && (target.path || target.definition.kind === 'plugin_page')) return;
+    }
     if (action.threadId !== current.threadId || !current.ready) {
       setPending(action);
       if (action.threadId !== current.threadId) current.navigate(action.threadId);
@@ -99,7 +111,7 @@ export const useChatUiActions = (options: ChatUiActionOptions): ChatUiActions =>
         room,
         threadId,
         autoOpenFromHomeservers,
-        onAction: run,
+        onAction: (action) => run(action, true),
         isForeground: isAppWindowFocused,
       }),
     [autoOpenFromHomeservers, mx, room, run, threadId]

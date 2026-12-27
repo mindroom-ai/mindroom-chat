@@ -36,6 +36,7 @@ import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useSyncEngine } from '../event-store/engine';
 import { useSettingValue } from '../preferences/useSettingValue';
@@ -629,6 +630,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
     threadId,
     list.ledger.retainRow
   );
+  const editInProgress = !!feature.editingEventId || hasPendingSaves;
+  useReportUnsavedAnswer(editInProgress);
   // Rows can be replaced by late attachment grouping while the conversation stays open.
   const [gallery, setGallery] = useViewScopedState<
     { slide: ImageSlide; attachmentKey: string } | undefined
@@ -767,7 +770,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
               aria-hidden
               style={{ height: overlay.topInset, flexShrink: 0 }}
             />
-            <TimelineEditInProgress value={!!p.feature.editingEventId || hasPendingSaves}>
+            <TimelineEditInProgress value={editInProgress}>
               {p.stickyTop}
             </TimelineEditInProgress>
           </>

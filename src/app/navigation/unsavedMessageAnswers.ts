@@ -12,7 +12,7 @@ export const createUnsavedAnswers = () => atom<readonly string[]>([]);
 const NO_ANSWERS: readonly string[] = [];
 const noAnswers = atom(() => NO_ANSWERS);
 
-/** The room's timeline and side panel share one list of owners holding unsaved answers. */
+/** The room's timeline and side panel share one list of owners holding unsaved work. */
 export const UnsavedAnswersContext = createContext<ReturnType<typeof createUnsavedAnswers> | null>(
   null
 );

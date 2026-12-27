@@ -98,7 +98,11 @@ import { useRoomComputerState } from '../computer/useRoomComputerState';
 import { useRoomAgentServers } from '../computer/useAgentServers';
 import { useRoomComputer } from '../computer/useRoomComputer';
 import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
-import { UnsavedAnswersContext, createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
+import {
+  UnsavedAnswersContext,
+  createUnsavedAnswers,
+  useUnsavedAnswers,
+} from '../navigation/unsavedMessageAnswers';
 import { useComputerShown, useConversationCanvases } from '../canvas/canvasIndex';
 import { ChatUiActionContext, useChatUiActions } from '../ui-actions/ChatUiActionProvider';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
@@ -1254,12 +1258,14 @@ function RoomContent() {
     return { offer, fill };
   }, [ownUserId, roomId, showConversation, store, threadId]);
 
+  const unsavedWork = useUnsavedAnswers();
   const uiActions = useChatUiActions({
     mx: client,
     room,
     threadId,
     autoOpenFromHomeservers: clientConfig.mindroom?.uiActions?.autoOpenFromHomeservers,
     ready: routeReady,
+    hasUnsavedWork: () => store.get(unsavedWork).length > 0,
     perform,
     navigate: showConversation,
     unavailable,

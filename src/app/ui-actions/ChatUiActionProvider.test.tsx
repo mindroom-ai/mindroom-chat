@@ -72,6 +72,7 @@ describe('Chat UI request buttons', () => {
       threadId: '$thread',
       autoOpenFromHomeservers: ['example.org'],
       ready: true,
+      hasUnsavedWork: () => false,
       perform,
       navigate,
       unavailable: () => undefined,
