@@ -140,9 +140,10 @@ const readRoomRowsPlace = (
 export type ThreadReadingPlace = { eventId: string; offset: number };
 export type ThreadReadingMemory = {
   place?: ThreadReadingPlace;
-  openTurnKeys?: ReadonlySet<string>;
+  /** Event IDs of rows in groups the reader opened. */
+  openTurnEventIds?: ReadonlySet<string>;
   /** Seed only the first timeline mount after a swipe return, not a kept-thread handoff. */
-  recalledTurnKeys?: ReadonlySet<string>;
+  recalledTurnEventIds?: ReadonlySet<string>;
   capture?: () => void;
 };
 

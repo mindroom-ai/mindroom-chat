@@ -538,10 +538,7 @@ describe('a reply above newer rows', () => {
       const replies = [event('$a', 100), event('$b', 105), event('$c', 110)];
       const reply = replies[finishedAt]!;
       edit(reply, '$finish', 120, 'completed');
-      const folds = viewThreadTurnFolds(
-        [{ key: '$turn', hiddenIds: ['$a', '$b'], count: 2 }],
-        () => false
-      );
+      const folds = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => false);
       const { result, onVisibleFinish, unmount } = renderViewport(viewport, replies, { folds });
       try {
         expect(result.current.shown).toBeUndefined();
