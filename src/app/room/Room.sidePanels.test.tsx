@@ -29,6 +29,7 @@ import {
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { getStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
+import { phoneSheetSlotAtom } from '../navigation/phoneNavDrawer';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
@@ -504,6 +505,7 @@ describe('the side panels of a room', () => {
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
     store.set(membersOpenAtom, false);
+    store.set(phoneSheetSlotAtom, null);
     store.set(getComputerServicePreferenceAtom(ALICE), null);
     clearCallWindowStore(ALICE);
     state.servers = [];
@@ -597,10 +599,13 @@ describe('the side panels of a room', () => {
     const key = secondThreadStorageKey(ALICE);
     const saved = JSON.stringify({ [room.roomId]: '$other' });
     localStorage.setItem(key, saved);
+    store.set(phoneSheetSlotAtom, document.body);
     await renderRoom(ScreenSize.Mobile);
 
     await agentRequest('open_panel', { panel: 'members' });
-    expect(isOpen('members')).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByRole('dialog', { name: 'Members' }).dataset.open).toBe('true')
+    );
     expect(localStorage.getItem(key)).toBe(saved);
   });
 
