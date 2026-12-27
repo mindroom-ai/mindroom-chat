@@ -154,7 +154,7 @@ export function RoomRoute({
   }
 
   // A joined space opened by a room address (a link, Join with Address) shows as a space.
-  if (space) return <Navigate to={getSpacePath(roomIdOrAlias)} replace />;
+  if (space) return <Navigate to={getSpacePath(roomIdOrAlias)} state={state} replace />;
   return (
     <RoomProvider value={joined}>
       <IsDirectRoomProvider value={isDirect}>{children}</IsDirectRoomProvider>

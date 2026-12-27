@@ -125,7 +125,7 @@ const { mx, room, state } = vi.hoisted(() => {
       name: 'Planning Room',
       myUserId: '@alice:example.org',
       getMembers: () => members,
-      membersLoaded: () => true,
+      membersLoaded: (): boolean => true,
       loadMembersIfNeeded: async () => true,
       getMyMembership: () => 'join',
       getMember: (userId: string) => members.find((member) => member.userId === userId),
