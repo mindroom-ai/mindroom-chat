@@ -34,8 +34,6 @@ export const threadRowAuthor = (
  * A consecutive group of rows folded behind a break (`TurnBreak`) in a finished thread turn.
  */
 export type ThreadTurnFold = {
-  /** The group's first row: the reader's choice is kept under its ID. */
-  key: string;
   /** The group's rows in order; the first draws the break. */
   hiddenIds: readonly string[];
   /** How many of them are messages, not quiet markers: what the break counts. */
@@ -106,15 +104,14 @@ export const planThreadTurnFolds = (
       const count = group.filter((event) => !rules.isQuietMarker(event)).length;
       if (count >= MIN_FOLDED_MESSAGES) {
         const hiddenIds = group.flatMap((event) => event.getId() ?? []);
-        const key = hiddenIds[0];
         if (
-          !key ||
+          !hiddenIds[0] ||
           hiddenIds.length !== group.length ||
           hiddenIds.some((id) => rules.pinnedIds.has(id))
         ) {
           return false;
         }
-        groups.push({ key, hiddenIds, count });
+        groups.push({ hiddenIds, count });
       }
       group = [];
       return true;

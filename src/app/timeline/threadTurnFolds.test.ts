@@ -152,16 +152,16 @@ describe('planThreadTurnFolds', () => {
 
 describe('viewThreadTurnFolds', () => {
   const folds: ThreadTurnFold[] = [
-    { key: '$q1', hiddenIds: ['$1', '$2'], count: 2 },
-    { key: '$q2', hiddenIds: ['$5', '$6', '$7'], count: 3 },
+    { hiddenIds: ['$1', '$2'], count: 2 },
+    { hiddenIds: ['$5', '$6', '$7'], count: 3 },
   ];
 
-  it('hides the rows of closed turns and puts every break on its first hidden row', () => {
-    const view = viewThreadTurnFolds(folds, (fold) => fold.key === '$q2');
+  it('hides closed groups after the row where they draw the break', () => {
+    const view = viewThreadTurnFolds(folds, (fold) => fold === folds[1]);
     expect([...view.hiddenIds]).toEqual(['$2']);
-    expect([...view.breaks].map(([id, { fold, open }]) => [id, fold.key, open])).toEqual([
-      ['$1', '$q1', false],
-      ['$5', '$q2', true],
+    expect([...view.breaks]).toEqual([
+      ['$1', { fold: folds[0], open: false }],
+      ['$5', { fold: folds[1], open: true }],
     ]);
   });
 

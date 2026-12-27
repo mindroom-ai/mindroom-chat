@@ -165,6 +165,9 @@ export const isTurnCard = (
   );
 };
 
+const isFoldOpen = (fold: ThreadTurnFold, openEventIds: ReadonlySet<string>): boolean =>
+  fold.hiddenIds.some((id) => openEventIds.has(id));
+
 type UseThreadTurnFoldsOptions = {
   room: Room;
   /** Only an open thread folds its turns. */
@@ -268,36 +271,36 @@ export const useThreadTurnFolds = ({
     trustVersion,
     viewerId,
   ]);
-  // The groups the reader opened, by `ThreadTurnFold.key`.
-  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(
-    () => readingMemory?.recalledTurnKeys ?? new Set()
+  // The break follows its first row; surviving members carry the reader's choice across prepends.
+  const [openEventIds, setOpenEventIds] = useState<ReadonlySet<string>>(
+    () => readingMemory?.recalledTurnEventIds ?? new Set()
   );
   useLayoutEffect(() => {
     if (!readingMemory) return;
-    readingMemory.recalledTurnKeys = undefined;
-    readingMemory.openTurnKeys = openKeys;
-  }, [openKeys, readingMemory]);
+    readingMemory.recalledTurnEventIds = undefined;
+    readingMemory.openTurnEventIds = openEventIds;
+  }, [openEventIds, readingMemory]);
   const view = useMemo(
-    () => viewThreadTurnFolds(folds, (fold) => openKeys.has(fold.key)),
-    [folds, openKeys]
+    () => viewThreadTurnFolds(folds, (fold) => isFoldOpen(fold, openEventIds)),
+    [folds, openEventIds]
   );
   const toggle = useCallback((fold: ThreadTurnFold) => {
-    setOpenKeys((keys) => {
-      const next = new Set(keys);
-      if (!next.delete(fold.key)) next.add(fold.key);
+    setOpenEventIds((ids) => {
+      if (!isFoldOpen(fold, ids)) return new Set([...ids, ...fold.hiddenIds]);
+      const next = new Set(ids);
+      for (const id of fold.hiddenIds) next.delete(id);
       return next;
     });
   }, []);
   const openForEvent = useCallback(
     (eventId: string) => {
-      setOpenKeys((keys) => {
-        const containing = folds.filter(
-          ({ key, hiddenIds }) => !keys.has(key) && hiddenIds.includes(eventId)
-        );
-        return containing.length ? new Set([...keys, ...containing.map(({ key }) => key)]) : keys;
-      });
+      const fold = folds.find(({ hiddenIds }) => hiddenIds.includes(eventId));
+      if (!fold) return;
+      setOpenEventIds((ids) =>
+        isFoldOpen(fold, ids) ? ids : new Set([...ids, ...fold.hiddenIds])
+      );
     },
     [folds]
   );
-  return { view, toggle, openForEvent, foldIntent: openKeys };
+  return { view, toggle, openForEvent, foldIntent: openEventIds };
 };

@@ -426,13 +426,13 @@ describe('useThreadTurnFolds', () => {
       message('$link', {}),
       message('$answer', {}),
     ];
-    const memory: ThreadReadingMemory = { recalledTurnKeys: new Set(['$earlier']) };
+    const memory: ThreadReadingMemory = { recalledTurnEventIds: new Set(['$link']) };
     expect(folded(events, undefined, memory)).toEqual([[], ['$earlier']]);
-    expect(memory.openTurnKeys).toEqual(new Set(['$earlier']));
+    expect(memory.openTurnEventIds).toEqual(new Set(['$link']));
     expect(folded(events, undefined, memory)).toEqual([['$link'], ['$earlier']]);
   });
 
-  it('toggles and reveals separate groups in the same turn independently', () => {
+  it('keeps groups independently open when an older page extends one of them', () => {
     const events = [
       message('$q', {}, PERSON),
       message('$a1', {}),
@@ -450,7 +450,6 @@ describe('useThreadTurnFolds', () => {
     const options = {
       room,
       threadId: '$q',
-      events,
       viewerId: PERSON,
       getContent: (row: MatrixEvent) => row.getContent(),
       timelineSet: { relations } as unknown as EventTimelineSet,
@@ -460,12 +459,14 @@ describe('useThreadTurnFolds', () => {
       backgroundState: undefined,
     };
     let result: ReturnType<typeof useThreadTurnFolds> | undefined;
-    function Probe() {
-      result = useThreadTurnFolds(options);
+    function Probe({ rows }: { rows: MatrixEvent[] }) {
+      result = useThreadTurnFolds({ ...options, events: rows });
       return null;
     }
+    let renderer: ReturnType<typeof create>;
+    const render = (rows: MatrixEvent[]) => React.createElement(Probe, { rows });
     act(() => {
-      create(React.createElement(Probe));
+      renderer = create(render(events));
     });
     const hidden = () => [...result!.view.hiddenIds];
     expect(hidden()).toEqual(['$a2', '$b2']);
@@ -478,5 +479,15 @@ describe('useThreadTurnFolds', () => {
     expect(hidden()).toEqual(['$a2']);
     act(() => result!.openForEvent('$a2'));
     expect(hidden()).toEqual([]);
+    act(() => result!.toggle(result!.view.breaks.get('$b1')!.fold));
+
+    const foldIntent = result!.foldIntent;
+    // The root stays loaded while an older page adds a row before the first update.
+    act(() => renderer.update(render([events[0]!, message('$a0', {}), ...events.slice(1)])));
+    expect([...result!.view.breaks.keys()]).toEqual(['$a0', '$b1']);
+    expect(result!.foldIntent).toBe(foldIntent);
+    expect(hidden()).toEqual(['$b2']);
+    act(() => result!.toggle(result!.view.breaks.get('$a0')!.fold));
+    expect(hidden()).toEqual(['$a1', '$a2', '$b2']);
   });
 });
