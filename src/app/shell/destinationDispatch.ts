@@ -178,18 +178,18 @@ export function useDestinationDispatch(
     };
     const execute = (request?: DestinationRequest, mode: DispatchMode = 'open') => {
       const ingress = mode !== 'open';
-      const stack = ingress
+      const replace = ingress || request?.replace;
+      const stack = replace
         ? historyAt(location, environment.sessionId, environment.action)
         : undefined;
-      const warm = !!stack && stack.index > 0;
-      const replace = ingress || request?.replace;
+      const warm = ingress && !!stack && stack.index > 0;
       const state =
         ingress && !warm
           ? OPENED_FROM_OUTSIDE_STATE
           : ingress ||
               request?.initiator === 'agent' ||
               request?.returnToOrigin ||
-              (replace && isDestinationReturnActive(location))
+              (stack && isDestinationReturnActive(stack))
             ? DESTINATION_RETURN_STATE
             : undefined;
       const options = { replace, state };

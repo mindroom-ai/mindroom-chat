@@ -13,7 +13,7 @@ import { Page } from '../ui/page/Page';
 import { PhonePageHeader } from '../ui/page/PhonePageHeader';
 import { HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath, matchesIndexPath } from '../routes/pathUtils';
-import { isColdDestinationPageState, isDestinationReturnActive } from '../routes/historyStack';
+import { isColdDestinationPageState, useDestinationReturnActive } from '../routes/historyStack';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
@@ -132,10 +132,11 @@ export function SectionPage({
 }) {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const location = useLocation();
+  const returning = useDestinationReturnActive();
   const inline =
     phone &&
     matchesIndexPath(location.pathname, indexPath) &&
-    (isColdDestinationPageState(location.state) || isDestinationReturnActive(location));
+    (isColdDestinationPageState(location.state) || returning);
   return (
     <SectionPageRoot
       navId={navId}

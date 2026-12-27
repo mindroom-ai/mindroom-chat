@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { createContext, createElement, useContext, useEffect, type ReactNode } from 'react';
 import {
   useLocation,
   useNavigationType,
@@ -114,6 +114,7 @@ export const advanceHistoryStack = (
 };
 
 let current = emptyHistoryStack;
+const HistorySessionContext = createContext<string | undefined>(undefined);
 
 // A keyboard exit can POP to an existing entry, so it can't carry new router state. Keep just
 // one in-memory handoff for that transition, not a focus request on the saved history entry.
@@ -177,6 +178,27 @@ export const useHistoryStackRecorder = (sessionId: string | undefined): void => 
   }, [location, action, sessionRef]);
 };
 
+function RecordHistoryStack({ sessionId }: { sessionId: string | undefined }) {
+  useHistoryStackRecorder(sessionId);
+  return null;
+}
+
+/** Record the signed-in routes and pass their account scope to low-level navigation controls. */
+export function HistoryStackProvider({
+  sessionId,
+  children,
+}: {
+  sessionId: string | undefined;
+  children: ReactNode;
+}) {
+  return createElement(
+    HistorySessionContext.Provider,
+    { value: sessionId },
+    createElement(RecordHistoryStack, { sessionId }),
+    children
+  );
+}
+
 const historyEntry = ({ state, ...page }: Location, sessionId?: string): HistoryEntry => ({
   ...page,
   sessionId,
@@ -206,19 +228,18 @@ export const historyAt = (location: Location, sessionId?: string, action?: Navig
  */
 export const currentHistoryLocation = (): Path | undefined => current.entries[current.index];
 
-/** The pathname of the history entry before the current one, when the app has shown it. */
-export const isDestinationReturnActive = (location: Location): boolean => {
-  if (isOpenedFromOutside(location.state)) return false;
-  const shown = current.entries[current.index];
-  if (isDestinationReturnState(location.state))
-    return current.index > 0 || (!!shown && shown.key !== location.key);
-  return (
-    current.index > 0 &&
-    shown?.returnToOrigin === true &&
-    matchesIndexPath(shown.pathname, location.pathname)
-  );
-};
+/** Whether this entry was opened as a destination and has a known entry to return to. */
+export const isDestinationReturnActive = (stack: HistoryStack): boolean =>
+  stack.index > 0 && stack.entries[stack.index]?.returnToOrigin === true;
 
+export function useDestinationReturnActive(): boolean {
+  const sessionId = useContext(HistorySessionContext);
+  const location = useLocation();
+  const action = useNavigationType();
+  return isDestinationReturnActive(historyAt(location, sessionId, action));
+}
+
+/** The pathname of the history entry before the current one, when the app has shown it. */
 export const previousHistoryPathname = (): string | undefined =>
   current.entries[current.index - 1]?.pathname;
 

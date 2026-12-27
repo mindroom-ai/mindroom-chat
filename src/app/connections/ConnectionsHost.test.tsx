@@ -11,7 +11,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { useDestinationNavigator } from '../destinations/destinationNavigator';
 import { useOpenConnections } from '../destinations/useOpenConnections';
 import { settingsModalAtom } from '../navigation/settingsModal';
-import { useHistoryStackRecorder } from '../routes/historyStack';
+import { HistoryStackProvider } from '../routes/historyStack';
 import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { deferred } from '../threads/open/test-utils/deferred';
@@ -154,7 +154,6 @@ function App(props: { connectionsPage?: ReactNode }) {
 }
 
 function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: ReactNode }) {
-  useHistoryStackRecorder('fixture-session');
   const navigate = useNavigate();
   const openConnections = useOpenConnections();
   const { openHref } = useDestinationNavigator();
@@ -203,7 +202,9 @@ const visit = (entry: string, connectionsPage?: ReactNode) => {
   const [pathname, search] = entry.split('?', 2);
   return render(
     <MemoryRouter initialEntries={[{ pathname, search, key: `visit-${++visitKey}` }]}>
-      <App connectionsPage={connectionsPage} />
+      <HistoryStackProvider sessionId="fixture-session">
+        <App connectionsPage={connectionsPage} />
+      </HistoryStackProvider>
     </MemoryRouter>
   );
 };

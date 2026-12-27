@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Navigate,
@@ -15,7 +15,7 @@ import {
 } from 'react-router-dom';
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
-import { useHistoryStackRecorder } from '../routes/historyStack';
+import { HistoryStackProvider } from '../routes/historyStack';
 import { decodeRouteParam, getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
 import { AUTH_PAGE_PATHS, AUTH_ROUTE_ID } from '../routes/brandedRoutes';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -231,20 +231,21 @@ function ProtectedRoutes({
   }
   preloadSignedInPages();
   return (
-    <>
-      <HistoryStackRecorder />
+    <SignedInHistory>
       {desktopBridge()?.meetingCapture && <MeetingRouteBlocker isSignedInPath={isSignedInPath} />}
       <ClientRoot>
         <SignedInChrome />
       </ClientRoot>
-    </>
+    </SignedInHistory>
   );
 }
 
-/** Follows the history entries the signed-in pages show, for their back buttons. */
-function HistoryStackRecorder() {
-  useHistoryStackRecorder(useActiveSession()?.sessionId);
-  return null;
+function SignedInHistory({ children }: { children: ReactNode }) {
+  return (
+    <HistoryStackProvider sessionId={useActiveSession()?.sessionId}>
+      {children}
+    </HistoryStackProvider>
+  );
 }
 
 export const createRouter = (clientConfig: ClientConfig) => {

@@ -13,7 +13,12 @@ import { lazyPart } from '../lib/lazyPart';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { isBundledApp } from '../lib/nativeShell';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { historyPageOf, previousHistoryOrigin, type HistoryPage } from '../routes/historyStack';
+import {
+  historyPageOf,
+  previousHistoryOrigin,
+  useDestinationReturnActive,
+  type HistoryPage,
+} from '../routes/historyStack';
 import { SettingsPages } from '../navigation/settingsPages';
 import {
   getConnectionsView,
@@ -58,6 +63,7 @@ function SignedInConnections() {
   const { t } = useTranslation();
   const { search } = useLocation();
   const routerNavigate = useNavigate();
+  const returning = useDestinationReturnActive();
   const openConnection = useOpenConnections();
   const theme = useTheme();
   const openSettings = useOpenSettings();
@@ -83,6 +89,10 @@ function SignedInConnections() {
   const agentName = params.get('agent') || undefined;
 
   const onBack = () => {
+    if (returning) {
+      void routerNavigate(-1);
+      return;
+    }
     const previous = previousHistoryOrigin(({ pathname }) => !isConnectionsPath(pathname));
     if (previous) void routerNavigate(-previous.steps);
     else void routerNavigate(getHomePath(), { replace: true });
@@ -164,9 +174,7 @@ function SignedInConnections() {
               />
             )}
             {!pending && !retry && origins.length === 0 && (
-              <KitButton
-                onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}
-              >
+              <KitButton onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}>
                 {t('commandPalette.actions.openSettings')}
               </KitButton>
             )}

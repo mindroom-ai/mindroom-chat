@@ -1,5 +1,5 @@
-import { useLocation, useNavigate } from 'react-router-dom';
-import { isDestinationReturnActive } from '../routes/historyStack';
+import { useNavigate } from 'react-router-dom';
+import { useDestinationReturnActive } from '../routes/historyStack';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { BackTarget } from '../ui/page/PhoneBackButton.css';
 import { KitButton } from '../ui/kit/Button';
@@ -204,9 +204,8 @@ function usePageBackOwner(enabled: boolean) {
  * bell, the account and the way back to a call running out of view.
  */
 export function PhoneTopBar() {
-  const location = useLocation();
   const navigate = useNavigate();
-  const returning = isDestinationReturnActive(location);
+  const returning = useDestinationReturnActive();
   const hasOwnBack = usePageBackOwner(returning);
   const showReturn = returning && !hasOwnBack;
   const workspace = useWorkspaceThemeProps(css.PhoneChrome);

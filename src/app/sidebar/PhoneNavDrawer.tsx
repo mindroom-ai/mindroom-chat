@@ -28,7 +28,7 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { observeLayerHost } from '../lib/overlayFocus';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { pathnameContainsAliasRoute } from '../navigation/clientRouteRestore';
-import { historyAt } from '../routes/historyStack';
+import { historyAt, isDestinationReturnActive } from '../routes/historyStack';
 import { useInert } from '../lib/hooks/useInert';
 import {
   NoticeSlot,
@@ -62,7 +62,7 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
   const sessionId = useActiveSession()?.sessionId;
   const history = historyAt(location, sessionId, action);
   // The page was explicitly chosen, even on Forward or after an in-place query change.
-  const destinationPage = history.index > 0 && history.entries[history.index]?.returnToOrigin;
+  const destinationPage = isDestinationReturnActive(history);
   // Read from the store: the page marks itself in a layout effect of the same commit, before this
   // one runs; the value rendered here can lag that by a render.
   const store = useStore();
