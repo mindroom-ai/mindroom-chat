@@ -426,9 +426,10 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       let finishLookup: ((room: { room_id: string }) => void) | undefined;
       const show = vi.fn();
       let resolveThread!: () => void;
-      getRoomIdForAlias.mockImplementationOnce(
-        () => new Promise((resolve) => (finishLookup = resolve))
-      );
+      if (scenario !== 'known alias') {
+        // RoomRoute can ask the same directory while ClientLayout commits the replacement.
+        getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
+      }
       const Probe = () => {
         navigate = useNavigate();
         location = useLocation();
@@ -478,6 +479,10 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
           source: origin,
         })
       );
+      if (scenario !== 'known alias') {
+        expect(getRoomIdForAlias).toHaveBeenCalledWith(alias);
+        expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: alias });
+      }
       if (scenario === 'directory alias after departure') {
         await act(async () => void navigate(-1));
         expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
