@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import { TriggerWakeMarker } from '../messages/TriggerWakeMarker';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { triggerRowJson } from '../triggers/useRoomTriggers.test.shared';
 import { RoomViewHeader } from './RoomViewHeader';
 

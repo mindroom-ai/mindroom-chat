@@ -9,7 +9,7 @@ import { canvasesEnabled } from '../config/canvases';
 import { useRailButtons } from '../settings/railButtons';
 import { useSettingsContext } from '../settings/useSettingsContext';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useClientStartupContext } from '../matrix/ClientStartupContext';
+import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { useServerConfigs } from '../matrix/ServerConfigsLoader';
 import { registerNativeDestinationOpener } from '../native/nativeUniversalLinks';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
@@ -62,7 +62,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
   const { roomPath } = useRoomNavigate();
   const location = useLocation();
   const action = useNavigationType();
-  const { hasCompletedInitialSync } = useClientStartupContext();
+  const serverSyncApplied = useServerSyncApplied(mx);
   const { capabilitiesPending } = useServerConfigs();
   useLayoutEffect(() => {
     // Back or any other navigation can abandon the handoff before the room mounts.
@@ -113,7 +113,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
       action,
       sessionId,
       baseUrl,
-      waitingForSync: !hasCompletedInitialSync,
+      waitingForSync: !serverSyncApplied,
       capabilitiesPending,
       meetingCapturePending: settings.meetingCapturePending,
     }),
@@ -122,13 +122,13 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
       baseUrl,
       capabilitiesPending,
       config,
-      hasCompletedInitialSync,
       help,
       location,
       mx,
       navigate,
       pluginConfig,
       roomPath,
+      serverSyncApplied,
       sessionId,
       settings,
     ]

@@ -10,7 +10,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { userRoomProfileAtom } from '../navigation/userRoomProfile';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { TriggerWakeMarker } from './TriggerWakeMarker';
 

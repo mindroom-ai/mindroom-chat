@@ -6,7 +6,7 @@ import type { Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import type { TriggerHealthInfo } from '../matrix/protocol/triggerHealth';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { TriggerHealthNotice } from './TriggerHealthNotice';
 
 vi.mock('react-i18next', async () => {

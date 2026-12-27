@@ -1,6 +1,9 @@
 import { atom, type createStore } from 'jotai';
 import type { ResolvedDestination } from '../destinations/destinationRegistry';
-import { roomTriggersDialogAtom } from './roomTriggersDialog';
+
+export const roomTriggersDialogAtom = atom<
+  { roomId: string; triggerId?: string; opener?: HTMLButtonElement } | undefined
+>(undefined);
 
 export const roomSchedulesDialogAtom = atom<
   { roomId: string; threadId?: string; opener?: HTMLButtonElement } | undefined

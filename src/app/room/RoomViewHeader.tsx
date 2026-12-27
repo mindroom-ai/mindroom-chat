@@ -3,6 +3,7 @@ import {
   openRoomDestinationDialog,
   roomDestinationDialogAtom,
   roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
 } from '../navigation/roomDestinationDialogs';
 import {
   Fragment,
@@ -60,7 +61,7 @@ import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverla
 import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
-import { roomTriggersDialogAtom, useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
+import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
 import { MenuEntry } from '../ui/MenuEntry';

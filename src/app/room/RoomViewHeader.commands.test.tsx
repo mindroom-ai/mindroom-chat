@@ -7,7 +7,7 @@ import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { getRoomCommands } from '../navigation/roomCommands';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { hasShortcutHandler } from '../shortcuts/useShortcut';
 
 const { view, navigate, pins } = vi.hoisted(() => ({

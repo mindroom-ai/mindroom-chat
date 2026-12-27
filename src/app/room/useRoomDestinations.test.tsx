@@ -15,8 +15,10 @@ import {
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
-import { roomSchedulesDialogAtom } from '../navigation/roomDestinationDialogs';
+import {
+  roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
 import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { useRoomDestinations } from './useRoomDestinations';

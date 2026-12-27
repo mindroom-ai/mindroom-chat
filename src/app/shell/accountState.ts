@@ -1,6 +1,7 @@
 import {
   roomSchedulesDialogAtom,
   roomDestinationDialogAtom,
+  roomTriggersDialogAtom,
 } from '../navigation/roomDestinationDialogs';
 import {
   pendingRoomDestinationAtom,
@@ -98,7 +99,6 @@ import {
   spaceRouteExitTargetAtom,
 } from '../navigation/useRoomExit';
 import { forgetRoomIssueAtom } from '../rooms/ForgetRoomNotice';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { personalStatusAtom } from '../account/status/personalStatusState';
 import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { settingsModalAtom } from '../navigation/settingsModal';

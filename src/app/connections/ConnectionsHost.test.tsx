@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { SyncState, type MatrixClient } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -45,7 +45,7 @@ vi.mock('@capacitor/core', () => ({
 }));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: browser } }));
 vi.mock('../matrix/hooks/useMatrixClient', () => {
-  const client = { getCrypto: () => undefined };
+  const client = { getCrypto: () => undefined, getSyncState: () => SyncState.Syncing };
   return { useMatrixClient: () => client };
 });
 vi.mock('../settings/useSettingsContext', () => ({ useSettingsContext: () => ({}) }));
