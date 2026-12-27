@@ -60,7 +60,7 @@ import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { ChatUiActionButton } from '../ui-actions/ChatUiActionButton';
-import { makeUiEvent } from '../ui-actions/testUtils';
+import { agentId, makeUiEvent } from '../ui-actions/testUtils';
 
 // The room's side panels (the computer, a canvas, the call, its live transcript, the sub-agents, the
 // members and a plugin's panel), opened as their users open them, through the room: the header's
@@ -207,10 +207,23 @@ vi.mock('../computer/ComputerPanel', async () => {
   return {
     ComputerPanel: ({
       onClose,
+      onInteractionChange,
       requestedAgent,
-    }: Pick<ComputerPanelProps, 'onClose' | 'requestedAgent'>) => (
+    }: Pick<ComputerPanelProps, 'onClose' | 'onInteractionChange' | 'requestedAgent'>) => (
       <aside aria-label="Computer panel" data-requested-agent={requestedAgent?.userId}>
         <PanelHeaderControls onClose={onClose} closeLabel="Close computer" />
+        <button
+          type="button"
+          onClick={() => onInteractionChange?.({ locked: true, agentUserId: agentId })}
+        >
+          Take control
+        </button>
+        <button
+          type="button"
+          onClick={() => onInteractionChange?.({ locked: false, agentUserId: agentId })}
+        >
+          Release control
+        </button>
       </aside>
     ),
   };
@@ -617,6 +630,29 @@ describe('the side panels of a room', () => {
     expect(shown()).toEqual(['members']);
     expect(state.view?.viewOverride?.viewMode).toBe('threaded');
     expect(getStoredRoomViewMode(session, room.roomId)).toBe('classic');
+  });
+
+  it('immediately updates a trusted Members button when computer control changes', async () => {
+    const request = { action: 'open_panel', panel: 'members' };
+    state.inView = <ChatUiActionButton event={makeUiEvent(request)} />;
+    await renderRoom();
+    await open('computer');
+    const members = () => screen.getByRole('button', { name: 'Members', exact: true });
+    const reason = 'Finish controlling the computer, then try again.';
+    expect(members().hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByText(reason)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take control', exact: true }));
+    expect(members().hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('note').textContent).toBe(reason);
+    await agentRequest(request.action, { panel: request.panel });
+    expect(shown()).toEqual(['computer']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Release control', exact: true }));
+    expect(members().hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByText(reason)).toBeNull();
+    fireEvent.click(members());
+    expect(shown()).toContain('members');
   });
 
   it('keeps the saved second thread when a live agent opens Members on a phone', async () => {
