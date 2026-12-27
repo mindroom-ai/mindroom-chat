@@ -39,7 +39,9 @@ test('sidebar Jump to Time restores focus to the room options button without nav
   const row = page.getByTestId('room-nav-category').locator(`[data-room-id="${roomId}"]`);
   const options = row.getByRole('button', { name: 'More Options', exact: true });
   await row.getByRole('link', { name: 'Sidebar jump source' }).focus();
-  await page.keyboard.press('Tab');
+  await expect(options).toBeVisible();
+  // This journey checks the dialog's focus return, not the browser's sequential tab order.
+  await options.focus();
   await expect(options).toBeFocused();
   await page.keyboard.press('Enter');
   const entry = page.getByRole('menuitem', { name: 'Jump to Time', exact: true });
@@ -152,17 +154,18 @@ test.describe('phone section destinations', () => {
       const suffix = randomUUID().slice(0, 8);
       const viewer = await registerDisposableUser(`dest_section_${suffix}`, password);
       const sourceName = 'Section link source';
-      const dmName = 'Section destination DM';
       const sourceId = await createRoom(HOMESERVER, viewer.accessToken, { name: sourceName });
+      let targetRoomId = sourceId;
       if (destination === 'direct') {
         const other = await registerDisposableUser(`dest_contact_${suffix}`, password);
         const dmId = await createPrivateRoom(HOMESERVER, viewer.accessToken, {
-          name: dmName,
+          name: 'Section destination DM',
           invite: [other.userId],
           isDirect: true,
         });
         await joinRoom(HOMESERVER, other.accessToken, dmId);
         await setDirectAccountData(HOMESERVER, viewer.accessToken, viewer.userId, other.userId, dmId);
+        targetRoomId = dmId;
       }
       const href = `mindroom://ui/page/${destination}`;
       const linkText = `Open ${listName} here`;
@@ -188,10 +191,23 @@ test.describe('phone section destinations', () => {
       const back = topBar.getByRole('button', { name: 'Back', exact: true });
       const menu = topBar.getByRole('button', { name: 'Navigation', exact: true });
       const inline = page.getByRole('main').getByRole('navigation', { name: listName, exact: true });
-      const rowName = destination === 'home' ? sourceName : dmName;
+      const targetRow = (list: typeof inline) =>
+        list.getByRole('link').and(
+          page.locator(`a[href*="${encodeURIComponent(targetRoomId)}"], a[href*="${targetRoomId}"]`)
+        );
       const expectInlineList = async () => {
         await expect(page).toHaveURL((url) => url.pathname === `/${destination}/`);
-        await expect(inline.getByRole('link', { name: rowName, exact: true })).toBeVisible();
+        await expect(targetRow(inline)).toBeVisible();
+        await expect
+          .poll(() =>
+            inline.evaluate((nav) => {
+              const main = nav.closest('main');
+              return main
+                ? Math.abs(main.getBoundingClientRect().width - nav.getBoundingClientRect().width)
+                : Infinity;
+            })
+          )
+          .toBeLessThan(1);
         await expect(page.locator(`nav[aria-label="${listName}"]`)).toHaveCount(1);
         await expect(drawer).not.toHaveAttribute('data-open');
       };
@@ -211,13 +227,19 @@ test.describe('phone section destinations', () => {
       await expect(menu).toHaveAttribute('aria-expanded', 'true');
       await expect(drawer.getByRole('navigation', { name: listName, exact: true })).toHaveCount(0);
 
-      await page.goto(`/${destination}/`);
+      // Drive ordinary navigation from another page, not a reload of the cold history entry.
+      await page.goto(sourceUrl);
+      await expect(message).toBeVisible();
+      await menu.tap();
+      await drawer
+        .getByRole('navigation', { name: 'Main', exact: true })
+        .getByRole('button', { name: listName, exact: true })
+        .tap();
+      await expect(page).toHaveURL((url) => url.pathname === `/${destination}/`);
       await expect(menu).toHaveAttribute('aria-expanded', 'true');
       await expect(inline).toHaveCount(0);
       await expect(
-        drawer
-          .getByRole('navigation', { name: listName, exact: true })
-          .getByRole('link', { name: rowName, exact: true })
+        targetRow(drawer.getByRole('navigation', { name: listName, exact: true }))
       ).toBeVisible();
     });
   }

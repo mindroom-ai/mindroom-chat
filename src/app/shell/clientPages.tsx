@@ -141,7 +141,7 @@ export function SectionPage({
       navId={navId}
       nav={inline ? undefined : <CollapsiblePageNav>{nav}</CollapsiblePageNav>}
     >
-      {inline ? <Page>{nav}</Page> : <Outlet />}
+      {inline ? <Page data-inline-section-nav="">{nav}</Page> : <Outlet />}
     </SectionPageRoot>
   );
 }

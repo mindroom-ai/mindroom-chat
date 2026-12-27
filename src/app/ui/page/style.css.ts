@@ -30,6 +30,7 @@ export const PageNav = recipe({
     height: '100%',
     width: '100%',
     minHeight: 0,
+    selectors: { '[data-inline-section-nav] > &': { width: '100%' } },
   },
   variants: {
     size: {
