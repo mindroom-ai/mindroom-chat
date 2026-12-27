@@ -153,6 +153,47 @@ test('ordinary agent and human destination links open only on activation and pre
   expect(context.pages()).toHaveLength(1);
 });
 
+test('a Usage link preserves an active message edit until canceled', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const password = randomUUID();
+  const viewer = await registerDisposableUser(`dest_edit_${randomUUID().slice(0, 8)}`, password);
+  const { roomId, rootId, replyId, replyBody } = await createThreadFixture(
+    HOMESERVER,
+    viewer.accessToken,
+    { name: 'Edit before Usage', rootBody: 'A conversation', replyBody: 'The original message' }
+  );
+  const usageId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: `[Read Usage](${usageHref})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${usageHref}">Read Usage</a>`,
+    ...threadRelation(rootId),
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+  const link = page
+    .locator(`[data-message-id="${usageId}"]`)
+    .getByRole('link', { name: 'Read Usage', exact: true });
+  const reply = page.locator(`[data-message-id="${replyId}"]`);
+  await expect(link).toBeVisible();
+  const sourceUrl = page.url();
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  const editor = reply.getByRole('textbox', { name: 'Edit Message', exact: true });
+  await editor.fill('Keep this unsaved edit');
+
+  await link.click();
+  await expect(editor).toHaveText('Keep this unsaved edit');
+  await expect(page).toHaveURL(sourceUrl);
+  await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(reply).toContainText(replyBody);
+  await link.click();
+  await expect(page).toHaveURL(/\/usage\/$/);
+});
+
 test.describe('phone section destinations', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

@@ -278,6 +278,9 @@ test('agent requests open the active conversation and leave passive history butt
   await expect(openUsage).toBeEnabled();
   await expect(page).toHaveURL(threadUrl);
   await expect(editor).toHaveText('Keep this unsaved edit');
+  await openUsage.click();
+  await expect(editor).toHaveText('Keep this unsaved edit');
+  await expect(page).toHaveURL(threadUrl);
   await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(editor).toHaveCount(0);
   await expect(page).toHaveURL(threadUrl);
