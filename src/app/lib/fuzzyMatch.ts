@@ -652,6 +652,9 @@ export const matchWord = (
   );
 };
 
+// History search reads such text as several words, so one title word cannot stand for all of it.
+const SEVERAL_WORDS = /[^\p{L}\p{N}\p{M}]/u;
+
 /** The longest whole segment of `field` that is shorter than and starts the typed word. */
 export const matchShortenedWord = (
   word: string,
@@ -659,7 +662,8 @@ export const matchShortenedWord = (
   minimum: number
 ): WordMatch | undefined => {
   const first = word.charAt(0);
-  if (word.length <= minimum || !initials.includes(first)) return undefined;
+  if (word.length <= minimum || !initials.includes(first) || SEVERAL_WORDS.test(word))
+    return undefined;
   let from = 0;
   let length = minimum - 1;
   for (const start of starts) {

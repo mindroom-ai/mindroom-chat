@@ -332,6 +332,14 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'camera "sheet"')).toEqual([]);
   });
 
+  it.each(['follow-up notes', 'notes follow-up', 'follow-up', 'follow.up/notes'])(
+    'leaves %s, with punctuation inside a word, to history search',
+    (query) => {
+      const items = [thread('$exact', 'Follow up notes'), thread('$other', 'Follow the notes')];
+      expect(searchThreads(items, query)).toEqual([]);
+    }
+  );
+
   it('matches a label or excerpt normally, but not as a shortened title', () => {
     const items = [thread('$fallback', 'Thread in Conf', { hasTitle: false })];
     expect(searchThreads(items, 'thread conf')).toEqual(['$fallback']);
