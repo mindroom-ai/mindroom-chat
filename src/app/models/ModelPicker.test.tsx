@@ -1185,6 +1185,18 @@ describe('composer model picker', () => {
       expect(list()).toBeNull();
     });
 
+    it('ignores the second click of a double-click on whatever moved under the pointer', async () => {
+      const state = levelled();
+      await open(state);
+      await click(optionNamed(deep.display_name));
+      act(() => {
+        fireEvent.click(segment('Medium'), { detail: 2 });
+        fireEvent.click(optionNamed(other.display_name), { detail: 2 });
+      });
+      expect(state.selectModel).not.toHaveBeenCalled();
+      expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+    });
+
     it.each(['outside', 'Escape', 'trigger', 'same row', 'hidden', 'unmount'])(
       'applies the plain key once on dismissal via %s',
       async (way) => {

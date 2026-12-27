@@ -439,6 +439,10 @@ function ModelPickerPanel({
               tabIndex={0}
               aria-activedescendant={activeId}
               onFocus={revealFocusedRow}
+              // Staging moves the rows, so a double-click's second click would pick something else.
+              onClickCapture={(event) => {
+                if (stagedKey && event.detail > 1) event.stopPropagation();
+              }}
               onKeyDown={(event) => {
                 if (event.target === event.currentTarget) {
                   handleKeyDown(event);
