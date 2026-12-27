@@ -229,15 +229,33 @@ describe('Related refresh', () => {
     vi.useRealTimers();
   });
 
-  it('keeps both rows when a meaning hit shares a word with the query', async () => {
-    const webcam = makeEntry('message', '$webcam', 'The webcam hangs after ten minutes');
+  it('keeps separate previews when a meaning hit shares a word with the query', async () => {
+    const webcam = makeEntry(
+      'message',
+      '$webcam',
+      `Webcam hangs after ten minutes. ${filler}Review the log.`
+    );
     const { result, scans } = renderRelated('how do I stop the camera from freezing', webcam);
     await embedQuery();
     await act(async () => scans[0]?.finish(webcam));
     expect(result.current.recall?.items).toMatchObject([
-      { id: webcam.key, recallRank: { tier: 1 }, related: false },
-      { id: webcam.key, related: true },
+      {
+        id: webcam.key,
+        recallRank: { tier: 1 },
+        related: false,
+        snippet: expect.stringMatching(/^….*Review the log\.$/),
+      },
+      {
+        id: webcam.key,
+        related: true,
+        snippet: expect.stringMatching(/^Webcam hangs after ten minutes\./),
+        ranges: [],
+      },
     ]);
+    const word = result.current.recall?.items[0];
+    expect(
+      word?.kind === 'message' && word.ranges?.map(([a, b]) => word.snippet.slice(a, b))
+    ).toEqual(['the']);
   });
 
   it('publishes a slow scan and follows several revisions with exactly one more scan', async () => {
