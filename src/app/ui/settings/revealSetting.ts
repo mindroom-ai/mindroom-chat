@@ -4,12 +4,14 @@ const HIGHLIGHT_MS = 2000;
 const HIGHLIGHT_ATTRIBUTE = 'data-settings-highlight';
 
 // Controls that take focus without opening a phone's keyboard.
-const CONTROL = 'button:not([disabled]), [role="switch"], input[type="checkbox"]';
+// Keep focusable aria-disabled switches discoverable.
+const CONTROL = ':is(button, [role="switch"], input[type="checkbox"]):not(:disabled)';
 
 /**
  * Scrolls the setting `id` inside `container` into view, highlights it for a moment and moves
- * focus to its first control. A page that loads its settings (sessions, packs) gets about two
- * seconds to show it. Returns a cleanup that stops looking and ends the highlight.
+ * focus to its first focusable control or the row itself.
+ * A page that loads its settings (sessions, packs) gets about two seconds to show it.
+ * Returns a cleanup that stops looking and ends the highlight.
  */
 export const revealSetting = (container: HTMLElement | null, id: string): (() => void) => {
   let attempts = 0;
