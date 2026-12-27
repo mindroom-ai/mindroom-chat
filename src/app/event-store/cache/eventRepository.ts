@@ -1118,7 +1118,6 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
 
 export type RoomEventCacheSnapshotWrite = {
   rawEvents: Partial<IEvent>[];
-  sourceEventCount: number;
   beforeTokenForEarliest?: string | null;
   write: Promise<void | boolean>;
 };
@@ -1182,7 +1181,6 @@ export const persistRoomEventCacheSnapshot = ({
 
   return {
     rawEvents,
-    sourceEventCount: snapshot.events.length,
     beforeTokenForEarliest,
     write,
   };
@@ -1479,7 +1477,6 @@ export const persistRoomChunkWithPreferLive = async ({
   );
   return {
     rawEvents: roomSave.rawEvents,
-    sourceEventCount: roomEvents.length,
     beforeTokenForEarliest: roomSave.beforeTokenForEarliest,
     write,
     events: resolvedEvents,

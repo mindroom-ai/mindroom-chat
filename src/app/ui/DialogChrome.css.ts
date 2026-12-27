@@ -5,8 +5,6 @@ import { Viewport } from './InsetScrollbar.css';
 import { ButtonFace } from './kit/Button.css';
 import { touchTarget } from './styles/touchTarget';
 
-export const TouchIcon = style([touchTarget('6px'), { flexShrink: 0 }]);
-
 // Close buttons sit at header ends; 15px reach keeps a 44x44px touch target across all
 // supported root font sizes (down to 50% Page Zoom) while clamping to 8px reach at 100%.
 export const CloseTouchIcon = style([touchTarget('15px'), { flexShrink: 0 }]);
