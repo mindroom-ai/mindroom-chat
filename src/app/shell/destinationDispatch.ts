@@ -207,16 +207,13 @@ export function useDestinationDispatch(
       const path = 'path' in prepared ? prepared.path : destinationPath(target, request);
       store.set(destinationNoticeAtom, undefined);
       if (path) {
-        // Shared list indexes and explicit Saved or Reminders jumps can reveal a collapsed list
-        // at the current URL. A shared visit still needs its own history entry.
+        // Local pushes can reopen the current page's navigation. A shared list visit needs a
+        // separate entry only when the current page is not already marked as a visit.
         const section =
           target.id === 'page/home' || target.id === 'page/direct' || target.id === 'page/activity';
-        const revealList =
-          !replace &&
-          (presentation
-            ? section && !isDestinationPageState(location.state)
-            : target.id === 'page/activity' && !!target.params.tab);
-        if (path !== joinPathComponent(location) || revealList) {
+        const samePathPush =
+          !replace && (!presentation || (section && !isDestinationPageState(location.state)));
+        if (path !== joinPathComponent(location) || samePathPush) {
           const coldPage = { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState };
           void navigate(path, ingress && !warm ? { ...options, state: coldPage } : options);
         }
