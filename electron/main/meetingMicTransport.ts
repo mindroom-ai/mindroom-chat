@@ -5,7 +5,7 @@ import type { MeetingMicDocument, PrepareMeetingMic } from './meetingChromiumMic
 type Active = {
   generation: string;
   document: MeetingMicDocument;
-  phase: 'preparing' | 'bound' | 'open';
+  phase: 'preparing' | 'bound' | 'open' | 'closing';
 };
 
 // The helper owns generations and the Stop cutoff. This transports only the current document's PCM.
@@ -17,8 +17,9 @@ export class MeetingMicTransport {
 
   revoke(): void {
     const active = this.active;
-    this.active = undefined;
-    active?.document.close();
+    if (!active || active.phase === 'closing') return;
+    active.phase = 'closing';
+    active.document.close();
   }
 
   receive(
@@ -30,8 +31,6 @@ export class MeetingMicTransport {
     const { type, generation } = frame;
     if (type === 'mic-revoke') {
       if (this.active?.generation === generation) this.revoke();
-      if (typeof generation === 'string')
-        write({ type: 'mic-closed', sessionId: frame.sessionId, generation });
     } else if (type === 'mic-open' && allowed()) {
       const active = this.active;
       if (active && active.generation === generation && active.phase === 'bound') {
@@ -40,9 +39,8 @@ export class MeetingMicTransport {
       }
     } else if (type === 'mic-prepare' && allowed() && this.prepare && pcm?.writable) {
       const request = meetingMicRequest(frame);
-      if (!request || request.generation === this.lastGeneration) return;
+      if (!request || this.active || request.generation === this.lastGeneration) return;
       this.lastGeneration = request.generation;
-      this.revoke();
       const command = (type: string) => write({ type, sessionId: request.sessionId, generation });
       const uuid = Buffer.from(request.generation.replaceAll('-', ''), 'hex');
       try {
@@ -51,9 +49,9 @@ export class MeetingMicTransport {
           phase: 'preparing',
           document: this.prepare(request, (event) => {
             if (this.active !== active) return;
-            if (event.type === 'failed') {
-              this.revoke();
-              command('mic-failed');
+            if (event.type === 'closed' || event.type === 'failed') {
+              this.active = undefined;
+              command(`mic-${event.type}`);
             } else if (event.type === 'bound' && allowed() && active.phase === 'preparing') {
               active.phase = 'bound';
               command('mic-bound');

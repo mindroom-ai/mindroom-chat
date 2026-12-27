@@ -198,6 +198,7 @@ export class MeetingCaptureManager {
       this.active?.sessionId === sessionId &&
       this.active.offerId === this.config.offerId &&
       !this.active.paused &&
+      !this.pausePending &&
       !this.discarding &&
       !this.stopping
     );
@@ -490,11 +491,12 @@ export class MeetingCaptureManager {
     const active = this.active;
     if (!active || frame.sessionId !== active.sessionId) return;
     if (frame.type === 'mic-prepare' || frame.type === 'mic-open' || frame.type === 'mic-revoke') {
+      const child = this.helper;
       this.mic.receive(
         frame,
-        () => !this.pausePending && this.sideAllowed(active.sessionId),
-        (command) => this.write(command),
-        this.helper?.pcm
+        () => this.sideAllowed(active.sessionId),
+        (command) => this.helper === child && this.write(command),
+        child?.pcm
       );
     } else if (frame.type === 'input-devices' || frame.type === 'telemetry') {
       this.receiveLive(frame, active.sessionId);

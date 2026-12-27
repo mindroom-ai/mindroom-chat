@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { acquireMeetingMic, calibrateMeetingMicClock } from '../meetingMicInput';
 import { meetingMicChannels as channels, type MeetingMicRequest } from '../meetingMicWire';
 import { createMeetingChromiumMic } from './meetingChromiumMic';
 import { MEETING_MIC_ORIGIN, MEETING_MIC_URL } from './bundleProtocol';
+import { guardMeetingMicSession } from './security';
 
 const request: MeetingMicRequest = {
   sessionId: 'session',
@@ -104,6 +105,7 @@ const fake = vi.hoisted(() => ({
   createWindow: vi.fn(),
   getMediaAccessStatus: vi.fn<() => string>(),
   ipcRenderer: {
+    on: vi.fn<(channel: string, listener: (event: unknown, generation: string) => void) => void>(),
     once: vi.fn<
       (channel: string, listener: (event: unknown, request: MeetingMicRequest) => void) => void
     >(),
@@ -124,17 +126,27 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./security', () => ({ guardMeetingMicSession: vi.fn(), guardWebContents: vi.fn() }));
 
-it('pins the private renderer frame, rejects foreign events and destroys the document on reload', async () => {
+afterEach(() => vi.useRealTimers());
+
+const proofCases = ['receipt', 'failure receipt', 'renderer exit'] as const;
+
+it.each(proofCases)('retires the pinned document only on %s', async (proof) => {
+  vi.useFakeTimers();
   const ipc = Object.assign(new EventEmitter(), { handle: vi.fn() });
   const frame = { origin: MEETING_MIC_ORIGIN, url: MEETING_MIC_URL, send: vi.fn() };
-  const contents = Object.assign(new EventEmitter(), { ipc, mainFrame: frame });
+  const contents = Object.assign(new EventEmitter(), {
+    ipc,
+    mainFrame: frame,
+    isDestroyed: () => false,
+    forcefullyCrashRenderer: vi.fn(),
+  });
   const win = {
     webContents: contents,
     loadURL: vi.fn(async () => undefined),
     destroy: vi.fn(),
     isDestroyed: () => false,
   };
-  fake.createWindow.mockReturnValue(win);
+  fake.createWindow.mockClear().mockReturnValue(win);
   const prepare = createMeetingChromiumMic();
   const receive = vi.fn();
   fake.getMediaAccessStatus.mockReturnValue('not-determined');
@@ -163,22 +175,67 @@ it('pins the private renderer frame, rejects foreign events and destroys the doc
   ipc.emit(channels.event, native, { type: 'bound' });
   doc.open();
   expect(frame.send).toHaveBeenCalledWith(channels.open);
-  contents.emit('did-start-navigation');
+  if (proof === 'receipt') doc.close();
+  else if (proof === 'failure receipt') ipc.emit(channels.event, native, { type: 'failed' });
+  else contents.emit('did-start-navigation');
+  expect(frame.send).toHaveBeenLastCalledWith(channels.close, request.generation);
+  const [, owner, mayOpen] = vi.mocked(guardMeetingMicSession).mock.lastCall ?? [];
+  expect(owner?.()).toBeUndefined();
+  expect(mayOpen?.()).toBe(false);
+  const clock = { ...native, returnValue: 0 };
+  ipc.emit(channels.clock, clock);
+  expect(clock.returnValue).toBeNull();
+  const receipt = { type: 'closed', generation: request.generation };
+  ipc.emit(channels.event, { ...native, senderFrame: { ...frame } }, receipt);
+  ipc.emit(channels.event, native, { ...receipt, generation: 'old' });
+  expect(receive.mock.calls).toEqual([[{ type: 'bound' }]]);
+  expect(win.destroy).not.toHaveBeenCalled();
+  if (proof !== 'renderer exit') ipc.emit(channels.event, native, receipt);
+  else {
+    vi.runOnlyPendingTimers();
+    expect(contents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
+    expect(win.destroy).not.toHaveBeenCalled();
+    contents.emit('destroyed');
+    expect(receive.mock.calls).toEqual([[{ type: 'bound' }]]);
+    contents.emit('render-process-gone');
+  }
   expect(win.destroy).toHaveBeenCalledOnce();
-  expect(receive.mock.calls).toEqual([[{ type: 'bound' }], [{ type: 'failed' }]]);
-  ipc.emit(channels.event, native, { type: 'bound' });
+  expect(receive.mock.calls).toEqual([
+    [{ type: 'bound' }],
+    [{ type: proof === 'receipt' ? 'closed' : 'failed' }],
+  ]);
+  ipc.emit(channels.event, native, receipt);
   expect(receive).toHaveBeenCalledTimes(2);
+  expect(() => prepare({ ...request, generation: 'next' }, receive)).not.toThrow();
 });
 
-it.each(['downgrade', 'ambiguous inventory'] as const)(
-  'stops the real preload capture on %s',
-  async (failure) => {
-    const downgraded = failure === 'downgrade';
-    const { devices, stop } = media(downgraded ? true : 'all');
+const preloadCases = [
+  'downgrade',
+  'ambiguous inventory',
+  'open close',
+  'pending close',
+  'pending devicechange',
+] as const;
+
+it.each(preloadCases)(
+  'stops the real preload track before its release receipt on %s',
+  async (edge) => {
+    const pending = edge === 'pending close' || edge === 'pending devicechange';
+    const opens = !pending && edge !== 'downgrade';
+    const { devices, stop, stream } = media(edge === 'downgrade' ? true : 'all');
+    let finishOpening: ((stream: MediaStream) => void) | undefined;
+    const acquiring = new Promise<MediaStream>((resolve) => {
+      finishOpening = resolve;
+    });
+    if (pending) devices.getUserMedia.mockReturnValue(acquiring);
     const mediaDevices = Object.assign(new EventTarget(), devices);
     const handlers = new Map<string, (event: unknown, request: MeetingMicRequest) => void>();
     fake.ipcRenderer.once.mockImplementation((channel, handler) => {
       handlers.set(channel, handler);
+    });
+    const close = vi.fn<(event: unknown, generation: string) => void>();
+    fake.ipcRenderer.on.mockImplementation((channel, handler) => {
+      if (channel === channels.close) close.mockImplementation(handler);
     });
     fake.ipcRenderer.send.mockClear();
     fake.ipcRenderer.invoke.mockClear();
@@ -215,19 +272,35 @@ it.each(['downgrade', 'ambiguous inventory'] as const)(
       });
       expect(devices.getUserMedia).not.toHaveBeenCalled();
       handlers.get(channels.open)?.(null, request);
-      if (!downgraded) {
-        await vi.waitFor(() => expect(fake.ipcRenderer.invoke).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(devices.getUserMedia).toHaveBeenCalledOnce());
+      if (opens) await vi.waitFor(() => expect(fake.ipcRenderer.invoke).toHaveBeenCalledOnce());
+      if (edge === 'ambiguous inventory' || edge === 'pending devicechange') {
         devices.enumerateDevices.mockResolvedValue([input, { ...input, deviceId: 'duplicate' }]);
         mediaDevices.dispatchEvent(new Event('devicechange'));
       }
+      if (edge !== 'open close' && edge !== 'pending close')
+        await vi.waitFor(() => {
+          expect(fake.ipcRenderer.send).toHaveBeenCalledWith(channels.event, { type: 'failed' });
+        });
+      close(null, request.generation);
+      const receipt = { type: 'closed', generation: request.generation };
+      if (pending) {
+        await Promise.resolve();
+        expect(fake.ipcRenderer.send).not.toHaveBeenCalledWith(channels.event, receipt);
+        expect(stop).not.toHaveBeenCalled();
+        finishOpening?.(stream);
+      }
       await vi.waitFor(() => {
-        expect(fake.ipcRenderer.send).toHaveBeenCalledWith(channels.event, { type: 'failed' });
+        expect(fake.ipcRenderer.send).toHaveBeenLastCalledWith(channels.event, receipt);
       });
-      expect(devices.getUserMedia).toHaveBeenCalledOnce();
       expect(stop).toHaveBeenCalledOnce();
-      expect(processor).toHaveBeenCalledTimes(downgraded ? 0 : 1);
-      expect(fake.ipcRenderer.invoke).toHaveBeenCalledTimes(downgraded ? 0 : 1);
+      expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
+        fake.ipcRenderer.send.mock.invocationCallOrder.at(-1) ?? 0
+      );
+      expect(processor).toHaveBeenCalledTimes(opens ? 1 : 0);
+      expect(fake.ipcRenderer.invoke).toHaveBeenCalledTimes(opens ? 1 : 0);
     } finally {
+      finishOpening?.(stream);
       finishReading?.();
       vi.unstubAllGlobals();
     }

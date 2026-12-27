@@ -24,6 +24,7 @@ export async function acquireMeetingMic(
     video: false,
   });
   try {
+    signal.throwIfAborted();
     const track = stream.getAudioTracks()[0];
     const settings = track?.getSettings();
     if (

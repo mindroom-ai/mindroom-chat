@@ -15,12 +15,11 @@ export type PrepareMeetingMic = (
   receive: (event: MeetingMicEvent) => void
 ) => MeetingMicDocument;
 
-// One memory-only partition and one document per live producer. Destroying it revokes
-// permission, pending getUserMedia, and late messages together.
+// One memory-only partition and one document per live producer.
 export function createMeetingChromiumMic(): PrepareMeetingMic {
   let partition: Electron.Session | undefined;
   let current: Electron.WebContents | undefined;
-  let mayOpen = false;
+  let access: 'binding' | 'open' | 'closed' | 'failed' = 'binding';
   const micAuthorized = () => systemPreferences.getMediaAccessStatus('microphone') === 'granted';
   return (request, receive) => {
     if (current || !micAuthorized()) throw new Error('Meeting microphone not authorized');
@@ -29,8 +28,8 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       serveMeetingMicDocument(partition.protocol);
       guardMeetingMicSession(
         partition,
-        () => current,
-        () => mayOpen && micAuthorized()
+        () => (access === 'binding' || access === 'open' ? current : undefined),
+        () => access === 'open' && micAuthorized()
       );
     }
     const win = new BrowserWindow({
@@ -47,8 +46,10 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
     });
     const contents = win.webContents;
     current = contents;
+    access = 'binding';
     let frame: Electron.WebFrameMain | undefined;
     let bound = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     const authorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
       current === contents &&
       event.sender === contents &&
@@ -57,28 +58,42 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       frame === contents.mainFrame &&
       frame.origin === MEETING_MIC_ORIGIN &&
       frame.url === MEETING_MIC_URL;
-    const close = () => {
-      if (current === contents) {
-        current = undefined;
-        mayOpen = false;
-      }
+    const destroy = () => {
       if (!win.isDestroyed()) win.destroy();
     };
-    const fail = () => {
+    const finish = (type: 'closed' | 'failed') => {
       if (current !== contents) return;
-      close();
-      receive({ type: 'failed' });
+      current = undefined;
+      clearTimeout(timeout);
+      destroy();
+      receive({ type });
     };
+    const close = (reason: 'closed' | 'failed') => {
+      if (current !== contents) return;
+      if (access !== 'failed') access = reason;
+      if (timeout) return;
+      if (!frame) return finish(reason); // The preload never received an acquisition request.
+      // A window destroy request is not proof of release. Terminate the private renderer
+      // on timeout, then destroy the window on confirmed renderer exit.
+      timeout = setTimeout(() => {
+        if (!contents.isDestroyed()) contents.forcefullyCrashRenderer();
+      }, 500).unref();
+      try {
+        frame.send(ipc.close, request.generation);
+      } catch {
+        // The pinned frame may already be detaching.
+      }
+    };
+    const fail = () => close('failed');
     guardWebContents(contents, () => false);
     contents.on('will-frame-navigate', (event) => event.preventDefault());
     contents.on('did-start-navigation', () => {
       if (frame) fail();
     });
-    contents.once('render-process-gone', fail);
-    contents.once('destroyed', fail);
+    contents.once('render-process-gone', () => finish('failed'));
     contents.ipc.on(ipc.clock, (event) => {
       event.returnValue =
-        authorized(event) && mayOpen ? Number(process.hrtime.bigint()) / 1e9 : null;
+        authorized(event) && access === 'open' ? Number(process.hrtime.bigint()) / 1e9 : null;
     });
     contents.ipc.on(ipc.event, (event, message: unknown) => {
       if (!authorized(event) || !isRecord(message)) return;
@@ -86,13 +101,15 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
         fail();
         return;
       }
-      if (message.type === 'bound' && !bound) {
+      if (message.type === 'closed' && timeout && message.generation === request.generation) {
+        finish(access === 'failed' ? 'failed' : 'closed');
+      } else if (message.type === 'bound' && access === 'binding' && !bound) {
         bound = true;
         receive({ type: 'bound' });
       }
     });
     contents.ipc.handle(ipc.frame, (event, message: unknown) => {
-      if (authorized(event) && mayOpen && isRecord(message)) {
+      if (authorized(event) && access === 'open' && isRecord(message)) {
         const { hostTime, rate, samples } = message;
         if (
           typeof hostTime !== 'number' ||
@@ -121,19 +138,19 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       .catch(fail);
     return {
       open() {
-        if (current !== contents || !frame || !bound || mayOpen) return;
+        if (current !== contents || !frame || !bound || access !== 'binding') return;
         if (!micAuthorized()) {
           fail();
           return;
         }
-        mayOpen = true;
+        access = 'open';
         try {
           frame.send(ipc.open);
         } catch {
           fail();
         }
       },
-      close,
+      close: () => close('closed'),
     };
   };
 }

@@ -876,6 +876,8 @@ it('binds only a current, unique exact browser input and never selects an alias'
 
 const { generation } = micRequest;
 const micOffer = { ...micRequest, type: 'mic-prepare' };
+const micRevoke = { ...micOffer, type: 'mic-revoke' };
+const micClosed = { type: 'mic-closed', sessionId, generation };
 const micFrame: MeetingMicEvent = {
   type: 'frame',
   frame: { hostTime: 1337.5, rate: 48_000, samples: new Float32Array(4_800).fill(0.25) },
@@ -933,12 +935,21 @@ it('requires native revalidation before opening, and fences offers and writes to
   expect(bytes?.readUInt32LE(24)).toBe(48000);
   expect(bytes?.readFloatLE(32)).toBe(0.25);
   expect(events.map(({ type }) => type)).toEqual(['status', 'session-started']);
-  helper.emitMessage({ ...micOffer, type: 'mic-revoke' });
+  helper.emitMessage(micRevoke);
+  helper.emitMessage(micRevoke);
+  helper.emitMessage({ ...micRevoke, generation: routeId });
   expect(close).toHaveBeenCalledOnce();
+  expect(helper.commands).not.toContainEqual(expect.objectContaining({ type: 'mic-closed' }));
   mic(micFrame);
   helper.emitMessage(micOffer);
   expect(prepare).toHaveBeenCalledOnce();
   expect(helper.pcmWrites).toHaveLength(1);
+  mic({ type: 'closed' });
+  mic({ type: 'closed' });
+  helper.emitMessage(micRevoke);
+  expect(
+    helper.commands.filter((command) => (command as { type?: string }).type === 'mic-closed')
+  ).toEqual([micClosed]);
 });
 
 it('keeps control independent from bounded PCM and fences busy and stale producers through pause and Stop', () => {
@@ -964,16 +975,21 @@ it('keeps control independent from bounded PCM and fences busy and stale produce
   expect(prepare).toHaveBeenCalledOnce();
 });
 
-it('revokes on pause before the native acknowledgement and ignores late failures and opens', () => {
+it('revokes access on pause before native revoke but waits for the release receipt', () => {
   const { manager, helper, mic, close, open } = micFixture();
+  helper.emitMessage(inventory);
+  expect(manager.inputDevices(sessionId)).not.toBeNull();
   helper.emitMessage(micOffer);
   mic({ type: 'bound' });
   manager.control('pause', session.sessionId);
+  expect(manager.inputDevices(sessionId)).toBeNull();
   helper.emitMessage({ ...micOffer, type: 'mic-open' });
-  mic({ type: 'failed' });
+  helper.emitMessage(micRevoke);
   expect(helper.commands.at(-1)).toMatchObject({ type: 'pause' });
   expect(close).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
+  mic({ type: 'closed' });
+  expect(helper.commands.at(-1)).toEqual(micClosed);
 });
 
 it('requests native fallback when the private renderer fails while leaving the remote session alive', () => {
@@ -981,7 +997,6 @@ it('requests native fallback when the private renderer fails while leaving the r
   startMic();
   mic({ type: 'failed' });
   mic({ type: 'failed' });
-  expect(close).toHaveBeenCalledOnce();
   expect(
     helper.commands.filter((command) => (command as { type?: string }).type === 'mic-failed')
   ).toEqual([{ type: 'mic-failed', sessionId: session.sessionId, generation }]);
@@ -990,12 +1005,19 @@ it('requests native fallback when the private renderer fails while leaving the r
 });
 
 it('releases the private producer across owner replacement without delivering queued frames', () => {
-  const { manager, helper, mic, close, open, prepare, startMic } = micFixture();
+  const { manager, helper, spawn, mic, close, open, prepare, startMic } = micFixture();
   startMic();
   manager.release();
-  mic(micFrame);
-  helper.emitMessage({ ...micOffer, generation: routeId });
   expect(manager.status().activeSession).toBeNull();
+  const replacement = new FakeHelper();
+  spawn.mockReturnValue(replacement);
+  manager.configure(config);
+  mic(micFrame);
+  mic({ type: 'closed' });
+  helper.emitMessage({ ...micOffer, generation: routeId });
+  expect(replacement.commands.map((command) => (command as { type?: string }).type)).toEqual([
+    'configure',
+  ]);
   expect(prepare).toHaveBeenCalledOnce();
   expect(open).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();

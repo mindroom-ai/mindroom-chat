@@ -7,11 +7,12 @@ export type MeetingMicRequest = {
 };
 export type MeetingMicFrame = { hostTime: number; rate: number; samples: Float32Array };
 export type MeetingMicEvent =
-  { type: 'bound' | 'failed' } | { type: 'frame'; frame: MeetingMicFrame };
+  { type: 'bound' | 'closed' | 'failed' } | { type: 'frame'; frame: MeetingMicFrame };
 
 export const meetingMicChannels = {
   prepare: 'meeting-mic:prepare',
   open: 'meeting-mic:open',
+  close: 'meeting-mic:close',
   clock: 'meeting-mic:clock',
   event: 'meeting-mic:event',
   frame: 'meeting-mic:frame',

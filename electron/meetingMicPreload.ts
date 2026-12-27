@@ -13,7 +13,9 @@ declare const MediaStreamTrackProcessor: new (options: {
 const abort = new AbortController();
 const send = (type: 'bound' | 'failed') => ipcRenderer.send(ipc.event, { type });
 let track: MediaStreamTrack | undefined;
+let acquisition: Promise<void> | undefined;
 const stop = () => {
+  if (abort.signal.aborted) return;
   abort.abort();
   track?.stop();
 };
@@ -25,10 +27,18 @@ const fail = () => {
 window.addEventListener('pagehide', stop, { once: true });
 
 async function capture(request: MeetingMicRequest, exact: string) {
+  if (abort.signal.aborted) return;
   if (typeof MediaStreamTrackProcessor !== 'function') throw new Error('No microphone processor');
   const clock = calibrateMeetingMicClock((): unknown => ipcRenderer.sendSync(ipc.clock));
   if (clock === undefined) throw new Error('No microphone clock');
-  track = await acquireMeetingMic(navigator.mediaDevices, request, abort.signal, exact);
+  acquisition = acquireMeetingMic(navigator.mediaDevices, request, abort.signal, exact).then(
+    (input) => {
+      if (abort.signal.aborted) input.stop();
+      else track = input;
+    }
+  );
+  await acquisition;
+  if (!track || abort.signal.aborted) return;
   track.addEventListener('ended', fail, { once: true });
   const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 8 }).readable.getReader();
   try {
@@ -58,6 +68,13 @@ async function capture(request: MeetingMicRequest, exact: string) {
 }
 
 ipcRenderer.once(ipc.prepare, (_event, request: MeetingMicRequest) => {
+  const release = async (generation: unknown) => {
+    if (generation !== request.generation) return;
+    stop();
+    await acquisition?.catch(() => undefined);
+    ipcRenderer.send(ipc.event, { type: 'closed', generation });
+  };
+  ipcRenderer.on(ipc.close, (_event, generation: unknown) => void release(generation));
   // No default/probe stream, even if Chromium withholds labels.
   const devices = navigator.mediaDevices;
   devices.addEventListener('devicechange', () => {
