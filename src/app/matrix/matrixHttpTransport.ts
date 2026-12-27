@@ -24,7 +24,7 @@ import {
 } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
-import { onClientClose } from './client/closeClient';
+import { isClientDeactivated, onClientClose } from './client/closeClient';
 import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
 import {
   bodyTooLarge,
@@ -254,6 +254,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
             throw error;
           await abortableDelay(delay, signal);
           if (signal.aborted) throw cancelled();
+          if (isClientDeactivated(this.mx)) throw error;
           admissionResends += 1;
         }
       }

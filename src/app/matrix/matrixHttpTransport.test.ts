@@ -905,6 +905,22 @@ it('resends a refused write with a new ID after the delay without holding a slot
   expect(t.requests[5]?.request_id).not.toBe(t.requests[0]?.request_id);
 });
 
+it('stops resending a refused write on sign-out but still sends a new write', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const refusal = admissionRefusal();
+  t.onHttp.mockImplementationOnce((request) => t.reply(request, refusal));
+  const write = t.carrier.send(rewritePath, { method: 'POST' }).catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(1);
+  markClientDeactivated(t.mx);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(await write).toMatchObject({ status: 503, body: refusal.error, outcomeUnknown: false });
+  expect(t.requests).toHaveLength(1);
+  expect((await t.carrier.send(rewritePath, { method: 'POST' })).status).toBe(200);
+  expect(t.requests).toHaveLength(2);
+});
+
 it.each([
   ['deadline', 2_500, 3],
   ['retry cap', undefined, 4],
