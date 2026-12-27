@@ -15,7 +15,7 @@ import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-react-parser';
 import Linkify from 'linkify-react';
-import type { Opts as LinkifyOpts } from 'linkifyjs';
+import { find as findLinks, type Opts as LinkifyOpts } from 'linkifyjs';
 import { Icon, Icons, Text } from 'folds';
 import { IconBolt } from '@tabler/icons-react';
 import { copyToClipboard } from '../lib/dom';
@@ -82,6 +82,31 @@ const textContent = (nodes: ChildNode[]): string =>
     })
     .join('');
 
+const renderPromptReferences = (
+  source: string,
+  mention: MatrixReferenceContext,
+  linkifyOpts: LinkifyOpts
+): ReactNode => {
+  const renderProse = (start: number, end: number) =>
+    renderProseWithMatrixReferences(
+      source,
+      start,
+      end,
+      (from, to) => [source.slice(from, to)],
+      mention
+    );
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { start, end } of findLinks(source, linkifyOpts)) {
+    if (cursor < start) parts.push(...renderProse(cursor, start));
+    // Leave the original link text intact for Linkify.
+    parts.push(source.slice(start, end));
+    cursor = end;
+  }
+  if (cursor < source.length) parts.push(...renderProse(cursor, source.length));
+  return parts;
+};
+
 const createPromptHtmlOptions = (mention?: MatrixReferenceContext): HTMLReactParserOptions => {
   const linkifyOpts: LinkifyOpts = {
     ...LINKIFY_OPTS,
@@ -112,15 +137,7 @@ const createPromptHtmlOptions = (mention?: MatrixReferenceContext): HTMLReactPar
         const source = revealDirectionControls(node.data);
         return (
           <Linkify options={linkifyOpts}>
-            {mention
-              ? renderProseWithMatrixReferences(
-                  source,
-                  0,
-                  source.length,
-                  (start, end) => [source.slice(start, end)],
-                  mention
-                )
-              : source}
+            {mention ? renderPromptReferences(source, mention, linkifyOpts) : source}
           </Linkify>
         );
       }

@@ -123,6 +123,16 @@ describe('raw Matrix references in prose', () => {
     expect(container.textContent).toContain(`${literal}. Price: $5 (room #بستان`);
   });
 
+  it.each(['...', '…', ',;'])('keeps explicit pairs atomic before %s', (suffix) => {
+    const historical = `${HISTORICAL} (room ${TARGET})`;
+    const rejected = `${REDACTED} (room ${TARGET})`;
+    const { container, hrefs } = renderProse(`${historical}${suffix} ${rejected}${suffix}`);
+    expect(hrefs).toEqual([getMatrixToRoomEvent(TARGET, HISTORICAL)]);
+    expect(container.textContent).toBe(
+      `Message in #بستان www.example.org or maps@example.org${suffix} ${rejected}${suffix}`
+    );
+  });
+
   it('resolves standalone events only in the joined source room', () => {
     const prose = `${ROOT}, (${REPLY}); ${MESSAGE}. ${HISTORICAL} ${REDACTED} ${REACTION} ${EDIT} $5 $HOME`;
     const { container, hrefs } = renderProse(prose, TARGET);

@@ -4,6 +4,7 @@ import {
   createClient,
   KnownMembership,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   type MatrixClient,
@@ -14,6 +15,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Provider, createStore } from 'jotai';
 import { settingsAtom } from '../../preferences/settings';
+import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import {
   clearThreadSummarySharedState,
   forgetRedactedThreadSummaries,
@@ -206,6 +208,36 @@ describe('links to messages', () => {
     expect(linkOf(root).findByProps({ title: '2021/04/08 15:45:12' })).toBeTruthy();
   });
 
+  it.each([
+    ['@writer:example.org', '@writer:example.org'],
+    [undefined, 'Message in #Harbor operations'],
+  ])(
+    'keeps the exact link readable for sender %s with an out-of-range timestamp',
+    (sender, label) => {
+      const message = new MatrixEvent({
+        ...reply.event,
+        event_id: PLAIN_ID,
+        sender,
+        origin_server_ts: 8_640_000_000_000_001,
+        content: { body: 'Harbor map' },
+      });
+      const room = {
+        name: 'Harbor operations',
+        getMyMembership: () => KnownMembership.Join,
+        findEventById: () => message,
+      };
+      const exactClient = { getRoom: () => room } as unknown as MatrixClient;
+      const root = render(
+        renderMatrixMention(exactClient, ROOM_ID, LINK(ROOM_ID, PLAIN_ID), {}, undefined, false, {
+          exactMessage: true,
+          fallbackText: PLAIN_ID,
+        })
+      );
+      expect(textOf(root)).toBe(label);
+      expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
+    }
+  );
+
   it('invalidates exact pills on room membership and redaction changes and removes listeners', () => {
     const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
     const room = new Room(ROOM_ID, sdk, STARTER_ID);
@@ -244,6 +276,54 @@ describe('links to messages', () => {
     expect(room.listenerCount(RoomEvent.MyMembership)).toBe(0);
     expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
     expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
+  });
+
+  it('drops the exact pill when cache hydration redacts the indexed event in place', async () => {
+    const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
+    const room = new Room(ROOM_ID, sdk, STARTER_ID);
+    sdk.store.storeRoom(room);
+    room.updateMyMembership(KnownMembership.Join);
+    const message = new MatrixEvent({
+      ...reply.event,
+      event_id: PLAIN_ID,
+      content: { body: 'Harbor map' },
+    });
+    room.addKnownEvent(message);
+    const baseline = message.listenerCount(MatrixEventEvent.BeforeRedaction);
+    const fallbackText = `${PLAIN_ID} (room ${ROOM_ID})`;
+    const root = render(
+      renderMatrixMention(sdk, ROOM_ID, LINK(ROOM_ID, PLAIN_ID), {}, undefined, false, {
+        exactMessage: true,
+        fallbackText,
+      })
+    );
+    expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
+    const map = createPreferLiveEventMapper(room, (raw) => new MatrixEvent(raw));
+    await act(async () => {
+      expect(
+        map({
+          ...message.event,
+          content: {},
+          unsigned: {
+            redacted_because: {
+              event_id: '$cachedRedaction',
+              room_id: ROOM_ID,
+              type: 'm.room.redaction',
+              redacts: PLAIN_ID,
+              sender: STARTER_ID,
+              origin_server_ts: 1200,
+              content: {},
+              unsigned: {},
+            },
+          },
+        })
+      ).toBe(message);
+      expect(message.isRedacted()).toBe(true);
+    });
+    expect(textOf(root)).toBe(fallbackText);
+    act(() => root.unmount());
+    renderer = undefined;
+    expect(message.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(baseline);
   });
 
   it('name the room and keep the URL as their title instead of showing it', () => {

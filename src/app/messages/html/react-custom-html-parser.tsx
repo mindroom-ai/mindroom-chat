@@ -21,6 +21,7 @@ import {
 import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
 import {
+  MatrixEventEvent,
   RoomEvent,
   type MatrixClient,
   type MatrixEvent,
@@ -337,22 +338,20 @@ function ThreadStarterAvatar({
   );
 }
 
-function ExactMessageLabel({ room, event }: { room: Room; event: MatrixEvent }) {
+function ExactMessageLabel({ room, sender, ts }: { room: Room; sender?: string; ts?: number }) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
   const format = { hour24Clock, dateFormatString, language: i18n.language };
-  const sender = event.getSender?.();
   const name =
     sender &&
     (typeof room.getMember === 'function' && typeof room.membersLoaded === 'function'
       ? getSenderName(room, sender)
       : sender);
-  const ts = event.getTs?.();
   return (
     <>
       {name && <bdi dir="auto">{revealDirectionControls(name)}</bdi>}
-      {Number.isFinite(ts) && (
+      {ts !== undefined && (
         <>
           {name && '\u00a0·\u00a0'}
           <bdi dir="auto" title={formatMessageTimeStamp(ts, format)}>
@@ -414,6 +413,20 @@ function MessageLinkPill({
   const indexedEvent = exactMessage
     ? (room?.findEventById?.(eventId) ?? rootThread?.rootEvent)
     : (rootThread?.rootEvent ?? room?.findEventById?.(eventId));
+  useEffect(() => {
+    if (!exactMessage || typeof indexedEvent?.on !== 'function') return undefined;
+    let active = true;
+    // Cache hydration can mutate the indexed event without emitting a room redaction.
+    const onRedaction = () =>
+      queueMicrotask(() => {
+        if (active) refresh();
+      });
+    indexedEvent.on(MatrixEventEvent.BeforeRedaction, onRedaction);
+    return () => {
+      active = false;
+      indexedEvent.removeListener?.(MatrixEventEvent.BeforeRedaction, onRedaction);
+    };
+  }, [exactMessage, indexedEvent, refresh]);
   if (
     exactMessage &&
     (!room ||
@@ -451,6 +464,11 @@ function MessageLinkPill({
   const starterId =
     threadLabel && typeof room?.getMember === 'function' ? rootEvent?.getSender?.() : undefined;
   const exactEvent = exactMessage && !exactRoot ? indexedEvent : undefined;
+  const sender = exactEvent?.getSender?.();
+  const ts = exactEvent?.getTs?.();
+  const validTs =
+    typeof ts === 'number' && Number.isFinite(new Date(ts).getTime()) ? ts : undefined;
+  const hasExactLabel = !!sender || validTs !== undefined;
   const crossRoom = place && roomId !== viewedRoomId && (summaryText || exactMessage);
   return (
     <MessageEventLink
@@ -459,7 +477,7 @@ function MessageLinkPill({
       className={classNames(
         css.Mention({ highlight: false }),
         css.MessageLinkPill,
-        (threadLabel || exactEvent) && css.ThreadMessageLinkPill,
+        (threadLabel || hasExactLabel) && css.ThreadMessageLinkPill,
         anchorProps.className
       )}
       title={summaryText ? `${summaryText}\n${href}` : href}
@@ -480,16 +498,16 @@ function MessageLinkPill({
             {threadLabel}
           </bdi>
         </>
-      ) : exactEvent && room ? (
+      ) : hasExactLabel && room ? (
         <span className={css.ThreadMessageLinkLabel}>
-          <ExactMessageLabel room={room} event={exactEvent} />
+          <ExactMessageLabel room={room} sender={sender} ts={validTs} />
         </span>
       ) : place ? (
         t('sharedUi.messageLink.messageIn', { room: place })
       ) : (
         t('sharedUi.messageLink.messageElsewhere')
       )}
-      {crossRoom && (threadLabel || exactEvent) && (
+      {crossRoom && (threadLabel || hasExactLabel) && (
         <span className={css.ThreadMessageLinkRoom}>
           {'\u00a0·\u00a0'}
           <bdi dir="auto">{place}</bdi>

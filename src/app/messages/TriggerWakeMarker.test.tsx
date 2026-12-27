@@ -251,7 +251,8 @@ describe('TriggerWakeMarker', () => {
     const ROOM_ID = '!ops:example.org';
     const eventId = '$HistoricalWakeEvent';
     const pair = `${eventId} (room ${ROOM_ID})`;
-    const rawBody = `Review ${pair} and keep \`!ops:example.org\` as code.`;
+    const url = `https://example.net/(${ROOM_ID})`;
+    const rawBody = `Review ${pair} and keep \`${ROOM_ID}\` as code. Inspect ${url}.`;
     const room = {
       roomId: ROOM_ID,
       name: 'Ops',
@@ -331,6 +332,11 @@ describe('TriggerWakeMarker', () => {
     expect(externalLink.getAttribute('target')).toBe('_blank');
     expect(externalLink.getAttribute('rel')).toBe('noreferrer noopener');
     expect(externalLink.getAttribute('data-mention-id')).toBeNull();
+
+    const urlLink = screen.getByRole('link', { name: url });
+    expect(urlLink.getAttribute('href')).toBe(url);
+    expect(urlLink.getAttribute('data-mention-id')).toBeNull();
+    expect(screen.queryByRole('link', { name: '#Ops' })).toBeNull();
 
     const payload = screen.getByRole('region', { name: 'Event payload JSON' });
     expect(payload.querySelector('a')).toBeNull();
