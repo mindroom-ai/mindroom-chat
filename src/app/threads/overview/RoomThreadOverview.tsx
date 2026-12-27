@@ -65,7 +65,7 @@ export type RoomThreadOverviewProps = {
   threadCount: number;
   totalThreadCount: number;
   countPending?: boolean | undefined;
-  countPartial?: boolean;
+  hideCountTotal?: boolean;
   statusCounts?: StatusCounts;
   ignoredCount?: number;
   tagCounts?: Record<string, number>;
@@ -173,7 +173,7 @@ export function RoomThreadOverview({
   threadCount,
   totalThreadCount,
   countPending,
-  countPartial = false,
+  hideCountTotal = false,
   statusCounts,
   ignoredCount = 0,
   tagCounts,
@@ -276,7 +276,7 @@ export function RoomThreadOverview({
   );
 
   const countSummary =
-    filtersActive && !countPartial
+    filtersActive && !hideCountTotal
       ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
           count: threadCount,
           total: totalThreadCount,
@@ -292,14 +292,9 @@ export function RoomThreadOverview({
         summary: filterSummary,
       })
     : filterSummary;
-  // Speak filter and sort changes or a newly available total, not each message that moves a count.
-  // The live region empties again after a while; the summary itself stays readable.
-  const filterKey = JSON.stringify([
-    serializeThreadFilterState(state),
-    isThreadSortFrozen,
-    layout,
-    countPartial,
-  ]);
+  // The live region speaks when the person changes the filters or the sort, not each time a
+  // message moves the count, and empties again after a while; the summary itself stays readable.
+  const filterKey = JSON.stringify([serializeThreadFilterState(state), isThreadSortFrozen, layout]);
   const spokenFilterKey = useRef(filterKey);
   const [spokenSummary, setSpokenSummary] = useState('');
   useEffect(() => {
@@ -404,7 +399,7 @@ export function RoomThreadOverview({
           threadCount={threadCount}
           totalThreadCount={totalThreadCount}
           countPending={countPending}
-          countPartial={countPartial}
+          hideCountTotal={hideCountTotal}
           staleCleanup={cleanup}
         />
         {onSelectLayout && (

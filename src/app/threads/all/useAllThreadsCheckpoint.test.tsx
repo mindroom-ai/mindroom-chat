@@ -1454,7 +1454,7 @@ it('settles the recent range without dropping an older saved row, then resumes w
   }
 });
 
-it('shows matching counts without a total until the iOS thread list finishes after clearing Time', async () => {
+it.each(['complete', 'pending'])('hides totals only for bounded iOS Time (%s)', async (status) => {
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
   stubResizeObserver();
@@ -1484,40 +1484,44 @@ it('shows matching counts without a total until the iOS thread list finishes aft
       type: 'm.room.message',
       content: { msgtype: 'm.text', body: 'Old thread' },
       event_id: `$sample-${i}`,
-      origin_server_ts: Date.now() - 20 * DAY_MS,
+      origin_server_ts: now - 20 * DAY_MS,
     }));
-    const listing = vi.spyOn(visit.mx, 'createThreadListMessagesRequest');
+    const first = deferred<{ chunk: typeof chunk; end?: string }>();
     const tail = deferred<{ chunk: never[] }>();
-    listing.mockImplementation((_id, from, _limit, _dir, filter) => {
-      if (filter !== ThreadFilterType.All) return Promise.resolve({ chunk: [] });
-      return from === null ? Promise.resolve({ chunk, end: 'older' }) : tail.promise;
-    });
+    const listing = vi
+      .spyOn(visit.mx, 'createThreadListMessagesRequest')
+      .mockImplementation((_id, from, _limit, _dir, filter) => {
+        if (filter !== ThreadFilterType.All) return Promise.resolve({ chunk: [] });
+        return from === null ? first.promise : tail.promise;
+      });
     const { container } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, {
       wrapper: controllerWrapper(visit),
     });
     const info = await screen.findByRole('button', { name: 'Thread statistics: 1 thread' });
-    await waitFor(() => expect(listing).toHaveBeenCalled());
-    expect(roomThreadListIsListed(room)).toBe(false);
-    expect(container.querySelector('[data-space-threads-loading]')).toBeNull();
-    fireEvent.click(info);
     const infoHeading = () => screen.getByRole('dialog').firstElementChild?.textContent;
     const spoken = () => container.querySelector('[aria-live="polite"]')?.textContent;
-    expect.soft(infoHeading()).toBe('1 thread');
-    expect.soft(screen.queryByText('Showing 1 of 2 thread')).toBeNull();
+    expect(spoken()).toBe('');
+    const hasTail = status === 'pending';
+    await act(async () => first.resolve(hasTail ? { chunk, end: 'older' } : { chunk: [] }));
+    if (!hasTail) await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    expect.soft(spoken()).toBe('');
     expect.soft(screen.queryByText('Showing 1 thread')).not.toBeNull();
+    fireEvent.click(info);
+    expect.soft(infoHeading()).toBe('1 thread');
     fireEvent.click(info);
 
     fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
     fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
-    await waitFor(() => expect(listing.mock.calls.some(([, from]) => from === 'older')).toBe(true));
-    expect(spoken()).toBe('Showing 1 thread');
+    if (hasTail) {
+      await waitFor(() =>
+        expect(listing.mock.calls.some(([, from]) => from === 'older')).toBe(true)
+      );
+      expect(roomThreadListIsListed(room)).toBe(false);
+    }
+    expect.soft(spoken()).toBe('Showing 1 of 2 thread');
     fireEvent.click(info);
-    expect(infoHeading()).toBe('1 thread');
-
+    expect.soft(infoHeading()).toBe('Showing 1 of 2');
     await act(async () => tail.resolve({ chunk: [] }));
-    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
-    expect(infoHeading()).toBe('Showing 1 of 2');
-    expect(spoken()).toBe('Showing 1 of 2 thread');
   } finally {
     Thread.hasServerSideListSupport = old;
   }

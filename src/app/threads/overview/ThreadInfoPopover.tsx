@@ -29,7 +29,7 @@ export function ThreadInfoPopover({
   threadCount,
   totalThreadCount,
   countPending,
-  countPartial = false,
+  hideCountTotal = false,
   staleCleanup,
 }: {
   statusCounts?: StatusCounts;
@@ -39,13 +39,13 @@ export function ThreadInfoPopover({
   totalThreadCount: number;
   /** Cross-room catalogue; keep its count slot the same width before and after restore. */
   countPending?: boolean | undefined;
-  countPartial?: boolean;
+  hideCountTotal?: boolean;
   staleCleanup?: StaleCleanupAction | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const digits = (count: number) => localDigits(String(count), i18n.language);
   const tagEntries = tagCounts ? Object.entries(tagCounts).sort((a, b) => b[1] - a[1]) : [];
-  const showTotal = !countPartial && threadCount !== totalThreadCount;
+  const showTotal = !hideCountTotal && threadCount !== totalThreadCount;
   const loading = t('sharedUi.threadsView.loadingThreads');
   const reserve =
     countPending === undefined

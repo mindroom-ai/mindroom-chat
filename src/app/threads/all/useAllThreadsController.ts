@@ -67,8 +67,7 @@ import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { collectSectionHighlights, useSectionHighlightUpdates } from './useSectionHighlights';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
-import { isListedRoom, useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
-import { roomThreadListIsComplete } from '../../event-store/threads/roomThreadList';
+import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { isNativeIOS } from '../../native/nativeSso';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
@@ -254,6 +253,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     searchRoomIds:
       !outsideView && needsEncryptedThreadEvidence(filterState) ? allowedRoomIds : undefined,
   });
+  const withinDays = nativeIOS
+    ? filterState.time?.kind === 'within'
+      ? filterState.time.days
+      : null
+    : undefined;
   const threadListsSettled = useJoinedRoomThreadLists(
     true,
     orderedRoomIds,
@@ -262,7 +266,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     checkpoint.priority,
     checkpoint.onListed,
     checkpoint.refresh,
-    nativeIOS ? (filterState.time?.kind === 'within' ? filterState.time.days : null) : undefined
+    withinDays
   );
   const mergedEntries = useMemo(
     () =>
@@ -524,10 +528,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [mx, navigateRoom, navigateRoomThread]
   );
 
-  const countPartial =
-    nativeIOS &&
-    !outsideView &&
-    [...roomById.values()].some((room) => isListedRoom(room) && !roomThreadListIsComplete(room));
   const countPending = !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
     !countPending &&
@@ -582,7 +582,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     metaVersion,
     isSettled,
     countPending,
-    countPartial,
+    hideCountTotal: typeof withinDays === 'number',
     showLoading,
     allIgnored,
     hideEmptyState,
