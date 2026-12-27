@@ -2234,6 +2234,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} 동안 실행 중",
         "toolCallFailed": "완료되지 않음",
+        "toolCallNoResult": "이 답변에 결과 없음",
         "toolCallsAlsoFailed": "· {{failed}}개 완료되지 않음",
         "toolCallsRanFailed_other": "도구 호출 {{count}}개 실행됨 · {{failed}}개 완료되지 않음",
         "stepCommand": "명령",

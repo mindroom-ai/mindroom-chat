@@ -2285,6 +2285,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} süredir çalışıyor",
         "toolCallFailed": "Tamamlanmadı",
+        "toolCallNoResult": "Bu yanıtta sonuç yok",
         "toolCallsAlsoFailed": "· {{failed}} tamamlanmadı",
         "toolCallsRanFailed_one": "{{count}} araç çağrısı çalıştırıldı · {{failed}} tamamlanmadı",
         "toolCallsRanFailed_other": "{{count}} araç çağrısı çalıştırıldı · {{failed}} tamamlanmadı",

@@ -2285,6 +2285,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Loopt al {{duration}}",
         "toolCallFailed": "Niet voltooid",
+        "toolCallNoResult": "Geen resultaat in dit antwoord",
         "toolCallsAlsoFailed": "· {{failed}} niet voltooid",
         "toolCallsRanFailed_one": "{{count}} toolaanroep uitgevoerd · {{failed}} niet voltooid",
         "toolCallsRanFailed_other": "{{count}} toolaanroepen uitgevoerd · {{failed}} niet voltooid",

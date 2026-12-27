@@ -2336,6 +2336,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "En cours depuis {{duration}}",
         "toolCallFailed": "N'a pas abouti",
+        "toolCallNoResult": "Aucun résultat dans cette réponse",
         "toolCallsAlsoFailed": "· sans aboutir : {{failed}}",
         "toolCallsRanFailed_one": "{{count}} appel d'outil exécuté · sans aboutir : {{failed}}",
         "toolCallsRanFailed_many": "{{count}} appels d'outils exécutés · sans aboutir : {{failed}}",

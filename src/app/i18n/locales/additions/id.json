@@ -2234,6 +2234,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Berjalan selama {{duration}}",
         "toolCallFailed": "Tidak selesai",
+        "toolCallNoResult": "Tidak ada hasil dalam balasan ini",
         "toolCallsAlsoFailed": "· {{failed}} tidak selesai",
         "toolCallsRanFailed_other": "{{count}} panggilan alat dijalankan · {{failed}} tidak selesai",
         "stepCommand": "Perintah",
