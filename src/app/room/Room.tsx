@@ -535,10 +535,10 @@ function RoomContent() {
     if (membersOverride === true && !membersOverPage) presentMembers(false);
     else chooseMembers(false);
   };
-  // Inherited picks take precedence over saved Members without changing the destination's layout.
-  // An explicit Members request still closes the thread through useRoomPanels.
-  const membersShown =
-    (membersOverPage ? membersOpen : (membersOverride ?? membersOpen)) && !(overviewOrigin && kept);
+  // Inherited picks take precedence only over saved Members, not a requested presentation.
+  const membersShown = membersOverPage
+    ? membersOpen
+    : (membersOverride ?? (membersOpen && !(overviewOrigin && kept)));
   // A plugin's panel belongs to the room it opened in. Over the page the members go away with the
   // navigation that shows a room, so they keep no remembered panel from opening again there.
   const {
@@ -856,6 +856,8 @@ function RoomContent() {
       destination: { excluded: 'ephemeral' },
       open: !!kept,
       close: closeSecond,
+      // Every other panel already shows ahead of this one; leave the saved pick in place.
+      displace: () => undefined,
       covers: false,
       render: () =>
         kept &&
