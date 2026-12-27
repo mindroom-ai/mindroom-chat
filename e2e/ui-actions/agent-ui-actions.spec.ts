@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
+import { openMessageMenu } from '../helpers/messageMenu';
 import { alignUiActionSync } from '../helpers/uiActionSync';
 import {
   createThreadFixture,
@@ -301,6 +303,38 @@ test('agent requests open the active conversation and leave passive history butt
   await page.goBack();
   await expect(page).toHaveURL(threadUrl);
   await expect(composer).toContainText(draft);
+
+  await expect(reply).toBeVisible();
+  await openMessageMenu(page, reply, 'conversation', false);
+  await page.getByRole('menuitem', { name: 'Fork from here', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('forkAt')).toBe(otherReply);
+  const forkUrl = page.url();
+  const forkFooter = page.getByTestId('thread-column').locator('[data-footer-of="thread"]');
+  const filename = 'fork-notes.txt';
+  const fileChip = forkFooter.getByTitle(filename, { exact: true });
+  await setComposerFiles(
+    page,
+    { name: filename, mimeType: 'text/plain', buffer: Buffer.from('Notes for the fork') },
+    forkFooter
+  );
+  await expect(fileChip).toBeVisible();
+  await sendAction(otherRoot, usageAction, 'Open Usage with a staged fork file');
+  // The fork hides both notices after its fork point; the second action proves live delivery.
+  await sendAction(otherRoot, { action: 'open_settings', section: 'about' }, 'Sync reached fork');
+  await expect(about).toBeVisible();
+  await expect(page).toHaveURL(forkUrl);
+  await page.keyboard.press('Escape');
+  await expect(about).toHaveCount(0);
+  await expect(fileChip).toBeVisible();
+
+  await forkFooter.getByRole('button', { name: 'Cancel Upload', exact: true }).click();
+  await expect(fileChip).toHaveCount(0);
+  await sendAction(otherRoot, usageAction, 'Open Usage after removing the fork file');
+  await expect(page).toHaveURL(/\/usage\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(forkUrl);
+  await page.goBack();
+  await expect(page).toHaveURL(threadUrl);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await sendAction(otherRoot, { action: 'open_panel', panel: 'members' }, 'Show Members');
