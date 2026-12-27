@@ -52,6 +52,7 @@ import {
 import { useRoomActionDialog } from './useRoomActionDialog';
 
 type DestinationPanel = Pick<RoomPanel, 'id' | 'open'> & {
+  covers?: boolean;
   destination: DestinationBinding;
   present?: () => void;
 };
@@ -221,6 +222,7 @@ export function useRoomDestinations({
     const panel = panelFor(id);
     const run = id === 'room/panel/workflow' ? activeWorkflow() : undefined;
     const canvasEventId = id === 'room/panel/canvas' ? canvasId(target) : undefined;
+    const coversConversation = panel?.covers || (id === 'room/panel/canvas' && intent.fillCanvas);
     const replacesContent =
       (canvasEventId !== undefined && canvasEventId !== canvas.openId) ||
       (run !== undefined && run !== store.get(workflowRunPanelAtom)?.run);
@@ -230,9 +232,11 @@ export function useRoomDestinations({
       hasTransientWork(store.get(unsavedWork), (owner) => {
         // Revealing a side panel can leave only the thread's column mounted.
         if (owner.panel === ROOM_TIMELINE_BESIDE_THREAD && visiblePanel !== panel.id) return true;
-        // Opening a canvas in the panel replaces that canvas's interactive inline host too.
-        if (owner.panel === undefined || owner.panel === ROOM_TIMELINE_BESIDE_THREAD)
+        if (owner.panel === undefined || owner.panel === ROOM_TIMELINE_BESIDE_THREAD) {
+          // Covering the conversation hides the composer. A canvas can also replace its inline host.
+          if (coversConversation) return true;
           return canvasEventId !== undefined && owner.canvasId === canvasEventId;
+        }
         return panels.some(
           ({ id, open }) => open && id === owner.panel && (id !== panel.id || replacesContent)
         );
