@@ -140,15 +140,20 @@ export function SearchResultBody({
   const matrixEvent = useMemo(() => new MatrixEvent(event), [event]);
   // A mention opens its profile card or room here, as it does in the timeline.
   const openMention = useMentionClickHandler(room.roomId);
+  const matrixReferences = useMemo(
+    () => ({ client, roomId: room.roomId, handleMentionClick: openMention }),
+    [client, room.roomId, openMention]
+  );
   const parserOptions = useMemo(
     () =>
       getReactCustomHtmlParser(client, room.roomId, {
         linkifyOpts: LINKIFY_OPTS,
+        matrixReferences,
         useAuthentication: authenticated,
         highlightRegex,
         handleMentionClick: openMention,
       }),
-    [client, room.roomId, authenticated, highlightRegex, openMention]
+    [client, room.roomId, authenticated, highlightRegex, openMention, matrixReferences]
   );
 
   const target = getSearchResultOpenTarget(event);
@@ -183,6 +188,7 @@ export function SearchResultBody({
           customBody={getSearchResultLightweightCustomBody(content, preview)}
           highlightRegex={highlightRegex}
           linkifyOpts={LINKIFY_OPTS}
+          matrixReferences={matrixReferences}
           htmlReactParserOptions={parserOptions}
         />
         {edited && (
@@ -211,6 +217,7 @@ export function SearchResultBody({
         highlightRegex={highlightRegex}
         htmlReactParserOptions={parserOptions}
         linkifyOpts={LINKIFY_OPTS}
+        matrixReferences={matrixReferences}
         disableRunErrorUi
       />
     );

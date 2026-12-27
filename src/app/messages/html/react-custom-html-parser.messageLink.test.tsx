@@ -1,10 +1,19 @@
 import parse from 'html-react-parser';
 import { Icon, Icons } from 'folds';
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Provider, createStore } from 'jotai';
+import { settingsAtom } from '../../preferences/settings';
 import {
   clearThreadSummarySharedState,
   forgetRedactedThreadSummaries,
@@ -94,9 +103,7 @@ const storeTitle = (event = titleEvent()) => {
 };
 
 const getThread = (eventId: string) =>
-  eventId === ROOT_ID && thread
-    ? { ...thread, rootEvent, findEventById: () => undefined }
-    : null;
+  eventId === ROOT_ID && thread ? { ...thread, rootEvent, findEventById: () => undefined } : null;
 
 /** A client in one room, "Harbor operations", whose thread `$root` holds `$reply`. */
 const client = {
@@ -166,6 +173,78 @@ const mention = (href: string, content?: React.ReactNode) =>
 
 describe('links to messages', () => {
   beforeAll(installEventContentGuard);
+
+  it('labels exact replies with the sender, preferred date and time, and the destination room', () => {
+    const exactReply = new MatrixEvent({
+      ...reply.event,
+      origin_server_ts: new Date(2021, 3, 8, 15, 45, 12).getTime(),
+    });
+    const room = {
+      name: 'Harbor operations',
+      getMyMembership: () => KnownMembership.Join,
+      findEventById: () => exactReply,
+    };
+    const exactClient = { getRoom: () => room } as unknown as MatrixClient;
+    const store = createStore();
+    store.set(settingsAtom, {
+      ...store.get(settingsAtom),
+      hour24Clock: true,
+      dateFormatString: 'YYYY/MM/DD',
+    });
+    const href = LINK(ROOM_ID, REPLY_ID);
+    const root = render(
+      <Provider store={store}>
+        {renderMatrixMention(exactClient, OTHER_ROOM_ID, href, {}, undefined, false, {
+          exactMessage: true,
+          fallbackText: REPLY_ID,
+        })}
+      </Provider>
+    );
+    expect(textOf(root)).toBe(
+      '@writer:example.org\u00a0·\u00a02021/04/08 15:45\u00a0·\u00a0#Harbor operations'
+    );
+    expect(linkOf(root).findByProps({ title: '2021/04/08 15:45:12' })).toBeTruthy();
+  });
+
+  it('invalidates exact pills on room membership and redaction changes and removes listeners', () => {
+    const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
+    const room = new Room(ROOM_ID, sdk, STARTER_ID);
+    sdk.store.storeRoom(room);
+    room.updateMyMembership(KnownMembership.Join);
+    const message = new MatrixEvent({
+      ...reply.event,
+      event_id: PLAIN_ID,
+      content: { body: 'Harbor map' },
+    });
+    room.addKnownEvent(message);
+    const fallbackText = `${PLAIN_ID} (room ${ROOM_ID})`;
+    const root = render(
+      renderMatrixMention(sdk, ROOM_ID, LINK(ROOM_ID, PLAIN_ID), {}, undefined, false, {
+        exactMessage: true,
+        fallbackText,
+      })
+    );
+    expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
+    act(() => room.updateMyMembership(KnownMembership.Leave));
+    expect(textOf(root)).toBe(fallbackText);
+    act(() => room.updateMyMembership(KnownMembership.Join));
+    expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
+    act(() =>
+      room.tryApplyRedaction(
+        new MatrixEvent({
+          event_id: '$redaction',
+          type: 'm.room.redaction',
+          redacts: PLAIN_ID,
+        })
+      )
+    );
+    expect(textOf(root)).toBe(fallbackText);
+    act(() => root.unmount());
+    renderer = undefined;
+    expect(room.listenerCount(RoomEvent.MyMembership)).toBe(0);
+    expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
+    expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
+  });
 
   it('name the room and keep the URL as their title instead of showing it', () => {
     const href = LINK(ROOM_ID, PLAIN_ID);
@@ -449,7 +528,11 @@ describe('links to messages', () => {
 
   it('keep a link text of their own', () => {
     storeTitle();
-    const props = { href: 'https://example.org/plan', title: 'Authored title', className: 'custom' };
+    const props = {
+      href: 'https://example.org/plan',
+      title: 'Authored title',
+      className: 'custom',
+    };
     const root = render(
       renderMatrixMention(client, ROOM_ID, LINK(ROOM_ID, ROOT_ID), props, 'the berth plan')
     );

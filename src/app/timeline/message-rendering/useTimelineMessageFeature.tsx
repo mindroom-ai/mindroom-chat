@@ -851,6 +851,7 @@ export const useTimelineMessageFeature = ({
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
         linkifyOpts: rowLinkifyOpts,
+        matrixReferences,
         htmlReactParserOptions: rowHtmlReactParserOptions,
         openSenderProfile,
       } = getRoomRenderers(eventRoom);
@@ -887,6 +888,7 @@ export const useTimelineMessageFeature = ({
         urlPreview: !!eventShowUrlPreview,
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
+        matrixReferences,
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const attachmentContent =
@@ -949,6 +951,7 @@ export const useTimelineMessageFeature = ({
               body={body}
               customBody={customBody}
               linkifyOpts={rowLinkifyOpts}
+              matrixReferences={matrixReferences}
               htmlReactParserOptions={rowHtmlReactParserOptions}
             />
           )}

@@ -4,7 +4,7 @@ import { Membership } from '../matrix/types/room';
 type RoutedRoom = Pick<Room, 'roomId' | 'getMyMembership'>;
 
 export const isJoinedRoom = (room: RoutedRoom | null | undefined): boolean =>
-  room?.getMyMembership() === Membership.Join;
+  room?.getMyMembership?.() === Membership.Join;
 
 export const canRenderRoutedRoom = (
   room: RoutedRoom | null | undefined,

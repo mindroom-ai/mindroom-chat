@@ -6,6 +6,7 @@ import React, {
   ReactNode,
   SyntheticEvent,
   useState,
+  useEffect,
   useContext,
   type JSX,
 } from 'react';
@@ -19,7 +20,13 @@ import {
 } from 'html-react-parser';
 import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
-import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
+import {
+  RoomEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
 import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
 import { Avatar, Icon, Icons, Text, config, toRem } from 'folds';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -32,6 +39,18 @@ import { getPasteMarkerFromNode } from '../pasteAttachments';
 import { PasteMarkerBadge } from './PasteMarkerBadge';
 import { InlineImage } from './InlineImage';
 import { renderRoomMentions } from './roomMentions';
+import {
+  isUnavailableReference,
+  renderMatrixIdReferences,
+  type MatrixReferenceContext,
+  type MatrixReferenceOptions,
+} from './matrixIdReferences';
+import { formatMessageTimeLabel, formatMessageTimeStamp, getMessageTimeParts } from '../Time';
+import { useHour24Clock } from '../../preferences/useHour24Clock';
+import { useSettingValue } from '../../preferences/useSettingValue';
+import { settingsAtom } from '../../preferences/settings';
+import { isJoinedRoom } from '../../navigation/routeVisibility';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { MermaidBlock } from './MermaidBlock';
 import { renderTextWithMatrixMath } from '../../rich-text/matrixMath';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
@@ -53,7 +72,7 @@ import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { getCanonicalAliasRoomId } from '../../matrix/matrix';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { getMemberAvatarMxc } from '../../matrix/room';
+import { getMemberAvatarMxc, getSenderName } from '../../matrix/room';
 import { EMOJI_PATTERN, createInsideUrlTest, isExplicitWebUrl } from '../../lib/regex';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
@@ -65,7 +84,10 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  getRootThreadBundle,
+} from '../../event-store/threads/threadBundledPreviews';
 import { useThreadSummaryStateMap } from '../../event-store/threads/threadSummaryState';
 import {
   parseMatrixToRoom,
@@ -85,6 +107,7 @@ const NEW_TAB_LINK = { rel: 'noreferrer noopener', target: '_blank' } as const;
 export const LINKIFY_OPTS: LinkifyOpts = {
   ...NEW_TAB_LINK,
   defaultProtocol: 'https',
+  ignoreTags: ['a'],
   // A bare domain such as `example.com` stays text.
   validate: {
     url: (value: string) => isExplicitWebUrl(value) || /^(?:ftp|mailto|magnet):/i.test(value),
@@ -161,17 +184,33 @@ export const renderTextWithLatex = (
     highlightRegex?: RegExp;
     keyPrefix?: string;
     roomMention?: boolean;
+    matrixReferences?: MatrixReferenceContext;
     noninteractive?: boolean;
   }
 ): ReactNode => {
   const shown = revealDirectionControls(text);
   if (params.noninteractive) return renderStyledText(shown, params.highlightRegex);
-  const { roomMention } = params;
+  const { roomMention, matrixReferences, linkifyOpts = LINKIFY_OPTS } = params;
   const render = () =>
     renderTextWithMatrixMath(shown, {
       ...params,
+      linkifyOpts,
       renderStyledText,
-      renderProse: roomMention ? renderRoomMentions : undefined,
+      renderProse: matrixReferences
+        ? (source, start, end, renderText) =>
+            renderProseWithMatrixReferences(
+              source,
+              start,
+              end,
+              (from, to) =>
+                roomMention
+                  ? renderRoomMentions(source, from, to, renderText)
+                  : renderText(source.slice(from, to)),
+              matrixReferences
+            )
+        : roomMention
+          ? renderRoomMentions
+          : undefined,
     });
   // Only text with a dollar sign can hold math, which typesets once KaTeX has loaded.
   return shown.includes('$') ? <WithKatex render={render} /> : render();
@@ -181,6 +220,19 @@ export const renderTextWithLatex = (
 export const makeMentionCustomProps = (
   handleMentionClick?: MouseEventHandler<HTMLElement>
 ): ComponentPropsWithoutRef<'a'> => ({ ...NEW_TAB_LINK, onClick: handleMentionClick });
+
+export const renderProseWithMatrixReferences = (
+  source: string,
+  start: number,
+  end: number,
+  renderText: (start: number, end: number) => StyledText,
+  context: MatrixReferenceContext
+): StyledText => {
+  const props = makeMentionCustomProps(context.handleMentionClick);
+  return renderMatrixIdReferences(source, start, end, renderText, context, (href, options) =>
+    renderMatrixMention(context.client, context.roomId, href, props, undefined, false, options)
+  );
+};
 
 const roomName = (mx: MatrixClient, roomIdOrAlias: string): string => {
   const roomId = roomIdOrAlias.startsWith('#')
@@ -285,6 +337,33 @@ function ThreadStarterAvatar({
   );
 }
 
+function ExactMessageLabel({ room, event }: { room: Room; event: MatrixEvent }) {
+  const { t, i18n } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
+  const format = { hour24Clock, dateFormatString, language: i18n.language };
+  const sender = event.getSender?.();
+  const name =
+    sender &&
+    (typeof room.getMember === 'function' && typeof room.membersLoaded === 'function'
+      ? getSenderName(room, sender)
+      : sender);
+  const ts = event.getTs?.();
+  return (
+    <>
+      {name && <bdi dir="auto">{revealDirectionControls(name)}</bdi>}
+      {Number.isFinite(ts) && (
+        <>
+          {name && '\u00a0·\u00a0'}
+          <bdi dir="auto" title={formatMessageTimeStamp(ts, format)}>
+            {formatMessageTimeLabel(getMessageTimeParts(ts, format), t)}
+          </bdi>
+        </>
+      )}
+    </>
+  );
+}
+
 /** An auto-labeled link names the thread if known, or the message's destination otherwise. */
 function MessageLinkPill({
   client,
@@ -293,7 +372,9 @@ function MessageLinkPill({
   eventId,
   href,
   anchorProps,
-}: {
+  exactMessage = false,
+  fallbackText,
+}: MatrixReferenceOptions & {
   client: MatrixClient;
   viewedRoomId: string | undefined;
   roomIdOrAlias: string;
@@ -310,16 +391,54 @@ function MessageLinkPill({
     roomId: roomId ?? '',
     sessionId: room ? sessionId : undefined,
   });
-  const rootThread = room?.getThread(eventId);
-  const indexedEvent = rootThread?.rootEvent ?? room?.findEventById(eventId);
-  const threadRootId = rootThread ? eventId : indexedEvent?.threadRootId;
+  const [, refresh] = useForceUpdate();
+  useEffect(() => {
+    if (!exactMessage || typeof room?.on !== 'function') return undefined;
+    const redacted = (event: MatrixEvent) => {
+      if (event.getAssociatedId?.() === eventId) refresh();
+    };
+    const changed = (_room: Room, ids: readonly string[]) => {
+      if (ids.includes(eventId)) refresh();
+    };
+    room.on(RoomEvent.MyMembership, refresh);
+    room.on(RoomEvent.Redaction, redacted);
+    room.on(RoomEvent.KnownEventsChanged, changed);
+    return () => {
+      room.removeListener?.(RoomEvent.MyMembership, refresh);
+      room.removeListener?.(RoomEvent.Redaction, redacted);
+      room.removeListener?.(RoomEvent.KnownEventsChanged, changed);
+    };
+  }, [exactMessage, room, eventId, refresh]);
+
+  const rootThread = room?.getThread?.(eventId);
+  const indexedEvent = exactMessage
+    ? (room?.findEventById?.(eventId) ?? rootThread?.rootEvent)
+    : (rootThread?.rootEvent ?? room?.findEventById?.(eventId));
+  if (
+    exactMessage &&
+    (!room ||
+      !isJoinedRoom(room) ||
+      isUnavailableReference(room, eventId, indexedEvent) ||
+      (fallbackText === eventId && !rootThread && !indexedEvent))
+  ) {
+    return <>{fallbackText}</>;
+  }
+  const exactRoot =
+    exactMessage &&
+    (!!rootThread ||
+      summaryMap.has(eventId) ||
+      (!!indexedEvent?.isThreadRoot && !!getRootThreadBundle(indexedEvent)));
+  const threadRootId =
+    rootThread || exactRoot ? eventId : exactMessage ? undefined : indexedEvent?.threadRootId;
   const rootId = threadRootId ?? eventId;
   const sharedSummary = summaryMap.get(rootId);
-  const liveThread = rootThread ?? (threadRootId ? room?.getThread(threadRootId) : undefined);
+  const liveThread = rootThread ?? (threadRootId ? room?.getThread?.(threadRootId) : undefined);
   const rootEvent =
-    liveThread?.rootEvent ?? (rootId === eventId ? indexedEvent : room?.findEventById(rootId));
+    liveThread?.rootEvent ?? (rootId === eventId ? indexedEvent : room?.findEventById?.(rootId));
   const title =
-    room && getMessageLinkThreadTitle(room, rootId, liveThread, rootEvent, sharedSummary);
+    room &&
+    (!exactMessage || exactRoot) &&
+    getMessageLinkThreadTitle(room, rootId, liveThread, rootEvent, sharedSummary);
   const summaryText = title ? revealDirectionControls(title.trim()) : undefined;
   const place = room?.name
     ? `#${revealDirectionControls(room.name)}`
@@ -329,7 +448,10 @@ function MessageLinkPill({
   const threadLabel =
     summaryText ??
     (threadRootId && place ? t('sharedUi.messageLink.threadIn', { room: place }) : undefined);
-  const starterId = threadLabel ? rootEvent?.getSender() : undefined;
+  const starterId =
+    threadLabel && typeof room?.getMember === 'function' ? rootEvent?.getSender?.() : undefined;
+  const exactEvent = exactMessage && !exactRoot ? indexedEvent : undefined;
+  const crossRoom = place && roomId !== viewedRoomId && (summaryText || exactMessage);
   return (
     <MessageEventLink
       href={href}
@@ -337,7 +459,7 @@ function MessageLinkPill({
       className={classNames(
         css.Mention({ highlight: false }),
         css.MessageLinkPill,
-        threadLabel && css.ThreadMessageLinkPill,
+        (threadLabel || exactEvent) && css.ThreadMessageLinkPill,
         anchorProps.className
       )}
       title={summaryText ? `${summaryText}\n${href}` : href}
@@ -357,17 +479,21 @@ function MessageLinkPill({
           <bdi className={css.ThreadMessageLinkLabel} dir="auto">
             {threadLabel}
           </bdi>
-          {summaryText && place && roomId !== viewedRoomId && (
-            <span className={css.ThreadMessageLinkRoom}>
-              {'\u00a0·\u00a0'}
-              <bdi dir="auto">{place}</bdi>
-            </span>
-          )}
         </>
+      ) : exactEvent && room ? (
+        <span className={css.ThreadMessageLinkLabel}>
+          <ExactMessageLabel room={room} event={exactEvent} />
+        </span>
       ) : place ? (
         t('sharedUi.messageLink.messageIn', { room: place })
       ) : (
         t('sharedUi.messageLink.messageElsewhere')
+      )}
+      {crossRoom && (threadLabel || exactEvent) && (
+        <span className={css.ThreadMessageLinkRoom}>
+          {'\u00a0·\u00a0'}
+          <bdi dir="auto">{place}</bdi>
+        </span>
       )}
     </MessageEventLink>
   );
@@ -390,7 +516,8 @@ export const renderMatrixMention = (
   href: string,
   customProps: ComponentPropsWithoutRef<'a'>,
   content?: ReactNode,
-  keepRoomLabel = false
+  keepRoomLabel = false,
+  options?: MatrixReferenceOptions
 ): JSX.Element | undefined => {
   const userId = parseMatrixToUser(href);
   if (userId) {
@@ -427,6 +554,7 @@ export const renderMatrixMention = (
         eventId={eventLink.eventId}
         href={href}
         anchorProps={anchorProps}
+        {...options}
       />
     ) : (
       <MessageEventLink href={href} {...anchorProps}>
@@ -661,6 +789,7 @@ const withoutAttribute = (attribs: Record<string, string>, name: string) => {
 
 type ReactCustomHtmlParserParams = {
   linkifyOpts: LinkifyOpts;
+  matrixReferences?: MatrixReferenceContext;
   /** Search matches to mark in the text. */
   highlightRegex?: RegExp;
   /** Called for clicks on mentions; it receives the `data-mention-*` attributes. */
@@ -688,10 +817,16 @@ type ReactCustomHtmlParserParams = {
   noninteractive?: boolean;
 };
 
-/** Parser options that render message HTML in a room (`roomId`, for member names). */
 /** A `<span>` or `<div>` with `data-mx-maths`, which the MindRoom renderers typeset with KaTeX. */
 const isMatrixMath = (name: string, attribs: Record<string, string>): boolean =>
   (name === 'span' || name === 'div') && typeof attribs['data-mx-maths'] === 'string';
+
+const hasMatrixMathAncestor = (node: ChildNode): boolean => {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (isTag(parent) && isMatrixMath(parent.name, parent.attribs)) return true;
+  }
+  return false;
+};
 
 /** The MindRoom rendering of an element, if it has one; Matrix math typesets once KaTeX loads. */
 const renderCustomElement = (
@@ -730,12 +865,17 @@ const isInterParagraphBreak = (node: Element, marked: WeakSet<ChildNode>): boole
   return marked.has(node);
 };
 
+/** Parser options that render message HTML in a room (`roomId`, for member names). */
 export const getReactCustomHtmlParser = (
   mx: MatrixClient,
   roomId: string | undefined,
   params: ReactCustomHtmlParserParams
 ): HTMLReactParserOptions => {
   const interParagraphBreaks = new WeakSet<ChildNode>();
+  const matrixReferences =
+    params.matrixMentions !== false && !params.noninteractive && !params.passive
+      ? params.matrixReferences
+      : undefined;
   const baseOptions: HTMLReactParserOptions = {
     replace(
       this: (HTMLReactParserOptions & { childrenOptions?: HTMLReactParserOptions }) | undefined,
@@ -746,10 +886,13 @@ export const getReactCustomHtmlParser = (
       if (isText(domNode)) {
         // Whitespace keeps html-react-parser's handling, which drops it inside table structure.
         if (domNode.data.trim() === '' || hasAncestor(domNode, ['code', 'pre'])) return undefined;
+        const linked = hasAncestor(domNode, ['a']);
         return (
           <>
             {renderTextWithLatex(domNode.data, {
-              linkify: !hasAncestor(domNode, ['a']),
+              linkify: !linked,
+              matrixReferences:
+                !linked && !hasMatrixMathAncestor(domNode) ? matrixReferences : undefined,
               linkifyOpts: params.linkifyOpts,
               highlightRegex: params.highlightRegex,
               noninteractive: params.noninteractive,

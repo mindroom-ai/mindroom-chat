@@ -73,7 +73,8 @@ function PinnedContent({
     { mediaAutoLoad, urlPreview: showUrlPreview },
     encrypted
   );
-  const { htmlReactParserOptions, linkifyOpts } = useMemo(() => {
+  const { htmlReactParserOptions, linkifyOpts, matrixReferences } = useMemo(() => {
+    const matrixReferences = { client: mx, roomId, handleMentionClick };
     const mentionProps = makeMentionCustomProps(handleMentionClick);
     const linkifyOpts = {
       ...LINKIFY_OPTS,
@@ -84,8 +85,10 @@ function PinnedContent({
     };
     return {
       linkifyOpts,
+      matrixReferences,
       htmlReactParserOptions: getReactCustomHtmlParser(mx, roomId, {
         linkifyOpts,
+        matrixReferences,
         handleMentionClick,
         useAuthentication,
         showLinkFavicons,
@@ -104,6 +107,7 @@ function PinnedContent({
     urlPreview: !!showUrlPreview,
     htmlReactParserOptions,
     linkifyOpts,
+    matrixReferences,
     outlineAttachment: true,
   };
 

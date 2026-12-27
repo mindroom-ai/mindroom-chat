@@ -247,8 +247,11 @@ describe('TriggerWakeMarker', () => {
     });
   });
 
-  it('routes matrix.to links in the expanded prompt through the in-app mention handler', () => {
+  it('routes permalinks and raw references in the expanded prompt through the in-app mention handler', async () => {
     const ROOM_ID = '!ops:example.org';
+    const eventId = '$HistoricalWakeEvent';
+    const pair = `${eventId} (room ${ROOM_ID})`;
+    const rawBody = `Review ${pair} and keep \`!ops:example.org\` as code.`;
     const room = {
       roomId: ROOM_ID,
       name: 'Ops',
@@ -285,8 +288,10 @@ describe('TriggerWakeMarker', () => {
               roomId={ROOM_ID}
               wake={reactiveWake({
                 prompt:
-                  'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs).',
-                eventJson: '{"permalink": "https://matrix.to/#/!ops:example.org/$json"}',
+                  'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs). ' +
+                  rawBody,
+                rawBody,
+                eventJson: JSON.stringify({ reference: pair }),
               })}
             />
           </MemoryRouter>
@@ -303,10 +308,14 @@ describe('TriggerWakeMarker', () => {
     expect(fireEvent.click(mdPermalink)).toBe(false);
     expect(screen.getByTestId('location').textContent).toBe(getHomeRoomPath(ROOM_ID, '$evt1'));
 
-    const barePermalink = screen.getByRole('link', { name: 'Message in #Ops' });
-    expect(barePermalink.getAttribute('data-mention-id')).toBe(ROOM_ID);
-    expect(barePermalink.getAttribute('data-mention-event-id')).toBe('$evt2');
-    expect(fireEvent.click(barePermalink)).toBe(false);
+    const [barePermalink, exactPill] = screen.getAllByRole('link', { name: 'Message in #Ops' });
+    expect(exactPill?.getAttribute('data-mention-event-id')).toBe(eventId);
+    expect(fireEvent.click(exactPill!)).toBe(false);
+    expect(screen.getByTestId('location').textContent).toBe(getHomeRoomPath(ROOM_ID, eventId));
+    expect(screen.getByText(ROOM_ID, { selector: 'code' })).toBeTruthy();
+    expect(barePermalink?.getAttribute('data-mention-id')).toBe(ROOM_ID);
+    expect(barePermalink?.getAttribute('data-mention-event-id')).toBe('$evt2');
+    expect(fireEvent.click(barePermalink!)).toBe(false);
     expect(screen.getByTestId('location').textContent).toBe(getHomeRoomPath(ROOM_ID, '$evt2'));
 
     const userMention = screen.getByRole('link', { name: '@Alice' });
@@ -325,6 +334,12 @@ describe('TriggerWakeMarker', () => {
 
     const payload = screen.getByRole('region', { name: 'Event payload JSON' });
     expect(payload.querySelector('a')).toBeNull();
+    expect(payload.textContent).toContain(pair);
+    copyMocks.copyToClipboard.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Text' }));
+    await waitFor(() =>
+      expect(copyMocks.copyToClipboard).toHaveBeenCalledWith(rawBody, expect.anything())
+    );
   });
 
   it('links to its trigger row from the expanded panel when rendered inside the matching RoomProvider', () => {

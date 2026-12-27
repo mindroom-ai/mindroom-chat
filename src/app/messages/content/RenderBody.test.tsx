@@ -1,3 +1,4 @@
+import type { MatrixClient } from 'matrix-js-sdk';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -19,10 +20,12 @@ vi.mock('./FallbackContent', () => ({
   MessageEmptyContent: () => React.createElement('span', { 'data-testid': 'empty-content' }),
 }));
 
-const renderTextWithLatexSpy = vi.fn((text: string) => React.createElement('span', null, text));
+const renderTextWithLatexSpy = vi.fn((text: string, _params: unknown) =>
+  React.createElement('span', null, text)
+);
 
 vi.mock('../html/react-custom-html-parser', () => ({
-  renderTextWithLatex: (text: string) => renderTextWithLatexSpy(text),
+  renderTextWithLatex: (text: string, params: unknown) => renderTextWithLatexSpy(text, params),
 }));
 
 vi.mock('../../approvals/ApprovalArgumentFields.css', () => ({
@@ -218,10 +221,12 @@ describe('RenderBody', () => {
 
   it('memoizes plain-text latex rendering across re-renders with unchanged body inputs', () => {
     let renderer: ReactTestRenderer | undefined;
-    const renderPlain = (linkFavicons: boolean) => (
+    const matrixReferences = { client: {} as MatrixClient, roomId: '!garden:example.org' };
+    const renderPlain = (linkFavicons: boolean, references = matrixReferences) => (
       <ClientConfigProvider value={{ messageRendering: { linkFavicons } }}>
         <RenderBody
-          body="plain text $x^2$"
+          body="plain text !garden:example.org"
+          matrixReferences={references}
           htmlReactParserOptions={htmlReactParserOptions}
           linkifyOpts={linkifyOpts}
         />
@@ -232,11 +237,18 @@ describe('RenderBody', () => {
       renderer = create(renderPlain(false));
     });
     expect(renderTextWithLatexSpy).toHaveBeenCalledTimes(1);
+    expect(renderTextWithLatexSpy.mock.calls[0]?.[1]).toMatchObject({ matrixReferences });
 
     act(() => {
       renderer?.update(renderPlain(true));
     });
     expect(renderTextWithLatexSpy).toHaveBeenCalledTimes(1);
+    const references = { ...matrixReferences, roomId: '!orchard:example.org' };
+    act(() => renderer?.update(renderPlain(true, references)));
+    expect(renderTextWithLatexSpy).toHaveBeenCalledTimes(2);
+    expect(renderTextWithLatexSpy.mock.calls[1]?.[1]).toMatchObject({
+      matrixReferences: references,
+    });
     act(() => renderer?.unmount());
   });
 });

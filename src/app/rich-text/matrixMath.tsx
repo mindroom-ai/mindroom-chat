@@ -82,7 +82,11 @@ export const renderTextWithMatrixMath = (
     ) => StyledText;
   }
 ): React.ReactNode => {
-  const segments = tokenizeTextWithLatex(text, params.linkifyOpts);
+  const linkifyOpts =
+    params.renderProse && params.linkify !== false
+      ? { ...params.linkifyOpts, ignoreTags: [...(params.linkifyOpts?.ignoreTags ?? []), 'a'] }
+      : params.linkifyOpts;
+  const segments = tokenizeTextWithLatex(text, linkifyOpts);
   const renderProseText = (part: string) =>
     params.renderStyledText(unescapeLatexDelimiters(part), params.highlightRegex);
   const renderProse = (start: number, end: number) =>
@@ -98,7 +102,7 @@ export const renderTextWithMatrixMath = (
   if (hasOnlyPlainText && !hasEscapedDelimiters && !hasMath) {
     const jsx = renderProse(0, text.length);
     if (params.linkify === false) return jsx;
-    return <Linkify options={params.linkifyOpts}>{jsx}</Linkify>;
+    return <Linkify options={linkifyOpts}>{jsx}</Linkify>;
   }
 
   let offset = 0;
@@ -131,7 +135,7 @@ export const renderTextWithMatrixMath = (
       }
 
       return (
-        <Linkify key={key} options={params.linkifyOpts}>
+        <Linkify key={key} options={linkifyOpts}>
           {jsx}
         </Linkify>
       );

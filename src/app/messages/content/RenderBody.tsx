@@ -13,6 +13,7 @@ import { cloneDomNodes, getReplySlot } from '../agent-run/replyDomNodes';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { InlineMediaContext, type InlineMediaContextValue } from '../html/InlineImage';
+import type { MatrixReferenceContext } from '../html/matrixIdReferences';
 import { renderTextWithLatex } from '../html/react-custom-html-parser';
 import {
   HtmlReactParserOptionsSource,
@@ -130,6 +131,7 @@ interface RenderBodyProps {
   htmlReactParserOptions: HtmlReactParserOptionsSource;
   highlightRegex?: RegExp;
   linkifyOpts: LinkifyOpts;
+  matrixReferences?: MatrixReferenceContext;
   inlineMedia?: InlineMediaContextValue;
   roomMention?: boolean;
   noninteractive?: boolean;
@@ -146,6 +148,7 @@ export const RenderBody = memo(function RenderBody({
   parsedDom,
   highlightRegex,
   linkifyOpts,
+  matrixReferences,
   htmlReactParserOptions,
   inlineMedia,
   roomMention,
@@ -191,11 +194,20 @@ export const RenderBody = memo(function RenderBody({
     return renderTextWithLatex(body, {
       linkify: true,
       linkifyOpts,
+      matrixReferences,
       highlightRegex,
       roomMention: highlightRoomMention,
       noninteractive,
     });
-  }, [body, customContent, highlightRegex, linkifyOpts, highlightRoomMention, noninteractive]);
+  }, [
+    body,
+    customContent,
+    highlightRegex,
+    linkifyOpts,
+    matrixReferences,
+    highlightRoomMention,
+    noninteractive,
+  ]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;
