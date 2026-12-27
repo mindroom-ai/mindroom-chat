@@ -892,7 +892,7 @@ export function RoomInput({
     replyAtom,
     attachments.itemsAtom,
     !!aiEdit.panel || dictation.voiceFallbackPending,
-    { isForkDraft: !!forkFrom, deferredDraft }
+    !!forkFrom
   );
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies

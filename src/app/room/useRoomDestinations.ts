@@ -15,7 +15,11 @@ import {
 } from '../navigation/destinationContext';
 import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { openRoomDestinationDialog } from '../navigation/roomDestinationDialogs';
-import { hasTransientWork, useUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
+import {
+  hasTransientWork,
+  ROOM_TIMELINE_BESIDE_THREAD,
+  useUnsavedAnswers,
+} from '../navigation/unsavedMessageAnswers';
 import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
 import { agentRoomState } from '../matrix/protocol/agentRoomState';
 import {
@@ -62,6 +66,7 @@ type RoomDestinations = {
   classic: boolean;
   powerLevels: IPowerLevels;
   panels: readonly DestinationPanel[];
+  visiblePanel?: string;
   request: (id: string, show: () => void, kind: 'presentation') => void;
   computer: {
     agents: readonly ComputerAgent[];
@@ -97,6 +102,7 @@ export function useRoomDestinations({
   classic,
   powerLevels,
   panels,
+  visiblePanel,
   request,
   computer,
   canvas,
@@ -212,8 +218,10 @@ export function useRoomDestinations({
       panel &&
       (intent.returnToOrigin || intent.initiator === 'agent') &&
       hasTransientWork(store.get(unsavedWork), (owner) => {
+        // Revealing a side panel can leave only the thread's column mounted.
+        if (owner.panel === ROOM_TIMELINE_BESIDE_THREAD && visiblePanel !== panel.id) return true;
         // Opening a canvas in the panel replaces that canvas's interactive inline host too.
-        if (owner.panel === undefined)
+        if (owner.panel === undefined || owner.panel === ROOM_TIMELINE_BESIDE_THREAD)
           return canvasEventId !== undefined && owner.canvasId === canvasEventId;
         return panels.some(
           ({ id, open }) => open && id === owner.panel && (id !== panel.id || replacesContent)

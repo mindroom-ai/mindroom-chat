@@ -21,6 +21,11 @@ import {
 } from '../navigation/roomDestinationDialogs';
 import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import {
+  ROOM_TIMELINE_BESIDE_THREAD,
+  UnsavedPanelContext,
+  useReportUnsavedAnswer,
+} from '../navigation/unsavedMessageAnswers';
 import { useRoomDestinations } from './useRoomDestinations';
 
 vi.mock('../event-store/threads/useThreadPinning', () => ({ usePinnedEventIds: () => [] }));
@@ -41,7 +46,15 @@ type Options = {
   canvasPending?: boolean;
   visitId?: string;
   historicalTrigger?: boolean;
+  editPane?: 'room' | 'thread';
+  panels?: Parameters<typeof useRoomDestinations>[0]['panels'];
+  visiblePanel?: string;
 };
+
+function ActiveEdit() {
+  useReportUnsavedAnswer(true);
+  return null;
+}
 
 function mount(pending?: ReturnType<typeof makePending>, initialProps: Options = {}) {
   const store = createStore();
@@ -71,6 +84,13 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
       <MatrixClientProvider value={mx}>
         <DestinationTestProvider>
           {children}
+          {initialProps.editPane && (
+            <UnsavedPanelContext
+              value={initialProps.editPane === 'room' ? ROOM_TIMELINE_BESIDE_THREAD : undefined}
+            >
+              <ActiveEdit />
+            </UnsavedPanelContext>
+          )}
           {initialProps.historicalTrigger && (
             <RoomProvider value={room}>
               <TriggerHealthNotice
@@ -94,7 +114,8 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
         hasMindroomAgents: options.hasAgent ?? true,
         classic: false,
         powerLevels,
-        panels: [],
+        panels: options.panels ?? [],
+        visiblePanel: options.visiblePanel,
         request: requestPanel,
         computer: {
           agents: [OTHER, SENDER].map((userId) => ({ userId, name: 'dev' })),
@@ -138,6 +159,29 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+it.each(['room', 'thread'] as const)(
+  'arbitrates revealing folded Members with an edit in the %s pane',
+  (editPane) => {
+    const present = vi.fn();
+    const options: Options = {
+      editPane,
+      panels: [{ id: 'members', open: true, destination: { id: 'room/panel/members' }, present }],
+    };
+    const { result, rerender, store } = mount(undefined, options);
+    const openMembers = () =>
+      act(() => result.current.navigator.openHref('mindroom://ui/room/panel/members'));
+    openMembers();
+    if (editPane === 'room') {
+      expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+      expect(present).not.toHaveBeenCalled();
+      rerender({ ...options, visiblePanel: 'members' });
+      openMembers();
+    }
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    expect(present).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('checks room permissions when consuming an alias handoff', () => {
   const { store, result } = mount(

@@ -1213,6 +1213,7 @@ function RoomContent() {
     classic: viewMode === 'classic',
     powerLevels,
     panels,
+    visiblePanel: layout === 'folded' ? undefined : shown?.id,
     request,
     computer: {
       agents: computerTarget.agents,

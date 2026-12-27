@@ -10,7 +10,9 @@ import {
 import { usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 
 export type UnsavedWorkKind = 'transient' | 'automatic';
-type UnsavedWork = { id: string; kind: UnsavedWorkKind; panel?: string; canvasId?: string };
+export const ROOM_TIMELINE_BESIDE_THREAD = Symbol('room timeline beside a thread');
+type WorkPanel = string | typeof ROOM_TIMELINE_BESIDE_THREAD;
+type UnsavedWork = { id: string; kind: UnsavedWorkKind; panel?: WorkPanel; canvasId?: string };
 
 export const createUnsavedAnswers = () => atom<readonly UnsavedWork[]>([]);
 export type UnsavedAnswers = ReturnType<typeof createUnsavedAnswers>;
@@ -20,7 +22,7 @@ const noAnswers = atom(() => NO_ANSWERS);
 /** All panes of the routed surface share one list of owners holding unsaved work. */
 export const UnsavedAnswersContext = createContext<UnsavedAnswers | null>(null);
 export const useUnsavedAnswers = () => useContext(UnsavedAnswersContext) ?? noAnswers;
-export const UnsavedPanelContext = createContext<string | undefined>(undefined);
+export const UnsavedPanelContext = createContext<WorkPanel | undefined>(undefined);
 
 export const hasTransientWork = (
   owners: readonly UnsavedWork[],

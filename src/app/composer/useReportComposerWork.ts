@@ -9,12 +9,13 @@ export function useReportComposerWork(
   reply: ReturnType<typeof composerReplyDraftAtom>,
   files: StagedList,
   transientWork: boolean,
-  { isForkDraft = false, deferredDraft = false } = {}
+  isForkDraft = false
 ) {
   const report = useReportUnsavedAnswer(false);
   const context = useContext(ConversationDraftViewContext);
   const signal = context?.composerWork;
-  const retained = context?.view !== undefined;
+  const appOwned = context?.view !== undefined;
+  const paneLocal = context !== undefined && !appOwned;
   const store = useStore();
   useLayoutEffect(() => {
     // Follow draft atoms even when preparation changes before React renders again.
@@ -22,13 +23,12 @@ export function useReportComposerWork(
       const staging = get(files.pendingStaging) > 0;
       const staged = get(files);
       const hasDraft = !!get(reply) || staged.length > 0;
-      // Home and Threads keep their staged board, but not preparation that hasn't reached it yet.
-      const unretainedDraft = !retained && (staging || (!deferredDraft && hasDraft));
-      if (transientWork || unretainedDraft) return 'transient';
-      // Explicit visits can leave retained drafts; automatic actions still wait for a fork's files.
+      // Only app-owned handles keep in-flight preparation; room boards keep ready files and Reply.
+      if (transientWork || (!appOwned && staging) || (paneLocal && hasDraft)) return 'transient';
+      // Explicit visits can leave durable drafts without relaxing the automatic holds.
       if (
         staging ||
-        (isForkDraft && hasDraft) ||
+        ((!appOwned || isForkDraft) && hasDraft) ||
         staged.some((item) => item.compression?.status === 'compressing')
       )
         return 'automatic';
@@ -46,5 +46,5 @@ export function useReportComposerWork(
       report(false);
       if (signal) store.set(signal);
     };
-  }, [deferredDraft, files, isForkDraft, reply, report, retained, signal, store, transientWork]);
+  }, [appOwned, files, isForkDraft, paneLocal, reply, report, signal, store, transientWork]);
 }
