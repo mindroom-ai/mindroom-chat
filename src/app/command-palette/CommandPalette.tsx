@@ -109,14 +109,14 @@ const messageNotes = (
   query: RecallQuery,
   recall: ReturnType<UseCommandPaletteRecall>,
   count: number,
-  complete: boolean,
+  nothing: boolean,
   t: TFunction
 ) => {
   if (!query.text) return [t('commandPalette.messageSearch.hint')];
   if (messages.status === 'error')
     return [t('mindroomUi.message-search.messageSearch.searchFailed')];
   const notes = [];
-  if (complete && !count && !recall?.busy)
+  if (nothing && !recall?.busy)
     notes.push(
       query.strict
         ? t('commandPalette.messageSearch.noExact')
@@ -424,7 +424,15 @@ export function CommandPalette({
       getCommandPaletteSectionLimit('messages', tab),
       !cursor.interacted || !snapshot.settled
     );
-    const notes = messageNotes(messages, parsed, recall, items.length, complete, t);
+    const related = hold(
+      'related',
+      complete && (tab !== 'all' || people.status !== 'loading')
+        ? extra.filter((item) => isRelated(item) && !items.some((row) => row.id === item.id))
+        : [],
+      tab === 'all' ? 3 : 20
+    );
+    const nothing = complete && !items.length && !related.length;
+    const notes = messageNotes(messages, parsed, recall, items.length, nothing, t);
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
       messagesFirst =
         Math.max(0, ...items.map(phraseTier)) >
@@ -449,13 +457,6 @@ export function CommandPalette({
     if (messagesFirst) sections.unshift(messageSection);
     else sections.push(messageSection);
     if (directory && frozen) sections.push(directory);
-    const related = hold(
-      'related',
-      complete && (tab !== 'all' || people.status !== 'loading')
-        ? extra.filter((item) => isRelated(item) && !items.some((row) => row.id === item.id))
-        : [],
-      tab === 'all' ? 3 : 20
-    );
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
     return sections;

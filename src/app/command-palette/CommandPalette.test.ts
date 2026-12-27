@@ -2087,6 +2087,19 @@ it.each(['done', 'error'] as const)(
   }
 );
 
+it('says that nothing was found only while Related is empty too', async () => {
+  const items = [{ ...messageHit(1), related: true }];
+  const props = { initialTab: 'messages' as const, useRecall: () => ({ items: [] }) };
+  setMessages({ status: 'done' });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  const notes = () => view.root.findAllByProps({ 'data-note': 'messages-note' }).map(textOf);
+  expect(notes()).toEqual(['No results found for “walrus”']);
+  await act(async () => view.update(paletteElement({ ...props, useRecall: () => ({ items }) })));
+  expect(optionIds(view)).toEqual(['search-page', items[0]!.id]);
+  expect(notes()).toEqual([]);
+});
+
 it('ranks a local whole phrase before more recent and stronger partial thread titles', async () => {
   const threads = [
     'Spark behind blue glass',
