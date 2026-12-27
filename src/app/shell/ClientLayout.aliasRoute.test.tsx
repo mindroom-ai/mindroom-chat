@@ -44,11 +44,7 @@ import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { useRoomDestinations } from '../room/useRoomDestinations';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 import { getActiveSession, putSession } from '../matrix/session/sessions';
-import {
-  isReturnToRoom,
-  RETURN_TO_ROOM_STATE,
-  useHistoryStackRecorder,
-} from '../routes/historyStack';
+import { HistoryStackProvider, isReturnToRoom, RETURN_TO_ROOM_STATE } from '../routes/historyStack';
 import { getSpacePath } from '../routes/pathUtils';
 import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
@@ -557,7 +553,6 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         return <div data-drafted-room>{JSON.stringify(threadDraft)}</div>;
       };
       const Probe = () => {
-        useHistoryStackRecorder(getActiveSession()?.sessionId);
         useDestinationReturnBack();
         navigate = useNavigate();
         location = useLocation();
@@ -568,7 +563,9 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const { renderer, queryClient, store } = await renderWithRoomRoute(
         source,
         <ScreenSizeProvider value={ScreenSize.Mobile}>
-          <Probe />
+          <HistoryStackProvider sessionId={getActiveSession()?.sessionId}>
+            <Probe />
+          </HistoryStackProvider>
         </ScreenSizeProvider>,
         {
           destinations: true,
