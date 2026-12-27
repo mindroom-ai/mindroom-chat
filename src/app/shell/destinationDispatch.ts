@@ -21,6 +21,7 @@ import {
   pendingRoomDestinationAtom,
   type DestinationNavigator,
   type RoomDestinationHost,
+  type RoomDestinationSnapshot,
 } from '../navigation/destinationContext';
 import { hasTransientWork, type UnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
@@ -95,8 +96,11 @@ export function useDestinationDispatch(
 
   return useMemo(() => {
     const { platform, settings, getRoom, navigate, location } = environment;
-    const roomTarget = (target: ResolvedDestination, request: DestinationRequest) => {
-      const host = roomHost.current;
+    const roomTarget = <Host extends RoomDestinationSnapshot>(
+      target: ResolvedDestination,
+      request: DestinationRequest,
+      host: Host | undefined
+    ) => {
       const address = target.params.room ?? request.source?.roomId ?? host?.roomId;
       if (!address) return undefined;
       const roomId = environment.resolveRoomId?.(address) ?? address;
@@ -115,11 +119,14 @@ export function useDestinationDispatch(
         room: getRoom(roomId),
       };
     };
-    const prepare = (request: DestinationRequest, mode: DispatchMode = 'open') => {
+    const prepare = <Host extends RoomDestinationSnapshot>(
+      request: DestinationRequest,
+      mode: DispatchMode,
+      host: Host | undefined
+    ) => {
       const target = resolveDestination(request.destination, request.params);
       if (!target.ok) return target;
       if (mode === 'legacy-settings') return { ok: true, target } as const;
-      const host = roomHost.current;
       const denial = evaluateDestinationAvailability(target, {
         platform,
         request,
@@ -141,7 +148,7 @@ export function useDestinationDispatch(
         return path ? ({ ok: true, target, path } as const) : denied('pluginUnavailable');
       }
       if (!isRoomDestination(target.id)) return { ok: true, target } as const;
-      const place = roomTarget(target, request);
+      const place = roomTarget(target, request, host);
       if (!place) return denied('roomRequired');
       const { room, roomId, threadId, mounted } = place;
       if (
@@ -205,7 +212,7 @@ export function useDestinationDispatch(
         store.set(destinationNoticeAtom, 'unfinishedWork');
         return true;
       };
-      const prepared = request && prepare(request, mode);
+      const prepared = request && prepare(request, mode, roomHost.current);
       if (!prepared?.ok || !request) {
         leaveIngress();
         store.set(destinationNoticeAtom, prepared && !prepared.ok ? prepared.code : 'invalid');
@@ -358,8 +365,8 @@ export function useDestinationDispatch(
         );
         return true;
       },
-      evaluate: (request) => {
-        const result = prepare(request);
+      evaluate: (request, room) => {
+        const result = prepare(request, 'open', room ?? roomHost.current);
         return result.ok ? undefined : result.code;
       },
     };

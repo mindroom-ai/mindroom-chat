@@ -52,4 +52,5 @@ export {
   useOpenDestination,
   type DestinationNavigator,
   type RoomDestinationHost,
+  type RoomDestinationSnapshot,
 } from '../destinations/destinationNavigator';

@@ -9,7 +9,7 @@ import type {
   ResolvedDestination,
 } from './destinationRegistry';
 
-export type RoomDestinationHost = {
+export type RoomDestinationSnapshot = {
   roomId: string;
   threadId?: string;
   controlling: boolean;
@@ -18,6 +18,8 @@ export type RoomDestinationHost = {
     target: ResolvedDestination,
     request: DestinationRequest
   ) => DestinationError | undefined;
+};
+export type RoomDestinationHost = RoomDestinationSnapshot & {
   open: (target: ResolvedDestination, request: DestinationRequest) => void;
 };
 
@@ -25,7 +27,11 @@ export type DestinationNavigator = {
   open: (request: DestinationRequest) => void;
   /** True once the ingress was handled, false while required account or room data loads. */
   openHref: (href: string, source?: DestinationSource, ingress?: boolean) => boolean;
-  evaluate: (request: DestinationRequest) => DestinationError | undefined;
+  // A rendering room may supply its current snapshot without registering it for dispatch.
+  evaluate: (
+    request: DestinationRequest,
+    room?: RoomDestinationSnapshot
+  ) => DestinationError | undefined;
   registerRoom: (host: RoomDestinationHost) => () => void;
 };
 export const DestinationNavigatorContext = createContext<DestinationNavigator | undefined>(

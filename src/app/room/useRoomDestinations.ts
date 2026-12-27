@@ -333,5 +333,10 @@ export function useRoomDestinations({
     (id: string) => loadCanvas(id, { localCanvasId: id }),
     [loadCanvas]
   );
-  return { dialog, openCanvas };
+  return {
+    dialog,
+    openCanvas,
+    evaluateDestination: (request: DestinationRequest) =>
+      destinations.evaluate(request, { roomId, threadId, controlling, controlledAgent, evaluate }),
+  };
 }

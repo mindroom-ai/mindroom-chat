@@ -1203,7 +1203,11 @@ function RoomContent() {
   const controlling = computerOpen && computer.interaction.locked;
   const controlledAgent = computer.interaction.agentUserId;
   const powerLevels = usePowerLevels(room);
-  const { dialog: destinationDialog, openCanvas: onCanvasOpen } = useRoomDestinations({
+  const {
+    dialog: destinationDialog,
+    openCanvas: onCanvasOpen,
+    evaluateDestination,
+  } = useRoomDestinations({
     room,
     threadId,
     routedThreadId,
@@ -1249,10 +1253,10 @@ function RoomContent() {
         if (inCall) return t('mindroomUi.uiActions.canvasDuringCall');
         if (controlling) return t('mindroomUi.uiActions.releaseControl');
       }
-      const code = destinations.evaluate(chatUiActionToDestination(action, roomId));
+      const code = evaluateDestination(chatUiActionToDestination(action, roomId));
       return code && t(destinationReasonKey(code));
     },
-    [canvasEnabled, controlling, destinations, inCall, roomId, t]
+    [canvasEnabled, controlling, evaluateDestination, inCall, roomId, t]
   );
   const perform = useCallback(
     (action: ChatUiAction) => {

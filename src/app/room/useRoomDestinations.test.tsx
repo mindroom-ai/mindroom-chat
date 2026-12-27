@@ -44,6 +44,7 @@ type Options = {
   hasAgent?: boolean;
   computerOpen?: boolean;
   controlledAgent?: string;
+  renderDestination?: DestinationRequest;
   canvasPending?: boolean;
   visitId?: string;
   historicalTrigger?: boolean;
@@ -106,7 +107,7 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
   );
   const { result, rerender } = renderHook(
     (options: Options) => {
-      const { dialog } = useRoomDestinations({
+      const { dialog, evaluateDestination } = useRoomDestinations({
         room,
         threadId: THREAD,
         routedThreadId: THREAD,
@@ -134,7 +135,11 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
           show: showCanvas,
         },
       });
-      return { dialog, navigator: useDestinationNavigator() };
+      return {
+        dialog,
+        navigator: useDestinationNavigator(),
+        renderedDenial: options.renderDestination && evaluateDestination(options.renderDestination),
+      };
     },
     { wrapper, initialProps }
   );
@@ -295,6 +300,25 @@ it('locks only a user Computer link that switches the controlled agent', () => {
   open(target(OTHER));
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
   expect(showComputer).toHaveBeenCalledExactlyOnceWith(OTHER);
+});
+
+it('evaluates an agent Computer notice as its controller changes without unlocking', () => {
+  const options: Options = {
+    computerOpen: true,
+    controlledAgent: SENDER,
+    renderDestination: {
+      destination: 'room/panel/computer',
+      initiator: 'agent',
+      senderAgentUserId: SENDER,
+      source: { roomId: ROOM, threadId: THREAD },
+    },
+  };
+  const { result, rerender } = mount(undefined, options);
+  expect(result.current.renderedDenial).toBeUndefined();
+  rerender({ ...options, controlledAgent: OTHER });
+  expect(result.current.renderedDenial).toBe('locked');
+  rerender({ ...options, controlledAgent: undefined });
+  expect(result.current.renderedDenial).toBeUndefined();
 });
 
 it('does not offer the sub-agents panel without runs in the conversation', () => {
