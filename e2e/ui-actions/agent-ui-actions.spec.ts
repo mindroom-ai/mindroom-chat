@@ -31,6 +31,8 @@ test('agent requests open the active conversation and leave passive history butt
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
   );
+  // This journey exercises several sequential requests and navigation paths in one session.
+  test.slow();
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
   const password = randomUUID();
   const register = (username: string) =>
