@@ -656,9 +656,9 @@ function RoomContent() {
       id: 'transcript',
       destination: { excluded: 'ephemeral' },
       open: transcript.open,
-      // Another panel takes its place for good; its own close brings back the call panel it
-      // replaced (transcriptPanel.ts).
+      // Another panel replaces it for good, but dismissing it restores the call panel.
       close: transcript.dismiss,
+      dismiss: transcript.close,
       // The call controls and the call row open it in the call store.
       opensElsewhere: true,
       label: t('featureUi.calls.transcript.transcript'),
@@ -1375,17 +1375,10 @@ function RoomContent() {
     return focused;
   });
   const callFloatsRef = useLatestRef(callFloats);
-  const { close: closeTranscript } = transcript;
   const closeCoveringPanel = useCallback(() => {
     const current = shownRef.current;
-    if (!current) return;
-    if (current.id === 'transcript') {
-      closeTranscript();
-    } else {
-      (current.dismiss ?? current.close)();
-    }
-  }, [closeTranscript, shownRef]);
-  const closeCoveringPanelRef = useLatestRef(closeCoveringPanel);
+    if (current) (current.dismiss ?? current.close)();
+  }, [shownRef]);
   const beginPanelClose = useCallback(
     ({ dirSign }: { axisSign: 1 | -1; dirSign: 1 | -1 }): InteractiveSwipeScene | null => {
       const currentShown = shownRef.current;
@@ -1500,9 +1493,7 @@ function RoomContent() {
         },
         commit() {
           if (shownRef.current?.id !== startShownId) return;
-          flushSync(() => {
-            closeCoveringPanelRef.current();
-          });
+          flushSync(closeCoveringPanel);
           resetDom();
         },
         cleanup() {
@@ -1510,7 +1501,7 @@ function RoomContent() {
         },
       };
     },
-    [callFloatsRef, closeCoveringPanelRef, shownRef, store]
+    [callFloatsRef, closeCoveringPanel, shownRef, store]
   );
   // Covered on phones, one Room-level start-edge swipe closes any covering side panel uniformly.
   useEdgeSwipeBack(closeCoveringPanel, mobile && behindPanel && !!shown, {
