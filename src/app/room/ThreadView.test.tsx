@@ -762,9 +762,13 @@ describe('a fork draft', () => {
       expect(screen.queryByTitle('notes.txt')).toBeNull();
       expect(screen.queryByTitle('late.txt')).toBeNull();
       click('Back');
-      for (const cancel of screen.queryAllByRole('button', { name: 'Cancel Upload' })) {
+      const cancelButtons = screen.getAllByRole('button', { name: 'Cancel Upload' });
+      expect(cancelButtons).toHaveLength(2);
+      for (const cancel of cancelButtons) {
         await act(async () => fireEvent.click(cancel));
       }
+      expect(screen.queryByTitle('notes.txt')).toBeNull();
+      expect(screen.queryByTitle('late.txt')).toBeNull();
       click('Read Usage');
       await act(async () => {});
       expect(composersHoldUnsavedWork(store)).toBe(false);

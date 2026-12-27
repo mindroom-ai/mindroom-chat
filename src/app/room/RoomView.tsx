@@ -883,7 +883,7 @@ export function RoomView(props: RoomViewProps) {
               <ForegroundThreadView
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
-                appOwned={!peekingForwardOnly && !isForkDraft}
+                appOwned={!peekingForwardOnly}
                 restoreReadingPlace={swipeReturn}
                 draftAppendRef={peekingForwardOnly || isForkDraft ? undefined : mainThreadDraftRef}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
