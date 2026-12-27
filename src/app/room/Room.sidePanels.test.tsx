@@ -1313,7 +1313,7 @@ describe('the side panels of a room', () => {
       },
     });
 
-  it.each(['subagents', 'workflow', 'call'] as const)(
+  it.each(['subagents', 'workflow', 'call', 'canvas'] as const)(
     'forgets a remembered plugin on a local %s opening',
     async (panel) => {
       signIn();
@@ -1327,7 +1327,15 @@ describe('the side panels of a room', () => {
         if (panel === 'workflow') openWorkflowRunPanel(store, room.roomId, 'wf-local', '$thread');
         else if (panel === 'subagents')
           openSubagentsPanel(store, room.roomId, '$thread', 'del-local');
-        else store.set(callPanelRoomAtom, room.roomId);
+        else if (panel === 'canvas') {
+          const id = '$local-canvas';
+          const event = makeUiEvent(
+            { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
+            { event_id: id }
+          );
+          state.loadedEvents.set(id, event);
+          state.view?.onCanvasOpen?.(id);
+        } else store.set(callPanelRoomAtom, room.roomId);
       });
       expect(state.view?.shownPanel).toBe(panel);
       expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
