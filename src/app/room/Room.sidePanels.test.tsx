@@ -51,6 +51,7 @@ import {
   useRoomSidePanel,
 } from '../plugins/sidePanels';
 import { type PanelFrame, usePanelFrame } from '../ui/panels/panelFrameContext';
+import { panelExit } from '../ui/panels/panelPresence.css';
 import { AttachmentDockContext, describeAttachment } from '../messages/viewers/attachmentDock';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
@@ -1562,6 +1563,40 @@ describe('the side panels of a room', () => {
     cleanup();
     await renderRoom();
     expect(board()).toBeNull();
+  });
+
+  it('ignores a second close from a linked plugin panel still animating out', async () => {
+    signIn();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    state.inView = [
+      <Card key="sketch" panel="sketch" />,
+      <PluginDestinationLink key="link" panel="board" />,
+    ];
+    await renderRoom();
+    await act(async () => controls.sketch?.open('kept'));
+    const saved = '{"id":"notes/sketch","request":"kept"}';
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
+
+    const shell = screen.getByTestId('resizable-plugin-panel');
+    const close = screen.getByRole('button', { name: 'Close Board' });
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      if (element === shell && shell.dataset.panelMotion === 'exit') {
+        Object.defineProperty(style, 'animationName', { value: panelExit });
+      }
+      return style;
+    });
+
+    fireEvent.click(close);
+    expect(shell.dataset.panelMotion).toBe('exit');
+    shell.dispatchEvent(Object.assign(new Event('animationstart'), { animationName: panelExit }));
+    expect(close.isConnected).toBe(true);
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+    fireEvent.click(close);
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
   });
 
   it.each(['agent request', 'link'] as const)(
