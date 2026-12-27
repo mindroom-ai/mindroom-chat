@@ -18,6 +18,7 @@ import { isTrustedMindroomAgent, subscribeAgentTrust } from '../matrix/protocol/
 import {
   CHAT_UI_ACTION_KEY,
   readCanvasEdit,
+  readCanvasNoticeRevision,
   readCanvasVersion,
   readChatUiAction,
   readReplyId,
@@ -467,8 +468,20 @@ export function useOpenCanvasById<Request>(
     (canvasId: string, request: Request) => {
       choice.current += 1;
       const mine = choice.current;
-      void loadCanvasEvent(mx, room, canvasId).then((event) => {
-        if (choice.current === mine) latestFinish.current(event, request);
+      void loadCanvasEvent(mx, room, canvasId).then(async (event) => {
+        if (choice.current !== mine) return;
+        const sender = event?.getSender();
+        const needsSender =
+          event?.getId() === canvasId &&
+          event.getRoomId() === room.roomId &&
+          sender &&
+          !room.getMember(sender) &&
+          !room.membersLoaded() &&
+          isTrustedMindroomAgent(sender, mx.getSafeUserId(), room) &&
+          readCanvasNoticeRevision(event, event.replacingEvent() ?? undefined);
+        const ready =
+          !needsSender || (await room.loadMembersIfNeeded().catch(() => undefined)) !== undefined;
+        if (choice.current === mine) latestFinish.current(ready ? event : undefined, request);
       });
     },
     [mx, room]
