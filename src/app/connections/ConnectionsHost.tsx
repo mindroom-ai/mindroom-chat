@@ -159,6 +159,7 @@ function SignedInConnections() {
       <div
         className={css.HostSurface}
         data-theme={theme.kind}
+        data-embedded-connections={transport ? '' : undefined}
         data-page-back-owner={workspaceReturnsToChat ? '' : undefined}
       >
         {transport ? (

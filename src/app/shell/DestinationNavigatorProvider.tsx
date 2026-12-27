@@ -4,6 +4,7 @@ import { useAtom, useAtomValue, useStore } from 'jotai';
 import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Box, Text } from 'folds';
+import { hasEmbeddedConnectionsWork } from '../connections/embeddedConnectionsWork';
 import { useClientConfig } from '../config/useClientConfig';
 import { canvasesEnabled } from '../config/canvases';
 import { useRailButtons } from '../settings/railButtons';
@@ -145,15 +146,18 @@ export function DestinationNavigatorProvider({
   useLayoutEffect(
     () =>
       registerNativeDestinationOpener((appPath) => {
-        // A native handoff can arrive while a dialog still owns the page and its work.
-        if (store.get(dialogNoticeSlotsAtom).length > 0) {
+        // An external link can arrive while a dialog or embedded editor owns the page.
+        if (
+          store.get(dialogNoticeSlotsAtom).length > 0 ||
+          hasEmbeddedConnectionsWork(location.pathname)
+        ) {
           store.set(destinationNoticeAtom, 'unfinishedWork');
           return;
         }
         skipActiveLiveSlide();
         openHref(appPath);
       }),
-    [openHref, store]
+    [location.pathname, openHref, store]
   );
 
   return (
