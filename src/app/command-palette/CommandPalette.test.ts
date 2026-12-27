@@ -2287,7 +2287,7 @@ it.each([
   ['how to use git?', 'How to use GitHub', 'threads'],
   ['fix: straße', 'Fix Straße', 'threads'],
   ['カメラ設定ガイド', 'カメラ設定 ガイド', 'threads'],
-  ['virtualization', 'Mac virt display', 'threads'],
+  ['kubernetes', 'Kube upgrade notes', 'threads'],
   ['android', 'And now for tea', 'messages'],
   ['documentation', 'DocuSign Doc review', 'messages'],
   ['12345', 'Batch 1234 release', 'messages'],
