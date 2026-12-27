@@ -297,8 +297,8 @@ function Sketch({ roomId }: { roomId: string }) {
 }
 
 // Two plugins of the build: one whose panels name their room and request and say what they see of
-// their frame, the second of which remembers it is open and the third of which draws its own
-// frame, and one whose panels fail or wait for their code (a lazy component that never loads).
+// their frame, the last two of which remember they are open and the third draws its own frame,
+// and one whose panels fail or wait for their code (a lazy component that never loads).
 vi.mock('../plugins/pluginEntries', () => ({
   pluginEntries: [
     {
@@ -337,7 +337,7 @@ vi.mock('../plugins/pluginEntries', () => ({
               );
             },
           },
-          { id: 'sketch', label: 'Sketch', frame: 'own', Component: Sketch },
+          { id: 'sketch', label: 'Sketch', frame: 'own', remember: true, Component: Sketch },
         ],
         headerActions: [{ id: 'add', label: 'Add a note', icon: () => null, run: () => undefined }],
       },
@@ -1180,16 +1180,19 @@ describe('the side panels of a room', () => {
     state.inView = ['panel', 'board', 'missing'].map((panel) => <Card key={panel} panel={panel} />);
   };
   const board = () => screen.queryByRole('region', { name: 'Board' });
-  function BoardDestinationLink() {
+  function PluginDestinationLink({ panel }: { panel: 'board' | 'sketch' }) {
     const { openHref } = useDestinationNavigator();
     return (
       <OpenDestinationLinkContext value={{ open: openHref }}>
-        <CheckedMessageLink href="mindroom://ui/room/panel/plugin/notes/board">
-          Open Board
+        <CheckedMessageLink href={`mindroom://ui/room/panel/plugin/notes/${panel}`}>
+          {panel === 'board' ? 'Open Board' : 'Open Sketch'}
         </CheckedMessageLink>
       </OpenDestinationLinkContext>
     );
   }
+  const rememberedPanelKey = `mindroom.plugin:${encodeURIComponent(
+    ALICE
+  )}/:side-panel/${encodeURIComponent(room.roomId)}`;
   /** Stores Alice's login in this browser, without which nothing is remembered for her. */
   const signIn = () =>
     putSession({
@@ -1507,7 +1510,10 @@ describe('the side panels of a room', () => {
     'preserves the request of an already %s plugin panel when its destination link opens it',
     async (layout) => {
       signIn();
-      state.inView = [<Card key="board" panel="board" />, <BoardDestinationLink key="link" />];
+      state.inView = [
+        <Card key="board" panel="board" />,
+        <PluginDestinationLink key="link" panel="board" />,
+      ];
       await renderRoom();
       await act(async () => controls.board?.open({ item: 'a' }));
       const request = 'Board request {"item":"a"}';
@@ -1527,19 +1533,59 @@ describe('the side panels of a room', () => {
     }
   );
 
+  it('opens a rememberable plugin panel from a link without saving it', async () => {
+    signIn();
+    state.inView = <PluginDestinationLink panel="board" />;
+    await renderRoom();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
+    expect(board()).not.toBeNull();
+    expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+
+    cleanup();
+    await renderRoom();
+    expect(board()).toBeNull();
+  });
+
+  it.each(['agent request', 'link'] as const)(
+    'displaces a remembered plugin panel without forgetting it for an incoming %s',
+    async (source) => {
+      signIn();
+      state.inView = [
+        <Card key="board" panel="board" />,
+        <PluginDestinationLink key="link" panel="sketch" />,
+      ];
+      await renderRoom();
+      await act(async () => controls.board?.open({ item: 'kept' }));
+      const saved = localStorage.getItem(rememberedPanelKey);
+      expect(saved).toBe('{"id":"notes/board","request":{"item":"kept"}}');
+
+      if (source === 'link') {
+        fireEvent.click(screen.getByRole('link', { name: 'Open Sketch' }));
+        expect(state.view?.shownPanel).toBe('notes/sketch');
+      } else {
+        await agentRequest('open_panel', { panel: 'members' });
+        expect(state.view?.shownPanel).toBe('members');
+      }
+      expect(board()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+      cleanup();
+      await renderRoom();
+      expect(screen.getByText('Board request {"item":"kept"}')).toBeTruthy();
+    }
+  );
+
   it('reads what the room remembers at its documented key, and opens no panel for what it cannot read or a panel that does not remember', async () => {
-    const key = `mindroom.plugin:${encodeURIComponent(
-      '@alice:example.org'
-    )}/:side-panel/${encodeURIComponent(room.roomId)}`;
     for (const stored of ['{not json', 'null', '"notes/board"', '{"id":"notes/panel"}']) {
-      localStorage.setItem(key, stored);
+      localStorage.setItem(rememberedPanelKey, stored);
       // eslint-disable-next-line no-await-in-loop
       await renderRoom();
       expect(state.view?.shownPanel).toBeUndefined();
       expect(screen.getByTestId('room-view')).toBeTruthy();
       cleanup();
     }
-    localStorage.setItem(key, '{"id":"notes/board","request":"kept"}');
+    localStorage.setItem(rememberedPanelKey, '{"id":"notes/board","request":"kept"}');
     await renderRoom();
     expect(screen.getByText('Board request "kept"')).toBeTruthy();
   });
