@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { SyncState, type MatrixClient } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
@@ -11,6 +11,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { useDestinationNavigator } from '../destinations/destinationNavigator';
 import { useOpenConnections } from '../destinations/useOpenConnections';
 import { settingsModalAtom } from '../navigation/settingsModal';
+import { createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { HistoryStackProvider } from '../routes/historyStack';
 import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
@@ -144,9 +145,10 @@ function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey 
 }
 
 function App(props: { connectionsPage?: ReactNode }) {
+  const [unsavedAnswers] = useState(createUnsavedAnswers);
   return (
     <ClientConfigProvider value={{}}>
-      <DestinationNavigatorProvider>
+      <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
         <TestRoutes {...props} />
       </DestinationNavigatorProvider>
     </ClientConfigProvider>

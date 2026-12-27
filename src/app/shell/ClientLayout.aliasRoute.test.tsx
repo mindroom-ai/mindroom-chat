@@ -39,6 +39,7 @@ import { runTopEdgeBackAction, SWIPE_PRIORITY } from '../navigation/interactiveS
 import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
 import { useCloseRoomSettings } from '../navigation/useRoomSettingsState';
 import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack';
+import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
 import { useRoom } from '../matrix/hooks/useRoom';
 import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { useRoomDestinations } from '../room/useRoomDestinations';
@@ -374,7 +375,14 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     const store = createStore();
     prepare?.(store);
     let renderer!: ReactTestRenderer;
-    const DestinationScope = destinations ? DestinationNavigatorProvider : React.Fragment;
+    const unsavedAnswers = createUnsavedAnswers();
+    const DestinationScope = destinations
+      ? ({ children }: React.PropsWithChildren) => (
+          <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
+            <UnsavedAnswersContext value={unsavedAnswers}>{children}</UnsavedAnswersContext>
+          </DestinationNavigatorProvider>
+        )
+      : React.Fragment;
     await act(async () => {
       renderer = create(
         <QueryClientProvider client={queryClient}>

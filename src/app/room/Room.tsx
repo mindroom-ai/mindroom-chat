@@ -100,9 +100,7 @@ import { useRoomAgentServers } from '../computer/useAgentServers';
 import { useRoomComputer } from '../computer/useRoomComputer';
 import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
 import {
-  UnsavedAnswersContext,
   UnsavedPanelContext,
-  createUnsavedAnswers,
   hasTransientWork,
   useUnsavedAnswers,
 } from '../navigation/unsavedMessageAnswers';
@@ -288,12 +286,9 @@ const useRoomRoute = () => {
  * carries out the UI requests agents send (`io.mindroom.ui_action`).
  */
 export function Room() {
-  const [unsavedAnswers] = useState(createUnsavedAnswers);
   return (
     <PanelRow>
-      <UnsavedAnswersContext value={unsavedAnswers}>
-        <RoomContent />
-      </UnsavedAnswersContext>
+      <RoomContent />
     </PanelRow>
   );
 }

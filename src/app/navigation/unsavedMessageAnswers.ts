@@ -7,18 +7,18 @@ import {
   useId,
   useLayoutEffect,
 } from 'react';
+import { usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 
 export type UnsavedWorkKind = 'transient' | 'automatic';
 type UnsavedWork = { id: string; kind: UnsavedWorkKind; panel?: string; canvasId?: string };
 
 export const createUnsavedAnswers = () => atom<readonly UnsavedWork[]>([]);
+export type UnsavedAnswers = ReturnType<typeof createUnsavedAnswers>;
 const NO_ANSWERS: readonly UnsavedWork[] = [];
 const noAnswers = atom(() => NO_ANSWERS);
 
-/** The room's timeline and side panel share one list of owners holding unsaved work. */
-export const UnsavedAnswersContext = createContext<ReturnType<typeof createUnsavedAnswers> | null>(
-  null
-);
+/** All panes of the routed surface share one list of owners holding unsaved work. */
+export const UnsavedAnswersContext = createContext<UnsavedAnswers | null>(null);
 export const useUnsavedAnswers = () => useContext(UnsavedAnswersContext) ?? noAnswers;
 export const UnsavedPanelContext = createContext<string | undefined>(undefined);
 
@@ -29,7 +29,9 @@ export const hasTransientWork = (
 
 /** A ref-backed owner can also report immediately, before React commits. */
 export function useReportUnsavedAnswer(dirty: boolean | RefObject<unknown>, canvasId?: string) {
-  const work = useContext(UnsavedAnswersContext);
+  const answers = useContext(UnsavedAnswersContext);
+  // Parked navigation layers do not own the current route; folded panels still do.
+  const work = usePassivePeek() ? null : answers;
   const panel = useContext(UnsavedPanelContext);
   const store = useStore();
   const id = useId();

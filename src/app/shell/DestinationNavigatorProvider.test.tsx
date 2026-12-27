@@ -32,12 +32,18 @@ import {
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { roomSettingsAtom } from '../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
+import {
+  createUnsavedAnswers,
+  UnsavedAnswersContext,
+  useReportUnsavedAnswer,
+} from '../navigation/unsavedMessageAnswers';
+import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 
 const meetingSnapshot = atom<CaptureView | undefined>(undefined);
-const transientWork = atom(false);
+const edit = atom<'none' | 'folded' | 'passive'>('none');
 vi.mock(import('../calls/transcription/meetingCaptureState'), async (original) => ({
   ...(await original()),
   useMeetingCapture: () => ({ state: useAtomValue(meetingSnapshot), controller: undefined }),
@@ -71,13 +77,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Journey({
-  controlling,
-  hasTransientWork,
-}: {
-  controlling: boolean;
-  hasTransientWork: () => boolean;
-}) {
+function EditReporter({ dirty }: { dirty: boolean }) {
+  useReportUnsavedAnswer(dirty);
+  return null;
+}
+
+function RoutedEdit() {
+  const state = useAtomValue(edit);
+  return (
+    <PassivePeekContext value={state === 'passive'}>
+      <PaneCollapsedContext value={state === 'folded'}>
+        <EditReporter dirty={state !== 'none'} />
+      </PaneCollapsedContext>
+    </PassivePeekContext>
+  );
+}
+
+function Journey({ controlling, roomHosted }: { controlling: boolean; roomHosted: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const openRoomSettings = useOpenRoomSettings();
@@ -87,18 +103,16 @@ function Journey({
     () => setNativeAppPathNavigator((path, options) => void navigate(path, options)),
     [navigate]
   );
-  useLayoutEffect(
-    () =>
-      registerRoom({
-        roomId,
-        threadId,
-        controlling,
-        hasTransientWork,
-        evaluate: () => undefined,
-        open: openInRoom,
-      }),
-    [controlling, hasTransientWork, registerRoom]
-  );
+  useLayoutEffect(() => {
+    if (!roomHosted) return undefined;
+    return registerRoom({
+      roomId,
+      threadId,
+      controlling,
+      evaluate: () => undefined,
+      open: openInRoom,
+    });
+  }, [controlling, registerRoom, roomHosted]);
   return (
     <>
       <output aria-label="App route">
@@ -218,7 +232,7 @@ function mount(
     .spyOn(mx, 'getSyncStateData')
     .mockReturnValue({ fromCache: startup === 'cached' });
   const store = createStore();
-  const hasTransientWork = () => store.get(transientWork);
+  const unsavedAnswers = createUnsavedAnswers();
   function Startup() {
     const [phase, setPhase] = useState<'empty' | 'cached' | 'catchup' | 'live'>(startup);
     const advance = (next: 'catchup' | 'live') => {
@@ -243,8 +257,11 @@ function mount(
             Finish sync
           </button>
         )}
-        <DestinationNavigatorProvider>
-          <Journey controlling={controlling} hasTransientWork={hasTransientWork} />
+        <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
+          <UnsavedAnswersContext value={unsavedAnswers}>
+            <RoutedEdit />
+            <Journey controlling={controlling} roomHosted={pathname !== '/threads/'} />
+          </UnsavedAnswersContext>
         </DestinationNavigatorProvider>
       </ClientStartupProvider>
     );
@@ -605,7 +622,7 @@ it('pushes a real page for a warm native page link and keeps the originating roo
 
 it('blocks warm native page and cross-room links until transient work is cleared', () => {
   const store = mount();
-  act(() => store.set(transientWork, true));
+  act(() => store.set(edit, 'folded'));
   act(() => openUniversalLinkPath('/ui/page/usage'));
   expect(path()).toBe(start);
   expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
@@ -614,11 +631,25 @@ it('blocks warm native page and cross-room links until transient work is cleared
   expect(path()).toBe(start);
   expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
   expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
-  act(() => store.set(transientWork, false));
+  act(() => store.set(edit, 'none'));
   expect(path()).toBe(start);
   link('Other members');
   expect(path()).toBe(otherRoom);
   expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: other });
+});
+
+it('protects folded routed work without a room host but ignores work in a passive peek', () => {
+  const store = mount('/threads/');
+  act(() => store.set(edit, 'folded'));
+  link('Usage');
+  expect(path()).toBe('/threads/');
+  expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+
+  act(() => store.set(edit, 'passive'));
+  expect(path()).toBe('/threads/');
+  link('Usage');
+  expect(path()).toBe('/usage/');
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
 });
 
 it('rejects a warm native destination with invalid parameters without writing history', () => {

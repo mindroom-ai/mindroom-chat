@@ -14,7 +14,6 @@ export type RoomDestinationHost = {
   threadId?: string;
   controlling: boolean;
   controlledAgent?: string;
-  hasTransientWork?: () => boolean;
   evaluate: (
     target: ResolvedDestination,
     request: DestinationRequest

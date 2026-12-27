@@ -263,11 +263,10 @@ export function useRoomDestinations({
         threadId,
         controlling,
         controlledAgent,
-        hasTransientWork: () => hasTransientWork(store.get(unsavedWork)),
         evaluate: (target, intent) => handlers.current.evaluate(target, intent),
         open: (target, intent) => handlers.current.open(target, intent),
       }),
-    [registerRoom, roomId, threadId, controlling, controlledAgent, handlers, store, unsavedWork]
+    [registerRoom, roomId, threadId, controlling, controlledAgent, handlers]
   );
   const queued = useAtomValue(pendingRoomDestinationAtom);
   const pending =

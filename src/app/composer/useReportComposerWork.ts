@@ -9,7 +9,7 @@ export function useReportComposerWork(
   reply: ReturnType<typeof composerReplyDraftAtom>,
   files: StagedList,
   transientWork: boolean,
-  isForkDraft = false
+  { isForkDraft = false, deferredDraft = false } = {}
 ) {
   const report = useReportUnsavedAnswer(false);
   const context = useContext(ConversationDraftViewContext);
@@ -22,7 +22,9 @@ export function useReportComposerWork(
       const staging = get(files.pendingStaging) > 0;
       const staged = get(files);
       const hasDraft = !!get(reply) || staged.length > 0;
-      if (transientWork || (!retained && (staging || hasDraft))) return 'transient';
+      // Home and Threads keep their staged board, but not preparation that hasn't reached it yet.
+      const unretainedDraft = !retained && (staging || (!deferredDraft && hasDraft));
+      if (transientWork || unretainedDraft) return 'transient';
       // Explicit visits can leave retained drafts; automatic actions still wait for a fork's files.
       if (
         staging ||
@@ -44,5 +46,5 @@ export function useReportComposerWork(
       report(false);
       if (signal) store.set(signal);
     };
-  }, [files, isForkDraft, reply, report, retained, signal, store, transientWork]);
+  }, [deferredDraft, files, isForkDraft, reply, report, retained, signal, store, transientWork]);
 }

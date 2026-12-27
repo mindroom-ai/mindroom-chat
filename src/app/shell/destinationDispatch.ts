@@ -22,6 +22,7 @@ import {
   type DestinationNavigator,
   type RoomDestinationHost,
 } from '../navigation/destinationContext';
+import { hasTransientWork, type UnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -80,7 +81,8 @@ type DispatchMode = 'open' | 'ingress' | 'legacy-settings';
 
 /** The same destination dispatch for the signed-in shell and isolated controls. */
 export function useDestinationDispatch(
-  environment: DestinationDispatchEnvironment
+  environment: DestinationDispatchEnvironment,
+  unsavedAnswers: UnsavedAnswers
 ): DestinationNavigator {
   const store = useStore();
   const roomHost = useRef<RoomDestinationHost>(undefined);
@@ -198,7 +200,7 @@ export function useDestinationDispatch(
         else void navigate(HOME_PATH, options);
       };
       const blockDeparture = () => {
-        if (!presentation || !roomHost.current?.hasTransientWork?.()) return false;
+        if (!presentation || !hasTransientWork(store.get(unsavedAnswers))) return false;
         leaveIngress();
         store.set(destinationNoticeAtom, 'unfinishedWork');
         return true;
@@ -361,5 +363,5 @@ export function useDestinationDispatch(
         return result.ok ? undefined : result.code;
       },
     };
-  }, [environment, registerRoom, store]);
+  }, [environment, registerRoom, store, unsavedAnswers]);
 }

@@ -21,6 +21,7 @@ import {
 import { settingsAtom } from '../preferences/settings';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { DestinationRoute } from '../navigation/DestinationRoute';
+import { createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvider';
 import { SettingsModalRenderer } from './SettingsModalRenderer';
 
@@ -117,7 +118,7 @@ function openSettings({
           <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: baseUrl } }}>
             <ScreenSizeProvider value={mobile ? ScreenSize.Mobile : ScreenSize.Desktop}>
               <MemoryRouter initialEntries={[route ?? '/']}>
-                <DestinationNavigatorProvider>
+                <DestinationNavigatorProvider unsavedAnswers={createUnsavedAnswers()}>
                   <Routes>
                     <Route path="/settings/:page" element={<DestinationRoute />} />
                     <Route path="*" element={null} />

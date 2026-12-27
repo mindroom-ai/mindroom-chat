@@ -20,6 +20,7 @@ import { getPluginPageDestination, pluginRoutePath } from '../plugins/pluginPage
 import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { isJoinedRoom } from '../navigation/routeVisibility';
+import type { UnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import {
   DestinationNavigatorContext,
   destinationNoticeAtom,
@@ -55,7 +56,13 @@ function DestinationUnavailableNotice() {
   );
 }
 
-export function DestinationNavigatorProvider({ children }: { children: ReactNode }) {
+export function DestinationNavigatorProvider({
+  children,
+  unsavedAnswers,
+}: {
+  children: ReactNode;
+  unsavedAnswers: UnsavedAnswers;
+}) {
   const store = useStore();
   const mx = useMatrixClient();
   const navigate = useNavigate();
@@ -133,7 +140,7 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
       settings,
     ]
   );
-  const navigator = useDestinationDispatch(environment);
+  const navigator = useDestinationDispatch(environment, unsavedAnswers);
   const { openHref } = navigator;
   useLayoutEffect(
     () =>

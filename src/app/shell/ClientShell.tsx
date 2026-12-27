@@ -39,6 +39,7 @@ import { SkipToContent } from './SkipToContent';
 import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
 import { desktopBridge } from '../lib/nativeShell';
 import { lazyPart } from '../lib/lazyPart';
+import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
 
 const PersonalStatusHost = lazyPart(() => import('../account/status/PersonalStatusHost'));
 const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));
@@ -73,12 +74,13 @@ const useSessionDiscoveryInfo = (mx: MatrixClient): AutoDiscoveryInfo => {
 export function ClientShell({ children }: { children: ReactNode }) {
   const notificationPreferences = useRoomsNotificationPreferences();
   const discoveryInfo = useSessionDiscoveryInfo(useMatrixClient());
+  const [unsavedAnswers] = useState(createUnsavedAnswers);
 
   return (
     <AutoDiscoveryInfoProvider value={discoveryInfo}>
       <ClientInitStorageAtom>
         <RoomsNotificationPreferencesProvider value={notificationPreferences}>
-          <DestinationNavigatorProvider>
+          <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
             <ClientNonUIFeatures />
             {desktopBridge()?.meetingCapture && (
               <Suspense fallback={null}>
@@ -90,7 +92,9 @@ export function ClientShell({ children }: { children: ReactNode }) {
             </Suspense>
             <PluginAccountSlot reportFailure={reportBoundaryError} />
             <SkipToContent />
-            <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
+            <UnsavedAnswersContext value={unsavedAnswers}>
+              <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
+            </UnsavedAnswersContext>
             <SettingsModalRenderer />
             <DesktopAccessModalRenderer />
             <IncomingPairInviteModal />
