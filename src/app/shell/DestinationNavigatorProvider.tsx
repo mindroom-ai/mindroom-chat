@@ -123,7 +123,6 @@ export function DestinationNavigatorProvider({
       baseUrl,
       waitingForSync: !serverSyncApplied,
       capabilitiesPending,
-      meetingCapturePending: settings.meetingCapturePending,
     }),
     [
       action,

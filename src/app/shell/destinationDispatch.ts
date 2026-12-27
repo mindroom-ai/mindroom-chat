@@ -54,7 +54,7 @@ import { HOME_PATH, HOME_SEARCH_PATH } from '../routes/paths';
 type RoomAccess = { joined: boolean; space: boolean };
 export type DestinationDispatchEnvironment = {
   platform: DestinationPlatform;
-  settings: SettingsContext;
+  settings: SettingsContext & { meetingCapturePending?: boolean };
   helpShown: boolean;
   canvasesShown: boolean;
   getRoom: (roomId: string) => RoomAccess | undefined;
@@ -68,7 +68,6 @@ export type DestinationDispatchEnvironment = {
   baseUrl?: string;
   waitingForSync?: boolean;
   capabilitiesPending?: boolean;
-  meetingCapturePending?: boolean;
 };
 
 type DispatchMode = 'open' | 'ingress' | 'legacy-settings';
@@ -318,24 +317,22 @@ export function useDestinationDispatch(
           return true;
         }
         const parsed = parseDestinationHref(href, { baseUrl: environment.baseUrl });
-        if (
-          ingress &&
-          parsed &&
-          (environment.capabilitiesPending || environment.meetingCapturePending)
-        ) {
+        const { capabilitiesPending } = environment;
+        const { meetingCapturePending } = settings;
+        if (ingress && parsed && (capabilitiesPending || meetingCapturePending)) {
           const target = resolveDestination(parsed.destination, parsed.params);
-          if (target.ok) {
-            if (environment.capabilitiesPending && target.settingPage === 'server-accounts')
-              return false;
-            if (
-              environment.meetingCapturePending &&
-              platform === 'desktop' &&
-              target.settingPage === 'thisMac' &&
-              (target.params.setting === 'meetingDetection' ||
-                (target.params.setting === undefined && !settings.desktopAccess))
-            )
-              return false;
-          }
+          const denial = (available: boolean) =>
+            target.ok &&
+            evaluateDestinationAvailability(target, {
+              platform,
+              request: parsed,
+              settings: {
+                ...settings,
+                serverAdmin: capabilitiesPending ? available : settings.serverAdmin,
+                meetingCapture: meetingCapturePending ? available : settings.meetingCapture,
+              },
+            });
+          if (denial(false) !== denial(true)) return false;
         }
         if (
           ingress &&
