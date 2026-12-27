@@ -16,12 +16,14 @@ export const openWorkflowRunPanel = (
   store: Store,
   roomId: string,
   run: string,
-  threadId?: string | null
+  threadId?: string | null,
+  arbitration?: 'already-arbitrated'
 ): void =>
   store.set(workflowRunPanelAtom, {
     roomId,
     run,
     ...(threadId === undefined ? {} : { threadId }),
+    ...(arbitration === 'already-arbitrated' && { arbitrated: true as const }),
   });
 
 export const closeWorkflowRunPanel = (store: Store, roomId: string): void => {
