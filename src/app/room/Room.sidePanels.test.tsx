@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useContext, useEffect, useLayoutEffect } from 'react';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ClientEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
   activeCallAtom,
@@ -36,6 +36,8 @@ import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
+import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../matrix/protocol/backgroundJobsContract';
 import type { AgentServer } from '../computer/agentServer';
 import type { ComputerPanelProps } from '../computer/ComputerPanel';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
@@ -107,6 +109,7 @@ const { mx, room, state } = vi.hoisted(() => {
       /** How many times the conversation mounted. */
       mounts: 0,
       loadedEvents: new Map<string, MatrixEvent>(),
+      jobEvents: [] as MatrixEvent[],
     },
     mx: {
       getSafeUserId: () => state.userId,
@@ -131,6 +134,14 @@ const { mx, room, state } = vi.hoisted(() => {
       name: 'Planning Room',
       myUserId: '@alice:example.org',
       getMembers: () => members,
+      currentState: {
+        getStateEvents: (type: string, key?: string) => {
+          const events = type === MINDROOM_BACKGROUND_JOBS_EVENT ? state.jobEvents : [];
+          return key === undefined
+            ? events
+            : (events.find((event) => event.getStateKey() === key) ?? null);
+        },
+      },
       membersLoaded: (): boolean => true,
       loadMembersIfNeeded: async () => true,
       getMyMembership: () => 'join',
@@ -220,6 +231,9 @@ vi.mock('../subagents/SubagentsPanel', async () => {
     ),
   };
 });
+vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
+  WorkflowPanelPart: ({ run }: { run: string }) => <p>Graph of {run}</p>,
+}));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
   useConversationCanvases: () => [],
@@ -505,6 +519,7 @@ describe('the side panels of a room', () => {
     store.set(focusHandOffAtom, undefined);
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
+    store.set(workflowRunPanelAtom, undefined);
     store.set(membersOpenAtom, false);
     store.set(phoneSheetSlotAtom, null);
     store.set(getComputerServicePreferenceAtom(ALICE), null);
@@ -519,6 +534,7 @@ describe('the side panels of a room', () => {
     localStorage.clear();
     state.mounts = 0;
     state.loadedEvents.clear();
+    state.jobEvents = [];
     state.roomId = room.roomId;
     state.threadId = '$thread';
     state.routeState = undefined;
@@ -1219,6 +1235,137 @@ describe('the side panels of a room', () => {
       deviceId: 'ROOMTEST',
       accessToken: 'room-test',
     });
+
+  function JobPanelLink({ panel }: { panel: 'workflow' | 'subagents' }) {
+    const { openHref } = useDestinationNavigator();
+    return (
+      <OpenDestinationLinkContext value={{ open: openHref }}>
+        <CheckedMessageLink href={`mindroom://ui/room/panel/${panel}`}>
+          Open job panel
+        </CheckedMessageLink>
+      </OpenDestinationLinkContext>
+    );
+  }
+  const workflowJobs = (
+    jobs: ReadonlyArray<{ run: string; thread: string | null }>,
+    sender = '@mindroom_helper:example.org'
+  ) =>
+    new MatrixEvent({
+      type: MINDROOM_BACKGROUND_JOBS_EVENT,
+      sender,
+      state_key: sender,
+      room_id: room.roomId,
+      content: {
+        jobs: jobs.map(({ run, thread }) => ({
+          job_id: `job-${run}`,
+          thread_id: thread,
+          kind: 'workflow',
+          tool: 'workflow',
+          status: 'running',
+          started_at: '2026-12-01T00:00:00Z',
+          workflow: run,
+        })),
+      },
+    });
+
+  it.each(['subagents', 'workflow', 'call'] as const)(
+    'forgets a remembered plugin on a local %s opening',
+    async (panel) => {
+      signIn();
+      withCards();
+      await renderRoom();
+      await act(async () => controls.board?.open('kept'));
+      expect(localStorage.getItem(rememberedPanelKey)).not.toBeNull();
+      await act(async () => store.set(membersOpenAtom, true));
+
+      await act(async () => {
+        if (panel === 'workflow') openWorkflowRunPanel(store, room.roomId, 'wf-local', '$thread');
+        else if (panel === 'subagents')
+          openSubagentsPanel(store, room.roomId, '$thread', 'del-local');
+        else store.set(callPanelRoomAtom, room.roomId);
+      });
+      expect(state.view?.shownPanel).toBe(panel);
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+      expect(store.get(membersOpenAtom)).toBe(panel === 'call');
+    }
+  );
+
+  it('reopens Sub-agents through a link without applying local preferences', async () => {
+    signIn();
+    state.inView = <JobPanelLink panel="subagents" />;
+    await renderRoom();
+    await open('subagents');
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Sub-agents to the edge' }));
+    const saved = '{"id":"notes/board","request":"kept"}';
+    localStorage.setItem(rememberedPanelKey, saved);
+    await act(async () => store.set(membersOpenAtom, true));
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
+    expect(state.view?.shownPanel).toBe('subagents');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    expect(store.get(membersOpenAtom)).toBe(true);
+  });
+
+  it.each(['thread reply', 'Classic timeline'] as const)(
+    'links to the one active workflow in the %s without changing preferences',
+    async (conversation) => {
+      signIn();
+      const thread = conversation === 'thread reply' ? '$thread' : null;
+      if (thread) {
+        state.threadId = '$reply';
+        state.loadedEvents.set('$reply', makeUiEvent({}, { event_id: '$reply' }));
+      } else {
+        state.threadId = null;
+        const session = createSessionId(mx.getHomeserverUrl(), state.userId);
+        store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+      }
+      state.inView = [
+        <Card key="board" panel="board" />,
+        <JobPanelLink key="link" panel="workflow" />,
+      ];
+      await renderRoom();
+      await act(async () => controls.board?.open('kept'));
+      const saved = localStorage.getItem(rememberedPanelKey);
+      expect(saved).not.toBeNull();
+      await act(async () => store.set(membersOpenAtom, true));
+
+      // A state event may land without a Room rerender before the link is clicked.
+      state.jobEvents = [
+        workflowJobs([
+          { run: 'wf-other', thread: '$other' },
+          { run: 'wf-exact', thread },
+        ]),
+        workflowJobs([{ run: 'wf-untrusted', thread }], '@not_an_agent:example.org'),
+      ];
+      fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
+      expect(screen.getByText('Graph of wf-exact')).toBeTruthy();
+      expect(store.get(workflowRunPanelAtom)).toMatchObject({ run: 'wf-exact', threadId: thread });
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+      expect(store.get(membersOpenAtom)).toBe(true);
+      expect(navigateRoomThread).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses an unrelated or ambiguous linked workflow in the current thread', async () => {
+    state.inView = <JobPanelLink panel="workflow" />;
+    await renderRoom();
+    const click = () => fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
+
+    state.jobEvents = [workflowJobs([{ run: 'wf-other', thread: '$other' }])];
+    click();
+    expect(store.get(destinationNoticeAtom)).toBe('unavailable');
+    expect(store.get(workflowRunPanelAtom)).toBeUndefined();
+
+    state.jobEvents = [
+      workflowJobs([
+        { run: 'wf-first', thread: '$thread' },
+        { run: 'wf-second', thread: '$thread' },
+      ]),
+    ];
+    click();
+    expect(store.get(workflowRunPanelAtom)).toBeUndefined();
+    expect(navigateRoomThread).not.toHaveBeenCalled();
+  });
 
   function attachmentControls() {
     let dock: React.ContextType<typeof AttachmentDockContext>;
