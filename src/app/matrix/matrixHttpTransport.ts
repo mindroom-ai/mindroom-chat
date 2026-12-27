@@ -279,10 +279,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const { pinned } = this.target;
     const localTimeout = Math.min(caps.max_timeout_ms, exchangeMs);
     const wireLimit = Math.max(MIN_TIMEOUT_MS, localTimeout);
-    const expiresAt = Date.now() + localTimeout;
     const request = correlation();
-    const deadline = abortDeadline(localTimeout, caller);
-    const { signal } = deadline;
+    let expiresAt = Date.now() + localTimeout;
+    let deadline = abortDeadline(localTimeout, caller);
+    let { signal } = deadline;
     let ambiguous = false;
     let replied = false;
     let parsed = false;
@@ -298,6 +298,13 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       // Ordinary traffic shares the server's per-user budget across its bots and rooms.
       const queueId = pinned ? `pinned:${runtime.id}` : hello.epoch;
       const run = async () => {
+        if (init.background) {
+          // Letting other requests go first does not spend a background read's timeout.
+          deadline.stop();
+          expiresAt = Date.now() + localTimeout;
+          deadline = abortDeadline(localTimeout, caller);
+          signal = deadline.signal;
+        }
         await checkPeer();
         const { bytes, contentType } = await normalizeRequestBody(
           init.body,
@@ -373,7 +380,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         responseTargetKeys.set(reply, matrixPeerKey(this.target.roomId, runtime.userId));
         return reply;
       };
-      return await withHttpPeerSlot(this.mx, queueId, signal, run, 4, init.background);
+      const slotSignal = init.background ? caller : signal;
+      return await withHttpPeerSlot(this.mx, queueId, slotSignal, run, 4, init.background);
     } catch (error) {
       if (ambiguous && !replied) {
         this.forget(peer);

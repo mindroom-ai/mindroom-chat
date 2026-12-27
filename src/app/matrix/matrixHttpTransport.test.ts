@@ -1019,3 +1019,19 @@ it('lets waiting foreground requests go before waiting background ones', async (
   expect(order()).toEqual(['0', '1', '2', '3', '6', '7', '4', '5']);
   await Promise.all(pending);
 });
+
+it('does not count the wait for a slot against a background read', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  await t.carrier.discover();
+  t.onHttp.mockImplementation((request) => {
+    setTimeout(() => t.reply(request), 4_000);
+  });
+  const send = (background: boolean) =>
+    t.carrier.send(getPath, { background, timeoutMs: 10_000 }).then(({ status }) => status);
+  const pending = Array.from({ length: 12 }, () => send(true));
+  await vi.advanceTimersByTimeAsync(1_000);
+  pending.push(send(false));
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(await Promise.all(pending)).toEqual(Array(13).fill(200));
+});
