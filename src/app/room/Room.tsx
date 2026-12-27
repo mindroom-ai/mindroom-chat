@@ -994,6 +994,7 @@ function RoomContent() {
     shownId,
     layout,
     pluginRequest: pluginPanel?.request,
+    dismissPluginPanel,
     threadId,
     mobile,
     pluginPanels,
@@ -1118,10 +1119,10 @@ function RoomContent() {
   const closeShownPluginPanel = useCallback<PluginPanelControls['close']>(
     (id) => {
       if (alive() && now.current.roomId === roomId && now.current.shownId === id) {
-        dismissPluginPanel();
+        now.current.dismissPluginPanel();
       }
     },
-    [alive, dismissPluginPanel, now, roomId]
+    [alive, now, roomId]
   );
   // Folded to a tab, a panel shows nothing of its request, so it does not count. It reads the room
   // as it is when called, so it keeps its identity while the room shows.

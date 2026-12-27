@@ -91,11 +91,15 @@ export const usePluginPanel = (
     setOpen(undefined);
     remembered.removeItem(key);
   }, [key, remembered]);
-  const presented = useLatestRef(activeOpen?.roomId === roomId && activeOpen.presented === true);
+  const here = activeOpen?.roomId === roomId ? activeOpen : undefined;
+  const latestHere = useLatestRef(here);
+  // The exit slot keeps this callback after its panel is no longer the active instance.
   const dismiss = useCallback(() => {
-    if (presented.current) setOpen(undefined);
-    else close();
-  }, [close, presented]);
+    if (!here || latestHere.current !== here) return;
+    latestHere.current = undefined;
+    setOpen((current) => (current === here ? undefined : current));
+    if (!here.presented) remembered.removeItem(key);
+  }, [here, key, latestHere, remembered]);
   const present = useCallback(
     (id: string) =>
       setOpen((current) =>
@@ -112,7 +116,7 @@ export const usePluginPanel = (
   );
 
   return {
-    here: activeOpen?.roomId === roomId ? activeOpen : undefined,
+    here,
     show,
     close,
     dismiss,
