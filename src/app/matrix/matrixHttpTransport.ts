@@ -355,10 +355,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         await checkPeer();
         if (response.error) {
           const { code, message } = response.error;
-          if (code === 'epoch_mismatch') {
-            refusedHttpEpochs(this.mx).add(hello.epoch);
-            this.forget(peer);
-          }
+          if (code === 'epoch_mismatch') refusedHttpEpochs(this.mx).add(hello.epoch);
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown: mutation && handlerMayHaveRun(code),

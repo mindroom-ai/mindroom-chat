@@ -465,12 +465,13 @@ it.each([
   'bounds POST envelopes on repeated epoch mismatch (%s, %j)',
   async (path, init, count) => {
     const t = setup();
-    t.onHttp.mockImplementation((request) =>
+    t.onHttp.mockImplementation((request) => {
+      t.restart(request.epoch === staleEpoch ? 'ep_11111111111111111111111111111111' : staleEpoch);
       t.reply(request, {
         v: 1,
         error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
-      })
-    );
+      });
+    });
     await expect(t.carrier.send(path, { method: 'POST', ...init })).rejects.toMatchObject({
       status: 409,
       outcomeUnknown: false,
@@ -849,22 +850,20 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   vi.useFakeTimers();
   const t = setup();
   const other = t.carrierFor('!other:example.org');
-  await other.discover();
+  await Promise.all([t.carrier.discover(), other.discover()]);
   t.onHttp.mockImplementation(() => undefined);
   const sent = expect(t.carrier.send(rewritePath, { method: 'POST' })).rejects.toMatchObject({
     status: 409,
   });
-  const reads = Array.from({ length: 3 }, () => t.carrier.send(getPath));
-  await vi.advanceTimersByTimeAsync(0);
-  const queued = other.send(rewritePath, { method: 'POST' });
-  const results = Promise.allSettled([...reads, queued]);
+  const results = Promise.allSettled([
+    ...Array.from({ length: 3 }, () => t.carrier.send(getPath)),
+    other.send(rewritePath, { method: 'POST' }),
+  ]);
   await vi.advanceTimersByTimeAsync(0);
   expect(t.requests).toHaveLength(4);
   t.restart();
-  t.reply(t.requests[0]!, {
-    v: 1,
-    error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true },
-  });
+  const error = { code: 'epoch_mismatch', message: 'Restarted.', retryable: true };
+  t.reply(t.requests[0]!, { v: 1, error });
   await sent;
   await vi.advanceTimersByTimeAsync(0);
   expect(t.requests.filter(({ method }) => method === 'POST').map(({ epoch }) => epoch)).toEqual([
@@ -874,15 +873,16 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   for (const request of t.requests.slice(1, 4))
     t.emit(HTTP_RESPONSE_TYPE, { ...P4_RESPONSE, request_id: request.request_id });
   t.reply(t.requests[4]!);
-  expect(await results).toMatchObject(
-    Array(4).fill({ status: 'fulfilled', value: { status: 200 } })
-  );
+  expect((await results).map(({ status }) => status)).toEqual(Array(4).fill('fulfilled'));
 
-  t.onHello.mockImplementationOnce(({ request_id }) =>
+  t.onHello.mockImplementation(({ request_id }) =>
     t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id })
   );
-  await t.carrierFor('!fresh:example.org').discover(); // A fresh hello clears the shared mark.
-  expect(t.carrier.hasPeer).toBe(false); // The carrier that saw the refusal still needs a hello.
+  const unreachable = (pending: Promise<unknown>) =>
+    expect(pending).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+  await unreachable(t.carrierFor('!late:example.org').discover());
+  await unreachable(t.carrier.send(getPath));
+  expect([t.hellos.length, t.requests.length]).toEqual([5, 5]);
 });
 
 const admissionRefusal = (

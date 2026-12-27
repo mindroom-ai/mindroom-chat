@@ -201,8 +201,8 @@ export const setup = (
     rotate: () => {
       curveKey = 'curve-b';
     },
-    restart: () => {
-      epoch = staleEpoch;
+    restart: (next = staleEpoch) => {
+      epoch = next;
     },
   };
 };

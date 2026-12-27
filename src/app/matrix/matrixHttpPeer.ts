@@ -249,9 +249,8 @@ export const discoverHttpPeer = async (
       }
     );
     const clockOffset = response.server_time_ms - Date.now();
-    if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
-      throw cannotReachPeer();
-    refusedHttpEpochs(mx).delete(response.epoch);
+    const current = await untilAborted(currentHttpPeer(mx, target, runtime), signal);
+    if (!current || refusedHttpEpochs(mx).has(response.epoch)) throw cannotReachPeer();
     return { runtime, hello: response, clockOffset };
   };
 
