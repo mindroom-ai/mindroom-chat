@@ -15,6 +15,7 @@ import { focusHandOffAtom } from '../calls/window/callWindowState';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
 import { phoneNavDrawerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { runShortcut } from '../shortcuts/useShortcut';
+import { PhoneNavDrawer } from './PhoneNavDrawer';
 import { PhoneTopBar } from './PhoneTopBar';
 
 const unread = vi.hoisted(() => ({
@@ -377,7 +378,11 @@ describe('PhoneTopBar return to call', () => {
 
 const draftPath = '/home/!draft:example.org/?threadId=%24draft';
 
-function openDestinationOnPhone(path: string, pageBack?: 'active' | 'parked') {
+function openDestinationOnPhone(
+  path: string,
+  pageBack?: 'active' | 'parked',
+  drawerNav?: React.ReactNode
+) {
   const store = createStore();
   function Page() {
     const location = useLocation();
@@ -386,6 +391,7 @@ function openDestinationOnPhone(path: string, pageBack?: 'active' | 'parked') {
     return (
       <>
         <PhoneTopBar />
+        {drawerNav && <PhoneNavDrawer nav={drawerNav} />}
         <main
           ref={(element) => {
             store.set(phonePageElementAtom, element);
@@ -448,10 +454,18 @@ describe('PhoneTopBar return ownership', () => {
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 
-  it('keeps Navigation open when a direct Connections detail finishes loading', async () => {
-    const store = openDestinationOnPhone('/manage-connections/?view=models', 'active');
+  it('keeps Navigation open while Connections loads and restores focus after Escape', async () => {
+    const store = openDestinationOnPhone(
+      '/manage-connections/?view=models',
+      'active',
+      <button type="button">Drawer entry</button>
+    );
     const pageBack = screen.getByRole('button', { name: 'Page back' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }));
+    const menu = await screen.findByRole('button', { name: 'Navigation' });
+    menu.focus();
+    fireEvent.click(menu);
+    const drawerEntry = screen.getByRole('button', { name: 'Drawer entry' });
+    expect(document.activeElement).toBe(drawerEntry);
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
 
     // The workspace replaces the loading status and no longer owns the origin return.
@@ -461,9 +475,12 @@ describe('PhoneTopBar return ownership', () => {
     });
 
     expect(screen.queryByRole('button', { name: 'Back to chat' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Navigation', expanded: true }));
+    expect(screen.getByRole('button', { name: 'Navigation', expanded: true })).toBe(menu);
+    fireEvent.keyDown(drawerEntry, { key: 'Escape' });
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to chat' }));
+    const back = await screen.findByRole('button', { name: 'Back to chat' });
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
 });
