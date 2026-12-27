@@ -27,10 +27,12 @@ import { SpaceRouteProvider } from '../sidebar/space/Space';
 import { ClientLayout } from './ClientLayout';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import {
+  destinationNoticeAtom,
   pendingRoomDestinationAtom,
   roomDestinationVisit,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
 import { useRoom } from '../matrix/hooks/useRoom';
 import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { useRoomDestinations } from '../room/useRoomDestinations';
@@ -504,6 +506,65 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       expect(show).not.toHaveBeenCalled();
       await act(async () => resolveThread());
       expect(show).toHaveBeenCalledTimes(scenario === 'directory alias after departure' ? 0 : 1);
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      act(() => renderer.unmount());
+      queryClient.clear();
+    }
+  );
+
+  it.each(['known', 'directory', 'departed', 'MindRoom'] as const)(
+    'uses the same joined space settings owner through aliases: %s',
+    async (scenario) => {
+      signIn();
+      const alias = '#space:example.org';
+      const spaceId = '!space:example.org';
+      const source = '/home/!room%3Aexample.org';
+      const space = {
+        ...defaultRoom,
+        roomId: spaceId,
+        getCanonicalAlias: () => (scenario === 'known' ? alias : null),
+        isSpaceRoom: () => true,
+      } as unknown as Room;
+      mockClientState.rooms = [defaultRoom, space];
+      let navigate!: ReturnType<typeof useNavigate>;
+      let open!: ReturnType<typeof useDestinationNavigator>['open'];
+      let finishLookup!: (result: { room_id: string }) => void;
+      getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
+      const Probe = () => {
+        navigate = useNavigate();
+        ({ open } = useDestinationNavigator());
+        return null;
+      };
+      const { renderer, queryClient, store } = await renderWithRoomRoute(source, <Probe />, {
+        destinations: true,
+      });
+      await act(async () =>
+        open({
+          destination:
+            scenario === 'MindRoom' ? 'room/settings/mindroom' : 'room/settings/developer-tools',
+          params: { room: alias },
+        })
+      );
+      if (scenario !== 'known') {
+        expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: alias });
+        expect(store.get(roomSettingsAtom)).toBeUndefined();
+        if (scenario === 'departed') await act(async () => void navigate(-1));
+        await act(async () => finishLookup({ room_id: spaceId }));
+        if (scenario === 'departed') await act(async () => void navigate(1));
+      }
+      if (scenario === 'departed' || scenario === 'MindRoom') {
+        expect(store.get(roomSettingsAtom)).toBeUndefined();
+        expect(store.get(destinationNoticeAtom)).toBe(
+          scenario === 'MindRoom' ? 'roomUnavailable' : undefined
+        );
+      } else {
+        expect(store.get(roomSettingsAtom)).toMatchObject({
+          roomId: spaceId,
+          page: RoomSettingsPage.DeveloperToolsPage,
+          request: 1,
+        });
+        expect(store.get(destinationNoticeAtom)).toBeUndefined();
+      }
       expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
       act(() => renderer.unmount());
       queryClient.clear();

@@ -52,6 +52,7 @@ const other = '!other:example.org';
 const threadId = '$thread';
 const viewer = '@test:example.org';
 const alias = '#other:example.org';
+const sourceAlias = '#first:example.org';
 const serverAccounts = '/ui/settings/server-accounts';
 const start = `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(threadId)}`;
 const otherRoom = getHomeRoomPath(alias);
@@ -66,7 +67,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Journey() {
+function Journey({ controlling }: { controlling: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const openRoomSettings = useOpenRoomSettings();
@@ -81,11 +82,11 @@ function Journey() {
       registerRoom({
         roomId,
         threadId,
-        controlling: true,
+        controlling,
         evaluate: () => undefined,
         open: openInRoom,
       }),
-    [registerRoom]
+    [controlling, registerRoom]
   );
   return (
     <>
@@ -121,6 +122,20 @@ function Journey() {
       >
         Agent request while controlling
       </button>
+      <button
+        type="button"
+        onClick={() =>
+          open({
+            initiator: 'agent',
+            senderAgentUserId: '@agent:example.org',
+            destination: 'room/panel/members',
+            params: { room: roomId },
+            source: { roomId, threadId },
+          })
+        }
+      >
+        Agent timeline request
+      </button>
       <button type="button" onClick={() => openRoomSettings(other)}>
         Other room settings
       </button>
@@ -141,6 +156,14 @@ function Journey() {
         <CheckedMessageLink href={`mindroom://ui/${roomDestination}`}>
           Members in an aliased room thread
         </CheckedMessageLink>
+        {[roomId, sourceAlias].map((room) => (
+          <CheckedMessageLink
+            key={room}
+            href={`mindroom://ui/room/panel/members?room=${encodeURIComponent(room)}`}
+          >
+            {`Open timeline members via ${room}`}
+          </CheckedMessageLink>
+        ))}
         <CheckedMessageLink href="mindroom://ui/settings/appearance">Appearance</CheckedMessageLink>
         <CheckedMessageLink href="mindroom://ui/page/usage">Usage</CheckedMessageLink>
       </MessageDestinationSourceContext>
@@ -148,7 +171,12 @@ function Journey() {
   );
 }
 
-function mount(path = start, afterSync = false, loadCapabilities?: () => Promise<Capabilities>) {
+function mount(
+  path = start,
+  afterSync = false,
+  loadCapabilities?: () => Promise<Capabilities>,
+  controlling = true
+) {
   const mx = new MatrixClient({
     baseUrl: 'https://example.org',
     userId: viewer,
@@ -158,16 +186,14 @@ function mount(path = start, afterSync = false, loadCapabilities?: () => Promise
   const addRoom = (id: string) => {
     const room = new Room(id, mx, viewer);
     room.updateMyMembership(KnownMembership.Join);
-    if (id === other) {
-      room.currentState.setStateEvents([
-        new MatrixEvent({
-          type: 'm.room.canonical_alias',
-          state_key: '',
-          room_id: id,
-          content: { alias },
-        }),
-      ]);
-    }
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: 'm.room.canonical_alias',
+        state_key: '',
+        room_id: id,
+        content: { alias: id === other ? alias : sourceAlias },
+      }),
+    ]);
     mx.store.storeRoom(room);
   };
   if (!afterSync) [roomId, other].forEach(addRoom);
@@ -187,7 +213,7 @@ function mount(path = start, afterSync = false, loadCapabilities?: () => Promise
           </button>
         )}
         <DestinationNavigatorProvider>
-          <Journey />
+          <Journey controlling={controlling} />
         </DestinationNavigatorProvider>
       </ClientStartupProvider>
     );
@@ -247,6 +273,26 @@ it('binds ordinary links to their source room and hands an explicit other room t
   button('Back');
   expect(path()).toBe(start);
   expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+});
+
+it.each([roomId, sourceAlias])(
+  'keeps an explicit same-room timeline link on the timeline: %s',
+  (address) => {
+    const store = mount();
+    link(`Open timeline members via ${address}`);
+    expect(path()).toBe(getHomeRoomPath(sourceAlias));
+    expect(openInRoom).not.toHaveBeenCalled();
+    expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId, threadId: undefined });
+  }
+);
+
+it('does not redirect an agent from its thread to an explicit room timeline', () => {
+  const store = mount(start, false, undefined, false);
+  button('Agent timeline request');
+  expect(path()).toBe(start);
+  expect(openInRoom).not.toHaveBeenCalled();
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('agentScope');
 });
 
 it('disallows an agent while controlling without blocking the human or trapping Back on ingress', () => {

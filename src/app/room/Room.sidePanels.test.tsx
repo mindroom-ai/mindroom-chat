@@ -125,6 +125,8 @@ const { mx, room, state } = vi.hoisted(() => {
       name: 'Planning Room',
       myUserId: '@alice:example.org',
       getMembers: () => members,
+      membersLoaded: () => true,
+      loadMembersIfNeeded: async () => true,
       getMyMembership: () => 'join',
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
@@ -880,6 +882,62 @@ describe('the side panels of a room', () => {
       expect(store.get(destinationNoticeAtom)).toBe(
         outcome === 'unbound' ? 'unavailable' : undefined
       );
+    }
+  );
+
+  it.each(['found', 'failed', 'disabled'] as const)(
+    'settles a named Computer link when lazy membership matters: %s',
+    async (outcome) => {
+      const helper = state.members.find(({ userId }) => userId === '@mindroom_helper:example.org')!;
+      const cached = { ...helper, userId: '@mindroom_cached:example.org' };
+      const previousMembers = state.members;
+      state.members = previousMembers.filter((member) => member !== helper).concat(cached);
+      state.routeState = { roomDestinationVisit: 'visit', roomDestination: true };
+      const loaded = vi.spyOn(room, 'membersLoaded').mockReturnValue(false);
+      let finish!: (loaded: boolean) => void;
+      let fail!: (error: Error) => void;
+      const load = vi.spyOn(room, 'loadMembersIfNeeded').mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = resolve;
+            fail = reject;
+          })
+      );
+      if (outcome === 'disabled') store.set(getComputerServicePreferenceAtom(ALICE), '');
+      const request = { destination: 'room/panel/computer', params: { agent: helper.userId } };
+      const destination = resolveDestination(request.destination, request.params);
+      if (!destination.ok) throw new Error(destination.code);
+      const handoff = {
+        visitId: 'visit',
+        roomId: room.roomId,
+        threadId: '$thread',
+        request,
+        destination,
+      };
+      store.set(pendingRoomDestinationAtom, handoff);
+      try {
+        const showRoom = await renderRoom();
+        if (outcome === 'disabled') {
+          expect(load).not.toHaveBeenCalled();
+        } else {
+          expect(store.get(pendingRoomDestinationAtom)).toBe(handoff);
+          expect(store.get(destinationNoticeAtom)).toBeUndefined();
+          expect(shown()).not.toContain('computer');
+          if (outcome === 'found') {
+            state.members = previousMembers;
+            loaded.mockReturnValue(true);
+            await act(async () => finish(true));
+            await showRoom(room.roomId, state.threadId);
+          } else await act(async () => fail(new Error('members unavailable')));
+        }
+        expect(shown().includes('computer')).toBe(outcome === 'found');
+        expect(store.get(destinationNoticeAtom)).toBe(
+          outcome === 'found' ? undefined : 'unavailable'
+        );
+        expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      } finally {
+        state.members = previousMembers;
+      }
     }
   );
 
