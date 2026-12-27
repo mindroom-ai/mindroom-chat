@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { Provider, createStore } from 'jotai';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act as domAct, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -419,6 +419,7 @@ function openDestinationOnPhone(path: string, pageBack?: 'active' | 'parked') {
     </Provider>
   );
   fireEvent.click(screen.getByRole('button', { name: 'Open destination from draft' }));
+  return store;
 }
 
 describe('PhoneTopBar return ownership', () => {
@@ -443,6 +444,25 @@ describe('PhoneTopBar return ownership', () => {
   it('offers Back to chat instead of a second chevron for a direct Connections detail', async () => {
     openDestinationOnPhone('/manage-connections/?view=models');
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to chat' }));
+    expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
+  });
+
+  it('keeps Navigation open when a direct Connections detail finishes loading', async () => {
+    const store = openDestinationOnPhone('/manage-connections/?view=models', 'active');
+    const pageBack = screen.getByRole('button', { name: 'Page back' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }));
+    expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
+
+    // The workspace replaces the loading status and no longer owns the origin return.
+    await domAct(async () => {
+      pageBack.removeAttribute('data-page-back-owner');
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole('button', { name: 'Back to chat' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Navigation', expanded: true }));
+    expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Back to chat' }));
     expect(screen.getByRole('button', { name: 'Open destination from draft' })).toBeTruthy();
   });
