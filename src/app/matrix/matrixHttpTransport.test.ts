@@ -848,7 +848,8 @@ it('shares four FIFO slots across rooms and bots and removes an aborted waiter w
 
 it('rediscovers across carriers after a refusal without replaying a sent write or discarding a valid reply', async () => {
   vi.useFakeTimers();
-  const t = setup();
+  const replacement = 'NEW_DEVICE';
+  const t = setup(agent, true, [deviceId, replacement]);
   const other = t.carrierFor('!other:example.org');
   await Promise.all([t.carrier.discover(), other.discover()]);
   t.onHttp.mockImplementation(() => undefined);
@@ -880,9 +881,29 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   );
   const unreachable = (pending: Promise<unknown>) =>
     expect(pending).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-  await unreachable(t.carrierFor('!late:example.org').discover());
-  await unreachable(t.carrier.send(getPath));
-  expect([t.hellos.length, t.requests.length]).toEqual([5, 5]);
+  const retiredOnly = Promise.all([
+    unreachable(t.carrierFor('!late:example.org').discover()),
+    unreachable(t.carrier.send(getPath)),
+  ]);
+  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS);
+  await retiredOnly;
+  expect(new Set(t.hellos.map(({ request_id }) => request_id)).size).toBe(5);
+  expect(t.requests).toHaveLength(5);
+
+  t.carrier.update({ scope: 'room', roomId, hintedDeviceIds: new Map([[agent, deviceId]]) });
+  t.onHello.mockImplementation(({ request_id }, [device]) => {
+    const epoch = device === deviceId ? P2_RESPONSE.epoch : staleEpoch;
+    t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id, epoch }, agent, device);
+  });
+  t.onHttp.mockImplementation((request, device) => t.reply(request, P4_RESPONSE, device));
+  const overlapped = Promise.allSettled([t.carrier.send(getPath)]);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(await overlapped).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
+  expect(t.hellos.at(-2)?.request_id).toBe(t.hellos.at(-1)?.request_id);
+  expect(t.onHttp).toHaveBeenLastCalledWith(
+    expect.objectContaining({ epoch: staleEpoch }),
+    replacement
+  );
 });
 
 const admissionRefusal = (
