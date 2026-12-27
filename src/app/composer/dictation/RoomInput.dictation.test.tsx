@@ -234,7 +234,7 @@ vi.mock('../useRoomInputAttachments', () => ({
     roomId: string;
     stagedListKey?: string;
   }) => ({
-    itemsAtom: composerUploadItemsAtom(stagedListKey ?? roomId),
+    itemsAtom: composerUploadItemsAtom(stagedListKey ?? roomId, undefined),
     access: { snapshot: () => ({ staged: [] }) },
     hasVisibleFiles: () => false,
     hasSendableFiles: layoutState.hasSendableFiles,
