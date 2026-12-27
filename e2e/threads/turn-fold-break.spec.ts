@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
 import {
   expect,
   test,
@@ -208,6 +209,8 @@ const seedCards = async (name: string) => {
   const rootId = await send(reader, { msgtype: 'm.text', body: PLAN_REQUEST });
   let previousId = rootId;
   const sends = async (session: MatrixSession, content: Record<string, unknown>) => {
+    // The thread breaks server timestamp ties by event ID, not fixture send order.
+    await wait(5);
     previousId = await send(session, { ...content, ...inThread(rootId, previousId) });
     return previousId;
   };

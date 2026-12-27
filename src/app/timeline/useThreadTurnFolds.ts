@@ -235,20 +235,19 @@ export const useThreadTurnFolds = ({
       }
     }
     const now = Date.now();
+    const isAnswer = (event: MatrixEvent) =>
+      isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
     return planThreadTurnFolds(events, {
       startsTurn: (event) => startsTurn(event, viewerId, roomFor(event)),
       keepsRow: (event) => {
-        const context = roomFor(event);
         const targetId = genuineReplyEventId(event);
         return (
-          (!!targetId &&
-            personIds.has(targetId) &&
-            threadRowAuthor(event, viewerId, context) === 'agent') ||
-          isTurnCard(event, getContent(event), config, viewerId, context)
+          (!!targetId && personIds.has(targetId) && isAnswer(event)) ||
+          isTurnCard(event, getContent(event), config, viewerId, roomFor(event))
         );
       },
       isSkipped,
-      isAnswer: (event) => isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event)),
+      isAnswer,
       answerRank: (event) => turnAnswerRank(event, getContent),
       isQuietMarker,
       holdsTurn: (event) =>

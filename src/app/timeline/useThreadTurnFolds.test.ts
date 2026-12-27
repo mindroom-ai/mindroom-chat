@@ -1,4 +1,6 @@
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
+import { secretRequestPayload } from '../matrix/protocol/secretRequest.test.shared';
 import React from 'react';
 import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
@@ -314,8 +316,15 @@ describe('useThreadTurnFolds', () => {
   const RUN = { 'io.mindroom.ai_run': { version: 1, status: 'completed' } };
   const folded = (
     events: MatrixEvent[],
-    skipped: ReadonlySet<string> = new Set(),
-    readingMemory?: ThreadReadingMemory
+    {
+      skipped = new Set(),
+      readingMemory,
+      isQuietMarker = () => false,
+    }: {
+      skipped?: ReadonlySet<string>;
+      readingMemory?: ThreadReadingMemory;
+      isQuietMarker?: (event: MatrixEvent) => boolean;
+    } = {}
   ) => {
     const relations = { getChildEventsForEvent: () => undefined };
     const room = {
@@ -332,7 +341,7 @@ describe('useThreadTurnFolds', () => {
         getContent: (row: MatrixEvent) => row.getContent(),
         timelineSet: { relations } as unknown as EventTimelineSet,
         isSkipped: (row) => skipped.has(row.getId() ?? ''),
-        isQuietMarker: () => false,
+        isQuietMarker,
         pinnedIds: new Set<string>(),
         backgroundState: undefined,
         readingMemory,
@@ -390,6 +399,34 @@ describe('useThreadTurnFolds', () => {
     expect(folded(events)).toEqual([['$agentReply'], ['$update']]);
   });
 
+  it.each(['quiet marker', 'completed secret request'])('folds across a direct %s', (kind) => {
+    const quiet = kind === 'quiet marker';
+    const row = message('$machine', {
+      ...threadReply('$q'),
+      ...(quiet
+        ? {}
+        : {
+            msgtype: 'm.notice',
+            [MINDROOM_SECRET_REQUEST_KEY]: secretRequestPayload({
+              requester_id: PERSON,
+              status: 'saved',
+              response_event_id: '$latest',
+            }),
+          }),
+    });
+    const events = [
+      message('$q', {}, PERSON),
+      message('$before', {}),
+      row,
+      message('$after', {}),
+      message('$latest', RUN),
+    ];
+    expect(folded(events, { isQuietMarker: (event) => quiet && event === row })).toEqual([
+      ['$machine', '$after'],
+      ['$before'],
+    ]);
+  });
+
   it('keeps a reply and its cards when an outside wake-up starts the next turn', () => {
     const events = [
       message('$q', {}, PERSON),
@@ -405,7 +442,7 @@ describe('useThreadTurnFolds', () => {
       ),
       message('$woken', RUN),
     ];
-    expect(folded(events, new Set(['$relay']))).toEqual([[], []]);
+    expect(folded(events, { skipped: new Set(['$relay']) })).toEqual([[], []]);
   });
 
   it("folds a job's follow-up reply with its turn", () => {
@@ -427,9 +464,9 @@ describe('useThreadTurnFolds', () => {
       message('$answer', {}),
     ];
     const memory: ThreadReadingMemory = { recalledTurnEventIds: new Set(['$link']) };
-    expect(folded(events, undefined, memory)).toEqual([[], ['$earlier']]);
+    expect(folded(events, { readingMemory: memory })).toEqual([[], ['$earlier']]);
     expect(memory.openTurnEventIds).toEqual(new Set(['$link']));
-    expect(folded(events, undefined, memory)).toEqual([['$link'], ['$earlier']]);
+    expect(folded(events, { readingMemory: memory })).toEqual([['$link'], ['$earlier']]);
   });
 
   it('keeps groups independently open when an older page extends one of them', () => {
