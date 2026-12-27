@@ -12,12 +12,13 @@ export type AgentServer = {
   apiUrl?: string;
   computer?: boolean;
   matrixHttp?: MatrixHttpHint;
+  recall?: true;
   ts: number;
 };
 
 /** Read one agent's server from state `agentRoomState` already checked the agent published about itself. */
 export const parseAgentServer = (event: MatrixEvent): AgentServer | undefined => {
-  const { api_origin: origin, computer, matrix_http } = event.getContent();
+  const { api_origin: origin, computer, matrix_http, recall } = event.getContent();
   const apiUrl = typeof origin === 'string' ? resolveComputerApiUrl(origin) : undefined;
   const name: unknown = matrix_http?.device_id;
   const matrixHttp: MatrixHttpHint | undefined =
@@ -35,6 +36,7 @@ export const parseAgentServer = (event: MatrixEvent): AgentServer | undefined =>
     apiUrl,
     ...(typeof computer === 'boolean' ? { computer } : {}),
     ...(matrixHttp ? { matrixHttp } : {}),
+    ...(recall?.v === 1 ? { recall: true } : {}),
     ts: event.getTs(),
   };
 };
@@ -78,7 +80,9 @@ export const chosenServerComputers = (
 export const trustedServerOrigins = (
   computers: NonNullable<ClientConfig['mindroom']>['computers']
 ): Set<string> | undefined => {
-  const apiUrl = resolveComputerApiUrl(computers?.apiUrl);
+  const apiUrl = resolveComputerApiUrl(
+    typeof computers?.apiUrl === 'string' ? computers.apiUrl : undefined
+  );
   const listed: unknown = computers?.trustedApiUrls;
   if (!apiUrl && listed === undefined) return undefined;
   const urls: unknown[] = Array.isArray(listed) ? [apiUrl, ...listed] : [apiUrl];

@@ -388,3 +388,44 @@ it('treats empty quotes as ordinary punctuation and keeps nonempty quotes strict
   expect(index.search('"" spark').map(({ key }) => key)).toEqual(['hit']);
   expect(index.search('“ ” "blue spark"').map(({ key }) => key)).toEqual(['hit']);
 });
+
+it('keeps up to fifty eligible titles beyond the usual cutoff without displacing or reordering hits', () => {
+  const index = fixtureIndex();
+  const messages = Array.from({ length: 52 }, (_, i) => `reply-${i}`);
+  messages.forEach((key, i) => index.put(key, 'Camera is waiting for configuration', i));
+  const titles = Array.from({ length: 53 }, (_, i) => `["title","room","root-${i}"]`);
+  titles.forEach((key, i) =>
+    index.put(key, i === 0 ? 'Camera configuration specs' : 'Cam conf sheet', i)
+  );
+  expect(index.search('camera configuration').map(({ key }) => key)).toEqual([
+    titles[0],
+    ...messages.slice(-49).reverse(),
+    ...titles.slice(-50).reverse(),
+  ]);
+  expect(
+    index
+      .search('camera configuration')
+      .filter(({ promoteTitle }) => promoteTitle)
+      .map(({ key }) => key)
+  ).toEqual(titles.slice(-50).reverse());
+  const titleOnly = index.search('camera configuration', true);
+  expect(titleOnly.map(({ key }) => key)).toEqual([titles[0], ...titles.slice(-49).reverse()]);
+  expect(titleOnly.some(({ promoteTitle }) => promoteTitle)).toBe(false);
+});
+
+it.each([
+  ['photography', 'Photo lighting notes', 'Pho lunch', 46],
+  ['android', 'Andr dev', 'And then lunch', 52],
+] as const)(
+  'keeps the eligible %s title instead of five newer three-letter hits',
+  (query, title, weak, messages) => {
+    const index = fixtureIndex();
+    const key = '["title","room","eligible"]';
+    index.put(key, title);
+    for (let i = 0; i < messages; i++) index.put(`reply-${i}`, query, i);
+    for (let i = 0; i < 5; i++) index.put(`["title","room","weak-${i}"]`, weak, i + 1);
+    const results = index.search(query);
+    expect(results).toHaveLength(51);
+    expect(results.at(-1)).toMatchObject({ key, tier: 2, promoteTitle: true });
+  }
+);

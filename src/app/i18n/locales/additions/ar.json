@@ -2528,6 +2528,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "قيد التشغيل منذ ⁨{{duration}}⁩",
         "toolCallFailed": "لم يكتمل",
+        "toolCallNoResult": "لا نتيجة في هذا الرد",
         "toolCallsAlsoFailed": "· عدد الاستدعاءات غير المكتملة: ⁨{{failed}}⁩",
         "toolCallsRanFailed_zero": "تم تنفيذ ⁨{{count}}⁩ استدعاء أداة · عدد الاستدعاءات غير المكتملة: ⁨{{failed}}⁩",
         "toolCallsRanFailed_one": "تم تنفيذ ⁨{{count}}⁩ استدعاء أداة · عدد الاستدعاءات غير المكتملة: ⁨{{failed}}⁩",
@@ -3174,6 +3175,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "محدد",
         "checkingAvailability": "جارٍ التحقق من توفر النماذج…",
         "useRoomModel": "استخدام نموذج الغرفة",
         "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
@@ -4452,6 +4454,12 @@
     "close": "إغلاق البحث"
   },
   "recall": {
+    "automaticNotice": "البحث حسب المعنى مفعّل باستخدام ⁨{{host}}⁩.",
+    "meaningOffer": "ابحث أيضًا حسب المعنى باستخدام ⁨{{host}}⁩",
+    "meaningDisclosure": "يرسل استعلاماتك ورسائلك وعناوينك من الغرف غير المشفّرة، بما في ذلك الرسائل المباشرة.",
+    "turnMeaningOn": "تفعيل",
+    "turnMeaningOff": "إيقاف البحث حسب المعنى",
+    "dismissMeaning": "تجاهل",
     "title": "البحث في السجل المُنزَّل",
     "description": "البحث بالكلمات المفتاحية مفعّل افتراضيًا. اعثر على الرسائل القديمة وعناوين المواضيع في «ابحث عن أي شيء» باستخدام السجلّ على هذا الجهاز.",
     "off": "إيقاف",

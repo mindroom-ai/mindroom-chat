@@ -2,7 +2,12 @@ import { mergeRanges, originalRanges, type TextRange } from '../lib/fuzzyMatch';
 import { CJK_CHAR_PATTERN } from './searchWords';
 
 export type RecallRank = { key: string; start: number };
-export type RecallWordRank = RecallRank & { ts: number; tier: number; score: number };
+export type RecallWordRank = RecallRank & {
+  ts: number;
+  tier: number;
+  score: number;
+  promoteTitle?: true;
+};
 export type QuantizedRecallVector = { vector: Int8Array; scale: number };
 export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: string };
 
@@ -237,7 +242,24 @@ export class RecallIndex {
         0
       );
     }
-    return winners.sort(compareRecallWords).slice(0, limit);
+    const ranked = winners.sort(compareRecallWords);
+    if (titlesOnly) return ranked.slice(0, limit);
+    const term = query.terms.length === 1 ? query.terms[0] : undefined;
+    const fourLetters =
+      term && /^ ?\p{L}{4}/u.test(term.exact)
+        ? { ...query, terms: [{ ...term, reverse: term.reverse.slice(1) }] }
+        : undefined;
+    let remaining = limit;
+    for (const hit of ranked) {
+      if (hit.tier < 2) break;
+      if (hit.tier >= PHRASE_TIER || !isTitle(hit.key)) continue;
+      const text = this.docs.get(hit.key)!.text;
+      if (hit.tier === 2 && term && (!fourLetters || !match(fourLetters, text, true).tier))
+        continue;
+      hit.promoteTitle = true;
+      if (--remaining === 0) break;
+    }
+    return ranked.filter((hit, i) => i < limit || hit.promoteTitle);
   }
 }
 

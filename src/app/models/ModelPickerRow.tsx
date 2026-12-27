@@ -52,6 +52,7 @@ export function ModelPickerRow({
   featured,
   selected,
   checked,
+  mark,
   disabled,
   active,
   activationHint,
@@ -65,6 +66,7 @@ export function ModelPickerRow({
   featured: boolean;
   selected: boolean;
   checked: boolean;
+  mark?: 'current' | 'selected';
   disabled: boolean;
   active: boolean;
   activationHint?: 'pinModel' | 'useModelDefault';
@@ -111,10 +113,10 @@ export function ModelPickerRow({
               </span>
             </>
           )}
-          {checked && (
+          {(checked || mark === 'selected') && (
             <span className={css.CurrentMark}>
               <IconCheck size={16} aria-hidden />
-              {featured && t('mindroomUi.models.modelPicker.current')}
+              {mark && t(`mindroomUi.models.modelPicker.${mark}`)}
             </span>
           )}
         </MenuItem>

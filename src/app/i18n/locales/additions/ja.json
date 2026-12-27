@@ -2273,6 +2273,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}}実行中",
         "toolCallFailed": "完了しませんでした",
+        "toolCallNoResult": "この返信に結果はありません",
         "toolCallsAlsoFailed": "· {{failed}} 件未完了",
         "toolCallsRanFailed_other": "{{count}} 件のツール呼び出しを実行済み · {{failed}} 件未完了",
         "stepCommand": "コマンド",
@@ -2714,6 +2715,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "選択済み",
         "checkingAvailability": "モデルの利用可否を確認中…",
         "useRoomModel": "ルームのモデルを使う",
         "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
@@ -3822,6 +3824,12 @@
     "close": "検索を閉じる"
   },
   "recall": {
+    "automaticNotice": "{{host}} を使った意味検索が有効です。",
+    "meaningOffer": "{{host}} を使って意味でも検索する",
+    "meaningDisclosure": "検索クエリと、暗号化されていないルームのメッセージやタイトル（ダイレクトメッセージを含む）を送信します。",
+    "turnMeaningOn": "有効にする",
+    "turnMeaningOff": "意味検索を無効にする",
+    "dismissMeaning": "閉じる",
     "title": "ダウンロード済みの履歴を検索",
     "description": "キーワード検索は既定で有効です。このデバイスの履歴を使って、「何でも検索」で過去のメッセージやスレッドのタイトルを見つけられます。",
     "off": "オフ",

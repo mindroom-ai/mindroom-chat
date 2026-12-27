@@ -17,6 +17,7 @@ import {
   isToolTraceV2,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
+import { hasReplyEnded } from '../matrix/protocol/compactions';
 
 const COPY_TEXT_MSGTYPES = new Set(['m.text', 'm.notice', 'm.emote']);
 const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
@@ -43,6 +44,7 @@ export type MessageCopyTextSource = {
    */
   plainBodyFallback: boolean;
   toolTraceEvents?: ToolTraceEvent[];
+  replyEnded?: boolean;
 };
 
 const getNewContent = (
@@ -74,6 +76,7 @@ export const getMessageCopyTextSource = (
 
   return {
     body: bodySource.body as string,
+    replyEnded: hasReplyEnded(bodySource),
     formattedBody:
       typeof bodySource.formatted_body === 'string' ? bodySource.formatted_body : undefined,
     plainBodyFallback:
@@ -238,7 +241,8 @@ const toFencedCodeBlock = (text: string): string[] => {
 // regardless of the copier's interface language.
 const formatToolCallMarkdown = (
   toolRef: ToolRefParseResult,
-  event: ToolTraceEvent | undefined
+  event: ToolTraceEvent | undefined,
+  replyEnded = false
 ): string[] => {
   const toolName = asTraceText(event?.tool_name) ?? toolRef.toolName;
   const argsPreview = asTraceCodeText(event?.args_preview);
@@ -250,7 +254,7 @@ const formatToolCallMarkdown = (
     traceType === 'tool_call_started' ||
     (traceType !== 'tool_call_completed' && toolRef.pending)
   ) {
-    notes.push('running');
+    notes.push(replyEnded ? 'no result in this reply' : 'running');
   }
   if (!event) notes.push('details unavailable');
   if (event?.truncated === true) notes.push('preview truncated');
@@ -266,10 +270,10 @@ const formatToolCallMarkdown = (
 
 const expandToolMarkerLines = (
   scan: ToolMarkerScan,
-  toolTraceEvents: ToolTraceEvent[] | undefined
+  { toolTraceEvents, replyEnded }: MessageCopyTextSource
 ): string =>
   replaceToolMarkerLines(scan, (toolRef) =>
-    formatToolCallMarkdown(toolRef, toolTraceEvents?.[toolRef.index - 1])
+    formatToolCallMarkdown(toolRef, toolTraceEvents?.[toolRef.index - 1], replyEnded)
   );
 
 export type MessageCopyTexts = {
@@ -288,7 +292,7 @@ export const getMessageCopyTexts = (
 ): MessageCopyTexts => {
   if (!scan) return { text: source.body };
 
-  const textWithToolCalls = expandToolMarkerLines(scan, source.toolTraceEvents);
+  const textWithToolCalls = expandToolMarkerLines(scan, source);
   // A reply made only of tool calls copies those calls instead of nothing.
   const text = stripToolMarkerLines(scan);
   return text ? { text, textWithToolCalls } : { text: textWithToolCalls };

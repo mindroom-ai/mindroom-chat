@@ -245,7 +245,7 @@ it('rechecks the room at actual dispatch, even after the request started waiting
   );
 });
 
-it('only admits the exact origin from a joined agent in the selected joined room', () => {
+it('admits an agent with unloaded membership, but not a known leaver or a different origin', () => {
   const reader = '@reader:example.test';
   const agent = '@mindroom_fixture:example.test';
   const roomId = '!provider:example.test';
@@ -271,7 +271,7 @@ it('only admits the exact origin from a joined agent in the selected joined room
     }),
   ]);
   const choice = recallRoomAdmission(mx, origin, roomId);
-  expect(choice.current()).toBe(false);
+  expect(choice.current()).toBe(true);
   room.currentState.setStateEvents([member(KnownMembership.Join)]);
   expect(choice.current()).toBe(true);
   expect(recallRoomAdmission(mx, 'https://different.example', roomId).current()).toBe(false);

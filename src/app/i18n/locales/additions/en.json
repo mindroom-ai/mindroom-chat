@@ -2324,6 +2324,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Running for {{duration}}",
         "toolCallFailed": "Didn't complete",
+        "toolCallNoResult": "No result in this reply",
         "toolCallsAlsoFailed": "· {{failed}} didn't complete",
         "toolCallsRanFailed_one": "Ran {{count}} tool call · {{failed}} didn't complete",
         "toolCallsRanFailed_other": "Ran {{count}} tool calls · {{failed}} didn't complete",
@@ -2806,6 +2807,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Selected",
         "checkingAvailability": "Checking model availability…",
         "useRoomModel": "Use room model",
         "currentChoiceUnknown": "This thread’s current model is not known yet.",
@@ -3948,6 +3950,12 @@
     "close": "Close find"
   },
   "recall": {
+    "automaticNotice": "Meaning search is on using {{host}}.",
+    "meaningOffer": "Also search by meaning using {{host}}",
+    "meaningDisclosure": "Sends your searches and messages and titles from unencrypted rooms, including direct messages.",
+    "turnMeaningOn": "Turn on",
+    "turnMeaningOff": "Turn off meaning search",
+    "dismissMeaning": "Dismiss",
     "title": "Search downloaded history",
     "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
     "off": "Off",

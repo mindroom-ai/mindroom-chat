@@ -7,16 +7,12 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../app/matrix/hooks/useAgentTrustVersion';
 import { useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
-import { getPowersLevelFromMatrixEvent, usePowerLevels } from '../app/matrix/hooks/usePowerLevels';
-import { getRoomCreators, useRoomCreators } from '../app/matrix/hooks/useRoomCreators';
+import { usePowerLevels } from '../app/matrix/hooks/usePowerLevels';
+import { useRoomCreators } from '../app/matrix/hooks/useRoomCreators';
 import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
-import {
-  getRoomPermissionsAPI,
-  useRoomPermissions as useAppRoomPermissions,
-} from '../app/matrix/hooks/useRoomPermissions';
+import { useRoomPermissions as useAppRoomPermissions } from '../app/matrix/hooks/useRoomPermissions';
 import { mxcUrlToHttp as appMxcUrlToHttp } from '../app/matrix/mediaUrl';
-import { getStateEvent } from '../app/matrix/room';
-import { StateEvent } from '../app/matrix/types/room';
+import { getRoomStatePermissions } from '../app/matrix/room';
 
 import {
   hasActiveRoomMindroomAgent,
@@ -78,13 +74,7 @@ export const useRoomPermissions = (room: Room) =>
  * What `room` lets a user do, the answer `useRoomPermissions(room)` gives, read once from the room's
  * current state, for code outside a component; read it again for a later answer.
  */
-export const getRoomPermissions = (room: Room) => {
-  const createEvent = getStateEvent(room, StateEvent.RoomCreate);
-  return getRoomPermissionsAPI(
-    createEvent ? getRoomCreators(createEvent) : new Set<string>(),
-    getPowersLevelFromMatrixEvent(getStateEvent(room, StateEvent.RoomPowerLevels))
-  );
-};
+export const getRoomPermissions = (room: Room) => getRoomStatePermissions(room);
 
 /**
  * The HTTP URL of an `mxc://` URI as the app's own media use it, a thumbnail when a size is given;

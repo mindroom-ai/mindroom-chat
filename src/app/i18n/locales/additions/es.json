@@ -2375,6 +2375,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "En ejecución desde hace {{duration}}",
         "toolCallFailed": "No se completó",
+        "toolCallNoResult": "Sin resultado en esta respuesta",
         "toolCallsAlsoFailed": "· sin completar: {{failed}}",
         "toolCallsRanFailed_one": "Se ejecutó {{count}} llamada a herramienta · sin completar: {{failed}}",
         "toolCallsRanFailed_many": "Se ejecutaron {{count}} llamadas a herramientas · sin completar: {{failed}}",
@@ -2898,6 +2899,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Seleccionado",
         "checkingAvailability": "Comprobando la disponibilidad de los modelos…",
         "useRoomModel": "Usar el modelo de la sala",
         "currentChoiceUnknown": "Aún no se sabe qué modelo usa este hilo.",
@@ -4074,6 +4076,12 @@
     "close": "Cerrar búsqueda"
   },
   "recall": {
+    "automaticNotice": "La búsqueda por significado está activada con {{host}}.",
+    "meaningOffer": "Buscar también por significado con {{host}}",
+    "meaningDisclosure": "Envía tus búsquedas y los mensajes y títulos de salas sin cifrar, incluidos los mensajes directos.",
+    "turnMeaningOn": "Activar",
+    "turnMeaningOff": "Desactivar la búsqueda por significado",
+    "dismissMeaning": "Descartar",
     "title": "Buscar en el historial descargado",
     "description": "La búsqueda por palabras clave está activada de forma predeterminada. Encuentra mensajes antiguos y títulos de hilos con «Buscar cualquier cosa», usando el historial de este dispositivo.",
     "off": "Desactivado",

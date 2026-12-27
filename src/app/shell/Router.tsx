@@ -77,7 +77,6 @@ import {
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { AuthLayout } from '../account/auth/AuthLayout';
 import { Login } from '../account/auth/login/Login';
-import { Register } from '../account/auth/register/Register';
 import { ClientRoot } from './ClientRoot';
 import { routeModule } from './routeModule';
 
@@ -131,7 +130,10 @@ const PluginPageRoute = fromPages((pages) => pages.PluginPageRoute);
 const InvitePage = fromPages((pages) => pages.InvitePage);
 const Room = fromRoom((room) => room.Room);
 
-// The sign-in page does not need the password reset form until following its link.
+// The sign-in page does not need the sign-up or password reset form until following its link.
+const Register = routeModule(() => import('../account/auth/register/Register')).page(
+  (page) => page.Register
+);
 const ResetPassword = routeModule(
   () => import('../account/auth/reset-password/ResetPassword')
 ).page((page) => page.ResetPassword);
@@ -293,7 +295,14 @@ export const createRouter = (clientConfig: ClientConfig) => {
       />
       <Route id={AUTH_ROUTE_ID} element={<AuthLayout />}>
         <Route path={AUTH_PAGE_PATHS.login} Component={Login} />
-        <Route path={AUTH_PAGE_PATHS.register} Component={Register} />
+        <Route
+          path={AUTH_PAGE_PATHS.register}
+          element={
+            <Suspense fallback={null}>
+              <Register />
+            </Suspense>
+          }
+        />
         <Route
           path={AUTH_PAGE_PATHS.resetPassword}
           element={

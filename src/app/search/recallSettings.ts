@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createSessionId } from '../matrix/session/sessions';
 import { isRecord } from '../lib/isRecord';
+import { getSafeLocalStorage, getStorageItemSafe } from '../lib/safeLocalStorage';
 import { validDimensions } from './recallProvider';
 import {
   recallSettingsKey,
@@ -13,6 +14,8 @@ export type { RecallApproval, RecallSettingsValue } from './recallSettingsStorag
 
 const OFF: RecallSettingsValue = { mode: 'off' };
 const KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
+const DEFAULT_KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
+const UNCHOSEN = JSON.stringify({ mode: 'keywords', unchosen: true });
 const NEEDS_REVIEW: RecallSettingsValue = { mode: 'keywords', review: true };
 export const recallSessionId = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -21,7 +24,7 @@ export const recallSessionId = (mx: MatrixClient) => {
 };
 
 const parse = (raw: string | null): RecallSettingsValue => {
-  if (raw === null) return KEYWORDS;
+  if (raw === null || raw === UNCHOSEN) return DEFAULT_KEYWORDS;
   try {
     const input: unknown = JSON.parse(raw);
     if (!isRecord(input)) return OFF;
@@ -94,8 +97,7 @@ const listeners = new Map<string, Set<() => void>>();
 const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
 const onStorage = (event: StorageEvent) => {
   if (event.storageArea && event.storageArea !== localStorage) return;
-  // The latest raw value may match the old value after a revoke and reapproval.
-  // Retire the old approval identity once, before any subscriber reads the new snapshot.
+  // Retire the old approval identity even if another tab restored the same raw value.
   if (event.key === null) {
     values.clear();
     listeners.forEach((_, storageKey) => publish(storageKey));
@@ -104,6 +106,7 @@ const onStorage = (event: StorageEvent) => {
     publish(event.key);
   }
 };
+if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
 
 const readRecallSettingsCached = (session: string): RecallSettingsValue => {
   const storageKey = recallSettingsKey(session);
@@ -115,12 +118,20 @@ const readRecallSettingsCached = (session: string): RecallSettingsValue => {
   return value;
 };
 
-const storeRecallSettings = (session: string, value: RecallSettingsValue) => {
+export const setRecallSettings = (session: string, value: RecallSettingsValue) => {
   const storageKey = recallSettingsKey(session);
-  const raw = JSON.stringify(value);
-  localStorage.setItem(storageKey, raw);
-  values.set(storageKey, { raw, value });
-  publish(storageKey);
+  const remember = (raw: string | null) => {
+    values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
+    publish(storageKey);
+  };
+  const encoded = JSON.stringify(value);
+  try {
+    localStorage.setItem(storageKey, encoded);
+  } catch (error) {
+    if (value.mode !== 'meaning') remember(getStorageItemSafe(getSafeLocalStorage(), storageKey));
+    throw error;
+  }
+  remember(encoded);
 };
 
 setRecallSettingsClearListener((storageKey) => {
@@ -131,30 +142,34 @@ setRecallSettingsClearListener((storageKey) => {
 export const subscribeRecallSettings = (session: string | undefined, notify: () => void) => {
   if (!session) return () => undefined;
   const storageKey = recallSettingsKey(session);
-  if (!listeners.size) window.addEventListener('storage', onStorage);
   const group = listeners.get(storageKey) ?? new Set();
   group.add(notify);
   listeners.set(storageKey, group);
   return () => {
     group.delete(notify);
     if (!group.size) listeners.delete(storageKey);
-    if (!listeners.size) {
-      window.removeEventListener('storage', onStorage);
-      values.clear();
-    }
   };
 };
 
 export function getRecallSettings(session?: string): RecallSettingsValue {
-  if (!session) return OFF;
   try {
-    return readRecallSettingsCached(session);
+    return session ? readRecallSettingsCached(session) : OFF;
   } catch {
     return OFF;
   }
 }
-export const setRecallSettings = (session: string, value: RecallSettingsValue) =>
-  storeRecallSettings(session, value);
+export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
+
+export const reserveRecallOptOut = (session: string) => {
+  if (!recallUnchosen(session)) return false;
+  try {
+    const key = recallSettingsKey(session);
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, UNCHOSEN);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const useRecallSettings = (session?: string) =>
   useSyncExternalStore(

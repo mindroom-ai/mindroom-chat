@@ -1,29 +1,52 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { useAuthoritativeClientConfig } from '../config/useClientConfig';
+import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { listSessions, subscribeToSessionStore } from '../matrix/session/sessions';
-import { useOpenIdBinding } from '../computer/useAgentServers';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
+import { useOpenIdBinding } from '../computer/useAgentServers';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
-import { directMindroomTransport } from '../computer/mindroomTransport';
 import { purgeRecallVectors } from '../event-store/cache/eventRepository';
 import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
   getRecallSettings,
   recallSessionId,
+  recallUnchosen,
+  reserveRecallOptOut,
   setRecallSettings,
   useRecallSettings,
   type RecallApproval,
+  type RecallSettingsValue,
 } from './recallSettings';
 import { clearRecallSettings } from './recallSettingsStorage';
 import { customRecallCandidate } from './recallDirect';
 import { startRecallConnection } from './recallConnection';
-import { inspectRecallServer, recallRoomAdmission } from './recallServer';
+import { recallRoomAdmission } from './recallServer';
 import { RECALL_PROBE, RecallProviderError, type RecallProvider } from './recallProvider';
+import {
+  mindroomRecallCandidate,
+  probeMindroomRecall,
+  recallRouteCurrent,
+  siteRecallOrigins,
+} from './recallSetup';
 
-export type RecallRuntime = { history: RecallHistory; meaning?: RecallMeaning };
+export type RecallRuntime = {
+  history: RecallHistory;
+  meaning?: RecallMeaning;
+  automatic?: string;
+  worked?: boolean;
+  checking?: string;
+  failedChoice?: RecallSettingsValue;
+  purging?: Promise<void>;
+};
+export const hasRecallLogin = (mx: MatrixClient, session: string) =>
+  !isClientDeactivated(mx) &&
+  listSessions().some(
+    (login) => login.sessionId === session && login.deviceId === mx.getDeviceId()
+  );
 const runtimes = new WeakMap<MatrixClient, RecallRuntime>();
 const revisions = new WeakMap<MatrixClient, number>();
 const subscribers = new WeakMap<MatrixClient, Set<() => void>>();
@@ -31,9 +54,12 @@ const approved = new WeakMap<
   MatrixClient,
   { approval: RecallApproval; provider: RecallProvider }
 >();
-const previousApproval = new WeakMap<MatrixClient, RecallApproval>();
+const previousApproval = new WeakMap<
+  MatrixClient,
+  (RecallApproval & { automatic?: true }) | null
+>();
 
-const notify = (client: MatrixClient) => {
+export const notifyRecall = (client: MatrixClient) => {
   revisions.set(client, (revisions.get(client) ?? 0) + 1);
   subscribers.get(client)?.forEach((fn) => fn());
 };
@@ -68,47 +94,60 @@ export const useRecallRuntime = (client: MatrixClient) => {
 };
 
 /** Route discovery is shared with account services, but a discovered origin is not consent. */
-export const useRecallOrigins = () => {
-  const { urls, pending } = useComputerApiUrls();
+export const useRecallOrigins = (discover = true) => {
+  const { urls, pending } = useComputerApiUrls(discover);
   return { origins: urls.filter((url) => url.startsWith('https:')), pending };
 };
 
-function RecallMeaningFeature({
-  mx,
-  runtime,
-  session,
-  approval,
-}: {
-  mx: MatrixClient;
-  runtime: RecallRuntime;
-  session: string;
-  approval: RecallApproval;
-}) {
-  const { origins, pending } = useRecallOrigins();
-  const roomId = approval.kind === 'mindroom' ? approval.admissionRoomId : undefined;
-  const bound = useOpenIdBinding(!!roomId);
-  useRoomRoutingRevision(mx, !!roomId);
-  const routeAvailable =
-    approval.kind === 'custom' ||
-    (origins.includes(approval.destination) &&
-      (!roomId ||
-        (bound === true && recallRoomAdmission(mx, approval.destination, roomId).current())));
-  const waiting = pending || (!!roomId && bound === undefined);
+const admissionRoom = (approval?: RecallApproval) =>
+  approval?.kind === 'mindroom' ? approval.admissionRoomId : undefined;
+
+const admit = (mx: MatrixClient, pin?: RecallApproval) => {
+  const roomId = admissionRoom(pin);
+  return pin && roomId ? recallRoomAdmission(mx, pin.destination, roomId) : undefined;
+};
+
+function useRecallMeaning(
+  mx: MatrixClient,
+  runtime: RecallRuntime | undefined,
+  session: string | undefined,
+  target: RecallApproval | string | undefined,
+  route: boolean,
+  pending: boolean
+) {
+  const purging = runtime?.purging;
+  const roomAdmission = admit(mx, typeof target === 'string' ? undefined : target);
+  const bound = useOpenIdBinding(!!roomAdmission && route);
+  const admitted = !roomAdmission || (bound === true && roomAdmission.current());
+  const waiting = pending || (!!roomAdmission && route && bound === undefined);
+  useRoomRoutingRevision(mx, !!roomAdmission);
   useEffect(() => {
+    if (!runtime || !session || !target || !hasRecallLogin(mx, session)) return;
+    const automatic = typeof target === 'string';
+    const origin = automatic ? target : target.destination;
+    if (automatic) {
+      if (runtime.checking || (route && !reserveRecallOptOut(session))) return;
+      runtime.automatic = origin;
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    const admission = roomId ? recallRoomAdmission(mx, approval.destination, roomId) : undefined;
+    let pin = automatic ? undefined : target;
+    let room = admit(mx, pin);
     const authorize = () => {
+      if (signal.aborted || !hasRecallLogin(mx, session) || (room && !room.current())) return false;
+      if ((automatic || target.kind === 'mindroom') && !recallRouteCurrent(mx, origin))
+        return false;
+      if (automatic) return recallUnchosen(session) && !!siteRecallOrigins()?.has(origin);
       const current = getRecallSettings(session);
-      return (
-        !signal.aborted &&
-        !isClientDeactivated(mx) &&
-        current.mode === 'meaning' &&
-        current.approval === approval
-      );
+      return current.mode === 'meaning' && current.approval === target;
     };
     const onDrift = () => {
       if (!authorize()) return;
+      if (automatic) {
+        // Retest once per page so repeated signature changes cannot loop.
+        runtime.purging ??= purgeRecallVectors(session).catch(() => undefined);
+        return;
+      }
       // Drift revokes the approval even if the provider later returns the old signature.
       try {
         setRecallSettings(session, { mode: 'keywords', review: true });
@@ -117,66 +156,59 @@ function RecallMeaningFeature({
       }
     };
     let connection: ReturnType<typeof startRecallConnection> | undefined;
-    const meaning = createRecallMeaning(
-      mx,
-      session,
-      runtime.history,
-      authorize,
-      () => notify(mx),
-      onDrift,
-      {
-        failed: (error) => connection?.failed(error),
-        succeeded: () => connection?.succeeded(),
-        request: () => connection?.request(),
-      }
-    );
-    runtime.meaning = meaning;
-    runtime.history.entries.forEach((entry) => {
-      if (!entry.encrypted) meaning.put(entry);
+    const notify = () => notifyRecall(mx);
+    const meaning = createRecallMeaning(mx, session, runtime.history, authorize, notify, onDrift, {
+      failed: (error) => connection?.failed(error),
+      succeeded: () => connection?.succeeded(),
+      request: () => connection?.request(),
     });
-    notify(mx);
-    const stop = () => {
-      controller.abort();
-      meaning.stop();
-    };
+    runtime.meaning = meaning;
+    runtime.history.entries.forEach(meaning.put);
+    signal.addEventListener('abort', meaning.stop, { once: true });
+    const stop = () => controller.abort();
     const unlisten = onClientDeactivate(mx, stop);
-    const resume = async () => {
-      if (approval.kind === 'custom')
-        return (
-          retainedRecallProvider(mx, approval) ??
-          customRecallCandidate(approval.settings).resume(approval)
-        );
-      const route = directMindroomTransport(mx, approval.destination);
-      if (!route) throw new RecallProviderError();
-      return (
-        await inspectRecallServer(route, approval.destination, signal, authorize, admission)
-      ).resume(approval);
-    };
     const connect = async (checkEmbed: boolean) => {
-      const provider = await resume();
-      // A failed POST might be a permanent CORS or endpoint error. Check with synthetic input,
-      // not repeated disclosure of the user's query or history.
+      if (!pin) {
+        await purging;
+        const checked = await probeMindroomRecall(mx, origin, signal, authorize);
+        pin = checked.approval;
+        room = admit(mx, pin);
+        return checked.provider;
+      }
+      const provider =
+        pin.kind === 'custom'
+          ? (retainedRecallProvider(mx, pin) ??
+            (await customRecallCandidate(pin.settings).resume(pin)))
+          : await (
+              await mindroomRecallCandidate(mx, { origin, admission: room }, signal, authorize)
+            ).resume(pin);
+      // Only synthetic input checks recovery after a failed POST.
       if (checkEmbed) await provider.embed('query', [RECALL_PROBE], signal, authorize);
       return provider;
     };
-    const routeCurrent = () => authorize() && (!admission || admission.current());
-    if (routeAvailable)
+    if (route && admitted)
       connection = startRecallConnection(
         connect,
-        routeCurrent,
-        meaning.ready,
+        authorize,
+        (provider) => {
+          if (automatic && pin) {
+            runtime.worked = true;
+            previousApproval.set(mx, { ...pin, automatic: true });
+          }
+          meaning.ready(provider);
+        },
         meaning.failure,
         signal
       );
     else if (!waiting) meaning.failure(new RecallProviderError());
+    notify();
     return () => {
       stop();
       unlisten();
       if (runtime.meaning === meaning) runtime.meaning = undefined;
-      notify(mx);
+      notify();
     };
-  }, [approval, mx, roomId, routeAvailable, runtime, session, waiting]);
-  return null;
+  }, [admitted, mx, purging, route, runtime, session, target, waiting]);
 }
 
 export function RecallFeature() {
@@ -185,30 +217,33 @@ export function RecallFeature() {
   const settings = useRecallSettings(session);
   const { runtime } = useRecallRuntime(mx);
   const enabled = settings.mode !== 'off';
+  const authority = useAuthoritativeClientConfig();
+  const approval = settings.mode === 'meaning' ? settings.approval : undefined;
+  const unchosen = recallUnchosen(session);
+  const named = siteRecallOrigins(authority);
+  const auto = unchosen && runtime?.failedChoice !== settings && named?.size;
+  const sync = useClientSyncReadiness(auto && runtime?.automatic === undefined ? mx : undefined);
+  const { origins, pending } = useRecallOrigins(approval?.kind === 'mindroom' || !!auto);
   useEffect(() => {
-    const hasLogin = () =>
-      listSessions().some(
-        (login) => login.sessionId === session && login.deviceId === mx.getDeviceId()
-      );
-    if (!session || !enabled || isClientDeactivated(mx) || !hasLogin()) return;
+    if (!session || !enabled || !hasRecallLogin(mx, session)) return;
     const history = startRecallHistory(
       mx,
       session,
-      () => notify(mx),
+      () => notifyRecall(mx),
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
       (key) => runtimes.get(mx)?.meaning?.remove(key)
     );
     runtimes.set(mx, { history });
-    notify(mx);
+    notifyRecall(mx);
     const clear = () => {
       runtimes.delete(mx);
       approved.delete(mx);
       history.stop();
-      notify(mx);
+      notifyRecall(mx);
     };
     const unlisten = onClientDeactivate(mx, clear);
     const unsubscribe = subscribeToSessionStore(() => {
-      if (!hasLogin()) clear();
+      if (!hasRecallLogin(mx, session)) clear();
     });
     return () => {
       unsubscribe();
@@ -216,25 +251,27 @@ export function RecallFeature() {
       clear();
     };
   }, [enabled, mx, session]);
-  const approval = settings.mode === 'meaning' ? settings.approval : undefined;
   useEffect(() => {
+    if (runtime && runtime.failedChoice !== settings) runtime.failedChoice = undefined;
     const previous = previousApproval.get(mx);
-    if (
-      session &&
+    if (unchosen && previous === undefined) previousApproval.set(mx, null);
+    if (unchosen && (!previous || previous.automatic)) return;
+    const changed =
       previous &&
-      (!approval ||
-        approval.signature !== previous.signature ||
+      (approval?.signature !== previous.signature ||
         approval.dimensions !== previous.dimensions ||
         approval.destination !== previous.destination ||
-        (approval.kind === 'mindroom' ? approval.admissionRoomId : undefined) !==
-          (previous.kind === 'mindroom' ? previous.admissionRoomId : undefined))
-    )
+        (!previous.automatic && admissionRoom(approval) !== admissionRoom(previous)));
+    if (session && (changed || (previous === null && !approval)))
       void purgeRecallVectors(session).catch(() => undefined);
-    if (!approval || approved.get(mx)?.approval !== approval) approved.delete(mx);
+    if (approved.get(mx)?.approval !== approval) approved.delete(mx);
     if (approval) previousApproval.set(mx, approval);
     else previousApproval.delete(mx);
-  }, [approval, mx, session]);
-  return runtime && approval && session ? (
-    <RecallMeaningFeature mx={mx} runtime={runtime} session={session} approval={approval} />
-  ) : null;
+  }, [approval, mx, runtime, session, settings, unchosen]);
+  const candidate = sync === 'live' ? origins.find((url) => named?.has(url)) : undefined;
+  const automatic = unchosen && !runtime?.checking ? (runtime?.automatic ?? candidate) : undefined;
+  const routed =
+    approval?.kind === 'custom' || origins.includes(approval?.destination ?? automatic ?? '');
+  useRecallMeaning(mx, runtime, session, approval ?? automatic, routed, pending && !routed);
+  return null;
 }

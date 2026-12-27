@@ -81,16 +81,17 @@ export const createRoomInputSendSessionState = ({
   submissionPlan: { files, total: files.length + Number(hasText) },
 });
 
+/** A present key is an active original, even if its upload has not started. */
+type SessionUploads = ReadonlyMap<TUploadContent, Upload | undefined>;
+
 const getPendingFiles = (
   session: RoomInputSendSessionState,
-  activeFiles: TUploadContent[]
-): TUploadContent[] => {
-  const activeFileSet = new Set(activeFiles);
+  uploads: SessionUploads
+): TUploadContent[] =>
+  session.orderedFiles.filter((file) => uploads.has(file) && !session.sentFiles.has(file));
 
-  return session.orderedFiles.filter(
-    (file) => activeFileSet.has(file) && !session.sentFiles.has(file)
-  );
-};
+const hasUploadingFile = (files: TUploadContent[], uploads: SessionUploads): boolean =>
+  files.some((file) => uploads.get(file)?.status === UploadStatus.Loading);
 
 /**
  * Whether a file of the session still to go is uploading: MindRoom holds a submission for only a
@@ -99,14 +100,8 @@ const getPendingFiles = (
  */
 export const isRoomInputSendSessionUploading = (
   session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: TUploadContent[]
-): boolean => {
-  const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
-  return getPendingFiles(session, activeFiles).some(
-    (file) => uploadMap.get(file)?.status === UploadStatus.Loading
-  );
-};
+  uploads: SessionUploads
+): boolean => hasUploadingFile(getPendingFiles(session, uploads), uploads);
 
 const isUploadSuccess = (
   upload: Upload | undefined
@@ -115,25 +110,23 @@ const isUploadSuccess = (
 
 export const resolveRoomInputSendStep = (
   session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: TUploadContent[]
+  uploads: SessionUploads
 ): RoomInputSendStep => {
   if (session.blockedRoot) {
     // The caption does not wait with a root that has to be sent again: it goes out on its own.
     return session.textPending ? { kind: 'send-text' } : { kind: 'wait' };
   }
 
-  const pendingFiles = getPendingFiles(session, activeFiles);
-  const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
+  const pendingFiles = getPendingFiles(session, uploads);
 
   // No file goes out, the root included, while another one still uploads.
-  if (isRoomInputSendSessionUploading(session, uploads, activeFiles)) {
+  if (hasUploadingFile(pendingFiles, uploads)) {
     return { kind: 'wait' };
   }
 
   if (session.opensUploadThread && !session.rootEventId && pendingFiles.length > 0) {
     const rootFile = pendingFiles[0]!;
-    const upload = uploadMap.get(rootFile);
+    const upload = uploads.get(rootFile);
 
     if (isUploadSuccess(upload)) {
       return { kind: 'send-upload', file: rootFile, mxc: upload.mxc, isRoot: true };
@@ -152,7 +145,7 @@ export const resolveRoomInputSendStep = (
       continue;
     }
 
-    const upload = uploadMap.get(file);
+    const upload = uploads.get(file);
     if (upload?.status === UploadStatus.Error) {
       // Intentional relaxed ordering: a non-root upload retry should not block already-ready
       // later attachments forever. Retried files still reuse the same resolved thread root.
@@ -188,8 +181,7 @@ export const resolveRoomInputSendStep = (
  */
 export const getSubmissionMarker = (
   session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: TUploadContent[],
+  uploads: SessionUploads,
   sending: TUploadContent | undefined
 ): SubmissionMarker | SubmissionPart | undefined => {
   if (session.orderedFiles.length === 0) return undefined;
@@ -197,14 +189,13 @@ export const getSubmissionMarker = (
 
   let more = false;
   if (sending !== undefined) {
-    const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
     more =
       session.textPending ||
-      getPendingFiles(session, activeFiles).some(
+      getPendingFiles(session, uploads).some(
         (file) =>
           file !== sending &&
           !session.failedFiles.has(file) &&
-          uploadMap.get(file)?.status !== UploadStatus.Error
+          uploads.get(file)?.status !== UploadStatus.Error
       );
   }
 
@@ -229,14 +220,12 @@ export const hasRoomInputSendFailures = (session: RoomInputSendSessionState): bo
  */
 export const isRoomInputSendSessionStalled = (
   session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: TUploadContent[]
+  uploads: SessionUploads
 ): boolean => {
-  if (resolveRoomInputSendStep(session, uploads, activeFiles).kind !== 'wait') return false;
+  if (resolveRoomInputSendStep(session, uploads).kind !== 'wait') return false;
   if (session.blockedRoot) return true;
-  const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
-  return getPendingFiles(session, activeFiles).every(
-    (file) => session.failedFiles.has(file) || uploadMap.get(file)?.status === UploadStatus.Error
+  return getPendingFiles(session, uploads).every(
+    (file) => session.failedFiles.has(file) || uploads.get(file)?.status === UploadStatus.Error
   );
 };
 

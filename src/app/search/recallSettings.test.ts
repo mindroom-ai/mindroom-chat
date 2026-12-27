@@ -168,6 +168,72 @@ it('retires a suspended tab’s approval even when another tab restores identica
   }
 });
 
+it.each(['saved here', 'made in another tab'] as const)(
+  'keeps a refused Off through a remount until a Keywords choice is %s',
+  (source) => {
+    const session = 'recall-refusal';
+    const key = getSessionScopedStorageKey(session, 'history-search-v1');
+    const keywords = '{"mode":"keywords"}';
+    localStorage.setItem(key, keywords);
+    const hook = () => renderHook(() => useRecallSettings(session));
+    let view = hook();
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    });
+    try {
+      act(() => expect(() => setRecallSettings(session, { mode: 'off' })).toThrow('Storage full'));
+      expect(view.result.current).toEqual({ mode: 'off' });
+      write.mockRestore();
+      view.unmount();
+      view = hook();
+      expect(view.result.current).toEqual({ mode: 'off' });
+      expect(localStorage.getItem(key)).toBe(keywords);
+      act(() => {
+        if (source === 'saved here') setRecallSettings(session, { mode: 'keywords' });
+        else {
+          // Another tab cleared and restored Keywords before this tab received the event.
+          localStorage.removeItem(key);
+          localStorage.setItem(key, keywords);
+          window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
+        }
+      });
+      expect(view.result.current).toEqual({ mode: 'keywords' });
+    } finally {
+      write.mockRestore();
+      view.unmount();
+      clearRecallSettings(session);
+    }
+  }
+);
+
+it('does not make a refused meaning approval current', () => {
+  const session = 'recall-refused-approval';
+  const prior = getRecallSettings(session);
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError');
+  });
+  try {
+    expect(() =>
+      setRecallSettings(session, {
+        mode: 'meaning',
+        approval: {
+          kind: 'mindroom',
+          destination: 'https://search.example.test',
+          model: 'fixture',
+          signature: 'v1',
+          provider: 'fixture',
+          dimensions: 2,
+          tags: [],
+        },
+      })
+    ).toThrow('Storage full');
+    expect(getRecallSettings(session)).toBe(prior);
+  } finally {
+    write.mockRestore();
+    clearRecallSettings(session);
+  }
+});
+
 it('stays off when settings storage throws', () => {
   const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
     throw new Error('Storage not allowed');

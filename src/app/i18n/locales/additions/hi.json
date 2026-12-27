@@ -2324,6 +2324,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} से चल रहा है",
         "toolCallFailed": "पूरा नहीं हुआ",
+        "toolCallNoResult": "इस जवाब में कोई नतीजा नहीं",
         "toolCallsAlsoFailed": "· अधूरी टूल कॉल की संख्या: {{failed}}",
         "toolCallsRanFailed_one": "{{count}} टूल कॉल चलाया गया · अधूरी टूल कॉल की संख्या: {{failed}}",
         "toolCallsRanFailed_other": "{{count}} टूल कॉल चलाए गए · अधूरी टूल कॉल की संख्या: {{failed}}",
@@ -2806,6 +2807,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "चयनित",
         "checkingAvailability": "मॉडल की उपलब्धता जाँची जा रही है…",
         "useRoomModel": "रूम का मॉडल इस्तेमाल करें",
         "currentChoiceUnknown": "इस थ्रेड का मौजूदा मॉडल अभी पता नहीं है।",
@@ -3948,6 +3950,12 @@
     "close": "खोज बंद करें"
   },
   "recall": {
+    "automaticNotice": "{{host}} के ज़रिए अर्थ के आधार पर खोज चालू है।",
+    "meaningOffer": "{{host}} के ज़रिए अर्थ के आधार पर भी खोजें",
+    "meaningDisclosure": "आपकी खोजें और बिना एन्क्रिप्शन वाले कमरों के संदेश व शीर्षक भेजता है, जिनमें सीधे संदेश भी शामिल हैं।",
+    "turnMeaningOn": "चालू करें",
+    "turnMeaningOff": "अर्थ के आधार पर खोज बंद करें",
+    "dismissMeaning": "खारिज करें",
     "title": "डाउनलोड किया गया इतिहास खोजें",
     "description": "कीवर्ड खोज डिफ़ॉल्ट रूप से चालू है। इस डिवाइस के इतिहास की मदद से “कुछ भी खोजें” में पुराने संदेश और थ्रेड के शीर्षक खोजें।",
     "off": "बंद",

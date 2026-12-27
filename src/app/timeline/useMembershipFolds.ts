@@ -13,7 +13,7 @@ import { MatrixEventEvent, type MatrixClient, type MatrixEvent } from 'matrix-js
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
-import type { TimelineRange } from '../event-store/timeline/timelinePagination';
+import { sameRange, type TimelineRange } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
@@ -127,14 +127,10 @@ export const useMembershipFolds = ({
   return { view, rows, toggle };
 };
 
-const sameRange = (a: TimelineRange, b: TimelineRange): boolean =>
-  a.start === b.start && a.end === b.end;
-
 /**
- * The window in the room's rows (`rowRange`) for the window the timeline's state counts in loaded
- * rows, and the loaded rows that window stands for (`loadedRange`): the state's window, or wider
- * by the closed folds it starts or ends inside. The row window stays the same object while it
- * names the same rows, as the state's window does.
+ * Map the range resolved from timeline anchors (`stateRange`) to the room's rows (`rowRange`).
+ * `loadedRange` is the loaded range those rows cover, widened if either edge cuts through a
+ * closed fold. The row range keeps its identity while its bounds are unchanged.
  */
 export const useRoomRowWindow = (
   projection: RoomRowProjection,

@@ -491,9 +491,7 @@ export const useTimelineNavReceipts = (
     clearHoldOffset: () => void;
     clearReaderChoice?: () => void;
     eventId?: string;
-    prefetchDepth?: number;
     setTimeline?: Dispatch<SetStateAction<Timeline>>;
-    showThreadRepliesInRoom?: boolean;
   }
 ) => {
   const {
@@ -501,17 +499,14 @@ export const useTimelineNavReceipts = (
     handleJumpToUnread,
     handleOpenReply,
   } = useRoomTimelineNavigationController({
-    ...env.filters,
     eventId: opts.eventId,
     handleOpenEvent: opts.handleOpenEvent,
     navigateRoom: env.navigateRoom,
     navigateRoomThread: env.navigateRoomThread,
     room,
-    prefetchDepth: opts.prefetchDepth,
     scrollToBottomRef: scroll.scrollToBottomRef,
     setAtBottom: opts.setAtBottom,
     setTimeline: opts.setTimeline,
-    showThreadRepliesInRoom: opts.showThreadRepliesInRoom,
     threadId: opts.threadId,
     readUptoEventId: opts.unreadInfo?.readUptoEventId,
   });

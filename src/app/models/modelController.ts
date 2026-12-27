@@ -183,7 +183,7 @@ const DISCOVERY_BUSY = 'Model discovery is busy. Try again.';
 const DISCOVERY_UNAVAILABLE = 'Model discovery unavailable. Retry or use !model.';
 const SELECTION_UNAVAILABLE = 'Model selection unavailable. Retry or use !model.';
 const SELECTION_UNCONFIRMED = 'Model selection unconfirmed. Try again once the models reload.';
-const isDiscoveryError = (error?: string): boolean =>
+export const isDiscoveryError = (error?: string): boolean =>
   error === DISCOVERY_BUSY || error === DISCOVERY_UNAVAILABLE;
 const threadChoice = ({ runtime, response }: Catalog): [string, string | null] => [
   runtime.id,

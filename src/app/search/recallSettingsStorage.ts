@@ -16,6 +16,9 @@ export type RecallSettingsValue =
 export const recallSettingsKey = (session: string) =>
   getSessionScopedStorageKey(session, 'history-search-v1');
 
+export const recallNoticeKey = (session: string) =>
+  getSessionScopedStorageKey(session, 'history-search-notice-v1');
+
 // The signed-in settings owner exists only after its chunk loads. Logout needs no reader
 // to remove the key, but must retire any mounted reader's snapshot in the same turn.
 let onClear: ((storageKey: string) => void) | undefined;

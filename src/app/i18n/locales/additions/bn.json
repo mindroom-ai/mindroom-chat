@@ -2324,6 +2324,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} ধরে চলছে",
         "toolCallFailed": "সম্পূর্ণ হয়নি",
+        "toolCallNoResult": "এই উত্তরে কোনো ফলাফল নেই",
         "toolCallsAlsoFailed": "· সম্পূর্ণ হয়নি: {{failed}}টি",
         "toolCallsRanFailed_one": "{{count}}টি টুল কল চালানো হয়েছে · সম্পূর্ণ হয়নি: {{failed}}টি",
         "toolCallsRanFailed_other": "{{count}}টি টুল কল চালানো হয়েছে · সম্পূর্ণ হয়নি: {{failed}}টি",
@@ -2806,6 +2807,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "নির্বাচিত",
         "checkingAvailability": "মডেলগুলোর উপলভ্যতা যাচাই করা হচ্ছে…",
         "useRoomModel": "রুমের মডেল ব্যবহার করুন",
         "currentChoiceUnknown": "এই থ্রেড এখন কোন মডেল ব্যবহার করছে, তা এখনও জানা যায়নি।",
@@ -3948,6 +3950,12 @@
     "close": "অনুসন্ধান বন্ধ করুন"
   },
   "recall": {
+    "automaticNotice": "{{host}} ব্যবহার করে অর্থভিত্তিক অনুসন্ধান চালু আছে।",
+    "meaningOffer": "{{host}} ব্যবহার করে অর্থ দিয়েও খুঁজুন",
+    "meaningDisclosure": "আপনার অনুসন্ধান এবং এনক্রিপশনবিহীন কক্ষের বার্তা ও শিরোনাম পাঠায়, সরাসরি বার্তাসহ।",
+    "turnMeaningOn": "চালু করুন",
+    "turnMeaningOff": "অর্থভিত্তিক অনুসন্ধান বন্ধ করুন",
+    "dismissMeaning": "খারিজ করুন",
     "title": "ডাউনলোড করা ইতিহাসে খুঁজুন",
     "description": "কীওয়ার্ড অনুসন্ধান ডিফল্টভাবে চালু থাকে। এই ডিভাইসে থাকা ইতিহাস ব্যবহার করে ‘যেকোনো কিছু খুঁজুন’-এ পুরোনো বার্তা ও থ্রেডের শিরোনাম খুঁজে নিন।",
     "off": "বন্ধ",

@@ -3,13 +3,10 @@ import {
   useContext,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
-  type Dispatch,
   type MutableRefObject,
   type ReactNode,
   type Ref,
-  type SetStateAction,
 } from 'react';
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
@@ -41,19 +38,15 @@ import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature'
 import type { ThreadRecord } from '../event-store/threads/types';
 import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
 import type { AttachmentSendRows } from './attachmentSendRows';
-import {
-  getRenderableEventEntries,
-  type TimelineEventEntry,
-} from '../event-store/timeline/roomTimelineEvents';
-import {
-  buildClassicRoomRowEntries,
-  getClassicHistoryStart,
-  placeClassicWindow,
-  type ClassicWindow,
-} from './roomTimelineClassicRows';
-import { getShownHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
+import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
+import { getRoomRowEntries } from './roomTimelineClassicRows';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
-import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  captureTimelineRows,
+  type RecalibrateFilterOpts,
+  type Timeline,
+  type TimelineRange,
+} from '../event-store/timeline/timelinePagination';
 import {
   DAY_DIVIDER_ESTIMATE_PX,
   estimateRoomRowHeight,
@@ -93,97 +86,20 @@ const NEVER_HIDDEN = () => false;
 
 /**
  * The room's rows: the room timeline's own, plus in the classic view the thread replies, those its
- * threads hold and those its history pages brought, from the start of the history it holds on
- * (`placeClassicWindow` places its window). A thread shows none of them.
+ * threads hold and those its history pages brought, from the start of the history it holds.
  */
-export const useRoomRowEntries = (
-  o: Omit<RecalibrateFilterOpts, 'showThreadRepliesInRoom' | 'threadId'> & {
-    timeline: Timeline;
-    setTimeline: Dispatch<SetStateAction<Timeline>>;
-    showThreadRepliesInRoom: boolean;
-  }
-) => {
-  const { room, timeline, setTimeline, showThreadRepliesInRoom: classic } = o;
-  const trustVersion = useAgentTrustVersion(room.roomId);
-  const { roomEntryCount, renderableEventEntries } = useMemo(() => {
+export const useRoomRowEntries = (filterOpts: RecalibrateFilterOpts, timeline: Timeline) => {
+  const trustVersion = useAgentTrustVersion(filterOpts.room.roomId);
+  return useMemo(() => {
     void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
-    const entries = getRenderableEventEntries(
-      timeline.linkedTimelines,
-      room,
-      undefined,
-      o.ignoredUsersSet,
-      o.showHiddenEvents,
-      o.hideMembershipEvents,
-      o.hideNickAvatarEvents,
-      classic
-    );
-    if (!classic) return { roomEntryCount: entries.length, renderableEventEntries: entries };
-    const filters = {
-      ignoredUsersSet: o.ignoredUsersSet,
-      showHiddenEvents: o.showHiddenEvents,
-      hideMembershipEvents: o.hideMembershipEvents,
-      hideNickAvatarEvents: o.hideNickAvatarEvents,
-    };
-    const historyReplies = getShownHistoryReplies(room, timeline.linkedTimelines, filters);
+    const entries = getRoomRowEntries(timeline.linkedTimelines, filterOpts);
+    const renderableEvents = entries.renderableEventEntries.map(({ event }) => event);
     return {
-      roomEntryCount: entries.length,
-      renderableEventEntries: buildClassicRoomRowEntries(
-        room,
-        entries,
-        historyReplies,
-        filters,
-        getClassicHistoryStart(timeline.linkedTimelines)
-      ),
+      ...entries,
+      renderableEvents,
+      anchorRows: captureTimelineRows(renderableEvents, timeline),
     };
-  }, [
-    classic,
-    o.hideMembershipEvents,
-    o.hideNickAvatarEvents,
-    o.ignoredUsersSet,
-    o.showHiddenEvents,
-    room,
-    timeline,
-    trustVersion,
-  ]);
-  const classicWindowRef = useRef<ClassicWindow>(undefined);
-  const previousWindow = classic ? classicWindowRef.current : undefined;
-  const windowTimeline = useMemo(() => {
-    const range = placeClassicWindow(
-      previousWindow,
-      timeline,
-      renderableEventEntries,
-      roomEntryCount
-    );
-    return range === timeline.range ? timeline : { ...timeline, range };
-  }, [previousWindow, renderableEventEntries, roomEntryCount, timeline]);
-  useLayoutEffect(() => {
-    const { range } = windowTimeline;
-    classicWindowRef.current = classic
-      ? {
-          source: timeline.range,
-          chain: timeline.linkedTimelines,
-          range,
-          firstRowId: renderableEventEntries[range.start]?.event.getId(),
-        }
-      : undefined;
-    // The state follows a window that kept its first row, so pages from it start where it is.
-    if (classic && range !== timeline.range) {
-      const shown = timeline.range;
-      setTimeline((current) => (current.range === shown ? { ...current, range } : current));
-    }
-  }, [
-    classic,
-    renderableEventEntries,
-    setTimeline,
-    timeline.linkedTimelines,
-    timeline.range,
-    windowTimeline,
-  ]);
-  const renderableEvents = useMemo(
-    () => renderableEventEntries.map(({ event }) => event),
-    [renderableEventEntries]
-  );
-  return { renderableEventEntries, renderableEvents, windowTimeline };
+  }, [filterOpts, timeline, trustVersion]);
 };
 
 /**
@@ -260,7 +176,7 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   roomWindowRows?: readonly MatrixEvent[];
   windowStart?: number;
   roomRowsRef: MutableRefObject<MatrixEvent[]>;
-  activeRangeRef?: MutableRefObject<Timeline['range']>;
+  activeRangeRef?: MutableRefObject<TimelineRange>;
   threadRecordMapRef?: MutableRefObject<ReadonlyMap<string, ThreadRecord>>;
   /** The room's folded membership runs, read through refs as the rows are. */
   membershipFoldsRef?: MutableRefObject<MembershipFoldView>;

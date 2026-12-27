@@ -2324,6 +2324,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Loopt al {{duration}}",
         "toolCallFailed": "Niet voltooid",
+        "toolCallNoResult": "Geen resultaat in dit antwoord",
         "toolCallsAlsoFailed": "· {{failed}} niet voltooid",
         "toolCallsRanFailed_one": "{{count}} toolaanroep uitgevoerd · {{failed}} niet voltooid",
         "toolCallsRanFailed_other": "{{count}} toolaanroepen uitgevoerd · {{failed}} niet voltooid",
@@ -2806,6 +2807,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Geselecteerd",
         "checkingAvailability": "Beschikbaarheid van modellen controleren…",
         "useRoomModel": "Kamermodel gebruiken",
         "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
@@ -3948,6 +3950,12 @@
     "close": "Zoeken sluiten"
   },
   "recall": {
+    "automaticNotice": "Zoeken op betekenis via {{host}} staat aan.",
+    "meaningOffer": "Zoek ook op betekenis via {{host}}",
+    "meaningDisclosure": "Verstuurt je zoekopdrachten en berichten en titels uit niet-versleutelde kamers, inclusief directe berichten.",
+    "turnMeaningOn": "Aanzetten",
+    "turnMeaningOff": "Zoeken op betekenis uitzetten",
+    "dismissMeaning": "Negeren",
     "title": "Doorzoek gedownloade geschiedenis",
     "description": "Zoeken op trefwoorden staat standaard aan. Zoek oude berichten en threadtitels in Alles vinden met de geschiedenis op dit apparaat.",
     "off": "Uit",

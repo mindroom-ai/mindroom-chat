@@ -2324,6 +2324,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} süredir çalışıyor",
         "toolCallFailed": "Tamamlanmadı",
+        "toolCallNoResult": "Bu yanıtta sonuç yok",
         "toolCallsAlsoFailed": "· {{failed}} tamamlanmadı",
         "toolCallsRanFailed_one": "{{count}} araç çağrısı çalıştırıldı · {{failed}} tamamlanmadı",
         "toolCallsRanFailed_other": "{{count}} araç çağrısı çalıştırıldı · {{failed}} tamamlanmadı",
@@ -2806,6 +2807,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Seçildi",
         "checkingAvailability": "Model kullanılabilirliği kontrol ediliyor…",
         "useRoomModel": "Odanın modelini kullan",
         "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
@@ -3948,6 +3950,12 @@
     "close": "Aramayı kapat"
   },
   "recall": {
+    "automaticNotice": "{{host}} ile anlama göre arama açık.",
+    "meaningOffer": "{{host}} ile anlama göre de ara",
+    "meaningDisclosure": "Aramalarınızı ve şifrelenmemiş odalardaki mesajları ve başlıkları, doğrudan mesajlar dahil, gönderir.",
+    "turnMeaningOn": "Aç",
+    "turnMeaningOff": "Anlama göre aramayı kapat",
+    "dismissMeaning": "Kapat",
     "title": "İndirilen geçmişte ara",
     "description": "Anahtar kelime araması varsayılan olarak açıktır. Bu cihazdaki geçmişi kullanarak Her şeyi bul’da eski mesajları ve konu başlıklarını bulun.",
     "off": "Kapalı",

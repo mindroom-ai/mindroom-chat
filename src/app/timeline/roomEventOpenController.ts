@@ -29,13 +29,13 @@ import type {
   ThreadFilterState,
   ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
-import {
-  getRenderableEventEntries,
-  isRenderableEvent,
-} from '../event-store/timeline/roomTimelineEvents';
+import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getEmptyTimeline,
+  anchorTimelineWindow,
+  captureTimelineRows,
   getInitialTimeline,
+  getLiveTimeline,
   type RecalibrateFilterOpts,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -64,7 +64,7 @@ import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadScheduledStatus } from '../event-store/threads/threadScheduledStatus';
 import type { ThreadResolutionState } from '../threads/tags/useRoomThreadTags';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
-import { countsRoomRows } from './roomTimelineClassicRows';
+import { getRoomRowEntries } from './roomTimelineClassicRows';
 import { InRoomEventRouteContext } from './inRoomEventRoute';
 import { openCachedRoomPermalink } from './roomCachedPermalink';
 
@@ -130,7 +130,6 @@ export const useRoomEventOpenController = (opts: {
   room: Room;
   roomOverviewOrderActive?: boolean;
   roomThreadListThreads?: Thread[];
-  prefetchDepth?: number;
   prefetchDepthRef?: MutableRefObject<number>;
   scheduledStatusMap?: Map<string, ThreadScheduledStatus>;
   scrollRef: RefObject<HTMLElement | null>;
@@ -234,17 +233,18 @@ export const useRoomEventOpenController = (opts: {
       if (!o.alive()) return;
       if (!cachedPermalink) releaseSavedTarget();
       const filterOpts = o.recalibrateFilterOptsRef?.current;
-      const renderableEntries = getRenderableEventEntries(
-        linkedTimelines,
-        o.room,
-        o.threadId,
-        filterOpts?.ignoredUsersSet ?? o.ignoredUsersSet,
-        filterOpts?.showHiddenEvents ?? o.showHiddenEvents,
-        filterOpts?.hideMembershipEvents ?? o.hideMembershipEvents,
-        filterOpts?.hideNickAvatarEvents ?? o.hideNickAvatarEvents,
-        filterOpts?.showThreadRepliesInRoom ?? o.effectiveViewMode === 'classic'
-      );
+      const classic = filterOpts?.showThreadRepliesInRoom ?? o.effectiveViewMode === 'classic';
+      const { renderableEventEntries: renderableEntries } = getRoomRowEntries(linkedTimelines, {
+        room: o.room,
+        threadId: o.threadId,
+        ignoredUsersSet: filterOpts?.ignoredUsersSet ?? o.ignoredUsersSet,
+        showHiddenEvents: filterOpts?.showHiddenEvents ?? o.showHiddenEvents,
+        hideMembershipEvents: filterOpts?.hideMembershipEvents ?? o.hideMembershipEvents,
+        hideNickAvatarEvents: filterOpts?.hideNickAvatarEvents ?? o.hideNickAvatarEvents,
+        showThreadRepliesInRoom: classic,
+      });
       const loadedRenderableEvents = renderableEntries.map(({ event }) => event);
+      const anchorRows = captureTimelineRows(loadedRenderableEvents);
       const loadedThreadReplyCountMap = buildVisibleThreadReplyCountMap(
         linkedTimelines.flatMap((timeline) => timeline.getEvents()),
         o.room
@@ -261,11 +261,7 @@ export const useRoomEventOpenController = (opts: {
             eventId: evtId,
             absoluteIndex: eventAbsoluteIndex,
           });
-      const {
-        index: focusIndex,
-        count,
-        canFocus,
-      } = anchor
+      const { index: focusIndex, canFocus } = anchor
         ? getRoomEventFocusTarget({
             eventId: anchor.eventId,
             renderableEvents: loadedRenderableEvents,
@@ -288,7 +284,7 @@ export const useRoomEventOpenController = (opts: {
               ? (o.overviewThreadRootIds ?? EMPTY_LIST)
               : undefined,
           })
-        : { index: 0, count: loadedRenderableEvents.length, canFocus: false };
+        : { index: 0, canFocus: false };
 
       o.setFocusItem(
         anchor && canFocus
@@ -301,10 +297,20 @@ export const useRoomEventOpenController = (opts: {
           : undefined
       );
       const depth = o.prefetchDepthRef?.current ?? 0;
+      const index = anchor?.index ?? 0;
+      const range = {
+        start: Math.max(index - depth, 0),
+        end: Math.min(index + depth, loadedRenderableEvents.length),
+      };
       o.setTimeline({
         linkedTimelines,
         ...(cachedPermalink && { cachedPermalinkEventId: evtId }),
-        range: { start: Math.max(focusIndex - depth, 0), end: Math.min(focusIndex + depth, count) },
+        window: anchorTimelineWindow(
+          anchorRows,
+          range,
+          linkedTimelines.includes(getLiveTimeline(o.room)),
+          classic
+        ),
       });
     },
     [optsRef, releaseSavedTarget]
@@ -334,20 +340,7 @@ export const useRoomEventOpenController = (opts: {
       const o = optsRef.current;
       if (!o.alive() || context?.isCurrentRoute?.() === false) return;
       releaseSavedTarget();
-      const filterOpts = o.recalibrateFilterOptsRef?.current;
-      o.setTimeline(
-        countsRoomRows(
-          getInitialTimeline(o.room, o.prefetchDepth ?? 0, {
-            threadId: o.threadId,
-            ignoredUsersSet: filterOpts?.ignoredUsersSet ?? o.ignoredUsersSet,
-            showHiddenEvents: filterOpts?.showHiddenEvents ?? o.showHiddenEvents,
-            hideMembershipEvents: filterOpts?.hideMembershipEvents ?? o.hideMembershipEvents,
-            hideNickAvatarEvents: filterOpts?.hideNickAvatarEvents ?? o.hideNickAvatarEvents,
-            showThreadRepliesInRoom:
-              filterOpts?.showThreadRepliesInRoom ?? o.effectiveViewMode === 'classic',
-          })
-        )
-      );
+      o.setTimeline(getInitialTimeline(o.room));
       requestBottomPin(o.scrollToBottomRef);
     },
     opts.recalibrateFilterOptsRef ?? EMPTY_REF
@@ -464,7 +457,7 @@ export const useRoomEventOpenController = (opts: {
           return;
         }
         optsRef.current.threadTargets?.queue({ threadId, eventId: evtId, highlight, onScroll });
-        setTimeline((currentTimeline) => ({ ...currentTimeline }));
+        setTimeline((current) => ({ ...current }));
         optsRef.current.notifyThreadEventsChanged?.();
         return;
       }

@@ -1,8 +1,6 @@
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
-import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
-import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
+import { getRoomStatePermissions } from '../../matrix/room';
 import { hasVia } from '../../matrix/spaceChildren';
 import { getViaServers } from '../../matrix/via-servers';
 
@@ -21,13 +19,7 @@ const liveState = (room: Room) => room.getLiveTimeline().getState(EventTimeline.
 
 /** What the signed-in user may do in `room`, from its current power levels and creators. */
 export const getMyRoomPermissions = (client: MatrixClient, room: Room) => {
-  const state = liveState(room);
-  const levels = getPowersLevelFromMatrixEvent(
-    state?.getStateEvents(StateEvent.RoomPowerLevels, '')
-  );
-  const createEvent = state?.getStateEvents(StateEvent.RoomCreate, '');
-  const creators = createEvent ? getRoomCreators(createEvent) : new Set<string>();
-  const api = getRoomPermissionsAPI(creators, levels);
+  const api = getRoomStatePermissions(room);
   const me = client.getSafeUserId();
   return {
     stateEvent: (eventType: string) => api.stateEvent(eventType, me),

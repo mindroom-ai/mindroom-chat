@@ -78,13 +78,17 @@ vi.mock('../../search/recallSettings', () => {
 
 it('clears just the departing recall settings without loading the search feature', () => {
   const values = stubLocalStorage();
-  const key = (session: string) => getSessionScopedStorageKey(session, 'history-search-v1');
-  values.set(key('departing'), '{"mode":"keywords"}');
-  values.set(key('remaining'), '{"mode":"keywords"}');
+  const placeholder = '{"mode":"keywords","unchosen":true}';
+  for (const session of ['departing', 'remaining']) {
+    values.set(getSessionScopedStorageKey(session, 'history-search-v1'), placeholder);
+    values.set(getSessionScopedStorageKey(session, 'history-search-notice-v1'), '1');
+  }
   clearSessionUiState('departing');
   expect(recallFeature.loaded).toBe(false);
-  expect(values.get(key('departing'))).toBeUndefined();
-  expect(values.get(key('remaining'))).toBe('{"mode":"keywords"}');
+  expect([...values]).toEqual([
+    [getSessionScopedStorageKey('remaining', 'history-search-v1'), placeholder],
+    [getSessionScopedStorageKey('remaining', 'history-search-notice-v1'), '1'],
+  ]);
 });
 
 vi.mock('../../matrix/protocol/longText', () => ({

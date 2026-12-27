@@ -9,6 +9,7 @@ import {
 import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
+import { isClientDeactivated } from './client/closeClient';
 import { refreshStaleMembers } from './client/roomMemberGaps';
 import { ErrorCode } from './cs-errorcode';
 import {
@@ -28,6 +29,7 @@ import {
 import {
   correlation,
   HELLO_TIMEOUT_MS,
+  HTTP_CANCEL_TYPE,
   HTTP_HELLO_REQUEST_TYPE,
   HTTP_HELLO_RESPONSE_TYPE,
   HTTP_REQUEST_TYPE,
@@ -40,6 +42,13 @@ import {
 } from './matrixHttpProtocol';
 
 export type HttpPeer = { runtime: ModelRuntime; hello: HelloResponse; clockOffset: number };
+const refusedEpochs = new WeakMap<MatrixClient, Set<string>>();
+export const refusedHttpEpochs = (mx: MatrixClient) => {
+  const epochs = refusedEpochs.get(mx) ?? new Set<string>();
+  refusedEpochs.set(mx, epochs);
+  return epochs;
+};
+
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
 
@@ -86,18 +95,22 @@ const waitForHttpReply = <T>(
   devices: ModelRuntime[],
   signal: AbortSignal,
   match: (response: T) => boolean,
-  send: () => Promise<unknown>
+  send: () => Promise<unknown>,
+  onReply?: () => void
 ) => {
   signal.throwIfAborted();
   let onMessage: (message: ReceivedToDeviceMessage) => void;
   const result = new Promise<{ response: T; runtime: ModelRuntime }>((resolve, reject) => {
     onMessage = (message) => {
+      if (signal.aborted) return;
       const decoded = parseOlmToDeviceResponse(message, eventType, parse, {
         requireSenderDevice: true,
       });
       if (!decoded || !match(decoded.response)) return;
       const runtime = decoded.matchRuntime(devices);
-      if (runtime) resolve({ response: decoded.response, runtime });
+      if (!runtime) return;
+      onReply?.();
+      resolve({ response: decoded.response, runtime });
     };
     mx.on(ClientEvent.ReceivedToDeviceMessage, onMessage);
     void send().catch(reject);
@@ -310,6 +323,24 @@ const encryptHttpToDevice = async (
   return chunk;
 };
 
+export const cancelHttpRequest = (
+  mx: MatrixClient,
+  runtime: ModelRuntime,
+  request: ReturnType<typeof correlation>,
+  stop: AbortSignal
+) => {
+  if (isClientDeactivated(mx)) return;
+  const deadline = abortDeadline(2_000, stop);
+  return encryptHttpToDevice(mx, HTTP_CANCEL_TYPE, runtime, request, deadline.signal)
+    .then((chunk) =>
+      isClientDeactivated(mx)
+        ? undefined
+        : sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), deadline.signal)
+    )
+    .catch(() => undefined)
+    .finally(deadline.stop);
+};
+
 /** Only a definitive homeserver refusal leaves a pinned secret answer safe to retry. */
 const pinnedRateLimitError = (error: unknown) =>
   error instanceof MatrixError &&
@@ -326,6 +357,7 @@ export const dispatchHttpRequest = async (
   signal: AbortSignal,
   checkPeer: () => Promise<void>,
   markAmbiguous: (sent: boolean) => void,
+  markReplied: () => void,
   pinned?: { beforeDispatch: () => void }
 ) => {
   const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal);
@@ -360,13 +392,12 @@ export const dispatchHttpRequest = async (
           await abortableDelay(delay, signal);
         }
       }
-    }
+    },
+    markReplied
   );
   return response;
 };
 
-// The backend budget is per device. Share the FIFO across rooms, without sharing hello election:
-// a peer that answered as steward in one room need not be the steward in any other room.
 const peerQueues = new WeakMap<
   MatrixClient,
   Map<string, { active: number; waiters: Set<() => void> }>

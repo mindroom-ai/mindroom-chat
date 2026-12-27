@@ -30,7 +30,6 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../matrix/room';
 import { flattenMessageSearchRows, MESSAGE_SEARCH_FALLBACK_ROW_LIMIT } from './messageSearchRows';
 import { shouldFetchNextMessageSearchPage } from './messageSearchPagination';
-import { getMessageSearchRenderState } from './messageSearchRenderState';
 import { areMessageSearchRoomsEqual, normalizeMessageSearchRooms } from './messageSearchScope';
 import { SearchResultItem } from './SearchResultItem';
 import { SearchRoomPicker } from './MessageSearchFilters';
@@ -160,12 +159,8 @@ export function MessageSearch({
     scrollMargin: listRef.current?.offsetTop ?? 0,
   });
   const virtualItems = virtualizer.getVirtualItems();
-  const renderState = getMessageSearchRenderState({
-    hasTerm: term.length > 0,
-    status: search.status,
-    groupsCount: groups.length,
-    virtualItemCount: virtualItems.length,
-  });
+  const hasVirtualItems = virtualItems.length > 0;
+  const pending = search.status === 'pending';
 
   const { hasNextPage, isFetchingNextPage, isError, fetchNextPage, isFetchNextPageError } = search;
   const loadNext = useCallback(() => fetchNextPage({ cancelRefetch: false }), [fetchNextPage]);
@@ -464,14 +459,14 @@ export function MessageSearch({
           {t('mindroomUi.message-search.messageSearch.noResultsFor', { term })}
         </Text>
       )}
-      {renderState.showLoadingSkeletons && (
+      {term && pending && (groups.length === 0 || !hasVirtualItems) && (
         <Box justifyContent="Center" style={{ padding: config.space.S400 }}>
           <Spinner size="400" variant="Secondary" />
         </Box>
       )}
 
       <div ref={listRef}>
-        {renderState.showVirtualizedResults && (
+        {hasVirtualItems && (
           <div style={{ position: 'relative', height: virtualizer.getTotalSize() }}>
             {virtualItems.map((virtualItem) => (
               <div
@@ -494,7 +489,9 @@ export function MessageSearch({
           </div>
         )}
         {/* Without a measured scroll container (first paint, tests) the first rows render plainly. */}
-        {renderState.showVirtualizerFallback &&
+        {groups.length > 0 &&
+          !hasVirtualItems &&
+          !pending &&
           rows
             .slice(0, MESSAGE_SEARCH_FALLBACK_ROW_LIMIT)
             .map((row, index) => <React.Fragment key={row.key}>{renderRow(index)}</React.Fragment>)}

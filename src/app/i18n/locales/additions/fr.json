@@ -2375,6 +2375,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "En cours depuis {{duration}}",
         "toolCallFailed": "N'a pas abouti",
+        "toolCallNoResult": "Aucun résultat dans cette réponse",
         "toolCallsAlsoFailed": "· sans aboutir : {{failed}}",
         "toolCallsRanFailed_one": "{{count}} appel d'outil exécuté · sans aboutir : {{failed}}",
         "toolCallsRanFailed_many": "{{count}} appels d'outils exécutés · sans aboutir : {{failed}}",
@@ -2898,6 +2899,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Sélectionné",
         "checkingAvailability": "Vérification de la disponibilité des modèles…",
         "useRoomModel": "Utiliser le modèle du salon",
         "currentChoiceUnknown": "Le modèle actuel de ce fil n’est pas encore connu.",
@@ -4074,6 +4076,12 @@
     "close": "Fermer la recherche"
   },
   "recall": {
+    "automaticNotice": "La recherche par le sens est activée avec {{host}}.",
+    "meaningOffer": "Rechercher aussi par le sens avec {{host}}",
+    "meaningDisclosure": "Envoie vos recherches, ainsi que les messages et les titres des salons non chiffrés, y compris les messages directs.",
+    "turnMeaningOn": "Activer",
+    "turnMeaningOff": "Désactiver la recherche par le sens",
+    "dismissMeaning": "Ignorer",
     "title": "Rechercher dans l’historique téléchargé",
     "description": "La recherche par mots-clés est activée par défaut. Retrouvez les anciens messages et les titres de fils dans « Tout rechercher » à partir de l’historique sur cet appareil.",
     "off": "Désactivé",

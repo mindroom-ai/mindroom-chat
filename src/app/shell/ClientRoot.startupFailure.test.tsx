@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
-import { MatrixError } from 'matrix-js-sdk';
+import { createClient, MatrixError } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
@@ -13,6 +13,8 @@ import {
   MissingCryptoStoreError,
 } from '../matrix/client/cryptoStoreContinuity';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
+import { startClient } from '../matrix/client/clientSyncPolicy';
+import { leavePage } from '../../boot/inviteFragment';
 
 // The screen shown when an account cannot start says why in the app's language.
 
@@ -68,7 +70,7 @@ vi.mock('./SpecVersions', () => ({
 }));
 vi.mock('./SyncStatus', () => ({ SyncStatus: () => null }));
 vi.mock('../event-store/engine', () => ({
-  createSyncEngine: vi.fn(),
+  createSyncEngine: ({ mx }: { mx: unknown }) => ({ mx, start: vi.fn(), stop: vi.fn() }),
   SyncEngineProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('../matrix/session/useSessionStore', () => ({
@@ -76,6 +78,7 @@ vi.mock('../matrix/session/useSessionStore', () => ({
   useStoredSessions: vi.fn(),
 }));
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
+vi.mock('../../boot/inviteFragment', () => ({ leavePage: vi.fn() }));
 
 const OTHER: StoredSession = {
   sessionId: 'session-bob',
@@ -106,12 +109,11 @@ describe('ClientRoot when an account cannot start', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
 
-  /** Starts the account with `initClient` failing, and returns the alert's text parts. */
-  const failWith = async (error: unknown) => {
-    vi.mocked(initClient).mockRejectedValue(error);
+  const mount = async () => {
     await act(async () => {
       renderer = create(
         <Provider store={createStore()}>
@@ -125,6 +127,12 @@ describe('ClientRoot when an account cannot start', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+  };
+
+  /** Starts the account with `initClient` failing, and returns the alert's text parts. */
+  const failWith = async (error: unknown) => {
+    vi.mocked(initClient).mockRejectedValue(error);
+    await mount();
     const alert = renderer?.root.findByProps({ role: 'alert' });
     const parts = (alert?.children ?? []).map((child) =>
       typeof child === 'string' ? child : child.findAllByType('bdi')[0]?.children.join('')
@@ -135,6 +143,58 @@ describe('ClientRoot when an account cannot start', () => {
   /** The text of a rendered node, interpolated values included. */
   const textOf = (node: ReactTestInstance | string): string =>
     typeof node === 'string' ? node : node.children.map(textOf).join('');
+
+  const clickButton = async (label: string) => {
+    const button = renderer?.root.findAllByType('button').find((node) => textOf(node) === label);
+    if (!button) throw new Error(`${label} was not shown`);
+    await act(async () => button.props.onClick());
+  };
+
+  const hidePage = () => {
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+    vi.stubGlobal('document', page);
+    return async () => {
+      page.visibilityState = 'visible';
+      await act(async () => void page.dispatchEvent(new Event('visibilitychange')));
+    };
+  };
+
+  it.each([
+    { phase: 'initClient', hidden: false },
+    { phase: 'initClient', hidden: true },
+    { phase: 'startClient', hidden: false },
+  ])('offers Reload page for a trap in $phase (hidden: $hidden)', async ({ phase, hidden }) => {
+    const showPage = hidden ? hidePage() : undefined;
+    const trap = new WebAssembly.RuntimeError('Out of bounds memory access');
+    if (phase === 'initClient') vi.mocked(initClient).mockRejectedValue(trap);
+    else {
+      vi.mocked(initClient).mockResolvedValueOnce(createClient({ baseUrl: SESSION.baseUrl }));
+      vi.mocked(startClient).mockRejectedValueOnce(trap);
+    }
+
+    await mount();
+    await showPage?.();
+    expect(initClient).toHaveBeenCalledTimes(1);
+    expect(leavePage).not.toHaveBeenCalled();
+    expect(renderer?.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
+    expect(renderer?.root.findAllByType('button').map(textOf)).not.toContain('Retry');
+    await clickButton('Reload page');
+    expect(leavePage).toHaveBeenCalledExactlyOnceWith();
+    expect(initClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {
+    const showPage = hidePage();
+    vi.stubGlobal('WebAssembly', undefined);
+    vi.mocked(initClient).mockRejectedValue(new Error('Store unavailable'));
+    await mount();
+    expect(initClient).toHaveBeenCalledTimes(1);
+    await showPage();
+    expect(initClient).toHaveBeenCalledTimes(2);
+    await clickButton('Retry');
+    expect(initClient).toHaveBeenCalledTimes(3);
+    expect(leavePage).not.toHaveBeenCalled();
+  });
 
   it.each([
     { others: [], login: '/login/https%3A%2F%2Fexample.org' },
@@ -205,18 +265,7 @@ describe('ClientRoot when an account cannot start', () => {
       })
     );
 
-    await act(async () => {
-      renderer = create(
-        <Provider store={createStore()}>
-          <MemoryRouter>
-            <ClientRoot>
-              <div>pages</div>
-            </ClientRoot>
-          </MemoryRouter>
-        </Provider>
-      );
-      await Promise.resolve();
-    });
+    await mount();
 
     if (!renderer) throw new Error('not rendered');
     const mounted = renderer;
@@ -226,8 +275,6 @@ describe('ClientRoot when an account cannot start', () => {
 
     await act(async () => {
       rejectInit?.(new DeviceIdentityVerificationError(SESSION.userId));
-      await Promise.resolve();
-      await Promise.resolve();
     });
 
     expect(mounted.root.findAllByType(SpecVersions)).toHaveLength(1);

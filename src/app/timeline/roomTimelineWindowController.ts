@@ -8,7 +8,7 @@ import {
 } from '../event-store/cache/threadCacheSnapshot';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import {
-  getActiveTimelineRange,
+  resolveTimelineWindow,
   getLinkedTimelinesEventAbsoluteIndex,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -92,6 +92,9 @@ export const useRoomTimelineWindowController = (o: {
   roomSurfaceEventEntries: TimelineEventEntry[];
   roomThreadListThreads: Thread[];
   prefetchDepth: number;
+  classic: boolean;
+  roomEntryCount: number;
+  liveTimelineLinked: boolean;
   threadReplyCountMap: Map<string, number>;
   threadResolutionMap: Map<string, { isResolved: boolean }>;
   timeline: Timeline;
@@ -206,23 +209,25 @@ export const useRoomTimelineWindowController = (o: {
       : getNextRenderableEntryIndex(threadFilteredEventEntries, readUptoAbsoluteIndex);
   }, [threadFilteredEventEntries, readUptoEventId, readUptoAbsoluteIndex]);
 
+  const { classic, filteredRoomThreadActive, liveTimelineLinked, prefetchDepth, roomEntryCount } =
+    o;
+  const { window } = o.timeline;
+  const limit = classic ? Math.min(prefetchDepth, roomEntryCount || prefetchDepth) : prefetchDepth;
   const activeTimelineRange = useMemo(
     () =>
       skipRows
         ? EMPTY_WINDOW
-        : getActiveTimelineRange(
-            undefined,
-            o.filteredRoomThreadActive,
-            o.timeline.range,
-            threadFilteredEvents.length,
-            o.prefetchDepth
-          ),
+        : filteredRoomThreadActive
+          ? { start: 0, end: threadFilteredEvents.length }
+          : resolveTimelineWindow(window, threadFilteredEvents, liveTimelineLinked, limit, classic),
     [
-      o.filteredRoomThreadActive,
-      o.timeline.range,
-      threadFilteredEvents.length,
-      o.prefetchDepth,
+      classic,
+      filteredRoomThreadActive,
+      limit,
+      liveTimelineLinked,
       skipRows,
+      threadFilteredEvents,
+      window,
     ]
   );
 

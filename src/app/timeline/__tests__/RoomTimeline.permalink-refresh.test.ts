@@ -17,6 +17,7 @@ import {
   isTimelineAtLiveEndMock,
   makeEvent,
   makeRoom,
+  makeThread,
   makeTimeline,
   matrixClientMock,
   navigateRoomThreadMock,
@@ -32,6 +33,8 @@ import {
   threadRenderStateMock,
   threadResolutionMapMock,
   TimelineRefreshHarness,
+  type ViewModeControl,
+  virtualPaginatorState,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -40,6 +43,66 @@ importBeforeTests(() => import('../RoomTimeline'));
 describe('RoomTimeline', () => {
   describe('permalink focus and timeline refresh', () => {
     describe('permalink targeting', () => {
+      it('keeps a historical target mounted when Jump to Time enters Classic', async () => {
+        const liveTimeline = makeTimeline([makeEvent('$live')]);
+        const history = Array.from({ length: 480 }, (_, i) =>
+          makeEvent(`$old${i}`, { ts: (i + 1) * 2 })
+        );
+        const detached = makeTimeline(history);
+        const root = history[50]!;
+        const reply = makeEvent('$reply', { ts: 213, threadRootId: root.getId() });
+        const thread = makeThread(root.getId(), root, [reply]);
+        Object.assign(thread, {
+          liveTimeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
+        });
+        const targetId = '$old105';
+        let eventId = '$old100';
+        const room = makeRoom({
+          liveTimeline,
+          timelinesByEventId: new Map([
+            [eventId, detached],
+            [targetId, detached],
+          ]),
+          threads: [thread],
+        });
+        matrixClientMock.getEventTimeline.mockResolvedValue(detached);
+        const { RoomTimeline } = await import('../RoomTimeline');
+        const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+        const viewModeControl: ViewModeControl = {};
+        const commits: string[][] = [];
+        let renderer!: ReturnType<typeof create>;
+        const onRender = () => {
+          if (eventId === targetId) commits.push(getRenderedEventIds(renderer));
+        };
+        const tree = () =>
+          React.createElement(
+            React.Profiler,
+            { id: 'historical range', onRender },
+            React.createElement(Harness, { room, eventId, viewModeControl })
+          );
+        await act(async () => {
+          renderer = create(tree());
+          await flushAsyncWork();
+        });
+        act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end: 200 }));
+        expect(getRenderedEventIds(renderer)).toEqual(
+          history.slice(0, 200).map((row) => row.getId())
+        );
+
+        await act(async () => {
+          // Jump to Time changes the view and route together, before the route effect runs.
+          eventId = targetId;
+          viewModeControl.setViewMode?.('classic');
+          renderer.update(tree());
+          await flushAsyncWork();
+        });
+        const first = commits[0];
+        expect([first?.[0], first?.at(-1)]).toEqual(['$old0', '$old199']);
+        expect(first?.slice(105, 108)).toEqual([targetId, '$reply', '$old106']);
+        expect(commits.map((rows) => rows.includes(targetId))).not.toContain(false);
+        act(() => renderer.unmount());
+      });
+
       it('computes room-event focus against the active thread-filtered room list', async () => {
         const { getRoomEventFocusTarget } = await import('../../threads/threadRoomFocus');
         const firstThread = makeEvent('$thread-1', { isThreadRoot: true });

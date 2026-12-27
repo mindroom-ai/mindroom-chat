@@ -2273,6 +2273,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "已執行 {{duration}}",
         "toolCallFailed": "未完成",
+        "toolCallNoResult": "此回覆中沒有結果",
         "toolCallsAlsoFailed": "· {{failed}} 個未完成",
         "toolCallsRanFailed_other": "已執行 {{count}} 次工具呼叫 · {{failed}} 個未完成",
         "stepCommand": "指令",
@@ -2714,6 +2715,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "已選取",
         "checkingAvailability": "正在檢查模型可用性…",
         "useRoomModel": "使用房間模型",
         "currentChoiceUnknown": "這個討論串目前使用的模型尚未確認。",
@@ -3822,6 +3824,12 @@
     "close": "關閉尋找"
   },
   "recall": {
+    "automaticNotice": "已啟用透過 {{host}} 進行的語意搜尋。",
+    "meaningOffer": "也透過 {{host}} 進行語意搜尋",
+    "meaningDisclosure": "會傳送你的搜尋查詢，以及未加密聊天室中的訊息和標題，包括私訊。",
+    "turnMeaningOn": "啟用",
+    "turnMeaningOff": "關閉語意搜尋",
+    "dismissMeaning": "忽略",
     "title": "搜尋已下載的記錄",
     "description": "關鍵字搜尋預設開啟。使用此裝置上的歷史記錄，在「尋找任何內容」中找到舊訊息和討論串標題。",
     "off": "關閉",

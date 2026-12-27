@@ -233,6 +233,36 @@ it('embeds pending titles first and messages newest first', async () => {
   }
 });
 
+it('does not embed encrypted messages or titles alongside an eligible unencrypted message', async () => {
+  const { runtime, entry, embed, history } = documentRuntime();
+  const encrypted = [
+    { ...entry, key: 'private-message', encrypted: true, text: 'Fictional secret' },
+    {
+      ...entry,
+      key: 'private-title',
+      encrypted: true,
+      text: 'Fictional private title',
+      kind: 'title' as const,
+    },
+  ];
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+  try {
+    for (const candidate of [entry, ...encrypted]) {
+      history.entries.set(candidate.key, candidate);
+      runtime.put(candidate);
+    }
+    await vi.advanceTimersByTimeAsync(700);
+    expect(embed).toHaveBeenCalledExactlyOnceWith(
+      'document',
+      [entry.text],
+      expect.anything(),
+      expect.any(Function)
+    );
+  } finally {
+    runtime.stop();
+  }
+});
+
 it.each([429, 503])(
   'handles a document HTTP %s while a live question is in flight',
   async (status) => {

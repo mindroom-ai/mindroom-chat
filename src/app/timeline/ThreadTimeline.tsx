@@ -1343,7 +1343,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
-  useRoomFocusScrollController({
+  const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     cancelThreadBottomSettle,
@@ -1541,7 +1541,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     newestRenderedThreadTs: ownReplies.at(-1)?.getTs(),
     bottomFollow,
     threadId,
-    timelineAtLiveEnd,
   });
 
   const loadingOlderHistory = threadPagination.isPending() || initialBackwardLoading;
@@ -1610,6 +1609,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       turnFolds.openForEvent(id);
     },
     scrollToEvent: (id) => {
+      const target = session.targets.getPending();
+      if (target?.restoreOffset !== undefined) session.targets.complete(target.requestId, false);
       cancelThreadBottomSettle();
       return scrollThreadEventIntoView(id);
     },
@@ -1821,7 +1822,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }
       scroll={scroll}
       list={list}
-      hideRows={hideOpeningThreadRows}
+      hideRows={hideOpeningThreadRows || (!forkAt && placingThreadRestore)}
       threadConversationCost={threadConversationCost}
       imageSlideSource={imageSlideSource}
       feature={feature}

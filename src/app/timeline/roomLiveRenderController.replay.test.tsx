@@ -119,7 +119,6 @@ it.each([
         threadId: ROOT,
         atBottomRef: { current: true },
         atLiveEndRef: { current: true },
-        timelineAtLiveEnd: true,
         hideActivity: false,
         hideMembershipEvents: false,
         hideNickAvatarEvents: false,

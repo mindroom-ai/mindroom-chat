@@ -55,15 +55,15 @@ export function createRecallMeaning(
   let cacheLimited = false;
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
-  const active = () => baseAuthority() && !!provider;
+  const active = () => !!provider && baseAuthority();
   const background = () =>
-    active() &&
     isCacheWritable() &&
     !cacheLimited &&
     !document.hidden &&
     !metered()?.saveData &&
     metered()?.type !== 'cellular' &&
-    mx.getSyncState() === SyncState.Syncing;
+    mx.getSyncState() === SyncState.Syncing &&
+    active();
   const guard = (entry: RecallEntry) => history.current(entry) && !entry.encrypted;
   const resetHot = () => {
     hot.clear();
@@ -258,7 +258,7 @@ export function createRecallMeaning(
     );
   };
   const connectivity = () => {
-    if (!background()) indexing?.controller.abort();
+    if (indexing && !background()) indexing.controller.abort();
     changed();
     schedule();
   };
@@ -350,8 +350,8 @@ export function createRecallMeaning(
       publish: (ranks: RecallRank[]) => void
     ) => {
       const model = provider;
-      const allowed = () => baseAuthority() && model === provider && !signal.aborted;
-      if (!model || !allowed()) return;
+      const allowed = () => !stopped && model === provider && !signal.aborted;
+      if (!model || !allowed() || !baseAuthority()) return;
       const entries = new Map(history.entries);
       const eligible = (key: string) => {
         const entry = entries.get(key);
@@ -361,7 +361,8 @@ export function createRecallMeaning(
       const score = async (rows: CachedRecallVector[]) => {
         if (!allowed()) return;
         const block = rows.flatMap((row): RecallVectorPart[] => {
-          if (row.signature !== model.signature) return [];
+          if (row.signature !== model.signature || row.vector.length !== model.dimensions)
+            return [];
           const [key, start] = parseRowKey(row.key);
           const entry = eligible(key);
           if (!entry || entry.stamp !== row.revision) return [];
@@ -403,7 +404,7 @@ export function createRecallMeaning(
       } catch {
         if (allowed()) limitCache();
       }
-      if (allowed()) publish(best.filter(({ key }) => eligible(key)));
+      if (allowed() && baseAuthority()) publish(best.filter(({ key }) => eligible(key)));
     },
   };
 }

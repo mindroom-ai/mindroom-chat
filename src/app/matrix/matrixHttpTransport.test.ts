@@ -1,5 +1,6 @@
 import { ClientEvent, MatrixEvent, Method, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { markClientDeactivated, onClientDeactivate } from './client/closeClient';
 import { roomBoundRoster } from './protocol/roomAgentTrust';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -20,6 +21,7 @@ import {
 import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
 import {
   HELLO_TIMEOUT_MS,
+  HTTP_CANCEL_TYPE,
   HTTP_HELLO_RESPONSE_TYPE,
   HTTP_REQUEST_TYPE,
   HTTP_RESPONSE_TYPE,
@@ -274,6 +276,7 @@ it.each([
 });
 
 it('P8: keeps 24 KiB inline, switches after the UTF-8 envelope cap and after the raw byte cap', async () => {
+  vi.useFakeTimers();
   vi.stubGlobal('window', globalThis);
   const t = setup();
   const upload = vi.spyOn(t.mx, 'uploadContent').mockResolvedValue({ content_uri: P6_MXC.url });
@@ -288,12 +291,27 @@ it('P8: keeps 24 KiB inline, switches after the UTF-8 envelope cap and after the
   expect(envelopeBytes({ ...envelope, body_b64: encodeBase64(body) })).toBeGreaterThan(40960);
   expect(body_mxc).toMatchObject({ v: 'v2', size: 24576 });
   expect(envelopeBytes(t.requests[1])).toBeLessThanOrEqual(40960);
-  await t.carrier.send(P4_REQUEST.path.replace('/profile', '/workspace/file'), {
+  let completeUpload!: () => void;
+  upload.mockReturnValueOnce(
+    new Promise((resolve) => {
+      completeUpload = () => resolve({ content_uri: P6_MXC.url });
+    })
+  );
+  const startedAt = Date.now();
+  const pending = t.carrier.send(P4_REQUEST.path.replace('/profile', '/workspace/file'), {
     method: 'PUT',
     body: new Uint8Array(24577),
+    timeoutMs: 5_000,
   });
-  expect(t.requests[2]?.body_mxc).toMatchObject({ v: 'v2', size: 24577 });
-  expect(upload).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+  await vi.advanceTimersByTimeAsync(2_000);
+  completeUpload();
+  await pending;
+  expect(t.requests[2]).toMatchObject({
+    body_mxc: { v: 'v2', size: 24577 },
+    timeout_ms: 5_000 - (Date.now() - startedAt),
+    expires_at_ms: P2_RESPONSE.server_time_ms + 5_000,
+  });
 });
 
 const rewritePath = '/api/composer/v1/rewrite';
@@ -447,12 +465,13 @@ it.each([
   'bounds POST envelopes on repeated epoch mismatch (%s, %j)',
   async (path, init, count) => {
     const t = setup();
-    t.onHttp.mockImplementation((request) =>
+    t.onHttp.mockImplementation((request) => {
+      t.restart(request.epoch === staleEpoch ? 'ep_11111111111111111111111111111111' : staleEpoch);
       t.reply(request, {
         v: 1,
         error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
-      })
-    );
+      });
+    });
     await expect(t.carrier.send(path, { method: 'POST', ...init })).rejects.toMatchObject({
       status: 409,
       outcomeUnknown: false,
@@ -508,7 +527,9 @@ it.each(['before', 'after'] as const)(
     await vi.advanceTimersByTimeAsync(249);
     expect(rejected).not.toHaveBeenCalled();
     if (phase === 'after') {
-      expect(t.requests).toMatchObject([{ timeout_ms: MIN_TIMEOUT_MS }]);
+      expect(t.requests).toMatchObject([
+        { timeout_ms: MIN_TIMEOUT_MS, expires_at_ms: P2_RESPONSE.server_time_ms + 250 },
+      ]);
     } else {
       expect(t.put).not.toHaveBeenCalled();
     }
@@ -783,36 +804,196 @@ it.each([
   });
 });
 
-it('shares four FIFO slots across rooms and removes an aborted waiter without transmitting', async () => {
+it('shares four FIFO slots across rooms and bots and removes an aborted waiter without transmitting', async () => {
+  vi.useFakeTimers();
   const t = setup();
-  const second = t.carrierFor('!other:example.org');
   t.onHttp.mockImplementation(() => undefined);
-  const inFlight = [0, 1, 2, 3].map((i) => t.carrier.send(`${getPath}&i=${i}`));
-  await vi.waitFor(() => expect(t.requests).toHaveLength(4));
+  const pending = [0, 1, 2, 3].map((i) => t.carrier.send(`${getPath}&i=${i}`));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(4);
   expect(t.hellos).toHaveLength(1); // Single-flight room election.
+  const second = t.addAgent('@mindroom_other:example.org', '!other:example.org');
+  await second.discover();
+  expect(t.hellos).toHaveLength(2);
   const stop = new AbortController();
   const aborted = expect(
     second.send(`${getPath}&i=4`, { signal: stop.signal })
   ).rejects.toMatchObject({ name: 'AbortError' });
-  const fifth = second.send(`${getPath}&i=5`);
-  const sixth = t.carrier.send(`${getPath}&i=6`);
-  await vi.waitFor(() => expect(t.hellos).toHaveLength(2));
+  pending.push(
+    second.send(`${getPath}&i=5`, { timeoutMs: 5_000 }),
+    t.carrier.send(`${getPath}&i=6`)
+  );
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(t.requests).toHaveLength(4);
   stop.abort();
   await aborted;
   t.reply(t.requests[0]!);
-  await vi.waitFor(() => expect(t.requests).toHaveLength(5));
-  // The first surviving waiter is queued first for whichever election has already settled.
-  expect(t.requests[4]?.query).not.toContain('i=4');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(5);
+  expect(t.requests[4]).toMatchObject({
+    query: `${P4_REQUEST.query}&i=5`,
+    timeout_ms: 3_000,
+    expires_at_ms: P2_RESPONSE.server_time_ms + 5_000,
+  });
   t.reply(t.requests[1]!);
-  await vi.waitFor(() => expect(t.requests).toHaveLength(6));
-  expect(
-    t.requests
-      .slice(4)
-      .map((req) => req.query)
-      .sort()
-  ).toEqual([`${P4_REQUEST.query}&i=5`, `${P4_REQUEST.query}&i=6`]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(6);
+  expect(t.requests[5]?.query).toBe(`${P4_REQUEST.query}&i=6`);
   for (const request of t.requests.slice(2)) t.reply(request);
-  await Promise.all([...inFlight, fifth, sixth]);
+  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(Array(6).fill(200));
   expect(t.mx.listenerCount(ClientEvent.ReceivedToDeviceMessage)).toBe(0);
+});
+
+it('rediscovers across carriers after a refusal without replaying a sent write or discarding a valid reply', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const other = t.carrierFor('!other:example.org');
+  await Promise.all([t.carrier.discover(), other.discover()]);
+  t.onHttp.mockImplementation(() => undefined);
+  const sent = expect(t.carrier.send(rewritePath, { method: 'POST' })).rejects.toMatchObject({
+    status: 409,
+  });
+  const results = Promise.all([
+    ...Array.from({ length: 3 }, () => t.carrier.send(getPath)),
+    other.send(rewritePath, { method: 'POST' }),
+  ]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(4);
+  t.restart();
+  const error = { code: 'epoch_mismatch', message: 'Restarted.', retryable: true };
+  t.reply(t.requests[0]!, { v: 1, error });
+  await sent;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests.filter(({ method }) => method === 'POST').map(({ epoch }) => epoch)).toEqual([
+    P2_RESPONSE.epoch,
+    staleEpoch,
+  ]);
+  for (const request of t.requests.slice(1, 4))
+    t.emit(HTTP_RESPONSE_TYPE, { ...P4_RESPONSE, request_id: request.request_id });
+  t.reply(t.requests[4]!);
+  expect((await results).map(({ status }) => status)).toEqual(Array(4).fill(200));
+
+  t.onHello.mockImplementation(({ request_id }) =>
+    t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id })
+  );
+  await expect(t.carrier.send(getPath)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+  expect(t.hellos).toHaveLength(5); // Two more hellos, but neither permits dispatch.
+  expect(t.requests).toHaveLength(5);
+});
+
+const admissionRefusal = (
+  code = 'overloaded',
+  delay: { retry_after_ms?: number } = { retry_after_ms: 1_000 }
+) => ({
+  v: 1,
+  error: { code, message: 'Try later.', retryable: true, ...delay },
+});
+
+it('resends a refused write with a new ID after the delay without holding a slot', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.onHttp.mockImplementationOnce((request) => t.reply(request, admissionRefusal()));
+  const write = t.carrier.send(rewritePath, { method: 'POST' });
+  for (let i = 0; i < 4; i += 1) t.onHttp.mockImplementationOnce(() => undefined);
+  const result = Promise.all([write, ...Array.from({ length: 4 }, () => t.carrier.send(getPath))]);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(t.requests.map(({ method }) => method)).toEqual(['POST', 'GET', 'GET', 'GET', 'GET']);
+  for (const request of t.requests.slice(1)) t.reply(request);
+  await vi.advanceTimersByTimeAsync(1);
+  expect((await result).map(({ status }) => status)).toEqual(Array(5).fill(200));
+  expect(t.requests[5]).toMatchObject({ method: 'POST', path: rewritePath, timeout_ms: 29_000 });
+  expect(t.requests[5]?.request_id).not.toBe(t.requests[0]?.request_id);
+});
+
+it('stops resending a refused write on sign-out but still sends a new write', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const refusal = admissionRefusal();
+  t.onHttp.mockImplementationOnce((request) => t.reply(request, refusal));
+  const write = t.carrier.send(rewritePath, { method: 'POST' }).catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(1);
+  markClientDeactivated(t.mx);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(await write).toMatchObject({ status: 503, body: refusal.error, outcomeUnknown: false });
+  expect(t.requests).toHaveLength(1);
+  expect((await t.carrier.send(rewritePath, { method: 'POST' })).status).toBe(200);
+  expect(t.requests).toHaveLength(2);
+});
+
+it.each([
+  ['deadline', 2_500, 3],
+  ['retry cap', undefined, 4],
+  ['abort', undefined, 1],
+  ['missing hint', undefined, 1],
+] as const)('bounds admission retries on %s', async (reason, timeoutMs, sends) => {
+  vi.useFakeTimers();
+  const t = setup();
+  const caller = new AbortController();
+  t.onHttp.mockImplementation((request) =>
+    t.reply(request, admissionRefusal('rate_limited', reason === 'missing hint' ? {} : undefined))
+  );
+  const result = t.carrier
+    .send(rewritePath, { method: 'POST', timeoutMs, signal: caller.signal })
+    .catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  if (reason === 'abort') {
+    caller.abort();
+    await expect(result).resolves.toMatchObject({ name: 'AbortError' });
+  }
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).resolves.toMatchObject({ status: reason === 'abort' ? 0 : 429 });
+  expect(t.requests).toHaveLength(sends);
+});
+
+it('cancels only abandoned GET and HEAD requests, once and to the original device', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.onHttp.mockImplementation(() => undefined);
+  const aborts = ['GET', 'HEAD', 'POST', 'HEAD'].map((method) => {
+    const controller = new AbortController();
+    const pending = t.carrier.send(getPath, {
+      method,
+      idempotent: true,
+      signal: controller.signal,
+    });
+    return { controller, pending };
+  });
+  const results = Promise.allSettled(aborts.map(({ pending }) => pending));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(4);
+  t.reply(t.requests[3]!, P7_NULL); // Abort in the same turn as the authenticated reply.
+  aborts.forEach(({ controller }) => controller.abort());
+  t.reply(t.requests[0]!, P7_NULL); // A reply after the abort does not undo cancellation.
+  await results;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.cancels).toEqual(
+    t.requests.slice(0, 2).map(({ request_id }) => ({
+      content: { v: 1, request_id },
+      userId: agent,
+      device: deviceId,
+    }))
+  );
+
+  const caller = new AbortController();
+  const leaving = new AbortController();
+  onClientDeactivate(t.mx, () => leaving.abort());
+  const ended = Promise.allSettled([
+    t.carrier.send(getPath, { timeoutMs: 100 }),
+    t.carrier.send(getPath, { signal: caller.signal }),
+    t.carrier.send(getPath, { signal: leaving.signal }),
+  ]);
+  await vi.advanceTimersByTimeAsync(100);
+  const encrypt = t.encryptToDeviceMessages.getMockImplementation()!;
+  t.encryptToDeviceMessages.mockImplementationOnce((...args) => {
+    markClientDeactivated(t.mx); // While the first cancel encrypts; before the second can start.
+    return encrypt(...args);
+  });
+  caller.abort();
+  await ended;
+  await vi.advanceTimersByTimeAsync(0);
+  expect
+    .soft(t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_CANCEL_TYPE))
+    .toHaveLength(3);
+  expect(t.cancels).toHaveLength(2);
 });

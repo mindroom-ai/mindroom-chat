@@ -491,7 +491,6 @@ describe('eventRepository cache persistence snapshots', () => {
     });
 
     expect(snapshot.rawEvents.map((event) => event.event_id)).toEqual(['$root', '$room']);
-    expect(snapshot.sourceEventCount).toBe(3);
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject([
       'session',

@@ -2324,6 +2324,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Läuft seit {{duration}}",
         "toolCallFailed": "Nicht abgeschlossen",
+        "toolCallNoResult": "Kein Ergebnis in dieser Antwort",
         "toolCallsAlsoFailed": "· {{failed}} nicht abgeschlossen",
         "toolCallsRanFailed_one": "{{count}} Tool-Aufruf ausgeführt · {{failed}} nicht abgeschlossen",
         "toolCallsRanFailed_other": "{{count}} Tool-Aufrufe ausgeführt · {{failed}} nicht abgeschlossen",
@@ -2806,6 +2807,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Ausgewählt",
         "checkingAvailability": "Modellverfügbarkeit wird geprüft…",
         "useRoomModel": "Raummodell verwenden",
         "currentChoiceUnknown": "Das aktuelle Modell dieses Threads ist noch nicht bekannt.",
@@ -3948,6 +3950,12 @@
     "close": "Suche schließen"
   },
   "recall": {
+    "automaticNotice": "Die Bedeutungssuche über {{host}} ist aktiv.",
+    "meaningOffer": "Auch nach Bedeutung suchen über {{host}}",
+    "meaningDisclosure": "Sendet deine Suchanfragen sowie Nachrichten und Titel aus unverschlüsselten Räumen, einschließlich Direktnachrichten.",
+    "turnMeaningOn": "Aktivieren",
+    "turnMeaningOff": "Bedeutungssuche deaktivieren",
+    "dismissMeaning": "Ausblenden",
     "title": "Heruntergeladenen Verlauf durchsuchen",
     "description": "Die Stichwortsuche ist standardmäßig aktiviert. Suche in „Alles finden“ nach alten Nachrichten und Thread-Titeln im Verlauf auf diesem Gerät.",
     "off": "Aus",

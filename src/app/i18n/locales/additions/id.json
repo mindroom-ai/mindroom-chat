@@ -2273,6 +2273,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Berjalan selama {{duration}}",
         "toolCallFailed": "Tidak selesai",
+        "toolCallNoResult": "Tidak ada hasil dalam balasan ini",
         "toolCallsAlsoFailed": "· {{failed}} tidak selesai",
         "toolCallsRanFailed_other": "{{count}} panggilan alat dijalankan · {{failed}} tidak selesai",
         "stepCommand": "Perintah",
@@ -2714,6 +2715,7 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Dipilih",
         "checkingAvailability": "Memeriksa ketersediaan model…",
         "useRoomModel": "Gunakan model ruangan",
         "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
@@ -3822,6 +3824,12 @@
     "close": "Tutup pencarian"
   },
   "recall": {
+    "automaticNotice": "Pencarian berdasarkan makna aktif melalui {{host}}.",
+    "meaningOffer": "Cari juga berdasarkan makna melalui {{host}}",
+    "meaningDisclosure": "Mengirim pencarian serta pesan dan judul dari ruang yang tidak terenkripsi, termasuk pesan langsung.",
+    "turnMeaningOn": "Aktifkan",
+    "turnMeaningOff": "Nonaktifkan pencarian berdasarkan makna",
+    "dismissMeaning": "Abaikan",
     "title": "Cari riwayat yang diunduh",
     "description": "Pencarian kata kunci aktif secara bawaan. Temukan pesan lama dan judul utas di Cari apa saja menggunakan riwayat di perangkat ini.",
     "off": "Nonaktif",

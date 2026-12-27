@@ -736,12 +736,14 @@ describe('tool call status from approval cards', () => {
     const renderCalls = (
       first: Record<string, unknown>,
       second: Record<string, unknown>,
-      folded = false
+      folded = false,
+      ended = false
     ) => {
       const html =
         '<p>🔧 <code>read_file</code> [1]</p><p>🔧 <code>run_shell_command</code> [2]</p>';
       const content = {
         formatted_body: html,
+        'io.mindroom.stream_status': ended ? 'completed' : 'streaming',
         'io.mindroom.tool_trace': {
           version: 2,
           events: [
@@ -802,11 +804,16 @@ describe('tool call status from approval cards', () => {
     const running = { type: 'tool_call_started' };
     expect(renderCalls(failed, running)).toContain("Running 2 tool calls · 1 didn't complete");
     expect(renderCalls(failed, running, true)).toBe("Running 2 tool calls · 1 didn't complete");
+    const endedText = renderCalls(failed, running, false, true);
+    expect(endedText).toContain("Ran 2 tool calls · 1 didn't complete");
+    expect(endedText).toContain("read_fileDidn't complete");
+    expect(endedText).toContain('run_shell_commandNo result in this reply');
+    expect(renderCalls(failed, running, true, true)).toBe("Ran 2 tool calls · 1 didn't complete");
     approvals.current = { records: [jobCard('pending', { replyToEventId: '$reply' })], now: 0 };
-    expect(renderCalls(failed, completed)).toContain(
+    expect(renderCalls(failed, running, false, true)).toContain(
       "1 tool call waiting for approval · 1 didn't complete"
     );
-    expect(renderCalls(failed, completed, true)).toBe(
+    expect(renderCalls(failed, running, true, true)).toBe(
       "2 tool calls: 1 tool call waiting for approval · 1 didn't complete"
     );
   });
@@ -953,20 +960,22 @@ describe('useToolTraceMarkerParserOptions', () => {
         threadId,
         reasoning,
         extraContent,
+        streamStatus = 'completed',
       }: {
         shownByDefault: boolean;
         threadId?: string;
         reasoning?: string;
         extraContent?: Record<string, unknown>;
+        streamStatus?: string;
       }
     ) => {
       const store = createStore();
       store.set(settingsAtom, { ...getSettings(), showToolCalls: shownByDefault });
-      const element = (markup: string) => {
+      const element = (markup: string, status: string) => {
         const content = {
           body: markup,
           formatted_body: markup,
-          'io.mindroom.stream_status': 'completed',
+          'io.mindroom.stream_status': status,
           ...(reasoning
             ? { 'io.mindroom.reasoning': { text: reasoning, duration_ms: 12_000 } }
             : {}),
@@ -989,7 +998,7 @@ describe('useToolTraceMarkerParserOptions', () => {
       };
       let renderer: ReactTestRenderer | undefined;
       act(() => {
-        renderer = create(element(html));
+        renderer = create(element(html, streamStatus));
       });
       const cogs = () =>
         renderer!.root.findAll(
@@ -1014,7 +1023,8 @@ describe('useToolTraceMarkerParserOptions', () => {
               node.props['data-message-disclosure'] !== undefined &&
               node.props['data-tool-calls-fold'] === undefined
           ),
-        update: (markup: string) => act(() => renderer?.update(element(markup))),
+        update: (markup: string, status = 'completed') =>
+          act(() => renderer?.update(element(markup, status))),
         showByDefault: (shown: boolean) =>
           act(() => store.set(settingsAtom, { ...store.get(settingsAtom), showToolCalls: shown })),
         unmount: () => act(() => renderer?.unmount()),
@@ -1042,7 +1052,10 @@ describe('useToolTraceMarkerParserOptions', () => {
     });
 
     it('counts all the tool calls of the reply on one cog at its top, which turns while one runs', () => {
-      const reply = renderReply(twoRunsHtml(true), { shownByDefault: false });
+      const reply = renderReply(twoRunsHtml(true), {
+        shownByDefault: false,
+        streamStatus: 'streaming',
+      });
       expect(reply.text()).toBe('3Looking it up.Between.Answer.');
       expect(reply.cogs()).toHaveLength(1);
       expect(reply.cog().props['data-state']).toBe('running');
@@ -1056,7 +1069,10 @@ describe('useToolTraceMarkerParserOptions', () => {
     });
 
     it('draws the comet on the cog only while a call runs, and a ripple after each click', async () => {
-      const reply = renderReply(twoRunsHtml(true), { shownByDefault: false });
+      const reply = renderReply(twoRunsHtml(true), {
+        shownByDefault: false,
+        streamStatus: 'streaming',
+      });
       const drawn = (className: string) =>
         reply.cog().findAll((node) => node.props.className === className);
       expect(drawn('Comet')).toHaveLength(1);
@@ -1067,7 +1083,8 @@ describe('useToolTraceMarkerParserOptions', () => {
       });
       expect(drawn('CogRipple')).toHaveLength(0);
 
-      reply.update(twoRunsHtml(false));
+      reply.update(twoRunsHtml(true));
+      expect(reply.cogButton().props.title).toBe('Used 3 tools');
       expect(drawn('Outline')).toHaveLength(0);
 
       await act(() => reply.cogButton().props.onClick());
@@ -1842,6 +1859,36 @@ describe('useToolTraceMarkerParserOptions', () => {
     // A finished group shows a check, as each finished row does.
     const checkIcon = completedSpans.find((s) => s.props.src === 'Check');
     expect(checkIcon).toBeDefined();
+  });
+
+  it('uses a static neutral marker for a started call on a reply ended by steering', async () => {
+    const renderer = renderTreeWithToolTrace(
+      '<p>🔧 <code>start_job</code> [1]</p><p>🔧 <code>read_file</code> [2] ⏳</p>',
+      {
+        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [
+            {
+              type: 'tool_call_completed',
+              tool_name: 'start_job',
+              result_preview: '{"job_id":"j1","tool":"start_job","status":"running"}',
+            },
+            { type: 'tool_call_started', tool_name: 'read_file' },
+          ],
+        },
+      }
+    );
+
+    expect(collectTextContent(renderer.toJSON())).toContain('Used 2 tools');
+    const toggle = renderer.root.findByType('button');
+    await act(() => toggle.props.onClick());
+    expect(toolRowText(renderer, 2)).toBe('read_fileNo result in this reply');
+    const icons = renderer.root.findAllByType('span').map((span) => span.props.src);
+    expect(icons.filter((src) => src === 'Terminal')).toHaveLength(2);
+    expect(icons.filter((src) => src === 'Check')).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ size: '50', variant: 'Secondary' })).toHaveLength(0);
+    act(() => renderer.unmount());
   });
 
   it('shows single-line inline result inside expanded body for copyability', () => {

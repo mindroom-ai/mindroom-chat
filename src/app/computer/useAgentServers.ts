@@ -98,19 +98,18 @@ export const useBindsOpenIdTokens = (): boolean => useOpenIdBinding() === true;
 export const useRoomAgentServers = (room: Room | null): AgentServer[] =>
   useAgentRoomState(room, MINDROOM_SERVER_EVENT, selectRoomServers);
 
-export const joinedRoomServerUrls = (
+export const trustedRoomServers = (
   mx: MatrixClient,
-  trusted: Set<string> | undefined
-): string[] =>
-  distinctServerUrls(
-    trustedServers(
-      mx
-        .getRooms()
-        .filter((room) => room.getMyMembership() === 'join')
-        .flatMap(roomAgentServers),
-      trusted
-    )
+  trusted: Set<string> | undefined,
+  rooms: (Room | null)[] = mx.getRooms()
+) =>
+  trustedServers(
+    rooms.flatMap((room) => (room?.getMyMembership() === 'join' ? roomAgentServers(room) : [])),
+    trusted
   );
+
+export const joinedRoomServerUrls = (mx: MatrixClient, trusted: Set<string> | undefined) =>
+  distinctServerUrls(trustedRoomServers(mx, trusted));
 
 const sameUrls = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((url, index) => url === b[index]);

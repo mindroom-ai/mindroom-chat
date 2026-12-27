@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { matchesEnum } from '../../lib/matchesEnum';
 import { StateEvent } from '../../matrix/types/room';
 import { addSpaceChild, moveSpaceRoom } from './spaceChildren';
 
@@ -79,18 +78,8 @@ describe('addSpaceChild and moveSpaceRoom', () => {
     );
   });
 
-  it('adds to target before removing from source, preserves suggested, and never touches join_rules', async () => {
-    const calls: Array<{
-      roomId: string;
-      type: string;
-      content: Record<string, unknown>;
-      key: string;
-    }> = [];
-    const sendStateEvent = vi.fn(
-      async (roomId: string, type: string, content: Record<string, unknown>, key: string) => {
-        calls.push({ roomId, type, content, key });
-      }
-    );
+  it('moves both links in order without a create event, preserves suggested, and leaves join rules alone', async () => {
+    const sendStateEvent = vi.fn(async () => ({}));
     const source = makeRoom('!source:example.org', {
       ...powerLevels,
       [StateEvent.SpaceChild]: {
@@ -109,27 +98,17 @@ describe('addSpaceChild and moveSpaceRoom', () => {
 
     await moveSpaceRoom(client, source.roomId, target, room.roomId);
 
-    const addIndex = calls.findIndex(
-      (call) => call.roomId === target.roomId && matchesEnum(call.type, StateEvent.SpaceChild)
-    );
-    const removeIndex = calls.findIndex(
-      (call) => call.roomId === source.roomId && matchesEnum(call.type, StateEvent.SpaceChild)
-    );
-    expect(addIndex).toBeGreaterThanOrEqual(0);
-    expect(removeIndex).toBeGreaterThan(addIndex);
-    expect(calls[addIndex]).toEqual({
-      roomId: target.roomId,
-      type: StateEvent.SpaceChild,
-      content: { via: ['example.org'], suggested: true },
-      key: room.roomId,
-    });
-    expect(calls[removeIndex]).toEqual({
-      roomId: source.roomId,
-      type: StateEvent.SpaceChild,
-      content: {},
-      key: room.roomId,
-    });
-    expect(calls.some((call) => matchesEnum(call.type, StateEvent.RoomJoinRules))).toBe(false);
+    expect(sendStateEvent.mock.calls).toEqual([
+      [
+        target.roomId,
+        StateEvent.SpaceChild,
+        { via: ['example.org'], suggested: true },
+        room.roomId,
+      ],
+      [room.roomId, StateEvent.SpaceParent, { via: ['example.org'] }, target.roomId],
+      [source.roomId, StateEvent.SpaceChild, {}, room.roomId],
+      [room.roomId, StateEvent.SpaceParent, {}, source.roomId],
+    ]);
   });
 
   it('does not remove from source when adding to target fails', async () => {

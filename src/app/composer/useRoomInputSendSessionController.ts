@@ -549,13 +549,14 @@ const canSendSession = (session: SendSession) =>
 const sessionItem = (session: SendSession, file: TUploadContent) =>
   session.batch?.items.find((item) => item.originalFile === file);
 
-const getSessionUploads = (session: SendSession): [Upload[], TUploadContent[]] => {
-  const items = session.batch?.items ?? [];
-  const uploads = items.flatMap(({ file, originalFile }) => {
+const getSessionUploads = (session: SendSession) => {
+  const uploads = new Map<TUploadContent, Upload | undefined>();
+  for (const { file, originalFile } of session.batch?.items ?? []) {
     const upload = session.composer.attachments.upload(file);
-    return upload ? [{ ...upload, file: originalFile }] : [];
-  });
-  return [uploads, items.map(({ originalFile }) => originalFile)];
+    // A repeated original keeps the last defined upload.
+    if (upload !== undefined || !uploads.has(originalFile)) uploads.set(originalFile, upload);
+  }
+  return uploads;
 };
 
 const pendingBatchStatus = (session: SendSession) => {
@@ -596,7 +597,7 @@ const releaseTooLargeUploads = (session: SendSession) => {
 };
 
 const isSessionStalled = (session: SendSession) =>
-  isRoomInputSendSessionStalled(session, ...getSessionUploads(session));
+  isRoomInputSendSessionStalled(session, getSessionUploads(session));
 
 /**
  * The content with the submission marker of the event the session sends now (`sending` as in
@@ -607,7 +608,7 @@ const withSubmissionMarker = <T extends IContent>(
   content: T,
   sending: TUploadContent | undefined
 ): T => {
-  const marker = getSubmissionMarker(session, ...getSessionUploads(session), sending);
+  const marker = getSubmissionMarker(session, getSessionUploads(session), sending);
   return marker ? { ...content, [SUBMISSION_CONTENT_KEY]: marker } : content;
 };
 
@@ -897,11 +898,10 @@ export const useRoomInputSendSessionController = ({
       // An upload retried while this file built or waited for its fork holds it back, as
       // resolveRoomInputSendStep does: the file stays unsent, gives up its place as the fork's
       // start, and the session builds and places it again once nothing uploads.
-      const [liveUploads, liveFiles] = getSessionUploads(session);
       if (
         sendSlot.session !== session ||
         sessionItem(session, file)?.file !== fileItem.file ||
-        isRoomInputSendSessionUploading(session, liveUploads, liveFiles)
+        isRoomInputSendSessionUploading(session, getSessionUploads(session))
       ) {
         settleFork?.();
         return;
@@ -1012,7 +1012,7 @@ export const useRoomInputSendSessionController = ({
           const recovery = session.draft?.recovery;
           if (!session.failFast && !recovery?.adopted) releaseTooLargeUploads(session);
 
-          const step = resolveRoomInputSendStep(session, ...getSessionUploads(session));
+          const step = resolveRoomInputSendStep(session, getSessionUploads(session));
 
           if (step.kind === 'wait') {
             // Once its composer went, no one can retry or remove the files it waits for.
