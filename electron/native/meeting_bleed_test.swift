@@ -12,6 +12,11 @@ enum MeetingBleedTests {
     private static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: true)!
     private static let host = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 10)
     private static let epoch = AVAudioTime.seconds(forHostTime: host)
+    private static let builtInRoute = route(.init(id: 42, transport: kAudioDeviceTransportTypeBuiltIn, sources: [0x6973706b], streams: [101]))
+
+    static func route(_ outputs: MeetingPlaybackRoute.Output...) -> MeetingPlaybackRoute {
+        MeetingPlaybackRoute(scope: [1], read: { _ in outputs.map(\.id) }) { id in outputs.first { $0.id == id } }!
+    }
 
     static func run() throws {
         try halfSilentOnset()
@@ -55,7 +60,7 @@ enum MeetingBleedTests {
         }
         func locked(_ delay: Int = lag, signal: [Int16]? = nil) -> MeetingBleedGate {
             let gate = MeetingBleedGate()
-            gate.setRoute(1, confirmedAt: epoch)
+            gate.setRoute(builtInRoute, confirmedAt: epoch)
             gate.reference(signal ?? reference, at: epoch)
             for i in 20..<24 {
                 precondition(gate.classify(echo(i, delay, signal: signal), at: time(i)) == (i == 23 ? .suppress : .echoCandidate), "lag \(delay), frame \(i)")
@@ -93,7 +98,7 @@ enum MeetingBleedTests {
         precondition(changedGain.classify(echo(25, signal: paused).map { $0 * 2 }, at: time(25)) == .pass,
                      "Renew the match checks after a quiet pause")
         let late = MeetingBleedGate()
-        late.setRoute(1, confirmedAt: epoch)
+        late.setRoute(builtInRoute, confirmedAt: epoch)
         late.reference(Array(reference[..<onset]), at: epoch)
         for i in 20..<24 { precondition(late.classify(echo(i), at: time(i)) == (i == 23 ? .suppress : .echoCandidate)) }
         precondition(late.classify(echo(24), at: time(24)) == .pass, "Do not wait for the missing delayed window")
@@ -104,12 +109,12 @@ enum MeetingBleedTests {
         precondition(gap.classify(echo(24), at: time(24) + 5) == .pass, "Missing remote host time invalidates the ring")
 
         let tone = MeetingBleedGate()
-        tone.setRoute(1, confirmedAt: epoch)
+        tone.setRoute(builtInRoute, confirmedAt: epoch)
         tone.reference(tonal, at: epoch)
         for i in 24..<31 { precondition(tone.classify(echo(i, signal: tonal), at: time(i)) == .pass, "Ambiguous tonal peaks must not acquire") }
         for delay in [-319, 4_039] {
             let gate = MeetingBleedGate()
-            gate.setRoute(1, confirmedAt: epoch)
+            gate.setRoute(builtInRoute, confirmedAt: epoch)
             gate.reference(reference, at: epoch)
             for i in 16..<22 { precondition(gate.classify(echo(i, delay), at: time(i)) == .pass, "Out-of-range lag") }
         }
@@ -136,10 +141,10 @@ enum MeetingBleedTests {
         precondition(selfPCM.count == reference.count - start)
         let mic = try MeetingSource(format), remote = try MeetingSource(format)
         mic.beginMeter(now: 0); remote.beginMeter(now: 0)
-        let audio = MeetingAudio(mic: mic, remote: remote, bleedEnabled: enabled, speakerOutput: {
+        let audio = MeetingAudio(mic: mic, remote: remote, bleedEnabled: enabled, playbackOutput: {
             // Measure the production HAL lookup without opening a process tap or depending on the Mac's route.
-            if pollHAL { _ = meetingLoudspeaker(for: []) }
-            return 42
+            if pollHAL { _ = meetingPlaybackRoute(for: []) }
+            return builtInRoute
         }, monotonicNow: { epoch })
         var drained = [String: [MeetingStretch]](), stopped = [String: [MeetingStretch]]()
         var micLevels = [Double](), worstMs = 0.0
@@ -179,40 +184,49 @@ enum MeetingBleedTests {
     }
 
     private static func speakerRoutes() {
-        let output: AudioObjectID = 42
-        func route(_ sources: [UInt32]?, _ transport: UInt32 = kAudioDeviceTransportTypeBuiltIn) -> MeetingPlaybackRoute? {
-            MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [] : [output] }) { id in
-                precondition(id == output, "The selected app can override the default output")
-                return .init(id: id, transport: transport, sources: sources, streams: 1)
-            }
-        }
-        let speakers = route([0x6973706b]), jack = route([0x6864706e])
-        precondition(speakers?.kind == .speaker && jack?.kind == .observe && speakers != jack)
-        for display in [kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort] {
-            precondition(route(nil, display)?.kind == .observe)
-            precondition(route([0x6973706b], display)?.kind == .speaker)
-            precondition(route([0x6864706e], display)?.kind == .observe)
-        }
-        precondition(route(nil, kAudioDeviceTransportTypeUSB)?.kind == .observe)
-        precondition(route(nil, kAudioDeviceTransportTypeBluetooth)?.kind == .observe)
-        precondition(MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [output] : nil }) { _ in nil } == nil)
         let builtIn = kAudioDeviceTransportTypeBuiltIn, speaker: UInt32 = 0x6973706b, headphones: UInt32 = 0x6864706e
-        precondition(MeetingSpeakerRoute.isLoudspeaker(transport: builtIn, sources: [speaker], streamCount: 1))
-        for (sources, count) in [([headphones], 1), ([speaker, headphones], 1), ([speaker], 2), (nil, 1)] {
-            precondition(!MeetingSpeakerRoute.isLoudspeaker(transport: builtIn, sources: sources, streamCount: count))
+        func output(_ sources: [UInt32]?, _ transport: UInt32 = kAudioDeviceTransportTypeBuiltIn,
+                    streams: [AudioObjectID] = [101], jack: UInt32? = nil) -> MeetingPlaybackRoute.Output {
+            .init(id: 42, transport: transport, sources: sources, streams: streams, jack: jack)
+        }
+        let speakers = MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [] : [42] }) { id in
+            precondition(id == 42, "The selected app can override the default output")
+            return output([speaker])
+        }
+        precondition(speakers == builtInRoute && builtInRoute.confirmedSpeaker && builtInRoute.builtInSpeaker)
+        let jack = route(output([speaker], jack: 1))
+        precondition(jack != speakers && !jack.confirmedSpeaker)
+        precondition(route(output([speaker], streams: [102])) != speakers, "Changing stream identity invalidates evidence")
+        for display in [kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort] {
+            precondition(!route(output(nil, display)).confirmedSpeaker)
+            let displaySpeaker = route(output([speaker], display))
+            precondition(displaySpeaker.confirmedSpeaker && !displaySpeaker.builtInSpeaker)
+            precondition(!route(output([headphones], display)).confirmedSpeaker)
+        }
+        precondition(MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [42] : nil }) { _ in output([speaker]) } == nil)
+        precondition(MeetingPlaybackRoute(scope: [1], read: { _ in [42] }) { _ in output([speaker], streams: []) } == nil)
+        let ambiguous: [([UInt32]?, [AudioObjectID])] = [([headphones], [101]), ([speaker, headphones], [101]), ([speaker], [101, 102]), (nil, [101])]
+        for (sources, streams) in ambiguous {
+            precondition(!route(output(sources, builtIn, streams: streams)).confirmedSpeaker)
         }
         for transport in [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
                           kAudioDeviceTransportTypeAirPlay, kAudioDeviceTransportTypeAggregate,
                           kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeUSB] {
-            precondition(!MeetingSpeakerRoute.isLoudspeaker(transport: transport, sources: [speaker], streamCount: 1))
+            precondition(!route(output([speaker], transport)).confirmedSpeaker)
         }
+        let usb = MeetingPlaybackRoute.Output(id: 73, transport: kAudioDeviceTransportTypeUSB, sources: nil, streams: [201])
+        let mixed = route(output([speaker, headphones], streams: [101, 102]), usb)
+        let reordered = MeetingPlaybackRoute(scope: [2, 1], read: { $0 == 1 ? [73, 42] : [73] }) { id in
+            id == usb.id ? usb : output([headphones, speaker], streams: [102, 101])
+        }
+        precondition(reordered == mixed && !mixed.confirmedSpeaker, "Ordering and duplicate process routes are not playback changes")
     }
 
     private static func ambiguousOutputObservation() {
         func time(_ frame: Int) -> Double { epoch + Double(frame * size) / rate }
         let reference = speech(start + 30 * size)
         let gate = MeetingBleedGate()
-        gate.setRoute(1, confirmedAt: epoch)
+        gate.setRoute(builtInRoute, confirmedAt: epoch)
         gate.reference(reference, at: epoch)
         for frame in 20..<27 {
             let samples = (0..<size).map { i -> Int16 in
@@ -224,19 +238,24 @@ enum MeetingBleedTests {
         }
         precondition(gate.couplingConfirmed)
         gate.setRoute(nil, confirmedAt: time(27))
-        gate.setRoute(1, confirmedAt: time(27))
+        gate.setRoute(builtInRoute, confirmedAt: time(27))
         precondition(!gate.couplingConfirmed)
     }
 
     private static func observablePlaybackOutputs() throws {
-        let display = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: nil, streams: 1)
-        let jack = MeetingPlaybackRoute(id: 73, transport: kAudioDeviceTransportTypeBuiltIn, sources: [0x6864706e], streams: 1, jack: 1)
+        let display = MeetingPlaybackRoute.Output(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: nil, streams: [101])
+        let speaker = MeetingPlaybackRoute.Output(id: 42, transport: display.transport, sources: [0x6973706b], streams: display.streams)
+        let jack = MeetingPlaybackRoute.Output(id: 73, transport: kAudioDeviceTransportTypeBuiltIn, sources: [0x6864706e], streams: [201], jack: 1)
+        let mixed = route(speaker, jack)
+        let incomplete = MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [42] : [73] }) { $0 == 42 ? speaker : nil }
         let end = start + 30 * size
         let reference = speech(end)
         // The same headphone-labelled jack can feed closed headphones or powered speakers.
-        for (route, coupled) in [(display, false), (jack, false), (jack, true)] {
+        for (route, coupled) in [(route(display), false), (route(jack), false), (route(jack), true),
+                                 (mixed, false), (mixed, true), (incomplete, true)] {
+            var playback = route
             let mic = try MeetingSource(format), remote = try MeetingSource(format)
-            let audio = MeetingAudio(mic: mic, remote: remote, playbackOutput: { route }, monotonicNow: { epoch })
+            let audio = MeetingAudio(mic: mic, remote: remote, playbackOutput: { playback }, monotonicNow: { epoch })
             var events = [String]()
             audio.browser = MeetingBrowserLane(pipe: MeetingMicPipe(), sessionID: UUID().uuidString) { type, _ in events.append(type) }
             let local = coupled ? echo(reference, until: end) : speech(end - start, seed: 419)
@@ -250,7 +269,14 @@ enum MeetingBleedTests {
                 pushPCM(remote, reference[index..<next], at: index)
                 try audio.drain(binding: binding) { if $0 == "self" { output += $1.samples } }
             }
-            precondition(audio.observedCoupling == coupled && events == (coupled ? ["mic-prepare"] : []))
+            let expected = route != nil && coupled
+            precondition(audio.observedCoupling == expected && events == (expected ? ["mic-prepare"] : []),
+                         "Known outputs, including mixed routes, must prove coupling before preparation")
+            if route == mixed && coupled {
+                playback = Self.route(display, jack)
+                audio.pollPlayback()
+                precondition(!audio.observedCoupling, "Changing a source on the same outputs invalidates evidence")
+            }
             _ = audio.close(final: { if $0 == "self" { output += $1.samples } })
             precondition(output == local, "Keep microphone PCM exact while observing the connector")
         }
@@ -307,7 +333,7 @@ enum MeetingBleedTests {
             }
         }
         let gate = MeetingBleedGate()
-        gate.setRoute(42, confirmedAt: epoch)
+        gate.setRoute(builtInRoute, confirmedAt: epoch)
         gate.reference(reference, at: epoch)
         for i in 0..<4 {
             let pcm = Array(mic[i * size..<(i + 1) * size])
@@ -423,8 +449,8 @@ enum MeetingBleedTests {
         echo.replaceSubrange(echo.count - size..<echo.count, with: speech(size, seed: 419))
         for stopOnChange in [false, true] {
             let mic = try MeetingSource(format), remote = try MeetingSource(format)
-            var output: AudioObjectID?, now = AVAudioTime.seconds(forHostTime: host), samples: [Int16]?
-            let audio = MeetingAudio(mic: mic, remote: remote, speakerOutput: { output }, monotonicNow: { now })
+            var output: MeetingPlaybackRoute?, now = AVAudioTime.seconds(forHostTime: host), samples: [Int16]?
+            let audio = MeetingAudio(mic: mic, remote: remote, playbackOutput: { output }, monotonicNow: { now })
             func emit(_ lane: String, _ stretch: MeetingStretch) {
                 if lane == "self" { precondition(samples == nil); samples = stretch.samples }
             }
@@ -436,7 +462,7 @@ enum MeetingBleedTests {
             push(start, transition - 5 * size)
             try audio.drain(emit)
             push(transition - 5 * size, transition)
-            output = 42 // Headphones unplugged after both inboxes filled, but before drain or Stop.
+            output = builtInRoute // Headphones unplugged after both inboxes filled, but before drain or Stop.
             now = AVAudioTime.seconds(forHostTime: host + AVAudioTime.hostTime(forSeconds: Double(transition) / 16_000))
             if !stopOnChange {
                 try audio.drain(emit)
@@ -517,7 +543,7 @@ enum MeetingBleedTests {
         for stop in [false, true] {
             let converter = FailingConverter(from: format, to: format)!
             let mic = try MeetingSource(format), remote = try MeetingSource(format, converter: converter)
-            let audio = MeetingAudio(mic: mic, remote: remote, speakerOutput: { 42 }, monotonicNow: { epoch })
+            let audio = MeetingAudio(mic: mic, remote: remote, playbackOutput: { builtInRoute }, monotonicNow: { epoch })
             pushPCM(remote, reference[...], at: 0)
             pushPCM(mic, local[...], at: start)
             try audio.drain { _, _ in preconditionFailure("Both stretches still pending") }

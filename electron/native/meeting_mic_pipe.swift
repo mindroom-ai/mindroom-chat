@@ -32,10 +32,13 @@ struct MeetingMicReader {
                 let generation = UUID(uuid: raw.loadUnaligned(as: uuid_t.self))
                 let time = Double(bitPattern: raw.loadUnaligned(fromByteOffset: 16, as: UInt64.self).littleEndian)
                 guard time.isFinite, time > 0 else { return nil }
-                let samples = (0..<count).map { index in
-                    Float(bitPattern: raw.loadUnaligned(fromByteOffset: 32 + index * 4, as: UInt32.self).littleEndian)
+                var samples = [Float]()
+                samples.reserveCapacity(count)
+                for index in 0..<count {
+                    let sample = Float(bitPattern: raw.loadUnaligned(fromByteOffset: 32 + index * 4, as: UInt32.self).littleEndian)
+                    guard sample.isFinite else { return nil }
+                    samples.append(max(-1, min(1, sample)))
                 }
-                guard samples.allSatisfy({ $0.isFinite && (-1...1).contains($0) }) else { return nil }
                 return MeetingMicPacket(generation: generation, continuousTime: time, rate: rate, samples: samples)
             }
             if let packet { packets.append(packet) }

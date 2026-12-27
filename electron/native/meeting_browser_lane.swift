@@ -45,20 +45,20 @@ final class MeetingBrowserLane {
         switch phase {
         case .idle:
             guard let binding, let route, lastAttempt == nil, audio.nativeMicRunning,
-                  route.kind == .speaker || (route.kind == .observe && audio.observedCoupling) else { return }
+                  route.confirmedSpeaker || audio.observedCoupling else { return }
             let producer = Producer(binding: binding, route: route)
             lastAttempt = (binding, route)
             phase = .preparing(producer, now + 1.5)
             emit("mic-prepare", producer)
         case .preparing(let producer, let deadline):
             if producer.route != route || producer.binding != binding || now >= deadline { revoke(waitForClose: false) }
-        case .open(let producer, let deadline):
+        case .open(let producer, _):
             let sameInput = producer.binding == binding
-            if !sameInput || producer.route != route || now >= deadline {
+            if !sameInput || producer.route != route {
                 if !audio.nativeMicRunning {
-                    // An output change does not invalidate the old input or its queued PCM.
-                    if sameInput { try drain(into: audio, cutoff: now, emitAudio) }
-                    if sameInput && producer.route != route {
+                    if sameInput {
+                        // An output change does not invalidate the old input or its queued PCM.
+                        try drain(into: audio, cutoff: now, emitAudio)
                         // Retain only admitted PCM for the reverse handoff or Stop while closing.
                         audio.mic?.inbox.seal(discard: false)
                     } else {
@@ -172,7 +172,10 @@ final class MeetingBrowserLane {
                 phase = .open(producer, now + 0.5)
             }
             if cutoff == nil {
-                if batch.ended { finishAndRevoke(audio, now: now, emitAudio) }
+                // A delayed main loop may still have fresh, valid PCM waiting in the bounded pipe.
+                if case .open(_, let deadline) = phase, batch.ended || now >= deadline {
+                    finishAndRevoke(audio, now: now, emitAudio)
+                }
                 return
             }
             if remaining <= 0 || batch.ended || timeline.reached(limit) { return }

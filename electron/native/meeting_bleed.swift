@@ -1,50 +1,51 @@
 import CoreAudio
 import Foundation
 
-enum MeetingSpeakerRoute {
-    static func isLoudspeaker(transport: UInt32?, sources: [UInt32]?, streamCount: Int?) -> Bool {
-        // Require exactly one selected output data source: 'ispk', not 'hdpn'.
-        transport == kAudioDeviceTransportTypeBuiltIn && sources == [0x6973706b] && streamCount == 1
-    }
-}
-
 struct MeetingPlaybackRoute: Equatable {
-    let id: AudioObjectID
-    let transport: UInt32?
-    let sources: [UInt32]?
-    let streams: Int?
-    let jack: UInt32?
+    struct Output: Equatable {
+        let id: AudioObjectID
+        let transport: UInt32
+        let sources: [UInt32]?
+        let streams: [AudioObjectID]
+        let jack: UInt32?
 
-    enum Kind { case speaker, observe }
-
-    var kind: Kind {
-        // A headphone jack or an unidentified display connector can feed either speakers or headphones.
-        guard jack != 1, sources == [0x6973706b], streams == 1 else { return .observe } // 'ispk'
-        switch transport {
-        case kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort:
-            return .speaker
-        default: return .observe
+        init(id: AudioObjectID, transport: UInt32, sources: [UInt32]?, streams: [AudioObjectID], jack: UInt32? = nil) {
+            self.id = id
+            self.transport = transport
+            self.sources = sources?.sorted()
+            self.streams = streams.sorted()
+            self.jack = jack
         }
     }
 
-    init(id: AudioObjectID, transport: UInt32?, sources: [UInt32]?, streams: Int?, jack: UInt32? = nil) {
-        self.id = id
-        self.transport = transport
-        self.sources = sources
-        self.streams = streams
-        self.jack = jack
+    private let outputs: [Output]
+
+    var confirmedSpeaker: Bool {
+        // Mixed routes and unidentified connectors need acoustic evidence, not guesses.
+        guard outputs.count == 1, let output = outputs.first, output.jack != 1,
+              output.sources == [0x6973706b], output.streams.count == 1 else { return false } // 'ispk'
+        switch output.transport {
+        case kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return true
+        default: return false
+        }
     }
 
-    init?(scope: [AudioObjectID], read: (AudioObjectID) -> [AudioObjectID]?, describe: (AudioObjectID) -> Self?) {
-        var output: AudioObjectID?
+    var builtInSpeaker: Bool { outputs.first?.transport == kAudioDeviceTransportTypeBuiltIn && confirmedSpeaker }
+
+    init?(scope: [AudioObjectID], read: (AudioObjectID) -> [AudioObjectID]?, describe: (AudioObjectID) -> Output?) {
+        var ids = Set<AudioObjectID>()
         for process in scope {
             guard let devices = read(process) else { return nil }
-            if devices.isEmpty { continue }
-            guard devices.count == 1, let id = devices.first, id != 0, output == nil || id == output else { return nil }
-            output = id
+            ids.formUnion(devices)
         }
-        guard let route = output.flatMap(describe) else { return nil }
-        self = route
+        guard !ids.isEmpty, !ids.contains(0) else { return nil }
+        var outputs = [Output]()
+        for id in ids.sorted() {
+            guard let output = describe(id), output.id == id, output.transport != 0,
+                  !output.streams.isEmpty, !output.streams.contains(0) else { return nil }
+            outputs.append(output)
+        }
+        self.outputs = outputs
     }
 }
 
@@ -65,7 +66,7 @@ final class MeetingBleedGate {
     private var remoteEnd: Double?
     private var written = 0
     private var micEnd: Double?
-    private var route: (output: AudioObjectID, activatedAt: Double)?
+    private var route: (outputs: MeetingPlaybackRoute, activatedAt: Double)?
     private var lag = 0, gain = 0.0, hits = 0
     private var lastMatch = 0.0
     private(set) var couplingConfirmed = false
@@ -73,8 +74,8 @@ final class MeetingBleedGate {
     private var lowRef = [Double](repeating: 0, count: bins + maxLag / step)
     private var scores = [Double](repeating: 0, count: 1 + maxLag / step)
 
-    func setRoute(_ next: AudioObjectID?, confirmedAt hostTime: Double) {
-        guard route?.output != next else { return }
+    func setRoute(_ next: MeetingPlaybackRoute?, confirmedAt hostTime: Double) {
+        guard route?.outputs != next else { return }
         route = next.map { ($0, hostTime) }
         couplingConfirmed = false
         resetReference()
