@@ -17,7 +17,7 @@ const HELPER = '@mindroom_helper:example.org';
 const CODER = '@mindroom_coder:example.org';
 const QUIET = '@mindroom_quiet:example.org';
 
-const binding = vi.hoisted(() => ({ value: true as boolean | undefined }));
+const binding = vi.hoisted((): { value: boolean | undefined } => ({ value: true }));
 vi.mock('./useAgentServers', () => ({
   useOpenIdBindingState: () =>
     binding.value === undefined ? 'pending' : binding.value ? 'bound' : 'unbound',
