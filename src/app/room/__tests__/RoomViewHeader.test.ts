@@ -382,14 +382,15 @@ const renderHeader = async (
       React.createElement(
         Provider,
         { store },
-        React.createElement(DestinationTestProvider, {
-          navigate: navigateSpy,
-          children: React.createElement(RoomViewHeader, {
+        React.createElement(
+          DestinationTestProvider,
+          { navigate: navigateSpy },
+          React.createElement(RoomViewHeader, {
             hasMindroomAgents: true,
             joinRequestCount,
             ...headerProps,
-          }),
-        })
+          })
+        )
       )
     );
   });

@@ -1,7 +1,10 @@
 import { useMemo, type ReactNode } from 'react';
 import { useStore } from 'jotai';
 import { useLocation, useNavigate, useNavigationType, type To } from 'react-router-dom';
-import { useDestinationDispatch, type DestinationDispatchEnvironment } from '../../shell/destinationDispatch';
+import {
+  useDestinationDispatch,
+  type DestinationDispatchEnvironment,
+} from '../../shell/destinationDispatch';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import { DestinationNavigatorContext } from '../destinationContext';
 import { openRoomDestinationDialog } from '../roomDestinationDialogs';
@@ -15,7 +18,7 @@ export function DestinationTestProvider({
   navigate,
   router,
 }: {
-  children: ReactNode;
+  children?: ReactNode;
   navigate?: (path: string) => void;
   router?: RouterEnvironment;
 }) {
