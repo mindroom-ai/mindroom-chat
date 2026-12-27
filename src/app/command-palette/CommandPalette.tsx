@@ -487,7 +487,7 @@ export function CommandPalette({
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
   const bridging =
-    pin && recall?.ready === false && !visibleItems.length && !!previousSections.length;
+    pin && !waited && recall?.ready === false && !visibleItems.length && !!previousSections.length;
   const displayedSections = bridging ? previousSections : visibleSections;
   const rowIds = visibleItems.map((item) => item.id);
   const selectedIndex = !pin
@@ -861,7 +861,7 @@ export function CommandPalette({
           </span>
         </div>
         <span role="status" aria-live="polite">
-          {getResultCountLabel(visibleSections, t)}
+          {getResultCountLabel(displayedSections, t)}
         </span>
       </div>
     </div>

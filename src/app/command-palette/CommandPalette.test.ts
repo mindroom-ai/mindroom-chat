@@ -2681,31 +2681,52 @@ it('still adds a late server hit to Messages below a selected history title', as
 });
 
 it('keeps downloaded rows visible but inactive until the next query answers', async () => {
-  const first = { ...downloadedHit(1), snippet: 'Paint the crimson spark' };
-  const next = { ...downloadedHit(2), snippet: 'Paint the blue sprocket' };
-  const history = paletteHistory([], [first, next]);
-  let answered = false;
-  const props = {
-    useRecall: (...args: Parameters<typeof history>) =>
-      answered ? history(...args) : { items: [], ready: false, busy: true },
-    initialTab: 'messages' as const,
-  };
-  setMessages({ status: 'loading' });
-  const view = renderPalette(props);
-  answered = true;
-  await type(view, 'crimson spark');
-  expect(optionIds(view)).toEqual([first.id]);
-  answered = false;
-  await type(view, 'blue sprock');
-  expect(optionIds(view)).toEqual([first.id]);
-  expect(selectedId(view)).toBeUndefined();
-  await press(view, 'Enter');
-  const stale = view.root.findByProps({ role: 'option', 'data-item-id': first.id });
-  await act(async () => stale.props.onClick());
-  expect(first.openRecall).not.toHaveBeenCalled();
-  answered = true;
-  await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)).toEqual([next.id]);
-  await press(view, 'Enter');
-  expect(next.openRecall).toHaveBeenCalledOnce();
+  vi.useFakeTimers();
+  try {
+    const first = { ...downloadedHit(1), snippet: 'Paint the crimson spark' };
+    const next = { ...downloadedHit(2), snippet: 'Paint the blue sprocket' };
+    const history = paletteHistory([], [first, next]);
+    let answered = false;
+    const props = {
+      useRecall: (...args: Parameters<typeof history>) =>
+        answered ? history(...args) : { items: [], ready: false, busy: true },
+      initialTab: 'messages' as const,
+    };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    answered = true;
+    await type(view, 'crimson spark');
+    const countLabel = () =>
+      textOf(view.root.findByProps({ role: 'status', 'aria-live': 'polite' }));
+    expect(optionIds(view)).toEqual([first.id]);
+    expect(countLabel()).toBe('1 result');
+    answered = false;
+    await type(view, 'blue sprock');
+    expect(optionIds(view)).toEqual([first.id]);
+    expect.soft(countLabel()).toBe('1 result');
+    expect(selectedId(view)).toBeUndefined();
+    await press(view, 'Enter');
+    const stale = view.root.findByProps({ role: 'option', 'data-item-id': first.id });
+    await act(async () => stale.props.onClick());
+    expect(first.openRecall).not.toHaveBeenCalled();
+    answered = true;
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([next.id]);
+    await press(view, 'Enter');
+    expect(next.openRecall).toHaveBeenCalledOnce();
+
+    answered = false;
+    await type(view, 'copper lantern');
+    expect(optionIds(view)).toEqual([next.id]);
+    await act(async () => vi.advanceTimersByTimeAsync(599));
+    expect(optionIds(view)).toEqual([next.id]);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect.soft(optionIds(view)).toEqual([]);
+    expect(selectedId(view)).toBeUndefined();
+    expect(countLabel()).toBe('No results');
+    await press(view, 'Enter');
+    expect(next.openRecall).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
