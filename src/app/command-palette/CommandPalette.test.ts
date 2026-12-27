@@ -2379,7 +2379,7 @@ it('waits for the server before showing a weak indexed title and opens the whole
   expect(reply.onSelect).toHaveBeenCalledOnce();
 });
 
-it.each(['arrow', 'hover'])(
+it.each(['arrow', 'hover'] as const)(
   'keeps shown rows in place when history arrives after %s',
   async (method) => {
     const title = historyTitle(1, 'Cam conf sheet');
@@ -2434,7 +2434,7 @@ it.each([
   }
 );
 
-it.each(['arrow', 'hover'])(
+it.each(['arrow', 'hover'] as const)(
   'keeps a whole-phrase title above See all results after %s',
   async (method) => {
     const title = historyTitle(1, 'Camera configurations');
@@ -2560,7 +2560,9 @@ it.each([
       setMessages({ status: 'loading' });
       const view = renderPalette(props);
       await type(view, 'camera configuration');
-      await act(async () => vi.advanceTimersByTimeAsync(600));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
       const before = optionIds(view);
       expect(before).toEqual(
         promoted ? [reply.id, 'search-page', title.id] : [reply.id, 'search-page']
@@ -2579,3 +2581,28 @@ it.each([
     }
   }
 );
+
+it('still adds a late server hit to Messages below a selected history title', async () => {
+  vi.useFakeTimers();
+  try {
+    const title = historyTitle(1, 'Cam conf sheet');
+    const reply = { ...downloadedHit(1), snippet: 'Camera is waiting for configuration' };
+    const late = { ...messageHit(2), snippet: 'Configuration of the camera' };
+    const props = { useRecall: paletteHistory([title], [reply]) };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'camera configuration');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(optionIds(view)).toEqual([title.id, reply.id]);
+    await chooseHistoryRow(view, title.id, 'hover');
+
+    setMessages({ status: 'done', items: [late] });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([title.id, reply.id, late.id, 'search-page']);
+    expect(selectedId(view)).toBe(title.id);
+  } finally {
+    vi.useRealTimers();
+  }
+});
