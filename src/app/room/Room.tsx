@@ -1163,14 +1163,14 @@ function RoomContent() {
   );
 
   const showCanvas = useCallback(
-    (event: MatrixEvent, filled = false, local = false) =>
+    (event: MatrixEvent, filled = false, mode: PanelMode = 'presentation') =>
       request(
         'canvas',
         () => {
           setShownCanvas({ event, conversation });
           setLayout('canvas', filled ? 'filled' : 'beside');
         },
-        local ? 'local' : 'presentation'
+        mode
       ),
     [conversation, request, setLayout]
   );

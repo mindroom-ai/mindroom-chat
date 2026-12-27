@@ -86,7 +86,7 @@ type RoomDestinations = {
     openId?: string;
     pending?: boolean;
     loadContext: string;
-    show: (event: MatrixEvent, filled?: boolean, local?: boolean) => void;
+    show: (event: MatrixEvent, filled?: boolean, mode?: PanelMode) => void;
   };
 };
 
@@ -172,7 +172,7 @@ export function useRoomDestinations({
           !controlling &&
           validCanvas(event, intent.localCanvasId)
         )
-          canvas.show(event, false, true);
+          canvas.show(event, false, 'local');
       } else if (event) destinations.open({ ...intent, canvasEvent: event });
       else store.set(destinationNoticeAtom, 'unavailable');
     }
