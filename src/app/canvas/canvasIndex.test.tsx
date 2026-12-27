@@ -7,14 +7,17 @@ import { EventEmitter } from 'events';
 import { createRoot } from 'react-dom/client';
 import {
   ClientEvent,
+  KnownMembership,
   MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
+  RoomMember,
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
+import { readChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { createSessionId } from '../matrix/session/sessions';
 import {
   loadCanvasEvent,
@@ -141,6 +144,8 @@ const fixture = (): Fixture => {
   const room = {
     roomId: ROOM_ID,
     getMember: (userId: string) => ({ userId, membership: 'join' }),
+    membersLoaded: () => true,
+    loadMembersIfNeeded: async () => false,
     getLiveTimeline: () => ({ getEvents: () => timeline }),
     getThreads: () => [],
     findEventById: (id: string) => timeline.find((event) => event.getId() === id),
@@ -823,6 +828,7 @@ describe('useOpenCanvasById', () => {
     conversation = 'thread A'
   ) => {
     const opener: { open?: (canvasId: string) => void } = {};
+    const resolved = vi.fn<(event: MatrixEvent | undefined) => void>();
     function Probe({
       conversation: shown,
       onActivate,
@@ -831,6 +837,7 @@ describe('useOpenCanvasById', () => {
       onActivate: typeof activate;
     }) {
       const openCanvas = useOpenCanvasById(mx, room, shown, (event) => {
+        resolved(event);
         if (event) onActivate(event);
       });
       opener.open = (canvasId) => openCanvas(canvasId, undefined);
@@ -840,6 +847,7 @@ describe('useOpenCanvasById', () => {
     act(() => root.render(<Probe conversation={conversation} onActivate={activate} />));
     return {
       open: (canvasId: string) => act(async () => opener.open!(canvasId)),
+      resolved,
       show: (next: string, onActivate = activate) =>
         act(async () => {
           root.render(<Probe conversation={next} onActivate={onActivate} />);
@@ -869,6 +877,66 @@ describe('useOpenCanvasById', () => {
     expect(activate).toHaveBeenCalledWith(canvas);
     opener.unmount();
   });
+
+  it.each(['loaded', 'fetched', 'departed', 'failed', 'disabled', 'invalid', 'left'] as const)(
+    'settles an explicitly chosen Canvas once against its sender membership: %s',
+    async (scenario) => {
+      const { mx, room, timeline, relations } = fixture();
+      const canvas = request(scenario === 'invalid' ? { extra: { version: 0 } } : {});
+      const sender = new RoomMember(ROOM_ID, AGENT);
+      sender.membership = KnownMembership.Leave;
+      let senderKnown = scenario === 'left';
+      const getMember = room.getMember.bind(room);
+      vi.spyOn(room, 'getMember').mockImplementation((id) =>
+        id === AGENT ? (senderKnown ? sender : null) : getMember(id)
+      );
+      vi.spyOn(room, 'membersLoaded').mockReturnValue(scenario === 'disabled');
+      let complete!: (fromServer: boolean) => void;
+      let fail!: (error: Error) => void;
+      const load = vi.spyOn(room, 'loadMembersIfNeeded').mockReturnValue(
+        new Promise((resolve, reject) => {
+          complete = resolve;
+          fail = reject;
+        })
+      );
+      const fetch = scenario === 'fetched' ? deferredRelations(relations) : undefined;
+      if (!fetch) timeline.push(canvas);
+      const activate = vi.fn();
+      const opener = mountOpener(mx, room, (event) => {
+        if (readChatUiAction(event, VIEWER, room)?.action === 'show_canvas') activate(event);
+      });
+      try {
+        await opener.open('$canvas');
+        if (fetch) {
+          expect(load).not.toHaveBeenCalled();
+          await act(async () => fetch[0]!({ originalEvent: canvas, events: [] }));
+        } else expect(relations).not.toHaveBeenCalled();
+        if (scenario === 'disabled' || scenario === 'invalid' || scenario === 'left') {
+          expect(load).not.toHaveBeenCalled();
+          expect(opener.resolved).toHaveBeenCalledOnce();
+        } else {
+          expect(opener.resolved).not.toHaveBeenCalled();
+          expect(load).toHaveBeenCalledOnce();
+          if (scenario === 'departed') await opener.show('thread B');
+          if (scenario === 'failed') {
+            await act(async () => fail(new Error('M_FORBIDDEN')));
+            expect(opener.resolved).toHaveBeenCalledExactlyOnceWith(undefined);
+          } else {
+            senderKnown = true;
+            sender.membership = KnownMembership.Join;
+            // False means that the list came from the SDK cache, not that loading failed.
+            await act(async () => complete(false));
+            if (scenario === 'departed') expect(opener.resolved).not.toHaveBeenCalled();
+            else expect(activate).toHaveBeenCalledExactlyOnceWith(canvas);
+          }
+        }
+        if (scenario !== 'loaded' && scenario !== 'fetched')
+          expect(activate).not.toHaveBeenCalled();
+      } finally {
+        opener.unmount();
+      }
+    }
+  );
 
   it('opens nothing and throws nothing when the request was deleted', async () => {
     const { mx, room, relations } = fixture();
