@@ -438,13 +438,10 @@ export function CommandPalette({
       !cursor.interacted || (!snapshot.settled && !(messagesFirst && orders.threads?.length))
     );
     for (const { id } of items) listed.add(id);
-    const relatedReady = complete && (tab !== 'all' || people.status !== 'loading');
-    const related = hold(
-      'related',
-      relatedReady ? extra.filter((item) => isRelated(item) && !listed.has(item.id)) : [],
-      tab === 'all' ? 3 : 20
-    );
-    const nothingElse = relatedReady && !related.length;
+    const relatedCandidates = complete
+      ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
+      : [];
+    const nothingElse = complete && !relatedCandidates.length;
     const notes = messageNotes(messages, parsed, recall, items.length, nothingElse, t);
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
       messagesFirst =
@@ -470,6 +467,11 @@ export function CommandPalette({
     if (messagesFirst) sections.unshift(messageSection);
     else sections.push(messageSection);
     if (directory && frozen) sections.push(directory);
+    const related = hold(
+      'related',
+      tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [],
+      tab === 'all' ? 3 : 20
+    );
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
     return sections;

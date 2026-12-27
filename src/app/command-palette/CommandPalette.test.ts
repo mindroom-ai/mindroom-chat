@@ -2097,15 +2097,10 @@ it.each(['messages', 'all'] as const)(
     const view = renderPalette(props);
     await type(view, 'walrus');
     const notes = () => view.root.findAllByProps({ 'data-note': 'messages-note' }).map(textOf);
-    const empty = ['No results found for “walrus”'];
-    expect(notes()).toEqual(initialTab === 'all' ? [] : empty);
-    setPeople({ status: 'done' });
-    await act(async () => view.update(paletteElement(props)));
-    expect(notes()).toEqual(empty);
+    expect(notes()).toEqual(['No results found for “walrus”']);
     const find = () =>
       act(async () => view.update(paletteElement({ ...props, useRecall: () => ({ items }) })));
     // All shows Related only once the people search has answered.
-    setPeople({ status: 'loading' });
     await find();
     expect(notes()).toEqual([]);
     setPeople({ status: 'done' });
