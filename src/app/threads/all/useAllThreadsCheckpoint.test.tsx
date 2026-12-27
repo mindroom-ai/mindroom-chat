@@ -6834,6 +6834,42 @@ it.each(['list', 'group', 'columns'] as const)(
   }
 );
 
+it.each([
+  ['ios', undefined, true],
+  ['ios', { kind: 'olderThan', days: 14 }, false],
+  ['web', { kind: 'within', days: 14 }, false],
+  ['android', { kind: 'within', days: 14 }, false],
+] as const)('filters provisional Space cards on %s with Time %j', async (platform, time, early) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(platform !== 'web');
+  stubResizeObserver();
+  const { room, space, store, wrapper } = coldVisit();
+  const now = Date.now();
+  const live = [
+    liveBench(room, '$recent', 'Recent orchard notes', now),
+    liveBench(room, '$old', 'Old orchard notes', now - 20 * DAY_MS),
+  ];
+  store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+    ...snapshot,
+    entries: new Map(live.map((entry) => [entry.key, entry])),
+  }));
+  if (time) {
+    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+      ...createDefaultThreadFilterState(),
+      time,
+    });
+  }
+  const pending = deferred<Awaited<ReturnType<typeof loadAllThreadsCheckpoint>>>();
+  const load = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockReturnValue(pending.promise);
+  const { container } = render(<AllThreadsView scope={{ kind: 'space', space }} />, { wrapper });
+  await waitFor(() => expect(load).toHaveBeenCalled());
+  expect.soft(!!screen.queryByText('Recent orchard notes')).toBe(early);
+  expect(screen.queryByText('Old orchard notes')).toBeNull();
+  expect(!!container.querySelector('[data-space-threads-loading]')).toBe(!early);
+});
+
 it.each(['group', 'columns'] as const)(
   'keeps Space %s pending while all provisional cards are folded',
   async (layout) => {

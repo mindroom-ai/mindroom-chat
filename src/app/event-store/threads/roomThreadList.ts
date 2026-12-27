@@ -152,7 +152,7 @@ type ListConsumer = {
 };
 
 type RoomThreadListLoad = {
-  consumers: Map<symbol, ListConsumer>;
+  consumers: Set<ListConsumer>;
   promise: Promise<void>;
   wake: () => void;
   pageWait?: AbortController;
@@ -332,23 +332,22 @@ const loadRoomThreadsOnce = async (
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
     const allThreadsLiveTimeline = getAllThreadsLiveTimeline(room);
-    let savePageActivity: (() => void) | undefined;
+    // Undefined means the callback didn't run; null means it reported an unusable page.
+    let pendingPageActivity: number | null | undefined;
     const onThreadListPage = (roots: readonly Partial<IEvent>[], limit: number) => {
-      const activity = fullPageActivity(roots, limit);
-      savePageActivity = () => {
-        if (!allThreadsLiveTimeline) return;
-        if (activity === undefined) lastFullPageActivity.delete(allThreadsLiveTimeline);
-        else lastFullPageActivity.set(allThreadsLiveTimeline, activity);
-      };
+      pendingPageActivity = fullPageActivity(roots, limit) ?? null;
     };
     const pageArrived = () => {
-      savePageActivity?.();
-      savePageActivity = undefined;
+      if (allThreadsLiveTimeline && pendingPageActivity !== undefined) {
+        if (pendingPageActivity === null) lastFullPageActivity.delete(allThreadsLiveTimeline);
+        else lastFullPageActivity.set(allThreadsLiveTimeline, pendingPageActivity);
+      }
+      pendingPageActivity = undefined;
       recordListPage(room);
     };
     while (!resume || !roomThreadListHasFirstPage(room)) {
       try {
-        savePageActivity = undefined;
+        pendingPageActivity = undefined;
         await room.fetchRoomThreads(onThreadListPage);
         pageArrived();
         break;
@@ -382,7 +381,7 @@ const loadRoomThreadsOnce = async (
       try {
         load.paging = true;
         try {
-          savePageActivity = undefined;
+          pendingPageActivity = undefined;
           hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
             backwards: true,
             onThreadListPage,
@@ -418,7 +417,7 @@ export const loadRoomThreads = (
 
   let load = roomThreadListLoads.get(room);
   if (!load) {
-    const consumers = new Map<symbol, ListConsumer>();
+    const consumers = new Set<ListConsumer>();
     const retry = createThreadListRetry(room, () => consumers.size > 0);
     const activeLoad: RoomThreadListLoad = {
       consumers,
@@ -431,16 +430,15 @@ export const loadRoomThreads = (
     roomThreadListLoads.set(room, activeLoad);
   }
 
-  const consumerId = Symbol('room-thread-list-consumer');
+  const consumer: ListConsumer = { progress: onProgress, cutoff };
   const removeConsumer = () => {
-    load.consumers.delete(consumerId);
+    load.consumers.delete(consumer);
     if (load.consumers.size === 0) {
       load.pageWait?.abort();
       load.wake();
     }
   };
-  const consumer: ListConsumer = { progress: onProgress, cutoff };
-  load.consumers.set(consumerId, consumer);
+  load.consumers.add(consumer);
   const wait =
     cutoff === undefined
       ? load.promise

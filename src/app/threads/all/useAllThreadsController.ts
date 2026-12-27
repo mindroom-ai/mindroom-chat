@@ -228,14 +228,18 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
           ),
     [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
   );
-  // Room scope can be applied to live cards without the catalogue. Other cold filters
-  // and sort orders may depend on history or encrypted evidence that is not loaded yet.
+  // Room scope and iOS recent ranges can filter live cards without the catalogue.
+  // Other cold filters and sort orders may depend on history or encrypted evidence not loaded yet.
   const showLiveWhileRestoring =
     !!space &&
     (visitedSpaces.has(space) ||
       (filterState.sortBy === 'lastReply' &&
         filterState.sortDirection === 'desc' &&
-        !hasActiveThreadFilters({ ...filterState, scope: {} })));
+        !hasActiveThreadFilters({
+          ...filterState,
+          scope: {},
+          time: nativeIOS && filterState.time?.kind === 'within' ? undefined : filterState.time,
+        })));
   const checkpoint = useAllThreadsCheckpoint({
     mx,
     roomById,

@@ -29,7 +29,7 @@ export function ThreadInfoPopover({
   threadCount,
   totalThreadCount,
   countPending,
-  hideCountTotal = false,
+  hideCountTotal,
   staleCleanup,
 }: {
   statusCounts?: StatusCounts;
