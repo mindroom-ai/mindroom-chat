@@ -240,7 +240,10 @@ export const discoverHttpPeer = async (
       parseHelloResponse,
       active,
       signal,
-      (hello) => hello.request_id === request.request_id && !refusedHttpEpochs(mx).has(hello.epoch),
+      // With no alternate candidate, let the check below fail fast for HTTPS fallback.
+      (hello) =>
+        hello.request_id === request.request_id &&
+        (active.length === 1 || !refusedHttpEpochs(mx).has(hello.epoch)),
       async () => {
         const preferred = first.length ? send(first) : undefined;
         if (preferred && remaining.length) await abortableDelay(250, signal);

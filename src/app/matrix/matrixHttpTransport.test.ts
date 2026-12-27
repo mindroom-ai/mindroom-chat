@@ -849,7 +849,8 @@ it('shares four FIFO slots across rooms and bots and removes an aborted waiter w
 it('rediscovers across carriers after a refusal without replaying a sent write or discarding a valid reply', async () => {
   vi.useFakeTimers();
   const replacement = 'NEW_DEVICE';
-  const t = setup(agent, true, [deviceId, replacement]);
+  const devices = [deviceId];
+  const t = setup(agent, true, devices);
   const other = t.carrierFor('!other:example.org');
   await Promise.all([t.carrier.discover(), other.discover()]);
   t.onHttp.mockImplementation(() => undefined);
@@ -879,17 +880,15 @@ it('rediscovers across carriers after a refusal without replaying a sent write o
   t.onHello.mockImplementation(({ request_id }) =>
     t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id })
   );
-  const unreachable = (pending: Promise<unknown>) =>
-    expect(pending).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-  const retiredOnly = Promise.all([
-    unreachable(t.carrierFor('!late:example.org').discover()),
-    unreachable(t.carrier.send(getPath)),
-  ]);
-  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS);
-  await retiredOnly;
-  expect(new Set(t.hellos.map(({ request_id }) => request_id)).size).toBe(5);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrierFor('!late:example.org').discover().catch(rejected);
+  void t.carrier.send(rewritePath, { method: 'POST', timeoutMs: HELLO_TIMEOUT_MS }).catch(rejected);
+  await vi.advanceTimersByTimeAsync(0); // Let discovery settle without moving the clock.
+  expect(rejected.mock.calls).toEqual(Array(2).fill([expect.any(MatrixHttpDiscoveryError)]));
+  expect(t.hellos).toHaveLength(5);
   expect(t.requests).toHaveLength(5);
 
+  devices.push(replacement);
   t.carrier.update({ scope: 'room', roomId, hintedDeviceIds: new Map([[agent, deviceId]]) });
   t.onHello.mockImplementation(({ request_id }, [device]) => {
     const epoch = device === deviceId ? P2_RESPONSE.epoch : staleEpoch;
