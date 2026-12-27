@@ -70,7 +70,7 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
   );
   const { result, rerender } = renderHook(
     (options: Options) => {
-      const dialog = useRoomDestinations({
+      const { dialog } = useRoomDestinations({
         room,
         threadId: THREAD,
         routedThreadId: THREAD,
@@ -244,7 +244,7 @@ it('unfolds passive Computer without toggling it or choosing another agent', () 
     makePending({ destination: 'room/panel/computer' }),
     { computerOpen: true }
   );
-  expect(requestPanel).toHaveBeenCalledWith('computer', expect.any(Function));
+  expect(requestPanel).toHaveBeenCalledWith('computer', expect.any(Function), 'presentation');
   expect(toggle).not.toHaveBeenCalled();
   expect(showComputer).not.toHaveBeenCalled();
 });

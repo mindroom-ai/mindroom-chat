@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
@@ -54,7 +54,7 @@ type RoomDestinations = {
   classic: boolean;
   powerLevels: IPowerLevels;
   panels: readonly DestinationPanel[];
-  request: (id: string, show: () => void) => void;
+  request: (id: string, show: () => void, kind: 'presentation') => void;
   showWorkflow?: () => void;
   computer: {
     agents: readonly ComputerAgent[];
@@ -71,7 +71,7 @@ type RoomDestinations = {
     firstId?: string;
     pending?: boolean;
     loadContext: string;
-    show: (event: MatrixEvent, filled?: boolean) => void;
+    show: (event: MatrixEvent, filled?: boolean, local?: boolean) => void;
   };
 };
 
@@ -105,8 +105,6 @@ export function useRoomDestinations({
   const canInvite = useRoomInviteAllowed(room, ownUserId, powerLevels);
   const subRoom = useNewSubRoomAvailability(room);
   const pinCount = usePinnedEventIds(room).length;
-  const needsAgent = (id: string) =>
-    id === 'room/dialog/triggers' || id === 'room/dialog/schedules';
 
   const panelFor = (id: string) =>
     panels.find(({ destination }) => 'id' in destination && destination.id === id);
@@ -122,12 +120,25 @@ export function useRoomDestinations({
     return matches.length === 1 ? matches[0] : undefined;
   };
   const canvasId = (target: ResolvedDestination) => target.params.eventId ?? canvas.firstId;
+  const validCanvas = (event: MatrixEvent, id: string) => {
+    const action = readChatUiAction(event, ownUserId, room);
+    return event.getId() === id && action?.action === 'show_canvas' && action.threadId === threadId;
+  };
   const loadCanvas = useOpenCanvasById(
     mx,
     room,
     canvas.loadContext,
-    (event, intent: DestinationRequest) => {
-      if (event) destinations.open({ ...intent, canvasEvent: event });
+    (event, intent: DestinationRequest | { localCanvasId: string }) => {
+      if ('localCanvasId' in intent) {
+        if (
+          event &&
+          canvas.enabled &&
+          !canvas.inCall &&
+          !controlling &&
+          validCanvas(event, intent.localCanvasId)
+        )
+          canvas.show(event, false, true);
+      } else if (event) destinations.open({ ...intent, canvasEvent: event });
       else store.set(destinationNoticeAtom, 'unavailable');
     }
   );
@@ -138,15 +149,7 @@ export function useRoomDestinations({
     if (id === 'room/panel/canvas') {
       const eventId = canvasId(target);
       if (!canvas.enabled || canvas.inCall || !eventId) return 'unavailable';
-      if (intent.canvasEvent) {
-        const action = readChatUiAction(intent.canvasEvent, ownUserId, room);
-        if (
-          intent.canvasEvent.getId() !== eventId ||
-          action?.action !== 'show_canvas' ||
-          action.threadId !== threadId
-        )
-          return 'unavailable';
-      }
+      if (intent.canvasEvent && !validCanvas(intent.canvasEvent, eventId)) return 'unavailable';
     }
     if (id === 'room/panel/workflow' && !showWorkflow) return 'unavailable';
     if (id === 'room/panel/subagents') {
@@ -175,8 +178,8 @@ export function useRoomDestinations({
       case 'room/panel/computer': {
         const agent = findComputer(target, intent);
         if (intent.initiator !== 'agent' && !target.params.agent) {
-          request('computer', computer.open ? () => undefined : computer.toggle);
-        } else if (agent) request('computer', () => computer.show(agent.userId));
+          request('computer', computer.open ? () => undefined : computer.toggle, 'presentation');
+        } else if (agent) request('computer', () => computer.show(agent.userId), 'presentation');
         return;
       }
       case 'room/panel/canvas': {
@@ -190,7 +193,7 @@ export function useRoomDestinations({
         return;
       default: {
         const panel = panelFor(id);
-        if (panel?.show) request(panel.id, panel.show);
+        if (panel?.show) request(panel.id, panel.show, 'presentation');
         else store.set(destinationNoticeAtom, 'unavailable');
       }
     }
@@ -247,5 +250,9 @@ export function useRoomDestinations({
     if (denial) store.set(destinationNoticeAtom, denial);
     else handlers.current.open(destination, request);
   }, [destinations, handlers, pending, room, ownUserId, routeReady, store, threadId, waiting]);
-  return dialog;
+  const openCanvas = useCallback(
+    (id: string) => loadCanvas(id, { localCanvasId: id }),
+    [loadCanvas]
+  );
+  return { dialog, openCanvas };
 }

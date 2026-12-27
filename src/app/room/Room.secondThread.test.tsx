@@ -32,6 +32,10 @@ import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
+import { useDestinationNavigator } from '../navigation/destinationContext';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 
@@ -71,6 +75,7 @@ const { mx, room, state } = vi.hoisted(() => {
     },
     room: {
       roomId: '!r',
+      name: 'Room',
       getMyMembership: (): 'join' | 'leave' => 'join',
       isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
@@ -251,7 +256,14 @@ vi.mock('../timeline/RoomMessageAnnouncer', () => ({
 }));
 vi.mock('../threads/fork/ThreadForkDivider', () => ({ useThreadTitle: () => 'Paper notes' }));
 vi.mock('../members/MembersDrawer', () => ({
-  MembersDrawer: () => <aside>{state.inMembers}</aside>,
+  MembersDrawer: ({ onClose }: { onClose: () => void }) => (
+    <aside>
+      <button type="button" onClick={onClose}>
+        Close Members
+      </button>
+      {state.inMembers}
+    </aside>
+  ),
 }));
 vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
@@ -280,8 +292,11 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => activeClient,
   useOptionalMatrixClient: () => activeClient,
 }));
+vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set<string>() }));
+vi.mock('../event-store/threads/useThreadPinning', () => ({ usePinnedEventIds: () => [] }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
   usePowerLevels: () => ({}),
 }));
@@ -350,6 +365,17 @@ const setMembersPreferences = (open: boolean) => {
   });
 };
 
+function PanelDestinationLink({ panel }: { panel: string }) {
+  const { openHref } = useDestinationNavigator();
+  return (
+    <OpenDestinationLinkContext value={{ open: openHref }}>
+      <CheckedMessageLink href={`mindroom://ui/room/panel/${panel}`}>
+        Open side panel
+      </CheckedMessageLink>
+    </OpenDestinationLinkContext>
+  );
+}
+
 let rerenderRoom: (() => Promise<void>) | undefined;
 let size = ScreenSize.Desktop;
 const renderRoom = async (thread?: string, screenSize: ScreenSize = ScreenSize.Desktop) => {
@@ -358,7 +384,9 @@ const renderRoom = async (thread?: string, screenSize: ScreenSize = ScreenSize.D
   const { Room } = await import('./Room');
   const ui = () => (
     <ScreenSizeProvider value={size}>
-      <Room />
+      <DestinationTestProvider>
+        <Room />
+      </DestinationTestProvider>
     </ScreenSizeProvider>
   );
   const { rerender } = await act(async () => render(ui()));
@@ -460,6 +488,78 @@ describe('the second thread beside the open one', () => {
     expect(panel()).toBeNull();
     expect(state.view?.shownPanel).toBe('members');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
+  });
+
+  it('dismisses linked Members without saving an opening', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom();
+    expect(state.view?.shownPanel).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('members');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+    expect(state.view?.shownPanel).toBeUndefined();
+
+    state.pathname = '/home/!r/$event';
+    await rerenderRoom?.();
+    state.pathname = '/home/!r';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBeUndefined();
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
+  });
+
+  it('leaves saved Members unchanged when a linked panel takes its place', async () => {
+    setMembersPreferences(true);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    state.inView = <PanelDestinationLink panel="plugin/test-board/threads" />;
+    await renderRoom();
+    expect(state.view?.shownPanel).toBe('members');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBeUndefined();
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+
+    state.pathname = '/home/!r/$event';
+    await rerenderRoom?.();
+    state.pathname = '/home/!r';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBe('members');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+  });
+
+  it('saves explicit Members header choices even beside a narrow room', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    await renderRoom();
+    await act(async () => state.view?.onPanelToggle?.('members'));
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+    await act(async () => state.view?.onPanelToggle?.('members'));
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
   });
 
   it.each(['Close thread', 'Expand'])(

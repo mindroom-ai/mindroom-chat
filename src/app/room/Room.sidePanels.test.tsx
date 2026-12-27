@@ -436,7 +436,7 @@ const isOpen = (panel: CorePanel): boolean => {
   if (panel === 'call') return store.get(callPanelRoomAtom) === room.roomId;
   if (panel === 'transcript') return store.get(transcriptPanelAtom)?.roomId === room.roomId;
   if (panel === 'subagents') return store.get(subagentsPanelAtom)?.roomId === room.roomId;
-  return store.get(membersOpenAtom);
+  return state.view?.shownPanel === 'members';
 };
 
 const shown = () => PANELS.filter((panel) => screen.queryByTestId(panelTestId(panel)));
@@ -698,7 +698,7 @@ describe('the side panels of a room', () => {
     expect(shown()).toEqual([then]);
     if (first === 'members' && MEMBERS_YIELD_TO.includes(then)) {
       // The members stay open behind the call or its transcript and come back when it closes.
-      expect(isOpen('members')).toBe(true);
+      expect(store.get(membersOpenAtom)).toBe(false);
       await act(async () => {
         store.set(callPanelRoomAtom, undefined);
         closeTranscriptPanel(store, room.roomId);

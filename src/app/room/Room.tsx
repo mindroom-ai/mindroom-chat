@@ -128,6 +128,7 @@ import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateS
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
 import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
 import { RoomMessageAnnouncer } from '../timeline/RoomMessageAnnouncer';
+import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import {
   callPanelRequestAtom,
   callPanelRoomAtom,
@@ -509,13 +510,31 @@ function RoomContent() {
   const pluginPanels = usePluginSidePanels(registeredPlugins, pluginClientConfig);
   const pluginActions = usePluginHeaderActions(registeredPlugins, pluginClientConfig);
   const closeCall = () => setCallOpen(false);
-  const closeMembers = () => setMembersOpen(false);
+  const membersOverPage = useMembersOverlay() || mobile;
+  const [membersOverride, setMembersOverride] = useViewScopedState<boolean | undefined>(
+    `${conversation}\n${visitId ?? entryKey}`,
+    () => undefined
+  );
+  // Incoming opens and evictions only affect this visit. An overlay always uses the shared
+  // drawer state, so navigation, Skip to Content and dictation can still dismiss it.
+  const presentMembers = (open: boolean) => {
+    if (membersOverPage) setMembersOpen(open);
+    else setMembersOverride(open);
+  };
+  const chooseMembers = (open: boolean) => {
+    setMembersOverride(undefined);
+    setMembersOpen(open);
+  };
+  const dismissMembers = () => {
+    if (membersOverride === true && !membersOverPage) presentMembers(false);
+    else chooseMembers(false);
+  };
   // Inherited picks take precedence over saved Members without changing the destination's layout.
   // An explicit Members request still closes the thread through useRoomPanels.
-  const membersShown = membersOpen && !(overviewOrigin && kept);
+  const membersShown =
+    (membersOverPage ? membersOpen : (membersOverride ?? membersOpen)) && !(overviewOrigin && kept);
   // A plugin's panel belongs to the room it opened in. Over the page the members go away with the
   // navigation that shows a room, so they keep no remembered panel from opening again there.
-  const membersOverPage = useMembersOverlay() || mobile;
   const {
     here: pluginPanel,
     show: showPluginPanel,
@@ -530,7 +549,7 @@ function RoomContent() {
       subagents.open ||
       workflowPanel.open ||
       attachmentsOpen,
-    { beside: membersShown && !membersOverPage, close: closeMembers }
+    { beside: membersShown && !membersOverPage, dismiss: () => presentMembers(false) }
   );
 
   // The call side panel, while the call view does not float: a floating window is no side panel,
@@ -805,13 +824,14 @@ function RoomContent() {
       id: 'members',
       destination: { id: 'room/panel/members' },
       open: membersShown,
-      close: closeMembers,
-      show: () => setMembersOpen(true),
+      close: () => chooseMembers(false),
+      displace: () => presentMembers(false),
+      show: () => presentMembers(true),
       yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
       covers: false,
       render: () => (
-        <ResizableMembersPanel onClose={closeMembers}>
-          <MembersDrawer key={roomId} room={room} members={members} />
+        <ResizableMembersPanel onClose={dismissMembers}>
+          <MembersDrawer key={roomId} room={room} members={members} onClose={dismissMembers} />
         </ResizableMembersPanel>
       ),
     },
@@ -917,7 +937,7 @@ function RoomContent() {
       store.sub(panelAtom, () => {
         const opened = store.get(panelAtom);
         if (opened?.roomId !== roomId) return;
-        request(panelId, () => undefined);
+        request(panelId, () => undefined, 'presentation');
         const shown = subagentsShown.current;
         const target = conversationToShow(opened.threadId, shown.threadId, shown.classic);
         if (target === null) navigateRoom(roomId);
@@ -1056,7 +1076,7 @@ function RoomContent() {
       // Shown already, folded or filling the room, it stays so.
       if (shownNow === id) showPluginPanel(panel, panelRequest);
       else if (shownNow === undefined || (shownNow === 'members' && panel.opensOverMembers)) {
-        request(id, () => showPluginPanel(panel, panelRequest));
+        request(id, () => showPluginPanel(panel, panelRequest), 'presentation');
       }
     },
     [alive, now, request, roomId, showPluginPanel, store, threadId]
@@ -1113,17 +1133,21 @@ function RoomContent() {
   );
 
   const showCanvas = useCallback(
-    (event: MatrixEvent, filled = false) =>
-      request('canvas', () => {
-        setShownCanvas({ event, conversation });
-        setLayout('canvas', filled ? 'filled' : 'beside');
-      }),
+    (event: MatrixEvent, filled = false, local = false) =>
+      request(
+        'canvas',
+        () => {
+          setShownCanvas({ event, conversation });
+          setLayout('canvas', filled ? 'filled' : 'beside');
+        },
+        local ? 'local' : 'presentation'
+      ),
     [conversation, request, setLayout]
   );
   const onComputerToggle = useCallback(() => {
     if (computer.open) toggleComputer();
-    else destinations.open({ destination: 'room/panel/computer', source: { roomId, threadId } });
-  }, [computer.open, destinations, roomId, threadId, toggleComputer]);
+    else request('computer', toggleComputer);
+  }, [computer.open, request, toggleComputer]);
   /**
    * The header's toggle of a panel it opens by itself, the members or a plugin's: folded, the
    * panel unfolds as its tab unfolds it, with what it shows.
@@ -1131,12 +1155,8 @@ function RoomContent() {
   const onPanelToggle = (id: string) => {
     const panel = panels.find((candidate) => candidate.id === id);
     if (!panel?.show) return;
-    if (shown?.id !== id) {
-      // The header already gates sub-agents; incoming destinations still check conversation runs.
-      if (id !== 'subagents' && 'id' in panel.destination)
-        destinations.open({ destination: panel.destination.id, source: { roomId, threadId } });
-      else request(id, panel.show);
-    } else if (folded) setLayout(id, 'beside');
+    if (shown?.id !== id) request(id, id === 'members' ? () => chooseMembers(true) : panel.show);
+    else if (folded) setLayout(id, 'beside');
     else panel.close();
   };
 
@@ -1144,7 +1164,7 @@ function RoomContent() {
   const controlling = computerOpen && computer.interaction.locked;
   const controlledAgent = computer.interaction.agentUserId;
   const powerLevels = usePowerLevels(room);
-  const destinationDialog = useRoomDestinations({
+  const { dialog: destinationDialog, openCanvas: onCanvasOpen } = useRoomDestinations({
     room,
     threadId,
     routedThreadId,
@@ -1155,7 +1175,9 @@ function RoomContent() {
     powerLevels,
     panels,
     request,
-    showWorkflow: workflowPanel.run ? () => setLayout('workflow', 'beside') : undefined,
+    showWorkflow: workflowPanel.run
+      ? () => request('workflow', () => setLayout('workflow', 'beside'), 'presentation')
+      : undefined,
     computer: {
       agents: computerTarget.agents,
       pending: computerTarget.pending,
@@ -1248,16 +1270,6 @@ function RoomContent() {
     unavailable: uiActionUnavailable,
     textRequest: uiActionTextRequest,
   } = uiActions;
-  const onCanvasOpen = useCallback(
-    (eventId: string) =>
-      destinations.open({
-        destination: 'room/panel/canvas',
-        source: { roomId, threadId },
-        params: { eventId },
-      }),
-    [destinations, roomId, threadId]
-  );
-
   // On phones a panel covers the conversation, unless it draws its own frame and is folded; filling
   // the room, it takes the conversation's place. The conversation stays mounted under it, with its
   // draft and a recording in progress, out of reach and out of sight (conversationBehindPanelAtom),

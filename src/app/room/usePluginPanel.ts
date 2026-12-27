@@ -1,8 +1,8 @@
-import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from 'jotai';
-import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { usePluginStorage } from '../plugins/pluginStorage';
 import type { RoomSidePanel } from '../plugins/sidePanels';
 
@@ -27,19 +27,18 @@ const parse = (stored: string | null): unknown => {
  * `remember`s stays open in its room for the signed-in account until it closes there: it opens again
  * when its room shows, unless another of the room's panels is open then (`othersOpen`), or the
  * members list beside the conversation (`members.beside`) and the panel has no `opensOverMembers`.
- * One that does opens again in the list's place and closes the list (`members.close`).
+ * One that does takes the list's place without changing the saved Members preference.
  */
 export const usePluginPanel = (
   roomId: string,
   panels: readonly RoomSidePanel[],
   othersOpen: boolean,
-  members: { beside: boolean; close: () => void }
+  members: { beside: boolean; dismiss: () => void }
 ) => {
   const store = useStore();
   const remembered = usePluginStorage(REMEMBERED);
   const key = encodeURIComponent(roomId);
-  // A plugin's panel open in a room, what it was asked to show, and whether it opened again over
-  // the members list.
+  // A plugin's panel, its request, and whether it reopened over Members.
   const [open, setOpen] = useState<{
     roomId: string;
     id: string;
@@ -74,11 +73,10 @@ export const usePluginPanel = (
   if (open && !activeOpen) {
     setOpen(undefined);
   }
-  // The list it opened again over closes once, after the render it shows in.
-  const closeMembers = useLatestRef(members.close);
+  const dismissMembers = useLatestRef(members.dismiss);
   useEffect(() => {
-    if (activeOpen?.overMembers) closeMembers.current();
-  }, [closeMembers, activeOpen]);
+    if (activeOpen?.overMembers) dismissMembers.current();
+  }, [activeOpen, dismissMembers]);
 
   const show = useCallback(
     ({ id, remember }: RoomSidePanel, request?: unknown) => {

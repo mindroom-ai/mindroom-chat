@@ -850,7 +850,8 @@ describe('Room', { timeout: 30_000 }, () => {
       emitAction('open_panel', { panel: 'members' });
     });
     expect(roomState.roomViewProps?.computerOpen).toBe(false);
-    expect(roomState.setPeopleDrawer).toHaveBeenCalledWith(true);
+    expect(roomState.roomViewProps?.shownPanel).toBe('members');
+    expect(roomState.setPeopleDrawer).not.toHaveBeenCalledWith(true);
     await act(async () => {
       emitAction('open_settings', { section: 'account' });
     });
@@ -918,7 +919,7 @@ describe('Room', { timeout: 30_000 }, () => {
     });
     expect(canvasOpen()).toBe(true);
     expect(roomState.canvasPanelProps?.event).toBe(request);
-    expect(roomState.setPeopleDrawer).toHaveBeenCalledWith(false);
+    expect(roomState.setPeopleDrawer).not.toHaveBeenCalled();
     expect(conversationShownIn(renderer!)).toBe(true);
 
     await act(async () => {
@@ -1651,7 +1652,8 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.activateUiAction?.(makeUiEvent({ action: 'open_panel', panel: 'members' }))
     );
     expect(roomState.roomViewProps?.computerOpen).toBe(false);
-    expect(roomState.setPeopleDrawer).toHaveBeenCalledWith(true);
+    expect(roomState.roomViewProps?.shownPanel).toBe('members');
+    expect(roomState.setPeopleDrawer).not.toHaveBeenCalledWith(true);
     await act(async () => renderer!.unmount());
   });
 
