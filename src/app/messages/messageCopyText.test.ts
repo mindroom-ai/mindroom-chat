@@ -5,6 +5,7 @@ import {
   getMessageCopyTexts,
   getMessageCopyTextSource,
   isCopyTextMessageContent,
+  resolveMessageCopyTexts,
   scanToolMarkerLines,
   type MessageCopyTextSource,
 } from './messageCopyText';
@@ -470,6 +471,25 @@ describe('getMessageCopyTexts tool-call copy', () => {
         '```',
       ].join('\n')
     );
+  });
+
+  it.each([
+    ['streaming', 'running'],
+    ['completed', 'no result in this reply'],
+    ['unknown', 'running'],
+  ])('describes a started call in a %s reply as %s', (status, note) => {
+    const content = {
+      body: 'A\n\n🔧 `read_file` [1] ⏳',
+      'io.mindroom.stream_status': status,
+      [TOOL_TRACE_KEY]: {
+        version: 2,
+        events: [{ type: 'tool_call_started', tool_name: 'read_file' }],
+      },
+    };
+    expect(resolveMessageCopyTexts(content, content, undefined, true)).toEqual({
+      text: 'A',
+      textWithToolCalls: `A\n\n**🔧 Tool call 1 (${note})**\n\n\`\`\`\nread_file\n\`\`\``,
+    });
   });
 
   it('collapses wide gaps before tool calls to one blank line', () => {

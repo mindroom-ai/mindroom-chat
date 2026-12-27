@@ -2489,6 +2489,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "قيد التشغيل منذ ⁨{{duration}}⁩",
         "toolCallFailed": "لم يكتمل",
+        "toolCallNoResult": "لا نتيجة في هذا الرد",
         "toolCallsAlsoFailed": "· عدد الاستدعاءات غير المكتملة: ⁨{{failed}}⁩",
         "toolCallsRanFailed_zero": "تم تنفيذ ⁨{{count}}⁩ استدعاء أداة · عدد الاستدعاءات غير المكتملة: ⁨{{failed}}⁩",
         "toolCallsRanFailed_one": "تم تنفيذ ⁨{{count}}⁩ استدعاء أداة · عدد الاستدعاءات غير المكتملة: ⁨{{failed}}⁩",

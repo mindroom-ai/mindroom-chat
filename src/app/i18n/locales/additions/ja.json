@@ -2234,6 +2234,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}}実行中",
         "toolCallFailed": "完了しませんでした",
+        "toolCallNoResult": "この返信に結果はありません",
         "toolCallsAlsoFailed": "· {{failed}} 件未完了",
         "toolCallsRanFailed_other": "{{count}} 件のツール呼び出しを実行済み · {{failed}} 件未完了",
         "stepCommand": "コマンド",
