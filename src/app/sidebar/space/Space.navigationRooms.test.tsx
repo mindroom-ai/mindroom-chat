@@ -155,6 +155,7 @@ const client = {
   getRooms: () => Object.values(rooms.ids).map(rooms.of),
   getUserId: () => '@alice:example.org',
   getSafeUserId: () => '@alice:example.org',
+  getHomeserverUrl: () => 'https://example.org',
   getAccountData: (type: string) => (type === ROOM_ORDER ? roomOrderEvent : undefined),
   setAccountData,
   on: (event: string, listener: (...args: unknown[]) => void) => {

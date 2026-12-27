@@ -889,6 +889,8 @@
       "options": "私訊選項"
     },
     "spaceNav": {
+      "openingPage": "開啟空間時顯示",
+      "resumeOpeningPage": "繼續上次瀏覽",
       "toggleSpaceRooms": "展開或收合 {{name}} 中的聊天室",
       "allThreadsIn": "{{name}} 中的所有討論串",
       "overview": "概覽",

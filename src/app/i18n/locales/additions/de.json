@@ -905,6 +905,8 @@
       "options": "Optionen für Direktnachrichten"
     },
     "spaceNav": {
+      "openingPage": "Space öffnen mit",
+      "resumeOpeningPage": "Dort weitermachen, wo ich aufgehört habe",
       "toggleSpaceRooms": "Räume in {{name}} ein- oder ausblenden",
       "allThreadsIn": "Alle Threads in {{name}}",
       "overview": "Übersicht",

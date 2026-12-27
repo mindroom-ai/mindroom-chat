@@ -59,20 +59,8 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => mocks.navigate,
 }));
 
-vi.mock('folds', () => ({
-  Icons: {
-    ArrowGoLeft: 'ArrowGoLeft',
-    Category: 'Category',
-    Delete: 'Delete',
-    Hash: 'Hash',
-    HashPlus: 'HashPlus',
-    Link: 'Link',
-    Pin: 'Pin',
-    Setting: 'Setting',
-    Space: 'Space',
-    SpacePlus: 'SpacePlus',
-    UserPlus: 'UserPlus',
-  },
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Line: (props: Record<string, unknown>) => <hr data-line {...props} />,
 }));
 
@@ -103,24 +91,8 @@ vi.mock('../ui/MenuEntry', () => ({
   MenuGroup: ({ children }: { children?: React.ReactNode }) => (
     <div data-menu-group>{children}</div>
   ),
-  MenuEntry: ({
-    label,
-    icon,
-    critical,
-    onSelect,
-  }: {
-    label: string;
-    icon?: string;
-    critical?: boolean;
-    onSelect: () => void;
-  }) => (
-    <button
-      type="button"
-      data-menu-entry={label}
-      data-icon={icon}
-      data-critical={critical ? 'true' : undefined}
-      onClick={onSelect}
-    >
+  MenuEntry: ({ label, onSelect }: { label: string; onSelect: () => void }) => (
+    <button type="button" data-menu-entry={label} onClick={onSelect}>
       {label}
     </button>
   ),

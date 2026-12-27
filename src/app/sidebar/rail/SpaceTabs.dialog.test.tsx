@@ -106,6 +106,7 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => {
   const event = { getContent: () => ({ sidebar: [mockSpace.roomId] }) };
   const client = {
     getSafeUserId: () => '@tester:example.org',
+    getHomeserverUrl: () => 'https://example.org',
     getRoom: (roomId: string) => (roomId === mockSpace.roomId ? mockSpace : null),
     getAccountData: () => (shortcuts.pinned ? event : undefined),
     on: vi.fn(),
