@@ -16,7 +16,7 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useDestinationNavigator } from '../navigation/destinationContext';
-import { phoneNavDrawerClosedState, phoneNavSectionRootAtom } from '../navigation/phoneNavDrawer';
+import { phoneNavSectionRootAtom } from '../navigation/phoneNavDrawer';
 import { RoutedDestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import {
   createLiveBackSwipeScene,
@@ -26,11 +26,7 @@ import {
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
 import { getDesktopPageNavCollapsedStorageKey } from '../preferences/accountStorageKeys';
-import {
-  DESTINATION_RETURN_STATE,
-  OPENED_FROM_OUTSIDE_STATE,
-  useHistoryStackRecorder,
-} from '../routes/historyStack';
+import { destinationVisitState, useHistoryStackRecorder } from '../routes/historyStack';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import {
   withRoomThreadExitTargetState,
@@ -251,7 +247,9 @@ it('returns from the linked Saved list to the ordinary Activity index', async ()
   );
   expect(main().textContent).toContain('Activity empty');
   await act(() =>
-    router.navigate(`${ACTIVITY_PATH}?tab=saved`, { state: DESTINATION_RETURN_STATE })
+    router.navigate(`${ACTIVITY_PATH}?tab=saved`, {
+      state: destinationVisitState('page', 'return'),
+    })
   );
   expect(main().textContent).toContain('Activity list');
   await act(() => router.navigate(`${ACTIVITY_PATH}?tab=reminders`, { replace: true }));
@@ -306,7 +304,7 @@ it.each([
             ? {
                 pathname: indexPath,
                 search,
-                state: { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState },
+                state: destinationVisitState('page', 'cold'),
               }
             : indexPath,
         ],

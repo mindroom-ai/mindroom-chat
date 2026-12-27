@@ -14,7 +14,11 @@ import { Page } from '../ui/page/Page';
 import { PhonePageHeader } from '../ui/page/PhonePageHeader';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath, matchesIndexPath } from '../routes/pathUtils';
-import { isDestinationPageState, useDestinationReturnActive } from '../routes/historyStack';
+import {
+  isDestinationPageVisit,
+  readDestinationVisit,
+  useDestinationReturnActive,
+} from '../routes/historyStack';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
@@ -139,7 +143,7 @@ export function SectionPage({
   const inline =
     matchesIndexPath(location.pathname, indexPath) &&
     (phone || (listIndex && collapsed)) &&
-    (returning || isDestinationPageState(location.state));
+    (returning || isDestinationPageVisit(readDestinationVisit(location.state)));
   return (
     <SectionPageRoot
       navId={navId}

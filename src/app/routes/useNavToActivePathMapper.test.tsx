@@ -7,7 +7,7 @@ import { getOutsideNeedsYouPath } from './pathSearchParam';
 import { getSpaceRoomPath, getSpaceThreadsPath } from './pathUtils';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { useNavToActivePathMapper } from './useNavToActivePathMapper';
-import { ROOM_DESTINATION_STATE } from './historyStack';
+import { destinationVisitState } from './historyStack';
 
 let navigate: ReturnType<typeof useNavigate>;
 const saved = new Map<string, string>();
@@ -52,7 +52,9 @@ describe('remembered navigation content', () => {
       );
     });
     expect(savedPath()).toEqual({ pathname: room, search: '', hash: '' });
-    act(() => void navigate(`${room}${search}`, { state: ROOM_DESTINATION_STATE }));
+    act(
+      () => void navigate(`${room}${search}`, { state: destinationVisitState('room', 'in-place') })
+    );
     expect(savedPath()).toEqual({ pathname: room, search: '', hash: '' });
     act(() => void navigate(`${room}${search}`));
     expect(savedPath()).toEqual({ pathname: room, search, hash: '' });

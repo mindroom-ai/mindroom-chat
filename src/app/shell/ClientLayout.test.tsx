@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation, type Location } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientLayout } from './ClientLayout';
 import { resolveRootRouteRedirect } from '../navigation/routeSessionGuards';
-import { DESTINATION_RETURN_STATE, ROOM_DESTINATION_STATE } from '../routes/historyStack';
+import { destinationVisitState } from '../routes/historyStack';
 import { getActiveSession, putSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneNavDrawerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
@@ -94,11 +94,19 @@ describe('ClientLayout', () => {
     ['pending workflow ingress', '/ui/room/panel/workflow?room=%21room%3Aexample.org'],
     [
       'a presented room thread',
-      { pathname: ROOM_PATH, search: '?threadId=%24thread', state: ROOM_DESTINATION_STATE },
+      {
+        pathname: ROOM_PATH,
+        search: '?threadId=%24thread',
+        state: destinationVisitState('room', 'in-place'),
+      },
     ],
     [
       'a shared Saved Activity page',
-      { pathname: '/activity/', search: '?tab=saved', state: DESTINATION_RETURN_STATE },
+      {
+        pathname: '/activity/',
+        search: '?tab=saved',
+        state: destinationVisitState('page', 'return'),
+      },
     ],
   ] as const)('keeps the durable root restore path through %s', async (_label, entry) => {
     putSession({

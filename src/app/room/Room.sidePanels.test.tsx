@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { destinationVisitState } from '../routes/historyStack';
 import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
@@ -591,7 +592,7 @@ describe('the side panels of a room', () => {
         destination,
       });
     });
-    state.routeState = { roomDestination: true, roomDestinationVisit: 'visit' };
+    state.routeState = destinationVisitState('room', 'in-place', 'visit');
     await showRoom(room.roomId, '$thread');
     expect(state.view?.viewOverride?.viewMode).toBe('threaded');
     expect(shown()).toEqual(['members']);
@@ -622,11 +623,11 @@ describe('the side panels of a room', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Members' }));
     expect(navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread', undefined, {
-      state: { roomDestination: true },
+      state: destinationVisitState('room', 'in-place'),
     });
     expect(getStoredRoomViewMode(session, room.roomId)).toBe('classic');
 
-    state.routeState = { roomDestination: true };
+    state.routeState = destinationVisitState('room', 'in-place');
     await showRoom(room.roomId, '$thread');
     expect(shown()).toEqual(['members']);
     expect(state.view?.viewOverride?.viewMode).toBe('threaded');
@@ -936,7 +937,7 @@ describe('the side panels of a room', () => {
         },
       ];
       state.checkingOpenIdBinding = true;
-      state.routeState = { roomDestinationVisit: 'visit', roomDestination: true };
+      state.routeState = destinationVisitState('room', 'in-place', 'visit');
       const request = {
         destination: 'room/panel/computer',
         params: { agent: '@mindroom_helper:example.org' },
@@ -973,7 +974,7 @@ describe('the side panels of a room', () => {
       const cached = { ...helper, userId: '@mindroom_cached:example.org' };
       const previousMembers = state.members;
       state.members = previousMembers.filter((member) => member !== helper).concat(cached);
-      state.routeState = { roomDestinationVisit: 'visit', roomDestination: true };
+      state.routeState = destinationVisitState('room', 'in-place', 'visit');
       const loaded = vi.spyOn(room, 'membersLoaded').mockReturnValue(false);
       let finish!: (loaded: boolean) => void;
       let fail!: (error: Error) => void;
@@ -1541,7 +1542,7 @@ describe('the side panels of a room', () => {
     localStorage.setItem(rememberedPanelKey, saved);
     store.set(membersOpenAtom, true);
     state.inView = <RoomControls />;
-    state.routeState = { roomDestination: true };
+    state.routeState = destinationVisitState('room', 'in-place');
 
     await renderRoom();
     expect(roomControls?.showsRequest('notes/sketch', 'kept')).toBe(true);
@@ -1584,7 +1585,7 @@ describe('the side panels of a room', () => {
       request,
       destination,
     });
-    state.routeState = { roomDestination: true, roomDestinationVisit: 'plugin-visit' };
+    state.routeState = destinationVisitState('room', 'in-place', 'plugin-visit');
     await showRoom(room.roomId, '$thread');
 
     expect(state.view?.shownPanel).toBe('notes/board');
@@ -2502,7 +2503,7 @@ describe('the side panels of a room', () => {
       request,
       destination,
     });
-    state.routeState = { roomDestinationVisit: 'visit' };
+    state.routeState = destinationVisitState('room', 'in-place', 'visit');
     const showRoom = await renderRoom(ScreenSize.Mobile);
     const page = await screen.findByTitle('Listed');
     expect(screen.getByTestId(panelTestId('canvas')).dataset.filled).toBe('true');

@@ -10,7 +10,7 @@ import { rememberDirectoryViaServers } from '../matrix/directoryViaServers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { getActiveSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { resolveSessionRestorePath } from '../routes/sessionRouteRestore';
-import { isDestinationPresentationState } from '../routes/historyStack';
+import { readDestinationVisit } from '../routes/historyStack';
 import { UI_DESTINATION_PATH } from '../routes/paths';
 import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
 import { isBundledApp } from '../lib/nativeShell';
@@ -102,7 +102,7 @@ export function ClientLayout({
       return;
     }
     routeOpener = { key, sessionId };
-    if (isDestinationPresentationState(state) || matchPath(UI_DESTINATION_PATH, pathname)) return;
+    if (readDestinationVisit(state) || matchPath(UI_DESTINATION_PATH, pathname)) return;
     // The Connections chooser belongs to this visit, but Back from the portal restores Chat.
     if (isConnectionsPath(pathname) && isConnectionsHandoff(pathname, search, isBundledApp()))
       return;

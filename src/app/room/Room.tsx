@@ -1,7 +1,6 @@
 import {
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
-  roomDestinationVisit,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { destinationReasonKey, type DestinationBinding } from '../destinations/destinationRegistry';
@@ -126,8 +125,8 @@ import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import {
   isReturnToRoom,
-  isRoomDestinationState,
-  ROOM_DESTINATION_STATE,
+  destinationVisitState,
+  readDestinationVisit,
 } from '../routes/historyStack';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
@@ -261,6 +260,7 @@ const useRoomRoute = () => {
   const { eventId, roomIdOrAlias } = useRoomRouteParams();
   const [search] = useSearchParams();
   const location = useLocation();
+  const visit = readDestinationVisit(location.state);
   return {
     eventId,
     roomIdOrAlias,
@@ -271,8 +271,8 @@ const useRoomRoute = () => {
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
-    entryRoomDestination: isRoomDestinationState(location.state),
-    visitId: roomDestinationVisit(location.state),
+    entryRoomDestination: visit?.kind === 'room',
+    visitId: visit?.visitId,
     sameRoomForkAt: getSameRoomForkAt(search),
     forkRoom: search.get('forkRoom') ?? undefined,
     forkThread: search.get('forkThread') ?? undefined,
@@ -1272,7 +1272,9 @@ function RoomContent() {
         return;
       }
       // A trusted notice can enter its thread before the dispatcher opens the destination.
-      navigateRoomThread(roomId, target, undefined, { state: ROOM_DESTINATION_STATE });
+      navigateRoomThread(roomId, target, undefined, {
+        state: destinationVisitState('room', 'in-place'),
+      });
     },
     [navigateRoom, navigateRoomThread, roomId]
   );

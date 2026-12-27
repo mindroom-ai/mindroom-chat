@@ -32,7 +32,6 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import {
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
-  roomDestinationVisit,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { runTopEdgeBackAction, SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
@@ -45,7 +44,12 @@ import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { useRoomDestinations } from '../room/useRoomDestinations';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 import { getActiveSession, putSession } from '../matrix/session/sessions';
-import { HistoryStackProvider, isReturnToRoom, RETURN_TO_ROOM_STATE } from '../routes/historyStack';
+import {
+  HistoryStackProvider,
+  isReturnToRoom,
+  readDestinationVisit,
+  RETURN_TO_ROOM_STATE,
+} from '../routes/historyStack';
 import { getSpacePath } from '../routes/pathUtils';
 import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
@@ -474,7 +478,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
           threadId: routeReady ? routedThreadId : undefined,
           routedThreadId,
           routeReady: routeReady || !routedThreadId,
-          visitId: roomDestinationVisit(state),
+          visitId: readDestinationVisit(state)?.visitId,
           hasMindroomAgents: true,
           classic: false,
           powerLevels: parsePowerLevels({}),
@@ -524,7 +528,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         });
       }
       expect(location.search).toBe(`?threadId=${encodeURIComponent(threadId)}`);
-      expect(location.state).toMatchObject({ roomDestination: true });
+      expect(readDestinationVisit(location.state)).toMatchObject({ kind: 'room' });
       expect(show).not.toHaveBeenCalled();
       await act(async () => resolveThread());
       expect(show).toHaveBeenCalledTimes(scenario === 'directory alias after departure' ? 0 : 1);

@@ -24,6 +24,7 @@ import {
   THREAD_DRAG_TYPE,
 } from '../navigation/secondThread';
 import { markMainTimelineAsRead, markThreadAsRead } from '../notifications/readReceipts';
+import { destinationVisitState } from '../routes/historyStack';
 import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
 import {
   overviewSecondThreadStorageKey,
@@ -1001,9 +1002,10 @@ describe('the second thread beside the open one', () => {
     };
     const destination = resolveDestination(request.destination, request.params);
     if (!destination.ok) throw new Error(destination.code);
-    const visit = { roomDestination: true, roomDestinationVisit: 'visit-b' };
+    const visitId = 'visit-b';
+    const visit = destinationVisitState('room', 'in-place', visitId);
     store.set(pendingRoomDestinationAtom, {
-      visitId: visit.roomDestinationVisit,
+      visitId,
       roomId: room.roomId,
       threadId: '$b',
       request,

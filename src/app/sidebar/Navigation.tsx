@@ -15,7 +15,7 @@ import { PageRoot } from '../ui/page/Page';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ACTIVITY_PATH } from '../routes/paths';
-import { isDestinationPageState } from '../routes/historyStack';
+import { isDestinationPageVisit, readDestinationVisit } from '../routes/historyStack';
 import { matchesIndexPath } from '../routes/pathUtils';
 import { getActivitySearchParams } from '../routes/pathSearchParam';
 import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
@@ -62,7 +62,7 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     [userId, collapsed]
   );
   const { key, pathname, search, state } = useLocation();
-  const presentation = isDestinationPageState(state);
+  const presentation = isDestinationPageVisit(readDestinationVisit(state));
   const navigationType = useNavigationType();
   const tab = matchesIndexPath(pathname, ACTIVITY_PATH)
     ? getActivitySearchParams(new URLSearchParams(search)).tab

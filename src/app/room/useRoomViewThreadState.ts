@@ -13,7 +13,6 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UNSAFE_LocationContext } from 'react-router-dom';
-import { isRecord } from '../lib/isRecord';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
@@ -53,18 +52,15 @@ import {
 } from '../routes/roomNavigateState';
 import {
   currentHistoryLocation,
-  DESTINATION_RETURN_STATE,
+  destinationVisitState,
   historyAt,
   historyPageOf,
-  isDestinationReturnState,
-  isRoomDestinationState,
   isSpaceThreadsPage,
   isThreadOverviewPage,
-  OPENED_FROM_OUTSIDE_STATE,
   previousHistoryOrigin,
   requestOverviewCardReturn,
   RETURN_TO_ROOM_STATE,
-  ROOM_DESTINATION_STATE,
+  readDestinationVisit,
   roomFocusEventOf,
   showsRoom,
   type HistoryPage,
@@ -267,14 +263,8 @@ export const useRoomViewThreadState = ({
   const locationState: unknown = location?.state;
   // Replacing a thread's address with its canonical room or root is still the same visit.
   const destinationState = useMemo(() => {
-    if (!isRoomDestinationState(locationState)) return undefined;
-    return {
-      ...ROOM_DESTINATION_STATE,
-      ...(isDestinationReturnState(locationState) && DESTINATION_RETURN_STATE),
-      ...(isRecord(locationState) &&
-        locationState.openedFromOutside === true &&
-        OPENED_FROM_OUTSIDE_STATE),
-    };
+    const visit = readDestinationVisit(locationState);
+    return visit?.kind === 'room' ? destinationVisitState(visit.kind, visit.entry) : undefined;
   }, [locationState]);
 
   const resolveThreadExit = useCallback(
@@ -290,7 +280,7 @@ export const useRoomViewThreadState = ({
       const activeSessionId = getActiveSession()?.sessionId;
       const account = activeSessionId ?? sessionId;
       const stack =
-        location && destinationState && isDestinationReturnState(destinationState)
+        location && destinationState?.destinationVisit.entry === 'return'
           ? historyAt(location, account, navigationType)
           : undefined;
       const source = stack?.entries[stack.index - 1];

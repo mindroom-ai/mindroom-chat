@@ -5,7 +5,7 @@ import { getSpaceThreadsSearchParams } from './pathSearchParam';
 import { SPACE_THREADS_PATH } from './paths';
 import { useNavToActivePathAtom } from './useNavToActivePath';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
-import { isDestinationPresentationState } from './historyStack';
+import { readDestinationVisit } from './historyStack';
 
 /** A section's own page (`/home/`, `/<space>/`), where a phone's drawer holds the room list out. */
 const isSectionRoot = (pathname: string): boolean =>
@@ -24,7 +24,7 @@ export const useNavToActivePathMapper = (navId: string, preserveMobileContent = 
 
   useEffect(() => {
     const { hash, pathname, search, state } = location;
-    if (isDestinationPresentationState(state)) return;
+    if (readDestinationVisit(state)) return;
     if (preserveMobileContent && onPhone && isSectionRoot(pathname)) {
       return;
     }

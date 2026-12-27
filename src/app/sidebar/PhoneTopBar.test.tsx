@@ -5,7 +5,7 @@ import { act as domAct, cleanup, fireEvent, render, screen } from '@testing-libr
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
-import { DESTINATION_RETURN_STATE, useHistoryStackRecorder } from '../routes/historyStack';
+import { destinationVisitState, useHistoryStackRecorder } from '../routes/historyStack';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -401,7 +401,9 @@ function openDestinationOnPhone(
           {`${location.pathname}${location.search}` === draftPath ? (
             <button
               type="button"
-              onClick={() => void navigate(path, { state: DESTINATION_RETURN_STATE })}
+              onClick={() =>
+                void navigate(path, { state: destinationVisitState('page', 'return') })
+              }
             >
               Open destination from draft
             </button>

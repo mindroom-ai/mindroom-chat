@@ -1,5 +1,5 @@
 import { atom, type createStore } from 'jotai';
-import { isRecord } from '../lib/isRecord';
+import { readDestinationVisit } from '../routes/historyStack';
 import type {
   DestinationError,
   DestinationRequest,
@@ -17,12 +17,6 @@ export type PendingRoomDestination = {
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
 export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
 
-/** The presentation marker outlives this actionable, one-shot visit. */
-export const roomDestinationVisit = (state: unknown): string | undefined =>
-  isRecord(state) && typeof state.roomDestinationVisit === 'string'
-    ? state.roomDestinationVisit
-    : undefined;
-
 export function bindRoomDestinationAlias(
   store: ReturnType<typeof createStore>,
   state: unknown,
@@ -32,7 +26,7 @@ export function bindRoomDestinationAlias(
   const pending = store.get(pendingRoomDestinationAtom);
   if (!alias?.startsWith('#') || !roomId?.startsWith('!')) return;
   if (pending?.roomId !== alias || !('destination' in pending)) return;
-  if (pending.visitId !== roomDestinationVisit(state)) return;
+  if (pending.visitId !== readDestinationVisit(state)?.visitId) return;
   // Agent authority names the room it was authenticated in, never an alias.
   if (pending.request.initiator === 'agent') return;
   store.set(pendingRoomDestinationAtom, {

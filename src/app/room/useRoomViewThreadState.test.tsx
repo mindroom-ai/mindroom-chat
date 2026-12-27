@@ -348,7 +348,7 @@ describe('useRoomViewThreadState', () => {
   it('rekeys a destination permalink without bumping it or losing its temporary view', () => {
     const { rerender } = mountThreadState({
       threadId: '$reply',
-      locationState: { roomDestination: true, returnToOrigin: true },
+      locationState: historyStack.destinationVisitState('room', 'return', 'permalink-visit'),
     });
     resolvedThreadRoot.current = '$root';
     rerender();
@@ -356,7 +356,7 @@ describe('useRoomViewThreadState', () => {
     expect(rekeyRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', '$root');
     expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM_ID, '$root', undefined, {
       replace: true,
-      state: { roomDestination: true, returnToOrigin: true, phoneNavDrawerClosed: true },
+      state: { destinationVisit: { kind: 'room', entry: 'return' }, phoneNavDrawerClosed: true },
     });
   });
 
@@ -389,7 +389,7 @@ describe('useRoomViewThreadState', () => {
     joinedRooms.list = [room, other];
     const { current } = mountThreadState({
       threadId: '$elsewhere',
-      locationState: { roomDestination: true, openedFromOutside: true },
+      locationState: historyStack.destinationVisitState('room', 'cold'),
     });
 
     act(() => current().handleThreadLoadError('$elsewhere'));
@@ -401,7 +401,7 @@ describe('useRoomViewThreadState', () => {
       {
         replace: true,
         preserveOverviewOrigin: true,
-        state: { roomDestination: true, openedFromOutside: true },
+        state: { destinationVisit: { kind: 'room', entry: 'cold' }, openedFromOutside: true },
       }
     );
   });
@@ -983,7 +983,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     const { current } = mountThreadState({
       threadId: '$thread',
       enterLiveRoomPeek,
-      locationState: { roomDestination: true, returnToOrigin: true },
+      locationState: historyStack.destinationVisitState('room', 'return'),
     });
 
     act(() => current().handleExitThread());
@@ -1010,7 +1010,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     vi.spyOn(historyStack, 'historyAt').mockReturnValue(historyStack.emptyHistoryStack);
     const { current } = mountThreadState({
       threadId: '$thread',
-      locationState: { roomDestination: true, returnToOrigin: true },
+      locationState: historyStack.destinationVisitState('room', 'return'),
     });
 
     act(() => current().handleExitThread());

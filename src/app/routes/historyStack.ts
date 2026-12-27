@@ -37,26 +37,45 @@ export type HistoryStack = { entries: HistoryEntry[]; index: number };
 
 export const emptyHistoryStack: HistoryStack = { entries: [], index: -1 };
 
+type DestinationVisit = {
+  kind: 'page' | 'room';
+  entry: 'return' | 'cold' | 'in-place';
+  visitId?: string;
+};
+
+export const destinationVisitState = (
+  kind: DestinationVisit['kind'],
+  entry: DestinationVisit['entry'],
+  visitId?: string
+) => ({
+  destinationVisit: { kind, entry, ...(visitId !== undefined && { visitId }) },
+  ...(entry === 'cold' && OPENED_FROM_OUTSIDE_STATE),
+  ...((entry === 'return' || (entry === 'cold' && kind === 'page')) && {
+    phoneNavDrawerClosed: true,
+  }),
+});
+
+export const readDestinationVisit = (state: unknown): DestinationVisit | undefined => {
+  const visit = isRecord(state) && state.destinationVisit;
+  if (!isRecord(visit)) return undefined;
+  const { kind, entry, visitId } = visit;
+  if (
+    (kind !== 'page' && kind !== 'room') ||
+    (entry !== 'return' && entry !== 'cold' && entry !== 'in-place')
+  )
+    return undefined;
+  return { kind, entry, visitId: typeof visitId === 'string' ? visitId : undefined };
+};
+
+export const isDestinationPageVisit = (visit: DestinationVisit | undefined): boolean =>
+  visit?.kind === 'page' || visit?.entry === 'return';
+
 /**
  * The navigation state of a page opened from outside the app, such as by a tapped push: what was
  * on screen before is only where the app was left, so the page's back buttons lead to its own
  * parents instead (a thread's room), as they do after a reload.
  */
-export const phoneNavDrawerClosedState = { phoneNavDrawerClosed: true } as const;
-export const DESTINATION_RETURN_STATE = {
-  returnToOrigin: true,
-  ...phoneNavDrawerClosedState,
-} as const;
-export const isDestinationReturnState = (state: unknown): boolean =>
-  isRecord(state) && state.returnToOrigin === true;
-
 export const OPENED_FROM_OUTSIDE_STATE = { openedFromOutside: true } as const;
-
-/** A destination handoff shows its thread without changing the room's saved view. */
-export const ROOM_DESTINATION_STATE = { roomDestination: true } as const;
-
-export const isRoomDestinationState = (state: unknown): boolean =>
-  isRecord(state) && state.roomDestination === true;
 
 /**
  * The navigation state of a room page the app's Back put in its thread's place (where it does not
@@ -69,18 +88,6 @@ export const isReturnToRoom = (state: unknown): boolean =>
 
 const isOpenedFromOutside = (state: unknown): boolean =>
   isRecord(state) && state.openedFromOutside === true;
-
-/** A cold destination shows the requested page without offering an in-app Back. */
-export const isColdDestinationPageState = (state: unknown): boolean =>
-  isRecord(state) && state.openedFromOutside === true && state.phoneNavDrawerClosed === true;
-
-/** A shared page visit, with or without an entry to return to. */
-export const isDestinationPageState = (state: unknown): boolean =>
-  isDestinationReturnState(state) || isColdDestinationPageState(state);
-
-/** Restoring only the URL would lose the presentation state of this visit. */
-export const isDestinationPresentationState = (state: unknown): boolean =>
-  isRoomDestinationState(state) || isDestinationPageState(state);
 
 /**
  * The stack after the router moved to `entry` by `action`, which `openedFromOutside` says came
@@ -210,7 +217,7 @@ export function HistoryStackProvider({
 const historyEntry = ({ state, ...page }: Location, sessionId?: string): HistoryEntry => ({
   ...page,
   sessionId,
-  returnToOrigin: isDestinationReturnState(state),
+  returnToOrigin: readDestinationVisit(state)?.entry === 'return',
   threadExitTarget: getRoomThreadExitTargetFromHistoryState({ key: page.key, usr: state }),
 });
 

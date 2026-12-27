@@ -40,13 +40,12 @@ import {
 } from '../command-palette/commandPaletteState';
 import { isSettingsPageRequest, type SettingsContext } from '../preferences/settingsRegistry';
 import {
-  DESTINATION_RETURN_STATE,
+  destinationVisitState,
   OPENED_FROM_OUTSIDE_STATE,
-  ROOM_DESTINATION_STATE,
   historyAt,
-  isDestinationPageState,
+  isDestinationPageVisit,
   isDestinationReturnActive,
-  phoneNavDrawerClosedState,
+  readDestinationVisit,
 } from '../routes/historyStack';
 import { getSpaceSearchPath, joinPathComponent, withSearchParam } from '../routes/pathUtils';
 import { HOME_PATH, HOME_SEARCH_PATH } from '../routes/paths';
@@ -182,21 +181,17 @@ export function useDestinationDispatch(
       const ingress = mode !== 'open';
       const presentation = ingress || request?.initiator === 'agent' || request?.returnToOrigin;
       const replace = ingress || request?.replace;
-      const stack = replace
-        ? historyAt(location, environment.sessionId, environment.action)
-        : undefined;
-      const warm = ingress && !!stack && stack.index > 0;
-      const state =
-        ingress && !warm
-          ? OPENED_FROM_OUTSIDE_STATE
+      const stack = replace && historyAt(location, environment.sessionId, environment.action);
+      const entry =
+        ingress && !(stack && stack.index > 0)
+          ? 'cold'
           : presentation || (stack && isDestinationReturnActive(stack))
-            ? DESTINATION_RETURN_STATE
-            : undefined;
-      const options = { replace, state };
+            ? 'return'
+            : 'in-place';
       const leaveIngress = () => {
         if (!ingress) return;
-        if (warm) void navigate(-1);
-        else void navigate(HOME_PATH, options);
+        if (entry !== 'cold') void navigate(-1);
+        else void navigate(HOME_PATH, { replace: true, state: OPENED_FROM_OUTSIDE_STATE });
       };
       const blockDeparture = () => {
         if (!presentation || !hasTransientWork(store.get(unsavedAnswers))) return false;
@@ -219,12 +214,16 @@ export function useDestinationDispatch(
         const section =
           target.id === 'page/home' || target.id === 'page/direct' || target.id === 'page/activity';
         const samePathPush =
-          !replace && (!presentation || (section && !isDestinationPageState(location.state)));
+          !replace &&
+          (!presentation ||
+            (section && !isDestinationPageVisit(readDestinationVisit(location.state))));
         const changesPage = path !== joinPathComponent(location);
         if (changesPage && blockDeparture()) return;
         if (changesPage || samePathPush) {
-          const coldPage = { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState };
-          void navigate(path, ingress && !warm ? { ...options, state: coldPage } : options);
+          void navigate(path, {
+            replace,
+            state: entry !== 'in-place' ? destinationVisitState('page', entry) : undefined,
+          });
         }
         return;
       }
@@ -256,7 +255,7 @@ export function useDestinationDispatch(
           });
           void navigate(path, {
             replace,
-            state: { ...state, ...ROOM_DESTINATION_STATE, roomDestinationVisit: visitId },
+            state: destinationVisitState('room', entry, visitId),
           });
         }
         return;

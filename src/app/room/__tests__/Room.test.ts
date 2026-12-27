@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { destinationVisitState } from '../../routes/historyStack';
 import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
 import { Capacitor } from '@capacitor/core';
 import type { ClientConfig } from '../../config/useClientConfig';
@@ -1050,7 +1051,7 @@ describe('Room', { timeout: 30_000 }, () => {
       request,
       destination,
     });
-    roomState.locationState = { roomDestinationVisit: 'visit' };
+    roomState.locationState = destinationVisitState('room', 'in-place', 'visit');
     const room = await renderCanvasRoom();
     await act(async () => undefined);
     expect(room.canvasOpen()).toBe(true);
@@ -1682,7 +1683,7 @@ describe('Room', { timeout: 30_000 }, () => {
       room.roomId,
       '$thread',
       undefined,
-      { state: { roomDestination: true } }
+      { state: destinationVisitState('room', 'in-place') }
     );
     const navigation: unknown = navigateRoomThreadMock.mock.lastCall?.[3];
     if (!isRecord(navigation)) throw new Error('Expected thread navigation options');

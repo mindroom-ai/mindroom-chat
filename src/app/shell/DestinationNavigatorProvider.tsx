@@ -9,6 +9,7 @@ import { useClientConfig } from '../config/useClientConfig';
 import { canvasesEnabled } from '../config/canvases';
 import { useRailButtons } from '../settings/railButtons';
 import { useSettingsContext } from '../settings/useSettingsContext';
+import { readDestinationVisit } from '../routes/historyStack';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { useServerConfigs } from '../matrix/ServerConfigsLoader';
@@ -26,7 +27,6 @@ import {
   DestinationNavigatorContext,
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
-  roomDestinationVisit,
 } from '../navigation/destinationContext';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import { getOriginBaseUrl } from '../routes/pathUtils';
@@ -78,7 +78,8 @@ export function DestinationNavigatorProvider({
     if (
       pending &&
       'destination' in pending &&
-      (action === NavigationType.Pop || pending.visitId !== roomDestinationVisit(location.state))
+      (action === NavigationType.Pop ||
+        pending.visitId !== readDestinationVisit(location.state)?.visitId)
     )
       store.set(pendingRoomDestinationAtom, undefined);
   }, [action, location, store]);

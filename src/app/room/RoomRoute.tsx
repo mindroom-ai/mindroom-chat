@@ -1,6 +1,5 @@
 import {
   pendingRoomDestinationAtom,
-  roomDestinationVisit,
   destinationNoticeAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
@@ -14,6 +13,7 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 import { useAtomValue, useStore } from 'jotai';
+import { readDestinationVisit } from '../routes/historyStack';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../navigation/useResolvedRoomIdOrAlias';
 import { useRoomExitTarget } from '../navigation/useRoomExit';
@@ -94,7 +94,7 @@ export function RoomRoute({
     if (
       !pending ||
       ('destination' in pending &&
-        (action === NavigationType.Pop || pending.visitId !== roomDestinationVisit(state)))
+        (action === NavigationType.Pop || pending.visitId !== readDestinationVisit(state)?.visitId))
     )
       return;
     if (!showsRoom) {

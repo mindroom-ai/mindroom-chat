@@ -376,8 +376,8 @@ it.each(['passive', 'warm', 'cold'] as const)(
     if (entry === 'warm') button('Enter room Share URL');
     expect(path()).toBe(otherThread);
     expect(routeState()).toMatchObject({
-      roomDestination: true,
-      ...(entry === 'cold' ? { openedFromOutside: true } : { returnToOrigin: true }),
+      destinationVisit: { kind: 'room', entry: entry === 'cold' ? 'cold' : 'return' },
+      ...(entry === 'cold' && { openedFromOutside: true }),
     });
     expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: other, threadId });
     if (entry === 'cold') return;
@@ -388,7 +388,7 @@ it.each(['passive', 'warm', 'cold'] as const)(
     expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
     button('Forward');
     expect(path()).toBe(otherThread);
-    expect(routeState()).toMatchObject({ roomDestination: true });
+    expect(routeState()).toMatchObject({ destinationVisit: { kind: 'room' } });
     expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
   }
 );
@@ -612,7 +612,7 @@ it('pushes a real page for a warm native page link and keeps the originating roo
   const store = mount();
   act(() => openUniversalLinkPath('/ui/page/usage'));
   expect(path()).toBe('/usage/');
-  expect(routeState()).toMatchObject({ returnToOrigin: true });
+  expect(routeState()).toMatchObject({ destinationVisit: { entry: 'return' } });
   expect(store.get(settingsModalAtom)).toBeUndefined();
   button('Back');
   expect(path()).toBe(start);
