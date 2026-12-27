@@ -47,6 +47,7 @@ export const useRoomComputer = (
   return {
     agents,
     apiUrl: agents.length > 0 ? apiUrl : undefined,
+    canDiscoverAgents: !!apiUrl,
     pending: binding === 'pending' && !configuredApiUrl && !!availableApiUrl,
   };
 };

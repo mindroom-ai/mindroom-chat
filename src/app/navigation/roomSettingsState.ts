@@ -18,6 +18,13 @@ export type RoomSettingsState = {
 /** The room or space whose settings dialog is open, if any. */
 export const roomSettingsAtom = atom<RoomSettingsState | undefined>(undefined);
 
+/** Space settings have no conversation panels, thread pages, or MindRoom page. */
+export const canOpenSpaceRoomSettings = (target: ResolvedDestination, threadId?: string): boolean =>
+  target.id === 'room/settings' ||
+  (target.definition.kind === 'room_settings_page' &&
+    !threadId &&
+    target.id !== 'room/settings/mindroom');
+
 /** Focus is local renderer state, never an update to the room. */
 export function openRoomSettingsDestination(
   store: ReturnType<typeof createStore>,

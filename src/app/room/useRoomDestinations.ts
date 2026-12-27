@@ -59,6 +59,7 @@ type RoomDestinations = {
   computer: {
     agents: readonly ComputerAgent[];
     pending?: boolean;
+    canDiscoverAgents?: boolean;
     open: boolean;
     controlling: boolean;
     controlledAgent?: string;
@@ -220,9 +221,13 @@ export function useRoomDestinations({
       ? queued
       : undefined;
   const target = pending?.destination;
-  const membersSettled = useMemberListSettled(
-    target && needsAgent(target.id) && !hasMindroomAgents ? room : null
-  );
+  const needsMembers =
+    pending &&
+    ((needsAgent(pending.destination.id) && !hasMindroomAgents) ||
+      (pending.destination.id === 'room/panel/computer' &&
+        computer.canDiscoverAgents &&
+        !findComputer(pending.destination, pending.request)));
+  const membersSettled = useMemberListSettled(needsMembers ? room : null);
   const waiting =
     !membersSettled ||
     (target?.id === 'room/panel/computer' && computer.pending) ||

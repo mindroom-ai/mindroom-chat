@@ -84,6 +84,7 @@ describe('useRoomComputer', () => {
         { userId: unpublished, name: 'mindroom_new' },
       ],
       apiUrl: CONFIGURED,
+      canDiscoverAgents: true,
       pending: false,
     });
   });
@@ -106,6 +107,7 @@ describe('useRoomComputer', () => {
     expect(roomComputer(CONFIGURED, { preference: '' }).result.current).toEqual({
       agents: [],
       apiUrl: undefined,
+      canDiscoverAgents: false,
       pending: false,
     });
     expect(

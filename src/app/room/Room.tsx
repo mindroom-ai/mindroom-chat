@@ -1181,6 +1181,7 @@ function RoomContent() {
     computer: {
       agents: computerTarget.agents,
       pending: computerTarget.pending,
+      canDiscoverAgents: computerTarget.canDiscoverAgents,
       open: computer.open,
       controlling,
       controlledAgent,

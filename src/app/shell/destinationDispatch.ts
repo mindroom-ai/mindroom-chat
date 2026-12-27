@@ -25,7 +25,10 @@ import {
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
-import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
+import {
+  canOpenSpaceRoomSettings,
+  openRoomSettingsDestination,
+} from '../navigation/roomSettingsState';
 import { openSettingsDestination } from '../navigation/settingsModal';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom } from '../navigation/tourState';
@@ -97,7 +100,7 @@ export function useDestinationDispatch(
       const sameRoom = host?.roomId === roomId ? host : undefined;
       const threadId =
         target.params.thread ??
-        (target.params.room === undefined || request.source?.roomId === roomId
+        (target.params.room === undefined
           ? request.source && Object.hasOwn(request.source, 'threadId')
             ? request.source.threadId
             : sameRoom?.threadId
@@ -138,15 +141,14 @@ export function useDestinationDispatch(
       const place = roomTarget(target, request);
       if (!place) return denied('roomRequired');
       const { room, roomId, threadId, mounted } = place;
+      if (
+        request.initiator === 'agent' &&
+        (request.source?.roomId !== roomId || request.source.threadId !== threadId)
+      )
+        return denied('agentScope');
       if (roomId.startsWith('!') && !room?.joined) return denied('roomUnavailable');
       if (room?.space) {
-        if (
-          target.id !== 'room/settings' &&
-          (target.definition.kind !== 'room_settings_page' ||
-            threadId ||
-            target.id === 'room/settings/mindroom')
-        )
-          return denied('roomUnavailable');
+        if (!canOpenSpaceRoomSettings(target, threadId)) return denied('roomUnavailable');
       } else {
         const roomDenial = mounted?.evaluate(target, request);
         if (roomDenial) return denied(roomDenial);

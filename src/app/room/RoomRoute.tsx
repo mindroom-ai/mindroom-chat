@@ -2,10 +2,17 @@ import {
   pendingRoomDestinationAtom,
   roomDestinationVisit,
   destinationNoticeAtom,
+  useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { type ReactNode, useLayoutEffect } from 'react';
 import { Box, Spinner } from 'folds';
-import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import {
+  Navigate,
+  NavigationType,
+  useLocation,
+  useNavigationType,
+  useSearchParams,
+} from 'react-router-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../navigation/useResolvedRoomIdOrAlias';
@@ -19,7 +26,15 @@ import { getSpacePath } from '../routes/pathUtils';
 import { CanonicalRoomLinkRedirect } from '../navigation/CanonicalRoomLinkRedirect';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
-import { canRenderRoutedRoom, shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
+import {
+  canRenderRoutedRoom,
+  isJoinedRoom,
+  shouldDeferRoomRouteFallback,
+} from '../navigation/routeVisibility';
+import {
+  canOpenSpaceRoomSettings,
+  openRoomSettingsDestination,
+} from '../navigation/roomSettingsState';
 import { ContainerColor } from '../ui/styles/ContainerColor.css';
 
 /** Shown while a room or space alias in the URL resolves to its room ID. */
@@ -66,6 +81,8 @@ export function RoomRoute({
     routedRoomIds: joinedRoomIds,
   });
   const showsRoom = !!joined && !space;
+  const destinations = useDestinationNavigator();
+  const action = useNavigationType();
   useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
   const { key, state } = useLocation();
   const store = useStore();
@@ -74,11 +91,28 @@ export function RoomRoute({
     // resolution and initial sync, when the same visit may still show the destination room.
     if (resolving) return;
     const pending = store.get(pendingRoomDestinationAtom);
-    if (!pending || ('destination' in pending && pending.visitId !== roomDestinationVisit(state)))
+    if (
+      !pending ||
+      ('destination' in pending &&
+        (action === NavigationType.Pop || pending.visitId !== roomDestinationVisit(state)))
+    )
       return;
     if (!showsRoom) {
       store.set(pendingRoomDestinationAtom, undefined);
-      if ('destination' in pending) store.set(destinationNoticeAtom, 'roomUnavailable');
+      if ('destination' in pending) {
+        if (
+          joined &&
+          space &&
+          isJoinedRoom(joined) &&
+          pending.roomId === roomId &&
+          pending.threadId === threadId &&
+          canOpenSpaceRoomSettings(pending.destination, threadId)
+        ) {
+          const denial = destinations.evaluate(pending.request);
+          if (denial) store.set(destinationNoticeAtom, denial);
+          else openRoomSettingsDestination(store, joined.roomId, pending.destination);
+        } else store.set(destinationNoticeAtom, 'roomUnavailable');
+      }
     } else if (
       'destination' in pending &&
       pending.roomId !== roomId &&
@@ -86,7 +120,20 @@ export function RoomRoute({
     ) {
       store.set(pendingRoomDestinationAtom, undefined);
     }
-  }, [key, state, resolving, showsRoom, store, roomId, roomIdOrAlias]);
+  }, [
+    action,
+    destinations,
+    joined,
+    key,
+    state,
+    resolving,
+    showsRoom,
+    space,
+    store,
+    roomId,
+    roomIdOrAlias,
+    threadId,
+  ]);
 
   if (resolving) return <RouteResolving />;
   const isDirect = !!joined && directs.has(joined.roomId);
