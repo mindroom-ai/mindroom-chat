@@ -324,9 +324,8 @@ const scoreRow = <T>(
     const reading = readings[i];
     if (!best && shortened && reading) {
       const match = matchShortenedWord(word, shortened.prepared, phrase ? 3 : 4);
-      // Only where history search too reads the title as shortening the word (tier 2). It ranks one
-      // that holds the word whole (`fix:`, `win-win`) higher, and only a part of it lower.
-      if (match && recallTextTier(reading, shortened.prepared.text, true) === 2) {
+      // Tier 1 holds only a part of a word that history search splits, such as `follow-up`.
+      if (match && recallTextTier(reading, shortened.prepared.text, true) > 1) {
         usedShortened = true;
         best = { text: shortened, ...match };
       }
@@ -437,7 +436,11 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
     )
       return;
     const result = scoreRow(row, index, words, phrase, readings);
-    if (result) {
+    // History search ranks a title that holds the whole words (tier 3 and up) above a shortened one,
+    // so it lists that title.
+    const historyLeads =
+      result?.shortened && recallTextTier(literal, row.shortened!.prepared.text, true) > 2;
+    if (result && !historyLeads) {
       result.phrase = result.shortened ? 0 : Math.max(...row.texts.map(phraseTier));
       scored.push(result);
     } else if (ordered) unmatched.push(row.item);

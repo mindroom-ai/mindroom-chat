@@ -341,11 +341,13 @@ describe('matchCommandPaletteSection rows', () => {
     ['fix: login bug', 'Fix login bug'],
     ['win-win deal', 'Win win deal'],
     ['win-win deal', 'A deal to win'],
-  ])('leaves %s to history search, which reads %s as no shorter form of it', (query, title) => {
+    ['how to use git?', 'How to use GitHub'],
+    ['camera config?!', 'Camera configuration guide (Conf)'],
+  ])('leaves %s to history search, which ranks %s by more than a shorter form', (query, title) => {
     expect(searchThreads([thread('$history', title)], query)).toEqual([]);
   });
 
-  it.each(['camera, config?', 'camera-config sheets'])(
+  it.each(['camera, config?', 'camera-config sheets', 'sheet: camera config'])(
     'finds a shortened title for %s',
     (query) => {
       expect(searchThreads([thread('$sheet', 'Cam conf sheet')], query)).toEqual(['$sheet']);
