@@ -1,4 +1,4 @@
-import { useRecallNotice } from './RecallNotice';
+import { useRecallNotice } from './useRecallNotice';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 import { useCallback, useState } from 'react';
 import { useAtom } from 'jotai';

@@ -101,7 +101,7 @@ vi.mock('./useCommandPaletteRecall', () => ({
   useCommandPaletteRecall: () => undefined,
 }));
 
-vi.mock('./RecallNotice', () => ({
+vi.mock('./useRecallNotice', () => ({
   useRecallNotice: (visible: boolean) =>
     visible && sourceState.recallNotice
       ? React.createElement(

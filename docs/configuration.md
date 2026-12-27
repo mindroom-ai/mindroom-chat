@@ -601,5 +601,5 @@ Browser local-network and mixed-content policies still apply, and redirects are 
 A custom access key is only held in memory, so a keyed provider must be tested and approved again after reopening the app.
 
 Changing an approved destination or model requires new consent.
-If the model changes on an automatically selected server, Chat can retest on that same site-named origin and discard vectors from the old model.
+If the model changes on an automatically selected server, Chat can discard vectors from the old model and retest on that same site-named origin once before the next start.
 If meaning search fails, keyword search continues without silently resending text to another provider.

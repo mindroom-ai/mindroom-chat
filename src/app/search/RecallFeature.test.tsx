@@ -19,7 +19,7 @@ import {
   type ClientConfig,
   type ClientConfigAuthority,
 } from '../config/useClientConfig';
-import { useRecallNotice } from '../command-palette/RecallNotice';
+import { useRecallNotice } from '../command-palette/useRecallNotice';
 import { RecallSettings } from '../settings/pages/RecallSettings';
 import '../ui/__tests__/kitSetup';
 import { afterEach, expect, it, vi, type MockInstance } from 'vitest';
@@ -573,6 +573,31 @@ const meaningFixture = (scenario?: {
   };
 };
 
+const statusRequests = (fixture: ReturnType<typeof meaningFixture>) =>
+  fixture.requests.filter(({ url }) => url.pathname.endsWith('/status'));
+const goLive = (mx: ReturnType<typeof createClient>) => {
+  vi.mocked(mx.getSyncState).mockReturnValue(SyncState.Syncing);
+  mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+};
+const deferred = () => {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+
+const sampleApproval = (destination: string) => ({
+  kind: 'mindroom' as const,
+  destination,
+  signature: 'sample-v1',
+  model: 'sample-v1',
+  provider: 'sample',
+  dimensions: 2,
+  tags: [],
+});
+const hintOffer = { authority: 'unavailable', notice: true, hint: true } as const;
+
 it.each([
   ['off', '{"mode":"off"}'],
   ['keywords', '{"mode":"keywords"}'],
@@ -623,16 +648,13 @@ it.each(['unavailable', 'pending'] as const)(
 );
 
 it('will not dispatch or accept an in-flight result after fresh config stops naming the origin', async () => {
-  let finish!: () => void;
-  const deferQuery = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  const fixture = meaningFixture({ deferQuery });
+  const { promise, release } = deferred();
+  const fixture = meaningFixture({ deferQuery: promise });
   await fixture.ready();
   const pending = fixture.query('First invented question');
   await waitFor(() => expect(fixture.requests.at(-1)?.texts).toEqual(['First invented question']));
   fixture.config({ mindroom: { computers: { apiUrl: otherOrigin } } });
-  finish();
+  release();
   expect(await pending).toBeUndefined();
   const count = fixture.requests.length;
   expect(await fixture.query('No longer authorized')).toBeUndefined();
@@ -642,10 +664,7 @@ it('will not dispatch or accept an in-flight result after fresh config stops nam
 it('probes once on the named origin using at most three eligible rooms after 403 and re-probes on drift', async () => {
   const fixture = meaningFixture({ denyInstance: true });
   await fixture.ready();
-  const statuses = () =>
-    fixture.requests
-      .filter(({ url }) => url.pathname.endsWith('/status'))
-      .map(({ url }) => url.searchParams.get('room_id'));
+  const statuses = () => statusRequests(fixture).map(({ url }) => url.searchParams.get('room_id'));
   const rooms = [null, '!match1:example.test', '!match2:example.test', '!match3:example.test'];
   expect(statuses()).toEqual(rooms);
   expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBe(placeholder);
@@ -671,7 +690,7 @@ it('probes once on the named origin using at most three eligible rooms after 403
 it('stops at three rooms when every room denies instance access', async () => {
   const fixture = meaningFixture({ denyInstance: true, denyRooms: true });
   await waitFor(() => expect(fixture.result.current?.meaning?.status().state).toBe('unavailable'));
-  expect(fixture.requests.filter(({ url }) => url.pathname.endsWith('/status'))).toHaveLength(4);
+  expect(statusRequests(fixture)).toHaveLength(4);
   expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
 });
 
@@ -696,15 +715,11 @@ it.each(['choice in another tab', 'logout'] as const)(
 it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] as const)(
   'handles the hint offer: %s',
   async (action) => {
-    let finish!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    const { promise, release } = deferred();
     const fixture = meaningFixture({
-      authority: 'unavailable',
-      notice: true,
+      ...hintOffer,
       hint: action !== 'no hint',
-      deferStatus: gate,
+      deferStatus: promise,
     });
     const button = (key: string) => screen.queryByRole('button', { name: key });
     expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
@@ -724,13 +739,11 @@ it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] a
       return;
     }
     fireEvent.click(button('Turn on')!);
-    await waitFor(() =>
-      expect(fixture.requests.find(({ url }) => url.pathname.endsWith('/status'))).toBeDefined()
-    );
+    await waitFor(() => expect(statusRequests(fixture)[0]).toBeDefined());
     fixture.rerender();
     if (action === 'close during tap') fixture.setOpen(false);
     if (action === 'logout during tap') act(() => markClientDeactivated(fixture.mx));
-    await act(async () => finish());
+    await act(async () => release());
     if (action === 'logout during tap') {
       expect(getRecallSettings(fixture.sessionId).mode).toBe('keywords');
       expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
@@ -748,9 +761,7 @@ it.each([[[]], [['http://localhost:8000']], [[origin]]])(
   'does not offer an unlisted origin with site trust %j',
   (urls) => {
     const fixture = meaningFixture({
-      authority: 'unavailable',
-      notice: true,
-      hint: true,
+      ...hintOffer,
       displayed: { mindroom: { computers: { trustedApiUrls: urls } } },
     });
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
@@ -759,12 +770,7 @@ it.each([[[]], [['http://localhost:8000']], [[origin]]])(
 );
 
 it('offers a hinted origin before the agent membership is loaded', async () => {
-  const fixture = meaningFixture({
-    authority: 'unavailable',
-    notice: true,
-    hint: true,
-    lazyMember: true,
-  });
+  const fixture = meaningFixture({ ...hintOffer, lazyMember: true });
   expect(await screen.findByRole('button', { name: 'Turn on' })).toBeDefined();
   expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
 });
@@ -833,15 +839,13 @@ it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const
   async (choice) => {
     const fixture = meaningFixture(
       choice === 'connecting'
-        ? { deferStatus: new Promise(() => {}) }
+        ? { deferStatus: deferred().promise }
         : choice === 'no authority'
           ? { authority: 'unavailable' }
           : undefined
     );
     if (choice === 'connecting')
-      await waitFor(() =>
-        expect(fixture.requests.some(({ url }) => url.pathname.endsWith('/status'))).toBe(true)
-      );
+      await waitFor(() => expect(statusRequests(fixture)).not.toHaveLength(0));
     else if (choice !== 'no authority') await fixture.ready();
     const session = fixture.sessionId;
     const { readKeys, key } = await seedRecallVector(session);
@@ -852,15 +856,7 @@ it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const
           ? { mode: choice === 'no authority' ? 'off' : 'keywords' }
           : {
               mode: 'meaning',
-              approval: {
-                kind: 'mindroom',
-                signature: 'sample-v1',
-                destination: origin,
-                dimensions: 2,
-                tags: [],
-                model: 'sample-v1',
-                provider: 'sample',
-              },
+              approval: sampleApproval(origin),
             }
       )
     );
@@ -872,31 +868,13 @@ it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const
 
 const turnOn = () => screen.queryByRole('button', { name: 'Turn on' });
 const tapOffer = () => fireEvent.click(turnOn()!);
-const statusRequests = (fixture: ReturnType<typeof meaningFixture>) =>
-  fixture.requests.filter(({ url }) => url.pathname.endsWith('/status'));
 const unavailable = () => screen.queryByText(/meaning search (is )?unavailable/i);
-const goLive = (mx: ReturnType<typeof createClient>) => {
-  vi.mocked(mx.getSyncState).mockReturnValue(SyncState.Syncing);
-  mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
-};
-const deferredStatus = () => {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-};
 
 it.each(['before tap', 'during tap'] as const)(
   'applies a fresh site denylist %s despite a cached offer',
   async (when) => {
-    const { promise, release } = deferredStatus();
-    const fixture = meaningFixture({
-      authority: 'unavailable',
-      notice: true,
-      hint: true,
-      deferStatus: promise,
-    });
+    const { promise, release } = deferred();
+    const fixture = meaningFixture({ ...hintOffer, deferStatus: promise });
     await waitFor(() => expect(turnOn()).not.toBeNull());
     if (when === 'during tap') {
       tapOffer();
@@ -924,16 +902,9 @@ it.each(['', otherOrigin])(
 it.each(['automatic', 'tap'])(
   'stops the %s connection before the sample if the Computer service is turned off',
   async (kind) => {
-    const { promise, release } = deferredStatus();
+    const { promise, release } = deferred();
     const fixture = meaningFixture(
-      kind === 'automatic'
-        ? { deferStatus: promise }
-        : {
-            authority: 'unavailable',
-            notice: true,
-            hint: true,
-            deferStatus: promise,
-          }
+      kind === 'automatic' ? { deferStatus: promise } : { ...hintOffer, deferStatus: promise }
     );
     if (kind === 'tap') {
       await waitFor(() => expect(turnOn()).not.toBeNull());
@@ -954,10 +925,7 @@ it('waits for the first live sync and uses advertised access rooms with lazy-loa
   const fixture = meaningFixture({ startFromCache: true, denyInstance: true, lazyMember: true });
   await act(async () => undefined);
   expect(statusRequests(fixture)).toEqual([]);
-  await act(async () => {
-    vi.mocked(fixture.mx.getSyncState).mockReturnValue(SyncState.Syncing);
-    fixture.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
-  });
+  await act(async () => goLive(fixture.mx));
   await fixture.ready();
   expect(statusRequests(fixture).at(-1)?.url.searchParams.get('room_id')).toBe(
     '!match3:example.test'
@@ -965,13 +933,8 @@ it('waits for the first live sync and uses advertised access rooms with lazy-loa
 });
 
 it('keeps one tap in progress across closing and reopening Find anything', async () => {
-  const { promise, release } = deferredStatus();
-  const fixture = meaningFixture({
-    authority: 'unavailable',
-    notice: true,
-    hint: true,
-    deferStatus: promise,
-  });
+  const { promise, release } = deferred();
+  const fixture = meaningFixture({ ...hintOffer, deferStatus: promise });
   await waitFor(() => expect(turnOn()).not.toBeNull());
   tapOffer();
   await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
@@ -1049,28 +1012,17 @@ it('rechecks the MindRoom model when Settings approves it after testing', async 
 });
 
 it('does not offer a discovered server when the homeserver does not bind sign-in tokens', async () => {
-  const fixture = meaningFixture({
-    authority: 'unavailable',
-    notice: true,
-    hint: true,
-    binding: 'absent',
-  });
+  const fixture = meaningFixture({ ...hintOffer, binding: 'absent' });
   await act(async () => undefined);
   expect(turnOn()).toBeNull();
   expect(fixture.requests.some(({ url }) => url.origin === otherOrigin)).toBe(false);
 });
 
-it.each(['no new choice', 'same-tab approval', 'cross-tab approval', 'keywords'] as const)(
+it.each(['same-tab approval', 'cross-tab approval', 'keywords'] as const)(
   'handles an earlier failed tap after %s',
   async (choice) => {
-    const { promise, release } = deferredStatus();
-    const fixture = meaningFixture({
-      authority: 'unavailable',
-      notice: true,
-      hint: true,
-      deferStatus: promise,
-      disabled: true,
-    });
+    const { promise, release } = deferred();
+    const fixture = meaningFixture({ ...hintOffer, deferStatus: promise, disabled: true });
     await waitFor(() => expect(turnOn()).not.toBeNull());
     tapOffer();
     await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
@@ -1079,20 +1031,11 @@ it.each(['no new choice', 'same-tab approval', 'cross-tab approval', 'keywords']
     fixture.setOpen(true);
     expect(unavailable()).not.toBeNull();
     expect(turnOn()).toBeNull();
-    if (choice === 'no new choice') return;
 
     fixture.enable();
     const next = {
       mode: 'meaning',
-      approval: {
-        kind: 'mindroom',
-        destination: otherOrigin,
-        signature: 'sample-v1',
-        model: 'sample-v1',
-        provider: 'sample',
-        dimensions: 2,
-        tags: [],
-      },
+      approval: sampleApproval(otherOrigin),
     } as const satisfies Parameters<typeof setRecallSettings>[1];
     await act(async () => {
       if (choice === 'cross-tab approval') {
@@ -1174,7 +1117,7 @@ it('bounds joined-room walks during ranking and does not publish after authority
 it.each(['connecting', 'connected while hidden'] as const)(
   'bounds joined-room walks for cached entries: %s',
   async (state) => {
-    const { promise, release } = deferredStatus();
+    const { promise, release } = deferred();
     const trustedOnly = { mindroom: { computers: { trustedApiUrls: [origin] } } };
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(state !== 'connecting');
     const fixture = meaningFixture({
@@ -1435,15 +1378,7 @@ it.each(['Keywords', 'Off'] as const)(
 it.each(['at quota', 'all writes refused'] as const)(
   'revokes a changed model and keeps Dismiss with storage %s',
   async (storage) => {
-    const approval = {
-      kind: 'mindroom',
-      signature: 'sample-v1',
-      destination: origin,
-      dimensions: 2,
-      tags: [],
-      model: 'sample-v1',
-      provider: 'sample',
-    };
+    const approval = sampleApproval(origin);
     const fixture = meaningFixture({
       stored: JSON.stringify({ mode: 'meaning', approval }),
       authority: 'unavailable',

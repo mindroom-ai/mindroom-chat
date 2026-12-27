@@ -1,13 +1,12 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { readOpenIdBinding } from '../matrix/openidAudience';
 import { getAuthoritativeClientConfig, getClientConfig } from '../config/useClientConfig';
-import { trustedServerOrigins, trustedServers } from '../computer/agentServer';
+import { trustedServerOrigins } from '../computer/agentServer';
 import {
-  currentChosenServerComputers,
   loadComputerServicePreference,
   resolveComputerServiceUrl,
 } from '../computer/computerServiceSettings';
-import { joinedRoomServerUrls, roomAgentServers } from '../computer/useAgentServers';
+import { joinedRoomServerUrls, trustedRoomServers } from '../computer/useAgentServers';
 import { directMindroomTransport } from '../computer/mindroomTransport';
 import type { DispatchAuthority } from '../lib/mindroomHttp';
 import { customRecallCandidate, type CustomRecallSettings } from './recallDirect';
@@ -29,17 +28,14 @@ export const recallRouteCurrent = (mx: MatrixClient, origin: string) => {
 
 export const hintedRecallOrigins = (
   mx: MatrixClient,
-  { computers } = { computers: currentChosenServerComputers() },
+  computers: Parameters<typeof trustedServerOrigins>[0],
   roomId?: string
-) => {
-  const rooms = roomId ? [mx.getRoom(roomId)] : mx.getRooms();
-  const servers = rooms.flatMap((room) =>
-    room?.getMyMembership() === 'join' ? roomAgentServers(room) : []
-  );
-  return trustedServers(servers, trustedServerOrigins(computers)).flatMap((server) =>
-    server.recall ? [server.apiUrl] : []
-  );
-};
+) =>
+  trustedRoomServers(
+    mx,
+    trustedServerOrigins(computers),
+    roomId ? [mx.getRoom(roomId)] : undefined
+  ).flatMap((server) => (server.recall ? [server.apiUrl] : []));
 
 type Admission = ReturnType<typeof recallRoomAdmission>;
 type MindroomTarget = { origin: string; admission?: Admission };
@@ -57,21 +53,17 @@ export async function probeRecallApproval(
   signal: AbortSignal,
   authorize: DispatchAuthority
 ) {
-  const target =
-    'settings' in input
-      ? { ...input, settings: { ...input.settings, needsKey: !!input.key } }
-      : input;
   const candidate =
-    'origin' in target
-      ? await mindroomRecallCandidate(mx, target, signal, authorize)
-      : customRecallCandidate(target.settings, target.key);
+    'origin' in input
+      ? await mindroomRecallCandidate(mx, input, signal, authorize)
+      : customRecallCandidate(input.settings, input.key);
   const provider = await candidate.probe(signal, authorize);
   authorizeRecall(signal, authorize);
   const { embed: _embed, maxBatch: _maxBatch, documentIntervalMs: _interval, ...info } = provider;
   const approval: RecallApproval =
-    'origin' in target
-      ? { ...info, kind: 'mindroom', admissionRoomId: target.admission?.roomId }
-      : { ...info, kind: 'custom', settings: { ...target.settings, endpoint: info.destination } };
+    'origin' in input
+      ? { ...info, kind: 'mindroom', admissionRoomId: input.admission?.roomId }
+      : { ...info, kind: 'custom', settings: { ...input.settings, endpoint: info.destination } };
   return { approval, provider };
 }
 
@@ -89,15 +81,17 @@ export async function probeMindroomRecall(
       return await probeRecallApproval(mx, { origin, admission }, signal, authorize);
     } catch (error) {
       if (!(error instanceof RecallProviderError) || error.httpStatus !== 403) throw error;
-      // eslint-disable-next-line no-await-in-loop
-      const bound = rooms ? true : await readOpenIdBinding(mx);
-      if (bound === undefined) throw new RecallProviderError('paused');
-      if (!bound) throw error;
-      rooms ??= mx
-        .getRooms()
-        .map(({ roomId }) => recallRoomAdmission(mx, origin, roomId))
-        .filter((room) => room.current())
-        .slice(0, 3);
+      if (!rooms) {
+        // eslint-disable-next-line no-await-in-loop
+        const bound = await readOpenIdBinding(mx);
+        if (bound === undefined) throw new RecallProviderError('paused');
+        if (!bound) throw error;
+        rooms = mx
+          .getRooms()
+          .map(({ roomId }) => recallRoomAdmission(mx, origin, roomId))
+          .filter((room) => room.current())
+          .slice(0, 3);
+      }
       admission = rooms.shift();
       if (!admission) throw error;
     }

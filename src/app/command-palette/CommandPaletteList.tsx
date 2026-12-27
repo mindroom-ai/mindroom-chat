@@ -28,7 +28,7 @@ import type {
 } from './commandPaletteTypes';
 import * as css from './CommandPalette.css';
 
-/** A quiet line in a section, such as its loading state or why some rooms are missing. */
+/** A line or notice in a section, such as its loading state or why some rooms are missing. */
 export type CommandPaletteListNote = {
   id: string;
   text: ReactNode;

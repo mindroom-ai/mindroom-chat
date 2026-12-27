@@ -89,7 +89,9 @@ export function RecallSettings() {
           })}
         </Box>
       </SettingTile>
-      {setup && settings.mode !== 'meaning' && <Text size="T200">{t('recall.setupHint')}</Text>}
+      {setup && !automatic && settings.mode !== 'meaning' && (
+        <Text size="T200">{t('recall.setupHint')}</Text>
+      )}
       {automatic && (
         <Text size="T200" dir="auto">
           {t('recall.automaticNotice', { host: new URL(automatic).host })}
@@ -166,6 +168,7 @@ function ProviderSetup({
   const showRoomSelector = mindroom && (rooms.length > 0 || !!roomId);
   const admission = roomId ? recallRoomAdmission(mx, choice, roomId) : undefined;
   const roomAvailable = !roomId || (bound === true && admission?.current() === true);
+  const available = choice === 'custom' || (mindroom && roomAvailable);
   const [draft, setDraft] = useState<CustomRecallSettings>(
     approval?.kind === 'custom'
       ? approval.settings
@@ -204,10 +207,12 @@ function ProviderSetup({
     const authorize = () => !signal.aborted && !isClientDeactivated(mx);
     setProbeState({ status: 'testing' });
     try {
-      if (choice !== 'custom' && (!mindroom || !roomAvailable)) throw new RecallProviderError();
+      if (!available) throw new RecallProviderError();
       const checked = await probeRecallApproval(
         mx,
-        choice === 'custom' ? { settings: draft, key } : { origin: choice, admission },
+        choice === 'custom'
+          ? { settings: { ...draft, needsKey: !!key }, key }
+          : { origin: choice, admission },
         signal,
         authorize
       );
@@ -312,10 +317,7 @@ function ProviderSetup({
       <Box alignItems="Start">
         <KitButton
           size="sm"
-          disabled={
-            probeState?.status === 'testing' ||
-            (choice !== 'custom' && (!mindroom || !roomAvailable))
-          }
+          disabled={probeState?.status === 'testing' || !available}
           onClick={() => {
             void test();
           }}
@@ -332,7 +334,7 @@ function ProviderSetup({
           )}
         </Text>
       )}
-      {checked && (checked.approval.kind === 'custom' || (mindroom && roomAvailable)) && (
+      {checked && available && (
         <>
           <Text size="T200" dir="auto" role="status">
             {t('recall.review', {

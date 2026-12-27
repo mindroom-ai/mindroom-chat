@@ -19,6 +19,7 @@ import {
   setRecallSettings,
   useRecallSettings,
   type RecallApproval,
+  type RecallSettingsValue,
 } from './recallSettings';
 import { clearRecallSettings } from './recallSettingsStorage';
 import { customRecallCandidate } from './recallDirect';
@@ -38,7 +39,7 @@ export type RecallRuntime = {
   automatic?: string;
   worked?: boolean;
   checking?: string;
-  failedChoice?: ReturnType<typeof getRecallSettings>;
+  failedChoice?: RecallSettingsValue;
   purging?: Promise<void>;
 };
 export const hasRecallLogin = (mx: MatrixClient, session: string) =>
@@ -143,6 +144,7 @@ function useRecallMeaning(
     const onDrift = () => {
       if (!authorize()) return;
       if (automatic) {
+        // Retest once per page so repeated signature changes cannot loop.
         runtime.purging ??= purgeRecallVectors(session).catch(() => undefined);
         return;
       }
@@ -163,8 +165,8 @@ function useRecallMeaning(
     runtime.meaning = meaning;
     runtime.history.entries.forEach(meaning.put);
     signal.addEventListener('abort', meaning.stop, { once: true });
-    meaning.stop = () => controller.abort();
-    const unlisten = onClientDeactivate(mx, meaning.stop);
+    const stop = () => controller.abort();
+    const unlisten = onClientDeactivate(mx, stop);
     const connect = async (checkEmbed: boolean) => {
       if (!pin) {
         await purging;
@@ -201,7 +203,7 @@ function useRecallMeaning(
     else if (!waiting) meaning.failure(new RecallProviderError());
     notify();
     return () => {
-      meaning.stop();
+      stop();
       unlisten();
       if (runtime.meaning === meaning) runtime.meaning = undefined;
       notify();

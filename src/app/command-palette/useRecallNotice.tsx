@@ -6,6 +6,7 @@ import { Box, config } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { chosenServerComputers } from '../computer/agentServer';
+import { currentChosenServerComputers } from '../computer/computerServiceSettings';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { KitButton } from '../ui/kit/Button';
 import {
@@ -47,21 +48,22 @@ export function useRecallNotice(visible: boolean) {
 
   const status = runtime?.meaning?.status();
   const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
-  const eligible = visible && !hidden && runtime && recallUnchosen(session);
   const failedChoice = runtime?.failedChoice === settings;
-  const offer = eligible && !runtime.automatic && !failedChoice && !runtime.checking;
+  const offer =
+    visible && !hidden && runtime
+      ? recallUnchosen(session) && !runtime.automatic && !failedChoice && !runtime.checking
+      : false;
   const authority = useAuthoritativeClientConfig();
   const computers = chosenServerComputers(useClientConfig(), authority);
   const revision = useRoomRoutingRevision(mx, !!offer);
   const hinted = useMemo(() => {
     void revision;
-    const ordered = (room?: string) => hintedRecallOrigins(mx, { computers }, room).sort();
+    const ordered = (room?: string) => hintedRecallOrigins(mx, computers, room).sort();
     return offer ? [...(roomId ? ordered(roomId) : []), ...ordered()] : [];
   }, [computers, mx, offer, revision, roomId]);
   const { origins } = useRecallOrigins(!!hinted.length);
   if (!visible || !runtime) return undefined;
-  const failed =
-    settings.mode === 'meaning' ? status?.state : failedChoice || (runtime.worked && status?.state);
+  const failed = failedChoice || ((settings.mode === 'meaning' || runtime.worked) && status?.state);
   if (navigator.onLine && failed) return t('recall.unavailable');
   const checking = runtime.checking;
   const named = siteRecallOrigins(authority);
@@ -90,7 +92,7 @@ export function useRecallNotice(visible: boolean) {
       hasRecallLogin(mx, session) &&
       recallUnchosen(session) &&
       recallRouteCurrent(mx, origin) &&
-      hintedRecallOrigins(mx).includes(origin);
+      hintedRecallOrigins(mx, currentChosenServerComputers()).includes(origin);
     try {
       const { approval } = await probeMindroomRecall(mx, origin, signal, authorize);
       if (authorize()) setRecallSettings(session, { mode: 'meaning', approval });

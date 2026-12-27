@@ -206,6 +206,34 @@ it.each(['saved here', 'made in another tab'] as const)(
   }
 );
 
+it('does not make a refused meaning approval current', () => {
+  const session = 'recall-refused-approval';
+  const prior = getRecallSettings(session);
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError');
+  });
+  try {
+    expect(() =>
+      setRecallSettings(session, {
+        mode: 'meaning',
+        approval: {
+          kind: 'mindroom',
+          destination: 'https://search.example.test',
+          model: 'fixture',
+          signature: 'v1',
+          provider: 'fixture',
+          dimensions: 2,
+          tags: [],
+        },
+      })
+    ).toThrow('Storage full');
+    expect(getRecallSettings(session)).toBe(prior);
+  } finally {
+    write.mockRestore();
+    clearRecallSettings(session);
+  }
+});
+
 it('stays off when settings storage throws', () => {
   const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
     throw new Error('Storage not allowed');
