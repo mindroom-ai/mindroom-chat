@@ -43,6 +43,7 @@ const OTHER = '@dev:example.org';
 type Options = {
   hasAgent?: boolean;
   computerOpen?: boolean;
+  controlledAgent?: string;
   canvasPending?: boolean;
   visitId?: string;
   historicalTrigger?: boolean;
@@ -120,7 +121,8 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
         computer: {
           agents: [OTHER, SENDER].map((userId) => ({ userId, name: 'dev' })),
           open: options.computerOpen ?? false,
-          controlling: false,
+          controlling: options.controlledAgent !== undefined,
+          controlledAgent: options.controlledAgent,
           toggle,
           show: showComputer,
         },
@@ -252,6 +254,47 @@ it('rejects an ambiguous short name for people, but opens the authenticated agen
   );
   expect(store.get(destinationNoticeAtom)).toBe('agentScope');
   expect(showComputer).toHaveBeenCalledTimes(1);
+});
+
+it('locks only a user Computer link that switches the controlled agent', () => {
+  const present = vi.fn();
+  const options: Options = {
+    computerOpen: true,
+    controlledAgent: SENDER,
+    panels: [{ id: 'members', open: false, destination: { id: 'room/panel/members' }, present }],
+  };
+  const { store, result, rerender, showComputer, requestPanel, toggle } = mount(undefined, options);
+  const open = (href: string) =>
+    act(() => {
+      result.current.navigator.openHref(href);
+    });
+  const computerHref = 'mindroom://ui/room/panel/computer';
+  const target = (userId: string) => `${computerHref}?agent=${encodeURIComponent(userId)}`;
+
+  open(target(SENDER));
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  expect(showComputer).toHaveBeenCalledExactlyOnceWith(SENDER);
+
+  open(computerHref);
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  expect(showComputer).toHaveBeenCalledTimes(1);
+  expect(toggle).not.toHaveBeenCalled();
+
+  open('mindroom://ui/room/panel/members');
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  expect(present).toHaveBeenCalledOnce();
+
+  requestPanel.mockClear();
+  showComputer.mockClear();
+  open(target(OTHER));
+  expect(store.get(destinationNoticeAtom)).toBe('locked');
+  expect(requestPanel).not.toHaveBeenCalled();
+  expect(showComputer).not.toHaveBeenCalled();
+
+  rerender({ ...options, controlledAgent: undefined });
+  open(target(OTHER));
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  expect(showComputer).toHaveBeenCalledExactlyOnceWith(OTHER);
 });
 
 it('does not offer the sub-agents panel without runs in the conversation', () => {

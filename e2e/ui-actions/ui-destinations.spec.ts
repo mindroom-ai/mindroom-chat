@@ -15,6 +15,7 @@ import {
   createThreadFixture,
   joinRoom,
   sendRoomMessage,
+  sendStateEvent,
   setAccountData,
   setDirectAccountData,
   threadRelation,
@@ -286,6 +287,73 @@ test('a Members link does not collapse a beside room timeline with an active edi
   await link.click();
   await expect(members).toBeVisible();
   await expect(thread).toHaveAttribute('data-filled', 'true');
+});
+
+test('a Members link in destination-opened Pins closes the modal only on activation', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const password = randomUUID();
+  const viewer = await registerDisposableUser(`dest_pins_${randomUUID().slice(0, 8)}`, password);
+  const roomId = await createRoom(HOMESERVER, viewer.accessToken, { name: 'Pinned destinations' });
+  const membersHref = 'mindroom://ui/room/panel/members';
+  const misleading = 'https://example.invalid/members';
+  const pinnedId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: `[Show room members](${membersHref}) [${misleading}](${membersHref})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${membersHref}">Show room members</a> <a href="${membersHref}">${misleading}</a>`,
+  });
+  await sendStateEvent(HOMESERVER, viewer.accessToken, roomId, 'm.room.pinned_events', '', {
+    pinned: [pinnedId],
+  });
+  const pinsHref = 'mindroom://ui/room/dialog/pins';
+  const openerId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: `[Show room pins](${pinsHref})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${pinsHref}">Show room pins</a>`,
+  });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await leaveCompactView(page);
+  const sourceUrl = page.url();
+  const openPins = page
+    .locator(`[data-message-id="${openerId}"]`)
+    .getByRole('link', { name: 'Show room pins', exact: true });
+  const pins = page.getByRole('dialog', {
+    name: 'Pinned Messages',
+    exact: true,
+    includeHidden: true,
+  });
+  const members = page.getByTestId('resizable-members-panel');
+  const checkedLink = pins.getByRole('link', { name: misleading, exact: true });
+  const confirmation = page.getByRole('dialog', { name: 'Open this link?', exact: true });
+
+  await openPins.click();
+  await expect(pins).toHaveAttribute('aria-modal', 'true');
+  await checkedLink.click();
+  await expect(confirmation).toContainText(membersHref);
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(pins).toBeVisible();
+  await expect(members).toHaveCount(0);
+
+  await pins.getByRole('link', { name: 'Show room members', exact: true }).click();
+  await expect(pins).toHaveCount(0);
+  await expect(members).toBeVisible();
+  await page.getByRole('button', { name: 'Hide Members', exact: true }).click();
+  await expect(members).toHaveCount(0);
+
+  await openPins.click();
+  await checkedLink.click();
+  await confirmation.getByRole('button', { name: 'Open link', exact: true }).click();
+  await expect(pins).toHaveCount(0);
+  await expect(members).toBeVisible();
+  await expect(page).toHaveURL(sourceUrl);
 });
 
 test('a Usage link keeps the room timeline reply and staged file on Back', async ({ page }) => {
