@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { SyncState, type MatrixClient } from 'matrix-js-sdk';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
@@ -10,9 +10,12 @@ import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvi
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { useDestinationNavigator } from '../destinations/destinationNavigator';
 import { useOpenConnections } from '../destinations/useOpenConnections';
+import { openUniversalLinkPath, setNativeAppPathNavigator } from '../native/nativeUniversalLinks';
+import { destinationNoticeAtom } from '../navigation/destinationContext';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { HistoryStackProvider } from '../routes/historyStack';
+import { getConnectionsPath } from '../routes/pathUtils';
 import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { deferred } from '../threads/open/test-utils/deferred';
@@ -76,6 +79,37 @@ vi.mock('./useConnectionsTransport', () => ({
   useConnectionsServerOrigins: () => origins,
   useConnectionsTransport: (origin?: string) => (origin ? transports[origin] : undefined),
 }));
+
+function WorkspaceEditor({ view }: { view: 'contacts' | 'keys' }) {
+  const [editing, setEditing] = useState(false);
+  const cancel = (
+    <button type="button" onClick={() => setEditing(false)}>
+      Cancel editing
+    </button>
+  );
+  return (
+    <div className="mr-connections-root">
+      <button type="button" onClick={() => setEditing(true)}>
+        Edit…
+      </button>
+      {view === 'keys' && editing && (
+        <form aria-label="Edit service">
+          <input aria-label="Service name" />
+          {cancel}
+        </form>
+      )}
+      <div data-connections-overlays="">
+        {view === 'contacts' && editing && (
+          <div role="dialog" data-state="open" aria-label="Change your rules and tools">
+            <textarea aria-label="Rules" />
+            {cancel}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 vi.mock('@mindroom/connections-ui/style.css', () => ({}));
 vi.mock('@mindroom/connections-ui', () => ({
   ConnectionsWorkspace: ({
@@ -98,6 +132,7 @@ vi.mock('@mindroom/connections-ui', () => ({
       {serverPicker}
       {browserAction}
       {agentDevice && <p>Encrypted room controls available</p>}
+      {(view === 'contacts' || view === 'keys') && <WorkspaceEditor view={view} />}
       <button type="button" onClick={() => navigate('models')}>
         Models
       </button>
@@ -159,6 +194,10 @@ function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage
   const navigate = useNavigate();
   const openConnections = useOpenConnections();
   const { openHref } = useDestinationNavigator();
+  useLayoutEffect(
+    () => setNativeAppPathNavigator((path, options) => void navigate(path, options)),
+    [navigate]
+  );
   return (
     <>
       <button type="button" onClick={() => void navigate(-1)}>
@@ -195,20 +234,26 @@ function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage
           element={<ConnectionsShortcutTile onOpen={() => undefined} />}
         />
         <Route path="/home/" element={<p>Chat home</p>} />
+        <Route path="/usage/" element={<h1>Usage</h1>} />
       </Routes>
     </>
   );
 }
 let visitKey = 0;
-const visit = (entry: string, connectionsPage?: ReactNode) => {
+const visit = (
+  entry: string,
+  connectionsPage?: ReactNode,
+  store?: ReturnType<typeof createStore>
+) => {
   const [pathname, search] = entry.split('?', 2);
-  return render(
+  const app = (
     <MemoryRouter initialEntries={[{ pathname, search, key: `visit-${++visitKey}` }]}>
       <HistoryStackProvider sessionId="fixture-session">
         <App connectionsPage={connectionsPage} />
       </HistoryStackProvider>
     </MemoryRouter>
   );
+  return render(store ? <Provider store={store}>{app}</Provider> : app);
 };
 const picker = () => screen.getByRole('combobox', { name: 'sharedUi.serverPicker.server' });
 
@@ -230,6 +275,33 @@ it('gives the scoped workspace access to the signed-in agent device host', async
   visit('/manage-connections/');
   expect(await screen.findByText('Encrypted room controls available')).toBeTruthy();
 });
+
+it.each([
+  { owner: 'dialog', view: 'contacts' },
+  { owner: 'form', view: 'keys' },
+] as const)(
+  'blocks a warm external Usage link during an embedded Connections $owner and permits a retry',
+  async ({ owner, view }) => {
+    origins = [first];
+    transports = {};
+    fixture(first, async () => me);
+    const store = createStore();
+    visit(getConnectionsPath(view), undefined, store);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit…' }));
+    const editor = screen.getByRole(owner);
+
+    act(() => openUniversalLinkPath('/ui/page/usage'));
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(screen.getByRole(owner)).toBe(editor);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    expect(screen.queryByRole(owner)).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Usage' })).toBeNull();
+    act(() => openUniversalLinkPath('/ui/page/usage'));
+    expect(screen.getByRole('heading', { name: 'Usage' })).toBeTruthy();
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  }
+);
 
 it('keeps Back to chat and Retry available when the workspace stylesheet fails to load', async () => {
   origins = [first];
