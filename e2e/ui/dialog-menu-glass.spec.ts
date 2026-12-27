@@ -641,7 +641,8 @@ test.describe('a phone window with little room above the model button', () => {
             const box = await target.boundingBox();
             if (whole(box)) return true;
             const up = !box || box.y > viewport.y;
-            const from = up ? bottom - 6 : viewport.y + 6;
+            // Chromium moves a touch on plain text to a clickable neighbour, here the backdrop.
+            const from = up ? bottom - 20 : viewport.y + 20;
             const to = up ? from - 24 : from + 24;
             const x = viewport.x + viewport.width / 2;
             await touch('touchStart', [[1, x, from]]);
