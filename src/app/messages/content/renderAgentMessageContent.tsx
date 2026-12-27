@@ -7,6 +7,7 @@ import {
   type JSX,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   type SyntheticEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -269,6 +270,7 @@ function AgentRenderBody({
 
 type AgentReplyBodyProps = {
   options: RenderAgentMessageContentOptions;
+  bodyRef?: RefObject<HTMLDivElement | null>;
   bodyContent: Record<string, unknown>;
   plainBody?: string;
   customBody?: string;
@@ -287,6 +289,7 @@ type AgentReplyBodyProps = {
  */
 function AgentReplyBody({
   options,
+  bodyRef,
   bodyContent,
   plainBody,
   customBody,
@@ -476,7 +479,15 @@ function AgentReplyBody({
     );
   };
 
-  const split = fold?.split;
+  const canSplit = fold?.split !== undefined;
+  const [splitWork, setSplitWork] = useState(canSplit);
+  useLayoutEffect(() => {
+    // Decide before moving any interactive work into a new subtree. Leave a reply being inspected
+    // whole until it remounts, so closing the inspection does not take its focus away either.
+    const inspecting = bodyRef?.current?.querySelector('[data-shell-job-details]:not([hidden])');
+    setSplitWork(canSplit && !inspecting);
+  }, [bodyRef, canSplit, foldEventId]);
+  const split = splitWork ? fold?.split : undefined;
   return (
     <FootnoteScopeProvider>
       <ReplyReasoning
@@ -654,6 +665,7 @@ function AgentTextMessage({
       : (props: { body: string; customBody?: string }) => (
           <AgentReplyBody
             options={options}
+            bodyRef={bodyRef}
             bodyContent={resolved.content}
             plainBody={props.body}
             customBody={props.customBody}
