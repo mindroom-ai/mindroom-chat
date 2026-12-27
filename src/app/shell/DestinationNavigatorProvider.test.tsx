@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useLayoutEffect, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { atom, createStore, Provider, useAtomValue } from 'jotai';
 import {
   ClientEvent,
@@ -396,6 +396,40 @@ it('opens an aliased cached joined room before any server sync', () => {
   const store = mount(`/ui/room/panel/members?room=${encodeURIComponent(sourceAlias)}`, 'cached');
   expect(path()).toBe(getHomeRoomPath(sourceAlias));
   expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId });
+  expect(screen.queryByRole('button', { name: 'Back to chat' })).toBeNull();
+});
+
+it('offers a way back to Chat when a cold room link is waiting on cached sign-in', () => {
+  const ingress = '/ui/room/panel/members?room=%21unknown%3Aexample.org';
+  const store = mount(ingress, 'cached');
+  expect(path()).toBe(ingress);
+  expect(within(screen.getByRole('main')).getByRole('status').textContent).toBe('Loading...');
+  button('Begin catchup');
+  expect(path()).toBe(ingress);
+
+  button('Back to chat');
+  expect(path()).toBe('/home/');
+  button('Back');
+  expect(path()).toBe('/home/');
+  button('Finish sync');
+  expect(path()).toBe('/home/');
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+});
+
+it('replaces a canceled warm ingress without losing its preceding page or replaying on Forward', () => {
+  const store = mount(start, 'cached');
+  button('Enter room Share URL');
+  expect(path()).toBe(`/ui/${roomDestination}`);
+  button('Back to chat');
+  expect(path()).toBe('/home/');
+  button('Back');
+  expect(path()).toBe(start);
+  button('Finish sync');
+  button('Forward');
+  expect(path()).toBe('/home/');
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
 });
 
 it('does not dispatch a room ingress abandoned before the server response', () => {
@@ -451,6 +485,8 @@ it('holds cold Server Accounts ingress without permission until capabilities con
   const capabilities = deferredCapabilities();
   const store = mount(serverAccounts, 'empty', () => capabilities.promise);
   expect(path()).toBe(serverAccounts);
+  expect(within(screen.getByRole('main')).getByRole('status').textContent).toBe('Loading...');
+  expect(screen.getByRole('button', { name: 'Back to chat' })).toBeTruthy();
   expect(store.get(settingsModalAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
 
