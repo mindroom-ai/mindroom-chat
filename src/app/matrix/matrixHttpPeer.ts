@@ -9,6 +9,7 @@ import {
 import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
+import { isClientDeactivated } from './client/closeClient';
 import { refreshStaleMembers } from './client/roomMemberGaps';
 import { ErrorCode } from './cs-errorcode';
 import {
@@ -329,9 +330,14 @@ export const cancelHttpRequest = (
   request: ReturnType<typeof correlation>,
   stop: AbortSignal
 ) => {
+  if (isClientDeactivated(mx)) return;
   const deadline = abortDeadline(2_000, stop);
   return encryptHttpToDevice(mx, HTTP_CANCEL_TYPE, runtime, request, deadline.signal)
-    .then((chunk) => sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), deadline.signal))
+    .then((chunk) =>
+      isClientDeactivated(mx)
+        ? undefined
+        : sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), deadline.signal)
+    )
     .catch(() => undefined)
     .finally(deadline.stop);
 };

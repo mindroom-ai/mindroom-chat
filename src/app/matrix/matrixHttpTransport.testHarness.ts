@@ -193,10 +193,10 @@ export const setup = (
     encryptToDeviceMessages,
     carrier: carrierFor(),
     carrierFor,
-    addAgent: (userId: string) => {
+    addAgent: (userId: string, room: string) => {
       agentDevices.set(userId, [deviceId]);
       members.set(userId, { userId, membership: 'join' });
-      return carrierFor(roomId, userId);
+      return carrierFor(room, userId);
     },
     rotate: () => {
       curveKey = 'curve-b';

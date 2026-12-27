@@ -277,16 +277,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const caps = hello.capabilities;
     const { pinned } = this.target;
     const localTimeout = Math.min(caps.max_timeout_ms, exchangeMs);
+    const wireLimit = Math.max(MIN_TIMEOUT_MS, localTimeout);
     const expiresAt = Date.now() + localTimeout;
     const request = correlation();
     const deadline = abortDeadline(localTimeout, caller);
-    const wireTimes = () => {
-      const now = Date.now();
-      const left = expiresAt - now;
-      if (left <= 0) throw timedOut();
-      const timeout_ms = Math.min(caps.max_timeout_ms, Math.max(MIN_TIMEOUT_MS, left));
-      return { timeout_ms, expires_at_ms: now + clockOffset + timeout_ms };
-    };
     const { signal } = deadline;
     let ambiguous = false;
     let replied = false;
@@ -319,7 +313,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           query,
           headers,
           epoch: hello.epoch,
-          ...wireTimes(),
+          expires_at_ms: expiresAt + clockOffset,
+          timeout_ms: wireLimit, // Reserve enough space for the final timeout.
         };
         if (requestError(envelope, caps, Date.now() + clockOffset)) throw invalidRequest();
         if (bytes.length) {
@@ -335,10 +330,13 @@ export class MatrixHttpCarrier implements MindroomCarrier {
               signal,
               authorize
             );
-            Object.assign(envelope, wireTimes());
-            if (envelopeBytes(envelope) > caps.max_envelope_json_bytes) throw bodyTooLarge();
           }
         }
+        const left = expiresAt - Date.now();
+        if (left <= 0) throw timedOut();
+        envelope.timeout_ms = Math.min(wireLimit, Math.max(MIN_TIMEOUT_MS, left));
+        if (envelope.body_mxc && envelopeBytes(envelope) > caps.max_envelope_json_bytes)
+          throw bodyTooLarge();
         const response = await dispatchHttpRequest(
           this.mx,
           peer,
@@ -357,7 +355,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         await checkPeer();
         if (response.error) {
           const { code, message } = response.error;
-          if (code === 'epoch_mismatch') refusedHttpEpochs(this.mx).add(hello.epoch);
+          if (code === 'epoch_mismatch') {
+            refusedHttpEpochs(this.mx).add(hello.epoch);
+            this.forget(peer);
+          }
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown: mutation && handlerMayHaveRun(code),
