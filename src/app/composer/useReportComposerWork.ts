@@ -10,14 +10,13 @@ export function useReportComposerWork(
   files: StagedList,
   transientWork: boolean
 ) {
-  useReportUnsavedAnswer(transientWork);
+  const report = useReportUnsavedAnswer(false);
   const context = useContext(ConversationDraftViewContext);
   const signal = context?.composerWork;
   const durable = context?.view !== undefined;
   const store = useStore();
   useLayoutEffect(() => {
-    if (!signal) return undefined;
-    // Read the atoms at the point of stepping, even before React sees preparation start.
+    // Follow draft atoms even when preparation changes before React renders again.
     const work = atom(
       (get) =>
         transientWork ||
@@ -26,7 +25,14 @@ export function useReportComposerWork(
           ? get(files).some((item) => item.compression?.status === 'compressing')
           : !!get(reply) || get(files).length > 0)
     );
-    store.set(signal, work);
-    return () => store.set(signal);
-  }, [durable, files, reply, signal, store, transientWork]);
+    if (signal) store.set(signal, work);
+    const reportWork = () => report(store.get(work));
+    const unsubscribe = store.sub(work, reportWork);
+    reportWork();
+    return () => {
+      unsubscribe();
+      report(false);
+      if (signal) store.set(signal);
+    };
+  }, [durable, files, reply, report, signal, store, transientWork]);
 }
