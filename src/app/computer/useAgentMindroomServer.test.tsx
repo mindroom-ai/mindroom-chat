@@ -126,6 +126,22 @@ describe('useAgentMindroomServer', () => {
       });
     });
 
+    it('keeps trusted sender HTTPS for a secure read when Matrix is also advertised', () => {
+      state.servers = [advertisedServer(PUBLISHED)];
+      const computers = { apiUrl: DEPLOYMENT, trustedApiUrls: [PUBLISHED] };
+      expect(resolve(computers, null, 'room', undefined, true).transport).toMatchObject({
+        directOrigin: PUBLISHED,
+        hasMatrix: true,
+      });
+
+      state.bindsTokens = false;
+      expect(resolve(computers, null, 'room', undefined, true).transport).toMatchObject({
+        directOrigin: undefined,
+        hasMatrix: true,
+        key: matrixPeerKey(ROOM.roomId, AGENT),
+      });
+    });
+
     it('honours a configured trust list and personal override without configured fallback', () => {
       state.servers = [publishedServer(AGENT, DEPLOYMENT)];
       expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({

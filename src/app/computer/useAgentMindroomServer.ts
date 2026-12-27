@@ -121,7 +121,11 @@ export const useAgentMindroomServer = (
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
-  const directOrigin = options?.httpsOnly && !apiUrl?.startsWith('https:') ? undefined : apiUrl;
+  // Native Chat can strip a localhost origin but keep its Matrix hint. For a secure job read,
+  // do not shadow that Matrix target with an unrelated deployment's HTTPS origin.
+  const mismatchedOrigin = publishedServer?.matrixHttp && publishedServer.apiUrl !== apiUrl;
+  const directOrigin =
+    options?.httpsOnly && (mismatchedOrigin || !apiUrl?.startsWith('https:')) ? undefined : apiUrl;
   return {
     apiUrl: configPending ? undefined : apiUrl,
     isCurrentOrigin,
