@@ -286,12 +286,28 @@ it.each([
     transports = {};
     fixture(first, async () => me);
     const store = createStore();
-    visit(getConnectionsPath(view), undefined, store);
+    const phonePage = owner === 'form';
+    visit(
+      getConnectionsPath(view),
+      phonePage ? (
+        <div data-phone-page="">
+          <ConnectionsPage />
+        </div>
+      ) : undefined,
+      store
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'Edit…' }));
     const editor = screen.getByRole(owner);
+    const page = editor.closest('[data-phone-page]');
+    if (phonePage) {
+      expect(page).not.toBeNull();
+      // The navigation drawer makes the current phone page inert without unmounting it.
+      page?.setAttribute('inert', '');
+    }
 
     act(() => openUniversalLinkPath('/ui/page/usage'));
     expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    page?.removeAttribute('inert');
     expect(screen.getByRole(owner)).toBe(editor);
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel editing' }));
