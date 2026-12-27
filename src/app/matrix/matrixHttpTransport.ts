@@ -373,7 +373,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         responseTargetKeys.set(reply, matrixPeerKey(this.target.roomId, runtime.userId));
         return reply;
       };
-      return await withHttpPeerSlot(this.mx, queueId, signal, run, 4, !pinned && !!init.background);
+      return await withHttpPeerSlot(this.mx, queueId, signal, run, 4, init.background);
     } catch (error) {
       if (ambiguous && !replied) {
         this.forget(peer);

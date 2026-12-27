@@ -398,12 +398,7 @@ export const dispatchHttpRequest = async (
   return response;
 };
 
-type PeerQueue = {
-  active: number;
-  backgroundActive: number;
-  foreground: Set<() => void>;
-  background: Set<() => void>;
-};
+type PeerQueue = { active: number; foreground: Set<() => void>; background: Set<() => void> };
 const peerQueues = new WeakMap<MatrixClient, Map<string, PeerQueue>>();
 export const withHttpPeerSlot = async <T>(
   mx: MatrixClient,
@@ -416,18 +411,13 @@ export const withHttpPeerSlot = async <T>(
   signal.throwIfAborted();
   const peers = peerQueues.get(mx) ?? new Map<string, PeerQueue>();
   peerQueues.set(mx, peers);
-  const queue = peers.get(id) ?? {
+  const queue: PeerQueue = peers.get(id) ?? {
     active: 0,
-    backgroundActive: 0,
-    foreground: new Set<() => void>(),
-    background: new Set<() => void>(),
+    foreground: new Set(),
+    background: new Set(),
   };
   peers.set(id, queue);
-  const maxBackground = Math.max(1, maxActive - 1);
-  if (
-    queue.active >= maxActive ||
-    (background && (queue.foreground.size > 0 || queue.backgroundActive >= maxBackground))
-  ) {
+  if (queue.active === maxActive) {
     const waiters = background ? queue.background : queue.foreground;
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
@@ -441,25 +431,15 @@ export const withHttpPeerSlot = async <T>(
       waiters.add(wake);
       signal.addEventListener('abort', onAbort, { once: true });
     });
-  } else {
-    queue.active += 1;
-    if (background) queue.backgroundActive += 1;
-  }
+  } else queue.active += 1;
   try {
     signal.throwIfAborted();
     return await run();
   } finally {
-    if (background) queue.backgroundActive -= 1;
-    // Keep one background exchange moving, but give foreground the other slots first.
-    const wakeBackground =
-      queue.background.size > 0 &&
-      (queue.backgroundActive === 0 ||
-        (queue.foreground.size === 0 && queue.backgroundActive < maxBackground));
-    const waiters = wakeBackground ? queue.background : queue.foreground;
+    const waiters = queue.foreground.size > 0 ? queue.foreground : queue.background;
     const next = waiters.values().next().value;
     if (next) {
       waiters.delete(next);
-      if (wakeBackground) queue.backgroundActive += 1;
       next();
     } else if (--queue.active === 0) peers.delete(id);
   }

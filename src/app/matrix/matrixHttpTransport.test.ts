@@ -998,27 +998,24 @@ it('cancels only abandoned GET and HEAD requests, once and to the original devic
   expect(t.cancels).toHaveLength(2);
 });
 
-it('reserves a foreground slot, then shares capacity without starving background', async () => {
+it('lets waiting foreground requests go before waiting background ones', async () => {
   vi.useFakeTimers();
   const t = setup();
   await t.carrier.discover();
   t.onHttp.mockImplementation(() => undefined);
   const send = (i: number, background = false) =>
     t.carrier.send(`${getPath}&i=${i}`, { background });
-  const pending = [0, 1, 2, 3, 4].map((i) => send(i, true));
   const order = () => t.requests.map(({ query }) => String(query).split('&i=')[1]);
+  const pending = [0, 1, 2, 3, 4, 5].map((i) => send(i, true));
   await vi.advanceTimersByTimeAsync(0);
-  expect(order()).toEqual(['0', '1', '2']);
-  pending.push(...[5, 6, 7, 8].map((i) => send(i)));
+  // Background work may use every slot while nothing else is waiting.
+  expect(order()).toEqual(['0', '1', '2', '3']);
+  pending.push(send(6), send(7));
   await vi.advanceTimersByTimeAsync(0);
-  for (const i of [0, 1, 2, 3]) {
+  for (let i = 0; i < 8; i += 1) {
     t.reply(t.requests[i]!);
     await vi.advanceTimersByTimeAsync(0);
   }
-  // Foreground overtakes while a background exchange is active, then one background slot runs.
-  expect(order()).toEqual(['0', '1', '2', '5', '6', '7', '3', '8']);
-  t.requests.slice(4).forEach((request) => t.reply(request));
-  await vi.advanceTimersByTimeAsync(0);
-  t.reply(t.requests[8]!);
+  expect(order()).toEqual(['0', '1', '2', '3', '6', '7', '4', '5']);
   await Promise.all(pending);
 });
