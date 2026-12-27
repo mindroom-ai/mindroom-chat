@@ -9,6 +9,7 @@ struct MeetingHelperTests {
         wireAndConsent()
         sideCommandsAndPressure()
         inputPolicy()
+        privateMicBinding()
         sleepAndActivity()
         meters()
         episodesAndScope()
@@ -79,6 +80,21 @@ struct MeetingHelperTests {
         precondition(latest == 10_000 && budget.reserve(32_768, sideLimit: 32_768))
         budget.release(32_768, sideLimit: 32_768)
         precondition(!budget.side && budget.reliable == 0)
+    }
+
+    static func privateMicBinding() {
+        let usb = kAudioDeviceTransportTypeUSB, bt = kAudioDeviceTransportTypeBluetooth
+        let mic = MeetingInput(object: 1, uid: "pin", label: "Menu (2)", transport: usb)
+        let topology = MeetingDevices(input: 1, output: 8, available: [1, 8])
+        func inventory(_ labels: [AudioObjectID: [String]]?, _ input: MeetingInput = mic) -> MeetingInputInventory {
+            .init(topology: topology, inputs: [input], unresolvedUIDs: [], outputTransport: nil, directions: [:], browserNames: labels)
+        }
+        precondition(inventory([1: ["Actual hardware name"]]).browserBinding(mic.pin) == ["Actual hardware name"])
+        precondition(inventory([1: ["Actual hardware name"], 2: ["Actual hardware name"]]).browserBinding(mic.pin) == nil)
+        precondition(inventory(nil).browserBinding(mic.pin) == nil)
+        let reused = MeetingInput(object: 1, uid: mic.uid, label: mic.label, transport: bt)
+        precondition(inventory([1: ["Actual hardware name"]], reused).browserBinding(mic.pin) == nil)
+        precondition(inventory([1: ["Actual hardware name"]], reused).browserBinding(reused.pin) == nil)
     }
 
     static func inputPolicy() {

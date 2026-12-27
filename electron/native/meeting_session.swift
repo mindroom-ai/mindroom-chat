@@ -102,6 +102,12 @@ final class MeetingSession {
         return menu.inputs.first { tokens[$0.uid] == id }
     }
 
+    func browserMicBinding(_ inventory: MeetingInputInventory?) -> MeetingMicBinding? {
+        guard !paused, let audio, audio.boundInput?.pin == pin,
+              let names = inventory?.browserBinding(pin) else { return nil }
+        return MeetingMicBinding(route: audio.id, names: names)
+    }
+
     var deviceFields: [String: Any]? {
         guard let live else { return nil }
         return ["sessionId": id, "revision": revision, "running": live.route != nil && live.selected != nil,

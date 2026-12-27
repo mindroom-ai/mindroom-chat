@@ -38,23 +38,20 @@ private func objects(_ selector: AudioObjectPropertySelector, object: AudioObjec
 }
 
 // Poll on the drain cadence: a wired jack can switch data sources without changing the device ID.
-func meetingLoudspeaker(for scope: [AudioObjectID]) -> AudioObjectID? {
-    let outputScope = kAudioObjectPropertyScopeOutput
-    guard let output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), output != 0,
-          let transport = property(output, kAudioDevicePropertyTransportType, UInt32(0)),
-          transport == kAudioDeviceTransportTypeBuiltIn,
-          MeetingSpeakerRoute.isLoudspeaker(transport: transport,
-              sources: objects(kAudioDevicePropertyDataSource, object: output, scope: outputScope),
-              streamCount: objects(kAudioDevicePropertyStreams, object: output, scope: outputScope)?.count) else { return nil }
-    // A process can override the default output. Do not infer its route from the system default.
-    var confirmed = false
-    for process in scope {
-        guard let devices = objects(kAudioProcessPropertyDevices, object: process, scope: outputScope) else { return nil }
-        if devices.isEmpty { continue }
-        guard devices == [output] else { return nil }
-        confirmed = true
+func meetingPlaybackRoute(for scope: [AudioObjectID]) -> MeetingPlaybackRoute? {
+    let output = kAudioObjectPropertyScopeOutput
+    return MeetingPlaybackRoute(scope: scope, read: { objects(kAudioProcessPropertyDevices, object: $0, scope: output) }) { id in
+        guard property(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1 else { return nil }
+        return .init(id: id, transport: property(id, kAudioDevicePropertyTransportType, UInt32(0)),
+                     sources: objects(kAudioDevicePropertyDataSource, object: id, scope: output),
+                     streams: objects(kAudioDevicePropertyStreams, object: id, scope: output)?.count)
     }
-    return confirmed ? output : nil
+}
+
+func meetingLoudspeaker(for scope: [AudioObjectID]) -> AudioObjectID? {
+    guard let route = meetingPlaybackRoute(for: scope),
+          MeetingSpeakerRoute.isLoudspeaker(transport: route.transport, sources: route.sources, streamCount: route.streams) else { return nil }
+    return route.id
 }
 
 private func process(_ pid: pid_t) -> (id: MeetingProcessID, parent: pid_t)? {
@@ -197,7 +194,18 @@ struct MeetingInputInventory {
     let outputTransport: UInt32?
     let directions: [AudioObjectID: Direction]
 
+    // Full names of every input, including devices that are not eligible for the native menu.
+    // An incomplete inventory cannot establish a unique correspondence with Chromium.
+    var browserNames: [AudioObjectID: [String]]? = nil
+
     var defaultInput: MeetingInput? { inputs.first { $0.object == topology.input } }
+
+    func browserBinding(_ pin: MeetingInputPin?) -> [String]? {
+        guard let input = resolve(pin), !input.pin.bluetooth, unresolvedUIDs.isEmpty,
+              let browserNames, let names = browserNames[input.object], !names.isEmpty,
+              names.allSatisfy({ name in !browserNames.contains { $0.key != input.object && $0.value.contains(name) } }) else { return nil }
+        return names
+    }
 
     func resolve(_ pin: MeetingInputPin?) -> MeetingInput? { inputs.first { $0.pin == pin } }
 
@@ -255,6 +263,8 @@ struct MeetingInputReader {
         var counts = [String: Int]()
         var names = [AudioObjectID: (uid: String, label: String)]()
         var inputs = [MeetingInput]()
+        var browserNames = [AudioObjectID: [String]]()
+        var browserComplete = true
         for object in Set(available).sorted() {
             let alive = property(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))
             guard alive != 0 else { continue }
@@ -266,6 +276,14 @@ struct MeetingInputReader {
             let input = hasChannels(object, scope: kAudioObjectPropertyScopeInput)
             let output = hasChannels(object, scope: kAudioObjectPropertyScopeOutput)
             directions[object] = .init(input: input, output: output)
+            if input != false {
+                // Chromium lists physical and virtual inputs by the full CoreAudio device name.
+                if input == true, let name = stringProperty(object, kAudioObjectPropertyName), name.utf8.count <= 1024,
+                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   name.rangeOfCharacter(from: .controlCharacters) == nil {
+                    browserNames[object] = [name]
+                } else { browserComplete = false }
+            }
             guard let uid else {
                 if input != false { unresolvedUIDs.insert(nil) }
                 continue
@@ -277,13 +295,14 @@ struct MeetingInputReader {
             }
             guard input, MeetingInputPin(uid: uid, transport: transport).physical else { continue }
             let label = labels[object].flatMap { $0.uid == uid ? $0.label : nil }
-                ?? MeetingInput.label(stringProperty(object, kAudioObjectPropertyName) ?? "")
+                ?? MeetingInput.label(browserNames[object]?.first ?? stringProperty(object, kAudioObjectPropertyName) ?? "")
             names[object] = (uid, label)
             inputs.append(MeetingInput(object: object, uid: uid, label: label, transport: transport))
         }
         labels = names
         return MeetingInputInventory(topology: topology, inputs: meetingUniqueInputs(inputs, counts: counts),
-                                     unresolvedUIDs: unresolvedUIDs, outputTransport: outputTransport, directions: directions)
+                                     unresolvedUIDs: unresolvedUIDs, outputTransport: outputTransport, directions: directions,
+                                     browserNames: browserComplete ? browserNames : nil)
     }
 
     private func hasChannels(_ object: AudioObjectID, scope: AudioObjectPropertyScope) -> Bool? {

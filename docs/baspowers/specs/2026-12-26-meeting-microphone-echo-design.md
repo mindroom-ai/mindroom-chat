@@ -62,7 +62,8 @@ Discarding closes must not flush speech.
 
 ## Evidence required
 
-Before production changes, measure a current native baseline with an independent, detectable local source in the room, including overlap and isolated headphones.
+Implement the production path and run device-free automated checks first.
+Before merge, measure a current native baseline with an independent, detectable local source in the room, including overlap and isolated headphones.
 Use invented speech and count local and remote keywords separately in near-only, far-only and simultaneous speech windows.
 A failed near-only control or absent simultaneous signal invalidates the overlap comparison.
 Compare matched routes before and after, including laptop, external speakers, headphones and mid-call changes, and record duplicate duration, lost words, timestamp validity, CPU and drain time.

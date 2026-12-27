@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MeetingCaptureEvent } from '../../src/app/lib/meetingCaptureTypes';
 import { MeetingCaptureManager, meetingUnsupportedReason } from './meetingCapture';
-import { parseMeetingConfig } from './meetingCaptureWire';
+import { bindMeetingMic, meetingMicRequest, parseMeetingConfig } from './meetingCaptureWire';
 
 class FakeHelper extends EventEmitter {
   readonly stdin = new PassThrough();
@@ -817,3 +817,33 @@ it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
     }
   }
 );
+
+const routeId = '20000000-0000-4000-8000-000000000001';
+const micRequest = { sessionId: session.sessionId, routeId, names: ['USB Desk Mic'] };
+const micDevice = { kind: 'audioinput', deviceId: 'exact-input', label: 'USB Desk Mic' };
+
+it('binds only a current, unique exact browser input and never selects an alias', () => {
+  expect(meetingMicRequest(micRequest)).toEqual(micRequest);
+  expect(meetingMicRequest({ ...micRequest, names: [''] })).toBeUndefined();
+  expect(
+    meetingMicRequest({ ...micRequest, names: ['USB Desk Mic', 'USB Desk Mic'] })
+  ).toBeUndefined();
+  expect(bindMeetingMic(micRequest, [micDevice])).toBe('exact-input');
+  expect(
+    bindMeetingMic(micRequest, [
+      { ...micDevice, deviceId: 'default', label: 'Default - USB Desk Mic' },
+      micDevice,
+    ])
+  ).toBe('exact-input');
+  expect(
+    bindMeetingMic(micRequest, [{ ...micDevice, deviceId: 'communications' }])
+  ).toBeUndefined();
+  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: '' }, micDevice])).toBeUndefined();
+  expect(
+    bindMeetingMic(micRequest, [micDevice, { ...micDevice, deviceId: 'another-input' }])
+  ).toBeUndefined();
+  expect(
+    bindMeetingMic(micRequest, [micDevice, { ...micDevice, label: 'Different label' }])
+  ).toBeUndefined();
+  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (2)' }])).toBeUndefined();
+});

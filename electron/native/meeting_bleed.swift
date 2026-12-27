@@ -8,6 +8,43 @@ enum MeetingSpeakerRoute {
     }
 }
 
+struct MeetingPlaybackRoute: Equatable {
+    let id: AudioObjectID
+    let transport: UInt32?
+    let sources: [UInt32]?
+    let streams: Int?
+
+    enum Kind { case speaker, isolated, observe }
+
+    var kind: Kind {
+        if sources == [0x6864706e] && streams == 1 { return .isolated } // 'hdpn'
+        if MeetingSpeakerRoute.isLoudspeaker(transport: transport, sources: sources, streamCount: streams) ||
+            ((transport == kAudioDeviceTransportTypeHDMI || transport == kAudioDeviceTransportTypeDisplayPort) && streams == 1) {
+            return .speaker
+        }
+        return .observe
+    }
+
+    init(id: AudioObjectID, transport: UInt32?, sources: [UInt32]?, streams: Int?) {
+        self.id = id
+        self.transport = transport
+        self.sources = sources
+        self.streams = streams
+    }
+
+    init?(scope: [AudioObjectID], read: (AudioObjectID) -> [AudioObjectID]?, describe: (AudioObjectID) -> Self?) {
+        var output: AudioObjectID?
+        for process in scope {
+            guard let devices = read(process) else { return nil }
+            if devices.isEmpty { continue }
+            guard devices.count == 1, let id = devices.first, id != 0, output == nil || id == output else { return nil }
+            output = id
+        }
+        guard let route = output.flatMap(describe) else { return nil }
+        self = route
+    }
+}
+
 // Main-loop only. The remote PCM is read-only; gain and residuals are evidence, never audio output.
 final class MeetingBleedGate {
     private static let rate = Double(MeetingStretcher.rate)

@@ -18,7 +18,7 @@ A dedicated Electron capture document supplies processed microphone frames when 
 
 - No new DSP dependency, Apple voice-processing unit, device probe, user setting or change to the transcription payload.
 - Preserve the macOS 14.2 floor, both architectures, strict signing and warnings-as-errors on SDKs 15.4 and 27.3.
-- Check the native baseline and calibrated room controls in the spec before writing production code.
+- Implement now with device-free automated checks, then check the native baseline and calibrated room controls in the spec before merge.
 - Do not count a silent near source, a second player on the same Mac or a synthetic mix as proof of physical double-talk.
 
 ## Review focus
@@ -29,16 +29,16 @@ A dedicated Electron capture document supplies processed microphone frames when 
 - A capture page reloads or a helper restarts while old frames are in transit.
 - Stop occurs during the last spoken word or while the processor is stalled.
 
-## 1. Pin microphone and output decisions
+## Task 1: Pin microphone and output decisions
 
 - [ ] In `electron/native/meeting_bleed_test.swift` and `meeting_helper_test.swift`, test that changing a jack invalidates evidence, a process override defeats the default, and isolated output preserves exact PCM.
 - [ ] In `electron/main/meetingCapture.test.ts`, reject empty labels, aliases, duplicate and stale inventories, changed transport and any implicit Bluetooth open before acquisition.
-- [ ] Run `bash scripts/build-meeting-helper.sh --test` and `npx vitest run electron/main/meetingCapture.test.ts` and confirm the new cases fail for missing route decisions.
+- [ ] Run `bash scripts/build-meeting-helper.sh --test-headless` and `npx vitest run electron/main/meetingCapture.test.ts` and confirm the new cases fail for missing route decisions.
 - [ ] In `meeting_audio.swift` and `meeting_session.swift`, derive the producer decision from the approved pin, scoped output and measured coupling, not the transport alone.
 - [ ] Pass `MeetingAudio.id` and current binding evidence privately through `meeting_wire.swift` and `meetingCaptureWire.ts`, never through chat IPC.
 - [ ] Verify both suites pass and commit the route contract.
 
-## 2. Capture the selected microphone privately
+## Task 2: Capture the selected microphone privately
 
 - [ ] Add negative cases to `electron/main/security.test.ts` and `meetingCapture.test.ts` for foreign frames, stale requests, downgraded settings, a late open after cancellation and renderer loss.
 - [ ] Run `npx vitest run electron/main/{security,meetingCapture}.test.ts` and confirm the missing host fails these cases.
@@ -48,7 +48,7 @@ A dedicated Electron capture document supplies processed microphone frames when 
 - [ ] Use `MediaStreamTrackProcessor` to read and close `AudioData` frames, pairing page-relative capture time with a monotonic clock calibration rather than delivery time.
 - [ ] Confirm the focused tests pass, check temporary playback-reference disclosure in `electron/builder.config.cjs` and `meeting_panel.swift`, and commit the private capture path.
 
-## 3. Deliver audio and close the route
+## Task 3: Deliver audio and close the route
 
 - [ ] Extend the helper and manager tests with fragmented records, invalid lengths, backpressure, a stale route ID, a missing timestamp, a final partial frame, a stalled producer and discard on sleep or pause.
 - [ ] Confirm the transport and close tests fail before adding the new producer.
@@ -59,9 +59,10 @@ A dedicated Electron capture document supplies processed microphone frames when 
 - [ ] Bound the Stop wait using measured delivery latency and reject samples after the native cutoff, including a packet crossing it.
 - [ ] Verify the helper and manager suites pass with and without the external producer and commit the integration.
 
-## 4. Verify from the packaged app
+## Task 4: Verify from the packaged app
 
 - [ ] Exercise the actual consent, selection, Stop, recovery and route-switch flows on macOS and compare the same acoustic controls against the baseline.
 - [ ] Check unrelated playback stays out of the remote track and neither Bluetooth quality nor isolated local PCM changes.
 - [ ] Run both SDK test builds, `bash scripts/build-meeting-helper.sh`, universal signing verification and a stale-input rebuild after touching the new Swift file in a disposable copy.
-- [ ] Run Vitest, `just strict`, `just lint` and `just e2e-desktop` and review the complete branch before opening the PR.
+- [ ] Run Vitest, `just strict`, `just lint` and `just e2e-desktop` where device-free, and review the complete branch.
+- [ ] Run desktop browser and packaged acoustic checks separately before merge.

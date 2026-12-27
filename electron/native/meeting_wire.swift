@@ -49,6 +49,15 @@ enum MeetingCompletionStage: String, Decodable {
     case preparing, empty, failed, unconfirmed
 }
 
+struct MeetingMicBinding: Equatable {
+    let route: UUID
+    let names: [String]
+
+    func fields(sessionID: String) -> [String: Any] {
+        ["sessionId": sessionID, "routeId": route.uuidString, "names": names]
+    }
+}
+
 enum MeetingCommand {
     static let maxBytes = 65_536
     case configure(MeetingConfig), pause(String), resume(String), stop(String, silentEnd: Bool), prompt(Int32?)

@@ -177,6 +177,19 @@ enum MeetingBleedTests {
     }
 
     private static func speakerRoutes() {
+        let output: AudioObjectID = 42
+        func route(_ sources: [UInt32]?, _ transport: UInt32 = kAudioDeviceTransportTypeBuiltIn) -> MeetingPlaybackRoute? {
+            MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [] : [output] }) { id in
+                precondition(id == output, "The selected app can override the default output")
+                return .init(id: id, transport: transport, sources: sources, streams: 1)
+            }
+        }
+        let speakers = route([0x6973706b]), jack = route([0x6864706e])
+        precondition(speakers?.kind == .speaker && jack?.kind == .isolated && speakers != jack)
+        precondition(route(nil, kAudioDeviceTransportTypeHDMI)?.kind == .speaker)
+        precondition(route(nil, kAudioDeviceTransportTypeUSB)?.kind == .observe)
+        precondition(route(nil, kAudioDeviceTransportTypeBluetooth)?.kind == .observe)
+        precondition(MeetingPlaybackRoute(scope: [1, 2], read: { $0 == 1 ? [output] : nil }) { _ in nil } == nil)
         let builtIn = kAudioDeviceTransportTypeBuiltIn, speaker: UInt32 = 0x6973706b, headphones: UInt32 = 0x6864706e
         precondition(MeetingSpeakerRoute.isLoudspeaker(transport: builtIn, sources: [speaker], streamCount: 1))
         for (sources, count) in [([headphones], 1), ([speaker, headphones], 1), ([speaker], 2), (nil, 1)] {

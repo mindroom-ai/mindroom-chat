@@ -26,6 +26,51 @@ export const meetingPid = (value: unknown): value is number =>
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
 
+// Private helper and capture document wire. Never forward this through chat IPC.
+export type MeetingMicRequest = { sessionId: string; routeId: string; names: string[] };
+
+export const meetingMicRequest = (
+  frame: Record<string, unknown>
+): MeetingMicRequest | undefined => {
+  const { sessionId, routeId, names } = frame;
+  if (
+    !meetingId(sessionId) ||
+    !uuid(routeId) ||
+    !Array.isArray(names) ||
+    names.length < 1 ||
+    names.length > 4
+  )
+    return undefined;
+  const labels = (names as unknown[]).filter(
+    (name): name is string => meetingId(name) && name.trim() !== ''
+  );
+  if (
+    labels.length !== names.length ||
+    new Set(labels.map((name) => name.normalize('NFC'))).size !== labels.length
+  )
+    return undefined;
+  return { sessionId, routeId, names: labels };
+};
+
+export const bindMeetingMic = (
+  request: MeetingMicRequest,
+  devices: readonly Pick<MediaDeviceInfo, 'kind' | 'label' | 'deviceId'>[]
+): string | undefined => {
+  const seen = new Set<string>();
+  let match: string | undefined;
+  const labels = request.names.map((name) => name.normalize('NFC'));
+  for (const { kind, label, deviceId } of devices) {
+    // Chromium exposes a separate default alias, not a stable hardware ID.
+    if (kind !== 'audioinput' || deviceId === 'default' || deviceId === 'communications') continue;
+    if (!deviceId || !label.trim() || seen.has(deviceId)) return undefined;
+    seen.add(deviceId);
+    if (!labels.includes(label.normalize('NFC'))) continue;
+    if (match) return undefined;
+    match = deviceId;
+  }
+  return match;
+};
+
 export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undefined => {
   if (
     !isRecord(input) ||
