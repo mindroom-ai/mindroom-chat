@@ -194,8 +194,11 @@ export function useRoomDestinations({
         return;
       default: {
         const panel = panelFor(id);
-        if (panel?.show) request(panel.id, panel.show, 'presentation');
-        else store.set(destinationNoticeAtom, 'unavailable');
+        if (panel?.show) {
+          // Bring the plugin panel forward without replacing its active or remembered request.
+          const alreadyOpen = target.definition.kind === 'plugin_panel' && panel.open;
+          request(panel.id, alreadyOpen ? () => undefined : panel.show, 'presentation');
+        } else store.set(destinationNoticeAtom, 'unavailable');
       }
     }
   };
