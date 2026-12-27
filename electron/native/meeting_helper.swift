@@ -488,9 +488,12 @@ private final class MeetingHelper {
         if session === active { reconcile(active, snapshot: snapshot, inventory: inventory) }
     }
 
-    private func recover(_ active: MeetingSession, preserveAudio: Bool = true, waitingForScope: Bool = false) {
+    private enum RepairAudio { case both, remote, discard }
+
+    private func recover(_ active: MeetingSession, preserving: RepairAudio = .both, waitingForScope: Bool = false) {
         active.proposal = nil
-        active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: finalAudio(active, allowed: preserveAudio),
+        let final = finalAudio(active, allowed: preserving != .discard, requiresTrustedMic: preserving != .remote)
+        active.rebuildRoute(now: now, waitingForScope: waitingForScope, final: final, discardMic: preserving == .remote,
                             browserBinding: { currentBrowserBinding(active) })
         updateActivity()
         updateChoices(active, inventory: active.inventory)
@@ -617,22 +620,24 @@ private final class MeetingHelper {
             return
         }
         guard let browser = audio.browser, validate(active) else { return }
-        guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
+        guard audio.trustedBinding else { recover(active, preserving: .remote); return }
         audio.pollPlayback()
         // Before switching producers, confirm the pin again against a live HAL inventory.
         let binding = status == .bound ? currentBrowserBinding(active) : nil
         do { try browser.command(status, generation: generation, binding: binding, audio: audio) {
             sendStretch(active, source: $0, stretch: $1)
-        } } catch { recover(active, preserveAudio: false) }
+        } } catch is MeetingMicFailure { recover(active, preserving: .remote) }
+        catch { recover(active, preserving: .discard) }
     }
 
     private func meterTick() {
         guard !sleep.sleeping, let active = session, !active.paused, let audio = active.audio, validate(active) else { return }
-        guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
+        guard audio.trustedBinding else { recover(active, preserving: .remote); return }
         guard audio.formatsCurrent else { recover(active); return }
         do {
             try audio.drain(binding: active.browserMicBinding(active.inventory)) { sendStretch(active, source: $0, stretch: $1) }
-        } catch { recover(active, preserveAudio: false); return }
+        } catch is MeetingMicFailure { recover(active, preserving: .remote); return }
+        catch { recover(active, preserving: .discard); return }
         let (mic, remote) = audio.takeMeters(now: now)
         if audio.remoteHasSignal && systemAudio != "granted" { systemAudio = "granted"; status() }
         let check = remote.silent && !audio.remoteHasSignal && systemAudio != "granted"
@@ -652,9 +657,9 @@ private final class MeetingHelper {
                                "durationMs": stretch.durationMs, "wavBase64": stretch.wav.base64EncodedString()])
     }
 
-    private func finalAudio(_ active: MeetingSession, allowed: Bool) -> ((String, MeetingStretch) -> Void)? {
+    private func finalAudio(_ active: MeetingSession, allowed: Bool, requiresTrustedMic: Bool = true) -> ((String, MeetingStretch) -> Void)? {
         guard allowed, !active.paused, consented(active, by: config), micPermission() == "granted",
-              active.audio?.trustedBinding == true else { return nil }
+              !requiresTrustedMic || active.audio?.trustedBinding == true else { return nil }
         return { self.sendStretch(active, source: $0, stretch: $1) }
     }
 

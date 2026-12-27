@@ -1,7 +1,8 @@
 import AVFoundation
 import Foundation
 
-// The helper owns one optional producer for its existing audio graph, never a second graph.
+// The helper owns the PCM cutover. The browser can open the approved input while HAL
+// is still running, but only one source contributes to the meeting timeline at a time.
 final class MeetingBrowserLane {
     private struct Producer {
         let generation = UUID()
@@ -48,16 +49,19 @@ final class MeetingBrowserLane {
         case .preparing(let producer, let deadline):
             if producer.route != route || producer.binding != binding || now >= deadline { revoke(waitForClose: false) }
         case .open(let producer, let deadline):
-            let current = producer.route == route && producer.binding == binding
-            if !current || now >= deadline {
-                if current { try drain(into: audio, closing: true, emitAudio) }
+            let sameInput = producer.binding == binding
+            if !sameInput || producer.route != route || now >= deadline {
+                if !audio.nativeMicRunning {
+                    // An output change does not invalidate the old input or its queued PCM.
+                    if sameInput { try drain(into: audio, cutoff: now, emitAudio) }
+                    audio.finishMic(emitAudio)
+                }
                 revoke(waitForClose: true, now: now)
-                audio.finishMic(emitAudio)
             }
         case .closing(_, let deadline):
             // Never open HAL while the browser might still have the device. A stalled main
             // process is repaired by the existing helper failure path, not a second producer.
-            if now >= deadline { throw MeetingAudioError.failed }
+            if !audio.nativeMicRunning, now >= deadline { throw MeetingAudioError.failed }
         }
     }
 
@@ -73,20 +77,18 @@ final class MeetingBrowserLane {
                 return
             }
             guard pipe.activate(generation) else { revoke(waitForClose: false); return }
-            try audio.drainRemote(emitAudio)
-            audio.finishMic(emitAudio)
             timeline = MeetingMicTimeline()
             phase = .open(producer, now + 1.5)
             emit("mic-open", producer)
         case .failed, .closed:
-            if case .open = phase {
-                try audio.drainRemote(emitAudio)
-                try drain(into: audio, closing: true, emitAudio)
-                audio.finishMic(emitAudio)
-            }
-            pipe.revoke(generation)
             phase = .idle
-            if !audio.nativeMicRunning { try audio.startNativeMic() }
+            // Release has already discarded unadmitted records on ingress. Keep the
+            // HAL source if acquisition never produced a usable browser frame.
+            if !audio.nativeMicRunning {
+                try audio.drainRemote(emitAudio)
+                audio.finishMic(emitAudio)
+                do { try audio.startNativeMic() } catch { throw MeetingMicFailure() }
+            }
         }
     }
 
@@ -107,7 +109,7 @@ final class MeetingBrowserLane {
     }
 
     func drain(into audio: MeetingAudio, cutoff: Double? = nil, waitForTail: Bool = false,
-               closing: Bool = false, _ emitAudio: (String, MeetingStretch) -> Void) throws {
+               _ emitAudio: (String, MeetingStretch) -> Void) throws {
         guard case .open(let producer, _) = phase else { return }
         // A few 10 ms callback intervals plus the accepted clock round trip and IPC/pipe transit.
         // Keep this deadline absolute, including remote teardown and converter tail time.
@@ -121,28 +123,44 @@ final class MeetingBrowserLane {
             let now = audio.monotonicNow()
             for packet in batch.frames {
                 guard timeline.acceptRate(packet.rate) else {
-                    if cutoff == nil, !closing { audio.finishMic(emitAudio); revoke(waitForClose: true, now: now) }
+                    if cutoff == nil { finishAndRevoke(audio, now: now, emitAudio) }
                     return
                 }
-                guard let frame = timeline.accept(packet, generation: producer.generation,
+                var next = timeline
+                guard var frame = next.accept(packet, generation: producer.generation,
                     hostOffset: batch.hostOffset, now: now, cutoff: limit) else { continue }
-                if audio.mic == nil {
+                if audio.nativeMicRunning {
+                    guard cutoff == nil, !batch.ended, !pipe.released else { break }
                     guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(packet.rate), channels: 1) else {
-                        throw MeetingAudioError.failed
+                        throw MeetingMicFailure()
                     }
-                    let mic = try MeetingSource(format, external: true)
-                    mic.beginMeter(now: ProcessInfo.processInfo.systemUptime)
-                    audio.mic = mic
+                    let input = try MeetingSource(format, external: true)
+                    // Keep the native stretch and trim any overlapping browser PCM at its last capture time.
+                    timeline.notBefore = try audio.handoffMic(to: input, emitAudio)
+                    next = timeline
+                    phase = .open(producer, now + 0.5)
+                    guard let clipped = next.accept(packet, generation: producer.generation,
+                        hostOffset: batch.hostOffset, now: now, cutoff: limit) else { continue }
+                    frame = clipped
                 }
+                timeline = next
                 if frame.gap { audio.mic?.breakMicTimeline { emitAudio("self", $0) } }
-                audio.mic?.inbox.pushMic(packet.samples, count: frame.count, host: frame.start, now: now)
+                audio.mic?.inbox.pushMic(packet.samples, count: frame.count, offset: frame.skip, host: frame.start, now: now)
                 phase = .open(producer, now + 0.5)
             }
             if cutoff == nil {
-                if batch.ended, !closing { audio.finishMic(emitAudio); revoke(waitForClose: true, now: now) }
+                if batch.ended { finishAndRevoke(audio, now: now, emitAudio) }
                 return
             }
             if remaining <= 0 || batch.ended || timeline.reached(limit) { return }
         }
     }
+
+    private func finishAndRevoke(_ audio: MeetingAudio, now: Double, _ emitAudio: (String, MeetingStretch) -> Void) {
+        if !audio.nativeMicRunning { audio.finishMic(emitAudio) }
+        revoke(waitForClose: true, now: now)
+    }
 }
+
+// A failed producer need not invalidate the selected app's converter or remote speech.
+struct MeetingMicFailure: Error {}

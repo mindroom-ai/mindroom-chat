@@ -15,11 +15,10 @@ struct MeetingPlaybackRoute: Equatable {
     let streams: Int?
     let jack: UInt32?
 
-    enum Kind { case speaker, isolated, observe }
+    enum Kind { case speaker, observe }
 
     var kind: Kind {
-        if sources == [0x6864706e] && streams == 1 { return .isolated } // 'hdpn'
-        // A display connector with no data source can feed either speakers or headphones.
+        // A headphone jack or an unidentified display connector can feed either speakers or headphones.
         guard jack != 1, sources == [0x6973706b], streams == 1 else { return .observe } // 'ispk'
         switch transport {
         case kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort:

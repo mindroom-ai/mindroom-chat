@@ -12,7 +12,12 @@ struct MeetingHelperTests {
         inputPolicy()
         privateMicBinding()
         try externalMicPackets()
+        contiguousMicClock()
         try browserMicStop()
+        try browserMicOutputSwitch()
+        try await browserMicDowngradeKeepsHAL()
+        try browserMicCutoverPreservesSpeech()
+        try await browserMicFailureKeepsRemote()
         try browserMicRebuild()
         try stalledBrowserMicStop()
         try revokedBrowserMicDoesNotFlush()
@@ -179,12 +184,29 @@ struct MeetingHelperTests {
         precondition(clock.accept(afterGap, generation: generation, hostOffset: 0, now: current + 0.040, cutoff: nil)?.gap == true)
     }
 
-    private static func browserMicFixture(monotonicNow: @escaping () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) })
+    static func contiguousMicClock() {
+        let generation = UUID(), pcm = [Float](repeating: 0.25, count: 480)
+        for drift in [-0.0001, 0.0001] {
+            var timeline = MeetingMicTimeline()
+            for index in 0..<81_000 {
+                let jitter = Double((index * 17) % 23 - 11) * 0.00004
+                let time = 100 + Double(index) * 0.010 * (1 + drift) + jitter
+                let packet = MeetingMicPacket(generation: generation, continuousTime: time, rate: 48_000, samples: pcm)
+                let frame = timeline.accept(packet, generation: generation, hostOffset: 0, now: time + 0.01, cutoff: nil)
+                precondition(frame?.count == pcm.count && frame?.gap == false,
+                             "Clock drift must not lose a block or break a contiguous stretch")
+            }
+        }
+    }
+
+    private static let speaker = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: [0x6973706b], streams: 1)
+
+    private static func browserMicFixture(establish: Bool = true, output: @escaping () -> MeetingPlaybackRoute? = { speaker },
+                                          monotonicNow: @escaping () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) })
         throws -> (MeetingAudio, MeetingSource, MeetingMicPipe, UUID) {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-        let route = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: [0x6973706b], streams: 1)
         let remote = try MeetingSource(format)
-        let audio = MeetingAudio(mic: try MeetingSource(format), remote: remote, playbackOutput: { route }, monotonicNow: monotonicNow)
+        let audio = MeetingAudio(mic: try MeetingSource(format), remote: remote, playbackOutput: output, monotonicNow: monotonicNow)
         let pipe = MeetingMicPipe()
         var privateEvents = [(String, [String: Any])]()
         let session = UUID().uuidString
@@ -198,7 +220,13 @@ struct MeetingHelperTests {
         try browser.command(.bound, generation: UUID(), binding: binding, audio: audio, emitAudio: { _, _ in })
         precondition(privateEvents.count == 1 && audio.nativeMicRunning)
         try browser.command(.bound, generation: generation, binding: binding, audio: audio, emitAudio: { _, _ in })
-        precondition(privateEvents.count == 2 && privateEvents[1].0 == "mic-open" && !audio.nativeMicRunning)
+        precondition(privateEvents.count == 2 && privateEvents[1].0 == "mic-open" && audio.nativeMicRunning)
+        if establish {
+            let time = monotonicNow() - pipe.take().hostOffset - 0.49
+            pipe.push(.init(generation: generation, continuousTime: time, rate: 48_000, samples: [Float](repeating: 0, count: 480)))
+            try audio.drain(binding: binding) { _, _ in preconditionFailure("No speech yet") }
+            precondition(!audio.nativeMicRunning)
+        }
         return (audio, remote, pipe, generation)
     }
 
@@ -225,6 +253,113 @@ struct MeetingHelperTests {
         precondition(!pipe.waitForRelease(until: Date()), "Do not reopen HAL until the renderer was closed")
         pipe.acknowledge(generation)
         precondition(pipe.waitForRelease(until: Date()))
+    }
+
+    static func browserMicOutputSwitch() throws {
+        let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        var route = speaker
+        let (audio, _, pipe, generation) = try browserMicFixture(output: { route }, monotonicNow: { now })
+        let start = now - pipe.take().hostOffset - 0.46
+        let voice = [Float](repeating: 0.25, count: 480)
+        for index in 0..<38 {
+            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
+        }
+        try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Short speech is still pending") }
+        for index in 38..<41 {
+            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000,
+                            samples: index == 40 ? Array(voice.prefix(288)) : voice))
+        }
+        route = .init(id: 73, transport: kAudioDeviceTransportTypeBuiltIn, sources: [0x6864706e], streams: 1, jack: 1)
+        var local = [MeetingStretch]()
+        try audio.drain(binding: browserMicBinding(audio)) { source, stretch in
+            precondition(source == "self")
+            local.append(stretch)
+        }
+        precondition(local.map(\.samples.count) == [6496], "The output switch keeps the queued final syllable")
+        precondition(audio.mic == nil && pipe.take().frames.isEmpty && !pipe.released)
+    }
+
+    @MainActor static func browserMicDowngradeKeepsHAL() async throws {
+        let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        let (audio, _, pipe, generation) = try browserMicFixture(establish: false, monotonicNow: { now })
+        let binding = browserMicBinding(audio), voice = [Float](repeating: 0.25, count: 14_400)
+        let native = audio.mic!
+        native.inbox.pushMic(voice, count: voice.count, host: now - 0.7, now: now)
+        try audio.drain(binding: binding) { _, _ in preconditionFailure("Short speech is still pending") }
+        await dispatchMicFailed(generation, pipe: pipe) { status in
+            try! audio.browser!.command(status, generation: generation, binding: nil, audio: audio) { _, _ in
+                preconditionFailure("A failed acquisition must not cut native speech")
+            }
+        }
+        precondition(audio.nativeMicRunning && audio.mic === native)
+        native.inbox.pushMic(voice, count: voice.count, host: now - 0.4, now: now)
+        var samples = [Int]()
+        _ = audio.close(final: { _, stretch in samples.append(stretch.samples.count) })
+        precondition(samples == [9600], "A 600 ms utterance spanning a boolean downgrade must survive as one stretch")
+    }
+
+    static func browserMicCutoverPreservesSpeech() throws {
+        let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        let (audio, _, pipe, generation) = try browserMicFixture(establish: false, monotonicNow: { now })
+        let start = now - pipe.take().hostOffset - 0.41
+        let native = [Float](repeating: 0.25, count: 14_400), browser = [Float](repeating: 0.15, count: 480)
+        audio.mic!.inbox.pushMic(native, count: native.count, host: now - 0.7, now: now)
+        try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Short speech is still pending") }
+        for index in 0...30 { // First browser frame overlaps the end of HAL capture.
+            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: browser))
+        }
+        try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Do not cut at the handoff") }
+        precondition(audio.mic?.external == true)
+        var local = [MeetingStretch]()
+        _ = audio.close(final: { _, stretch in local.append(stretch) })
+        precondition(local.count == 1 && (9599...9601).contains(local[0].samples.count), "Do not replay the overlapping frame")
+        precondition(local[0].samples[4000] > local[0].samples[6000])
+    }
+
+    @MainActor static func browserMicFailureKeepsRemote() async throws {
+        let (audio, remote, pipe, generation) = try browserMicFixture()
+        let active = fixtureSession()
+        active.audio = audio
+        let start = AVAudioTime.seconds(forHostTime: mach_continuous_time()) - 0.46
+        let voice = [Float](repeating: 0.25, count: 480)
+        for index in 0..<44 {
+            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
+        }
+        remote.inbox.pushMic([Float](repeating: 0.2, count: 24_000), count: 24_000,
+                             host: audio.monotonicNow() - 0.5, now: audio.monotonicNow())
+        try audio.drainRemote { _, _ in preconditionFailure("Qualified remote speech is still pending") }
+        precondition(remote.hasPendingSpeech)
+        await dispatchMicFailed(generation, pipe: pipe) { status in
+            do {
+                // Browser declared its exact input ambiguous and the native mic can no longer open.
+                try audio.browser!.command(status, generation: generation, binding: nil, audio: audio) { _, _ in
+                    preconditionFailure("Do not flush unadmitted browser PCM")
+                }
+                preconditionFailure("There is no HAL device in the fixture")
+            } catch is MeetingMicFailure {
+                var lanes = [String]()
+                active.rebuildRoute(now: 20, final: { source, stretch in
+                    lanes.append(source)
+                    precondition(stretch.durationMs == 500)
+                }, discardMic: true)
+                precondition(lanes == ["remote"] && pipe.take().frames.isEmpty)
+            } catch { preconditionFailure("A microphone restart failure must not invalidate the remote lane") }
+        }
+    }
+
+    @MainActor private static func dispatchMicFailed(_ generation: UUID, pipe: MeetingMicPipe,
+                                                    handle: @escaping @MainActor @Sendable (MeetingMicStatus) -> Void) async {
+        let session = UUID()
+        let line = Data(#"{"type":"mic-failed","sessionId":"\#(session)","generation":"\#(generation)"}"#.utf8)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                MeetingCommand.decode(line)!.dispatch(micPipe: pipe) { command in
+                    guard case .microphone(_, _, let status) = command else { preconditionFailure("Expected microphone failure") }
+                    handle(status)
+                    done.resume()
+                }
+            }
+        }
     }
 
     static func browserMicRebuild() throws {

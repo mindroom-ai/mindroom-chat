@@ -17,6 +17,7 @@ function media(echoCancellation: boolean | string = 'all') {
   const stop = vi.fn();
   const track = {
     stop,
+    addEventListener: vi.fn(),
     getSettings: () => ({ deviceId: 'input-id', echoCancellation, autoGainControl: false }),
   } as unknown as MediaStreamTrack;
   const stream = { getAudioTracks: () => [track], getTracks: () => [track] } as MediaStream;
@@ -98,8 +99,17 @@ it('maps page time using the lowest round-trip latency, not frame delivery time'
 const fake = vi.hoisted(() => ({
   createWindow: vi.fn(),
   getMediaAccessStatus: vi.fn<() => string>(),
+  ipcRenderer: {
+    once: vi.fn<
+      (channel: string, listener: (event: unknown, request: MeetingMicRequest) => void) => void
+    >(),
+    send: vi.fn(),
+    sendSync: vi.fn(() => 30),
+    invoke: vi.fn(),
+  },
 }));
 vi.mock('electron', () => ({
+  ipcRenderer: fake.ipcRenderer,
   BrowserWindow: class {
     constructor(options: unknown) {
       return fake.createWindow(options) as object;
@@ -155,3 +165,67 @@ it('pins the private renderer frame, rejects foreign events and destroys the doc
   ipc.emit(channels.event, native, { type: 'bound' });
   expect(receive).toHaveBeenCalledTimes(2);
 });
+
+it.each(['downgrade', 'ambiguous inventory'] as const)(
+  'stops the real preload capture on %s',
+  async (failure) => {
+    const downgraded = failure === 'downgrade';
+    const { devices, stop } = media(downgraded ? true : 'all');
+    const mediaDevices = Object.assign(new EventTarget(), devices);
+    const handlers = new Map<string, (event: unknown, request: MeetingMicRequest) => void>();
+    fake.ipcRenderer.once.mockImplementation((channel, handler) => {
+      handlers.set(channel, handler);
+    });
+    fake.ipcRenderer.send.mockClear();
+    fake.ipcRenderer.invoke.mockClear();
+    const audio = {
+      numberOfChannels: 1,
+      numberOfFrames: 480,
+      sampleRate: 48000,
+      timestamp: 500,
+      copyTo: vi.fn(),
+      close: vi.fn(),
+    };
+    let finishReading: (() => void) | undefined;
+    const nextFrame = new Promise<{ done: true }>((resolve) => {
+      finishReading = () => resolve({ done: true });
+    });
+    const reader = {
+      read: vi.fn().mockResolvedValueOnce({ value: audio }).mockReturnValue(nextFrame),
+      cancel: vi.fn(),
+    };
+    const processor = vi.fn(
+      class {
+        readonly readable = { getReader: () => reader };
+      }
+    );
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('navigator', { mediaDevices });
+    vi.stubGlobal('MediaStreamTrackProcessor', processor);
+    try {
+      vi.resetModules();
+      await import('../meetingMicPreload');
+      handlers.get(channels.prepare)?.(null, request);
+      await vi.waitFor(() => {
+        expect(fake.ipcRenderer.send).toHaveBeenCalledWith(channels.event, { type: 'bound' });
+      });
+      expect(devices.getUserMedia).not.toHaveBeenCalled();
+      handlers.get(channels.open)?.(null, request);
+      if (!downgraded) {
+        await vi.waitFor(() => expect(fake.ipcRenderer.invoke).toHaveBeenCalledOnce());
+        devices.enumerateDevices.mockResolvedValue([input, { ...input, deviceId: 'duplicate' }]);
+        mediaDevices.dispatchEvent(new Event('devicechange'));
+      }
+      await vi.waitFor(() => {
+        expect(fake.ipcRenderer.send).toHaveBeenCalledWith(channels.event, { type: 'failed' });
+      });
+      expect(devices.getUserMedia).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(processor).toHaveBeenCalledTimes(downgraded ? 0 : 1);
+      expect(fake.ipcRenderer.invoke).toHaveBeenCalledTimes(downgraded ? 0 : 1);
+    } finally {
+      finishReading?.();
+      vi.unstubAllGlobals();
+    }
+  }
+);

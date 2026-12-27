@@ -46,7 +46,9 @@ struct MeetingMicReader {
 }
 
 struct MeetingMicTimeline {
+    var notBefore: Double? = nil
     private var end: Double?
+    private var rawEnd: Double?
     private var sampleRate: Int?
 
     func reached(_ target: Double?) -> Bool {
@@ -57,29 +59,35 @@ struct MeetingMicTimeline {
     func acceptRate(_ rate: Int) -> Bool { sampleRate == nil || sampleRate == rate }
 
     mutating func accept(_ packet: MeetingMicPacket, generation: UUID, hostOffset: Double, now: Double,
-                         cutoff: Double?) -> (start: Double, count: Int, gap: Bool)? {
+                         cutoff: Double?) -> (start: Double, skip: Int, count: Int, gap: Bool)? {
         let raw = packet.continuousTime + hostOffset, rate = Double(packet.rate)
         guard generation == packet.generation, acceptRate(packet.rate),
               raw >= now - 0.5, raw <= now + 0.02, raw.isFinite else { return nil }
         let start: Double, gap: Bool
-        if let end {
-            // Chromium's callback timestamps can jitter. Preserve a contiguous sample clock,
-            // but do not stitch a lost 10 ms block (or replay an overlapping packet).
-            let delta = raw - end
+        if let end, let rawEnd {
+            // Detect missing or replayed blocks on the capture clock, not on the clock
+            // projected from the nominal sample rate. Correct drift by less than half a sample.
+            let delta = raw - rawEnd
             let jitter = min(0.004, Double(packet.samples.count) / rate / 2)
             guard delta >= -jitter else { return nil }
             gap = delta > jitter
-            start = gap ? raw : end
+            let correction = min(0.25 / rate, max(-0.25 / rate, (raw - end) / 50))
+            start = gap ? raw : end + correction
         } else {
             start = raw
             gap = false
         }
-        let count = cutoff.map { Int(max(0, min(Double(packet.samples.count), (($0 - start) * rate + 1e-6).rounded(.down)))) }
+        let length = Double(packet.samples.count)
+        let skip = notBefore.map { Int(min(length, max(0, (($0 - start) * rate - 1e-6).rounded(.up)))) } ?? 0
+        // Do not let smoothing move a sample captured after the cutoff earlier than it was.
+        let stop = cutoff.map { Int(max(0, min(length, (($0 - max(raw, start)) * rate + 1e-6).rounded(.down)))) }
             ?? packet.samples.count
-        guard count > 0 else { return nil }
-        end = start + Double(count) / rate
+        guard stop > skip else { return nil }
+        end = start + Double(stop) / rate
+        rawEnd = raw + length / rate
         sampleRate = packet.rate
-        return (start, count, gap)
+        notBefore = nil
+        return (start + Double(skip) / rate, skip, stop - skip, gap)
     }
 }
 
@@ -155,6 +163,10 @@ final class MeetingMicPipe: @unchecked Sendable {
         guard generation == id else { return }
         generation = nil
         retiring = false
+        // An unsolicited failure can mean the browser no longer proves its binding.
+        // Only a helper-initiated close may drain the pipe before release.
+        packets = []
+        samples = 0
         condition.broadcast()
     }
 

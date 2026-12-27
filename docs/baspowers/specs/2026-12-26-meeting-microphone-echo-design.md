@@ -48,20 +48,24 @@ A fallback that bypasses a real speaker route is a coverage gap, not a successfu
 ## Audio and lifecycle
 
 Keep the existing remote signal and permission checks independent of the microphone processor.
-Feed the selected microphone producer into the native converter before speech detection, preroll and metering.
+Feed one microphone producer at a time into the native conversion and speech pipeline.
+Keep HAL capture while Chromium verifies the approved input and delivers its first usable frame.
+Carry the native speech gate across a successful cutover and trim Chromium frames against the last native capture time to avoid duplicate samples.
 Keep control commands independent of bounded, generation-tagged PCM delivery so a slow consumer cannot delay Stop or overflow command stdin.
 A gap is a discontinuity, not permission to join unrelated samples or retain a stale reference.
 
 Chromium 156 exposes page-relative `AudioData.timestamp` by default, not raw Mach ticks.
 Calibrate page time against the continuous monotonic clock, then project onto the awake native audio clock.
-Advance contiguous frames by sample count and reset the converter and sample timeline on a real gap.
+Detect gaps using adjacent capture timestamps and correct projected sample time gradually so device clock drift does not cut speech.
 Do not stamp microphone audio with IPC arrival time.
 
 Revoke the producer on pause, repair, sleep, owner loss and shutdown, rejecting both late opens and late frames.
 On a flushing Stop, seal the remote input and show stopping feedback immediately.
 Accept only already-captured microphone samples through the cutoff, accounting for clock uncertainty and bounding the wait using observed delivery latency.
 Drain the remote converter including its tail before finishing the microphone.
-On a preserving route rebuild, keep queued microphone samples through the cutoff only if the old binding is still valid, without waiting for more samples.
+On a preserving route rebuild or an output change, keep queued microphone samples through the cutoff only if the old binding is still valid, without waiting for more samples.
+An unsolicited browser failure does not prove the old binding, so discard queued microphone samples that have not already been admitted.
+Preserve the valid remote tail during microphone-only repair.
 Discarding closes must not flush speech.
 
 ## Evidence required

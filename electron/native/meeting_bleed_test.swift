@@ -19,7 +19,7 @@ enum MeetingBleedTests {
         bleedVetoes()
         speakerRoutes()
         ambiguousOutputObservation()
-        try isolatedDisplayOutput()
+        try observablePlaybackOutputs()
         try cleanEcho()
         try pausedAndReflectedEcho()
         try localInterruptions()
@@ -187,11 +187,11 @@ enum MeetingBleedTests {
             }
         }
         let speakers = route([0x6973706b]), jack = route([0x6864706e])
-        precondition(speakers?.kind == .speaker && jack?.kind == .isolated && speakers != jack)
+        precondition(speakers?.kind == .speaker && jack?.kind == .observe && speakers != jack)
         for display in [kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort] {
             precondition(route(nil, display)?.kind == .observe)
             precondition(route([0x6973706b], display)?.kind == .speaker)
-            precondition(route([0x6864706e], display)?.kind == .isolated)
+            precondition(route([0x6864706e], display)?.kind == .observe)
         }
         precondition(route(nil, kAudioDeviceTransportTypeUSB)?.kind == .observe)
         precondition(route(nil, kAudioDeviceTransportTypeBluetooth)?.kind == .observe)
@@ -228,29 +228,32 @@ enum MeetingBleedTests {
         precondition(!gate.couplingConfirmed)
     }
 
-    private static func isolatedDisplayOutput() throws {
-        // Headphones on a monitor jack can expose just one HDMI stream and no data source.
-        let route = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: nil, streams: 1)
-        let mic = try MeetingSource(format), remote = try MeetingSource(format)
-        let audio = MeetingAudio(mic: mic, remote: remote, playbackOutput: { route }, monotonicNow: { epoch })
-        audio.browser = MeetingBrowserLane(pipe: MeetingMicPipe(), sessionID: UUID().uuidString) { _, _ in
-            preconditionFailure("An isolated display endpoint must not prepare Chromium")
-        }
+    private static func observablePlaybackOutputs() throws {
+        let display = MeetingPlaybackRoute(id: 42, transport: kAudioDeviceTransportTypeHDMI, sources: nil, streams: 1)
+        let jack = MeetingPlaybackRoute(id: 73, transport: kAudioDeviceTransportTypeBuiltIn, sources: [0x6864706e], streams: 1, jack: 1)
         let end = start + 30 * size
-        let reference = speech(end), local = speech(end - start, seed: 419)
-        let binding = MeetingMicBinding(route: audio.id, names: ["Desk Mic"])
-        var output = [Int16]()
-        pushPCM(remote, reference[..<start], at: 0)
-        try audio.drain(binding: binding) { _, _ in preconditionFailure("Only the reference preroll is present") }
-        for index in stride(from: start, to: end, by: 5 * size) {
-            let next = index + 5 * size
-            pushPCM(mic, local[(index - start)..<(next - start)], at: index)
-            pushPCM(remote, reference[index..<next], at: index)
-            try audio.drain(binding: binding) { if $0 == "self" { output += $1.samples } }
+        let reference = speech(end)
+        // The same headphone-labelled jack can feed closed headphones or powered speakers.
+        for (route, coupled) in [(display, false), (jack, false), (jack, true)] {
+            let mic = try MeetingSource(format), remote = try MeetingSource(format)
+            let audio = MeetingAudio(mic: mic, remote: remote, playbackOutput: { route }, monotonicNow: { epoch })
+            var events = [String]()
+            audio.browser = MeetingBrowserLane(pipe: MeetingMicPipe(), sessionID: UUID().uuidString) { type, _ in events.append(type) }
+            let local = coupled ? echo(reference, until: end) : speech(end - start, seed: 419)
+            let binding = MeetingMicBinding(route: audio.id, names: ["Desk Mic"])
+            var output = [Int16]()
+            pushPCM(remote, reference[..<start], at: 0)
+            try audio.drain(binding: binding) { _, _ in preconditionFailure("Only the reference preroll is present") }
+            for index in stride(from: start, to: end, by: 5 * size) {
+                let next = index + 5 * size
+                pushPCM(mic, local[(index - start)..<(next - start)], at: index)
+                pushPCM(remote, reference[index..<next], at: index)
+                try audio.drain(binding: binding) { if $0 == "self" { output += $1.samples } }
+            }
+            precondition(audio.observedCoupling == coupled && events == (coupled ? ["mic-prepare"] : []))
+            _ = audio.close(final: { if $0 == "self" { output += $1.samples } })
+            precondition(output == local, "Keep microphone PCM exact while observing the connector")
         }
-        precondition(!audio.observedCoupling)
-        _ = audio.close(final: { if $0 == "self" { output += $1.samples } })
-        precondition(output == local, "Keep the isolated microphone PCM exact")
     }
 
     private static func cleanEcho() throws {

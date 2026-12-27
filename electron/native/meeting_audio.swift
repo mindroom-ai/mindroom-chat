@@ -454,14 +454,14 @@ final class MeetingAudioInbox: @unchecked Sendable {
         frames += count
     }
 
-    func pushMic(_ samples: [Float], count: Int, host: Double, now: Double) {
+    func pushMic(_ samples: [Float], count: Int, offset: Int = 0, host: Double, now: Double) {
         lock.lock()
         defer { lock.unlock() }
         guard state == .accepting, count > 0, frames + count <= Int(format.sampleRate * 2),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
               let mono = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = AVAudioFrameCount(count)
-        samples.withUnsafeBufferPointer { mono.update(from: $0.baseAddress!, count: count) }
+        samples.withUnsafeBufferPointer { mono.update(from: $0.baseAddress!.advanced(by: offset), count: count) }
         let stamp = Date().timeIntervalSince1970 + min(0, host - now)
         queued.append((buffer, Int64(stamp * 1000), host))
         frames += count
@@ -583,6 +583,14 @@ final class MeetingSource {
         try? convert(nil, atMs: nil, emit)
         if let stretch = gate.finish(includePartial: external) { emit(stretch) }
     }
+
+    func handoff(to next: MeetingSource, _ emit: (MeetingStretch) -> Void) throws -> Double? {
+        try drain(emit)
+        try convert(nil, atMs: nil, emit)
+        next.gate = gate
+        next.meter = meter
+        return nextInputHost ?? (inputFrames > 0 ? AVAudioTime.seconds(forHostTime: mach_absolute_time()) : nil)
+    }
 }
 
 final class MeetingAudio {
@@ -649,7 +657,7 @@ final class MeetingAudio {
         nativeGate = route.map { $0.jack != 1 && MeetingSpeakerRoute.isLoudspeaker(
             transport: $0.transport, sources: $0.sources, streamCount: $0.streams) } ?? false
         let observe = nativeMicRunning && (nativeGate || browser != nil)
-        bleed.setRoute(observe && route?.kind != .isolated ? route?.id : nil, confirmedAt: now)
+        bleed.setRoute(observe ? route?.id : nil, confirmedAt: now)
     }
 
     func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil) throws {
@@ -738,6 +746,15 @@ final class MeetingAudio {
         mic = nil
     }
 
+    func handoffMic(to next: MeetingSource, _ emit: (String, MeetingStretch) -> Void) throws -> Double? {
+        guard let mic, nativeMicRunning else { return nil }
+        mic.inbox.seal(discard: false)
+        stopNativeMic()
+        let end = try mic.handoff(to: next) { emit("self", $0) }
+        self.mic = next
+        return end
+    }
+
     var trustedBinding: Bool { boundInput?.isLive() == true }
 
     private var tapFormat: AVAudioFormat? {
@@ -775,24 +792,27 @@ final class MeetingAudio {
             try? mic?.drain { emit("self", $0) }
             throw error
         }
-        if let browser {
-            try browser.update(binding, audio: self, emitAudio: emit)
-            try browser.drain(into: self, emit)
-        }
-        try mic?.drain { emit("self", $0) }
+        do {
+            if let browser {
+                try browser.update(binding, audio: self, emitAudio: emit)
+                try browser.drain(into: self, emit)
+            }
+            try mic?.drain { emit("self", $0) }
+        } catch { throw MeetingMicFailure() }
     }
 
-    func close(final: ((String, MeetingStretch) -> Void)? = nil, browserBinding: () -> MeetingMicBinding? = { nil },
+    func close(final: ((String, MeetingStretch) -> Void)? = nil, discardMic: Bool = false, browserBinding: () -> MeetingMicBinding? = { nil },
                waitForMicTail: Bool = false, afterSealing: () -> Void = {}) -> Bool {
         let cutoff = monotonicNow()
         remote?.inbox.seal(discard: final == nil)
-        if nativeMicRunning || final == nil { mic?.inbox.seal(discard: final == nil) }
-        // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
-        let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
+        let keepMic = final != nil && !discardMic
+        if nativeMicRunning || !keepMic { mic?.inbox.seal(discard: !keepMic) }
+        // A discarding lane reports only already-qualified speech, without draining its PCM.
+        let discardedSpeech = (!keepMic && mic?.hasPendingSpeech == true) || (final == nil && remote?.hasPendingSpeech == true)
         // Present Stop before any teardown, converter drain, or bounded mic wait.
         afterSealing()
-        let drainBrowser = final != nil && browser?.isOpen(for: browserBinding) == true
-        if final != nil, micIO != nil || browser == nil { pollPlayback() }
+        let drainBrowser = keepMic && mic?.external == true && browser?.isOpen(for: browserBinding) == true
+        if keepMic, micIO != nil || browser == nil { pollPlayback() }
         stopNativeMic()
         if let io {
             if runningRemote { AudioDeviceStop(aggregate, io); runningRemote = false }
@@ -806,7 +826,7 @@ final class MeetingAudio {
             if drainBrowser { try? browser?.drain(into: self, cutoff: cutoff, waitForTail: waitForMicTail, final) }
         }
         browser?.revoke(waitForClose: false)
-        if let final { finishMic(final) }
+        if keepMic, let final { finishMic(final) }
         bleed?.setRoute(nil, confirmedAt: monotonicNow())
         mic = nil
         remote = nil
