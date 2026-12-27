@@ -70,7 +70,7 @@ type CommandPaletteProps = {
   /** Server message search: a hook, called on every render with the typed text. */
   useMessages: UseCommandPaletteMessages;
   useRecall?: UseCommandPaletteRecall;
-  useRecallNotice?: (visible: boolean) => ReactNode;
+  useRecallNotice?: (visible: boolean, focusField: () => void) => ReactNode;
   /** The server's user directory: a hook, called on every render with the typed text. */
   usePeople: UseCommandPalettePeople;
   /** The tab it opens on; it remembers no tab between openings. */
@@ -326,7 +326,8 @@ export function CommandPalette({
     tab === 'threads'
   );
   const recallNotice = useRecallNotice(
-    !page && !chatStart && (tab === 'messages' || (tab === 'all' && !!searchText))
+    !page && !chatStart && (tab === 'messages' || (tab === 'all' && !!searchText)),
+    () => inputRef.current?.focus()
   );
   const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;

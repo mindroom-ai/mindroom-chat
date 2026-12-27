@@ -35,7 +35,8 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 
-export function useRecallNotice(visible: boolean) {
+/** A pressed button goes away or turns off, so `focusField` first puts focus in the search field. */
+export function useRecallNotice(visible: boolean, focusField: () => void) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
@@ -112,7 +113,12 @@ export function useRecallNotice(visible: boolean) {
         })}
       </div>
       <div>{t('recall.meaningDisclosure')}</div>
-      <Box gap="200" wrap="Wrap" style={{ marginBlockStart: config.space.S200 }}>
+      <Box
+        gap="200"
+        wrap="Wrap"
+        style={{ marginBlockStart: config.space.S200 }}
+        onClickCapture={focusField}
+      >
         <KitButton size="sm" disabled={!!checking} onClick={() => void change()}>
           {t(automatic ? 'recall.turnMeaningOff' : 'recall.turnMeaningOn')}
         </KitButton>

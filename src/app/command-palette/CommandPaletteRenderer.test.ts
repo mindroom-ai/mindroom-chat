@@ -102,12 +102,12 @@ vi.mock('./useCommandPaletteRecall', () => ({
 }));
 
 vi.mock('./useRecallNotice', () => ({
-  useRecallNotice: (visible: boolean) =>
+  useRecallNotice: (visible: boolean, focusField: () => void) =>
     visible && sourceState.recallNotice
       ? React.createElement(
           'div',
           null,
-          React.createElement('button', null, 'Turn on'),
+          React.createElement('button', { onClick: focusField }, 'Turn on'),
           React.createElement('button', null, 'Dismiss')
         )
       : undefined,
@@ -212,6 +212,8 @@ describe('CommandPaletteRenderer', () => {
     press('Tab');
     expect(document.activeElement).toBe(turnOn());
     expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Messages');
+    fireEvent.click(turnOn());
+    expect(document.activeElement).toBe(field());
   });
 
   it('keeps focus in a sub-page on Tab and goes back on Escape before closing', () => {

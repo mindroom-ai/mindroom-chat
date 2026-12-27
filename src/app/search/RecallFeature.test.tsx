@@ -10,7 +10,7 @@ import {
   Room,
   SyncState,
 } from 'matrix-js-sdk';
-import { act, useState, type PropsWithChildren } from 'react';
+import { act, useRef, useState, type PropsWithChildren } from 'react';
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -309,7 +309,15 @@ const mountRecall = (
   const { sessionId } = putSession(login);
   if (off) setRecallSettings(sessionId, { mode: 'off' });
   options?.prepare?.(mx, sessionId);
-  const Notice = () => <div data-recall-notice>{useRecallNotice(true)}</div>;
+  const Notice = () => {
+    const field = useRef<HTMLInputElement>(null);
+    return (
+      <div data-recall-notice>
+        <input ref={field} aria-label="Find anything" />
+        {useRecallNotice(true, () => field.current?.focus())}
+      </div>
+    );
+  };
   let setOpen!: (open: boolean) => void;
   let setHistory!: (mounted: boolean) => void;
   const Wrapper = ({ children }: PropsWithChildren) => {
@@ -860,6 +868,19 @@ it('shows the automatic notice every time Find anything opens until dismissed', 
   fixture.setOpen(true);
   expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
   expect(fixture.result.current?.meaning?.status().ready).toBe(true);
+});
+
+it.each([
+  ['Turn on', hintOffer],
+  ['Turn off meaning search', { notice: true }],
+  ['Dismiss', { notice: true }],
+])('returns focus to the search field after %s', async (name, options) => {
+  const fixture = meaningFixture(options);
+  if (options !== hintOffer) await fixture.ready();
+  const button = await screen.findByRole('button', { name });
+  button.focus();
+  await act(async () => fireEvent.click(button));
+  expect(document.activeElement).toBe(screen.getByLabelText('Find anything'));
 });
 
 const seedRecallVector = async (session: string) => {
