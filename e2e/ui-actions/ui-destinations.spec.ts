@@ -155,6 +155,47 @@ test('ordinary agent and human destination links open only on activation and pre
 test.describe('phone section destinations', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
+  test('Connections overview keeps one Back to chat and the phone navigation menu', async ({
+    page,
+  }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const password = randomUUID();
+    const viewer = await registerDisposableUser(`dest_conn_${randomUUID().slice(0, 8)}`, password);
+    const { roomId, rootId } = await createThreadFixture(HOMESERVER, viewer.accessToken, {
+      name: 'Connections link source',
+      rootBody: 'Return to this thread',
+      replyBody: 'The conversation to return to',
+    });
+    const href = 'mindroom://ui/connections/overview';
+    const linkText = 'Open Connections here';
+    const eventId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: `[${linkText}](${href})`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<a href="${href}">${linkText}</a>`,
+      ...threadRelation(rootId),
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+    const link = page.locator(`[data-message-id="${eventId}"]`).getByRole('link', { name: linkText });
+    await expect(link).toBeVisible();
+    const sourceUrl = page.url();
+
+    await link.tap();
+    await expect(page).toHaveURL(/\/manage-connections\/\?view=overview$/);
+    await expect(page.getByText(/Choose and save a trusted MindRoom server/)).toBeVisible();
+    const back = page.getByRole('button', { name: 'Back to chat', exact: true });
+    const topBar = page.locator('[data-phone-top-bar]');
+    await expect(back).toHaveCount(1);
+    await expect(back).toBeVisible();
+    await expect(topBar.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+    await expect(topBar.getByRole('button', { name: 'Navigation', exact: true })).toBeVisible();
+    await back.tap();
+    await expect(page).toHaveURL(sourceUrl);
+    await expect(link).toBeVisible();
+  });
+
   for (const [destination, listName] of [
     ['home', 'Home'],
     ['direct', 'Direct Messages'],
