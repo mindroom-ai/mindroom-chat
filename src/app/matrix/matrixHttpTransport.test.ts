@@ -816,3 +816,88 @@ it('shares four FIFO slots across rooms and removes an aborted waiter without tr
   await Promise.all([...inFlight, fifth, sixth]);
   expect(t.mx.listenerCount(ClientEvent.ReceivedToDeviceMessage)).toBe(0);
 });
+
+it('shares four slots across bots on one epoch and sends the time left after queueing', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const first = t.carrierFor(roomId, agent);
+  const second = t.addAgent('@mindroom_other:example.org');
+  t.onHttp.mockImplementation(() => undefined);
+  const inFlight = Array.from({ length: 4 }, () => first.send(getPath));
+  const queued = second.send(getPath, { timeoutMs: 5_000 });
+  const results = Promise.allSettled([...inFlight, queued]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(t.hellos).toHaveLength(2);
+  expect(t.requests).toHaveLength(4);
+  t.reply(t.requests[0]!);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests[4]).toMatchObject({
+    timeout_ms: 3_000,
+    expires_at_ms: P2_RESPONSE.server_time_ms + 5_000,
+  });
+  t.requests.slice(1).forEach((request) => t.reply(request));
+  expect(await results).toMatchObject(
+    Array(5).fill({ status: 'fulfilled', value: { status: 200 } })
+  );
+});
+
+it('rediscovers across carriers after a refusal without replaying a sent write or discarding a valid reply', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const other = t.carrierFor('!other:example.org');
+  await other.discover();
+  t.onHttp.mockImplementation(() => undefined);
+  const sent = expect(t.carrier.send(rewritePath, { method: 'POST' })).rejects.toMatchObject({
+    status: 409,
+  });
+  const reads = Array.from({ length: 3 }, () => t.carrier.send(getPath));
+  await vi.advanceTimersByTimeAsync(0);
+  const queued = other.send(rewritePath, { method: 'POST' });
+  const results = Promise.allSettled([...reads, queued]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests).toHaveLength(4);
+  t.restart();
+  t.reply(t.requests[0]!, {
+    v: 1,
+    error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true },
+  });
+  await sent;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.requests.filter(({ method }) => method === 'POST').map(({ epoch }) => epoch)).toEqual([
+    P2_RESPONSE.epoch,
+    staleEpoch,
+  ]);
+  for (const request of t.requests.slice(1, 4))
+    t.emit(HTTP_RESPONSE_TYPE, { ...P4_RESPONSE, request_id: request.request_id });
+  t.reply(t.requests[4]!);
+  expect(await results).toMatchObject(
+    Array(4).fill({ status: 'fulfilled', value: { status: 200 } })
+  );
+});
+
+it('sends the time left after uploading an encrypted request body', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis);
+  const t = setup();
+  let completeUpload!: () => void;
+  const upload = vi.spyOn(t.mx, 'uploadContent').mockReturnValue(
+    new Promise((resolve) => {
+      completeUpload = () => resolve({ content_uri: P6_MXC.url });
+    })
+  );
+  await t.carrier.discover();
+  const startedAt = Date.now();
+  const pending = t.carrier.send(rewritePath, {
+    method: 'POST',
+    body: new Uint8Array(24577),
+    timeoutMs: 5_000,
+  });
+  await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(2_000);
+  completeUpload();
+  await pending;
+  expect(t.requests[0]).toMatchObject({
+    timeout_ms: 5_000 - (Date.now() - startedAt),
+    expires_at_ms: P2_RESPONSE.server_time_ms + 5_000,
+  });
+});

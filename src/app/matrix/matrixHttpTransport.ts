@@ -37,6 +37,7 @@ import {
   currentHttpPeer,
   discoverHttpPeer,
   hintedHttpDeviceId,
+  refusedHttpEpochs,
   withHttpPeerSlot,
   type HttpPeer,
 } from './matrixHttpPeer';
@@ -74,7 +75,12 @@ export class MatrixHttpCarrier implements MindroomCarrier {
   }
 
   get hasPeer() {
-    return this.peer !== undefined;
+    return this.cachedPeer !== undefined;
+  }
+
+  private get cachedPeer() {
+    const peer = this.peer;
+    return peer && !refusedHttpEpochs(this.mx).has(peer.hello.epoch) ? peer : undefined;
   }
 
   update(target: MatrixHttpTargetSpec) {
@@ -105,13 +111,14 @@ export class MatrixHttpCarrier implements MindroomCarrier {
 
   private async hello(signal: AbortSignal, background?: boolean): Promise<HttpPeer> {
     signal.throwIfAborted();
-    if (this.peer) return this.peer;
+    const cached = this.cachedPeer;
+    if (cached) return cached;
     const target = this.target;
     if (background && !this.discovery) {
       // A foreground read must not join discovery that's queued on the sidebar's budget.
-      const peer = await discoverHttpPeer(this.mx, target, signal, () => this.peer);
-      if (!this.hintChanged(target, this.target, peer)) this.peer ??= peer;
-      return this.peer ?? peer;
+      const peer = await discoverHttpPeer(this.mx, target, signal, () => this.cachedPeer);
+      if (!this.hintChanged(target, this.target, peer)) this.peer = this.cachedPeer ?? peer;
+      return this.cachedPeer ?? peer;
     }
     this.discovery ??= discoverHttpPeer(this.mx, target, this.stop.signal)
       .then((peer) => {
@@ -206,7 +213,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         } finally {
           helloDeadline?.stop();
         }
-        const exchangeMs = remaining() ?? requested;
+        const exchangeMs = remaining() ?? requested ?? DEFAULT_TIMEOUT_MS;
         try {
           return await this.exchange(
             peer,
@@ -245,18 +252,22 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     init: MindroomRequestInit,
     caller: AbortSignal,
     mutation: boolean,
-    exchangeMs: number | undefined,
+    exchangeMs: number,
     authorize?: DispatchAuthority
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
     const { pinned } = this.target;
-    const timeout = Math.min(
-      caps.max_timeout_ms,
-      Math.max(MIN_TIMEOUT_MS, exchangeMs ?? DEFAULT_TIMEOUT_MS)
-    );
-    const localTimeout = Math.min(timeout, exchangeMs ?? timeout);
+    const localTimeout = Math.min(caps.max_timeout_ms, exchangeMs);
+    const expiresAt = Date.now() + localTimeout;
     const deadline = abortDeadline(localTimeout, caller);
+    const wireTimes = () => {
+      const now = Date.now();
+      const left = expiresAt - now;
+      if (left <= 0) throw timedOut();
+      const timeout_ms = Math.min(caps.max_timeout_ms, Math.max(MIN_TIMEOUT_MS, left));
+      return { timeout_ms, expires_at_ms: now + clockOffset + timeout_ms };
+    };
     const { signal } = deadline;
     let ambiguous = false;
     let replied = false;
@@ -265,13 +276,13 @@ export class MatrixHttpCarrier implements MindroomCarrier {
       assertDispatchAuthorized(authorize);
       const current = await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal);
       assertDispatchAuthorized(authorize);
-      if (current) return;
+      if (current && (replied || !refusedHttpEpochs(this.mx).has(hello.epoch))) return;
       this.forget(peer);
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
     try {
-      // Ordinary traffic uses four of six backend slots per user, so it need not delay a pinned answer.
-      const queueId = pinned ? `pinned:${runtime.id}` : runtime.id;
+      // Ordinary traffic shares the server's per-user budget across its bots and rooms.
+      const queueId = pinned ? `pinned:${runtime.id}` : hello.epoch;
       return await withHttpPeerSlot(this.mx, queueId, signal, async () => {
         await checkPeer();
         const { bytes, contentType } = await normalizeRequestBody(
@@ -282,7 +293,6 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         const headers = requestHeaders(init.headers, contentType);
         if (!headers) throw invalidRequest();
         if (init.body instanceof FormData && contentType) headers['content-type'] = contentType;
-        const now = Date.now() + clockOffset;
         const envelope: HttpRequest = {
           ...correlation(),
           method,
@@ -290,10 +300,9 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           query,
           headers,
           epoch: hello.epoch,
-          expires_at_ms: now + timeout,
-          timeout_ms: timeout,
+          ...wireTimes(),
         };
-        if (requestError(envelope, caps, now)) throw invalidRequest();
+        if (requestError(envelope, caps, Date.now() + clockOffset)) throw invalidRequest();
         if (bytes.length) {
           if (bytes.length <= caps.max_inline_bytes) envelope.body_b64 = encodeBase64(bytes);
           if (!envelope.body_b64 || envelopeBytes(envelope) > caps.max_envelope_json_bytes) {
@@ -307,6 +316,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
               signal,
               authorize
             );
+            Object.assign(envelope, wireTimes());
             if (envelopeBytes(envelope) > caps.max_envelope_json_bytes) throw bodyTooLarge();
           }
         }
@@ -326,7 +336,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         await checkPeer();
         if (response.error) {
           const { code, message } = response.error;
-          if (code === 'epoch_mismatch') this.forget(peer);
+          if (code === 'epoch_mismatch') {
+            refusedHttpEpochs(this.mx).add(hello.epoch);
+            this.forget(peer);
+          }
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown: mutation && handlerMayHaveRun(code),

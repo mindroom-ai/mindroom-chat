@@ -54,6 +54,7 @@ export const setup = (
         getJoinedMembers: () => [...members.values()],
       }) as unknown as Room
   );
+  const agentDevices = new Map([[candidate, devices]]);
   let curveKey = 'curve-a';
   let epoch = P2_RESPONSE.epoch;
   type Outgoing = Record<string, unknown> & { request_id: string };
@@ -71,9 +72,12 @@ export const setup = (
   );
   vi.spyOn(mx, 'getCrypto').mockReturnValue({
     getUserDeviceInfo: async () =>
-      new Map([
-        [candidate, new Map(devices.map((id) => [id, { getIdentityKey: () => curveKey }]))],
-      ]),
+      new Map(
+        [...agentDevices].map(([userId, ids]) => [
+          userId,
+          new Map(ids.map((id) => [id, { getIdentityKey: () => curveKey }])),
+        ])
+      ),
     getDeviceVerificationStatus: async () => ({ signedByOwner }),
     encryptToDeviceMessages,
   } as unknown as CryptoApi);
@@ -98,6 +102,7 @@ export const setup = (
     });
   };
   const requests: Outgoing[] = [];
+  const requestUsers = new WeakMap<Outgoing, string>();
   const hellos: Outgoing[] = [];
   const helloRecipientCounts: number[] = [];
   const reply = (
@@ -108,22 +113,30 @@ export const setup = (
     emit(
       HTTP_RESPONSE_TYPE,
       { ...response, request_id: request.request_id, epoch },
-      candidate,
+      requestUsers.get(request),
       device
     );
-  const onHello = vi.fn<(request: Outgoing, recipients: string[]) => void>((request) => {
-    emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id: request.request_id, epoch });
-  });
+  const onHello = vi.fn<(request: Outgoing, recipients: string[], userId: string) => void>(
+    (request, [device], userId) => {
+      emit(
+        HTTP_HELLO_RESPONSE_TYPE,
+        { ...P2_RESPONSE, request_id: request.request_id, epoch },
+        userId,
+        device
+      );
+    }
+  );
   const onHttp = vi.fn<(request: Outgoing, recipient: string) => void>((request) => reply(request));
   const send = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (type, recipients) => {
     expect(type).toBe('m.room.encrypted');
-    expect([...recipients.keys()]).toEqual([candidate]);
-    const batch = recipients.get(candidate)!;
+    expect(recipients.size).toBe(1);
+    const [userId, batch] = recipients.entries().next().value!;
+    expect(agentDevices.has(userId)).toBe(true);
     const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
     expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
     hellos.push(content);
     helloRecipientCounts.push(batch.size);
-    onHello(content, [...batch.keys()]);
+    onHello(content, [...batch.keys()], userId);
     return {};
   });
   const put = vi.spyOn(mx.http, 'fetch').mockImplementation(async (url, init) => {
@@ -137,13 +150,16 @@ export const setup = (
     const { messages: byUser } = JSON.parse(String(init?.body)) as {
       messages: Record<string, Record<string, unknown>>;
     };
-    expect(Object.keys(byUser)).toEqual([candidate]);
-    const batch = Object.entries(byUser[candidate]!);
+    expect(Object.keys(byUser)).toHaveLength(1);
+    const [userId, payloads] = Object.entries(byUser)[0]!;
+    expect(agentDevices.has(userId)).toBe(true);
+    const batch = Object.entries(payloads);
     expect(batch).toHaveLength(1);
     const [device, payload] = batch[0]!;
     const { type, content } = messages.get(JSON.stringify(payload))!;
     expect(type).toBe(HTTP_REQUEST_TYPE);
     if (!requests.includes(content)) requests.push(content);
+    requestUsers.set(content, userId);
     onHttp(content, device);
     return Response.json({});
   });
@@ -170,6 +186,11 @@ export const setup = (
     encryptToDeviceMessages,
     carrier: carrierFor(),
     carrierFor,
+    addAgent: (userId: string) => {
+      agentDevices.set(userId, [deviceId]);
+      members.set(userId, { userId, membership: 'join' });
+      return carrierFor(roomId, userId);
+    },
     rotate: () => {
       curveKey = 'curve-b';
     },

@@ -40,6 +40,13 @@ import {
 } from './matrixHttpProtocol';
 
 export type HttpPeer = { runtime: ModelRuntime; hello: HelloResponse; clockOffset: number };
+const refusedEpochs = new WeakMap<MatrixClient, Set<string>>();
+export const refusedHttpEpochs = (mx: MatrixClient) => {
+  const epochs = refusedEpochs.get(mx) ?? new Set<string>();
+  refusedEpochs.set(mx, epochs);
+  return epochs;
+};
+
 export const cannotReachPeer = () =>
   new MindroomServerError('No trusted MindRoom Matrix HTTP peer answered.', 0);
 
@@ -238,6 +245,7 @@ export const discoverHttpPeer = async (
     const clockOffset = response.server_time_ms - Date.now();
     if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
       throw cannotReachPeer();
+    refusedHttpEpochs(mx).delete(response.epoch);
     return { runtime, hello: response, clockOffset };
   };
 
@@ -365,8 +373,6 @@ export const dispatchHttpRequest = async (
   return response;
 };
 
-// The backend budget is per device. Share the FIFO across rooms, without sharing hello election:
-// a peer that answered as steward in one room need not be the steward in any other room.
 const peerQueues = new WeakMap<
   MatrixClient,
   Map<string, { active: number; waiters: Set<() => void> }>
