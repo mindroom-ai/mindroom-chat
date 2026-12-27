@@ -1010,6 +1010,21 @@ describe('composer model picker', () => {
     expect(state.refresh).toHaveBeenCalledOnce();
   });
 
+  it('leaves a rejection in view when the reopened picker focuses its search', async () => {
+    const reveal = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      reveal(this.getAttribute('role'));
+    };
+    try {
+      await open(createState({ models: longCatalog(), error: 'The runtime refused this model.' }));
+      expect(document.activeElement).toBe(search());
+      expect(reveal.mock.lastCall).toEqual(['alert']);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('closes an open room offer instead of targeting the newly answering runtime', async () => {
     await open(createState({ selectionUnknown: true }));
     expect(list()).not.toBeNull();
