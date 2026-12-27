@@ -305,8 +305,9 @@ Use **Stop** in the call controls, the account-wide sharing notice, or the Mac s
 Stop cannot take back frames already sent, and GPT-Live can still use the earlier view as historical context in the same speech session.
 Every new share requires fresh approval in the Mac screen picker or the in-call camera dialog.
 Resuming an interrupted iOS camera in the same private call continues the choice you already approved.
-MindRoom does not add shared pixels to chat or transcripts, but ordinary text and tool history may describe what was visible.
-After the first admitted native frame or the first delegated request with a still, MindRoom stops adding speech to live, saved and posted transcripts for the rest of the call, even after Stop or reconnect.
+MindRoom keeps all speech in the live, saved, and posted transcripts during and after screen or camera sharing, including after a reconnect.
+MindRoom does not add shared frames or stills to chat or transcripts, but ordinary text and tool history may describe what was visible.
+Spoken references to the shared screen or camera appear in the transcript posted to the room or thread where the call started.
 
 **Live actions are separate.**
 On any call profile, once the agent verifies a sharing request, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
