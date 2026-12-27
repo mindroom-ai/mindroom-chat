@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { color } from 'folds';
-import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, KnownMembership, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { responseTargetKeys } from '../../lib/mindroomHttp';
+import { computerServiceStorageKey } from '../../preferences/accountStorageKeys';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { putSession, removeSession } from '../../matrix/session/sessions';
 import * as recallFeature from '../../search/RecallFeature';
@@ -90,16 +91,33 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
       )
     );
   });
+  const serviceKey = computerServiceStorageKey(userId);
   const picker = (label: string) =>
     rendered.root
       .findAllByType(Select)
       .map((node) => node.props as SelectProps)
       .find((props) => props.ariaLabel === label);
+  const kitButton = (label: string) =>
+    rendered.root.findAllByType(KitButton).find((b) => b.props.children === label);
   return {
     session,
     picker,
+    kitButton,
+    loseRoute: () =>
+      act(() => {
+        localStorage.setItem(serviceKey, JSON.stringify(''));
+        window.dispatchEvent(new StorageEvent('storage', { key: serviceKey }));
+      }),
+    leaveRoom: () =>
+      act(async () => {
+        const room = mx.getRooms()[0]!;
+        room.updateMyMembership(KnownMembership.Leave);
+        mx.emit(RoomEvent.MyMembership, room, KnownMembership.Leave, KnownMembership.Join);
+        // Room routing coalesces membership events until the next task.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }),
     click: async (label: string) => {
-      const button = rendered.root.findAllByType(KitButton).find((b) => b.props.children === label);
+      const button = kitButton(label);
       expect(button).toBeDefined();
       await act(async () => {
         (button!.props.onClick as () => void)();
@@ -126,6 +144,7 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
         .find(({ type, children }) => typeof type === 'string' && children.includes(key)),
     close: () => {
       act(() => rendered.unmount());
+      localStorage.removeItem(serviceKey);
       if (approval) removeSession(session);
       setRecallSettings(session, { mode: 'off' });
     },
@@ -245,7 +264,8 @@ it('opens provider setup without a setup hint when meaning search is already aut
   }
 });
 
-it('shows the setup hint until approval, not merely until a successful test', async () => {
+const setupActions = ['approve', 'leave the room', 'lose the route'] as const;
+const testProviderSetup = async (next: (typeof setupActions)[number]) => {
   vi.spyOn(MindroomTransport.prototype, 'send')
     .mockResolvedValueOnce(
       serverResponse(
@@ -272,7 +292,7 @@ it('shows the setup hint until approval, not merely until a successful test', as
         })
       )
     );
-  const view = mountSettings();
+  const view = mountSettings(next === 'leave the room');
   try {
     expect(view.shows('recall.setupHint')).toBe(false);
     await view.click('recall.meaning');
@@ -281,10 +301,19 @@ it('shows the setup hint until approval, not merely until a successful test', as
     expect(view.shows('recall.setupHint')).toBe(false);
     await view.click('recall.meaning');
     await view.chooseServer();
+    if (next === 'leave the room')
+      await act(async () => view.picker('recall.admissionRoom')!.onChange('!search:example.test'));
     await view.click('recall.test');
     expect(view.shows('recall.approve')).toBe(true);
     expect(view.shows('recall.setupHint')).toBe(true);
     expect(getRecallSettings(view.session).mode).toBe('keywords');
+    if (next !== 'approve') {
+      if (next === 'leave the room') await view.leaveRoom();
+      else view.loseRoute();
+      expect(view.kitButton('recall.test')?.props.disabled).toBe(true);
+      expect(view.kitButton('recall.approve')).toBeUndefined();
+      return;
+    }
     await view.click('recall.approve');
     expect(getRecallSettings(view.session).mode).toBe('meaning');
     expect(view.shows('recall.setupHint')).toBe(false);
@@ -293,7 +322,8 @@ it('shows the setup hint until approval, not merely until a successful test', as
   } finally {
     view.close();
   }
-});
+};
+it.each(setupActions)('handles a successful provider test then %s', testProviderSetup);
 
 it.each([
   { cause: 'history index', limited: true, cacheLimited: false },

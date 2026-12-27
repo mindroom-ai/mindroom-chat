@@ -13,7 +13,7 @@ import {
 import { act, useState, type PropsWithChildren } from 'react';
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   ClientConfigProvider,
   type ClientConfig,
@@ -34,6 +34,7 @@ import {
   readCachedRedactedEventIds,
 } from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
+import { useOpenIdBindingState } from '../computer/useAgentServers';
 import { computerServiceStorageKey } from '../preferences/accountStorageKeys';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import {
@@ -280,6 +281,12 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
   }
 );
 
+const BindingWitness = () => <output>{useOpenIdBindingState()}</output>;
+const waitForBinding = async (state = 'bound') => {
+  await screen.findByText(state);
+  await act(async () => undefined);
+};
+
 const mountRecall = (
   off = false,
   options?: {
@@ -287,6 +294,8 @@ const mountRecall = (
     authority: () => ClientConfigAuthority;
     displayed?: ClientConfig;
     notice?: boolean;
+    bindingWitness?: boolean;
+    openRoom?: string;
     settings?: boolean;
   }
 ) => {
@@ -300,7 +309,7 @@ const mountRecall = (
   const { sessionId } = putSession(login);
   if (off) setRecallSettings(sessionId, { mode: 'off' });
   options?.prepare?.(mx, sessionId);
-  const Notice = () => useRecallNotice(true);
+  const Notice = () => <div data-recall-notice>{useRecallNotice(true)}</div>;
   let setOpen!: (open: boolean) => void;
   let setHistory!: (mounted: boolean) => void;
   const Wrapper = ({ children }: PropsWithChildren) => {
@@ -316,9 +325,12 @@ const mountRecall = (
         >
           {history && <RecallFeature />}
           {options?.settings && <RecallSettings />}
+          {options?.bindingWitness && <BindingWitness />}
           {open && (
-            <MemoryRouter>
-              <Notice />
+            <MemoryRouter initialEntries={[`/home/${options?.openRoom ?? ''}`]}>
+              <Routes>
+                <Route path="/home/:roomIdOrAlias?" element={<Notice />} />
+              </Routes>
             </MemoryRouter>
           )}
           {children}
@@ -425,6 +437,9 @@ const meaningFixture = (scenario?: {
   lazyMember?: boolean;
   stored?: string;
   notice?: boolean;
+  bindingWitness?: boolean;
+  left?: boolean;
+  openRoom?: string;
   settings?: boolean;
   denyInstance?: boolean;
   denyRooms?: boolean;
@@ -441,14 +456,14 @@ const meaningFixture = (scenario?: {
   let signature = 'sample-v1';
   let disabled = scenario?.disabled;
   let unreachable = scenario?.binding === 'unreachable';
-  const requests: { url: URL; texts?: string[]; pin?: string }[] = [];
+  const requests: { url: URL; texts?: string[]; pin?: string; signal?: AbortSignal | null }[] = [];
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const wire = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input));
     const body = init?.body
       ? (JSON.parse(String(init.body)) as { texts?: string[]; expectedSignature?: string })
       : undefined;
-    requests.push({ url, texts: body?.texts, pin: body?.expectedSignature });
+    requests.push({ url, texts: body?.texts, pin: body?.expectedSignature, signal: init?.signal });
     if (url.pathname.endsWith('/versions')) {
       if (unreachable) throw new TypeError('Homeserver unreachable');
       return Response.json({
@@ -479,6 +494,7 @@ const meaningFixture = (scenario?: {
       });
     }
     if (body?.texts?.includes('First invented question')) await scenario?.deferQuery;
+    if (disabled) return new Response(null, { status: 404 });
     if (body?.expectedSignature !== signature) return new Response(null, { status: 409 });
     return Response.json({ signature, dimensions: 2, vectors: ['AACAPwAAAAA='] });
   });
@@ -490,6 +506,8 @@ const meaningFixture = (scenario?: {
         scenario?.displayed ??
         (scenario?.authority === 'unavailable' && scenario.notice ? {} : siteConfig),
       notice: scenario?.notice,
+      bindingWitness: scenario?.bindingWitness,
+      openRoom: scenario?.openRoom,
       settings: scenario?.settings,
       prepare: (mx, session) => {
         vi.spyOn(mx, 'getSyncState').mockReturnValue(
@@ -506,7 +524,9 @@ const meaningFixture = (scenario?: {
         const advertise = (name: string, apiUrl: string, hint?: boolean) => {
           const room = new Room(`!${name}:example.test`, mx, mx.getSafeUserId());
           mx.store.storeRoom(room);
-          room.updateMyMembership(KnownMembership.Join);
+          room.updateMyMembership(
+            scenario?.left && name === 'offer' ? KnownMembership.Leave : KnownMembership.Join
+          );
           const agent = '@mindroom_fixture:example.test';
           room.currentState.setStateEvents([
             new MatrixEvent({
@@ -544,6 +564,7 @@ const meaningFixture = (scenario?: {
             advertise(name, origin, name === 'match3' && scenario.hint)
           );
         } else if (scenario?.notice) advertise('offer', otherOrigin, scenario.hint);
+        if (scenario?.openRoom) advertise('open', origin, true);
       },
     });
   const view = mount();
@@ -563,8 +584,11 @@ const meaningFixture = (scenario?: {
     enable: () => {
       disabled = false;
     },
-    drift: () => {
-      signature = 'sample-v2';
+    disable: () => {
+      disabled = true;
+    },
+    drift: (next = 'sample-v2') => {
+      signature = next;
     },
     config: (next: ClientConfigAuthority) => {
       authority = next;
@@ -618,8 +642,8 @@ it.each([
     }),
   ],
 ])('does not automatically replace %s', async (_label, stored) => {
-  const { requests, sessionId } = meaningFixture({ stored });
-  await act(async () => undefined);
+  const { requests, sessionId, mx } = meaningFixture({ stored, startFromCache: true });
+  await act(async () => goLive(mx));
   expect(requests.every(({ url }) => url.origin !== origin)).toBe(true);
   expect(localStorage.getItem(recallSettingsKey(sessionId))).toBe(stored);
 });
@@ -639,8 +663,8 @@ it('does not start automatic meaning when its setting cannot be read', async () 
 it.each(['unavailable', 'pending'] as const)(
   'keeps Keywords with %s authority even when a cached config names a server',
   async (authority) => {
-    const { result, requests } = meaningFixture({ authority });
-    await act(async () => undefined);
+    const { result, requests, mx } = meaningFixture({ authority, startFromCache: true });
+    await act(async () => goLive(mx));
     expect(result.current?.history).toBeDefined();
     expect(result.current?.meaning).toBeUndefined();
     expect(requests).toEqual([]);
@@ -685,6 +709,12 @@ it('probes once on the named origin using at most three eligible rooms after 403
   expect(
     fixture.requests.every((request) => versions(request) || request.url.origin === origin)
   ).toBe(true);
+  fixture.drift('sample-v3');
+  await act(async () => {
+    expect(await fixture.query('A second model change')).toBeUndefined();
+    await fixture.result.current?.purging;
+  });
+  expect(statuses()).toEqual([...rooms, ...rooms]);
 });
 
 it('stops at three rooms when every room denies instance access', async () => {
@@ -718,12 +748,14 @@ it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] a
     const { promise, release } = deferred();
     const fixture = meaningFixture({
       ...hintOffer,
+      bindingWitness: action === 'no hint' || action === 'dismiss',
       hint: action !== 'no hint',
       deferStatus: promise,
     });
     const button = (key: string) => screen.queryByRole('button', { name: key });
     expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
     if (action === 'no hint') {
+      await waitForBinding();
       expect(button('Turn on')).toBeNull();
       return;
     }
@@ -734,6 +766,7 @@ it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] a
       expect(localStorage.getItem(recallNoticeKey(fixture.sessionId))).toBe('1');
       fixture.cleanup(false);
       fixture.mount();
+      await waitForBinding();
       expect(button('Turn on')).toBeNull();
       expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
       return;
@@ -759,15 +792,53 @@ it.each(['tap', 'dismiss', 'no hint', 'close during tap', 'logout during tap'] a
 
 it.each([[[]], [['http://localhost:8000']], [[origin]]])(
   'does not offer an unlisted origin with site trust %j',
-  (urls) => {
+  async (urls) => {
     const fixture = meaningFixture({
       ...hintOffer,
+      bindingWitness: true,
       displayed: { mindroom: { computers: { trustedApiUrls: urls } } },
     });
+    await waitForBinding();
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
     expect(fixture.requests.every(({ url }) => url.origin !== otherOrigin)).toBe(true);
   }
 );
+
+it('does not offer a server published only in a room the user left', async () => {
+  meaningFixture({ ...hintOffer, left: true, bindingWitness: true });
+  await waitForBinding();
+  expect(turnOn()).toBeNull();
+});
+
+it('prefers the open room offer over the origin which sorts first', async () => {
+  meaningFixture({
+    ...hintOffer,
+    openRoom: '!open:example.test',
+    displayed: { mindroom: { computers: { trustedApiUrls: [otherOrigin, origin] } } },
+  });
+  await screen.findByRole('button', { name: 'Turn on' });
+  expect(screen.queryByText(/words\.example\.test:8443/)).not.toBeNull();
+});
+
+it.each(['unmount', 'logout'] as const)('aborts pending status on %s', async (event) => {
+  const { promise, release } = deferred();
+  const fixture = meaningFixture({ deferStatus: promise });
+  try {
+    await waitFor(() => expect(statusRequests(fixture)).toHaveLength(1));
+    const signal = statusRequests(fixture)[0]?.signal;
+    expect(signal?.aborted).toBe(false);
+    if (event === 'unmount') fixture.cleanup(false);
+    else
+      act(() => {
+        markClientDeactivated(fixture.mx);
+        // Logout must abort before the effect cleanup caused by its re-render.
+        expect(signal?.aborted).toBe(true);
+      });
+    expect(signal?.aborted).toBe(true);
+  } finally {
+    await act(async () => release());
+  }
+});
 
 it('offers a hinted origin before the agent membership is loaded', async () => {
   const fixture = meaningFixture({ ...hintOffer, lazyMember: true });
@@ -868,7 +939,8 @@ it.each(['keywords', 'matching approval', 'connecting', 'no authority'] as const
 
 const turnOn = () => screen.queryByRole('button', { name: 'Turn on' });
 const tapOffer = () => fireEvent.click(turnOn()!);
-const unavailable = () => screen.queryByText(/meaning search (is )?unavailable/i);
+const unavailable = () =>
+  screen.queryByText(/meaning search (is )?unavailable/i, { selector: '[data-recall-notice]' });
 
 it.each(['before tap', 'during tap'] as const)(
   'applies a fresh site denylist %s despite a cached offer',
@@ -1012,8 +1084,8 @@ it('rechecks the MindRoom model when Settings approves it after testing', async 
 });
 
 it('does not offer a discovered server when the homeserver does not bind sign-in tokens', async () => {
-  const fixture = meaningFixture({ ...hintOffer, binding: 'absent' });
-  await act(async () => undefined);
+  const fixture = meaningFixture({ ...hintOffer, binding: 'absent', bindingWitness: true });
+  await waitForBinding('unbound');
   expect(turnOn()).toBeNull();
   expect(fixture.requests.some(({ url }) => url.origin === otherOrigin)).toBe(false);
 });
@@ -1161,15 +1233,30 @@ it.each(['connecting', 'connected while hidden'] as const)(
   }
 );
 
-it('shows meaning coverage only once automatic meaning search works', async () => {
-  const fixture = meaningFixture({ settings: true, disabled: true });
+it('shows an unavailable notice for an approved server’s first failure', async () => {
+  const fixture = meaningFixture({
+    notice: true,
+    disabled: true,
+    stored: JSON.stringify({ mode: 'meaning', approval: sampleApproval(origin) }),
+  });
   await waitFor(() => expect(fixture.result.current?.meaning?.status().state).toBe('unavailable'));
+  expect(unavailable()).not.toBeNull();
+});
+
+it('shows meaning coverage once automatic meaning works and unavailable only after success', async () => {
+  const fixture = meaningFixture({ settings: true, notice: true, disabled: true });
+  await waitFor(() => expect(fixture.result.current?.meaning?.status().state).toBe('unavailable'));
+  expect(unavailable()).toBeNull();
   expect(screen.queryByText(/Meaning-search chunks/)).toBeNull();
   fixture.enable();
   fixture.setHistory(false);
   fixture.setHistory(true);
   await fixture.ready();
   expect(screen.getByText(/Meaning-search chunks/)).toBeDefined();
+  fixture.disable();
+  await act(async () => expect(await fixture.query('Check failed provider')).toBeUndefined());
+  expect(fixture.result.current?.meaning?.status().state).toBe('unavailable');
+  expect(unavailable()).not.toBeNull();
 });
 
 const fillLocalStorage = () => {
