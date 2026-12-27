@@ -754,6 +754,7 @@ describe('a fork draft', () => {
       expect(screen.getByText('Usage page')).toBeTruthy();
       await act(async () => finishPreparation());
       expect.soft(composersHoldUnsavedWork(store)).toBe(true);
+      expect(store.get(appThreadDraftsAtom).size).toBe(1);
 
       click('Back');
       expect.soft(screen.queryByTitle('notes.txt')).not.toBeNull();
@@ -762,16 +763,19 @@ describe('a fork draft', () => {
       expect(screen.queryByTitle('notes.txt')).toBeNull();
       expect(screen.queryByTitle('late.txt')).toBeNull();
       click('Back');
-      const cancelButtons = screen.getAllByRole('button', { name: 'Cancel Upload' });
-      expect(cancelButtons).toHaveLength(2);
-      for (const cancel of cancelButtons) {
-        await act(async () => fireEvent.click(cancel));
+      const cancel = { name: 'Cancel Upload' };
+      for (const remaining of [2, 1]) {
+        const buttons = screen.getAllByRole('button', cancel);
+        expect(buttons).toHaveLength(remaining);
+        await act(async () => fireEvent.click(buttons[0]!));
+        expect(screen.queryAllByRole('button', cancel)).toHaveLength(remaining - 1);
       }
       expect(screen.queryByTitle('notes.txt')).toBeNull();
       expect(screen.queryByTitle('late.txt')).toBeNull();
       click('Read Usage');
       await act(async () => {});
       expect(composersHoldUnsavedWork(store)).toBe(false);
+      expect(store.get(appThreadDraftsAtom).size).toBe(0);
     }
   );
 
