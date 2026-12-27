@@ -308,6 +308,7 @@ Resuming an interrupted iOS camera in the same private call continues the choice
 MindRoom keeps all speech in the live, saved, and posted transcripts during and after screen or camera sharing, including after a reconnect.
 MindRoom does not add shared frames or stills to chat or transcripts, but ordinary text and tool history may describe what was visible.
 Spoken references to the shared screen or camera appear in the transcript posted to the room or thread where the call started, where anyone who can read that room can see them.
+A shared agent with file memory or Mem0 can also recall them later in conversations with other people.
 
 **Live actions are separate.**
 On any call profile, once the agent verifies a sharing request, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
