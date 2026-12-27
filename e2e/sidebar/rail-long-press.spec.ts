@@ -59,6 +59,7 @@ const ENTRIES = [
   'Copy Link',
   'Space Settings',
   'Unpin',
+  'Open space to Resume where I left off',
   'Leave Space',
 ];
 
@@ -105,7 +106,19 @@ const menuEntries = (menu: Locator) =>
   menu.evaluate((element) =>
     Array.from(element.querySelectorAll<HTMLElement>('[role="menuitem"]'))
       .filter((row) => row.closest('[role="menu"]') === element)
-      .map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim())
+      .map((row) =>
+        (
+          row
+            .getAttribute('aria-labelledby')
+            ?.split(' ')
+            .map((id) => document.getElementById(id)?.textContent)
+            .join(' ') ??
+          row.textContent ??
+          ''
+        )
+          .replace(/\s+/g, ' ')
+          .trim()
+      )
   );
 
 const save = async (page: Page, name: string) => {
@@ -371,6 +384,12 @@ test('on a landscape phone the editable rail menu stays in the viewport and Leav
     }));
     expect(scrollMetrics.overflowY).toBe('auto');
     expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight);
+
+    const openingPage = menu.getByRole('menuitem', { name: /^Open space to/ });
+    await openingPage.tap();
+    const overview = menu.getByRole('menuitemradio', { name: 'Overview', exact: true });
+    await overview.tap();
+    await expect(overview).toHaveAttribute('aria-checked', 'true');
 
     const leaveItem = menu.getByRole('menuitem', { name: 'Leave Space', exact: true });
     await leaveItem.scrollIntoViewIfNeeded();

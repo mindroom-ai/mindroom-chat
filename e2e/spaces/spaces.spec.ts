@@ -320,3 +320,73 @@ test('the rail lists spaces in their saved order and reorders them by drag and d
   await page.reload();
   await expect.poll(() => railEntries(page), { timeout: 30_000 }).toEqual([first, folderKey]);
 });
+
+test('space shortcuts use the opening page chosen in either space menu', async ({ page }) => {
+  const { accessToken, userId, username } = await registerAndLogin('opening-page');
+  const [garden, meadow, notes] = await Promise.all([
+    createPublicRoom(accessToken, 'Garden', true),
+    createPublicRoom(accessToken, 'Meadow', true),
+    createPublicRoom(accessToken, 'Garden notes'),
+  ]);
+  await Promise.all([
+    addRoomToSpace(HOMESERVER, accessToken, garden, notes),
+    setAccountData(HOMESERVER, accessToken, userId, 'io.mindroom.spaces', {
+      sidebar: [garden, meadow],
+    }),
+  ]);
+  await signIn(page, username);
+
+  const tab = (id: string) => page.locator(`button[data-id="${id}"]`);
+  const home = page.getByRole('button', { name: 'Home', exact: true });
+  const path = (id: string, next?: string) => `/${encodeURIComponent(id)}${next ?? ''}`;
+  const choose = async (name: string, current: string) => {
+    const menu = page.getByRole('menu').filter({ hasText: 'Open space to' });
+    const openingPage = menu.getByRole('menuitem', { name: /^Open space to/ });
+    await openingPage.click();
+    await openingPage.press('ArrowDown');
+    await expect(
+      menu.getByRole('menuitemradio', { name: 'Resume where I left off' })
+    ).toBeFocused();
+    await expect(menu.getByRole('menuitemradio', { name: current, checked: true })).toBeVisible();
+    const choice = menu.getByRole('menuitemradio', { name, exact: true });
+    const before = page.url();
+    await choice.press('Enter');
+    await expect(choice).toBeFocused();
+    await expect(choice).toHaveAttribute('aria-checked', 'true');
+    await expect(page).toHaveURL(before);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  };
+  await tab(garden).click({ button: 'right' });
+  await choose('All threads', 'Resume where I left off');
+  await tab(garden).click();
+  await expect(page).toHaveURL(path(garden, '/threads'));
+  await tab(meadow).click();
+  await expect(page).toHaveURL(path(meadow));
+  await tab(garden).click();
+  await expect(page).toHaveURL(path(garden, '/threads'));
+
+  const nav = page.getByRole('navigation', { name: 'Garden', exact: true });
+  const options = nav.getByRole('button', { name: 'Space Options', exact: true });
+  await options.click();
+  await choose('Overview', 'All threads');
+  await expect(options).toBeFocused();
+  await nav.getByRole('link', { name: 'Garden notes', exact: true }).click();
+  const roomUrl = page.url();
+  await tab(garden).click();
+  await expect(nav).toHaveCount(0);
+  await expect(page).toHaveURL(roomUrl);
+  await tab(garden).click();
+  await expect(nav).toBeVisible();
+
+  await home.click();
+  await page.reload();
+  await tab(garden).click();
+  await expect(page).toHaveURL(path(garden, '/lobby'));
+  await options.click();
+  await choose('Resume where I left off', 'Overview');
+  await nav.getByRole('link', { name: 'Garden notes', exact: true }).click();
+  await home.click();
+  await tab(garden).click();
+  await expect(page).toHaveURL(roomUrl);
+});

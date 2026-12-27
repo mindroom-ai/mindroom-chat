@@ -905,6 +905,8 @@
       "options": "सीधे संदेश विकल्प"
     },
     "spaceNav": {
+      "openingPage": "स्पेस खोलने पर दिखाएँ",
+      "resumeOpeningPage": "जहाँ छोड़ा था वहीं से जारी रखें",
       "toggleSpaceRooms": "{{name}} के कमरे दिखाएँ या छिपाएँ",
       "allThreadsIn": "{{name}} के सभी थ्रेड",
       "overview": "अवलोकन",

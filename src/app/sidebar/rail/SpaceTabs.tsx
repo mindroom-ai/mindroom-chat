@@ -97,6 +97,7 @@ function SpaceTabMenu(props: {
       dialogs={dialogs}
       onClose={onClose}
       showOverview
+      showOpeningPage
       pinMode="unpin"
       beforeMain={<MarkRoomsReadMenuItem roomIds={spaceRooms} onClose={onClose} />}
     />

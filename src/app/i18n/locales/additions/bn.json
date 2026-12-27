@@ -905,6 +905,8 @@
       "options": "সরাসরি বার্তার বিকল্প"
     },
     "spaceNav": {
+      "openingPage": "স্পেস খুললে দেখান",
+      "resumeOpeningPage": "যেখানে থেমেছিলাম সেখান থেকে চালিয়ে যান",
       "toggleSpaceRooms": "{{name}}-এর রুম দেখান বা লুকান",
       "allThreadsIn": "{{name}}-এর সব থ্রেড",
       "overview": "সংক্ষিপ্ত বিবরণ",

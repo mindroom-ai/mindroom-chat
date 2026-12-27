@@ -18,6 +18,7 @@ import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { getMeetingDetectionAtom } from '../../preferences/meetingDetection';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
+import { getSpaceOpeningPagesAtom } from '../../preferences/spaceOpeningPage';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import {
@@ -154,6 +155,23 @@ it('forgets local meeting detection only for the departing Matrix session', () =
   expect(values.has(`meetingDetection:${departing}`)).toBe(false);
   expect(store.get(getMeetingDetectionAtom(departing))).toEqual({ enabled: false, roomId: null });
   expect(store.get(getMeetingDetectionAtom(remaining))).toEqual(pref);
+});
+
+it('forgets opening pages only for the departing Matrix session', () => {
+  const values = stubLocalStorage();
+  const departing = createSessionId('https://one.example', '@alice:example.org');
+  const remaining = createSessionId('https://two.example', '@alice:example.org');
+  const spaceId = '!garden:example.org';
+  const store = createStore();
+  store.set(getSpaceOpeningPagesAtom(departing), spaceId, 'threads');
+  store.set(getSpaceOpeningPagesAtom(remaining), spaceId, 'overview');
+
+  clearSessionUiState(departing);
+
+  expect([...values.keys()]).toEqual([`spaceOpeningPage:${remaining}`]);
+  expect(store.get(getSpaceOpeningPagesAtom(departing)).has(spaceId)).toBe(false);
+  expect(store.get(getSpaceOpeningPagesAtom(remaining)).get(spaceId)).toBe('overview');
+  clearSessionUiState(remaining);
 });
 
 const seed = (values: Map<string, string>, keys: string[]): string[] => {

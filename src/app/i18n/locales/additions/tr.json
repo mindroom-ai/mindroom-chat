@@ -905,6 +905,8 @@
       "options": "Doğrudan mesaj seçenekleri"
     },
     "spaceNav": {
+      "openingPage": "Alan açıldığında göster",
+      "resumeOpeningPage": "Kaldığım yerden devam et",
       "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
       "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
       "overview": "Genel bakış",

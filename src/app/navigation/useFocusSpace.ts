@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { matchPath, useLocation, useNavigate, type Path } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -11,12 +11,20 @@ import {
   isRoomAlias,
   isRoomId,
 } from '../matrix/matrix';
+import { createSessionId } from '../matrix/session/sessions';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { getSpaceSearchRooms } from '../matrix/state/useSpaceSearchRooms';
 import type { RoomToParents } from '../matrix/types/room';
-import { getSpacePath, getSpaceRoomPath, joinPathComponent } from '../routes/pathUtils';
+import { getSpaceOpeningPagesAtom, type SpaceOpeningPage } from '../preferences/spaceOpeningPage';
+import {
+  getSpaceLobbyPath,
+  getSpacePath,
+  getSpaceRoomPath,
+  getSpaceThreadsPath,
+  joinPathComponent,
+} from '../routes/pathUtils';
 import {
   SPACE_LOBBY_PATH,
   SPACE_PATH,
@@ -38,6 +46,7 @@ export function getFocusedSpacePath({
   client,
   spaceId,
   current,
+  openingPage = 'resume',
   last,
   phone,
   joinedRoomIds,
@@ -47,6 +56,7 @@ export function getFocusedSpacePath({
   client: MatrixClient;
   spaceId: string;
   current: Path;
+  openingPage?: SpaceOpeningPage;
   last: Path | undefined;
   phone: boolean;
   joinedRoomIds: string[];
@@ -54,6 +64,9 @@ export function getFocusedSpacePath({
   parents: RoomToParents;
 }): string {
   const spaceIdOrAlias = getCanonicalAliasOrRoomId(client, spaceId);
+  if (openingPage === 'threads') return getSpaceThreadsPath(spaceIdOrAlias);
+  if (openingPage === 'overview') return getSpaceLobbyPath(spaceIdOrAlias);
+
   const spacePath = getSpacePath(spaceIdOrAlias);
   const isSpacePath = (pathname: string) =>
     resolveId(client, routeSegment(pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias)) === spaceId;
@@ -112,6 +125,9 @@ export function useFocusSpace() {
   const navigate = useNavigate();
   const store = useStore();
   const lastPaths = useNavToActivePathAtom();
+  const openingPages = useAtomValue(
+    getSpaceOpeningPagesAtom(createSessionId(client.getHomeserverUrl(), client.getSafeUserId()))
+  );
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   return useCallback(
     (spaceId: string) => {
@@ -119,6 +135,7 @@ export function useFocusSpace() {
         client,
         spaceId,
         current,
+        openingPage: openingPages.get(spaceId),
         last: store.get(lastPaths).get(spaceId),
         phone,
         joinedRoomIds: store.get(allRoomsAtom),
@@ -128,6 +145,6 @@ export function useFocusSpace() {
       // A phone tap on the current room can still put away the drawer.
       if (phone || path !== joinPathComponent(current)) void navigate(path);
     },
-    [client, current, lastPaths, navigate, phone, store]
+    [client, current, lastPaths, navigate, openingPages, phone, store]
   );
 }

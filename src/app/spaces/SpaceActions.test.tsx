@@ -59,7 +59,8 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => mocks.navigate,
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Icons: {
     ArrowGoLeft: 'ArrowGoLeft',
     Category: 'Category',
