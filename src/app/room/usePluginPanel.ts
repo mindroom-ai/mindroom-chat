@@ -28,6 +28,7 @@ const parse = (stored: string | null): unknown => {
  * when its room shows, unless another of the room's panels is open then (`othersOpen`), or the
  * members list beside the conversation (`members.beside`) and the panel has no `opensOverMembers`.
  * One that does takes the list's place without changing the saved Members preference.
+ * Shared destinations use `present` and `displace`, which leave the remembered panel alone.
  */
 export const usePluginPanel = (
   roomId: string,
@@ -89,6 +90,26 @@ export const usePluginPanel = (
     setOpen(undefined);
     remembered.removeItem(key);
   }, [key, remembered]);
+  const present = useCallback(
+    (id: string) =>
+      setOpen((current) =>
+        current?.roomId === roomId && current.id === id ? current : { roomId, id }
+      ),
+    [roomId]
+  );
+  const displace = useCallback(
+    (id: string) =>
+      setOpen((current) =>
+        current?.roomId === roomId && current.id === id ? undefined : current
+      ),
+    [roomId]
+  );
 
-  return { here: activeOpen?.roomId === roomId ? activeOpen : undefined, show, close };
+  return {
+    here: activeOpen?.roomId === roomId ? activeOpen : undefined,
+    show,
+    close,
+    present,
+    displace,
+  };
 };

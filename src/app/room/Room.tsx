@@ -245,6 +245,8 @@ type PanelEntry = RoomPanel & {
   render: () => ReactNode;
   /** Opens it in its own state, for the header's toggle; panels opened otherwise have none. */
   show?: () => void;
+  /** Opens it for a shared destination without changing a local preference. */
+  present?: () => void;
 };
 
 /**
@@ -543,6 +545,8 @@ function RoomContent() {
     here: pluginPanel,
     show: showPluginPanel,
     close: closePluginPanel,
+    present: presentPluginPanel,
+    displace: displacePluginPanel,
   } = usePluginPanel(
     roomId,
     pluginPanels,
@@ -686,6 +690,7 @@ function RoomContent() {
       // Open in the store (navigation/subagentsPanel.ts), which a sub-agent job in the jobs bar
       // sets too; the room then makes room for it (below).
       show: subagents.show,
+      present: subagents.show,
       label: t('mindroomUi.subagents.title'),
       covers: mobile,
       // Its runs' transcripts read like the live transcript, so it grows no wider.
@@ -790,9 +795,11 @@ function RoomContent() {
       destination: getRoomSidePanelBinding(panel),
       open: pluginPanel?.id === panel.id,
       close: closePluginPanel,
+      displace: () => displacePluginPanel(panel.id),
       // Arbitration closes the other plugin entries through the same hook before showing this one.
       show: () =>
         showPluginPanel(panel, pluginPanel?.id === panel.id ? pluginPanel.request : undefined),
+      present: () => presentPluginPanel(panel.id),
       label: panel.label,
       covers: mobile,
       ownFrame: panel.frame === 'own',
@@ -832,7 +839,8 @@ function RoomContent() {
       open: membersShown,
       close: () => chooseMembers(false),
       displace: () => presentMembers(false),
-      show: () => presentMembers(true),
+      show: () => chooseMembers(true),
+      present: () => presentMembers(true),
       yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
       covers: false,
       render: () => (
@@ -1161,7 +1169,7 @@ function RoomContent() {
   const onPanelToggle = (id: string) => {
     const panel = panels.find((candidate) => candidate.id === id);
     if (!panel?.show) return;
-    if (shown?.id !== id) request(id, id === 'members' ? () => chooseMembers(true) : panel.show);
+    if (shown?.id !== id) request(id, panel.show);
     else if (folded) setLayout(id, 'beside');
     else panel.close();
   };

@@ -41,7 +41,7 @@ import { useRoomActionDialog } from './useRoomActionDialog';
 
 type DestinationPanel = Pick<RoomPanel, 'id' | 'open'> & {
   destination: DestinationBinding;
-  show?: () => void;
+  present?: () => void;
 };
 
 type RoomDestinations = {
@@ -194,7 +194,7 @@ export function useRoomDestinations({
         return;
       default: {
         const panel = panelFor(id);
-        if (panel?.show) request(panel.id, panel.show, 'presentation');
+        if (panel?.present) request(panel.id, panel.present, 'presentation');
         else store.set(destinationNoticeAtom, 'unavailable');
       }
     }
