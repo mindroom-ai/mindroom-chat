@@ -23,7 +23,10 @@ import {
   getCallWindowSettingsAtom,
   type CallWindowMode,
 } from '../calls/window/callWindowState';
-import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
+import {
+  destinationNoticeAtom,
+  pendingRoomDestinationAtom,
+} from '../navigation/destinationContext';
 import { getStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { resolveDestination } from '../destinations/destinationRegistry';
@@ -89,6 +92,7 @@ const { mx, room, state } = vi.hoisted(() => {
       // The servers the room's agents publish, which count when the homeserver binds tokens.
       servers: [] as AgentServer[],
       bindsOpenIdTokens: false,
+      checkingOpenIdBinding: false,
       view: undefined as RoomViewProps | undefined,
       viewRenders: 0,
       // What the conversation shows besides the mock's own element, such as a plugin's cards.
@@ -231,7 +235,8 @@ vi.mock('../config/useClientConfig', () => ({
   useOptionalClientConfig: () => state.config,
 }));
 vi.mock('../computer/useAgentServers', () => ({
-  useOpenIdBindingState: () => (state.bindsOpenIdTokens ? 'bound' : 'unbound'),
+  useOpenIdBindingState: () =>
+    state.checkingOpenIdBinding ? 'pending' : state.bindsOpenIdTokens ? 'bound' : 'unbound',
   useRoomAgentServers: () => state.servers,
   useBindsOpenIdTokens: () => state.bindsOpenIdTokens,
 }));
@@ -497,6 +502,8 @@ describe('the side panels of a room', () => {
     clearCallWindowStore(ALICE);
     state.servers = [];
     state.bindsOpenIdTokens = false;
+    state.checkingOpenIdBinding = false;
+    store.set(destinationNoticeAtom, undefined);
     state.view = undefined;
     state.inView = undefined;
     state.userId = '@alice:example.org';
@@ -531,14 +538,14 @@ describe('the side panels of a room', () => {
     if (!destination.ok) throw new Error(destination.code);
     act(() => {
       store.set(pendingRoomDestinationAtom, {
-        path: '/room/!room:example.org?threadId=%24thread',
+        visitId: 'visit',
         roomId: room.roomId,
         threadId: '$thread',
         request,
         destination,
       });
     });
-    state.routeState = { roomDestination: true };
+    state.routeState = { roomDestination: true, roomDestinationVisit: 'visit' };
     await showRoom(room.roomId, '$thread');
     expect(state.view?.viewOverride?.viewMode).toBe('threaded');
     expect(shown()).toEqual(['members']);
@@ -830,6 +837,49 @@ describe('the side panels of a room', () => {
       expect(isOpen('computer')).toBe(true);
       expect(shown()).toEqual(['computer']);
       expect(isOpen(first)).toBe(false);
+    }
+  );
+
+  it.each(['bound', 'unbound', 'departed'] as const)(
+    'holds a cold Computer handoff only until its published server decision: %s',
+    async (outcome) => {
+      state.config = { mindroom: { ...state.config.mindroom, computers: {} } };
+      state.servers = [
+        {
+          agentUserId: '@mindroom_helper:example.org',
+          apiUrl: 'https://helper.example.org',
+          computer: true,
+          ts: 1,
+        },
+      ];
+      state.checkingOpenIdBinding = true;
+      state.routeState = { roomDestinationVisit: 'visit', roomDestination: true };
+      const request = {
+        destination: 'room/panel/computer',
+        params: { agent: '@mindroom_helper:example.org' },
+      };
+      const destination = resolveDestination(request.destination, request.params);
+      if (!destination.ok) throw new Error(destination.code);
+      const handoff = {
+        visitId: 'visit',
+        roomId: room.roomId,
+        threadId: '$thread',
+        request,
+        destination,
+      };
+      store.set(pendingRoomDestinationAtom, handoff);
+      const showRoom = await renderRoom();
+      expect(store.get(pendingRoomDestinationAtom)).toBe(handoff);
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+      expect(shown()).not.toContain('computer');
+      state.checkingOpenIdBinding = false;
+      state.bindsOpenIdTokens = outcome !== 'unbound';
+      if (outcome === 'departed') state.routeState = undefined;
+      await showRoom(room.roomId, state.threadId);
+      expect(shown().includes('computer')).toBe(outcome === 'bound');
+      expect(store.get(destinationNoticeAtom)).toBe(
+        outcome === 'unbound' ? 'unavailable' : undefined
+      );
     }
   );
 
@@ -1942,12 +1992,13 @@ describe('the side panels of a room', () => {
     const destination = resolveDestination(request.destination, request.params);
     if (!destination.ok) throw new Error(destination.code);
     store.set(pendingRoomDestinationAtom, {
-      path: '/room/!room:example.org',
+      visitId: 'visit',
       roomId: room.roomId,
       threadId: state.threadId ?? undefined,
       request,
       destination,
     });
+    state.routeState = { roomDestinationVisit: 'visit' };
     const showRoom = await renderRoom(ScreenSize.Mobile);
     const page = await screen.findByTitle('Listed');
     expect(screen.getByTestId(panelTestId('canvas')).dataset.filled).toBe('true');

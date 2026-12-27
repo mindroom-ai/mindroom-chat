@@ -559,6 +559,21 @@ describe('conversation hooks', () => {
     main.unmount();
   });
 
+  it('reports pending until the local Canvas index read settles, including on failure', async () => {
+    const { mx } = fixture();
+    const opening = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+      throw new Error('Cannot read the Canvas index');
+    });
+    const { result, unmount } = mountHook(() => useConversationCanvases(mx, ROOM_ID, '$thread'));
+    try {
+      expect(result.current).toBeUndefined();
+      await waitFor(() => expect(result.current).toEqual([]));
+    } finally {
+      unmount();
+      opening.mockRestore();
+    }
+  });
+
   it('useComputerShown turns true when a notice is recorded', async () => {
     const { mx } = fixture();
     const shown = mountHook(() => useComputerShown(mx, ROOM_ID, '$thread'));

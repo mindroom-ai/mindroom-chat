@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtom, useAtomValue, useStore } from 'jotai';
-import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Box, Text } from 'folds';
 import { useClientConfig } from '../config/useClientConfig';
@@ -24,9 +24,10 @@ import {
   DestinationNavigatorContext,
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
+  roomDestinationVisit,
 } from '../navigation/destinationContext';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
-import { getOriginBaseUrl, joinPathComponent } from '../routes/pathUtils';
+import { getOriginBaseUrl } from '../routes/pathUtils';
 import { isDesktopApp } from '../lib/nativeShell';
 import { destinationReasonKey } from '../destinations/destinationRegistry';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
@@ -66,9 +67,13 @@ export function DestinationNavigatorProvider({ children }: { children: ReactNode
   useLayoutEffect(() => {
     // Back or any other navigation can abandon the handoff before the room mounts.
     const pending = store.get(pendingRoomDestinationAtom);
-    if (pending && 'destination' in pending && pending.path !== joinPathComponent(location))
+    if (
+      pending &&
+      'destination' in pending &&
+      (action === NavigationType.Pop || pending.visitId !== roomDestinationVisit(location.state))
+    )
       store.set(pendingRoomDestinationAtom, undefined);
-  }, [location, store]);
+  }, [action, location, store]);
   const sessionId = useActiveSession()?.sessionId;
   const settings = useSettingsContext();
   const { help } = useRailButtons();

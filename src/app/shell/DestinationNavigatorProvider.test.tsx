@@ -270,6 +270,7 @@ it('disallows an agent while controlling without blocking the human or trapping 
 it('replaces a cold Share URL rather than returning to it', () => {
   mount('/ui/page/usage');
   expect(path()).toBe('/usage/');
+  expect(routeState()).toMatchObject({ openedFromOutside: true, phoneNavDrawerClosed: true });
   button('Back');
   expect(path()).toBe('/usage/');
 });

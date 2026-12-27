@@ -25,6 +25,15 @@ import { useMentionClickHandler } from '../messages/useMentionClickHandler';
 import { RoomRoute } from '../room/RoomRoute';
 import { SpaceRouteProvider } from '../sidebar/space/Space';
 import { ClientLayout } from './ClientLayout';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import {
+  pendingRoomDestinationAtom,
+  useDestinationNavigator,
+} from '../navigation/destinationContext';
+import { useRoom } from '../matrix/hooks/useRoom';
+import { parsePowerLevels } from '../matrix/protocol/powerLevels';
+import { useRoomDestinations } from '../room/useRoomDestinations';
+import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 import { putSession } from '../matrix/session/sessions';
 import { isReturnToRoom, RETURN_TO_ROOM_STATE } from '../routes/historyStack';
 import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
@@ -94,6 +103,8 @@ const makeClientStub = () => ({
   getRoomSummary: mockClientState.getRoomSummary,
   joinRoom: mockClientState.joinRoom,
   leave: mockClientState.leave,
+  getHomeserverUrl: () => 'https://matrix.example.org',
+  getAccessToken: () => null,
   getSafeUserId: () => '@alice:example.org',
   getSyncState: () => 'SYNCING',
   on: vi.fn(),
@@ -105,6 +116,7 @@ mockClientState.rooms = [defaultRoom];
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => clientStub,
+  useOptionalMatrixClient: () => clientStub,
 }));
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -341,9 +353,11 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     {
       roomPage = <div data-joined-room />,
       prepare,
+      destinations = false,
     }: {
       roomPage?: React.ReactElement;
       prepare?: (store: ReturnType<typeof createStore>) => void;
+      destinations?: boolean;
     } = {}
   ) => {
     const queryClient = new QueryClient({
@@ -352,28 +366,36 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     const store = createStore();
     prepare?.(store);
     let renderer!: ReactTestRenderer;
+    const DestinationScope = destinations ? DestinationNavigatorProvider : React.Fragment;
     await act(async () => {
       renderer = create(
         <QueryClientProvider client={queryClient}>
           <JotaiProvider store={store}>
             <ClientStartupProvider hasCompletedInitialSync>
               <MemoryRouter initialEntries={[initialEntry]}>
-                {beside}
-                <ClientLayout nav={null}>
-                  <Routes>
-                    <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
-                    <Route
-                      path={SPACE_PATH}
-                      element={
-                        <SpaceRouteProvider>
-                          <Outlet />
-                        </SpaceRouteProvider>
-                      }
-                    >
-                      <Route path={SPACE_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
-                    </Route>
-                  </Routes>
-                </ClientLayout>
+                <ClientConfigProvider value={{}}>
+                  <DestinationScope>
+                    {beside}
+                    <ClientLayout nav={null}>
+                      <Routes>
+                        <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
+                        <Route
+                          path={SPACE_PATH}
+                          element={
+                            <SpaceRouteProvider>
+                              <Outlet />
+                            </SpaceRouteProvider>
+                          }
+                        >
+                          <Route
+                            path={SPACE_ROOM_PATH}
+                            element={<RoomRoute>{roomPage}</RoomRoute>}
+                          />
+                        </Route>
+                      </Routes>
+                    </ClientLayout>
+                  </DestinationScope>
+                </ClientConfigProvider>
               </MemoryRouter>
             </ClientStartupProvider>
           </JotaiProvider>
@@ -390,6 +412,99 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     typeof node === 'string'
       ? node
       : ((node as { children?: unknown[] }).children ?? []).map(textOf).join('');
+
+  it.each(['known alias', 'directory alias', 'directory alias after departure'])(
+    'keeps a delayed destination on the same verified visit: %s',
+    async (scenario) => {
+      signIn();
+      const alias = scenario === 'known alias' ? '#room:example.org' : '#directory:example.org';
+      const threadId = '$network-root';
+      const origin = { roomId: '!origin:example.org', threadId: '$draft' };
+      const source = '/home/!room%3Aexample.org';
+      let navigate!: ReturnType<typeof useNavigate>;
+      let location!: Location;
+      let open!: ReturnType<typeof useDestinationNavigator>['open'];
+      let finishLookup: ((room: { room_id: string }) => void) | undefined;
+      const show = vi.fn();
+      let resolveThread!: () => void;
+      getRoomIdForAlias.mockImplementationOnce(
+        () => new Promise((resolve) => (finishLookup = resolve))
+      );
+      const Probe = () => {
+        navigate = useNavigate();
+        location = useLocation();
+        ({ open } = useDestinationNavigator());
+        return null;
+      };
+      // Keep the real RoomRoute, navigator and handoff consumer. Only pin the root's readiness.
+      const stateEvent = { getStateEvents: () => null };
+      const room = {
+        ...defaultRoom,
+        client: clientStub,
+        name: 'Field notes',
+        getLiveTimeline: () => ({ getState: () => stateEvent }),
+        on: vi.fn(),
+        removeListener: vi.fn(),
+      } as unknown as Room;
+      mockClientState.rooms = [room];
+      const Hosted = () => {
+        const [routeReady, setRouteReady] = React.useState(false);
+        resolveThread = () => setRouteReady(true);
+        const { search, state } = useLocation();
+        const routedThreadId = new URLSearchParams(search).get('threadId') ?? undefined;
+        useRoomDestinations({
+          room: useRoom(),
+          threadId: routeReady ? routedThreadId : undefined,
+          routedThreadId,
+          routeReady: routeReady || !routedThreadId,
+          visitId: roomDestinationVisit(state),
+          hasMindroomAgents: true,
+          classic: false,
+          powerLevels: parsePowerLevels({}),
+          panels: [{ id: 'members', open: false, destination: { id: 'room/panel/members' }, show }],
+          request: (_id, showPanel) => showPanel(),
+          computer: { agents: [], open: false, controlling: false, toggle: vi.fn(), show: vi.fn() },
+          canvas: { enabled: false, inCall: false, loadContext: '', show: vi.fn() },
+        });
+        return null;
+      };
+      const { renderer, queryClient, store } = await renderWithRoomRoute(source, <Probe />, {
+        destinations: true,
+        roomPage: <Hosted />,
+      });
+      await act(async () =>
+        open({
+          destination: 'room/panel/members',
+          params: { room: alias, thread: threadId },
+          source: origin,
+        })
+      );
+      if (scenario === 'directory alias after departure') {
+        await act(async () => void navigate(-1));
+        expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      }
+      await act(async () => finishLookup?.({ room_id: room.roomId }));
+      if (scenario === 'directory alias after departure') {
+        expect(location.pathname).toBe(source);
+        getRoomIdForAlias.mockResolvedValue({ room_id: room.roomId });
+        await act(async () => void navigate(1));
+      } else {
+        expect(location.pathname).toBe(source);
+        expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
+          roomId: room.roomId,
+          request: { source: origin },
+        });
+      }
+      expect(location.search).toBe(`?threadId=${encodeURIComponent(threadId)}`);
+      expect(location.state).toMatchObject({ roomDestination: true });
+      expect(show).not.toHaveBeenCalled();
+      await act(async () => resolveThread());
+      expect(show).toHaveBeenCalledTimes(scenario === 'directory alias after departure' ? 0 : 1);
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      act(() => renderer.unmount());
+      queryClient.clear();
+    }
+  );
 
   it('passes directory servers to getRoomSummary and joinRoom for an unjoined remote alias', async () => {
     signIn();

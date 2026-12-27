@@ -21,8 +21,8 @@ import { useSpaceOptionally } from '../matrix/hooks/useSpace';
 import type { IPowerLevels } from '../matrix/hooks/usePowerLevels';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { useSettingValue } from '../preferences/useSettingValue';
-import { settingsAtom } from '../preferences/settings';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import type { ComputerAgent } from '../computer/types';
 import {
   getSubagentRunStore,
@@ -49,6 +49,7 @@ type RoomDestinations = {
   threadId?: string;
   routedThreadId?: string;
   routeReady: boolean;
+  visitId?: string;
   hasMindroomAgents: boolean;
   classic: boolean;
   powerLevels: IPowerLevels;
@@ -57,6 +58,7 @@ type RoomDestinations = {
   showWorkflow?: () => void;
   computer: {
     agents: readonly ComputerAgent[];
+    pending?: boolean;
     open: boolean;
     controlling: boolean;
     controlledAgent?: string;
@@ -67,10 +69,13 @@ type RoomDestinations = {
     enabled: boolean;
     inCall: boolean;
     firstId?: string;
+    pending?: boolean;
     loadContext: string;
     show: (event: MatrixEvent, filled?: boolean) => void;
   };
 };
+
+const needsAgent = (id: string) => id === 'room/dialog/triggers' || id === 'room/dialog/schedules';
 
 /** Exposes the mounted room's existing opening actions, without changing how it presents them. */
 export function useRoomDestinations({
@@ -78,6 +83,7 @@ export function useRoomDestinations({
   threadId,
   routedThreadId,
   routeReady,
+  visitId,
   hasMindroomAgents,
   classic,
   powerLevels,
@@ -98,8 +104,9 @@ export function useRoomDestinations({
   const { dialog, showDialog } = useRoomActionDialog(`${roomId}\n${threadId ?? ''}`);
   const canInvite = useRoomInviteAllowed(room, ownUserId, powerLevels);
   const subRoom = useNewSubRoomAvailability(room);
-  const developerTools = useSettingValue(settingsAtom, 'developerTools');
   const pinCount = usePinnedEventIds(room).length;
+  const needsAgent = (id: string) =>
+    id === 'room/dialog/triggers' || id === 'room/dialog/schedules';
 
   const panelFor = (id: string) =>
     panels.find(({ destination }) => 'id' in destination && destination.id === id);
@@ -149,12 +156,7 @@ export function useRoomDestinations({
         return 'unavailable';
     }
     if (target.definition.kind === 'plugin_panel' && !panelFor(id)) return 'pluginUnavailable';
-    if (
-      !hasMindroomAgents &&
-      (id === 'room/settings/mindroom' || id === 'room/dialog/triggers' || id === 'room/dialog/schedules')
-    )
-      return 'unavailable';
-    if (id === 'room/settings/developer-tools' && !developerTools) return 'unavailable';
+    if (!hasMindroomAgents && needsAgent(id)) return 'unavailable';
     if (id === 'room/dialog/pins' && !pinCount) return 'unavailable';
     if (id === ROOM_ACTION_DIALOGS.invite && !canInvite) return 'permission';
     if (id === ROOM_ACTION_DIALOGS.newSubRoom && (!subRoom.offered || subRoom.refusal))
@@ -173,7 +175,7 @@ export function useRoomDestinations({
       case 'room/panel/computer': {
         const agent = findComputer(target, intent);
         if (intent.initiator !== 'agent' && !target.params.agent) {
-          if (!computer.open) request('computer', computer.toggle);
+          request('computer', computer.open ? () => undefined : computer.toggle);
         } else if (agent) request('computer', () => computer.show(agent.userId));
         return;
       }
@@ -206,20 +208,44 @@ export function useRoomDestinations({
       }),
     [registerRoom, roomId, threadId, controlling, controlledAgent, handlers]
   );
-  const pending = useAtomValue(pendingRoomDestinationAtom);
+  const queued = useAtomValue(pendingRoomDestinationAtom);
+  const pending =
+    queued?.roomId === roomId &&
+    'destination' in queued &&
+    queued.visitId === visitId &&
+    queued.threadId === routedThreadId
+      ? queued
+      : undefined;
+  const target = pending?.destination;
+  const membersSettled = useMemberListSettled(
+    target && needsAgent(target.id) && !hasMindroomAgents ? room : null
+  );
+  const waiting =
+    !membersSettled ||
+    (target?.id === 'room/panel/computer' && computer.pending) ||
+    (target?.id === 'room/panel/canvas' &&
+      !target.params.eventId &&
+      canvas.enabled &&
+      !canvas.inCall &&
+      canvas.pending);
   useEffect(() => {
-    // A route to another thread of the mounted room may not have committed yet.
-    if (!routeReady || !pending || !('destination' in pending)) return;
-    if (pending.roomId !== roomId || pending.threadId !== routedThreadId) return;
-    if (store.get(pendingRoomDestinationAtom) !== pending) return;
-    store.set(pendingRoomDestinationAtom, undefined);
-    const denial =
-      pending.threadId !== threadId
+    if (!routeReady || !pending || store.get(pendingRoomDestinationAtom) !== pending) return;
+    const { request, destination } = pending;
+    const agentOutOfScope =
+      request.initiator === 'agent' &&
+      (request.source?.roomId !== pending.roomId ||
+        request.source.threadId !== threadId ||
+        room.getMember(request.senderAgentUserId)?.membership !== 'join' ||
+        !isTrustedMindroomAgent(request.senderAgentUserId, ownUserId, room));
+    const denial = agentOutOfScope
+      ? 'agentScope'
+      : pending.threadId !== threadId
         ? 'roomUnavailable'
-        : (destinations.evaluate(pending.request) ??
-          handlers.current.evaluate(pending.destination, pending.request));
+        : (destinations.evaluate(request) ?? handlers.current.evaluate(destination, request));
+    if (denial === 'unavailable' && waiting) return;
+    store.set(pendingRoomDestinationAtom, undefined);
     if (denial) store.set(destinationNoticeAtom, denial);
-    else handlers.current.open(pending.destination, pending.request);
-  }, [destinations, handlers, pending, roomId, routeReady, routedThreadId, store, threadId]);
+    else handlers.current.open(destination, request);
+  }, [destinations, handlers, pending, room, ownUserId, routeReady, store, threadId, waiting]);
   return dialog;
 }

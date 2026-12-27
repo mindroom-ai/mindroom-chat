@@ -13,6 +13,9 @@ import {
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomSchedulesDialogAtom } from '../navigation/roomDestinationDialogs';
+import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { useRoomDestinations } from './useRoomDestinations';
 
@@ -28,7 +31,14 @@ const THREAD = '$thread';
 const SENDER = '@mindroom_dev:example.org';
 const OTHER = '@dev:example.org';
 
-function mount(pending?: ReturnType<typeof makePending>) {
+type Options = {
+  hasAgent?: boolean;
+  computerOpen?: boolean;
+  canvasPending?: boolean;
+  visitId?: string;
+};
+
+function mount(pending?: ReturnType<typeof makePending>, initialProps: Options = {}) {
   const store = createStore();
   const mx = new MatrixClient({
     baseUrl: 'https://example.org',
@@ -36,8 +46,19 @@ function mount(pending?: ReturnType<typeof makePending>) {
     store: new MemoryStore(),
   });
   const room = new Room(ROOM, mx, VIEWER);
+  let finishMembers!: (loaded: boolean) => void;
+  let failMembers!: (error: Error) => void;
+  vi.spyOn(room, 'membersLoaded').mockReturnValue(false);
+  vi.spyOn(room, 'loadMembersIfNeeded').mockReturnValue(
+    new Promise((resolve, reject) => {
+      finishMembers = resolve;
+      failMembers = reject;
+    })
+  );
   const showComputer = vi.fn();
   const showCanvas = vi.fn();
+  const requestPanel = vi.fn((_id: string, show: () => void) => show());
+  const toggle = vi.fn();
   const powerLevels = parsePowerLevels({ invite: 50 });
   store.set(pendingRoomDestinationAtom, pending);
   const wrapper = ({ children }: PropsWithChildren) => (
@@ -47,38 +68,55 @@ function mount(pending?: ReturnType<typeof makePending>) {
       </MatrixClientProvider>
     </Provider>
   );
-  const { result } = renderHook(
-    () => {
+  const { result, rerender } = renderHook(
+    (options: Options) => {
       const dialog = useRoomDestinations({
         room,
         threadId: THREAD,
         routedThreadId: THREAD,
         routeReady: true,
-        hasMindroomAgents: true,
+        visitId: options.visitId ?? 'visit',
+        hasMindroomAgents: options.hasAgent ?? true,
         classic: false,
         powerLevels,
         panels: [],
-        request: (_panel, show) => show(),
+        request: requestPanel,
         computer: {
           agents: [OTHER, SENDER].map((userId) => ({ userId, name: 'dev' })),
-          open: false,
+          open: options.computerOpen ?? false,
           controlling: false,
-          toggle: () => undefined,
+          toggle,
           show: showComputer,
         },
-        canvas: { enabled: true, inCall: false, loadContext: THREAD, show: showCanvas },
+        canvas: {
+          enabled: true,
+          inCall: false,
+          pending: options.canvasPending ?? false,
+          loadContext: THREAD,
+          show: showCanvas,
+        },
       });
       return { dialog, navigator: useDestinationNavigator() };
     },
-    { wrapper }
+    { wrapper, initialProps }
   );
-  return { store, result, showComputer, showCanvas };
+  return {
+    store,
+    result,
+    rerender,
+    showComputer,
+    showCanvas,
+    requestPanel,
+    toggle,
+    finishMembers,
+    failMembers,
+  };
 }
 
 function makePending(request: DestinationRequest) {
   const destination = resolveDestination(request.destination, request.params);
   if (!destination.ok) throw new Error(destination.code);
-  return { path: '/room', roomId: ROOM, threadId: THREAD, destination, request };
+  return { visitId: 'visit', roomId: ROOM, threadId: THREAD, destination, request };
 }
 
 afterEach(() => {
@@ -166,3 +204,75 @@ it('does not offer the sub-agents panel without runs in the conversation', () =>
     })
   ).toBe('unavailable');
 });
+
+it.each([
+  ['room/dialog/triggers', roomTriggersDialogAtom],
+  ['room/dialog/schedules', roomSchedulesDialogAtom],
+] as const)('waits for lazy members before opening %s', async (destination, dialog) => {
+  const handoff = makePending({ destination });
+  const { store, rerender, finishMembers } = mount(handoff, { hasAgent: false });
+  expect(store.get(pendingRoomDestinationAtom)).toBe(handoff);
+  expect(store.get(dialog)).toBeUndefined();
+  await act(async () => {
+    rerender({ hasAgent: true });
+    finishMembers(true);
+  });
+  expect(store.get(dialog)?.roomId).toBe(ROOM);
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+});
+
+it('settles unavailable when the member list fails', async () => {
+  const { store, failMembers } = mount(makePending({ destination: 'room/dialog/schedules' }), {
+    hasAgent: false,
+  });
+  await act(async () => failMembers(new Error('members unavailable')));
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('unavailable');
+  expect(store.get(roomSchedulesDialogAtom)).toBeUndefined();
+});
+
+it.each([
+  ['room/settings/mindroom', RoomSettingsPage.MindroomPage],
+  ['room/settings/developer-tools', RoomSettingsPage.DeveloperToolsPage],
+] as const)('opens %s without agent membership or global developer tools', (destination, page) => {
+  const { store } = mount(makePending({ destination }), { hasAgent: false });
+  expect(store.get(roomSettingsAtom)).toMatchObject({ roomId: ROOM, page });
+});
+
+it('unfolds passive Computer without toggling it or choosing another agent', () => {
+  const { requestPanel, toggle, showComputer } = mount(
+    makePending({ destination: 'room/panel/computer' }),
+    { computerOpen: true }
+  );
+  expect(requestPanel).toHaveBeenCalledWith('computer', expect.any(Function));
+  expect(toggle).not.toHaveBeenCalled();
+  expect(showComputer).not.toHaveBeenCalled();
+});
+
+it('waits for a passive unparameterized Canvas index decision but does not replay across visits', () => {
+  const handoff = makePending({ destination: 'room/panel/canvas' });
+  const { store, rerender } = mount(handoff, { canvasPending: true });
+  expect(store.get(pendingRoomDestinationAtom)).toBe(handoff);
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  rerender({ canvasPending: false, visitId: 'another-visit' });
+  expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  rerender({ canvasPending: false });
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  expect(store.get(destinationNoticeAtom)).toBe('unavailable');
+});
+
+it.each(['!other:example.org', ROOM])(
+  'does not consume an agent handoff outside its authenticated scope: %s',
+  (roomId) => {
+    const { store, showComputer } = mount(
+      makePending({
+        destination: 'room/panel/computer',
+        initiator: 'agent',
+        senderAgentUserId: SENDER,
+        source: { roomId, threadId: roomId === ROOM ? '$other' : THREAD },
+      })
+    );
+    expect(store.get(destinationNoticeAtom)).toBe('agentScope');
+    expect(showComputer).not.toHaveBeenCalled();
+  }
+);

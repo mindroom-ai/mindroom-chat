@@ -1043,12 +1043,13 @@ describe('Room', { timeout: 30_000 }, () => {
     const destination = resolveDestination(request.destination, request.params);
     if (!destination.ok) throw new Error(destination.code);
     getDefaultStore().set(pendingRoomDestinationAtom, {
-      path: '/home/!room%3Aexample.org?threadId=%24thread',
+      visitId: 'visit',
       roomId: '!room:example.org',
       threadId: '$thread',
       request,
       destination,
     });
+    roomState.locationState = { roomDestinationVisit: 'visit' };
     const room = await renderCanvasRoom();
     await act(async () => undefined);
     expect(room.canvasOpen()).toBe(true);

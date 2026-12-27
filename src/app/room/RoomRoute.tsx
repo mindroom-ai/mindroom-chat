@@ -1,5 +1,6 @@
 import {
   pendingRoomDestinationAtom,
+  roomDestinationVisit,
   destinationNoticeAtom,
 } from '../navigation/destinationContext';
 import { type ReactNode, useLayoutEffect } from 'react';
@@ -66,36 +67,26 @@ export function RoomRoute({
   });
   const showsRoom = !!joined && !space;
   useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
-  const { key } = useLocation();
+  const { key, state } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
     // resolution and initial sync, when the same visit may still show the destination room.
     if (resolving) return;
     const pending = store.get(pendingRoomDestinationAtom);
-    if (!pending) return;
+    if (!pending || ('destination' in pending && pending.visitId !== roomDestinationVisit(state)))
+      return;
     if (!showsRoom) {
       store.set(pendingRoomDestinationAtom, undefined);
       if ('destination' in pending) store.set(destinationNoticeAtom, 'roomUnavailable');
-    } else if ('destination' in pending) {
-      if (roomId && pending.roomId === roomIdOrAlias && roomId !== roomIdOrAlias) {
-        // Use the address that actually mounted for both the open and its revalidation.
-        // The originating room/thread, including authenticated agent scope, does not change.
-        store.set(pendingRoomDestinationAtom, {
-          ...pending,
-          roomId,
-          destination: {
-            ...pending.destination,
-            params: { ...pending.destination.params, room: roomId },
-          },
-          request: {
-            ...pending.request,
-            params: { ...pending.request.params, room: roomId },
-          },
-        });
-      } else if (pending.roomId !== roomId) store.set(pendingRoomDestinationAtom, undefined);
+    } else if (
+      'destination' in pending &&
+      pending.roomId !== roomId &&
+      pending.roomId !== roomIdOrAlias
+    ) {
+      store.set(pendingRoomDestinationAtom, undefined);
     }
-  }, [key, resolving, showsRoom, store, roomId, roomIdOrAlias]);
+  }, [key, state, resolving, showsRoom, store, roomId, roomIdOrAlias]);
 
   if (resolving) return <RouteResolving />;
   const isDirect = !!joined && directs.has(joined.roomId);

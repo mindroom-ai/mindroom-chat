@@ -1,5 +1,6 @@
 import {
   pendingRoomDestinationAtom,
+  roomDestinationVisit,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { destinationReasonKey, type DestinationBinding } from '../destinations/destinationRegistry';
@@ -261,6 +262,7 @@ const useRoomRoute = () => {
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
     entryRoomDestination: isRoomDestinationState(location.state),
+    visitId: roomDestinationVisit(location.state),
     sameRoomForkAt: getSameRoomForkAt(search),
     forkRoom: search.get('forkRoom') ?? undefined,
     forkThread: search.get('forkThread') ?? undefined,
@@ -297,6 +299,7 @@ function RoomContent() {
     entryPushed,
     entryReturned,
     entryRoomDestination,
+    visitId,
     sameRoomForkAt,
     forkRoom,
     forkThread,
@@ -1146,6 +1149,7 @@ function RoomContent() {
     threadId,
     routedThreadId,
     routeReady,
+    visitId,
     hasMindroomAgents,
     classic: viewMode === 'classic',
     powerLevels,
@@ -1154,6 +1158,7 @@ function RoomContent() {
     showWorkflow: workflowPanel.run ? () => setLayout('workflow', 'beside') : undefined,
     computer: {
       agents: computerTarget.agents,
+      pending: computerTarget.pending,
       open: computer.open,
       controlling,
       controlledAgent,
@@ -1163,7 +1168,8 @@ function RoomContent() {
     canvas: {
       enabled: canvasEnabled,
       inCall,
-      firstId: conversationCanvases[0]?.canvasId,
+      pending: conversationCanvases === undefined,
+      firstId: conversationCanvases?.[0]?.canvasId,
       // A later panel or conversation choice wins over any late canvas fetch.
       loadContext: [
         conversation,

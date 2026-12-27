@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef } from 'react';
 import { useStore } from 'jotai';
 import type { Location, NavigateFunction, NavigationType } from 'react-router-dom';
+import { randomUuid } from '../lib/randomUuid';
 import {
   isPaletteDestinationMode,
   isRoomDestination,
@@ -39,6 +40,7 @@ import {
   ROOM_DESTINATION_STATE,
   historyAt,
   isDestinationReturnActive,
+  phoneNavDrawerClosedState,
 } from '../routes/historyStack';
 import { getSpaceSearchPath, joinPathComponent, withSearchParam } from '../routes/pathUtils';
 import { HOME_PATH, HOME_SEARCH_PATH } from '../routes/paths';
@@ -73,7 +75,9 @@ export type DestinationDispatchEnvironment = {
 type DispatchMode = 'open' | 'ingress' | 'legacy-settings';
 
 /** The same destination dispatch for the signed-in shell and isolated controls. */
-export function useDestinationDispatch(environment: DestinationDispatchEnvironment): DestinationNavigator {
+export function useDestinationDispatch(
+  environment: DestinationDispatchEnvironment
+): DestinationNavigator {
   const store = useStore();
   const roomHost = useRef<RoomDestinationHost>(undefined);
   const registerRoom = useCallback<DestinationNavigator['registerRoom']>((host) => {
@@ -143,8 +147,6 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
             target.id === 'room/settings/mindroom')
         )
           return denied('roomUnavailable');
-        if (target.id === 'room/settings/developer-tools' && !settings.developerTools)
-          return denied('unavailable');
       } else {
         const roomDenial = mounted?.evaluate(target, request);
         if (roomDenial) return denied(roomDenial);
@@ -204,7 +206,10 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
       const path = 'path' in prepared ? prepared.path : destinationPath(target, request);
       store.set(destinationNoticeAtom, undefined);
       if (path) {
-        if (path !== joinPathComponent(location)) void navigate(path, options);
+        if (path !== joinPathComponent(location)) {
+          const coldPage = { ...OPENED_FROM_OUTSIDE_STATE, ...phoneNavDrawerClosedState };
+          void navigate(path, ingress && !warm ? { ...options, state: coldPage } : options);
+        }
         return;
       }
       if ('place' in prepared && prepared.place) {
@@ -224,14 +229,18 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
           mounted.open(target, request);
         } else if (ingress || !environment.openUnhostedRoom?.(roomId, target, request, threadId)) {
           const path = withSearchParam(environment.roomPath(roomId), { threadId });
+          const visitId = randomUuid();
           store.set(pendingRoomDestinationAtom, {
-            path,
+            visitId,
             roomId,
             threadId,
             destination: target,
             request,
           });
-          void navigate(path, { replace, state: { ...state, ...ROOM_DESTINATION_STATE } });
+          void navigate(path, {
+            replace,
+            state: { ...state, ...ROOM_DESTINATION_STATE, roomDestinationVisit: visitId },
+          });
         }
         return;
       }
@@ -316,13 +325,15 @@ export function useDestinationDispatch(environment: DestinationDispatchEnvironme
           isRoomDestination(parsed.destination)
         ) {
           const address = parsed.params.room;
-          const roomId = address && (
-            environment.resolveRoomId ? environment.resolveRoomId(address) : address
-          );
+          const roomId =
+            address && (environment.resolveRoomId ? environment.resolveRoomId(address) : address);
           // A cold URL may arrive before membership is known. Cached joined rooms still open offline.
           if (address && (!roomId || !getRoom(roomId)?.joined)) return false;
         }
-        execute(parsed && { ...parsed, source, returnToOrigin: true }, ingress ? 'ingress' : 'open');
+        execute(
+          parsed && { ...parsed, source, returnToOrigin: true },
+          ingress ? 'ingress' : 'open'
+        );
         return true;
       },
       evaluate: (request) => {

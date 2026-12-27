@@ -17,10 +17,11 @@ const HELPER = '@mindroom_helper:example.org';
 const CODER = '@mindroom_coder:example.org';
 const QUIET = '@mindroom_quiet:example.org';
 
-// The homeserver binds sign-in tokens.
+const binding = vi.hoisted(() => ({ value: true as boolean | undefined }));
 vi.mock('./useAgentServers', () => ({
-  useOpenIdBindingState: () => 'bound',
-  useBindsOpenIdTokens: () => true,
+  useOpenIdBindingState: () =>
+    binding.value === undefined ? 'pending' : binding.value ? 'bound' : 'unbound',
+  useBindsOpenIdTokens: () => binding.value === true,
 }));
 
 const member = (userId: string, membership = 'join') =>
@@ -62,35 +63,57 @@ const roomComputer = (
       </ClientConfigProvider>
     </Provider>
   );
-  return renderHook(() => useRoomComputer(members, SERVERS, userId), { wrapper }).result.current;
+  return renderHook(() => useRoomComputer(members, SERVERS, userId), { wrapper });
 };
 
 beforeEach(() => {
   localStorage.clear();
+  binding.value = true;
 });
 
 describe('useRoomComputer', () => {
   it('gives a configured server every joined agent but one whose MindRoom says it has no computer', () => {
     // The agent that publishes no server at all still runs on the configured one.
     const unpublished = '@mindroom_new:example.org';
-    expect(roomComputer(CONFIGURED, { members: [...MEMBERS, member(unpublished)] })).toEqual({
+    expect(
+      roomComputer(CONFIGURED, { members: [...MEMBERS, member(unpublished)] }).result.current
+    ).toEqual({
       agents: [
         { userId: HELPER, name: 'mindroom_helper' },
         { userId: CODER, name: 'mindroom_coder' },
         { userId: unpublished, name: 'mindroom_new' },
       ],
       apiUrl: CONFIGURED,
+      pending: false,
     });
   });
 
+  it('waits only for eligible published computers and settles if binding fails', () => {
+    binding.value = undefined;
+    const { result, rerender } = roomComputer(undefined);
+    expect(result.current).toMatchObject({ agents: [], pending: true });
+    expect(roomComputer(undefined, { preference: '' }).result.current.pending).toBe(false);
+    expect(roomComputer(CONFIGURED).result.current.pending).toBe(false);
+    binding.value = false;
+    rerender();
+    expect(result.current).toMatchObject({ agents: [], pending: false });
+    binding.value = true;
+    rerender();
+    expect(result.current).toMatchObject({ apiUrl: 'https://helper.example.org', pending: false });
+  });
+
   it('keeps the off setting and chosen URL independent for each account', () => {
-    expect(roomComputer(CONFIGURED, { preference: '' })).toEqual({ agents: [], apiUrl: undefined });
+    expect(roomComputer(CONFIGURED, { preference: '' }).result.current).toEqual({
+      agents: [],
+      apiUrl: undefined,
+      pending: false,
+    });
     expect(
       roomComputer(CONFIGURED, {
         preference: '',
         userId: OTHER,
         members: [member('@mindroom_helper:two.example')],
-      }).apiUrl
+      }).result.current.apiUrl
     ).toBe('https://two.example');
   });
 });

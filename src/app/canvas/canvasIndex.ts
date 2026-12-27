@@ -197,7 +197,8 @@ const forgetDeleted = async (mx: MatrixClient, deletedId: string): Promise<void>
 export const watchCanvasIndex = <T>(
   read: () => Promise<T>,
   onValue: (value: T) => void,
-  trustClient?: MatrixClient
+  trustClient?: MatrixClient,
+  onError?: () => void
 ): (() => void) => {
   let alive = true;
   let timer: number | undefined;
@@ -206,7 +207,9 @@ export const watchCanvasIndex = <T>(
       (value) => {
         if (alive) onValue(value);
       },
-      () => undefined
+      () => {
+        if (alive) onError?.();
+      }
     );
   };
   load();
@@ -243,7 +246,7 @@ function useConversationIndex<T>(
   read: (sessionId: string, roomId: string, threadId: string | undefined) => Promise<T>,
   same: (held: T, read: T) => boolean,
   fallback: T
-): T {
+): T | undefined {
   const sessionId = canvasSessionId(mx);
   const key = conversationKey(sessionId, roomId, threadId);
   const [found, setFound] = useState<{ key: string; value: T }>();
@@ -252,11 +255,15 @@ function useConversationIndex<T>(
       watchCanvasIndex(
         () => read(sessionId, roomId, threadId),
         (value) =>
-          setFound((held) => (held?.key === key && same(held.value, value) ? held : { key, value }))
+          setFound((held) =>
+            held?.key === key && same(held.value, value) ? held : { key, value }
+          ),
+        undefined,
+        () => setFound((held) => (held?.key === key ? held : { key, value: fallback }))
       ),
-    [key, sessionId, roomId, threadId, read, same]
+    [key, sessionId, roomId, threadId, read, same, fallback]
   );
-  return found?.key === key ? found.value : fallback;
+  return found?.key === key ? found.value : undefined;
 }
 
 const readConversationCanvases = async (
@@ -284,7 +291,7 @@ export function useConversationCanvases(
   mx: MatrixClient,
   roomId: string,
   threadId: string | undefined
-): CanvasListEntry[] {
+): CanvasListEntry[] | undefined {
   const entries = useConversationIndex(
     mx,
     roomId,
@@ -296,7 +303,7 @@ export function useConversationCanvases(
   const trustVersion = useAgentTrustVersion(roomId);
   return useMemo(() => {
     void trustVersion;
-    return entries.length ? entries.filter((entry) => isTrustedCanvasEntry(mx, entry)) : entries;
+    return entries?.length ? entries.filter((entry) => isTrustedCanvasEntry(mx, entry)) : entries;
   }, [entries, mx, trustVersion]);
 }
 
@@ -311,7 +318,7 @@ export function useComputerShown(
   roomId: string,
   threadId: string | undefined
 ): boolean {
-  return useConversationIndex(mx, roomId, threadId, readComputerShown, sameBoolean, false);
+  return useConversationIndex(mx, roomId, threadId, readComputerShown, sameBoolean, false) ?? false;
 }
 
 // The last answer per session: a remounted sidebar starts from it instead of popping the button in.

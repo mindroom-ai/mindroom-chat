@@ -1,4 +1,3 @@
-import { resolveDestination } from '../destinations/destinationRegistry';
 import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -10,7 +9,7 @@ import { useRoom } from '../matrix/hooks/useRoom';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH } from '../routes/paths';
-import { getDirectRoomPath, getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
+import { getDirectRoomPath, getHomeRoomPath } from '../routes/pathUtils';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { RoomRoute } from './RoomRoute';
 
@@ -176,34 +175,6 @@ describe('RoomRoute', () => {
     expect(shownRoom(renderer)).toBe(ROOM_ID);
     // The destination Room (stubbed here) would take it; alias resolution must not drop it.
     expect(store.get(pendingRoomDestinationAtom)).toBe(pending);
-  });
-
-  it('binds a pending destination to the server-resolved room without changing its source', async () => {
-    const store = createStore();
-    const params = { room: ALIAS, thread: '$addressed' };
-    const path = withSearchParam(getHomeRoomPath(ALIAS), { threadId: params.thread });
-    const source = { roomId: '!origin:example.org', threadId: '$draft' };
-    const destination = resolveDestination('room/dialog/invite', params);
-    if (!destination.ok) throw new Error(destination.code);
-    store.set(pendingRoomDestinationAtom, {
-      path,
-      roomId: ALIAS,
-      threadId: params.thread,
-      destination,
-      request: { destination: destination.id, params, source },
-    });
-    await act(async () => {
-      renderRoute(makeClient([makeRoom()], vi.fn(async () => ({ room_id: ROOM_ID }))), path, {
-        store,
-      });
-    });
-    expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
-      path,
-      roomId: ROOM_ID,
-      threadId: params.thread,
-      destination: { params: { ...params, room: ROOM_ID } },
-      request: { params: { ...params, room: ROOM_ID }, source },
-    });
   });
 
   it('offers to join a room the user is not in', () => {
