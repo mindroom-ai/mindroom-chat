@@ -35,7 +35,6 @@ import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex'
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
-import { tryRecoveryReload } from '../account/lifecycle/indexedDbLossRecovery';
 import { leavePage } from '../../boot/inviteFragment';
 import {
   clearAllCacheAndReload,
@@ -59,7 +58,6 @@ import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 import { ReloadWouldLoseWorkContext } from '../ui/PartUnavailable';
 import type { TFunction } from 'i18next';
 import { describeKnownError } from '../lib/describeError';
-import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { claimClientStartup, clientStartupMarks } from '../lib/startupTimeline';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import {
@@ -80,6 +78,7 @@ type StartupState =
   | { status: 'started'; mx: MatrixClient }
   | { status: 'error'; mx?: MatrixClient; error: unknown };
 
+// The SDK keeps one WASM instance per page, so only a reload brings a new one.
 const isWasmTrap = (error: unknown): boolean =>
   typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError;
 
@@ -344,6 +343,8 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
   const recovery = useRecoveryActions(session, mx);
   const { busy } = recovery;
   const { reason, showDetail } = startupFailureReason(t, error);
+  const needsReload = isWasmTrap(error);
+  const retryOrReload = needsReload ? () => leavePage() : onRetry;
 
   return (
     <SplashScreen>
@@ -367,9 +368,11 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               })}
               {showDetail && <ErrorDetail error={error} />}
             </Text>
-            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={onRetry}>
+            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={retryOrReload}>
               <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.retry')}
+                {needsReload
+                  ? t('sharedUi.partUnavailable.reload')
+                  : t('sharedUi.clientRoot.retry')}
               </Text>
             </KitButton>
             <KitButton
@@ -467,7 +470,6 @@ const closeSessionClient = (sessionId: string, client: MatrixClient) => {
  * account's tree in the same render; credential rotations keep the client.
  */
 function ClientSession({ session, children }: ClientSessionProps) {
-  const store = useStore();
   const latestSession = useRef(session);
   const [attempt, setAttempt] = useState(0);
   const autoRetriedHiddenFailureRef = useRef(false);
@@ -475,20 +477,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const [engine, setEngine] = useState<SyncEngine>();
   const [sync, setSync] = useState<SyncProgress>(NO_SYNC_YET);
   const [cancelling, setCancelling] = useState(false);
-  const cancellingRef = useLatestRef(cancelling);
   const [queryClient] = useState(() => new QueryClient());
   const getPrefetchConfig = useLivePrefetchConfig();
   const subscribePrefetchConfig = usePrefetchConfigSubscription();
   const { mx } = startup;
-
-  // The SDK caches the WASM instance for the page, but cancellation must finish removing the account.
-  const reloadAfterWasmTrap = useCallback(
-    (client?: MatrixClient) =>
-      !cancellingRef.current &&
-      !reloadWouldLoseWork(store, client) &&
-      tryRecoveryReload('mindroom.cryptoWasmTrap.reloadAt.v1'),
-    [cancellingRef, store]
-  );
 
   useEffect(() => {
     latestSession.current = session;
@@ -540,12 +532,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
       (error: unknown) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (abandoned) return;
-        const wasmTrap = isWasmTrap(error);
-        if (wasmTrap && reloadAfterWasmTrap()) return;
         if (
-          !wasmTrap &&
           hiddenDuringAttempt &&
           !autoRetriedHiddenFailureRef.current &&
+          !isWasmTrap(error) &&
           !(error instanceof MissingCryptoStoreError)
         ) {
           autoRetriedHiddenFailureRef.current = true;
@@ -566,7 +556,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       page?.removeEventListener('visibilitychange', retryWhenVisible);
       if (opened) closeSessionClient(session.sessionId, opened);
     };
-  }, [session.sessionId, attempt, reloadAfterWasmTrap]);
+  }, [session.sessionId, attempt]);
 
   // The effects below are declared in the order they must subscribe: the engine
   // first, then the startup listeners, and only then the sync loop starts.
@@ -633,14 +623,13 @@ function ClientSession({ session, children }: ClientSessionProps) {
         setStartup({ status: 'started', mx });
       },
       (error: unknown) => {
-        if (abandoned || (isWasmTrap(error) && reloadAfterWasmTrap(mx))) return;
-        setStartup({ status: 'error', mx, error });
+        if (!abandoned) setStartup({ status: 'error', mx, error });
       }
     );
     return () => {
       abandoned = true;
     };
-  }, [mx, reloadAfterWasmTrap]);
+  }, [mx]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
@@ -651,9 +640,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
     if (startup.error instanceof MissingCryptoStoreError) {
       return <EncryptionKeysLost session={session} />;
     }
-    const onRetry = isWasmTrap(startup.error) ? () => leavePage() : retry;
     return (
-      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={onRetry} />
+      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={retry} />
     );
   }
 
