@@ -905,6 +905,8 @@
       "options": "Doğrudan mesaj seçenekleri"
     },
     "spaceNav": {
+      "openingPage": "Alan açıldığında göster",
+      "resumeOpeningPage": "Kaldığım yerden devam et",
       "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
       "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
       "overview": "Genel bakış",
@@ -1979,6 +1981,24 @@
       "verifyFailed": "Ajanın cihazı doğrulanamadı. Tekrar deneyin.",
       "mismatch": "Ana sunucu bu cihaz için farklı bir anahtar gösteriyor.",
       "exportFailed": "Oda anahtarları dışa aktarılamadı. Tekrar deneyin."
+    },
+    "matrixAccount": {
+      "title": "Matrix hesabımı bağla",
+      "accountTitle": "Matrix hesabı",
+      "description": "Matrix aracına sahip ajanlar, istediğinde senin adına mesaj okuyabilir ve gönderebilir.",
+      "unavailable": "Bu sunucuda Matrix oturumu açılamıyor.",
+      "checkFailed": "Matrix bağlantın kontrol edilemedi.",
+      "updateFailed": "Matrix bağlantın güncellenemedi.",
+      "reconnect": "Yeniden bağla",
+      "expired": "Matrix oturumunun süresi doldu.",
+      "disconnectTitle": "Matrix hesabının bağlantısı kesilsin mi?",
+      "disconnectDescription": "MindRoom kayıtlı Matrix oturum bilgilerini silecek.",
+      "expires": "Kodun geçerlilik süresi:",
+      "instructions": "Kodu kopyala, ardından Matrix oturum açma sayfasını aç.",
+      "copyFailed": "Kodu elle kopyala.",
+      "open": "Matrix oturum açma sayfasını aç",
+      "unavailableLink": "Tarayıcı bağlantısı kullanılamıyor",
+      "waiting": "Oturum açılması bekleniyor…"
     },
     "connectionsHost": {
       "saveServer": "Bağlantıları yönetmeden önce bu cihazda bu hesap için güvenilir bir MindRoom sunucusu seçip kaydedin.",

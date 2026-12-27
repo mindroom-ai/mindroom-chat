@@ -230,6 +230,7 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
                   dialogs={dialogs}
                   onClose={close}
                   showAdd={false}
+                  showOpeningPage
                   pinMode="toggle"
                   beforeMain={<MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
                 />

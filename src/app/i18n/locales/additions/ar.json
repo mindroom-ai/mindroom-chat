@@ -969,6 +969,8 @@
       "options": "خيارات الرسائل المباشرة"
     },
     "spaceNav": {
+      "openingPage": "فتح المساحة على",
+      "resumeOpeningPage": "استئناف من حيث توقفت",
       "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
       "allThreadsIn": "كل سلاسل الرسائل في ⁨{{name}}⁩",
       "overview": "نظرة عامة",
@@ -2099,6 +2101,24 @@
       "verifyFailed": "تعذّر التحقق من جهاز الوكيل. حاول مجددًا.",
       "mismatch": "يعرض الخادم الرئيسي مفتاحًا مختلفًا لهذا الجهاز.",
       "exportFailed": "تعذّر تصدير مفاتيح الغرف. حاول مجددًا."
+    },
+    "matrixAccount": {
+      "title": "ربط حساب Matrix الخاص بي",
+      "accountTitle": "حساب Matrix",
+      "description": "يمكن للوكلاء الذين لديهم أداة Matrix قراءة الرسائل وإرسالها باسمك عندما تطلب منهم ذلك.",
+      "unavailable": "تسجيل الدخول إلى Matrix غير متاح على هذا الخادم.",
+      "checkFailed": "تعذّر التحقق من اتصالك بـ Matrix.",
+      "updateFailed": "تعذّر تحديث اتصالك بـ Matrix.",
+      "reconnect": "إعادة الربط",
+      "expired": "انتهت صلاحية تسجيل دخولك إلى Matrix.",
+      "disconnectTitle": "هل تريد فصل حساب Matrix الخاص بك؟",
+      "disconnectDescription": "سيحذف MindRoom تسجيل دخولك المحفوظ إلى Matrix.",
+      "expires": "تنتهي صلاحية الرمز في:",
+      "instructions": "انسخ الرمز ثم افتح صفحة تسجيل الدخول إلى Matrix.",
+      "copyFailed": "انسخ الرمز يدويًا.",
+      "open": "فتح صفحة تسجيل الدخول إلى Matrix",
+      "unavailableLink": "رابط المتصفح غير متاح",
+      "waiting": "في انتظار تسجيل الدخول…"
     },
     "connectionsHost": {
       "saveServer": "اختر خادم MindRoom موثوقًا به واحفظه لهذا الحساب على هذا الجهاز قبل إدارة الاتصالات.",

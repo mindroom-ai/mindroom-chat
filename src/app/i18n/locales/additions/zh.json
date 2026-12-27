@@ -889,6 +889,8 @@
       "options": "私信选项"
     },
     "spaceNav": {
+      "openingPage": "打开空间时显示",
+      "resumeOpeningPage": "继续上次浏览",
       "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
       "allThreadsIn": "{{name}} 中的所有话题",
       "overview": "概览",
@@ -1949,6 +1951,24 @@
       "verifyFailed": "无法验证代理的设备。请重试。",
       "mismatch": "主服务器为此设备列出了不同的密钥。",
       "exportFailed": "无法导出房间密钥。请重试。"
+    },
+    "matrixAccount": {
+      "title": "关联我的 Matrix 账号",
+      "accountTitle": "Matrix 账号",
+      "description": "当你提出请求时，拥有 Matrix 工具的智能体可以代你阅读和发送消息。",
+      "unavailable": "此服务器不支持登录 Matrix。",
+      "checkFailed": "无法检查你的 Matrix 连接。",
+      "updateFailed": "无法更新你的 Matrix 连接。",
+      "reconnect": "重新关联",
+      "expired": "你的 Matrix 登录已过期。",
+      "disconnectTitle": "要断开你的 Matrix 账号吗？",
+      "disconnectDescription": "MindRoom 将删除你保存的 Matrix 登录信息。",
+      "expires": "验证码有效期至：",
+      "instructions": "复制验证码，然后打开 Matrix 登录页面。",
+      "copyFailed": "请手动复制验证码。",
+      "open": "打开 Matrix 登录页面",
+      "unavailableLink": "浏览器链接不可用",
+      "waiting": "正在等待登录…"
     },
     "connectionsHost": {
       "saveServer": "管理连接前，请为此设备上的这个帐户选择并保存一个受信任的 MindRoom 服务器。",

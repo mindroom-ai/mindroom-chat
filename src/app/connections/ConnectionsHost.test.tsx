@@ -44,7 +44,9 @@ vi.mock('../matrix/hooks/useMatrixClient', () => {
   return { useMatrixClient: () => client };
 });
 vi.mock('../theme/useTheme', () => ({ useTheme: () => ({ kind: 'light' }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+}));
 vi.mock('./useConnectionsHandoffServers', () => ({
   useConnectionsHandoffServers: (enabled = true) => ({
     urls: enabled ? [...origins, ...portalOnly] : [],
@@ -74,6 +76,7 @@ vi.mock('@mindroom/connections-ui', () => ({
     onExternalLink,
     browserAction,
     agentDevice,
+    matrixAccount,
   }: ConnectionsWorkspaceProps) => (
     <section aria-label="Workspace">
       <p>
@@ -83,6 +86,7 @@ vi.mock('@mindroom/connections-ui', () => ({
       {serverPicker}
       {browserAction}
       {agentDevice && <p>Encrypted room controls available</p>}
+      <p>{matrixAccount?.text?.accountTitle}</p>
       <button type="button" onClick={() => navigate('models')}>
         Models
       </button>
@@ -187,12 +191,13 @@ afterEach(() => {
   popup.mockClear();
 });
 
-it('gives the scoped workspace access to the signed-in agent device host', async () => {
+it('gives the scoped workspace the agent device host and localized Matrix account copy', async () => {
   origins = [first];
   transports = {};
   fixture(first, async () => me);
   visit('/manage-connections/');
   expect(await screen.findByText('Encrypted room controls available')).toBeTruthy();
+  expect(screen.getByText('mindroomUi.matrixAccount.accountTitle')).toBeTruthy();
 });
 
 it('keeps Back to chat and Retry available when the workspace stylesheet fails to load', async () => {
