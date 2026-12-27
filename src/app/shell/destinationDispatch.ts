@@ -87,29 +87,6 @@ export function useDestinationDispatch(
 
   return useMemo(() => {
     const { platform, settings, getRoom, navigate, location } = environment;
-    const roomTarget = <Host extends RoomDestinationSnapshot>(
-      target: ResolvedDestination,
-      request: DestinationRequest,
-      host: Host | undefined
-    ) => {
-      const address = target.params.room ?? request.source?.roomId ?? host?.roomId;
-      if (!address) return undefined;
-      const roomId = environment.resolveRoomId?.(address) ?? address;
-      const sameRoom = host?.roomId === roomId ? host : undefined;
-      const threadId =
-        target.params.thread ??
-        (target.params.room === undefined
-          ? request.source && Object.hasOwn(request.source, 'threadId')
-            ? request.source.threadId
-            : sameRoom?.threadId
-          : undefined);
-      return {
-        roomId,
-        threadId,
-        mounted: sameRoom?.threadId === threadId ? sameRoom : undefined,
-        room: getRoom(roomId),
-      };
-    };
     const prepare = <Host extends RoomDestinationSnapshot>(
       request: DestinationRequest,
       mode: DispatchMode,
@@ -139,9 +116,19 @@ export function useDestinationDispatch(
         return path ? ({ ok: true, target, path } as const) : denied('pluginUnavailable');
       }
       if (!isRoomDestination(target.id)) return { ok: true, target } as const;
-      const place = roomTarget(target, request, host);
-      if (!place) return denied('roomRequired');
-      const { room, roomId, threadId, mounted } = place;
+      const address = target.params.room ?? request.source?.roomId ?? host?.roomId;
+      if (!address) return denied('roomRequired');
+      const roomId = environment.resolveRoomId?.(address) ?? address;
+      const sameRoom = host?.roomId === roomId ? host : undefined;
+      const threadId =
+        target.params.thread ??
+        (target.params.room === undefined
+          ? request.source && Object.hasOwn(request.source, 'threadId')
+            ? request.source.threadId
+            : sameRoom?.threadId
+          : undefined);
+      const mounted = sameRoom?.threadId === threadId ? sameRoom : undefined;
+      const room = getRoom(roomId);
       if (
         request.initiator === 'agent' &&
         (request.source?.roomId !== roomId || request.source.threadId !== threadId)
@@ -154,7 +141,7 @@ export function useDestinationDispatch(
         const roomDenial = mounted?.evaluate(target, request);
         if (roomDenial) return denied(roomDenial);
       }
-      return { ok: true, target, place } as const;
+      return { ok: true, target, place: { roomId, threadId, mounted, room } } as const;
     };
     const destinationPath = (target: ResolvedDestination, request: DestinationRequest) => {
       if (target.id === 'page/search' && request.initiator !== 'agent') {
