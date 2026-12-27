@@ -37,22 +37,25 @@ private func objects(_ selector: AudioObjectPropertySelector, object: AudioObjec
     return Array(values.prefix(Int(size / stride)))
 }
 
+func meetingPlaybackOutput(_ id: AudioObjectID) -> MeetingPlaybackRoute.Output? {
+    let output = kAudioObjectPropertyScopeOutput
+    guard property(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1,
+          let transport = property(id, kAudioDevicePropertyTransportType, UInt32(0)),
+          let streams = objects(kAudioDevicePropertyStreams, object: id, scope: output) else { return nil }
+    var sourceAddress = address(kAudioDevicePropertyDataSource, output)
+    var jackAddress = address(kAudioDevicePropertyJackIsConnected, output)
+    let sources = objects(kAudioDevicePropertyDataSource, object: id, scope: output)
+    let jack = property(id, kAudioDevicePropertyJackIsConnected, UInt32(0), scope: output)
+    // An unsupported selector is normal on some devices; a failed read of a supported one is not.
+    guard sources != nil || !AudioObjectHasProperty(id, &sourceAddress),
+          jack == 0 || jack == 1 || (jack == nil && !AudioObjectHasProperty(id, &jackAddress)) else { return nil }
+    return .init(id: id, transport: transport, sources: sources, streams: streams, jack: jack)
+}
+
 // Poll on the drain cadence: a wired jack can switch data sources without changing the device ID.
 func meetingPlaybackRoute(for scope: [AudioObjectID]) -> MeetingPlaybackRoute? {
-    let output = kAudioObjectPropertyScopeOutput
-    return MeetingPlaybackRoute(scope: scope, read: { objects(kAudioProcessPropertyDevices, object: $0, scope: output) }) { id in
-        guard property(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1,
-              let transport = property(id, kAudioDevicePropertyTransportType, UInt32(0)),
-              let streams = objects(kAudioDevicePropertyStreams, object: id, scope: output) else { return nil }
-        var sourceAddress = address(kAudioDevicePropertyDataSource, output)
-        var jackAddress = address(kAudioDevicePropertyJackIsConnected, output)
-        let sources = objects(kAudioDevicePropertyDataSource, object: id, scope: output)
-        let jack = property(id, kAudioDevicePropertyJackIsConnected, UInt32(0), scope: output)
-        // An unsupported selector is normal on some devices; a failed read of a supported one is not.
-        guard sources != nil || !AudioObjectHasProperty(id, &sourceAddress),
-              jack == 0 || jack == 1 || (jack == nil && !AudioObjectHasProperty(id, &jackAddress)) else { return nil }
-        return .init(id: id, transport: transport, sources: sources, streams: streams, jack: jack)
-    }
+    MeetingPlaybackRoute(scope: scope, read: { objects(kAudioProcessPropertyDevices, object: $0, scope: kAudioObjectPropertyScopeOutput) },
+                         describe: meetingPlaybackOutput)
 }
 
 private func process(_ pid: pid_t) -> (id: MeetingProcessID, parent: pid_t)? {
@@ -72,6 +75,8 @@ private func ancestry(_ pid: pid_t) -> [MeetingProcessID] {
     }
     return line
 }
+
+func meetingProcessObjects() -> [AudioObjectID]? { objects(kAudioHardwarePropertyProcessObjectList) }
 
 @MainActor
 final class MeetingProcesses {
@@ -95,7 +100,7 @@ final class MeetingProcesses {
             return MeetingApp(identity: identity, bundle: bundle, name: String((app.localizedName ?? bundle).prefix(80)))
         }
         var complete = true
-        let streams = objects(kAudioHardwarePropertyProcessObjectList)?.compactMap { object -> MeetingSnapshot.Stream? in
+        let streams = meetingProcessObjects()?.compactMap { object -> MeetingSnapshot.Stream? in
             let running = property(object, kAudioProcessPropertyIsRunningInput, UInt32(0))
             let input = running.flatMap { $0 <= 1 ? $0 == 1 : nil }
             guard let pid = property(object, kAudioProcessPropertyPID, pid_t(0)) else {
@@ -202,17 +207,16 @@ struct MeetingInputInventory {
 
     // Full names of every input, including devices that are not eligible for the native menu.
     // An incomplete inventory cannot establish a unique correspondence with Chromium.
-    var browserNames: [AudioObjectID: [String]]? = nil
+    var browserNames: [AudioObjectID: String]? = nil
 
     var defaultInput: MeetingInput? { inputs.first { $0.object == topology.input } }
 
     func browserBinding(_ pin: MeetingInputPin?) -> [String]? {
         guard let input = resolve(pin), !input.pin.bluetooth, unresolvedUIDs.isEmpty,
-              let browserNames, let names = browserNames[input.object], !names.isEmpty,
-              names.allSatisfy({ name in !browserNames.contains { $0.key != input.object && $0.value.contains {
-                  meetingBrowserMicName($0) == meetingBrowserMicName(name)
-              } } }) else { return nil }
-        return names
+              let browserNames, let name = browserNames[input.object] else { return nil }
+        let normalized = meetingBrowserMicName(name)
+        guard !browserNames.contains(where: { $0.key != input.object && meetingBrowserMicName($0.value) == normalized }) else { return nil }
+        return [name]
     }
 
     func resolve(_ pin: MeetingInputPin?) -> MeetingInput? { inputs.first { $0.pin == pin } }
@@ -271,25 +275,20 @@ struct MeetingInputReader {
         var counts = [String: Int]()
         var names = [AudioObjectID: (uid: String, label: String)]()
         var inputs = [MeetingInput]()
-        var browserNames = [AudioObjectID: [String]]()
+        var browserNames = [AudioObjectID: String]()
         var browserComplete = true
         for object in Set(available).sorted() {
             let alive = property(object, kAudioDevicePropertyDeviceIsAlive, UInt32(0))
             guard alive != 0 else { continue }
-            let uid: String? = stringProperty(object, kAudioDevicePropertyDeviceUID).flatMap { value in
-                value.utf8.count <= 1024 && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                    value.rangeOfCharacter(from: .controlCharacters) == nil ? value : nil
-            }
+            let uid = validStringProperty(object, kAudioDevicePropertyDeviceUID)
             guard alive == 1 else { unresolvedUIDs.insert(uid); continue }
             let input = hasChannels(object, scope: kAudioObjectPropertyScopeInput)
             let output = hasChannels(object, scope: kAudioObjectPropertyScopeOutput)
             directions[object] = .init(input: input, output: output)
             if input != false {
                 // Chromium lists physical and virtual inputs by the full CoreAudio device name.
-                if input == true, let name = stringProperty(object, kAudioObjectPropertyName), name.utf8.count <= 1024,
-                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   name.rangeOfCharacter(from: .controlCharacters) == nil {
-                    browserNames[object] = [name]
+                if input == true, let name = validStringProperty(object, kAudioObjectPropertyName) {
+                    browserNames[object] = name
                 } else { browserComplete = false }
             }
             guard let uid else {
@@ -303,7 +302,7 @@ struct MeetingInputReader {
             }
             guard input, MeetingInputPin(uid: uid, transport: transport).physical else { continue }
             let label = labels[object].flatMap { $0.uid == uid ? $0.label : nil }
-                ?? MeetingInput.label(browserNames[object]?.first ?? stringProperty(object, kAudioObjectPropertyName) ?? "")
+                ?? MeetingInput.label(browserNames[object] ?? stringProperty(object, kAudioObjectPropertyName) ?? "")
             names[object] = (uid, label)
             inputs.append(MeetingInput(object: object, uid: uid, label: label, transport: transport))
         }
@@ -311,6 +310,13 @@ struct MeetingInputReader {
         return MeetingInputInventory(topology: topology, inputs: meetingUniqueInputs(inputs, counts: counts),
                                      unresolvedUIDs: unresolvedUIDs, outputTransport: outputTransport, directions: directions,
                                      browserNames: browserComplete ? browserNames : nil)
+    }
+
+    private func validStringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        guard let value = stringProperty(object, selector), value.utf8.count <= 1024,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return value
     }
 
     private func hasChannels(_ object: AudioObjectID, scope: AudioObjectPropertyScope) -> Bool? {
@@ -615,7 +621,7 @@ final class MeetingAudio {
     var remoteHasSignal: Bool { remote?.hasSignal ?? false }
     private let bleed: MeetingBleedGate?
     var browser: MeetingBrowserLane?
-    private var playback: MeetingPlaybackRoute?
+    private(set) var playbackRoute: MeetingPlaybackRoute?
     private var playbackOutput: () -> MeetingPlaybackRoute?
     let monotonicNow: () -> Double
 
@@ -631,7 +637,6 @@ final class MeetingAudio {
     }
 
     var nativeMicRunning: Bool { mic?.external == false }
-    var playbackRoute: MeetingPlaybackRoute? { playback }
     var observedCoupling: Bool { bleed?.couplingConfirmed == true }
 
     private func wireBleedGate() {
@@ -639,15 +644,15 @@ final class MeetingAudio {
         remote?.observePCM = { bleed.reference($0, at: $1) }
         mic?.preprocess = { [weak self] pcm, time in
             guard let self else { return (pcm, .pass) }
-            return (pcm, bleed.classify(pcm, at: time, observing: playback?.builtInSpeaker != true))
+            return (pcm, bleed.classify(pcm, at: time, observing: playbackRoute?.builtInSpeaker != true))
         }
     }
 
     func pollPlayback() {
         guard let bleed else { return }
-        playback = playbackOutput()
-        let observe = nativeMicRunning && (playback?.builtInSpeaker == true || browser != nil)
-        bleed.setRoute(observe ? playback : nil, confirmedAt: monotonicNow())
+        playbackRoute = playbackOutput()
+        let observe = nativeMicRunning && (playbackRoute?.builtInSpeaker == true || browser != nil)
+        bleed.setRoute(observe ? playbackRoute : nil, confirmedAt: monotonicNow())
     }
 
     func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil) throws {
@@ -679,7 +684,6 @@ final class MeetingAudio {
         try check(AudioHardwareCreateAggregateDevice(spec as CFDictionary, &aggregate))
         boundInput = selected
         playbackOutput = { meetingPlaybackRoute(for: scope) }
-        wireBleedGate()
         try check(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, nil) { [inbox = remoteSource.inbox] _, data, stamp, _, _ in
             inbox.push(data, timestamp: stamp.pointee)
         })
@@ -702,15 +706,11 @@ final class MeetingAudio {
             inbox.push(data, timestamp: stamp.pointee, mic: layout)
         }
         guard status == noErr, let micIO else { throw MeetingAudioError.failed }
-        guard trustedBinding else {
+        let trusted = trustedBinding
+        guard trusted, AudioDeviceStart(selected.object, micIO) == noErr else {
             AudioDeviceDestroyIOProcID(selected.object, micIO)
             self.micIO = nil
-            throw MeetingAudioError.unavailable
-        }
-        guard AudioDeviceStart(selected.object, micIO) == noErr else {
-            AudioDeviceDestroyIOProcID(selected.object, micIO)
-            self.micIO = nil
-            throw MeetingAudioError.failed
+            throw trusted ? MeetingAudioError.failed : .unavailable
         }
         guard trustedBinding else { stopNativeMic(); throw MeetingAudioError.unavailable }
         mic = source
@@ -804,7 +804,7 @@ final class MeetingAudio {
         // Present Stop before any teardown, converter drain, or bounded mic wait.
         afterSealing()
         let drainBrowser = keepMic && mic?.external == true && browser?.isOpen(for: browserBinding) == true
-        if !drainBrowser { browser?.revoke(waitForClose: false) }
+        if !drainBrowser { browser?.revoke() }
         if keepMic && nativeMicRunning { pollPlayback() }
         stopNativeMic()
         if let io {
@@ -818,14 +818,13 @@ final class MeetingAudio {
             remote?.finish { final("remote", $0) }
             if drainBrowser {
                 try? browser?.drain(into: self, cutoff: cutoff, waitForTail: waitForMicTail, final)
-                browser?.revoke(waitForClose: false)
+                browser?.revoke()
             }
+            if keepMic { finishMic(final) }
         }
-        if keepMic, let final { finishMic(final) }
         bleed?.setRoute(nil, confirmedAt: monotonicNow())
         mic = nil
         remote = nil
-        micFormat = nil
         remoteFormat = nil
         boundInput = nil
         return discardedSpeech

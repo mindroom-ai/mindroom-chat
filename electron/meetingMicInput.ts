@@ -9,12 +9,11 @@ export async function acquireMeetingMic(
   devices: MicDevices,
   request: MeetingMicRequest,
   signal: AbortSignal,
-  authorizedInput?: string
+  authorizedInput: string
 ): Promise<MediaStreamTrack> {
   const exact = await matchMeetingMic(devices, request);
   signal.throwIfAborted();
-  if (!exact || (authorizedInput !== undefined && exact !== authorizedInput))
-    throw new Error('Meeting microphone binding changed');
+  if (!exact || exact !== authorizedInput) throw new Error('Meeting microphone binding changed');
   const stream = await devices.getUserMedia({
     audio: {
       deviceId: { exact },

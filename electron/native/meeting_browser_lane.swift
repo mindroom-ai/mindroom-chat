@@ -41,7 +41,7 @@ final class MeetingBrowserLane {
 
     func revokeStaleBinding(_ binding: MeetingMicBinding?, now: Double) {
         if case .open(let producer, _) = phase, producer.binding != binding {
-            revoke(waitForClose: true, now: now)
+            revoke(awaitingCloseFrom: now)
         }
     }
 
@@ -57,7 +57,7 @@ final class MeetingBrowserLane {
             phase = .preparing(producer, now + 1.5)
             emit("mic-prepare", producer)
         case .preparing(let producer, let deadline):
-            if producer.route != route || producer.binding != binding || now >= deadline { revoke(waitForClose: false) }
+            if producer.route != route || producer.binding != binding || now >= deadline { revoke() }
         case .open(let producer, _):
             if producer.route != route {
                 if !audio.nativeMicRunning {
@@ -66,7 +66,7 @@ final class MeetingBrowserLane {
                     // Retain only admitted PCM for the reverse handoff or Stop while closing.
                     audio.mic?.inbox.seal(discard: false)
                 }
-                revoke(waitForClose: true, now: now)
+                revoke(awaitingCloseFrom: now)
             }
         case .closing(let producer, let deadline):
             guard !audio.nativeMicRunning else { return }
@@ -82,12 +82,9 @@ final class MeetingBrowserLane {
         let now = audio.monotonicNow()
         switch status {
         case .bound:
-            guard case .preparing(_, let deadline) = phase, now < deadline,
-                  binding == producer.binding, producer.route == audio.playbackRoute, audio.nativeMicRunning else {
-                if case .preparing = phase { revoke(waitForClose: false) }
-                return
-            }
-            guard pipe.activate(generation) else { revoke(waitForClose: false); return }
+            guard case .preparing(_, let deadline) = phase else { return }
+            guard now < deadline, binding == producer.binding, producer.route == audio.playbackRoute,
+                  audio.nativeMicRunning, pipe.activate(generation) else { revoke(); return }
             timeline = MeetingMicTimeline()
             phase = .open(producer, now + 1.5)
             emit("mic-open", producer)
@@ -116,14 +113,14 @@ final class MeetingBrowserLane {
         }
     }
 
-    func revoke(waitForClose: Bool, now: Double = 0) {
+    func revoke(awaitingCloseFrom now: Double? = nil) {
         guard let producer = phase.producer else { return }
         pipe.revoke(producer.generation)
         if case .closing = phase {
-            if !waitForClose { phase = .idle }
+            if now == nil { phase = .idle }
             return
         }
-        phase = waitForClose ? .closing(producer, now + 1.5) : .idle
+        phase = now.map { .closing(producer, $0 + 1.5) } ?? .idle
         emit("mic-revoke", producer)
     }
 
@@ -185,7 +182,7 @@ final class MeetingBrowserLane {
 
     private func finishAndRevoke(_ audio: MeetingAudio, now: Double, _ emitAudio: (String, MeetingStretch) -> Void) {
         if !audio.nativeMicRunning { audio.finishMic(emitAudio) }
-        revoke(waitForClose: true, now: now)
+        revoke(awaitingCloseFrom: now)
     }
 }
 

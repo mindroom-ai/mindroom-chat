@@ -142,15 +142,15 @@ struct MeetingHelperTests {
         let usb = kAudioDeviceTransportTypeUSB, bt = kAudioDeviceTransportTypeBluetooth
         let mic = MeetingInput(object: 1, uid: "pin", label: "Menu (2)", transport: usb)
         let topology = MeetingDevices(input: 1, output: 8, available: [1, 8])
-        func inventory(_ labels: [AudioObjectID: [String]]?, _ input: MeetingInput = mic) -> MeetingInputInventory {
+        func inventory(_ labels: [AudioObjectID: String]?, _ input: MeetingInput = mic) -> MeetingInputInventory {
             .init(topology: topology, inputs: [input], unresolvedUIDs: [], outputTransport: nil, directions: [:], browserNames: labels)
         }
-        precondition(inventory([1: ["Actual hardware name"]]).browserBinding(mic.pin) == ["Actual hardware name"])
-        precondition(inventory([1: ["Actual hardware name"], 2: ["Actual hardware name"]]).browserBinding(mic.pin) == nil)
+        precondition(inventory([1: "Actual hardware name"]).browserBinding(mic.pin) == ["Actual hardware name"])
+        precondition(inventory([1: "Actual hardware name", 2: "Actual hardware name"]).browserBinding(mic.pin) == nil)
         precondition(inventory(nil).browserBinding(mic.pin) == nil)
         let reused = MeetingInput(object: 1, uid: mic.uid, label: mic.label, transport: bt)
-        precondition(inventory([1: ["Actual hardware name"]], reused).browserBinding(mic.pin) == nil)
-        precondition(inventory([1: ["Actual hardware name"]], reused).browserBinding(reused.pin) == nil)
+        precondition(inventory([1: "Actual hardware name"], reused).browserBinding(mic.pin) == nil)
+        precondition(inventory([1: "Actual hardware name"], reused).browserBinding(reused.pin) == nil)
     }
 
     static func externalMicPackets() throws {
@@ -271,13 +271,18 @@ struct MeetingHelperTests {
         MeetingMicBinding(route: audio.id, names: ["Desk Mic"])
     }
 
+    private static func pushMic(_ pipe: MeetingMicPipe, _ generation: UUID, from start: Double,
+                                _ frames: Range<Int>, _ samples: [Float]) {
+        for index in frames {
+            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: samples))
+        }
+    }
+
     static func browserMicStop() throws {
         let (audio, remote, pipe, generation) = try browserMicFixture()
         let start = AVAudioTime.seconds(forHostTime: mach_continuous_time()) - 0.425
         let samples = [Float](repeating: 0.25, count: 480)
-        for index in 0..<46 {
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: samples))
-        }
+        pushMic(pipe, generation, from: start, 0..<46, samples)
         remote.inbox.pushMic([Float](repeating: 0.2, count: 24_000), count: 24_000,
                                            host: audio.monotonicNow() - 0.5, now: audio.monotonicNow())
         var order = [String](), localCount = 0
@@ -307,14 +312,10 @@ struct MeetingHelperTests {
                 precondition(source == "self")
                 local.append(stretch)
             }
-            for index in 0..<28 {
-                pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
-            }
+            pushMic(pipe, generation, from: start, 0..<28, voice)
             let binding = browserMicBinding(audio)
             try audio.drain(binding: binding, emit)
-            for index in 28..<30 {
-                pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
-            }
+            pushMic(pipe, generation, from: start, 28..<30, voice)
             route = headphones
             try audio.drain(binding: binding, emit)
             precondition(!audio.nativeMicRunning && !pipe.released && local.isEmpty)
@@ -341,9 +342,7 @@ struct MeetingHelperTests {
         let (audio, _, pipe, generation) = try browserMicFixture(output: { route }, monotonicNow: { now })
         let start = now - pipe.take().hostOffset - 0.46
         let voice = [Float](repeating: 0.25, count: 480)
-        for index in 0..<38 {
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
-        }
+        pushMic(pipe, generation, from: start, 0..<38, voice)
         try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Short speech is still pending") }
         for index in 38..<41 {
             pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000,
@@ -386,9 +385,8 @@ struct MeetingHelperTests {
         let native = [Float](repeating: 0.25, count: 14_400), browser = [Float](repeating: 0.15, count: 480)
         audio.mic!.inbox.pushMic(native, count: native.count, host: now - 0.7, now: now)
         try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Short speech is still pending") }
-        for index in 0...30 { // First browser frame overlaps the end of HAL capture.
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: browser))
-        }
+        // First browser frame overlaps the end of HAL capture.
+        pushMic(pipe, generation, from: start, 0..<31, browser)
         try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Do not cut at the handoff") }
         precondition(audio.mic?.external == true)
         var local = [MeetingStretch]()
@@ -403,9 +401,7 @@ struct MeetingHelperTests {
         active.audio = audio
         let start = AVAudioTime.seconds(forHostTime: mach_continuous_time()) - 0.46
         let voice = [Float](repeating: 0.25, count: 480)
-        for index in 0..<44 {
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
-        }
+        pushMic(pipe, generation, from: start, 0..<44, voice)
         remote.inbox.pushMic([Float](repeating: 0.2, count: 24_000), count: 24_000,
                              host: audio.monotonicNow() - 0.5, now: audio.monotonicNow())
         try audio.drainRemote { _, _ in preconditionFailure("Qualified remote speech is still pending") }
@@ -453,9 +449,7 @@ struct MeetingHelperTests {
             active.audio = audio
             active.paused = paused
             let voice = [Float](repeating: 0.25, count: 480)
-            for index in 0..<43 {
-                pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
-            }
+            pushMic(pipe, generation, from: start, 0..<43, voice)
             // A queued final syllable ends between the stretcher's normal frame boundaries.
             pipe.push(.init(generation: generation, continuousTime: start + 0.43, rate: 48_000, samples: Array(voice.prefix(288))))
             pipe.push(.init(generation: generation, continuousTime: start + 0.47, rate: 48_000, samples: voice))
@@ -480,9 +474,7 @@ struct MeetingHelperTests {
         let (audio, _, pipe, generation) = try browserMicFixture(monotonicNow: { now }, onRevoke: { revoked = true })
         let start = now - pipe.take().hostOffset + 0.12
         let voice = [Float](repeating: 0.25, count: 480)
-        for index in 0..<42 {
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: voice))
-        }
+        pushMic(pipe, generation, from: start, 0..<42, voice)
         now += 0.55
         let binding = browserMicBinding(audio)
         try audio.drain(binding: binding) { _, _ in preconditionFailure("Speech is still pending") }
@@ -526,16 +518,12 @@ struct MeetingHelperTests {
                                                                       startNative: { $0.mic = native })
         let start = now - pipe.take().hostOffset - 0.45
         let samples = [Float](repeating: 0.25, count: 480)
-        for index in 0..<42 {
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: samples))
-        }
+        pushMic(pipe, generation, from: start, 0..<42, samples)
         let remoteVoice = [Float](repeating: 0.2, count: 24_000)
         remote.inbox.pushMic(remoteVoice, count: remoteVoice.count, host: now - 1, now: now)
         try audio.drain(binding: browserMicBinding(audio)) { _, _ in preconditionFailure("Speech is still pending") }
 
-        for index in 42..<46 {
-            pipe.push(.init(generation: generation, continuousTime: start + Double(index) / 100, rate: 48_000, samples: samples))
-        }
+        pushMic(pipe, generation, from: start, 42..<46, samples)
         // A gap makes the next remote drain emit a stretch.
         remote.inbox.pushMic(samples, count: samples.count, host: now, now: now)
         try audio.drain(binding: nil) { source, stretch in

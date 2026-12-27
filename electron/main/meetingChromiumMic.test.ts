@@ -32,7 +32,7 @@ describe('private meeting microphone acquisition', () => {
   it('checks effective settings on the exact input and closes a downgraded stream', async () => {
     const { devices, stop } = media(true);
     await expect(
-      acquireMeetingMic(devices, request, new AbortController().signal)
+      acquireMeetingMic(devices, request, new AbortController().signal, input.deviceId)
     ).rejects.toThrow();
     expect(devices.getUserMedia).toHaveBeenCalledOnce();
     expect(devices.getUserMedia).toHaveBeenCalledWith({
@@ -51,13 +51,17 @@ describe('private meeting microphone acquisition', () => {
     const { devices, stop, stream } = media();
     const signal = new AbortController();
     devices.enumerateDevices.mockResolvedValueOnce([{ ...input, label: '' }]);
-    await expect(acquireMeetingMic(devices, request, signal.signal)).rejects.toThrow();
+    await expect(
+      acquireMeetingMic(devices, request, signal.signal, input.deviceId)
+    ).rejects.toThrow();
     expect(devices.getUserMedia).not.toHaveBeenCalled();
     devices.getUserMedia.mockImplementationOnce(async () => {
       signal.abort();
       return stream;
     });
-    await expect(acquireMeetingMic(devices, request, signal.signal)).rejects.toThrow();
+    await expect(
+      acquireMeetingMic(devices, request, signal.signal, input.deviceId)
+    ).rejects.toThrow();
     expect(stop).toHaveBeenCalledOnce();
   });
 
@@ -67,7 +71,7 @@ describe('private meeting microphone acquisition', () => {
       .mockResolvedValueOnce([input])
       .mockResolvedValueOnce([input, { ...input, deviceId: 'duplicate' }]);
     await expect(
-      acquireMeetingMic(devices, request, new AbortController().signal)
+      acquireMeetingMic(devices, request, new AbortController().signal, input.deviceId)
     ).rejects.toThrow();
     expect(stop).toHaveBeenCalledOnce();
   });

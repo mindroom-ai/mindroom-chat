@@ -29,10 +29,6 @@ async function capture(request: MeetingMicRequest, exact: string) {
   const clock = calibrateMeetingMicClock((): unknown => ipcRenderer.sendSync(ipc.clock));
   if (clock === undefined) throw new Error('No microphone clock');
   track = await acquireMeetingMic(navigator.mediaDevices, request, abort.signal, exact);
-  if (abort.signal.aborted) {
-    track.stop();
-    return;
-  }
   track.addEventListener('ended', fail, { once: true });
   const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 8 }).readable.getReader();
   try {
@@ -64,9 +60,7 @@ async function capture(request: MeetingMicRequest, exact: string) {
 ipcRenderer.once(ipc.prepare, (_event, request: MeetingMicRequest) => {
   // No default/probe stream, even if Chromium withholds labels.
   const devices = navigator.mediaDevices;
-  let changed = false;
   devices.addEventListener('devicechange', () => {
-    changed = true;
     // Revoke before acquisition if the browser's inventory changed. After open, tolerate
     // unrelated inventory changes only if the very same exact input is still provable.
     if (!track) fail();
@@ -76,7 +70,7 @@ ipcRenderer.once(ipc.prepare, (_event, request: MeetingMicRequest) => {
       }, fail);
   });
   void matchMeetingMic(devices, request).then((id) => {
-    if (!id || changed || abort.signal.aborted) {
+    if (!id || abort.signal.aborted) {
       fail();
       return;
     }

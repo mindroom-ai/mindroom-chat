@@ -152,7 +152,6 @@ private final class MeetingHelper {
         guard let active = session else { return }
         active.proposal = nil
         active.interruptedBySleep = !active.paused && active.audio != nil
-        active.audio?.browser?.revoke(waitForClose: false)
         if active.closeAudio(now: now, final: finalAudio(active, allowed: true)) { active.discardedDuringRepair = true }
         updateActivity()
         updateChoices(active, inventory: active.inventory)

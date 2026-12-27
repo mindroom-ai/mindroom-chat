@@ -72,7 +72,7 @@ type Helper = ReturnType<Options['spawn']>;
 export const createMeetingCapture = (
   directory: string,
   version: string,
-  options: Omit<Options, 'spawn'>,
+  options: Omit<Options, 'spawn'> & { prepareMic: PrepareMeetingMic },
   iconPath: string
 ): MeetingCaptureManager => {
   const binary = path.join(directory, 'mindroom-meeting-helper');
@@ -89,7 +89,6 @@ export const createMeetingCapture = (
     ...options,
     spawn: () => {
       const args = [String(process.pid), iconPath];
-      if (!options.prepareMic) return spawn(binary, args, { stdio: ['pipe', 'pipe', 'ignore'] });
       const child = spawn(binary, [...args, '--mic-pipe'], {
         stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
       });
@@ -310,19 +309,23 @@ export class MeetingCaptureManager {
     if (wasLive) this.publishStatus();
   }
 
+  private resetSession(): void {
+    this.mic.revoke();
+    this.pausePending = false;
+    this.clearLive(true);
+    this.stopping = false;
+    this.active = null;
+    this.destination = undefined;
+    this.discarding = false;
+  }
+
   private clear(): void {
     const child = this.helper;
     this.helper = undefined; // Invalidate callbacks immediately, not when the process exits.
-    this.mic.revoke();
-    this.pausePending = false;
+    this.resetSession();
     this.config = emptyConfig;
-    this.active = null;
-    this.destination = undefined;
     this.saved.clear();
     this.completionSession = undefined;
-    this.clearLive(true);
-    this.stopping = false;
-    this.discarding = false;
     this.permissions = unknownPermissions;
     if (child) {
       const timer = setTimeout(() => child.kill('SIGKILL'), quitGraceMs).unref();
@@ -535,13 +538,7 @@ export class MeetingCaptureManager {
           this.completionSession = active.sessionId;
         }
       }
-      this.mic.revoke();
-      this.pausePending = false;
-      this.clearLive(true);
-      this.stopping = false;
-      this.active = null;
-      this.destination = undefined;
-      this.discarding = false;
+      this.resetSession();
       this.io.emit({
         type: 'session-ended',
         sessionId: active.sessionId,

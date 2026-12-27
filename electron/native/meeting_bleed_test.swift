@@ -141,9 +141,17 @@ enum MeetingBleedTests {
         precondition(selfPCM.count == reference.count - start)
         let mic = try MeetingSource(format), remote = try MeetingSource(format)
         mic.beginMeter(now: 0); remote.beginMeter(now: 0)
+        #if !MEETING_TEST_NO_HAL
+        let sampleScope = pollHAL ? Array((meetingProcessObjects() ?? []).prefix(1)) : []
+        let defaultOutput = pollHAL ? MeetingDevices(excluding: nil).output : nil
+        #endif
         let audio = MeetingAudio(mic: mic, remote: remote, bleedEnabled: enabled, playbackOutput: {
+            #if !MEETING_TEST_NO_HAL
             // Measure the production HAL lookup without opening a process tap or depending on the Mac's route.
-            if pollHAL { _ = meetingPlaybackRoute(for: []) }
+            if pollHAL, meetingPlaybackRoute(for: sampleScope) == nil {
+                _ = defaultOutput.flatMap(meetingPlaybackOutput)
+            }
+            #endif
             return builtInRoute
         }, monotonicNow: { epoch })
         var drained = [String: [MeetingStretch]](), stopped = [String: [MeetingStretch]]()

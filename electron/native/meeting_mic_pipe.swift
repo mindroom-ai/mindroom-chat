@@ -50,16 +50,14 @@ struct MeetingMicReader {
 
 struct MeetingMicTimeline {
     var notBefore: Double? = nil
-    private var end: Double?
-    private var rawEnd: Double?
-    private var sampleRate: Int?
+    private var last: (end: Double, rawEnd: Double, rate: Int)?
 
     func reached(_ target: Double?) -> Bool {
-        guard let target, let end else { return false }
-        return end >= target - 1 / Double(sampleRate ?? 48_000)
+        guard let target, let last else { return false }
+        return last.end >= target - 1 / Double(last.rate)
     }
 
-    func acceptRate(_ rate: Int) -> Bool { sampleRate == nil || sampleRate == rate }
+    func acceptRate(_ rate: Int) -> Bool { last == nil || last?.rate == rate }
 
     mutating func accept(_ packet: MeetingMicPacket, generation: UUID, hostOffset: Double, now: Double,
                          cutoff: Double?) -> (start: Double, skip: Int, count: Int, gap: Bool)? {
@@ -67,15 +65,15 @@ struct MeetingMicTimeline {
         guard generation == packet.generation, acceptRate(packet.rate),
               raw >= now - 0.5, raw <= now + 0.02, raw.isFinite else { return nil }
         let start: Double, gap: Bool
-        if let end, let rawEnd {
+        if let last {
             // Detect missing or replayed blocks on the capture clock, not on the clock
             // projected from the nominal sample rate. Correct drift by less than half a sample.
-            let delta = raw - rawEnd
+            let delta = raw - last.rawEnd
             let jitter = min(0.004, Double(packet.samples.count) / rate / 2)
             guard delta >= -jitter else { return nil }
             gap = delta > jitter
-            let correction = min(0.25 / rate, max(-0.25 / rate, (raw - end) / 50))
-            start = gap ? raw : end + correction
+            let correction = min(0.25 / rate, max(-0.25 / rate, (raw - last.end) / 50))
+            start = gap ? raw : last.end + correction
         } else {
             start = raw
             // Retain the usual speech break if the first frame is late after HAL cutover.
@@ -87,9 +85,7 @@ struct MeetingMicTimeline {
         let stop = cutoff.map { Int(max(0, min(length, (($0 - max(raw, start)) * rate + 1e-6).rounded(.down)))) }
             ?? packet.samples.count
         guard stop > skip else { return nil }
-        end = start + Double(stop) / rate
-        rawEnd = raw + length / rate
-        sampleRate = packet.rate
+        last = (start + Double(stop) / rate, raw + length / rate, packet.rate)
         notBefore = nil
         return (start + Double(skip) / rate, skip, stop - skip, gap)
     }

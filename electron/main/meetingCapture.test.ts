@@ -5,6 +5,7 @@ import type { MeetingCaptureEvent } from '../../src/app/lib/meetingCaptureTypes'
 import { MeetingCaptureManager, meetingUnsupportedReason } from './meetingCapture';
 import { bindMeetingMic, type MeetingMicEvent } from '../meetingMicWire';
 import { meetingMicRequest, parseMeetingConfig } from './meetingCaptureWire';
+import type { PrepareMeetingMic } from './meetingChromiumMic';
 
 class FakeHelper extends EventEmitter {
   readonly stdin = new PassThrough();
@@ -12,6 +13,7 @@ class FakeHelper extends EventEmitter {
   readonly pcmWrites: Buffer[] = [];
   stallPcm = false;
   readonly pcm = new Writable({
+    highWaterMark: 16 * 1024, // One test PCM packet is enough to backpressure the fake pipe.
     write: (bytes: Buffer, _encoding, callback) => {
       this.pcmWrites.push(bytes);
       if (!this.stallPcm) callback();
@@ -78,7 +80,7 @@ const stretch = {
 
 const fixture = (
   reason?: ReturnType<typeof meetingUnsupportedReason>,
-  prepareMic?: ConstructorParameters<typeof MeetingCaptureManager>[1]['prepareMic']
+  prepareMic?: PrepareMeetingMic
 ) => {
   const helper = new FakeHelper();
   const events: MeetingCaptureEvent[] = [];
@@ -847,8 +849,12 @@ it('binds only a current, unique exact browser input and never selects an alias'
     meetingMicRequest({ ...micRequest, names: ['USB Desk Mic', 'USB Desk Mic'] })
   ).toBeUndefined();
   expect(bindMeetingMic(micRequest, [micDevice])).toBe('exact-input');
-  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (1234:5678)' }])).toBe('exact-input');
-  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (Bluetooth)' }])).toBeUndefined();
+  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (1234:5678)' }])).toBe(
+    'exact-input'
+  );
+  expect(
+    bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (Bluetooth)' }])
+  ).toBeUndefined();
   expect(
     bindMeetingMic(micRequest, [
       { ...micDevice, deviceId: 'default', label: 'Default - USB Desk Mic' },
@@ -869,18 +875,18 @@ it('binds only a current, unique exact browser input and never selects an alias'
 });
 
 const { generation } = micRequest;
-const micOffer = { ...micRequest, generation, type: 'mic-prepare' };
+const micOffer = { ...micRequest, type: 'mic-prepare' };
 const micFrame: MeetingMicEvent = {
   type: 'frame',
   frame: { hostTime: 1337.5, rate: 48_000, samples: new Float32Array(4_800).fill(0.25) },
 };
 
 function micFixture() {
-  const receive: ((event: MeetingMicEvent) => void)[] = [];
+  let receive: ((event: MeetingMicEvent) => void) | undefined;
   const open = vi.fn();
   const close = vi.fn();
-  const prepare = vi.fn((_request: unknown, callback: (event: MeetingMicEvent) => void) => {
-    receive.push(callback);
+  const prepare = vi.fn<PrepareMeetingMic>((_request, callback) => {
+    receive = callback;
     return { open, close };
   });
   const f = fixture(undefined, prepare);
@@ -891,7 +897,12 @@ function micFixture() {
     prepare,
     open,
     close,
-    mic: (event: MeetingMicEvent, producer = 0) => receive[producer]?.(event),
+    mic: (event: MeetingMicEvent) => receive?.(event),
+    startMic() {
+      f.helper.emitMessage(micOffer);
+      receive?.({ type: 'bound' });
+      f.helper.emitMessage({ ...micOffer, type: 'mic-open' });
+    },
   };
 }
 
@@ -931,20 +942,23 @@ it('requires native revalidation before opening, and fences offers and writes to
 });
 
 it('keeps control independent from bounded PCM and fences busy and stale producers through pause and Stop', () => {
-  const { manager, helper, mic, close, open, prepare } = micFixture();
-  helper.emitMessage(micOffer);
-  mic({ type: 'bound' });
-  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  const { manager, helper, mic, close, open, prepare, startMic } = micFixture();
+  startMic();
   helper.stallPcm = true;
+  const pcmWrite = vi.spyOn(helper.pcm, 'write');
   for (let i = 0; i < 50; i++) mic(micFrame);
-  expect(helper.pcmWrites).toHaveLength(1);
+  expect(pcmWrite).toHaveBeenCalledOnce();
+  expect(helper.pcm.writableLength).toBe(32 + 4 * 4800);
   manager.control('stop', session.sessionId);
   expect(helper.commands.at(-1)).toMatchObject({ type: 'stop' });
   expect(close).not.toHaveBeenCalled();
   helper.emitMessage({ ...micOffer, type: 'mic-revoke' });
   expect(close).toHaveBeenCalledOnce();
+  // Don't let backpressure mask a write from the revoked producer.
+  vi.spyOn(helper.pcm, 'writableNeedDrain', 'get').mockReturnValue(false);
   mic(micFrame);
-  expect(helper.pcmWrites).toHaveLength(1);
+  expect(pcmWrite).toHaveBeenCalledOnce();
+  expect(helper.pcm.writableLength).toBe(32 + 4 * 4800);
   expect(open).toHaveBeenCalledOnce();
   helper.emitMessage({ ...micOffer, generation: routeId });
   expect(prepare).toHaveBeenCalledOnce();
@@ -963,10 +977,8 @@ it('revokes on pause before the native acknowledgement and ignores late failures
 });
 
 it('requests native fallback when the private renderer fails while leaving the remote session alive', () => {
-  const { manager, helper, mic, close } = micFixture();
-  helper.emitMessage(micOffer);
-  mic({ type: 'bound' });
-  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  const { manager, helper, mic, close, startMic } = micFixture();
+  startMic();
   mic({ type: 'failed' });
   mic({ type: 'failed' });
   expect(close).toHaveBeenCalledOnce();
@@ -978,13 +990,11 @@ it('requests native fallback when the private renderer fails while leaving the r
 });
 
 it('releases the private producer across owner replacement without delivering queued frames', () => {
-  const { manager, helper, mic, close, open, prepare } = micFixture();
-  helper.emitMessage(micOffer);
-  mic({ type: 'bound' });
-  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  const { manager, helper, mic, close, open, prepare, startMic } = micFixture();
+  startMic();
   manager.release();
   mic(micFrame);
-  helper.emitMessage({ ...micOffer, type: 'mic-prepare', generation: routeId });
+  helper.emitMessage({ ...micOffer, generation: routeId });
   expect(manager.status().activeSession).toBeNull();
   expect(prepare).toHaveBeenCalledOnce();
   expect(open).toHaveBeenCalledOnce();
