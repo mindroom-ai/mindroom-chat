@@ -31,10 +31,11 @@ const uuid = (value: unknown): value is string =>
 export const meetingMicRequest = (
   frame: Record<string, unknown>
 ): MeetingMicRequest | undefined => {
-  const { sessionId, routeId, names } = frame;
+  const { sessionId, routeId, generation, names } = frame;
   if (
     !meetingId(sessionId) ||
     !uuid(routeId) ||
+    !uuid(generation) ||
     !Array.isArray(names) ||
     names.length < 1 ||
     names.length > 4
@@ -48,7 +49,7 @@ export const meetingMicRequest = (
     new Set(labels.map((name) => name.normalize('NFC'))).size !== labels.length
   )
     return undefined;
-  return { sessionId, routeId, names: labels };
+  return { sessionId, routeId, generation, names: labels };
 };
 
 export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undefined => {

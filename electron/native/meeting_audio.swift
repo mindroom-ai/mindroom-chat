@@ -44,13 +44,14 @@ func meetingPlaybackRoute(for scope: [AudioObjectID]) -> MeetingPlaybackRoute? {
         guard property(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1 else { return nil }
         return .init(id: id, transport: property(id, kAudioDevicePropertyTransportType, UInt32(0)),
                      sources: objects(kAudioDevicePropertyDataSource, object: id, scope: output),
-                     streams: objects(kAudioDevicePropertyStreams, object: id, scope: output)?.count)
+                     streams: objects(kAudioDevicePropertyStreams, object: id, scope: output)?.count,
+                     jack: property(id, kAudioDevicePropertyJackIsConnected, UInt32(0), scope: output))
     }
 }
 
 func meetingLoudspeaker(for scope: [AudioObjectID]) -> AudioObjectID? {
     guard let route = meetingPlaybackRoute(for: scope),
-          MeetingSpeakerRoute.isLoudspeaker(transport: route.transport, sources: route.sources, streamCount: route.streams) else { return nil }
+          route.jack != 1, MeetingSpeakerRoute.isLoudspeaker(transport: route.transport, sources: route.sources, streamCount: route.streams) else { return nil }
     return route.id
 }
 
@@ -182,6 +183,11 @@ struct MeetingInput: Equatable {
     }
 }
 
+private func meetingBrowserMicName(_ name: String) -> String {
+    name.precomposedStringWithCanonicalMapping.replacingOccurrences(of: #" \((?:Built-in|[0-9a-f]{4}:[0-9a-f]{4})\)$"#,
+        with: "", options: [.regularExpression, .caseInsensitive])
+}
+
 struct MeetingInputInventory {
     struct Direction {
         let input: Bool?
@@ -203,7 +209,9 @@ struct MeetingInputInventory {
     func browserBinding(_ pin: MeetingInputPin?) -> [String]? {
         guard let input = resolve(pin), !input.pin.bluetooth, unresolvedUIDs.isEmpty,
               let browserNames, let names = browserNames[input.object], !names.isEmpty,
-              names.allSatisfy({ name in !browserNames.contains { $0.key != input.object && $0.value.contains(name) } }) else { return nil }
+              names.allSatisfy({ name in !browserNames.contains { $0.key != input.object && $0.value.contains {
+                  meetingBrowserMicName($0) == meetingBrowserMicName(name)
+              } } }) else { return nil }
         return names
     }
 
@@ -446,6 +454,19 @@ final class MeetingAudioInbox: @unchecked Sendable {
         frames += count
     }
 
+    func pushMic(_ samples: [Float], count: Int, host: Double, now: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard state == .accepting, count > 0, frames + count <= Int(format.sampleRate * 2),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let mono = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = AVAudioFrameCount(count)
+        samples.withUnsafeBufferPointer { mono.update(from: $0.baseAddress!, count: count) }
+        let stamp = Date().timeIntervalSince1970 + min(0, host - now)
+        queued.append((buffer, Int64(stamp * 1000), host))
+        frames += count
+    }
+
     func take() -> [Chunk] {
         lock.lock()
         defer { lock.unlock() }
@@ -475,6 +496,7 @@ final class MeetingSource {
     private var nextInputHost: Double?
     private var outputClock: Double?
     private var trustedFrom = 0
+    let external: Bool
     var hasSignal: Bool { meter?.hasSignal == true }
 
     func beginMeter(now: TimeInterval) { meter = MeetingMeter(now: now) }
@@ -484,7 +506,7 @@ final class MeetingSource {
     }
     var hasPendingSpeech: Bool { gate.hasPendingSpeech }
 
-    init(_ format: AVAudioFormat, accepting: Bool = true, converter: AVAudioConverter? = nil) throws {
+    init(_ format: AVAudioFormat, accepting: Bool = true, converter: AVAudioConverter? = nil, external: Bool = false) throws {
         guard format.sampleRate >= 8_000, format.sampleRate <= 384_000, (1...32).contains(format.channelCount),
               let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(MeetingStretcher.rate),
                                       channels: 1, interleaved: true),
@@ -492,6 +514,7 @@ final class MeetingSource {
               let output = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(ceil(
                   Double(MeetingAudioInbox.maxCallbackFrames * MeetingStretcher.rate) / format.sampleRate))) else { throw MeetingAudioError.unavailable }
         inbox = MeetingAudioInbox(format, accepting: accepting)
+        self.external = external
         self.converter = converter
         converter.downmix = true
         self.output = output
@@ -544,53 +567,89 @@ final class MeetingSource {
         }
     }
 
+    func breakMicTimeline(_ emit: (MeetingStretch) -> Void) {
+        finish(emit)
+        converter.reset()
+        inputFrames = 0
+        outputFrames = 0
+        nextInputHost = nil
+        outputClock = nil
+        trustedFrom = 0
+    }
+
     func finish(_ emit: (MeetingStretch) -> Void) {
         try? drain(emit)
         // Even an empty inbox can leave PCM buffered by the converter. Continue on the gate's clock.
         try? convert(nil, atMs: nil, emit)
-        if let stretch = gate.finish() { emit(stretch) }
+        if let stretch = gate.finish(includePartial: external) { emit(stretch) }
     }
 }
 
 final class MeetingAudio {
     let id = UUID()
-    private var runningMic = false
     private var runningRemote = false
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private(set) var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var io: AudioDeviceIOProcID?
     private var micIO: AudioDeviceIOProcID?
-    private var mic: MeetingSource?
+    var mic: MeetingSource?
     private var remote: MeetingSource?
     private var micFormat: MeetingMicFormat?
     private var remoteFormat: AVAudioFormat?
     private(set) var boundInput: MeetingInput?
     var remoteHasSignal: Bool { remote?.hasSignal ?? false }
     private let bleed: MeetingBleedGate?
+    var browser: MeetingBrowserLane?
+    private var playback: MeetingPlaybackRoute?
+    private var playbackOutput: (() -> MeetingPlaybackRoute?)?
+    private var nativeGate = false
     private var speakerOutput: () -> AudioObjectID?
-    private let monotonicNow: () -> Double
+    let monotonicNow: () -> Double
 
     init(mic: MeetingSource? = nil, remote: MeetingSource? = nil, bleedEnabled: Bool = true,
          speakerOutput: @escaping () -> AudioObjectID? = { nil },
+         playbackOutput: (() -> MeetingPlaybackRoute?)? = nil,
          monotonicNow: @escaping () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }) {
         self.mic = mic
         self.remote = remote
         self.bleed = bleedEnabled ? MeetingBleedGate() : nil
         self.speakerOutput = speakerOutput
+        self.playbackOutput = playbackOutput
         self.monotonicNow = monotonicNow
         wireBleedGate()
     }
 
+    var nativeMicRunning: Bool { mic?.external == false }
+    var playbackRoute: MeetingPlaybackRoute? { playback }
+    var observedCoupling: Bool { bleed?.couplingConfirmed == true }
+
     private func wireBleedGate() {
         guard let bleed else { return }
         remote?.observePCM = { bleed.reference($0, at: $1) }
-        mic?.preprocess = { ($0, bleed.classify($0, at: $1)) }
+        mic?.preprocess = { [weak self] pcm, time in
+            guard let self else { return (pcm, .pass) }
+            let observe = playbackOutput != nil && !nativeGate
+            return (pcm, bleed.classify(pcm, at: time, observing: observe))
+        }
     }
 
-    private func pollBleedRoute() {
+    func pollPlayback() {
         guard let bleed else { return }
-        let output = speakerOutput()
-        bleed.setRoute(output, confirmedAt: monotonicNow())
+        let now = monotonicNow()
+        guard let playbackOutput else {
+            bleed.setRoute(speakerOutput(), confirmedAt: now)
+            return
+        }
+        let route = playbackOutput()
+        if route != playback {
+            playback = route
+            // Reset even when a jack change preserves the HAL object ID.
+            bleed.setRoute(nil, confirmedAt: now)
+        }
+        nativeGate = route.map { $0.jack != 1 && MeetingSpeakerRoute.isLoudspeaker(
+            transport: $0.transport, sources: $0.sources, streamCount: $0.streams) } ?? false
+        let observe = nativeMicRunning && (nativeGate || browser != nil)
+        bleed.setRoute(observe && route?.kind != .isolated ? route?.id : nil, confirmedAt: now)
     }
 
     func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil) throws {
@@ -620,35 +679,63 @@ final class MeetingAudio {
                                                kAudioSubTapDriftCompensationKey: true]],
         ]
         try check(AudioHardwareCreateAggregateDevice(spec as CFDictionary, &aggregate))
-        guard let layout = MeetingMicFormat.read(selected.object), let mono = layout.mono else { throw MeetingAudioError.unavailable }
-        micFormat = layout
         boundInput = selected
-        let micSource = try MeetingSource(mono, accepting: false)
-        mic = micSource
-        speakerOutput = { meetingLoudspeaker(for: scope) }
+        playbackOutput = { meetingPlaybackRoute(for: scope) }
         wireBleedGate()
         try check(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, nil) { [inbox = remoteSource.inbox] _, data, stamp, _, _ in
             inbox.push(data, timestamp: stamp.pointee)
         })
-        // Open only the pinned hardware device. For duplex devices HAL provides zeroed output; leave it untouched.
-        let micStatus = AudioDeviceCreateIOProcIDWithBlock(&micIO, selected.object, nil) { [inbox = micSource.inbox] _, data, stamp, _, _ in
-            inbox.push(data, timestamp: stamp.pointee, mic: layout)
-        }
-        guard micStatus == noErr, let micIO else { throw MeetingAudioError.failed }
         guard let io else { throw MeetingAudioError.unavailable }
         try check(AudioDeviceStart(aggregate, io))
         runningRemote = true
-        guard trustedBinding else { throw MeetingAudioError.unavailable }
-        guard AudioDeviceStart(selected.object, micIO) == noErr else { throw MeetingAudioError.failed }
-        runningMic = true
-        guard trustedBinding else { throw MeetingAudioError.unavailable }
-        let now = ProcessInfo.processInfo.systemUptime
-        micSource.beginMeter(now: now)
-        remoteSource.beginMeter(now: now)
-        pollBleedRoute()
-        micSource.inbox.activate()
+        try startNativeMic()
+        remoteSource.beginMeter(now: ProcessInfo.processInfo.systemUptime)
         remoteSource.inbox.activate()
+        pollPlayback()
         started = true
+    }
+
+    func startNativeMic() throws {
+        guard micIO == nil, let selected = boundInput, trustedBinding,
+              let layout = MeetingMicFormat.read(selected.object), let mono = layout.mono else { throw MeetingAudioError.unavailable }
+        let source = try MeetingSource(mono, accepting: false)
+        // Open only the pinned hardware device. For duplex devices HAL provides zeroed output; leave it untouched.
+        let status = AudioDeviceCreateIOProcIDWithBlock(&micIO, selected.object, nil) { [inbox = source.inbox] _, data, stamp, _, _ in
+            inbox.push(data, timestamp: stamp.pointee, mic: layout)
+        }
+        guard status == noErr, let micIO else { throw MeetingAudioError.failed }
+        guard trustedBinding else {
+            AudioDeviceDestroyIOProcID(selected.object, micIO)
+            self.micIO = nil
+            throw MeetingAudioError.unavailable
+        }
+        guard AudioDeviceStart(selected.object, micIO) == noErr else {
+            AudioDeviceDestroyIOProcID(selected.object, micIO)
+            self.micIO = nil
+            throw MeetingAudioError.failed
+        }
+        guard trustedBinding else { stopNativeMic(); throw MeetingAudioError.unavailable }
+        mic = source
+        micFormat = layout
+        wireBleedGate()
+        source.beginMeter(now: ProcessInfo.processInfo.systemUptime)
+        source.inbox.activate()
+    }
+
+    func stopNativeMic() {
+        if let micIO, let boundInput {
+            AudioDeviceStop(boundInput.object, micIO)
+            AudioDeviceDestroyIOProcID(boundInput.object, micIO)
+            self.micIO = nil
+        }
+        micFormat = nil
+    }
+
+    func finishMic(_ final: (String, MeetingStretch) -> Void) {
+        mic?.inbox.seal(discard: false)
+        stopNativeMic()
+        mic?.finish { final("self", $0) }
+        mic = nil
     }
 
     var trustedBinding: Bool { boundInput?.isLive() == true }
@@ -660,8 +747,8 @@ final class MeetingAudio {
     }
 
     var formatsCurrent: Bool {
-        guard let boundInput, let micFormat, let remoteFormat else { return false }
-        return MeetingMicFormat.read(boundInput.object) == micFormat && tapFormat == remoteFormat
+        guard let boundInput, let remoteFormat, tapFormat == remoteFormat else { return false }
+        return micFormat == nil || MeetingMicFormat.read(boundInput.object) == micFormat
     }
 
     func takeMeters(now: TimeInterval) -> (mic: MeetingLane, remote: MeetingLane) {
@@ -675,31 +762,36 @@ final class MeetingAudio {
         throw MeetingAudioError.unavailable
     }
 
-    func drain(_ emit: (String, MeetingStretch) -> Void) throws {
-        pollBleedRoute()
+    func drainRemote(_ emit: (String, MeetingStretch) -> Void) throws {
+        try remote?.drain { emit("remote", $0) }
+    }
+
+    func drain(binding: MeetingMicBinding? = nil, _ emit: (String, MeetingStretch) -> Void) throws {
+        pollPlayback()
         do {
-            try remote?.drain { emit("remote", $0) }
+            try drainRemote(emit)
         } catch {
             // The failed converter invalidated the reference. Give the mic its normal cut before recovery discards it.
             try? mic?.drain { emit("self", $0) }
             throw error
         }
+        if let browser {
+            try browser.update(binding, audio: self, emitAudio: emit)
+            try browser.drain(into: self, emit)
+        }
         try mic?.drain { emit("self", $0) }
     }
 
-    func close(final: ((String, MeetingStretch) -> Void)? = nil, afterSealing: () -> Void = {}) -> Bool {
-        mic?.inbox.seal(discard: final == nil)
+    func close(final: ((String, MeetingStretch) -> Void)? = nil, flushMicPipe: Bool = false, afterSealing: () -> Void = {}) -> Bool {
+        let cutoff = monotonicNow()
         remote?.inbox.seal(discard: final == nil)
+        if nativeMicRunning || final == nil || !flushMicPipe { mic?.inbox.seal(discard: final == nil) }
         // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
         let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
-        if final != nil { pollBleedRoute() }
-        // Synchronous Stop feedback may redraw the panel. Both inboxes must already be sealed.
+        // Present Stop before any teardown, converter drain, or bounded mic wait.
         afterSealing()
-        if let micIO, let boundInput {
-            if runningMic { AudioDeviceStop(boundInput.object, micIO); runningMic = false }
-            AudioDeviceDestroyIOProcID(boundInput.object, micIO)
-            self.micIO = nil
-        }
+        if final != nil, micIO != nil || browser == nil { pollPlayback() }
+        stopNativeMic()
         if let io {
             if runningRemote { AudioDeviceStop(aggregate, io); runningRemote = false }
             AudioDeviceDestroyIOProcID(aggregate, io)
@@ -709,8 +801,10 @@ final class MeetingAudio {
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap); tap = kAudioObjectUnknown }
         if let final {
             remote?.finish { final("remote", $0) }
-            mic?.finish { final("self", $0) }
+            if flushMicPipe { try? browser?.drain(into: self, cutoff: cutoff, final) }
         }
+        browser?.revoke(waitForClose: false)
+        if let final { finishMic(final) }
         bleed?.setRoute(nil, confirmedAt: monotonicNow())
         mic = nil
         remote = nil

@@ -1,5 +1,10 @@
 // Shared only by the native meeting owner and its dedicated sandboxed preload.
-export type MeetingMicRequest = { sessionId: string; routeId: string; names: string[] };
+export type MeetingMicRequest = {
+  sessionId: string;
+  routeId: string;
+  generation: string;
+  names: string[];
+};
 export type MeetingMicFrame = { hostTime: number; rate: number; samples: Float32Array };
 export type MeetingMicEvent =
   { type: 'bound' | 'failed' } | { type: 'frame'; frame: MeetingMicFrame };
@@ -9,6 +14,7 @@ export const meetingMicChannels = {
   open: 'meeting-mic:open',
   clock: 'meeting-mic:clock',
   event: 'meeting-mic:event',
+  frame: 'meeting-mic:frame',
 } as const;
 
 // Chromium can add a CoreAudio transport label or a USB vendor:product suffix.

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, session, systemPreferences } from 'electron';
 import { isRecord } from '../../src/app/lib/isRecord';
 import {
   meetingMicChannels as ipc,
@@ -20,12 +20,18 @@ export type PrepareMeetingMic = (
 export function createMeetingChromiumMic(): PrepareMeetingMic {
   let partition: Electron.Session | undefined;
   let current: Electron.WebContents | undefined;
+  let mayOpen = false;
+  const micAuthorized = () => systemPreferences.getMediaAccessStatus('microphone') === 'granted';
   return (request, receive) => {
-    if (current) throw new Error('Meeting microphone document already active');
+    if (current || !micAuthorized()) throw new Error('Meeting microphone not authorized');
     if (!partition) {
       partition = session.fromPartition('meeting-microphone');
       serveMeetingMicDocument(partition.protocol);
-      guardMeetingMicSession(partition, () => current);
+      guardMeetingMicSession(
+        partition,
+        () => current,
+        () => mayOpen && micAuthorized()
+      );
     }
     const win = new BrowserWindow({
       show: false,
@@ -43,8 +49,7 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
     current = contents;
     let frame: Electron.WebFrameMain | undefined;
     let bound = false;
-    let opened = false;
-    const authorized = (event: Electron.IpcMainEvent) =>
+    const authorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
       current === contents &&
       event.sender === contents &&
       frame !== undefined &&
@@ -53,7 +58,10 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       frame.origin === MEETING_MIC_ORIGIN &&
       frame.url === MEETING_MIC_URL;
     const close = () => {
-      if (current === contents) current = undefined;
+      if (current === contents) {
+        current = undefined;
+        mayOpen = false;
+      }
       if (!win.isDestroyed()) win.destroy();
     };
     const fail = () => {
@@ -70,7 +78,7 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
     contents.once('destroyed', fail);
     contents.ipc.on(ipc.clock, (event) => {
       event.returnValue =
-        authorized(event) && opened ? Number(process.hrtime.bigint()) / 1e9 : null;
+        authorized(event) && mayOpen ? Number(process.hrtime.bigint()) / 1e9 : null;
     });
     contents.ipc.on(ipc.event, (event, message: unknown) => {
       if (!authorized(event) || !isRecord(message)) return;
@@ -81,8 +89,11 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       if (message.type === 'bound' && !bound) {
         bound = true;
         receive({ type: 'bound' });
-      } else if (message.type === 'frame' && opened && isRecord(message.frame)) {
-        const { hostTime, rate, samples } = message.frame;
+      }
+    });
+    contents.ipc.handle(ipc.frame, (event, message: unknown) => {
+      if (authorized(event) && mayOpen && isRecord(message)) {
+        const { hostTime, rate, samples } = message;
         if (
           typeof hostTime !== 'number' ||
           !Number.isFinite(hostTime) ||
@@ -110,9 +121,17 @@ export function createMeetingChromiumMic(): PrepareMeetingMic {
       .catch(fail);
     return {
       open() {
-        if (current !== contents || !frame || !bound || opened) return;
-        opened = true;
-        frame.send(ipc.open);
+        if (current !== contents || !frame || !bound || mayOpen) return;
+        if (!micAuthorized()) {
+          fail();
+          return;
+        }
+        mayOpen = true;
+        try {
+          frame.send(ipc.open);
+        } catch {
+          fail();
+        }
       },
       close,
     };

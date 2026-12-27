@@ -103,8 +103,8 @@ final class MeetingSession {
     }
 
     func browserMicBinding(_ inventory: MeetingInputInventory?) -> MeetingMicBinding? {
-        guard !paused, let audio, audio.boundInput?.pin == pin,
-              let names = inventory?.browserBinding(pin) else { return nil }
+        guard !paused, let audio, audio.browser != nil, let input = audio.boundInput, input.pin == pin,
+              inventory?.resolve(pin)?.object == input.object, let names = inventory?.browserBinding(pin) else { return nil }
         return MeetingMicBinding(route: audio.id, names: names)
     }
 
@@ -162,13 +162,13 @@ final class MeetingSession {
 
     @discardableResult
     func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                    final: ((String, MeetingStretch) -> Void)? = nil, afterSealing: () -> Void = {}) -> Bool {
+                    final: ((String, MeetingStretch) -> Void)? = nil, flushMicPipe: Bool = false, afterSealing: () -> Void = {}) -> Bool {
         clock.setRecording(false, now: now)
         guard let audio else {
             afterSealing()
             return false
         }
-        let discardedSpeech = audio.close(final: paused ? nil : final, afterSealing: afterSealing)
+        let discardedSpeech = audio.close(final: paused ? nil : final, flushMicPipe: flushMicPipe, afterSealing: afterSealing)
         self.audio = nil
         return discardedSpeech
     }

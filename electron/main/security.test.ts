@@ -728,7 +728,12 @@ it('allows only active microphone requests from the private document in its own 
     origin: MEETING_MIC_ORIGIN,
   }).contents;
   let owner: Electron.WebContents | undefined = contents;
-  guardMeetingMicSession(ses.session, () => owner);
+  let opening = false;
+  guardMeetingMicSession(
+    ses.session,
+    () => owner,
+    () => opening
+  );
   const details = { isMainFrame: true, requestingUrl: MEETING_MIC_URL, mediaType: 'audio' };
   expect(isAllowedAppPage(MEETING_MIC_URL)).toBe(false);
   expect(ses.runBeforeRequest(MEETING_MIC_URL, 'mainFrame')).toEqual({ cancel: false });
@@ -752,6 +757,10 @@ it('allows only active microphone requests from the private document in its own 
   expect(ses.runPermissionCheck(contents, 'display-capture', MEETING_MIC_ORIGIN, details)).toBe(
     false
   );
+  expect(ses.runPermissionRequest(contents, 'media', { ...details, mediaTypes: ['audio'] })).toBe(
+    false
+  );
+  opening = true;
   expect(ses.runPermissionRequest(contents, 'media', { ...details, mediaTypes: ['audio'] })).toBe(
     true
   );

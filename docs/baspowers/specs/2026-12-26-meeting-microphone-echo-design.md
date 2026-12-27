@@ -40,6 +40,7 @@ Describe that distinction in capture permission copy.
 
 For confirmed laptop or display speakers, start cancellation with capture.
 For ambiguous USB, analog and wireless outputs, distinguish real acoustic coupling from isolation rather than treating a connector as a speaker or a headphone.
+Observe the existing native microphone and selected-app samples in memory for coupling evidence without changing the microphone samples.
 Use the selected app's actual output, not just the system default, and invalidate old evidence on route changes including a jack change on the same device.
 An isolated route must preserve the original local samples.
 A fallback that bypasses a real speaker route is a coverage gap, not a successful test.
@@ -52,11 +53,13 @@ Keep control commands independent of bounded, generation-tagged PCM delivery so 
 A gap is a discontinuity, not permission to join unrelated samples or retain a stale reference.
 
 Chromium 156 exposes page-relative `AudioData.timestamp` by default, not raw Mach ticks.
-Map the capture timeline to the native monotonic clock with measured uncertainty, advance contiguous frames by sample count and invalidate the mapping on a real gap or restart.
+Calibrate page time against the continuous monotonic clock, then project onto the awake native audio clock.
+Advance contiguous frames by sample count and reset the converter and sample timeline on a real gap.
 Do not stamp microphone audio with IPC arrival time.
 
 Revoke the producer on pause, repair, sleep, owner loss and shutdown, rejecting both late opens and late frames.
-On a flushing Stop, seal the remote input and show stopping feedback immediately, then accept only already-captured microphone samples through the cutoff within a measured bounded wait.
+On a flushing Stop, seal the remote input and show stopping feedback immediately.
+Accept only already-captured microphone samples through the cutoff, accounting for clock uncertainty and bounding the wait using observed delivery latency.
 Drain the remote converter including its tail before finishing the microphone.
 Discarding closes must not flush speech.
 

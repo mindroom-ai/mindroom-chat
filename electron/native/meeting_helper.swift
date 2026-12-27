@@ -67,6 +67,7 @@ private final class MeetingHelper {
 
     private let process: MeetingProcesses
     private let panel: MeetingPanel
+    private let micPipe: MeetingMicPipe?
     private let output = MeetingOutput()
     private var activity: NSObjectProtocol?
     private var mode: MeetingActivity = .none
@@ -84,7 +85,8 @@ private final class MeetingHelper {
     private var microphone = "unknown"
     private var systemAudio = "unknown"
 
-    init(parent: pid_t, icon: NSImage?, showsCompletionProgress: Bool) {
+    init(parent: pid_t, icon: NSImage?, showsCompletionProgress: Bool, micPipe: MeetingMicPipe?) {
+        self.micPipe = micPipe
         process = MeetingProcesses(parent: parent)
         panel = MeetingPanel(icon: icon, showsCompletionProgress: showsCompletionProgress)
     }
@@ -150,6 +152,7 @@ private final class MeetingHelper {
         guard let active = session else { return }
         active.proposal = nil
         active.interruptedBySleep = !active.paused && active.audio != nil
+        active.audio?.browser?.revoke(waitForClose: false)
         if active.closeAudio(now: now, final: finalAudio(active, allowed: true)) { active.discardedDuringRepair = true }
         updateActivity()
         updateChoices(active, inventory: active.inventory)
@@ -216,6 +219,8 @@ private final class MeetingHelper {
             if let session, session.id == id { selectLive(session, revision: revision, device: device) }
         case .stop(let id, let silentEnd):
             if let session, session.id == id { finish(session, reason: "user-stop", silentEnd: silentEnd) }
+        case .microphone(let id, let generation, let status):
+            if let session, session.id == id { micCommand(status, generation: generation, active: session) }
         case .completion(let id, let stage):
             panel.updateCompletion(session: id, stage: stage)
         case .saved(let id, let room, let event, let partial):
@@ -353,7 +358,15 @@ private final class MeetingHelper {
         }
         guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
         guard process.alive(active.app) else { throw MeetingAudioError.app }
+        guard micPipe?.waitForRelease(until: Date(timeIntervalSinceNow: 0.15)) != false else {
+            throw MeetingAudioError.unavailable
+        }
         let audio = MeetingAudio()
+        if let micPipe, !pin.bluetooth {
+            audio.browser = MeetingBrowserLane(pipe: micPipe, sessionID: active.id) { [weak self] type, fields in
+                self?.emit(type, fields)
+            }
+        }
         try audio.start(scope: scope, input: input, approval: approval)
         guard micPermission() == "granted", process.alive(active.app) else {
             _ = audio.close()
@@ -590,12 +603,24 @@ private final class MeetingHelper {
            emit("input-devices", fields, sideLimit: 32 * 1024) { active.devicesPending = false }
     }
 
+    private func micCommand(_ status: MeetingMicStatus, generation: UUID, active: MeetingSession) {
+        guard !sleep.sleeping, !active.paused, let audio = active.audio, let browser = audio.browser, validate(active) else { return }
+        guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
+        audio.pollPlayback()
+        // Before switching producers, confirm the pin again against a live HAL inventory.
+        let binding = status == .bound ? active.browserMicBinding(inputReader.read(excluding: audio.aggregate)) : nil
+        do { try browser.command(status, generation: generation, binding: binding, audio: audio) {
+            sendStretch(active, source: $0, stretch: $1)
+        } } catch { recover(active, preserveAudio: false) }
+    }
+
     private func meterTick() {
         guard !sleep.sleeping, let active = session, !active.paused, let audio = active.audio, validate(active) else { return }
         guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
         guard audio.formatsCurrent else { recover(active); return }
-        do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }
-        catch { recover(active, preserveAudio: false); return }
+        do {
+            try audio.drain(binding: active.browserMicBinding(active.inventory)) { sendStretch(active, source: $0, stretch: $1) }
+        } catch { recover(active, preserveAudio: false); return }
         let (mic, remote) = audio.takeMeters(now: now)
         if audio.remoteHasSignal && systemAudio != "granted" { systemAudio = "granted"; status() }
         let check = remote.silent && !audio.remoteHasSignal && systemAudio != "granted"
@@ -622,7 +647,7 @@ private final class MeetingHelper {
     }
 
     private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil, flush: Bool = true, silentEnd: Bool = false) {
-        active.closeAudio(final: finalAudio(active, allowed: flush), afterSealing: {
+        active.closeAudio(final: finalAudio(active, allowed: flush && !silentEnd), flushMicPipe: flush && !silentEnd, afterSealing: {
             if reason == "user-stop", error == nil, flush, !silentEnd {
                 emit("session-stopping", ["sessionId": active.id])
                 panel.stopping()
@@ -680,14 +705,17 @@ private final class MeetingHelper {
 struct MeetingHelperMain {
     @MainActor static func main() {
         let args = CommandLine.arguments
-        guard (2...3).contains(args.count), let pid = pid_t(args[1]), pid > 1, pid != getpid() else { exit(2) }
+        guard (2...4).contains(args.count), args.count != 4 || args[3] == "--mic-pipe",
+              let pid = pid_t(args[1]), pid > 1, pid != getpid() else { exit(2) }
+        let pipe = args.count == 4 ? MeetingMicPipe() : nil
+        pipe?.start()
         // The legacy PID-only launcher cannot send completion updates.
-        let showsCompletionProgress = args.count == 3
+        let showsCompletionProgress = args.count >= 3
         let icon = showsCompletionProgress ? NSImage(contentsOfFile: args[2]) : nil
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        let helper = MeetingHelper(parent: pid, icon: icon, showsCompletionProgress: showsCompletionProgress)
+        let helper = MeetingHelper(parent: pid, icon: icon, showsCompletionProgress: showsCompletionProgress, micPipe: pipe)
         let parent = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         parent.setEventHandler { helper.quit() }
         parent.setRegistrationHandler { if kill(pid, 0) == -1 && errno == ESRCH { helper.quit() } }
@@ -708,7 +736,14 @@ struct MeetingHelperMain {
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else { break }
                 for line in reader.append(Data(chunk.prefix(count))) {
-                    if let command = MeetingCommand.decode(line) { DispatchQueue.main.sync { helper.command(command) } }
+                    guard let command = MeetingCommand.decode(line) else { continue }
+                    if case .microphone(_, let generation, let status) = command, status != .bound {
+                        pipe?.acknowledge(generation)
+                        // Let later control messages release a retired lease even while the main loop is in repair.
+                        DispatchQueue.main.async { helper.command(command) }
+                    } else {
+                        DispatchQueue.main.sync { helper.command(command) }
+                    }
                 }
             }
             DispatchQueue.main.async { helper.quit() }

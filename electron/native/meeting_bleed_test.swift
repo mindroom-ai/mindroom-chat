@@ -18,6 +18,7 @@ enum MeetingBleedTests {
         dispositionBeforeStorage()
         bleedVetoes()
         speakerRoutes()
+        ambiguousOutputObservation()
         try cleanEcho()
         try pausedAndReflectedEcho()
         try localInterruptions()
@@ -200,6 +201,26 @@ enum MeetingBleedTests {
                           kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeUSB] {
             precondition(!MeetingSpeakerRoute.isLoudspeaker(transport: transport, sources: [speaker], streamCount: 1))
         }
+    }
+
+    private static func ambiguousOutputObservation() {
+        func time(_ frame: Int) -> Double { epoch + Double(frame * size) / rate }
+        let reference = speech(start + 30 * size)
+        let gate = MeetingBleedGate()
+        gate.setRoute(1, confirmedAt: epoch)
+        gate.reference(reference, at: epoch)
+        for frame in 20..<27 {
+            let samples = (0..<size).map { i -> Int16 in
+                let offset = frame * size - lag + i
+                return reference[offset] / 2 + reference[offset - 41] / 5
+            }
+            precondition(gate.classify(samples, at: time(frame), observing: true) == .pass,
+                         "The coupling observer must not change unprocessed microphone PCM")
+        }
+        precondition(gate.couplingConfirmed)
+        gate.setRoute(nil, confirmedAt: time(27))
+        gate.setRoute(1, confirmedAt: time(27))
+        precondition(!gate.couplingConfirmed)
     }
 
     private static func cleanEcho() throws {

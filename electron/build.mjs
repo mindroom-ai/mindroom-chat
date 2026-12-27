@@ -117,6 +117,8 @@ if (process.platform === 'darwin') {
     ...[
       'audio',
       'bleed',
+      'browser_lane',
+      'mic_pipe',
       'helper',
       'panel',
       'panel_chrome',

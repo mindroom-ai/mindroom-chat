@@ -184,7 +184,8 @@ export const guardSession = (
 // This partition never hosts app pages and has no display or device permissions by default.
 export const guardMeetingMicSession = (
   session: Electron.Session,
-  current: () => Electron.WebContents | undefined
+  current: () => Electron.WebContents | undefined,
+  mayOpen: () => boolean
 ): void => {
   session.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: details.url !== MEETING_MIC_URL || details.resourceType !== 'mainFrame' });
@@ -210,7 +211,8 @@ export const guardMeetingMicSession = (
   );
   session.setPermissionRequestHandler((wc, permission, callback, details) => {
     callback(
-      allowed(wc, permission, details.isMainFrame, details.requestingUrl) &&
+      mayOpen() &&
+        allowed(wc, permission, details.isMainFrame, details.requestingUrl) &&
         'mediaTypes' in details &&
         details.mediaTypes?.length === 1 &&
         details.mediaTypes[0] === 'audio'

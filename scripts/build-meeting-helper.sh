@@ -10,7 +10,7 @@ if [[ "${SDKROOT:-}" == /nix/store/* ]]; then unset SDKROOT; fi
 scratch=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mindroom-meeting-build.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 native=electron/native
-common=("$native/meeting_audio.swift" "$native/meeting_bleed.swift" "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_stretcher.swift" "$native/meeting_session.swift")
+common=("$native/meeting_audio.swift" "$native/meeting_bleed.swift" "$native/meeting_browser_lane.swift" "$native/meeting_mic_pipe.swift" "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_stretcher.swift" "$native/meeting_session.swift")
 flags=(-parse-as-library -framework AppKit -framework AVFoundation -framework CoreAudio)
 # A runtime #available check alone still requires the property in the SDK headers.
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)

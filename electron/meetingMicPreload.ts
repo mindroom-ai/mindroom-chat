@@ -1,10 +1,6 @@
 import { ipcRenderer } from 'electron';
 import { acquireMeetingMic, calibrateMeetingMicClock, matchMeetingMic } from './meetingMicInput';
-import {
-  meetingMicChannels as ipc,
-  type MeetingMicEvent,
-  type MeetingMicRequest,
-} from './meetingMicWire';
+import { meetingMicChannels as ipc, type MeetingMicRequest } from './meetingMicWire';
 
 // Chromium exposes the audio processor on Window, alongside the video API.
 declare const MediaStreamTrackProcessor: new (options: {
@@ -15,7 +11,7 @@ declare const MediaStreamTrackProcessor: new (options: {
 };
 
 const abort = new AbortController();
-const send = (event: MeetingMicEvent) => ipcRenderer.send(ipc.event, event);
+const send = (type: 'bound' | 'failed') => ipcRenderer.send(ipc.event, { type });
 let track: MediaStreamTrack | undefined;
 const stop = () => {
   abort.abort();
@@ -24,7 +20,7 @@ const stop = () => {
 const fail = () => {
   if (abort.signal.aborted) return;
   stop();
-  send({ type: 'failed' });
+  send('failed');
 };
 window.addEventListener('pagehide', stop, { once: true });
 
@@ -49,9 +45,11 @@ async function capture(request: MeetingMicRequest, exact: string) {
           throw new Error('Unexpected microphone PCM');
         const samples = new Float32Array(value.numberOfFrames);
         value.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
-        send({
-          type: 'frame',
-          frame: { hostTime: clock + value.timestamp / 1_000_000, rate: value.sampleRate, samples },
+        // Await each delivery so a stalled main process cannot accumulate unbounded PCM in IPC.
+        await ipcRenderer.invoke(ipc.frame, {
+          hostTime: clock + value.timestamp / 1_000_000,
+          rate: value.sampleRate,
+          samples,
         });
       } finally {
         value.close();
@@ -85,6 +83,6 @@ ipcRenderer.once(ipc.prepare, (_event, request: MeetingMicRequest) => {
     ipcRenderer.once(ipc.open, () => {
       void capture(request, id).catch(fail);
     });
-    send({ type: 'bound' });
+    send('bound');
   }, fail);
 });

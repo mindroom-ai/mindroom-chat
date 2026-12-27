@@ -113,8 +113,12 @@ struct MeetingStretcher {
         return quietFrames >= 75 || samples.count >= 25 * Self.rate ? cut() : nil
     }
 
-    mutating func finish() -> MeetingStretch? {
-        let result = cut()
+    mutating func finish(includePartial: Bool = false) -> MeetingStretch? {
+        let contiguousSpeech = quietFrames == 0
+        var result = cut()
+        if includePartial, !pending.isEmpty, contiguousSpeech, let stretch = result {
+            result = MeetingStretch(startedAtMs: stretch.startedAtMs, samples: stretch.samples + pending)
+        }
         let energy = peakEnergy
         self = MeetingStretcher()
         peakEnergy = energy

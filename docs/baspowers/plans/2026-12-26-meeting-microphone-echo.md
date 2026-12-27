@@ -64,5 +64,5 @@ A dedicated Electron capture document supplies processed microphone frames when 
 - [ ] Exercise the actual consent, selection, Stop, recovery and route-switch flows on macOS and compare the same acoustic controls against the baseline.
 - [ ] Check unrelated playback stays out of the remote track and neither Bluetooth quality nor isolated local PCM changes.
 - [ ] Run both SDK test builds, `bash scripts/build-meeting-helper.sh`, universal signing verification and a stale-input rebuild after touching the new Swift file in a disposable copy.
-- [ ] Run Vitest, `just strict`, `just lint` and `just e2e-desktop` where device-free, and review the complete branch.
-- [ ] Run desktop browser and packaged acoustic checks separately before merge.
+- [ ] Run the targeted Vitest suites, `just strict` and targeted lint, and review the complete branch.
+- [ ] Run `just e2e-desktop` and the packaged acoustic checks separately before merge.

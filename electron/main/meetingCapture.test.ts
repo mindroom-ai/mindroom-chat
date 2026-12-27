@@ -1,14 +1,22 @@
 import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MeetingCaptureEvent } from '../../src/app/lib/meetingCaptureTypes';
 import { MeetingCaptureManager, meetingUnsupportedReason } from './meetingCapture';
-import { bindMeetingMic } from '../meetingMicWire';
+import { bindMeetingMic, type MeetingMicEvent } from '../meetingMicWire';
 import { meetingMicRequest, parseMeetingConfig } from './meetingCaptureWire';
 
 class FakeHelper extends EventEmitter {
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
+  readonly pcmWrites: Buffer[] = [];
+  stallPcm = false;
+  readonly pcm = new Writable({
+    write: (bytes: Buffer, _encoding, callback) => {
+      this.pcmWrites.push(bytes);
+      if (!this.stallPcm) callback();
+    },
+  });
   readonly kill = vi.fn(() => true);
   readonly commands: unknown[] = [];
 
@@ -68,7 +76,10 @@ const stretch = {
   wavBase64: wav.toString('base64'),
 };
 
-const fixture = (reason?: ReturnType<typeof meetingUnsupportedReason>) => {
+const fixture = (
+  reason?: ReturnType<typeof meetingUnsupportedReason>,
+  prepareMic?: ConstructorParameters<typeof MeetingCaptureManager>[1]['prepareMic']
+) => {
   const helper = new FakeHelper();
   const events: MeetingCaptureEvent[] = [];
   const spawn = vi.fn(() => helper);
@@ -76,6 +87,7 @@ const fixture = (reason?: ReturnType<typeof meetingUnsupportedReason>) => {
   const focus = vi.fn();
   const manager = new MeetingCaptureManager(reason, {
     spawn,
+    prepareMic,
     openSettings,
     focus,
     emit: (event) => events.push(event),
@@ -820,7 +832,12 @@ it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
 );
 
 const routeId = '20000000-0000-4000-8000-000000000001';
-const micRequest = { sessionId: session.sessionId, routeId, names: ['USB Desk Mic'] };
+const micRequest = {
+  sessionId: session.sessionId,
+  routeId,
+  generation: '30000000-0000-4000-8000-000000000001',
+  names: ['USB Desk Mic'],
+};
 const micDevice = { kind: 'audioinput', deviceId: 'exact-input', label: 'USB Desk Mic' } as const;
 
 it('binds only a current, unique exact browser input and never selects an alias', () => {
@@ -830,6 +847,8 @@ it('binds only a current, unique exact browser input and never selects an alias'
     meetingMicRequest({ ...micRequest, names: ['USB Desk Mic', 'USB Desk Mic'] })
   ).toBeUndefined();
   expect(bindMeetingMic(micRequest, [micDevice])).toBe('exact-input');
+  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (1234:5678)' }])).toBe('exact-input');
+  expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (Bluetooth)' }])).toBeUndefined();
   expect(
     bindMeetingMic(micRequest, [
       { ...micDevice, deviceId: 'default', label: 'Default - USB Desk Mic' },
@@ -847,4 +866,128 @@ it('binds only a current, unique exact browser input and never selects an alias'
     bindMeetingMic(micRequest, [micDevice, { ...micDevice, label: 'Different label' }])
   ).toBeUndefined();
   expect(bindMeetingMic(micRequest, [{ ...micDevice, label: 'USB Desk Mic (2)' }])).toBeUndefined();
+});
+
+const { generation } = micRequest;
+const micOffer = { ...micRequest, generation, type: 'mic-prepare' };
+const micFrame: MeetingMicEvent = {
+  type: 'frame',
+  frame: { hostTime: 1337.5, rate: 48_000, samples: new Float32Array(4_800).fill(0.25) },
+};
+
+function micFixture() {
+  const receive: ((event: MeetingMicEvent) => void)[] = [];
+  const open = vi.fn();
+  const close = vi.fn();
+  const prepare = vi.fn((_request: unknown, callback: (event: MeetingMicEvent) => void) => {
+    receive.push(callback);
+    return { open, close };
+  });
+  const f = fixture(undefined, prepare);
+  f.manager.configure(config);
+  f.helper.emitMessage(session);
+  return {
+    ...f,
+    prepare,
+    open,
+    close,
+    mic: (event: MeetingMicEvent, producer = 0) => receive[producer]?.(event),
+  };
+}
+
+it('requires native revalidation before opening, and fences offers and writes to the active generation', () => {
+  const { helper, events, prepare, open, close, mic } = micFixture();
+  helper.emitMessage({ ...micOffer, sessionId: 'old-session' });
+  expect(prepare).not.toHaveBeenCalled();
+  helper.emitMessage(micOffer);
+  helper.emitMessage(micOffer);
+  expect(prepare).toHaveBeenCalledOnce();
+  mic(micFrame);
+  expect(helper.pcmWrites).toHaveLength(0);
+  mic({ type: 'bound' });
+  mic({ type: 'bound' });
+  expect(
+    helper.commands.filter((command) => (command as { type?: string }).type === 'mic-bound')
+  ).toHaveLength(1);
+  expect(open).not.toHaveBeenCalled();
+  helper.emitMessage({ ...micOffer, type: 'mic-open', generation: routeId });
+  expect(open).not.toHaveBeenCalled();
+  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  expect(open).toHaveBeenCalledOnce();
+  mic(micFrame);
+  const bytes = helper.pcmWrites[0];
+  expect(bytes?.length).toBe(32 + 4 * 4800);
+  expect(bytes?.subarray(0, 16).toString('hex')).toBe(generation.replaceAll('-', ''));
+  expect(bytes?.readDoubleLE(16)).toBe(1337.5);
+  expect(bytes?.readUInt32LE(24)).toBe(48000);
+  expect(bytes?.readFloatLE(32)).toBe(0.25);
+  expect(events.map(({ type }) => type)).toEqual(['status', 'session-started']);
+  helper.emitMessage({ ...micOffer, type: 'mic-revoke' });
+  expect(close).toHaveBeenCalledOnce();
+  mic(micFrame);
+  helper.emitMessage(micOffer);
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(helper.pcmWrites).toHaveLength(1);
+});
+
+it('keeps control independent from bounded PCM and fences busy and stale producers through pause and Stop', () => {
+  const { manager, helper, mic, close, open, prepare } = micFixture();
+  helper.emitMessage(micOffer);
+  mic({ type: 'bound' });
+  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  helper.stallPcm = true;
+  for (let i = 0; i < 50; i++) mic(micFrame);
+  expect(helper.pcmWrites).toHaveLength(1);
+  manager.control('stop', session.sessionId);
+  expect(helper.commands.at(-1)).toMatchObject({ type: 'stop' });
+  expect(close).not.toHaveBeenCalled();
+  helper.emitMessage({ ...micOffer, type: 'mic-revoke' });
+  expect(close).toHaveBeenCalledOnce();
+  mic(micFrame);
+  expect(helper.pcmWrites).toHaveLength(1);
+  expect(open).toHaveBeenCalledOnce();
+  helper.emitMessage({ ...micOffer, generation: routeId });
+  expect(prepare).toHaveBeenCalledOnce();
+});
+
+it('revokes on pause before the native acknowledgement and ignores late failures and opens', () => {
+  const { manager, helper, mic, close, open } = micFixture();
+  helper.emitMessage(micOffer);
+  mic({ type: 'bound' });
+  manager.control('pause', session.sessionId);
+  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  mic({ type: 'failed' });
+  expect(helper.commands.at(-1)).toMatchObject({ type: 'pause' });
+  expect(close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('requests native fallback when the private renderer fails while leaving the remote session alive', () => {
+  const { manager, helper, mic, close } = micFixture();
+  helper.emitMessage(micOffer);
+  mic({ type: 'bound' });
+  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  mic({ type: 'failed' });
+  mic({ type: 'failed' });
+  expect(close).toHaveBeenCalledOnce();
+  expect(
+    helper.commands.filter((command) => (command as { type?: string }).type === 'mic-failed')
+  ).toEqual([{ type: 'mic-failed', sessionId: session.sessionId, generation }]);
+  expect(manager.status().activeSession?.sessionId).toBe(session.sessionId);
+  expect(helper.kill).not.toHaveBeenCalled();
+});
+
+it('releases the private producer across owner replacement without delivering queued frames', () => {
+  const { manager, helper, mic, close, open, prepare } = micFixture();
+  helper.emitMessage(micOffer);
+  mic({ type: 'bound' });
+  helper.emitMessage({ ...micOffer, type: 'mic-open' });
+  manager.release();
+  mic(micFrame);
+  helper.emitMessage({ ...micOffer, type: 'mic-prepare', generation: routeId });
+  expect(manager.status().activeSession).toBeNull();
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(helper.pcmWrites).toHaveLength(0);
 });
