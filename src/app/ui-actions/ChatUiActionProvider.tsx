@@ -9,7 +9,6 @@ import {
 } from 'react';
 import type { Atom } from 'jotai';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { resolveDestination } from '../destinations/destinationRegistry';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { listenForChatUiActions } from './chatUiController';
 import { isAppWindowFocused } from '../lib/nativeShell';
@@ -24,7 +23,7 @@ export type ChatUiActionOptions = {
   autoOpenFromHomeservers?: readonly string[];
   /** Whether the room view can carry out an action now. */
   ready: boolean;
-  /** Whether leaving the room view would lose work that is not persisted. */
+  /** Whether the room or any of its panes holds transient work. */
   hasUnsavedWork: () => boolean;
   perform: (action: ChatUiAction) => void;
   /** Shows the conversation an action belongs to: its thread, or the room for none. */
@@ -60,7 +59,7 @@ export const ChatUiActionContext = createContext<ChatUiActions | undefined>(unde
  * Runs the UI actions agents request (show the computer, a canvas, a settings page, the
  * members). Rendering a request never runs it: a click does, or a live request from an allowed
  * homeserver while the app is in the foreground, for the member who asked (another member opens a
- * canvas made for someone else with its button). An action for another conversation first
+ * canvas made for someone else with its button). An explicit click for another conversation first
  * navigates there and runs once that conversation is on screen.
  */
 export const useChatUiActions = (options: ChatUiActionOptions): ChatUiActions => {
@@ -75,28 +74,19 @@ export const useChatUiActions = (options: ChatUiActionOptions): ChatUiActions =>
   const run = useCallback((action: ChatUiAction, automatic = false) => {
     const current = committed.current;
     if (current.unavailable(action)) return;
-    if (automatic && action.action === 'open_destination') {
-      const target = resolveDestination(action.destination, action.params);
-      // A live route departure cannot wait for a later render, when it might discard work.
-      if (
-        target.ok &&
-        (target.path || target.definition.kind === 'plugin_page') &&
-        (!current.ready ||
-          action.threadId !== current.threadId ||
-          current.hasUnsavedWork() ||
-          hasOpenOverlay())
-      )
-        return;
-    }
-    if (action.threadId !== current.threadId || !current.ready) {
+    const sameConversation = action.threadId === current.threadId;
+    const canPerform = sameConversation && current.ready;
+    // Even an in-place request can replace a dialog or side pane. Only a click can wait.
+    if (automatic && (!canPerform || current.hasUnsavedWork() || hasOpenOverlay())) return;
+    if (!canPerform) {
       setPending(action);
-      if (action.threadId !== current.threadId) current.navigate(action.threadId);
+      if (!sameConversation) current.navigate(action.threadId);
       return;
     }
     current.perform(action);
   }, []);
 
-  // A deferred action runs once its conversation is shown.
+  // A deferred click runs once its conversation is shown.
   useEffect(() => {
     if (!pending || pending.threadId !== threadId || !ready) return;
     setPending(undefined);
