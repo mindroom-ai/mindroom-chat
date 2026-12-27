@@ -232,6 +232,9 @@ const bridge = {
           currentId: currentProfileId,
           list: () => ipcRenderer.invoke('desktop:profiles-list'),
           open: (id) => ipcRenderer.invoke('desktop:profiles-open', id),
+          openAccount: (input) => ipcRenderer.invoke('desktop:profiles-open-account', input),
+          reportAccount: (account) =>
+            ipcRenderer.invoke('desktop:profiles-report-account', account),
           chooseImage: () => ipcRenderer.invoke('desktop:profiles-choose-image'),
           save: (input) => ipcRenderer.invoke('desktop:profiles-save', input),
           remove: (id) => ipcRenderer.invoke('desktop:profiles-remove', id),

@@ -158,3 +158,35 @@ it.each([
     }
   }
 );
+
+it.each([
+  { desktop: true, basename: '/separate-app/', hash: '', expected: '/separate-app' },
+  { desktop: true, basename: '/', hash: '', expected: '' },
+  { desktop: false, basename: '/', hash: '', expected: undefined },
+  { desktop: true, basename: '/', hash: '#/login/existing.example', expected: undefined },
+])(
+  'only moves a desktop account launch into an empty hash: %j',
+  ({ desktop, basename, hash, expected }) => {
+    vi.stubGlobal('mindroomDesktop', desktop ? {} : undefined);
+    const route = `/login/${encodeURIComponent('https://other.example:8448/matrix-api')}`;
+    const query = '?account=opal';
+    window.history.replaceState(null, '', `${route}${query}${hash}`);
+    const router = createRouter({ hashRouter: { enabled: true, basename } });
+    try {
+      if (expected === undefined) {
+        expect(window.location.pathname).toBe(route);
+        expect(window.location.search).toBe(query);
+        expect(window.location.hash).toBe(hash);
+        return;
+      }
+      expect(window.location.pathname).toBe('/');
+      expect(window.location.search).toBe('');
+      expect(window.location.hash).toBe(`#${expected}${route}${query}`);
+      expect(router.state.matches.at(-1)?.route.path).toBe('/login/:server?/');
+      expect(router.state.location.search).toBe(query);
+    } finally {
+      router.dispose();
+      vi.unstubAllGlobals();
+    }
+  }
+);

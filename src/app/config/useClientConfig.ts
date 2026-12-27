@@ -237,6 +237,8 @@ export type ClientConfig = {
      * Off unless `true`.
      */
     offer?: boolean;
+    /** HTTPS disk image for a deployment that builds its own Mac app. */
+    downloadUrl?: string;
   };
 
   /** Messages the loading screen rotates through while the client starts. */

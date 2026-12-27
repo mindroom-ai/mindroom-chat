@@ -303,6 +303,20 @@ export const initClient = async (
   markStartup?: MarkClientStartup
 ): Promise<MatrixClient> => {
   markStartup?.('client.init.start');
+  const cryptoDatabasePrefix = getSessionRustCryptoStorePrefix(session);
+  const open = () => openClientStores(session, cryptoDatabasePrefix, markStartup);
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks || safeRecordedDeviceIdentityKey(session.sessionId) !== undefined) return open();
+
+  // A second tab must probe only after the first has opened and recorded the new store.
+  return locks.request(`mindroom-crypto-store-start:${cryptoDatabasePrefix}`, open);
+};
+
+const openClientStores = async (
+  session: ClientBootstrapSession,
+  cryptoDatabasePrefix: string,
+  markStartup?: MarkClientStartup
+): Promise<MatrixClient> => {
   const continuity = await inspectCryptoStoreContinuity(session);
   markStartup?.('crypto.store.probe', {
     result: continuity === undefined ? 'unavailable' : continuity ? 'present' : 'missing',
@@ -394,9 +408,7 @@ export const initClient = async (
     }
     return restoreCachedReplies(mx);
   });
-  const cryptoInit = mx.initRustCrypto({
-    cryptoDatabasePrefix: getSessionRustCryptoStorePrefix(session),
-  });
+  const cryptoInit = mx.initRustCrypto({ cryptoDatabasePrefix });
   if (markStartup) void onCompletion(cryptoInit, () => markStartup('crypto.init.done'));
   const results = await Promise.allSettled([storeStartup, cryptoInit]);
   const failure = results.find(

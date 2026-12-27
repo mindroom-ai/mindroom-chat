@@ -592,7 +592,7 @@ it.each(['malformed JSON', '{"version":2}', null])(
       expect(app.exit).not.toHaveBeenCalled();
       expect(spies.show).toHaveBeenCalledOnce();
       expect(spies.configure).toHaveBeenCalledWith(expect.objectContaining({ profile: undefined }));
-      expect(JSON.stringify(buildFromTemplate.mock.calls)).not.toContain('Manage Profiles');
+      expect(JSON.stringify(buildFromTemplate.mock.calls)).not.toContain('Manage Accounts…');
       expect(
         spies.ipc.mock.calls.some(([channel]) => channel.startsWith('desktop:profiles-'))
       ).toBe(false);
@@ -678,7 +678,7 @@ it('blocks an explicit update with an unlisted secondary without waiting for the
     expect(spies.install).not.toHaveBeenCalled();
     expect(showMessageBox).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Close the other MindRoom profiles, then restart to install the update.',
+        message: 'Close the separate MindRoom apps, then restart to install the update.',
       })
     );
 
