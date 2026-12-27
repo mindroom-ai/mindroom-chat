@@ -28,7 +28,8 @@ const parse = (stored: string | null): unknown => {
  * when its room shows, unless another of the room's panels is open then (`othersOpen`), or the
  * members list beside the conversation (`members.beside`) and the panel has no `opensOverMembers`.
  * One that does takes the list's place without changing the saved Members preference.
- * Shared destinations use `present` and `displace`, which leave the remembered panel alone.
+ * Shared destinations use `present` and `displace`, and `dismiss` also leaves the remembered panel
+ * alone when the displayed panel was only presented.
  */
 export const usePluginPanel = (
   roomId: string,
@@ -39,12 +40,12 @@ export const usePluginPanel = (
   const store = useStore();
   const remembered = usePluginStorage(REMEMBERED);
   const key = encodeURIComponent(roomId);
-  // A plugin's panel, its request, and whether it reopened over Members.
   const [open, setOpen] = useState<{
     roomId: string;
     id: string;
     request?: unknown;
     overMembers?: boolean;
+    presented?: boolean;
   }>();
   const [lookedUpIn, setLookedUpIn] = useState<string>();
   const enteringRoom = lookedUpIn !== roomId;
@@ -90,10 +91,15 @@ export const usePluginPanel = (
     setOpen(undefined);
     remembered.removeItem(key);
   }, [key, remembered]);
+  const presented = useLatestRef(activeOpen?.roomId === roomId && activeOpen.presented === true);
+  const dismiss = useCallback(() => {
+    if (presented.current) setOpen(undefined);
+    else close();
+  }, [close, presented]);
   const present = useCallback(
     (id: string) =>
       setOpen((current) =>
-        current?.roomId === roomId && current.id === id ? current : { roomId, id }
+        current?.roomId === roomId && current.id === id ? current : { roomId, id, presented: true }
       ),
     [roomId]
   );
@@ -109,6 +115,7 @@ export const usePluginPanel = (
     here: activeOpen?.roomId === roomId ? activeOpen : undefined,
     show,
     close,
+    dismiss,
     present,
     displace,
   };

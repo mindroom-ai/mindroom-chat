@@ -247,6 +247,8 @@ type PanelEntry = RoomPanel & {
   show?: () => void;
   /** Opens it for a shared destination without changing a local preference. */
   present?: () => void;
+  /** Dismisses the visible panel when that differs from local arbitration. */
+  dismiss?: () => void;
 };
 
 /**
@@ -545,6 +547,7 @@ function RoomContent() {
     here: pluginPanel,
     show: showPluginPanel,
     close: closePluginPanel,
+    dismiss: dismissPluginPanel,
     present: presentPluginPanel,
     displace: displacePluginPanel,
   } = usePluginPanel(
@@ -795,6 +798,7 @@ function RoomContent() {
       destination: getRoomSidePanelBinding(panel),
       open: pluginPanel?.id === panel.id,
       close: closePluginPanel,
+      dismiss: dismissPluginPanel,
       displace: () => displacePluginPanel(panel.id),
       // Arbitration closes the other plugin entries through the same hook before showing this one.
       show: () =>
@@ -809,7 +813,7 @@ function RoomContent() {
             panel={panel}
             roomId={roomId}
             request={pluginPanel?.request}
-            onClose={closePluginPanel}
+            onClose={dismissPluginPanel}
           />
         );
         // One that draws its own frame has no box of the room's either: it sizes itself.
@@ -825,7 +829,7 @@ function RoomContent() {
             openStrip={panel.title === 'own' && panel.frameControls !== 'own'}
             resizeLabel={t('mindroomUi.plugins.sidePanel.resize', { label: panel.label })}
             collapseLabel={t('mindroomUi.plugins.sidePanel.close', { label: panel.label })}
-            onCollapse={closePluginPanel}
+            onCollapse={dismissPluginPanel}
             testId="resizable-plugin-panel"
           >
             {content}
@@ -895,7 +899,21 @@ function RoomContent() {
     },
   ];
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
-  const secondThread = useSecondThreadControl(second, roomId, request);
+  const clearMembersForSecond = useLatestRef(() => {
+    // In an overview, the Members entry yields to the thread without saving a close.
+    if (!overviewOrigin) return;
+    if (membersOverPage && membersOpen) setMembersOpen(false);
+    else if (membersOverride === true) setMembersOverride(undefined);
+  });
+  const requestSecond = useCallback(
+    (id: string, show: () => void) =>
+      request(id, () => {
+        clearMembersForSecond.current();
+        show();
+      }),
+    [clearMembersForSecond, request]
+  );
+  const secondThread = useSecondThreadControl(second, roomId, requestSecond);
   const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
   const store = useStore();
   const promoteKept = (swapFrom?: typeof liveMain) => {
@@ -1100,10 +1118,10 @@ function RoomContent() {
   const closeShownPluginPanel = useCallback<PluginPanelControls['close']>(
     (id) => {
       if (alive() && now.current.roomId === roomId && now.current.shownId === id) {
-        closePluginPanel();
+        dismissPluginPanel();
       }
     },
-    [alive, closePluginPanel, now, roomId]
+    [alive, dismissPluginPanel, now, roomId]
   );
   // Folded to a tab, a panel shows nothing of its request, so it does not count. It reads the room
   // as it is when called, so it keeps its identity while the room shows.
@@ -1173,7 +1191,7 @@ function RoomContent() {
     if (!panel?.show) return;
     if (shown?.id !== id) request(id, panel.show);
     else if (folded) setLayout(id, 'beside');
-    else panel.close();
+    else (panel.dismiss ?? panel.close)();
   };
 
   // While the person controls a computer, agents may not take the view away from it.
@@ -1355,7 +1373,7 @@ function RoomContent() {
     if (current.id === 'transcript') {
       closeTranscript();
     } else {
-      current.close();
+      (current.dismiss ?? current.close)();
     }
   }, [closeTranscript, shownRef]);
   const closeCoveringPanelRef = useLatestRef(closeCoveringPanel);
