@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { devices, expect, test, type Page } from '@playwright/test';
+import { setComposerFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -228,6 +229,124 @@ for (const scope of ['room', 'All Threads', 'Space Threads'] as const) {
     await expect(page).toHaveURL(/\/usage\/$/);
   });
 }
+
+test('a Members link does not collapse a beside room timeline with an active edit', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const password = randomUUID();
+  const viewer = await registerDisposableUser(`dest_beside_${randomUUID().slice(0, 8)}`, password);
+  const { roomId, rootId } = await createThreadFixture(HOMESERVER, viewer.accessToken, {
+    name: 'Edit beside a thread',
+    rootBody: 'A thread beside the messages',
+    replyBody: 'A first reply',
+  });
+  const href = 'mindroom://ui/room/panel/members';
+  await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: `[Show Members here](${href})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${href}">Show Members here</a>`,
+    ...threadRelation(rootId),
+  });
+  const original = 'An editable message in the room timeline';
+  const messageId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: original,
+  });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+  await page.evaluate(() => localStorage.setItem('mindroom.threadColumn.layout', '"beside"'));
+  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+  await leaveCompactView(page);
+  const thread = page.getByTestId('thread-column');
+  const link = thread.getByRole('link', { name: 'Show Members here', exact: true });
+  const members = page.getByTestId('resizable-members-panel');
+  const row = page.locator(`[data-message-id="${messageId}"]`);
+  await expect(link).toBeVisible();
+  await expect(thread).not.toHaveAttribute('data-filled', 'true');
+  await expect(members).toHaveCount(0);
+  await row.hover();
+  await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  const editor = row.getByRole('textbox', { name: 'Edit Message', exact: true });
+  const unsaved = 'Keep this unsaved room edit';
+  await editor.fill(unsaved);
+  await expect(editor).toHaveText(unsaved);
+
+  await link.click();
+  await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveText(unsaved);
+  await expect(members).toHaveCount(0);
+  await expect(thread).not.toHaveAttribute('data-filled', 'true');
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(row).toContainText(original);
+  await link.click();
+  await expect(members).toBeVisible();
+  await expect(thread).toHaveAttribute('data-filled', 'true');
+});
+
+test('a Usage link keeps the room timeline reply and staged file on Back', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const password = randomUUID();
+  const viewer = await registerDisposableUser(`dest_staged_${randomUUID().slice(0, 8)}`, password);
+  const roomId = await createRoom(HOMESERVER, viewer.accessToken, { name: 'Room draft' });
+  const target = 'Reply to this room message';
+  const targetId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: target,
+  });
+  const linkId = await sendRoomMessage(HOMESERVER, viewer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: `[Read Usage](${usageHref})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${usageHref}">Read Usage</a>`,
+  });
+  const sends: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && request.url().includes('/send/m.room.message/'))
+      sends.push(request.url());
+  });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: viewer.username, password });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await leaveCompactView(page);
+  const row = page.locator(`[data-message-id="${targetId}"]`);
+  const link = page
+    .locator(`[data-message-id="${linkId}"]`)
+    .getByRole('link', { name: 'Read Usage', exact: true });
+  await expect(link).toBeVisible();
+  const sourceUrl = page.url();
+  expect(new URL(sourceUrl).searchParams.has('threadId')).toBe(false);
+  await row.hover();
+  await row.getByRole('button', { name: 'Reply', exact: true }).click();
+  const footer = page.locator('[data-footer-of="room"]');
+  const quote = footer.getByText(target, { exact: true });
+  const cancelReply = footer.getByRole('button', { name: 'Cancel reply', exact: true });
+  await expect(cancelReply).toBeVisible();
+  await expect(quote).toBeVisible();
+  const filename = 'room-draft-notes.txt';
+  await setComposerFiles(
+    page,
+    { name: filename, mimeType: 'text/plain', buffer: Buffer.from('Notes to keep') },
+    footer
+  );
+  const file = footer.getByTitle(filename, { exact: true });
+  await expect(file).toBeVisible();
+
+  await link.click();
+  await expect(page).toHaveURL(new URL('/usage/', sourceUrl).href);
+  await page.goBack();
+  await expect(page).toHaveURL(sourceUrl);
+  await expect(cancelReply).toBeVisible();
+  await expect(quote).toBeVisible();
+  await expect(file).toBeVisible();
+  expect(sends).toEqual([]);
+});
 
 test.describe('phone section destinations', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
