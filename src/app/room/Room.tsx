@@ -970,8 +970,8 @@ function RoomContent() {
     ) =>
       store.sub(panelAtom, () => {
         const opened = store.get(panelAtom);
-        if (opened?.roomId !== roomId) return;
-        request(panelId, () => undefined, 'presentation');
+        if (opened?.roomId !== roomId || opened.arbitrated) return;
+        request(panelId, () => undefined);
         const shown = subagentsShown.current;
         const target = conversationToShow(opened.threadId, shown.threadId, shown.classic);
         if (target === null) navigateRoom(roomId);
@@ -1210,9 +1210,6 @@ function RoomContent() {
     powerLevels,
     panels,
     request,
-    showWorkflow: workflowPanel.run
-      ? () => request('workflow', () => setLayout('workflow', 'beside'), 'presentation')
-      : undefined,
     computer: {
       agents: computerTarget.agents,
       pending: computerTarget.pending,

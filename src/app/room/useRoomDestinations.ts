@@ -15,6 +15,13 @@ import {
 } from '../navigation/destinationContext';
 import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { openRoomDestinationDialog } from '../navigation/roomDestinationDialogs';
+import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { agentRoomState } from '../matrix/protocol/agentRoomState';
+import {
+  isPassiveService,
+  MINDROOM_BACKGROUND_JOBS_EVENT,
+  parseBackgroundJobsStateEvent,
+} from '../matrix/protocol/backgroundJobsContract';
 import { readChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSpaceOptionally } from '../matrix/hooks/useSpace';
@@ -55,7 +62,6 @@ type RoomDestinations = {
   powerLevels: IPowerLevels;
   panels: readonly DestinationPanel[];
   request: (id: string, show: () => void, kind: 'presentation') => void;
-  showWorkflow?: () => void;
   computer: {
     agents: readonly ComputerAgent[];
     pending?: boolean;
@@ -90,7 +96,6 @@ export function useRoomDestinations({
   powerLevels,
   panels,
   request,
-  showWorkflow,
   computer,
   canvas,
 }: RoomDestinations) {
@@ -109,6 +114,25 @@ export function useRoomDestinations({
 
   const panelFor = (id: string) =>
     panels.find(({ destination }) => 'id' in destination && destination.id === id);
+  const activeWorkflow = () => {
+    if (!routeReady) return undefined;
+    // Read live room state at activation, not the jobs bar's retained finished rows.
+    const events = agentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, { useRoomAwareTrust: true });
+    const runs = new Set<string>();
+    for (const job of events.flatMap(parseBackgroundJobsStateEvent)) {
+      if (
+        job.kind === 'workflow' &&
+        job.workflow &&
+        job.threadId === (threadId ?? null) &&
+        job.status !== 'finished' &&
+        !isPassiveService(job)
+      )
+        runs.add(job.workflow);
+    }
+    const selected = store.get(workflowRunPanelAtom);
+    if (selected?.roomId === roomId && runs.has(selected.run)) return selected.run;
+    return runs.size === 1 ? runs.values().next().value : undefined;
+  };
   const findComputer = (target: ResolvedDestination, intent: DestinationRequest) => {
     // Registry acceptance of the sender's short name never selects a different agent's computer.
     if (intent.initiator === 'agent')
@@ -152,7 +176,7 @@ export function useRoomDestinations({
       if (!canvas.enabled || canvas.inCall || !eventId) return 'unavailable';
       if (intent.canvasEvent && !validCanvas(intent.canvasEvent, eventId)) return 'unavailable';
     }
-    if (id === 'room/panel/workflow' && !showWorkflow) return 'unavailable';
+    if (id === 'room/panel/workflow' && !activeWorkflow()) return 'unavailable';
     if (id === 'room/panel/subagents') {
       if (!hasMindroomAgents) return 'unavailable';
       const scope = subagentConversation(threadId, classic);
@@ -189,9 +213,16 @@ export function useRoomDestinations({
         else if (eventId) loadCanvas(eventId, { ...intent, params: { ...target.params, eventId } });
         return;
       }
-      case 'room/panel/workflow':
-        showWorkflow?.();
+      case 'room/panel/workflow': {
+        const run = activeWorkflow();
+        if (run)
+          request(
+            'workflow',
+            () => openWorkflowRunPanel(store, roomId, run, threadId ?? null, true),
+            'presentation'
+          );
         return;
+      }
       default: {
         const panel = panelFor(id);
         if (panel?.present) request(panel.id, panel.present, 'presentation');
