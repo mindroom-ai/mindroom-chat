@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
@@ -36,7 +36,7 @@ import { coverNoticeSlotAtom, dialogNoticeSlotsAtom, pageNoticeSlotAtom } from '
 import { noticeCard } from '../ui/noticeSlots.css';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
-import { useDestinationDispatch, type DestinationDispatchEnvironment } from './destinationDispatch';
+import { useDestinationDispatch } from './destinationDispatch';
 
 function DestinationUnavailableNotice() {
   const { t } = useTranslation();
@@ -89,8 +89,8 @@ export function DestinationNavigatorProvider({
   const config = useClientConfig();
   const pluginConfig = usePluginClientConfig();
   const baseUrl = getOriginBaseUrl(config.hashRouter);
-  const environment = useMemo<DestinationDispatchEnvironment>(
-    () => ({
+  const navigator = useDestinationDispatch(
+    {
       platform: settings.nativeIOS
         ? 'ios'
         : settings.nativeAndroid
@@ -124,24 +124,9 @@ export function DestinationNavigatorProvider({
       baseUrl,
       waitingForSync: !serverSyncApplied,
       capabilitiesPending,
-    }),
-    [
-      action,
-      baseUrl,
-      capabilitiesPending,
-      config,
-      help,
-      location,
-      mx,
-      navigate,
-      pluginConfig,
-      roomPath,
-      serverSyncApplied,
-      sessionId,
-      settings,
-    ]
+    },
+    unsavedAnswers
   );
-  const navigator = useDestinationDispatch(environment, unsavedAnswers);
   const { openHref } = navigator;
   useLayoutEffect(
     () =>
