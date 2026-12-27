@@ -78,6 +78,10 @@ export const isColdDestinationPageState = (state: unknown): boolean =>
 export const isDestinationPageState = (state: unknown): boolean =>
   isDestinationReturnState(state) || isColdDestinationPageState(state);
 
+/** Restoring only the URL would lose the presentation state of this visit. */
+export const isDestinationPresentationState = (state: unknown): boolean =>
+  isRoomDestinationState(state) || isDestinationPageState(state);
+
 /**
  * The stack after the router moved to `entry` by `action`, which `openedFromOutside` says came
  * from outside the app.

@@ -96,7 +96,10 @@ describe('ClientLayout', () => {
       'a presented room thread',
       { pathname: ROOM_PATH, search: '?threadId=%24thread', state: ROOM_DESTINATION_STATE },
     ],
-    ['a shared Activity page', { pathname: '/activity/', state: DESTINATION_RETURN_STATE }],
+    [
+      'a shared Saved Activity page',
+      { pathname: '/activity/', search: '?tab=saved', state: DESTINATION_RETURN_STATE },
+    ],
   ] as const)('keeps the durable root restore path through %s', async (_label, entry) => {
     putSession({
       baseUrl: 'https://matrix.example.org',

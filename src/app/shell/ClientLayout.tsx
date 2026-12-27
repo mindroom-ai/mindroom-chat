@@ -2,7 +2,7 @@ import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } fr
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
+import { matchPath, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { bindRoomDestinationAlias } from '../navigation/destinationContext';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -10,6 +10,8 @@ import { rememberDirectoryViaServers } from '../matrix/directoryViaServers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { getActiveSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { resolveSessionRestorePath } from '../routes/sessionRouteRestore';
+import { isDestinationPresentationState } from '../routes/historyStack';
+import { UI_DESTINATION_PATH } from '../routes/paths';
 import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
 import { isBundledApp } from '../lib/nativeShell';
 import {
@@ -100,12 +102,24 @@ export function ClientLayout({
       return;
     }
     routeOpener = { key, sessionId };
+    if (isDestinationPresentationState(state) || matchPath(UI_DESTINATION_PATH, pathname)) return;
     // The Connections chooser belongs to this visit, but Back from the portal restores Chat.
     if (isConnectionsPath(pathname) && isConnectionsHandoff(pathname, search, isBundledApp()))
       return;
     const storedPathname = canonicalizeSessionPathname(mx, pathname);
     updateSessionLastPath(sessionId, `${storedPathname}${search}${hash}`);
-  }, [mx, sessionId, runtimePassThrough, restoringSession, pathname, search, hash, key, navigate]);
+  }, [
+    mx,
+    sessionId,
+    runtimePassThrough,
+    restoringSession,
+    pathname,
+    search,
+    hash,
+    key,
+    navigate,
+    state,
+  ]);
 
   useEffect(() => {
     if (!sessionId || !hasAlias) return undefined;
