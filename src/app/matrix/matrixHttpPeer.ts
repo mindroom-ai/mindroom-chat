@@ -279,6 +279,7 @@ export const discoverHttpPeer = async (
     if (!target.pinned && isUsableHttpPeer(mx, peer)) {
       const runtimes = verifiedRuntimes.get(mx) ?? new Map<string, VerifiedRuntime>();
       const existing = runtimes.get(runtime.id);
+      if (existing && existing.epoch !== response.epoch) existing.invalid = true;
       peer.verified = existing?.epoch === response.epoch ? existing : { epoch: response.epoch };
       runtimes.set(runtime.id, peer.verified);
       verifiedRuntimes.set(mx, runtimes);

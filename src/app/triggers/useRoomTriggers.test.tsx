@@ -39,6 +39,7 @@ const mocks = vi.hoisted(
 );
 
 vi.mock('../computer/useRoomMindroomServer', () => ({
+  useRoomRoutingRevision: () => undefined,
   useRoomMindroomServer: () => ({
     ...mocks.server,
     transport:

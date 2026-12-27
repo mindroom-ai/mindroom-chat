@@ -249,6 +249,33 @@ it('keeps an authenticated call target agent-scoped when its election has to be 
   expect(t.hellos.map(({ scope }) => scope)).toEqual(['room', 'agent']);
 });
 
+it('refreshes a pinned trigger mutation after a room hello observed a restart', async () => {
+  const t = setup();
+  const targetKey = matrixPeerKey(roomId, agent);
+  const path = `/api/rooms/${encodeURIComponent(roomId)}/triggers`;
+  await t.carrier.send('/api/client/triggers', { targetKey, background: true });
+  t.restart();
+  t.onHttp.mockImplementation((request) =>
+    t.reply(
+      request,
+      request.epoch === staleEpoch
+        ? P4_RESPONSE
+        : { v: 1, error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true } }
+    )
+  );
+  const list = await t.carrier.send(path);
+  expect(responseTargetKeys.get(list)).toBe(targetKey);
+  await expect(
+    t.carrier.send(`${path}/trigger`, { method: 'PATCH', targetKey: responseTargetKeys.get(list) })
+  ).resolves.toMatchObject({ status: 200 });
+  expect(t.hellos.map(({ scope }) => scope)).toEqual(['agent', 'room', 'agent']);
+  expect(t.requests).toMatchObject([
+    { method: 'GET', epoch: P2_RESPONSE.epoch },
+    { method: 'GET', epoch: staleEpoch },
+    { method: 'PATCH', epoch: staleEpoch },
+  ]);
+});
+
 it('does not dispatch a pinned write when the caller loses authority during encryption', async () => {
   const t = setup();
   const preflight = await t.carrier.send(getPath);

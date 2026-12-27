@@ -3,7 +3,7 @@ import { MindroomServerError } from '../lib/mindroomRequestError';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Room } from 'matrix-js-sdk';
 import type { MindroomTransport } from '../computer/mindroomTransport';
-import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
+import { useRoomMindroomServer, useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
   deleteRoomTrigger,
@@ -13,6 +13,7 @@ import {
   type RoomTriggerResult,
 } from './roomTriggersApi';
 import {
+  cachedMatrixRoomTriggers,
   clientTriggerServer,
   clientTriggersFailed,
   clientTriggersOptions,
@@ -36,6 +37,7 @@ export function useRoomTriggers(room: Room) {
   const joined = room.getMyMembership() === 'join';
   const enabled = joined && !pending && Boolean(transport);
   const direct = clientTriggerServer(mx, transport);
+  useRoomRoutingRevision(mx, enabled && transport?.hasMatrix === true && !direct);
   const unsupported = direct !== undefined && isClientTriggersUnsupported(direct.key);
   const clientOptions = clientTriggersOptions(mx, direct);
   const clientQuery = useQuery({
@@ -61,9 +63,9 @@ export function useRoomTriggers(room: Room) {
     // A hybrid room's interactive request may go to a different (direct) server.
     placeholderData:
       transport && !direct
-        ? queryClient.getQueryData<RoomTriggerResult | null>(
+        ? (queryClient.getQueryData<RoomTriggerResult | null>(
             sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
-          )
+          ) ?? cachedMatrixRoomTriggers(queryClient, mx, room))
         : undefined,
     queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });
