@@ -98,6 +98,7 @@ export const useSecondThread = ({
   mx,
   scope,
   main,
+  preserveMainPick = false,
   locationKey,
   enabled = true,
   retainDrafts = enabled,
@@ -105,6 +106,8 @@ export const useSecondThread = ({
   mx: MatrixClient;
   scope: SecondThreadScope;
   main?: ThreadDragData;
+  /** A destination visit can show the pick as main without consuming it. */
+  preserveMainPick?: boolean;
   locationKey: string;
   enabled?: boolean;
   retainDrafts?: boolean;
@@ -179,11 +182,11 @@ export const useSecondThread = ({
 
   useLayoutEffect(() => {
     if (!enabled || !picked) return;
-    if (invalid || (isMain && !inTransit)) close();
+    if (invalid || (isMain && !inTransit && !preserveMainPick)) close();
     else if ((picked.focus && verified) || (picked.movingFrom !== undefined && !inTransit)) {
       update({ thread: picked.thread });
     }
-  }, [close, enabled, inTransit, invalid, isMain, picked, update, verified]);
+  }, [close, enabled, inTransit, invalid, isMain, picked, preserveMainPick, update, verified]);
 
   useLayoutEffect(() => {
     if (enabled && !invalid && !isMain && verified && sourceRoomId && rootId) {

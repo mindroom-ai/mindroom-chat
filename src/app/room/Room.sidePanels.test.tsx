@@ -1498,22 +1498,19 @@ describe('the side panels of a room', () => {
     return null;
   }
 
-  it.each([false, true])(
-    'restores an opensOverMembers plugin with the right Members preference (destination: %s)',
-    async (destination) => {
-      signIn();
-      const saved = '{"id":"notes/sketch","request":"kept"}';
-      localStorage.setItem(rememberedPanelKey, saved);
-      store.set(membersOpenAtom, true);
-      state.inView = <RoomControls />;
-      if (destination) state.routeState = { roomDestination: true };
+  it('restores an opensOverMembers plugin on a destination visit without saving a Members close', async () => {
+    signIn();
+    const saved = '{"id":"notes/sketch","request":"kept"}';
+    localStorage.setItem(rememberedPanelKey, saved);
+    store.set(membersOpenAtom, true);
+    state.inView = <RoomControls />;
+    state.routeState = { roomDestination: true };
 
-      await renderRoom();
-      expect(roomControls?.showsRequest('notes/sketch', 'kept')).toBe(true);
-      expect(store.get(membersOpenAtom)).toBe(destination);
-      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
-    }
-  );
+    await renderRoom();
+    expect(roomControls?.showsRequest('notes/sketch', 'kept')).toBe(true);
+    expect(store.get(membersOpenAtom)).toBe(true);
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+  });
 
   it('lets an ordinary root card open over Members and save its request', async () => {
     signIn();

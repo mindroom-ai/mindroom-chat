@@ -450,6 +450,7 @@ function RoomContent() {
     mx: client,
     scope: overviewOrigin ?? { kind: 'room', roomId },
     main,
+    preserveMainPick: entryRoomDestination,
     locationKey: entryKey,
     enabled: !mobile && !panePaused,
     retainDrafts: !panePaused,
@@ -560,7 +561,10 @@ function RoomContent() {
       subagents.open ||
       workflowPanel.open ||
       attachmentsOpen,
-    { beside: membersShown && !membersOverPage, dismiss: () => presentMembers(false) }
+    {
+      beside: membersShown && !membersOverPage,
+      dismiss: () => (entryRoomDestination ? presentMembers(false) : chooseMembers(false)),
+    }
   );
 
   // The call side panel, while the call view does not float: a floating window is no side panel,
@@ -690,8 +694,7 @@ function RoomContent() {
       destination: { id: 'room/panel/subagents' },
       open: subagents.open,
       close: subagents.close,
-      // Open in the store (navigation/subagentsPanel.ts), which a sub-agent job in the jobs bar
-      // sets too; the room then makes room for it (below).
+      // A sub-agent job writes the same store directly and arbitrates through the listener below.
       show: subagents.show,
       present: subagents.show,
       label: t('mindroomUi.subagents.title'),
@@ -996,6 +999,7 @@ function RoomContent() {
     pluginRequest: pluginPanel?.request,
     dismissPluginPanel,
     threadId,
+    entryRoomDestination,
     mobile,
     pluginPanels,
     dock,
@@ -1077,6 +1081,7 @@ function RoomContent() {
   }, [openPluginPanel, roomId, store]);
   // It takes a new identity whenever the room shows another thread, so a renderer's effect that
   // depends on it asks again, also in a card that stays mounted as its thread opens.
+  // On a destination visit the root card must not choose a panel or save its request.
   const openPluginPanelBesideThread = useCallback<PluginPanelControls['openBesideThread']>(
     (id, besideThread, panelRequest) => {
       const {
@@ -1090,6 +1095,7 @@ function RoomContent() {
       if (
         !alive() ||
         now.current.roomId !== roomId ||
+        now.current.entryRoomDestination ||
         threadNow !== threadId ||
         besideThread !== threadId ||
         (called?.roomId === roomId && called.threadId === besideThread) ||
@@ -1111,7 +1117,7 @@ function RoomContent() {
       // Shown already, folded or filling the room, it stays so.
       if (shownNow === id) showPluginPanel(panel, panelRequest);
       else if (shownNow === undefined || (shownNow === 'members' && panel.opensOverMembers)) {
-        request(id, () => showPluginPanel(panel, panelRequest), 'presentation');
+        request(id, () => showPluginPanel(panel, panelRequest));
       }
     },
     [alive, now, request, roomId, showPluginPanel, store, threadId]

@@ -15,7 +15,7 @@ import {
 } from '../navigation/destinationContext';
 import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { openRoomDestinationDialog } from '../navigation/roomDestinationDialogs';
-import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { workflowRunPanelAtom } from '../navigation/workflowPanel';
 import { agentRoomState } from '../matrix/protocol/agentRoomState';
 import {
   isPassiveService,
@@ -218,7 +218,13 @@ export function useRoomDestinations({
         if (run)
           request(
             'workflow',
-            () => openWorkflowRunPanel(store, roomId, run, threadId ?? null, true),
+            () =>
+              store.set(workflowRunPanelAtom, {
+                roomId,
+                run,
+                threadId: threadId ?? null,
+                arbitrated: true,
+              }),
             'presentation'
           );
         return;

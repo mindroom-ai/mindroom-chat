@@ -27,7 +27,7 @@ const parse = (stored: string | null): unknown => {
  * `remember`s stays open in its room for the signed-in account until it closes there: it opens again
  * when its room shows, unless another of the room's panels is open then (`othersOpen`), or the
  * members list beside the conversation (`members.beside`) and the panel has no `opensOverMembers`.
- * One that does takes the list's place without changing the saved Members preference.
+ * One that does takes the list's place via the room's Members dismissal callback.
  * Shared destinations use `present` and `displace`, and `dismiss` also leaves the remembered panel
  * alone when the displayed panel was only presented.
  */

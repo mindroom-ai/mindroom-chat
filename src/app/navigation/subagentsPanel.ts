@@ -23,14 +23,12 @@ export const openSubagentsPanel = (
   store: Store,
   roomId: string,
   threadId?: string | null,
-  run?: string,
-  arbitrated?: true
+  run?: string
 ): void =>
   store.set(subagentsPanelAtom, {
     roomId,
     ...(threadId === undefined ? {} : { threadId }),
     ...(run === undefined ? {} : { run }),
-    ...(arbitrated && { arbitrated }),
   });
 
 /**
@@ -55,7 +53,7 @@ export const useSubagentsPanel = (roomId: string) => {
   const store = useStore();
   const open = useAtomValue(subagentsPanelAtom)?.roomId === roomId;
   const show = useCallback(
-    () => openSubagentsPanel(store, roomId, undefined, undefined, true),
+    () => store.set(subagentsPanelAtom, { roomId, arbitrated: true }),
     [roomId, store]
   );
   const close = useCallback(() => closeSubagentsPanel(store, roomId), [roomId, store]);

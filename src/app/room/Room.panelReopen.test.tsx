@@ -13,7 +13,7 @@ import { importBeforeTests } from '../../test/utils/importBeforeTests';
 
 // A plugin's side panel that remembers it is open, as its room shows again (after a reload, or a
 // switch to another room and back) while the members list is open beside the conversation: one
-// with `opensOverMembers` opens again in the list's place without changing saved Members;
+// with `opensOverMembers` opens again in the list's place and closes the list, as its toggle would;
 // one without stays closed behind the list.
 
 const { mx, room, state } = vi.hoisted(() => ({
@@ -203,18 +203,15 @@ describe("a remembered plugin's side panel and the members list", () => {
     vi.restoreAllMocks();
   });
 
-  it('opens one with opensOverMembers again after a reload in place of the members beside the conversation, without saving a close', async () => {
+  it('opens one with opensOverMembers again after a reload in place of the members beside the conversation, which close', async () => {
     await rememberOpen('over');
     store.set(membersOpenAtom, true);
-    const showRoom = await renderRoom();
+    await renderRoom();
     expect(region('Over')).not.toBeNull();
-    expect(store.get(membersOpenAtom)).toBe(true);
-    // Dismissing the plugin does not bring Members back on this visit.
+    expect(store.get(membersOpenAtom)).toBe(false);
+    // Closed, it leaves no members behind it.
     await act(async () => screen.getByRole('button', { name: 'Close Over' }).click());
     expect(membersShown()).toBe(false);
-    await showRoom(OTHER_ROOM);
-    await showRoom(room.roomId);
-    expect(membersShown()).toBe(true);
   });
 
   it('opens one with opensOverMembers again as its room shows after another, where the members opened, and the members take its place again from their toggle', async () => {
@@ -226,7 +223,7 @@ describe("a remembered plugin's side panel and the members list", () => {
 
     await showRoom(room.roomId);
     expect(region('Over')).not.toBeNull();
-    expect(store.get(membersOpenAtom)).toBe(true);
+    expect(store.get(membersOpenAtom)).toBe(false);
 
     await toggle('members');
     expect(region('Over')).toBeNull();
@@ -279,4 +276,15 @@ describe("a remembered plugin's side panel and the members list", () => {
       expect(store.get(membersOpenAtom)).toBe(true);
     }
   );
+
+  it('closes the members only as it opens again: opened elsewhere afterwards, they stay open behind it', async () => {
+    await rememberOpen('over');
+    store.set(membersOpenAtom, true);
+    await renderRoom();
+    expect(store.get(membersOpenAtom)).toBe(false);
+    // As the setting changes in another tab.
+    await act(async () => store.set(membersOpenAtom, true));
+    expect(region('Over')).not.toBeNull();
+    expect(store.get(membersOpenAtom)).toBe(true);
+  });
 });
