@@ -30,7 +30,6 @@ export const clearRecallSettings = (session: string) => {
   const storageKey = recallSettingsKey(session);
   try {
     localStorage.removeItem(storageKey);
-    localStorage.removeItem(recallNoticeKey(session));
   } catch {
     /* Storage may be unavailable during logout. */
   }

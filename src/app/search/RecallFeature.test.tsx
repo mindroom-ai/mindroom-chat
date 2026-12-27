@@ -47,7 +47,7 @@ import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { parseRecallQuery, RecallIndex } from './recallIndex';
-import { getRecallSettings, setRecallSettings } from './recallSettings';
+import { getRecallSettings, recallUnchosen, setRecallSettings } from './recallSettings';
 import { clearRecallSettings, recallNoticeKey, recallSettingsKey } from './recallSettingsStorage';
 import { createRecallWorker } from './recallWorkerClient';
 import type { RecallWorkInput } from './recall.worker';
@@ -409,6 +409,7 @@ it.each(['same tab', 'record first', 'clear all'] as const)(
   }
 );
 
+const placeholder = '{"mode":"keywords","unchosen":true}';
 const origin = 'https://words.example.test:8443';
 const otherOrigin = 'https://second.example.test';
 const siteConfig = { mindroom: { computers: { apiUrl: origin, trustedApiUrls: [otherOrigin] } } };
@@ -427,13 +428,14 @@ const meaningFixture = (scenario?: {
   deferQuery?: Promise<void>;
   preference?: string;
   startFromCache?: boolean;
-  unbound?: boolean;
+  binding?: 'absent' | 'unreachable';
   disabled?: boolean;
   rooms?: { count: number; prefix: string };
 }) => {
   let authority = scenario?.authority ?? siteConfig;
   let signature = 'sample-v1';
   let disabled = scenario?.disabled;
+  let unreachable = scenario?.binding === 'unreachable';
   const requests: { url: URL; texts?: string[]; pin?: string }[] = [];
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const wire = vi.fn<typeof fetch>(async (input, init) => {
@@ -442,11 +444,13 @@ const meaningFixture = (scenario?: {
       ? (JSON.parse(String(init.body)) as { texts?: string[]; expectedSignature?: string })
       : undefined;
     requests.push({ url, texts: body?.texts, pin: body?.expectedSignature });
-    if (url.pathname.endsWith('/versions'))
+    if (url.pathname.endsWith('/versions')) {
+      if (unreachable) throw new TypeError('Homeserver unreachable');
       return Response.json({
         versions: [],
-        unstable_features: { 'io.mindroom.openid_audience': !scenario?.unbound },
+        unstable_features: { 'io.mindroom.openid_audience': scenario?.binding !== 'absent' },
       });
+    }
     if (url.pathname.endsWith('client-sessions'))
       return Response.json({ session_token: 'test-token', expires_at: Date.now() / 1000 + 600 });
     if (url.pathname.endsWith('/status')) {
@@ -548,6 +552,9 @@ const meaningFixture = (scenario?: {
     requests,
     query,
     mount,
+    restoreBinding: () => {
+      unreachable = false;
+    },
     enable: () => {
       disabled = false;
     },
@@ -636,7 +643,7 @@ it('probes once on the named origin using at most three eligible rooms after 403
       .map(({ url }) => url.searchParams.get('room_id'));
   const rooms = [null, '!match1:example.test', '!match2:example.test', '!match3:example.test'];
   expect(statuses()).toEqual(rooms);
-  expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
+  expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBe(placeholder);
   fixture.drift();
   await act(async () => {
     expect(await fixture.query('Invented question')).toBeUndefined();
@@ -976,35 +983,44 @@ it('keeps one tap in progress across closing and reopening Find anything', async
   expect(getRecallSettings(fixture.sessionId).mode).toBe('meaning');
 });
 
-it.each(['automatic', 'tap'] as const)(
-  'rejects room fallback during %s on a homeserver without OpenID binding',
-  async (mode) => {
-    const tap = mode === 'tap';
-    const fixture = meaningFixture({
-      authority: tap ? 'unavailable' : siteConfig,
-      displayed: siteConfig,
-      notice: tap,
-      hint: tap,
-      preference: origin,
-      denyInstance: true,
-      unbound: true,
-    });
-    if (tap) fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
-    await act(async () => undefined);
-    expect(statusRequests(fixture).map(({ url }) => url.searchParams.get('room_id'))).toEqual([
-      null,
-    ]);
-    expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
-    expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
-    expect(getRecallSettings(fixture.sessionId).mode).toBe('keywords');
-    if (tap) expect(unavailable()).not.toBeNull();
-    else expect(fixture.result.current?.meaning?.status().state).toBe('unavailable');
-    const decisions = fixture.requests.filter(({ url }) =>
-      /\/(status|versions)$/.test(url.pathname)
+it.each([
+  ['automatic', 'absent'],
+  ['tap', 'absent'],
+  ['automatic', 'unreachable'],
+  ['tap', 'unreachable'],
+] as const)('rejects room fallback during %s when binding is %s', async (mode, binding) => {
+  const tap = mode === 'tap';
+  const fixture = meaningFixture({
+    authority: tap ? 'unavailable' : siteConfig,
+    displayed: siteConfig,
+    notice: tap,
+    hint: tap,
+    preference: origin,
+    denyInstance: true,
+    binding,
+  });
+  if (tap) fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
+  await act(async () => undefined);
+  expect(statusRequests(fixture).map(({ url }) => url.searchParams.get('room_id'))).toEqual([null]);
+  expect(fixture.requests.some(({ texts }) => texts)).toBe(false);
+  if (tap) expect(unavailable()).not.toBeNull();
+  expect(recallUnchosen(fixture.sessionId)).toBe(true);
+  if (!tap)
+    expect(fixture.result.current?.meaning?.status().state).toBe(
+      binding === 'unreachable' ? 'paused' : 'unavailable'
     );
-    expect(decisions.map(({ url }) => url.origin)).toEqual([origin, fixture.login.baseUrl]);
+  const decisions = fixture.requests.filter(({ url }) => /\/(status|versions)$/.test(url.pathname));
+  expect(decisions.map(({ url }) => url.origin)).toEqual([origin, fixture.login.baseUrl]);
+  if (!tap && binding === 'unreachable') {
+    fixture.restoreBinding();
+    await waitFor(() => expect(fixture.result.current?.meaning?.status().ready).toBe(true), {
+      timeout: 4000,
+    });
+    expect(statusRequests(fixture).at(-1)?.url.searchParams.get('room_id')).toBe(
+      '!match3:example.test'
+    );
   }
-);
+});
 
 it('rechecks the MindRoom model when Settings approves it after testing', async () => {
   const fixture = meaningFixture({ settings: true, stored: '{"mode":"keywords"}' });
@@ -1032,7 +1048,7 @@ it('does not offer a discovered server when the homeserver does not bind sign-in
     authority: 'unavailable',
     notice: true,
     hint: true,
-    unbound: true,
+    binding: 'absent',
   });
   await act(async () => undefined);
   expect(turnOn()).toBeNull();
@@ -1208,60 +1224,125 @@ it('shows meaning coverage only once automatic meaning search works', async () =
   expect(screen.getByText(/Meaning-search chunks/)).toBeDefined();
 });
 
-it('turns automatic meaning off persistently from Find anything', async () => {
-  const fixture = meaningFixture({ notice: true });
-  fireEvent.click(await screen.findByRole('button', { name: 'Turn off meaning search' }));
-  const stored = localStorage.getItem(recallSettingsKey(fixture.sessionId));
-  expect(stored).toBe('{"mode":"keywords"}');
-  fixture.cleanup();
-  const reload = meaningFixture({ stored: stored ?? undefined });
-  await act(async () => undefined);
-  expect(reload.result.current?.history).toBeDefined();
-  expect(reload.requests).toEqual([]);
-});
+const fillLocalStorage = () => {
+  const key = 'fixture-fill';
+  const used = Object.keys(localStorage).reduce(
+    (sum, item) => sum + item.length + localStorage.getItem(item)!.length,
+    0
+  );
+  const fill = 'x'.repeat(5_000_000 - used - key.length);
+  localStorage.setItem(key, fill);
+  expect(() => localStorage.setItem(key, `${fill}x`)).toThrow(/quota/i);
+  return () => localStorage.removeItem(key);
+};
 
-it.each(['first start', 'reload after a refused opt-out'] as const)(
-  'keeps Keywords when storage will not accept a new key: %s',
-  async (start) => {
-    const fresh = start === 'first start';
-    const fixture = meaningFixture({ notice: true, startFromCache: fresh });
-    const key = recallSettingsKey(fixture.sessionId);
-    const turnOff = fresh
-      ? undefined
-      : await screen.findByRole('button', { name: 'Turn off meaning search' });
-    const original = Storage.prototype.setItem;
-    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
-      this: Storage,
-      item,
-      value
-    ) {
-      if (this.getItem(item) === null) throw new DOMException('Storage full', 'QuotaExceededError');
-      original.call(this, item, value);
-    });
+it.each([
+  ['Turn off meaning search', 'keywords'],
+  ['Keywords', 'keywords'],
+  ['Off', 'off'],
+] as const)(
+  'keeps %s across reload after choosing it at the storage quota',
+  async (label, mode) => {
+    const fixture = meaningFixture({ notice: true, settings: true });
+    await fixture.ready();
+    const release = fillLocalStorage();
     try {
-      if (turnOff) {
-        fireEvent.click(turnOff);
-        expect(unavailable()).not.toBeNull();
-        expect(localStorage.getItem(key)).toBeNull();
-        fixture.cleanup(false);
-        // No preference persisted, and a new page has no in-memory refusal.
-        clearRecallSettings(fixture.sessionId);
-      }
-      fixture.requests.length = 0;
-      const view = fresh ? fixture : fixture.mount();
-      if (fresh) await act(async () => goLive(view.mx));
-      else await act(async () => undefined);
-      expect(fixture.requests).toEqual([]);
-      expect(view.result.current?.history).toBeDefined();
-      expect(view.result.current?.meaning).toBeUndefined();
-      expect(getRecallSettings(view.sessionId).mode).toBe('keywords');
-      expect(localStorage.getItem(key)).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: label }));
     } finally {
-      full.mockRestore();
+      release();
     }
+    fixture.cleanup(false);
+    const key = recallSettingsKey(fixture.sessionId);
+    // A new page does not retain a purely in-memory choice.
+    if (localStorage.getItem(key) === null) clearRecallSettings(fixture.sessionId);
+    fixture.requests.length = 0;
+    const reload = fixture.mount();
+    await act(async () => undefined);
+    expect(fixture.requests).toEqual([]);
+    expect(localStorage.getItem(key)).toBe(JSON.stringify({ mode }));
+    expect(getRecallSettings(reload.sessionId)).toEqual({ mode });
   }
 );
+
+it('keeps working Keywords when the reservation cannot be written at startup', async () => {
+  const fixture = meaningFixture({
+    startFromCache: true,
+    notice: true,
+    rooms: { count: 1, prefix: 'full' },
+  });
+  const { result, sessionId, mx } = fixture;
+  await act(async () => {
+    expect(
+      (await saveInventedHistory(sessionId, mx.getRooms().slice(0, 1), 1)).every(Boolean)
+    ).toBe(true);
+  });
+  const release = fillLocalStorage();
+  try {
+    await act(async () => goLive(mx));
+    expect(fixture.requests).toEqual([]);
+    expect(localStorage.getItem(recallSettingsKey(sessionId))).toBeNull();
+    expect(result.current?.meaning).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+    await waitFor(async () =>
+      expect(
+        (
+          await result.current?.history.worker.send({
+            action: 'search',
+            query: parseRecallQuery('Invented'),
+            titlesOnly: false,
+          })
+        )?.ranks
+      ).toHaveLength(1)
+    );
+  } finally {
+    release();
+  }
+});
+
+it.each(['named', 'unnamed', 'one-tap offer'] as const)(
+  'treats the placeholder as unchosen on reload with %s authority',
+  async (config) => {
+    const hint = config === 'one-tap offer';
+    const fixture = meaningFixture({
+      stored: placeholder,
+      authority: hint ? 'unavailable' : config === 'named' ? siteConfig : {},
+      displayed: hint ? { mindroom: { computers: { trustedApiUrls: [otherOrigin] } } } : siteConfig,
+      notice: hint,
+      hint,
+    });
+    expect(recallUnchosen(fixture.sessionId)).toBe(true);
+    if (config === 'named') await fixture.ready();
+    else {
+      if (hint) expect(await screen.findByRole('button', { name: 'Turn on' })).toBeDefined();
+      await act(async () => undefined);
+      expect(fixture.result.current?.meaning).toBeUndefined();
+      expect(statusRequests(fixture)).toEqual([]);
+    }
+    expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBe(placeholder);
+  }
+);
+
+it('ignores a reservation in another tab but stops for that tab’s Keywords choice', async () => {
+  const fixture = meaningFixture({ startFromCache: true, notice: true });
+  const key = recallSettingsKey(fixture.sessionId);
+  const unchosen = getRecallSettings(fixture.sessionId);
+  act(() => {
+    localStorage.setItem(key, placeholder);
+    notifyStorage(key);
+    goLive(fixture.mx);
+  });
+  expect(getRecallSettings(fixture.sessionId)).toBe(unchosen);
+  await fixture.ready();
+  const count = fixture.requests.length;
+  await act(async () => {
+    localStorage.setItem(key, '{"mode":"keywords"}');
+    notifyStorage(key);
+    expect(await fixture.query('Do not send after the choice in another tab')).toBeUndefined();
+  });
+  expect(fixture.requests).toHaveLength(count);
+  expect(fixture.result.current?.meaning).toBeUndefined();
+  expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+});
 
 const refuseRecallWrite = (session: string) => {
   const original = Storage.prototype.setItem;
@@ -1276,95 +1357,68 @@ const refuseRecallWrite = (session: string) => {
   });
 };
 
-it.each(['Keywords', 'Off'])(
-  'honors %s from Settings before live sync even if the write is refused',
-  async (choice) => {
-    const fixture = meaningFixture({ startFromCache: true, settings: true });
-    const { readKeys } = await seedRecallVector(fixture.sessionId);
-    expect(fixture.requests).toEqual([]);
-    const refused = refuseRecallWrite(fixture.sessionId);
+it.each(['at quota', 'all writes refused'] as const)(
+  'revokes a changed model and keeps Dismiss with storage %s',
+  async (storage) => {
+    const approval = {
+      kind: 'mindroom',
+      signature: 'sample-v1',
+      destination: origin,
+      dimensions: 2,
+      tags: [],
+      model: 'sample-v1',
+      provider: 'sample',
+    };
+    const fixture = meaningFixture({
+      stored: JSON.stringify({ mode: 'meaning', approval }),
+      authority: 'unavailable',
+    });
+    const { sessionId } = fixture;
+    localStorage.setItem(recallNoticeKey(sessionId), '1');
+    await fixture.ready();
+    const release = storage === 'at quota' ? fillLocalStorage() : undefined;
+    const refused = storage === 'all writes refused' ? refuseRecallWrite(sessionId) : undefined;
     try {
-      fireEvent.click(screen.getByRole('button', { name: choice }));
-      await act(async () => goLive(fixture.mx));
-      expect(fixture.requests).toEqual([]);
-      expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
-      expect(screen.getByRole('button', { name: choice }).getAttribute('aria-pressed')).toBe(
-        'true'
-      );
-      expect(screen.getByRole('alert').textContent).toBe('History search limited on this device.');
-      await waitFor(async () => expect(await readKeys()).toEqual([]));
+      fixture.drift();
+      await act(async () => {
+        expect(await fixture.query('Sent before the change is known')).toBeUndefined();
+      });
+      const expected = storage === 'at quota' ? '{"mode":"keywords","review":true}' : null;
+      expect(localStorage.getItem(recallSettingsKey(sessionId))).toBe(expected);
+      expect(recallUnchosen(sessionId)).toBe(expected === null);
+      expect(localStorage.getItem(recallNoticeKey(sessionId))).toBe('1');
+      expect(fixture.result.current?.meaning).toBeUndefined();
     } finally {
-      refused.mockRestore();
-      act(() => clearRecallSettings(fixture.sessionId));
-      fixture.cleanup();
+      refused?.mockRestore();
+      release?.();
+      fixture.cleanup(false);
+      clearRecallSettings(sessionId);
     }
   }
 );
 
-it('asks for a review after a model change even if the write is refused', async () => {
-  const approval = {
-    kind: 'mindroom',
-    signature: 'sample-v1',
-    destination: origin,
-    dimensions: 2,
-    tags: [],
-    model: 'sample-v1',
-    provider: 'sample',
-  };
-  const fixture = meaningFixture({ stored: JSON.stringify({ mode: 'meaning', approval }) });
-  localStorage.setItem(recallNoticeKey(fixture.sessionId), 'true');
-  await fixture.ready();
-  const refused = refuseRecallWrite(fixture.sessionId);
-  try {
-    fixture.drift();
-    await act(async () => {
-      expect(await fixture.query('Sent before the change is known')).toBeUndefined();
-    });
-    const count = fixture.requests.length;
-    fixture.setHistory(false);
-    fixture.setHistory(true);
-    await act(async () => undefined);
-    expect(getRecallSettings(fixture.sessionId)).toEqual({ mode: 'keywords', review: true });
-    expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBeNull();
-    expect(localStorage.getItem(recallNoticeKey(fixture.sessionId))).toBe('true');
-    expect(fixture.requests).toHaveLength(count);
-  } finally {
-    refused.mockRestore();
-    act(() => clearRecallSettings(fixture.sessionId));
-  }
-});
-
-it('honors a refused palette opt-out across a runtime restart but resets on logout', async () => {
+it('stops automatic sending in this page if the palette opt-out cannot be written in place', async () => {
   const fixture = meaningFixture({ notice: true });
   const turnOff = await screen.findByRole('button', { name: 'Turn off meaning search' });
-  const runtime = fixture.result.current;
   const count = fixture.requests.length;
+  const meaning = fixture.result.current!.meaning!;
   const refused = refuseRecallWrite(fixture.sessionId);
   try {
     await act(async () => {
-      fireEvent.click(turnOff);
-      expect(await fixture.query('Do not send after opting out')).toBeUndefined();
+      turnOff.click();
+      expect(meaning.status().ready).toBe(false);
+      expect(
+        await meaning.query('Do not send after opting out', new AbortController().signal)
+      ).toBeUndefined();
     });
-    expect(unavailable()).not.toBeNull();
-    fixture.setHistory(false);
-    expect(fixture.result.current).toBeUndefined();
-    fixture.setHistory(true);
-    await act(async () => undefined);
-    expect(fixture.result.current).toBeDefined();
-    expect(fixture.result.current).not.toBe(runtime);
     expect(fixture.requests).toHaveLength(count);
-    expect(screen.queryByRole('button', { name: 'Turn off meaning search' })).toBeNull();
+    expect(fixture.result.current?.meaning).toBeUndefined();
+    expect(unavailable()).not.toBeNull();
+    fixture.setOpen(false);
+    fixture.setOpen(true);
+    expect(unavailable()).not.toBeNull();
+    expect(localStorage.getItem(recallSettingsKey(fixture.sessionId))).toBe(placeholder);
   } finally {
     refused.mockRestore();
-    act(() => {
-      markClientDeactivated(fixture.mx);
-      removeSession(fixture.sessionId);
-      clearRecallSettings(fixture.sessionId);
-    });
-    fixture.cleanup(false);
   }
-  const login = meaningFixture();
-  await login.ready();
-  expect(login.sessionId).toBe(fixture.sessionId);
-  expect(statusRequests(login)).toHaveLength(1);
 });

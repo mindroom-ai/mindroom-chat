@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { createSessionId, getSessionScopedStorageKey } from '../matrix/session/sessions';
-import * as safeStorage from '../lib/safeLocalStorage';
+import { createSessionId } from '../matrix/session/sessions';
 import { isRecord } from '../lib/isRecord';
 import { validDimensions } from './recallProvider';
 import {
@@ -15,6 +14,7 @@ export type { RecallApproval, RecallSettingsValue } from './recallSettingsStorag
 const OFF: RecallSettingsValue = { mode: 'off' };
 const KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
 const DEFAULT_KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
+const UNCHOSEN = JSON.stringify({ mode: 'keywords', unchosen: true });
 const NEEDS_REVIEW: RecallSettingsValue = { mode: 'keywords', review: true };
 export const recallSessionId = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -23,7 +23,7 @@ export const recallSessionId = (mx: MatrixClient) => {
 };
 
 const parse = (raw: string | null): RecallSettingsValue => {
-  if (raw === null) return DEFAULT_KEYWORDS;
+  if (raw === null || raw === UNCHOSEN) return DEFAULT_KEYWORDS;
   try {
     const input: unknown = JSON.parse(raw);
     if (!isRecord(input)) return OFF;
@@ -92,26 +92,23 @@ const parse = (raw: string | null): RecallSettingsValue => {
 };
 
 const values = new Map<string, { raw: string | null; value: RecallSettingsValue }>();
-const refused = new Map<string, Exclude<RecallSettingsValue, { mode: 'meaning' }>>();
 const listeners = new Map<string, Set<() => void>>();
 const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
 const onStorage = (event: StorageEvent) => {
   if (event.storageArea && event.storageArea !== localStorage) return;
   // The latest raw value may match the old value after a revoke and reapproval.
   // Retire the old approval identity once, before any subscriber reads the new snapshot.
-  // A choice made in another tab is newer than one refused here.
   if (event.key === null) {
     values.clear();
-    refused.clear();
     listeners.forEach((_, storageKey) => publish(storageKey));
   } else {
     values.delete(event.key);
-    refused.delete(event.key);
     publish(event.key);
   }
 };
 
-const readRecallSettingsCached = (storageKey: string): RecallSettingsValue => {
+const readRecallSettingsCached = (session: string): RecallSettingsValue => {
+  const storageKey = recallSettingsKey(session);
   const raw = localStorage.getItem(storageKey);
   const old = values.get(storageKey);
   if (old?.raw === raw) return old.value;
@@ -122,21 +119,14 @@ const readRecallSettingsCached = (storageKey: string): RecallSettingsValue => {
 
 export const setRecallSettings = (session: string, value: RecallSettingsValue) => {
   const storageKey = recallSettingsKey(session);
-  if (value.mode !== 'meaning')
-    refused.set(storageKey, value === DEFAULT_KEYWORDS ? KEYWORDS : value);
-  try {
-    const raw = JSON.stringify(value);
-    localStorage.setItem(storageKey, raw);
-    refused.delete(storageKey);
-    values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
-  } finally {
-    publish(storageKey);
-  }
+  const raw = JSON.stringify(value);
+  localStorage.setItem(storageKey, raw);
+  values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
+  publish(storageKey);
 };
 
 setRecallSettingsClearListener((storageKey) => {
   values.delete(storageKey);
-  refused.delete(storageKey);
   publish(storageKey);
 });
 
@@ -158,20 +148,24 @@ export const subscribeRecallSettings = (session: string | undefined, notify: () 
 };
 
 export function getRecallSettings(session?: string): RecallSettingsValue {
+  if (!session) return OFF;
   try {
-    const key = session && recallSettingsKey(session);
-    return key ? (refused.get(key) ?? readRecallSettingsCached(key)) : OFF;
+    return readRecallSettingsCached(session);
   } catch {
     return OFF;
   }
 }
 export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
 
-export const canStoreOptOut = (session: string) => {
-  const storage = safeStorage.getSafeLocalStorage();
-  const key = getSessionScopedStorageKey(session, 'history-search-write-check-v1');
-  const written = safeStorage.setStorageItemSafe(storage, key, JSON.stringify(KEYWORDS));
-  return written && safeStorage.removeStorageItemSafe(storage, key);
+export const reserveRecallOptOut = (session: string) => {
+  try {
+    const key = recallSettingsKey(session);
+    const raw = localStorage.getItem(key);
+    if (raw === null) localStorage.setItem(key, UNCHOSEN);
+    return raw === null || raw === UNCHOSEN;
+  } catch {
+    return false;
+  }
 };
 
 export const useRecallSettings = (session?: string) =>

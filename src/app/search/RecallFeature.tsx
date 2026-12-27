@@ -12,16 +12,15 @@ import { purgeRecallVectors } from '../event-store/cache/eventRepository';
 import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
-  canStoreOptOut,
   getRecallSettings,
   recallSessionId,
   recallUnchosen,
+  reserveRecallOptOut,
   setRecallSettings,
   useRecallSettings,
   type RecallApproval,
 } from './recallSettings';
-import { getSafeLocalStorage, removeStorageItemSafe } from '../lib/safeLocalStorage';
-import { recallSettingsKey } from './recallSettingsStorage';
+import { clearRecallSettings } from './recallSettingsStorage';
 import { customRecallCandidate } from './recallDirect';
 import { startRecallConnection } from './recallConnection';
 import { recallRoomAdmission } from './recallServer';
@@ -68,7 +67,7 @@ export const rememberRecallProvider = (
   approval: RecallApproval,
   provider: RecallProvider
 ) => {
-  if (approval.kind === 'custom') approved.set(mx, { approval, provider });
+  approved.set(mx, { approval, provider });
 };
 export const retainedRecallProvider = (mx: MatrixClient, approval: RecallApproval) => {
   const verified = approved.get(mx);
@@ -122,11 +121,11 @@ function useRecallMeaning(
   const waiting = pending || (!!roomAdmission && route && bound === undefined);
   useRoomRoutingRevision(mx, !!roomAdmission);
   useEffect(() => {
-    if (!runtime || !session || !target) return;
+    if (!runtime || !session || !target || !hasRecallLogin(mx, session)) return;
     const automatic = typeof target === 'string';
     const origin = automatic ? target : target.destination;
     if (automatic) {
-      if (runtime.checking || (runtime.automatic === undefined && !canStoreOptOut(session))) return;
+      if (runtime.checking || (route && !reserveRecallOptOut(session))) return;
       runtime.automatic = origin;
     }
     const controller = new AbortController();
@@ -135,6 +134,7 @@ function useRecallMeaning(
     let room = admit(mx, pin);
     const authorize = () => {
       if (signal.aborted || !hasRecallLogin(mx, session) || (room && !room.current())) return false;
+      if (automatic && runtime.failedChoice) return false;
       if ((automatic || target.kind === 'mindroom') && !recallRouteCurrent(mx, origin))
         return false;
       if (automatic) return recallUnchosen(session) && !!siteRecallOrigins()?.has(origin);
@@ -151,8 +151,7 @@ function useRecallMeaning(
       try {
         setRecallSettings(session, { mode: 'keywords', review: true });
       } catch {
-        // The review holds in this page; the next one must not find the old approval.
-        removeStorageItemSafe(getSafeLocalStorage(), recallSettingsKey(session));
+        clearRecallSettings(session);
       }
     };
     let connection: ReturnType<typeof startRecallConnection> | undefined;
@@ -269,7 +268,7 @@ export function RecallFeature() {
     else previousApproval.delete(mx);
   }, [approval, mx, runtime, session, settings, unchosen]);
   const candidate = sync === 'live' ? origins.find((url) => named?.has(url)) : undefined;
-  const automatic = unchosen && !runtime?.checking ? (runtime?.automatic ?? candidate) : undefined;
+  const automatic = auto && !runtime?.checking ? (runtime?.automatic ?? candidate) : undefined;
   const routed =
     approval?.kind === 'custom' || origins.includes(approval?.destination ?? automatic ?? '');
   useRecallMeaning(mx, runtime, session, approval ?? automatic, routed, pending && !routed);

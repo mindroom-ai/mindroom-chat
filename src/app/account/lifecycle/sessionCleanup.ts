@@ -1,4 +1,4 @@
-import { clearRecallSettings } from '../../search/recallSettingsStorage';
+import { clearRecallSettings, recallNoticeKey } from '../../search/recallSettingsStorage';
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
 import { clearCanvasPageCache } from '../../messages/canvas/canvasPageCache';
 import { clearInlineCanvasHeightCache } from '../../messages/canvas/inlineCanvasHeightCache';
@@ -165,6 +165,7 @@ export const clearSessionUiState = (sessionId: string): void => {
   clearToolCallOverrides(sessionId);
   clearThreadSummarySharedState(sessionId);
   clearRecallSettings(sessionId);
+  removeStorageItemSafe(getSafeLocalStorage(), recallNoticeKey(sessionId));
 };
 
 /** Resolves once the app has answered the removal of the session's native state. */

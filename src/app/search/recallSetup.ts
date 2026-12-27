@@ -90,7 +90,9 @@ export async function probeMindroomRecall(
     } catch (error) {
       if (!(error instanceof RecallProviderError) || error.httpStatus !== 403) throw error;
       // eslint-disable-next-line no-await-in-loop
-      if (!rooms && (await readOpenIdBinding(mx)) !== true) throw error;
+      const bound = rooms ? true : await readOpenIdBinding(mx);
+      if (bound === undefined) throw new RecallProviderError('paused');
+      if (!bound) throw error;
       rooms ??= mx
         .getRooms()
         .map(({ roomId }) => recallRoomAdmission(mx, origin, roomId))
