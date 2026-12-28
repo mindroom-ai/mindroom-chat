@@ -11,9 +11,11 @@ import {
   type RoomReceiptLookup,
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
-import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
+import { findReply } from '../../matrix/client/unopenedThreadEdits';
+import { isStreamedReply } from '../../matrix/client/syncedEdits';
+import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
-import { getBundledThreadPreviews, getRootThreadBundle } from './threadBundledPreviews';
+import { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import { createThreadListRetry, type ThreadListRetry } from './threadListRetry';
 import { afterNextPaint } from '../../lib/nextPaint';
@@ -44,18 +46,23 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
 export const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
   isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
 
+const extraReplies = (thread: Thread) => [
+  thread.replyToEvent,
+  thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
+];
+
 export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
   lookup?: RoomReceiptLookup,
   knownTargets?: ReadonlyMap<string, MatrixEvent>,
-  ...detached: (MatrixEvent | undefined)[]
+  detached?: MatrixEvent
 ) => {
   if (!thread || !userId) return undefined;
   return exactThreadReceiptState(thread.room, userId, thread.id, {
     thread,
     lookup,
-    knownEvents: detached,
+    knownEvents: [detached],
     knownTargets,
   });
 };
@@ -95,42 +102,6 @@ export const isReplyUnread = (
   return isAfterThreadReceipt(resolvedReadState, reply, finish);
 };
 
-const getUnreadBundleReplies = (
-  thread: Thread,
-  bundle: NonNullable<Thread['serverThreadSummary']>
-) => {
-  const { room, rootEvent, replyToEvent: summary } = thread;
-  if (!room || !Number.isSafeInteger(bundle.count) || bundle.count <= 0) return [];
-  const wire = getBundledThreadPreviews(room, rootEvent, { bundle }).reply;
-  const merged =
-    bundle !== getRootThreadBundle(rootEvent)
-      ? getBundledThreadPreviews(room, rootEvent).reply
-      : undefined;
-  const matches = (peer: MatrixEvent, reply: MatrixEvent) =>
-    peer.getId() === reply.getId() &&
-    peer.getSender() === reply.getSender() &&
-    isUnreadWorthyReply(peer, room);
-  const candidate = (reply: MatrixEvent | undefined, fromWire: boolean) => {
-    if (!reply || !isUnreadWorthyReply(reply, room)) return undefined;
-    const id = reply.getId()!;
-    const held = summary?.getId() === id ? summary : thread.findEventById?.(id);
-    if (held && !matches(held, reply)) return undefined;
-    const peer = fromWire && merged && matches(merged, reply) ? merged : undefined;
-    const finish = getFinishingEdit(reply, thread, held, peer);
-    return {
-      reply: finish && peer?.replacingEvent() === finish ? peer : reply,
-      held,
-      finish,
-      // Room history can contribute a finish, not an ordinary detached unread reply.
-      ordinary: fromWire && !held,
-    };
-  };
-  const listed = candidate(wire, true);
-  const refreshed =
-    merged?.getId() !== listed?.reply.getId() ? candidate(merged, false) : undefined;
-  return [listed, refreshed].filter((source) => source !== undefined);
-};
-
 /** The reply that makes the thread unread, excluding title notices. */
 export const getUnreadThreadReply = (
   thread: Thread,
@@ -138,43 +109,45 @@ export const getUnreadThreadReply = (
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): MatrixEvent | undefined => {
-  const { room, rootEvent, replyToEvent: summary } = thread;
-  const bundle = hasLoadedFirstThreadPage(thread) ? undefined : thread.serverThreadSummary;
-  const bundled = bundle ? getUnreadBundleReplies(thread, bundle) : [];
-  const legacy = !bundle && room ? getBundledThreadPreviews(room, rootEvent).reply : undefined;
-  const sourceOf = (reply: MatrixEvent) =>
-    bundled.find((source) => reply === source.reply || reply === source.held);
-
   let latest = getLatestReply(thread, isUnreadWorthyReply);
-  let source = latest && sourceOf(latest);
-  let finish = source ? source.finish : latest && getFinishingEdit(latest, thread);
-  let ts = latest ? getThreadReplyActivityTs(latest, finish) : -Infinity;
-  for (const reply of [...(thread.events ?? []), summary, legacy, ...bundled.map((b) => b.reply)]) {
-    if (!reply || reply === latest || !isUnreadWorthyReply(reply, room)) continue;
-    const bundledSource = sourceOf(reply);
-    const edit = bundledSource ? bundledSource.finish : getFinishingEdit(reply, thread);
-    const activity = bundledSource?.ordinary
-      ? getThreadReplyActivityTs(reply, edit)
-      : edit?.getTs();
-    if (activity === undefined || activity <= ts) continue;
+  let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
+  const extras = extraReplies(thread);
+  for (const reply of [...(thread.events ?? []), ...extras]) {
+    if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
+    const finish = getFinishingEdit(reply, thread);
+    if (!finish || finish.getTs() <= ts) continue;
     latest = reply;
-    source = bundledSource;
-    finish = edit;
-    ts = Math.max(reply.getTs(), activity);
+    ts = getThreadReplyActivityTs(reply, finish);
   }
-  if (!latest || latest.getSender() === userId) return undefined;
-  // Keep the finishing edit on the returned reply for callers that read its activity.
-  if (finish && source?.reply.replacingEvent() === finish) latest = source.reply;
-  const state = getThreadReadState(
-    thread,
-    userId,
-    lookup,
-    undefined,
-    detached,
-    source ? latest : undefined,
-    source ? finish : undefined
-  );
-  return isAfterThreadReceipt(state, latest, finish) ? latest : undefined;
+  const [, preview] = extras;
+  const id = preview?.getId();
+  const bundle = thread.serverThreadSummary;
+  // A listed title can displace the SDK's reply without displacing the conversational preview.
+  // Only add ordinary activity; the finish scan above still owns edits and ties.
+  if (
+    preview &&
+    id &&
+    preview.getTs() > ts &&
+    !hasLoadedFirstThreadPage(thread) &&
+    bundle &&
+    Number.isSafeInteger(bundle.count) &&
+    bundle.count > 0 &&
+    isThreadSummaryContent(bundle.latest_event?.content ?? {}) &&
+    isUnreadWorthyReply(preview, thread.room) &&
+    !findReply(thread, id)
+  ) {
+    const wire = getBundledThreadPreviews(thread.room, thread.rootEvent, { bundle }).reply;
+    if (
+      wire?.getId() === id &&
+      wire.getSender() === preview.getSender() &&
+      wire.getTs() === preview.getTs() &&
+      wire.getType() === preview.getType() &&
+      [preview, wire].every((reply) => !isStreamedReply(reply) && !getFinishingEdit(reply, thread))
+    )
+      latest = preview;
+  }
+  if (!latest) return undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
 };
 
 export const getThreadUnread = (

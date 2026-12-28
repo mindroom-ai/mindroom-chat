@@ -10,16 +10,12 @@ import { collectMessageEdits, getLatestEdit, isReadableEdit } from '../../matrix
 /** The latest actual finish by the reply's sender, unless a newer revision resumed the run. */
 export const getFinishingEdit = (
   reply: MatrixEvent,
-  thread?: Partial<Pick<Thread, 'timelineSet'>>,
-  ...peers: (MatrixEvent | undefined)[]
+  thread?: Partial<Pick<Thread, 'timelineSet'>>
 ): MatrixEvent | undefined => {
   if (!(reply instanceof MatrixEvent)) return undefined;
   const replyId = reply.getId();
   if (!replyId) return undefined;
   const edits = collectMessageEdits(replyId, reply, thread?.timelineSet, getSyncedEdit(replyId));
-  for (const peer of peers) {
-    if (peer && peer !== reply) edits.push(...collectMessageEdits(replyId, peer, undefined));
-  }
   const syncedFinish = getSyncedFinish(reply);
   if (syncedFinish && !syncedFinish.isRedacted() && !edits.includes(syncedFinish)) {
     edits.push(syncedFinish);
