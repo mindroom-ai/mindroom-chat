@@ -112,7 +112,7 @@ import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
 import { DockAttachmentButton, ViewerOverlay } from '../messages/content/FileContent';
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
-import { RoomView } from './RoomView';
+import { RoomView, type RoomViewProps } from './RoomView';
 import { useShownThreadComposer } from './useShownThreadComposer';
 import { removeRecentThread } from '../event-store/threads/recentThreads';
 import {
@@ -995,13 +995,18 @@ function RoomContent() {
   };
   const navigateKept = () => promoteKept();
   const swapThreads = liveMain && kept ? () => promoteKept(liveMain) : undefined;
-  const keepMain =
+  const keepMain: RoomViewProps['onKeepThread'] =
     liveMain && !kept
-      ? (exit: () => void) => {
+      ? (exit, destination) => {
           if (!second.canMove(liveMain)) return;
           request('thread', () => {
             if (!second.move(liveMain)) return;
-            if (!overviewOrigin) closeConversationPanel(store, ownUserId, conversationKey(roomId));
+            if (destination.roomId)
+              closeConversationPanel(
+                store,
+                ownUserId,
+                conversationKey(destination.roomId, destination.threadId)
+              );
             exit();
           });
         }

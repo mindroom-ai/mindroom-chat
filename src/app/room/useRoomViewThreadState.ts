@@ -20,6 +20,7 @@ import {
   resolveRecordedOverviewOrigin,
 } from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { getViewedPlace, type ViewedPlace } from '../navigation/viewedPlace';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
@@ -130,6 +131,7 @@ export type RoomViewThreadState = {
   effectiveThreadId?: string;
   getFocusedRoomExit: () => LiveRoomPeekFocus | undefined;
   hasOverviewExit: () => boolean;
+  getKeepDestination: () => ViewedPlace;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
@@ -282,7 +284,7 @@ export const useRoomViewThreadState = ({
           ? historyAt(location, account, navigationType)
           : undefined;
       const source = stack?.entries[stack.index - 1];
-      const returnsToDestinationSource = !!source && source.sessionId === account;
+      const destinationSource = source?.sessionId === account ? source : undefined;
       const validateTarget = (target?: RoomThreadExitTarget) =>
         target?.roomId === roomId &&
         threadIds.includes(target.threadId) &&
@@ -348,7 +350,7 @@ export const useRoomViewThreadState = ({
         returnsToRoom,
         returnsToOverview,
         returnsToSpaceThreads,
-        returnsToDestinationSource,
+        destinationSource,
       };
     },
     [destinationState, effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
@@ -360,11 +362,11 @@ export const useRoomViewThreadState = ({
         exitTarget,
         origin,
         originPath,
-        returnsToDestinationSource,
+        destinationSource,
         returnsToRoom,
         returnsToOverview,
       } = resolveThreadExit();
-      if (returnsToDestinationSource) {
+      if (destinationSource) {
         // Keep the original entry's URL, state, and composer rather than reconstructing a route.
         window.history.back();
         return;
@@ -433,13 +435,13 @@ export const useRoomViewThreadState = ({
     if (!effectiveThreadId) return null;
     const {
       originPeekFocus,
-      returnsToDestinationSource,
+      destinationSource,
       returnsToRoom,
       returnsToOverview,
       returnsToSpaceThreads,
     } = resolveThreadExit();
     // The destination's live timeline is not the source; use the neutral swipe backdrop.
-    if (returnsToDestinationSource) return null;
+    if (destinationSource) return null;
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }
@@ -582,7 +584,7 @@ export const useRoomViewThreadState = ({
 
   const previousThreadForSwipe = () => {
     if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
-    if (resolveThreadExit().returnsToDestinationSource) return undefined;
+    if (resolveThreadExit().destinationSource) return undefined;
     const session = getActiveSession()?.sessionId ?? sessionId;
     const frame = resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, session);
     if (frame && isAllThreadsEventRemoved(session, frame.roomId, frame.threadId)) return undefined;
@@ -849,6 +851,12 @@ export const useRoomViewThreadState = ({
         : undefined;
     },
     hasOverviewExit: () => !!resolveThreadExit(true).returnsToOverview,
+    getKeepDestination: () => {
+      const { destinationSource, returnsToOverview } = resolveThreadExit();
+      return destinationSource
+        ? getViewedPlace(mx, destinationSource)
+        : { roomId: returnsToOverview ? undefined : roomId };
+    },
     handleAddTag,
     handleShowSnoozed,
     handleShowIgnored,

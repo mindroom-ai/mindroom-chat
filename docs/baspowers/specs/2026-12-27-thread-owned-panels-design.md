@@ -45,6 +45,8 @@ The slot key of the four includes the conversation, so one thread's mounted comp
 A panel left behind by a conversation change goes at once, without its exit motion, so it never covers the next conversation.
 Plugin callbacks (`open`, `close`, `showsRequest`, the frame) act only while their conversation shows.
 Swapping the two thread columns clears the incoming thread's panel and its saved choice, so the other thread can show beside it.
+Keep on side clears only the panel and saved choice of the conversation the exit returns to, whether it is the timeline or the source of a shared link.
+An exit to an overview or another page without a room leaves conversation panels alone.
 Ordinary navigation still lets a returning panel show ahead of the second column without clearing the second thread.
 
 ### Openings that name another conversation
@@ -95,7 +97,7 @@ Chat then bumps its pinned plugin commit in the same pull request.
 
 - Restoring workflow, attachment or canvas panels after a reload.
 - Persisting filled or folded across a reload.
-- Any change to Computer, calls, or the second column beyond Swap.
+- Any change to Computer, calls, or the second column beyond Swap and Keep on side.
 
 ## Proof
 

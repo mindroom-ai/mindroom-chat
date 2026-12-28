@@ -80,6 +80,7 @@ import {
 import { phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
+import type { ViewedPlace } from '../navigation/viewedPlace';
 import { useRoomViewThreadState, type LiveRoomPeekFocus } from './useRoomViewThreadState';
 import { ThreadView } from './ThreadView';
 import { ComposerNotice, ConversationLayout } from './ConversationLayout';
@@ -128,7 +129,7 @@ export type RoomViewProps = Omit<
   /** Whether the app's Back put that entry in a thread's place (`RETURN_TO_ROOM_STATE`). */
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
-  onKeepThread?: (exit: () => void) => void;
+  onKeepThread?: (exit: () => void, destination: ViewedPlace) => void;
   hasKeptThread?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
@@ -637,7 +638,9 @@ export function RoomView(props: RoomViewProps) {
   // An explicit exit can still lead to an overview that does not support kept threads.
   const canKeep =
     canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
-  const currentKeep = useLatestRef(canKeep ? () => onKeepThread(exitThreadColumn) : undefined);
+  const currentKeep = useLatestRef(
+    canKeep ? () => onKeepThread(exitThreadColumn, threadState.getKeepDestination()) : undefined
+  );
   const keepThread = useCallback(() => currentKeep.current?.(), [currentKeep]);
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(

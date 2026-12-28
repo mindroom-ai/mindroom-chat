@@ -545,7 +545,9 @@ describe('the second thread beside the open one', () => {
       state.thread = undefined;
       if (overview) state.pathname = '/threads/';
     });
-    await act(async () => state.view?.onKeepThread?.(exit));
+    await act(async () =>
+      state.view?.onKeepThread?.(exit, overview ? {} : { roomId: room.roomId })
+    );
     expect(exit).toHaveBeenCalledOnce();
     if (overview) {
       expect(timelinePanel()).toBe(originalPanel);
@@ -558,6 +560,48 @@ describe('the second thread beside the open one', () => {
     expect(state.view?.shownPanel).toBe('thread');
     expect(timelinePanel()).toBeNull();
     expect(localStorage.getItem(remembered)).toBeNull();
+  });
+
+  it('closes the source thread’s panel, not the timeline’s, when keeping a shared-link thread', async () => {
+    const userId = mx.getUserId();
+    putSession({
+      baseUrl: 'https://example.org',
+      userId,
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    const remembered = `mindroom.plugin:${encodeURIComponent(userId)}/:side-panel/conversations`;
+    const timeline = conversationKey(room.roomId);
+    const source = conversationKey(room.roomId, '$a');
+    const records = () => getDefaultStore().get(conversationPanelsAtom);
+    await renderRoom();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    const timelinePanel = records()[timeline];
+    state.thread = '$a';
+    await rerenderRoom?.();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+
+    state.thread = '$b';
+    state.origin = destinationVisitState('room', 'return');
+    await rerenderRoom?.();
+    const back = () => {
+      state.thread = '$a';
+      state.origin = undefined;
+    };
+    await act(async () =>
+      state.view?.onKeepThread?.(back, { roomId: room.roomId, threadId: '$a' })
+    );
+    await rerenderRoom?.();
+
+    expect(state.view?.threadId).toBe('$a');
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(records()[source]).toBeNull();
+    expect(records()[timeline]).toBe(timelinePanel);
+    expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual([
+      [timeline, { id: 'test-board/threads' }],
+    ]);
   });
 
   it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
@@ -825,7 +869,7 @@ describe('the second thread beside the open one', () => {
         state.view?.onKeepThread?.(() => {
           state.pathname = '/threads/';
           state.thread = undefined;
-        });
+        }, {});
         rerender(ui());
       });
       expect(screen.getByText('All Threads')).toBeTruthy();
