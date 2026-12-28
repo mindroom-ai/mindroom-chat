@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useContext, useEffect, useLayoutEffect, useState } from 'react';
-import { getDefaultStore, type PrimitiveAtom } from 'jotai';
+import { createStore, getDefaultStore, Provider, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { destinationVisitState } from '../routes/historyStack';
 import { ClientEvent, MatrixEvent, RoomEvent } from 'matrix-js-sdk';
@@ -68,6 +68,19 @@ import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { ChatUiActionButton } from '../ui-actions/ChatUiActionButton';
 import { agentId, makeUiEvent } from '../ui-actions/testUtils';
+import { useRoomNavigate as useSdkRoomNavigate } from '../../client-sdk/room';
+import workflowFrames from '../messages/live/__fixtures__/workflow-frames-v1.json';
+import { useBindWorkflowPanelPins } from '../messages/live/bindWorkflowFrames';
+import {
+  getWorkflowRunStore,
+  useWorkflowRun,
+  WORKFLOW_RUN_KEPT_MS,
+} from '../messages/live/workflowRunStore';
+import { parseWorkflowFrame } from '../matrix/protocol/workflowFrame';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
 
 // The room's side panels (the computer, a canvas, the call, its live transcript, the sub-agents, the
 // members and a plugin's panel), opened as their users open them, through the room: the header's
@@ -253,8 +266,19 @@ vi.mock('../subagents/SubagentsPanel', async () => {
     ),
   };
 });
+const workflowClient = () => mx as unknown as Parameters<typeof getWorkflowRunStore>[0];
+function RetainedGraph({ roomId, run }: { roomId: string; run: string }) {
+  const graph = useWorkflowRun(roomId, run)?.graph;
+  useEffect(() => getWorkflowRunStore(workflowClient()).pin(roomId, run), [roomId, run]);
+  return <p>{graph ? `Graph with ${graph.nodes.length} nodes` : 'No workflow graph'}</p>;
+}
 vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
-  WorkflowPanelPart: ({ run }: { run: string }) => <p>Graph of {run}</p>,
+  WorkflowPanelPart: ({ run, room }: { room: { roomId: string }; run: string }) =>
+    run === workflowFrames[0]?.run ? (
+      <RetainedGraph roomId={room.roomId} run={run} />
+    ) : (
+      <p>Graph of {run}</p>
+    ),
 }));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
@@ -500,20 +524,23 @@ const shown = () => PANELS.filter((panel) => screen.queryByTestId(panelTestId(pa
 
 function BoundConversationPanels({ children }: { children: React.ReactNode }) {
   useBindConversationPanels(mx as unknown as Parameters<typeof useBindConversationPanels>[0]);
+  useBindWorkflowPanelPins(workflowClient());
   return children;
 }
 
-const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
+const renderRoom = async (size: ScreenSize = ScreenSize.Desktop, accountStore = store) => {
   const { Room } = await import('./Room');
   let screenSize = size;
   const { rerender } = await act(async () =>
     render(<Room />, {
       wrapper: ({ children }) => (
-        <ScreenSizeProvider value={screenSize}>
-          <DestinationTestProvider>
-            <BoundConversationPanels>{children}</BoundConversationPanels>
-          </DestinationTestProvider>
-        </ScreenSizeProvider>
+        <Provider store={accountStore}>
+          <ScreenSizeProvider value={screenSize}>
+            <DestinationTestProvider>
+              <BoundConversationPanels>{children}</BoundConversationPanels>
+            </DestinationTestProvider>
+          </ScreenSizeProvider>
+        </Provider>
       ),
     })
   );
@@ -1309,6 +1336,45 @@ describe('the side panels of a room', () => {
       accessToken: 'room-test',
     });
 
+  it('remembers an SDK linked-thread opening, but not a UI destination presentation', async () => {
+    function LinkedThread() {
+      const { navigateRoomThread: sdkNavigate } = useSdkRoomNavigate();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            sdkNavigate(room.roomId, '$other', {
+              sidePanel: { pluginId: 'notes', panelId: 'board', request: 'my selection' },
+            })
+          }
+        >
+          Open linked thread
+        </button>
+      );
+    }
+
+    signIn();
+    state.inView = <LinkedThread />;
+    const showRoom = await renderRoom();
+    fireEvent.click(screen.getByRole('button', { name: 'Open linked thread' }));
+    expect(board()).toBeNull();
+    await showRoom(room.roomId, '$other');
+    expect(board()?.textContent).toContain('Board request "my selection"');
+
+    state.inView = <PluginDestinationLink panel="board" />;
+    await showRoom(room.roomId, '$elsewhere');
+    fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
+    expect(board()).not.toBeNull();
+    cleanup();
+
+    const showFreshRoom = await renderRoom(ScreenSize.Desktop, createStore());
+    expect(board()).toBeNull();
+    await showFreshRoom(room.roomId, '$other');
+    expect(board()?.textContent).toContain('Board request "my selection"');
+    await showFreshRoom(room.roomId, '$thread');
+    expect(board()).toBeNull();
+  });
+
   function JobPanelLink({ panel }: { panel: 'workflow' | 'subagents' }) {
     const { openHref } = useDestinationNavigator();
     return (
@@ -1553,6 +1619,39 @@ describe('the side panels of a room', () => {
       store.set(roomViewModeAtomFamily(session, room.roomId), undefined);
     }
   });
+
+  it.each(['thread', 'room'] as const)(
+    'keeps a finished workflow graph after visiting another %s and its live entry expiring',
+    async (where) => {
+      const showRoom = await renderRoom();
+      const live = workflowFrames[0]!;
+      const meta = { ...live.meta, status: 'completed', ended_at: 1795389811 };
+      const frame = parseWorkflowFrame({ ...live, meta });
+      const card = parseWorkflowRunCard({
+        [WORKFLOW_RUN_CONTENT_KEY]: { ...meta, run: live.run, graph: live.snapshot },
+      });
+      if (!frame || !card) throw new Error('Invalid workflow fixture');
+      const runs = getWorkflowRunStore(workflowClient());
+      vi.useFakeTimers();
+      try {
+        runs.ingest(room.roomId, agentId, frame, Date.now());
+        runs.showCard(room.roomId, agentId, card, Date.now(), '$thread');
+        act(() => openWorkflowRunPanel(store, room.roomId, live.run, '$thread'));
+        expect(screen.getByText('Graph with 2 nodes')).toBeTruthy();
+        await showRoom(where === 'room' ? '!other:example.org' : room.roomId, '$other');
+        act(() => {
+          vi.advanceTimersByTime(WORKFLOW_RUN_KEPT_MS);
+        });
+        expect(runs.get(room.roomId, live.run)).toBeUndefined();
+        // The originating card is not mounted, even back in its thread.
+        await showRoom(room.roomId, '$thread');
+        expect(screen.getByText('Graph with 2 nodes')).toBeTruthy();
+      } finally {
+        runs.clear();
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it('drops a handoff when the next conversation is not its target', async () => {
     const showRoom = await renderRoom();

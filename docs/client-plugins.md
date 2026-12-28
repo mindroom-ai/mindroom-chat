@@ -596,12 +596,12 @@ Otherwise it does nothing.
 
 Use `navigateRoomThread(roomId, threadId, { sidePanel: { pluginId, panelId, request } })` to open a panel in the thread you are navigating to, such as a linked thread.
 `navigateRoom` with `sidePanel` opens it in the destination room's timeline.
-These calls leave the source conversation's panel alone and do not remember the destination request after a reload.
+These calls leave the source conversation's panel alone and open the destination panel as a local choice.
 
 ### Remembered panels
 
 Only a locally opened plugin panel with `remember: true` returns after a reload, with its request and in the conversation that opened it.
-Opening from a link or agent request does not change what is remembered, and closing that presentation leaves the saved list alone.
+Opening a `mindroom://ui` destination from a link or agent request does not change what is remembered, and closing that presentation leaves the saved list alone.
 A local close or replacement forgets what that conversation remembered.
 The app stores at most the 200 most recent entries for each account as JSON pairs of conversation keys and `{ id, request }`, under `mindroom.plugin:<encoded user ID>/:side-panel/conversations` (`src/app/room/usePluginPanel.ts`).
 A key is the room ID, a newline, and the canonical thread root ID or an empty string for the room timeline.

@@ -397,7 +397,7 @@ test.describe('workflow graph panel integration', () => {
     });
     await expect(liveStatus).toHaveText('All sample exports verified');
 
-    await checkPanelFrame(page, testInfo, room, { panel, label: 'Workflow' });
+    await checkPanelFrame(page, testInfo, room, { panel, label: 'Workflow', threadOwned: true });
 
     // Clicking Open on the chip switches to the Sub-agents panel on that run.
     await chip4.click();

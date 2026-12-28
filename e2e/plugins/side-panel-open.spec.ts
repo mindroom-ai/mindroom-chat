@@ -16,7 +16,12 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { createRoom } from '../helpers/createRoom';
-import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import {
+  joinRoom,
+  registerAgentAccount,
+  sendRoomMessage,
+  type MatrixSession,
+} from '../helpers/matrix';
 import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 import { showRoom } from '../helpers/sidePanels';
 import { serveBuild } from '../helpers/staticBuildServer';
@@ -48,6 +53,7 @@ test.use({ viewport: WIDE });
 let build: string | undefined;
 let alice: DisposableUser;
 let bob: DisposableUser;
+let greeter: MatrixSession;
 let roomId = '';
 let threadPath = '';
 let firstRoot = '';
@@ -72,12 +78,12 @@ test.beforeAll(async () => {
 
   alice = await registerDisposableUser(`panel_alice_${RUN}`, PASSWORD);
   bob = await registerDisposableUser(`panel_bob_${RUN}`, PASSWORD);
-  const agent = await registerAgentAccount(HOMESERVER, 'greeter');
+  greeter = await registerAgentAccount(HOMESERVER, 'greeter');
   roomId = await createRoom(HOMESERVER, alice.accessToken, {
     name: ROOM,
-    invite: [agent.userId, bob.userId],
+    invite: [greeter.userId, bob.userId],
   });
-  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await joinRoom(HOMESERVER, greeter.accessToken, roomId);
   await joinRoom(HOMESERVER, bob.accessToken, roomId);
   await createRoom(HOMESERVER, alice.accessToken, { name: ELSEWHERE });
   firstRoot = await sendRoomMessage(HOMESERVER, alice.accessToken, roomId, {
@@ -86,7 +92,7 @@ test.beforeAll(async () => {
   });
   for (const text of ['Good morning', 'Good evening']) {
     // eslint-disable-next-line no-await-in-loop
-    const id = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    const id = await sendRoomMessage(HOMESERVER, greeter.accessToken, roomId, {
       msgtype: 'm.text',
       body: text,
       'com.example.greeting': { text },
@@ -284,6 +290,40 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     await logoutActiveAccount(page);
     await reloaded;
     expect(await panelKeysOf(page, alice.userId)).toEqual([]);
+  }));
+
+test('a link in the panel opens the same request in the linked thread, without moving it', ({
+  browser,
+}) =>
+  asAlice(browser, async (page) => {
+    const text = 'Read the linked thread';
+    const eventId = await sendRoomMessage(HOMESERVER, greeter.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: text,
+      'com.example.greeting': { text },
+      'com.example.linked_thread': plainRoot,
+      'm.relates_to': { rel_type: 'm.thread', event_id: firstRoot },
+    });
+    await page.goto(threadPath);
+    const greeting = page.locator(`[data-message-id="${eventId}"]`);
+    await expect(greeting.locator('[data-example-plugin]')).toHaveText(`Example plugin: ${text}`, {
+      timeout: 60_000,
+    });
+    await greeting.getByRole('button', { name: 'Show in panel' }).click();
+    await expect(panel(page)).toContainText(`Greeting: ${text}`);
+
+    const link = panel(page).getByRole('button', { name: 'Open linked thread' });
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(plainRoot)));
+    await expect(panel(page)).toContainText(`Greeting: ${text}`);
+    await page.reload();
+    await expect(page.getByText('No plugin panel belongs here')).toBeVisible({ timeout: 60_000 });
+    await expect(panel(page)).toContainText(`Greeting: ${text}`);
+    await showRoom(page, ROOM);
+    await expect(panel(page)).toHaveCount(0);
+    await page.locator(`[data-thread-root-id="${firstRoot}"]`).first().click();
+    await expect(panel(page)).toContainText(`Greeting: ${text}`);
   }));
 
 test('the panel returns ahead of Members without closing them, on desktop and on a phone', ({

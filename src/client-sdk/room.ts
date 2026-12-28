@@ -116,7 +116,7 @@ export const useRoomNavigate = (): RoomNavigate => {
           pluginId !== '' &&
           typeof panelId === 'string' &&
           panelId !== ''
-          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request, mode: 'presentation' }
+          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
           : undefined
       );
     };

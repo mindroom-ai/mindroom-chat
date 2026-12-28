@@ -10,6 +10,7 @@ import {
   type Membership,
   type Room,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../lib/matchesEnum';
 import { removeTabs, type AttachmentTabsState, type DockedTab } from './attachmentTabs';
 
 type Store = ReturnType<typeof useStore>;
@@ -28,6 +29,7 @@ export const conversationPanelsAtom = atom<
 >({});
 export const conversationKey = (roomId: string, threadId?: string | null) =>
   `${roomId}\n${threadId ?? ''}`;
+export const conversationRoomId = (key: string) => key.slice(0, key.indexOf('\n'));
 
 export function useConversationPanel(key: string) {
   const store = useStore();
@@ -97,7 +99,7 @@ export function useBindConversationPanels(client: MatrixClient) {
       if (!event.status && event.isRedaction()) onRedaction(event, event.getRoomId());
     };
     const onMembership = (room: Room, membership: Membership) => {
-      if (membership === KnownMembership.Join) return;
+      if (matchesEnum(membership, KnownMembership.Join)) return;
       const prefix = conversationKey(room.roomId);
       store.set(conversationPanelsAtom, (all) =>
         Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(prefix)))

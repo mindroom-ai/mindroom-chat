@@ -8,6 +8,7 @@ import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
+import { conversationPanelsAtom } from '../navigation/conversationPanels';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
@@ -471,6 +472,7 @@ afterEach(() => {
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
   store.set(pendingRoomDestinationAtom, undefined);
+  store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
   store.set(conversationBehindPanelAtom, false);

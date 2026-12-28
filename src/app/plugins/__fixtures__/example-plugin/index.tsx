@@ -645,6 +645,30 @@ function GreetingText({ room, text }: { room: Room | null; text: string }) {
   return <div dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+function LinkedGreetingThread({
+  roomId,
+  thread,
+  eventId,
+}: {
+  roomId: string;
+  thread: string;
+  eventId: string;
+}) {
+  const { navigateRoomThread } = useRoomNavigate();
+  return (
+    <SDKButton
+      size="sm"
+      onClick={() =>
+        navigateRoomThread(roomId, thread, {
+          sidePanel: { pluginId: 'example', panelId: 'panel', request: eventId },
+        })
+      }
+    >
+      Open linked thread
+    </SDKButton>
+  );
+}
+
 /**
  * The greeting of the message `eventId` in the room, as the homeserver has it (the tests' greetings
  * are not encrypted), and its sender's name, which opens their profile card beside the panel.
@@ -652,20 +676,27 @@ function GreetingText({ room, text }: { room: Room | null; text: string }) {
 function FetchedGreeting({ roomId, eventId }: { roomId: string; eventId: string }) {
   const client = useMatrixClient();
   const openUserProfile = useOpenUserProfile();
-  const [greeting, setGreeting] = useState<{ text?: string; sender?: string }>({});
+  const [greeting, setGreeting] = useState<{ text?: string; sender?: string; thread?: string }>({});
   useEffect(() => {
     let current = true;
     client
       .fetchRoomEvent(roomId, eventId)
       .then((event) => {
-        if (current) setGreeting({ text: greetingText(event.content ?? {}), sender: event.sender });
+        const thread: unknown = event.content?.['com.example.linked_thread'];
+        if (current) {
+          setGreeting({
+            text: greetingText(event.content ?? {}),
+            sender: event.sender,
+            thread: typeof thread === 'string' ? thread : undefined,
+          });
+        }
       })
       .catch(() => undefined);
     return () => {
       current = false;
     };
   }, [client, eventId, roomId]);
-  const { text, sender } = greeting;
+  const { text, sender, thread } = greeting;
   if (text === undefined) return null;
   const room = client.getRoom(roomId);
   return (
@@ -673,6 +704,7 @@ function FetchedGreeting({ roomId, eventId }: { roomId: string; eventId: string 
       <div data-example-plugin-greeting>
         Greeting: <GreetingText room={room} text={text} />
       </div>
+      {thread && <LinkedGreetingThread roomId={roomId} thread={thread} eventId={eventId} />}
       {sender && (
         <p>
           From{' '}

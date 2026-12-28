@@ -229,7 +229,6 @@ describe('useRoomNavigate', () => {
       threadId: null,
       id: 'example/notes',
       request: { note: 2 },
-      mode: 'presentation',
     });
     act(() =>
       result.current.navigateRoomThread(ROOM, THREAD, {
@@ -242,7 +241,6 @@ describe('useRoomNavigate', () => {
       threadId: THREAD,
       id: 'example/notes',
       request: THREAD,
-      mode: 'presentation',
     });
     act(() => result.current.navigateRoom(ROOM, { sidePanel: { ...sidePanel, panelId: '' } }));
     expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
