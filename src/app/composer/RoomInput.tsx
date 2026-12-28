@@ -116,7 +116,11 @@ import {
   readUnknownCommand,
 } from './slashCommandQuery';
 import { sendComposerSticker } from './composerSticker';
-import { isRoomInputAutocompleteQuery, RoomInputReplyContext } from './RoomInputExtensions';
+import {
+  getRoomInputPasteMarkerFileNames,
+  isRoomInputAutocompleteQuery,
+  RoomInputReplyContext,
+} from './RoomInputExtensions';
 import { getAgentCommandQuery } from './commands/agentCommandQuery';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import {
@@ -147,7 +151,11 @@ import { useRoomInputDictation } from './dictation/useRoomInputDictation';
 import { handoffComposerDictationSend } from './dictation/dictationSendHandoff';
 import { useVoiceComposer } from './voiceHoldShortcut';
 import { isComposerExpanded, useComposerFocus } from './composerExpansion';
-import { type HeldSend, useUnconfirmedRootSends } from './useUnconfirmedRootSends';
+import {
+  type HeldMessageIntent,
+  type HeldSend,
+  useUnconfirmedRootSends,
+} from './useUnconfirmedRootSends';
 import { type ThreadForkRef, threadForkDraftId } from '../event-store/threads/threadFork';
 import { useThreadStreamingState } from '../event-store/threads/useThreadStreamingState';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
@@ -158,7 +166,20 @@ import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend'
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
-type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
+type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string; intent?: HeldMessageIntent };
+
+const heldAttachments = (document: Descendant[], items: TUploadItem[]) => {
+  const missing = getRoomInputPasteMarkerFileNames(document);
+  const staged = items.map(({ originalFile, metadata }) => {
+    const paste = metadata.mindroomPasteAttachment;
+    if (!paste) return { source: originalFile, metadata: JSON.stringify(metadata) };
+    missing.delete(paste.fileName);
+    // Restoration makes a new File for the same generated marker, whose details are in Slate.
+    return { source: paste.fileName, metadata: String(metadata.markedAsSpoiler) };
+  });
+  // The paste owner appends missing files in marker order when it restores them.
+  return [...staged, ...Array.from(missing, (source) => ({ source, metadata: 'false' }))];
+};
 type ComposerProblem = CommandProblem & { kind?: 'model-send-blocked' };
 
 const CreatePollDialog = React.lazy(async () => ({
@@ -972,10 +993,38 @@ export function RoomInput({
       if (attachments.isPreparingNow() || attachments.captionOnAnotherBoardNow()) return;
       const mode = explicitMode ?? midTurnSend;
       const sendAnyway = options?.sendAnyway;
-      // A held confirmation applies only to the draft the person approved, never to new text.
-      const approvedDraftChanged = () =>
-        sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway;
-      if (approvedDraftChanged()) return;
+      const getDraftAttachments = () => attachments.access.snapshot().staged;
+      const attachmentIntent = () => heldAttachments(editor.children, getDraftAttachments());
+      const intent =
+        options?.intent ??
+        (!voiceOnly && isLocalEchoEventId(threadId)
+          ? { document: JSON.stringify(editor.children), attachments: attachmentIntent() }
+          : undefined);
+      const draftChanged = () => {
+        if (intent || sendAnyway !== undefined) {
+          const document = JSON.stringify(editor.children);
+          if (
+            (intent && document !== intent.document) ||
+            (sendAnyway !== undefined && document !== sendAnyway)
+          )
+            return true;
+        }
+        if (!intent) return false;
+        const current = attachmentIntent();
+        return (
+          current.length !== intent.attachments.length ||
+          current.some(
+            ({ source, metadata }, index) =>
+              source !== intent.attachments[index]?.source ||
+              metadata !== intent.attachments[index]?.metadata
+          )
+        );
+      };
+      const holdMessage = () =>
+        intent !== undefined &&
+        holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway, intent });
+      // A replay is not a press on the replacement draft, including any acting command.
+      if ((waited || sendAnyway !== undefined) && draftChanged()) return;
       const liveDictation = voiceOnly ? 'idle' : dictation.getLiveStatus();
       if (sendAnyway !== undefined && liveDictation !== 'idle') return;
       if (liveDictation === 'blocked') return;
@@ -992,7 +1041,6 @@ export function RoomInput({
         (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')
       )
         return refuseModelSend();
-      const getDraftAttachments = () => attachments.access.snapshot().staged;
       if (!waited && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
         if (modelChange && getDraftAttachments().length > 0) return refuseModelSend();
@@ -1088,7 +1136,7 @@ export function RoomInput({
         }
         const acting = readActingCommand(editor.children, commands);
         if (acting) {
-          if (acting.inThread && holdForRoot({ kind: 'message' })) return;
+          if (acting.inThread && holdMessage()) return;
           await runActingCommand(acting);
           return;
         }
@@ -1121,8 +1169,13 @@ export function RoomInput({
         return;
       }
       if (voiceOnly) return;
+      if (settled !== true && modelChange) return refuseModelSend();
+      // Hold before awaiting so paste restoration cannot reorder explicit presses.
+      if (holdMessage()) {
+        if (settled !== true) void settled.catch(() => undefined);
+        return;
+      }
       if (settled !== true) {
-        if (modelChange) return refuseModelSend();
         const wait = { draft: textKey };
         awaitingSendPastes.current.add(wait);
         try {
@@ -1132,7 +1185,7 @@ export function RoomInput({
         }
       }
       if (
-        approvedDraftChanged() ||
+        draftChanged() ||
         !sameAccount() ||
         !mountedRef.current ||
         liveDraftKey.current !== textKey ||
@@ -1141,7 +1194,6 @@ export function RoomInput({
         (ask && !ask.canSend())
       )
         return;
-      if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = modelChange ? buildTextContent(mode) : takeText();
       const items = getDraftAttachments();
       if (deferredDraft && !textContent && items.length === 0) return;
@@ -1555,7 +1607,8 @@ export function RoomInput({
   rootConfirmedRef.current = (sends) =>
     sends.forEach((send) => {
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
-      else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
+      else if (send.intent)
+        void handleSend(send.mode, true, { sendAnyway: send.sendAnyway, intent: send.intent });
     });
   const placeAboveComposer = (anchor: RectCords, clearance: number): RectCords => {
     const composer = rootRef.current;

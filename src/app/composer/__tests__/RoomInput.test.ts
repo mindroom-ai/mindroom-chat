@@ -7791,11 +7791,139 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
+  it.each(['edited text', 'acting command', 'pressed again'] as const)(
+    'requires a matching Send press for a pending reply (%s)',
+    async (change) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const run = vi.fn(async () => undefined);
+      vi.mocked(useCommands).mockReturnValue({
+        leave: { name: 'leave', source: 'app', description: 'Leave room', run },
+      });
+      const editor = createEditor();
+      const confirmedDraft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey(USER_ID, ROOM_ID, '$root')
+      );
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      stageComposerText('Original reply');
+      await submitComposer();
+      expect(sentBodies()).toEqual([]);
+
+      const replacement = change === 'acting command' ? '/leave' : 'Revised reply';
+      stageComposerText(replacement);
+      if (change === 'pressed again') await submitComposer();
+      root.confirm('$root');
+      await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+
+      expect(run).not.toHaveBeenCalled();
+      if (change !== 'pressed again') {
+        expect(sentBodies()).toEqual([]);
+        expect(store.get(confirmedDraft)).toEqual([
+          { type: 'paragraph', children: [{ text: replacement }] },
+        ]);
+        if (change === 'edited text') {
+          stageComposerText(replacement);
+          await submitComposer();
+        }
+      }
+      expect(sentBodies()).toEqual(change === 'acting command' ? [] : [replacement]);
+      await act(async () => renderer.unmount());
+    }
+  );
+
+  it.each(['add', 'remove', 'replace', 'reorder', 'spoiler'] as const)(
+    'requires another Send press when an attachment changes under a pending root (%s)',
+    async (change) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const first = createUploadItem(new File(['first'], 'notes.txt'));
+      const second = createUploadItem(new File(['second'], 'outline.txt'));
+      const replacement = createUploadItem(new File(['replacement'], first.file.name));
+      const editor = createEditor();
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
+      stageComposerText('Review these notes');
+      await submitComposer();
+      expect(sentBodies()).toEqual([]);
+
+      const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      await act(async () => {
+        if (change === 'spoiler') {
+          store.set(board, {
+            type: 'REPLACE',
+            item: first,
+            replacement: { ...first, metadata: { markedAsSpoiler: true } },
+          });
+        } else {
+          const items = {
+            add: [first, second, replacement],
+            remove: [second],
+            replace: [replacement, second],
+            reorder: [second, first],
+          }[change];
+          store.set(board, { type: 'RESET' });
+          stageUploadItems(
+            store,
+            items,
+            items.map(({ file }) => file)
+          );
+        }
+      });
+      root.confirm('$root');
+      await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+      expect(sentBodies()).toEqual([]);
+      expect(store.get(board)).toHaveLength(change === 'add' ? 3 : change === 'remove' ? 1 : 2);
+      await act(async () => renderer.unmount());
+    }
+  );
+
+  it.each(['unchanged', 'before confirmation', 'after confirmation'] as const)(
+    'checks edits made during paste settlement of a pending reply (%s)',
+    async (edit) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const editor = createEditor();
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      const pasteText = 'Synthetic project notes';
+      const { file, raw, item } = createPasteFixture(pasteText);
+      const reading = createDeferred<Map<string, string>>();
+      const read = vi.spyOn(keptPastes, 'readKeptPasteTexts').mockReturnValue(reading.promise);
+      stageComposerText(`Paste: ${raw}`);
+      setEditorText('Paste: ');
+      customEditorState.editor!.children[0]!.children.push(
+        createRoomInputPasteMarkerElement({ ...item.metadata.mindroomPasteAttachment!, raw })
+      );
+      const editCaption = () => {
+        customEditorState.editor!.children[0]!.children[0]!.text = 'Edited caption ';
+        editorOutputState.plainText = `Edited caption ${raw}`;
+      };
+      try {
+        await submitComposer();
+        expect(read).toHaveBeenCalled();
+        if (edit === 'before confirmation') editCaption();
+        root.confirm('$root');
+        await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+        expect(sentBodies()).toEqual([]);
+        if (edit === 'after confirmation') editCaption();
+      } finally {
+        await act(async () => reading.resolve(new Map([[file.name, pasteText]])));
+        read.mockRestore();
+      }
+      expect(sentBodies()).toEqual(edit === 'unchanged' ? [file.name, `Paste: ${raw}`] : []);
+      if (edit !== 'unchanged') expect(getEditorText()).toBe('Edited caption ');
+      await act(async () => renderer.unmount());
+    }
+  );
+
   it('sends a text Send that waited for its thread root without a recording started since', async () => {
     const store = createStore();
     const localRootId = `~${ROOM_ID}:txn-root`;
     const root = pendingRoot(localRootId);
-    const { renderer } = await renderRoomInput(store, { threadId: localRootId });
+    const editor = createEditor();
+    const { renderer } = await renderRoomInput(store, { editor, threadId: localRootId });
     stageComposerText('Typed before any recording');
     await submitComposer();
     expect(mxState.sendMessage).not.toHaveBeenCalled();
@@ -7811,7 +7939,7 @@ describe('RoomInput', () => {
     await act(async () => store.set(liveCaptureAtom, recording));
 
     root.confirm('$root');
-    await updateRoomInput(renderer, store, { threadId: '$root' });
+    await updateRoomInput(renderer, store, { editor, threadId: '$root' });
     await act(async () => {
       await Promise.resolve();
     });
@@ -7838,7 +7966,8 @@ describe('RoomInput', () => {
     const store = createStore();
     const localRootId = `~${ROOM_ID}:txn-root`;
     const root = pendingRoot(localRootId);
-    const { renderer } = await renderRoomInput(store, { threadId: localRootId });
+    const editor = createEditor();
+    const { renderer } = await renderRoomInput(store, { editor, threadId: localRootId });
     stageComposerText('Typed under the unsent root');
     await openVoiceRecorder(renderer);
     const recording = store.get(liveCaptureAtom);
@@ -7853,7 +7982,7 @@ describe('RoomInput', () => {
     expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     root.confirm('$root');
-    await updateRoomInput(renderer, store, { threadId: '$root' });
+    await updateRoomInput(renderer, store, { editor, threadId: '$root' });
     await act(async () => {
       await Promise.resolve();
     });

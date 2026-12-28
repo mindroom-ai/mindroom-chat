@@ -268,6 +268,43 @@ const check = async (page: Page, world: World, label: string) => {
     heldB.release();
     await heldB.dispose();
   }
+
+  // (c) Editing a submitted reply does not authorize sending the replacement.
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible();
+  const rootC = `Which ${label} checklist should we use?`;
+  const replyC = 'Use the short checklist.';
+  const edited = `Use the ${label} checklist after the final review.`;
+  const heldC = await startThread(page, world, rootC);
+  try {
+    await composer(page).fill(replyC);
+    await pressSend(page);
+    await composer(page).fill(edited);
+    heldC.release();
+    await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
+    const rootIdC = threadIdOf(page);
+    await page.waitForTimeout(QUIET_MS);
+    if (SHOTS) {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
+        await shot(page, `${label}-edited-reply-${colorScheme}`);
+      }
+    }
+    const premature = sends.filter((body) => body === replyC || body === edited);
+    expect.soft(premature, 'reply requests before a fresh Send').toEqual([]);
+    expect.soft(await serverReplies(world, rootIdC)).toEqual([]);
+    if (premature.length === 0) {
+      await expect(composer(page)).toContainText(edited);
+      await pressSend(page);
+      await expect.poll(async () => (await serverReplies(world, rootIdC)).length).toBe(1);
+      await expectReplyAfterRoot(world, rootIdC, edited);
+      expect(sends.filter((body) => body === edited)).toHaveLength(1);
+    }
+  } finally {
+    heldC.release();
+    await heldC.dispose();
+  }
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {
