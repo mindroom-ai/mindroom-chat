@@ -525,7 +525,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 at: -116, category: "PerformanceLogging"),
             pressure("warning memory pressure notification", "phys_footprint_mb: 280", at: -111),
             pressure("out of memory death", "phys_footprint_mb: 510", at: -108),
-            pressure("warning memory pressure notification", "phys_footprint_mb: 420", at: -105),
+            pressure("warning memory pressure notification", "phys_footprint_mb: 420\ncompressed_mb: 12", at: -105),
             pressure("critical memory pressure notification", "phys_footprint_mb: 520\ncompressed_mb: 18\n" +
                 "javascript_gc_heap_capacity_mb: 96\ndocument_count: 5", at: -100),
             log("WebContent[123] Current memory footprint: 921 MB", at: -97, category: category),

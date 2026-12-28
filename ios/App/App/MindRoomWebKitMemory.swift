@@ -120,7 +120,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
             recent.append(row)
             if recent.count > nonDebugLimit { recent.removeFirst() }
             if recent.count > olderBucketLag {
-                // As before, only readings outside the newest eight compete for older buckets.
+                // Only readings outside the newest eight compete for older buckets.
                 let candidate = recent[recent.count - olderBucketLag - 1]
                 let bucket = min(bucketCount - 1, candidate.reading.ageMs / 120_000)
                 // Keep the oldest reading on ties.
