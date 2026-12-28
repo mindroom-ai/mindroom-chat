@@ -66,7 +66,8 @@ export type RoomNavigateOptions = {
   replace?: boolean;
   /**
    * Opens an enabled plugin's side panel in the destination room, with an optional request.
-   * Without a side panel request, navigation on phones closes the destination conversation's panel so the conversation is visible.
+   * Without one that opens, a phone closes the destination conversation's panel, so the conversation is visible.
+   * `navigateRoom` with an `eventId` leaves it open, because the event may be in a thread.
    */
   sidePanel?: { pluginId: string; panelId: string; request?: unknown };
 };
@@ -113,28 +114,31 @@ export const useRoomNavigate = (): RoomNavigate => {
   return useMemo(() => {
     const requestPanel = (
       roomId: string,
-      sidePanel: RoomNavigateOptions['sidePanel'],
+      options: RoomNavigateOptions | undefined,
       threadId: string | null
     ) => {
+      const { eventId, sidePanel } = options ?? {};
       const { pluginId, panelId, request } = sidePanel ?? {};
-      const panel =
-        typeof pluginId === 'string' &&
-        pluginId !== '' &&
-        typeof panelId === 'string' &&
-        panelId !== ''
-          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
-          : undefined;
-      if (!panel && userId)
+      // The event may open in its thread instead of the timeline, so the timeline keeps its panel.
+      if (userId && (threadId || !eventId))
         closeConversationPanel(store, userId, conversationKey(roomId, threadId));
-      store.set(pendingRoomDestinationAtom, panel);
+      store.set(
+        pendingRoomDestinationAtom,
+        typeof pluginId === 'string' &&
+          pluginId !== '' &&
+          typeof panelId === 'string' &&
+          panelId !== ''
+          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
+          : undefined
+      );
     };
     return {
       navigateRoom: (roomId: string, options?: RoomNavigateOptions) => {
-        requestPanel(roomId, options?.sidePanel, null);
+        requestPanel(roomId, options, null);
         navigateRoom(roomId, ...appArguments(options));
       },
       navigateRoomThread: (roomId: string, threadId: string, options?: RoomNavigateOptions) => {
-        requestPanel(roomId, options?.sidePanel, threadId);
+        requestPanel(roomId, options, threadId);
         navigateRoomThread(roomId, threadId, ...appArguments(options));
       },
     };

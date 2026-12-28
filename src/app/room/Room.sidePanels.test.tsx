@@ -1495,10 +1495,22 @@ describe('the side panels of a room', () => {
       const { navigateRoomThread } = useSdkRoomNavigate();
       const [query] = router.useSearchParams();
       const target = query.get('threadId') === '$thread' ? '$other' : '$thread';
+      const open = (panelId?: string) =>
+        navigateRoomThread(room.roomId, target, {
+          sidePanel: panelId ? { pluginId: 'notes', panelId, request: 'linked' } : undefined,
+        });
       return (
-        <button type="button" onClick={() => navigateRoomThread(room.roomId, target)}>
-          Open linked thread
-        </button>
+        <>
+          <button type="button" onClick={() => open()}>
+            Open linked thread
+          </button>
+          <button type="button" onClick={() => open('board')}>
+            Open with its board
+          </button>
+          <button type="button" onClick={() => open('gone')}>
+            Open with a panel that is gone
+          </button>
+        </>
       );
     }
     function RouteControls() {
@@ -1541,6 +1553,13 @@ describe('the side panels of a room', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back from $thread' }));
     expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
     expect(board()).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open with its board' }));
+    expect(screen.getByRole('button', { name: 'Back from $thread' })).toBeTruthy();
+    expect(screen.getByText('Board request "linked"')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open with a panel that is gone' }));
+    expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
+    expect(board()).toBeNull();
   });
 
   it('remembers an SDK linked-thread opening, but not a UI destination presentation', async () => {

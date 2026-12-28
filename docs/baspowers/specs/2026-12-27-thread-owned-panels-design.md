@@ -45,10 +45,11 @@ The slot key of the four includes the conversation, so one thread's mounted comp
 A panel left behind by a conversation change goes at once, without its exit motion, so it never covers the next conversation.
 Plugin callbacks (`open`, `close`, `showsRequest`, the frame) act only while their conversation shows.
 Swapping the two thread columns clears the incoming thread's panel and its saved choice, so the other thread can show beside it.
-Keep on side clears only the panel and saved choice of the conversation the exit returns to, whether it is the timeline or the source of a shared link.
-An exit to an overview or another page without a room leaves conversation panels alone.
+Keep on side clears only the panel and saved choice of the conversation the exit returns to in the same room, whether it is the timeline or the source of a shared link.
+An exit to an overview, another room or a page without a room leaves conversation panels alone, because the kept thread cannot show there.
 Ordinary navigation still lets a returning panel show ahead of the second column without clearing the second thread.
-On phones, SDK navigation without a side panel request closes the destination conversation's panel, so the panel does not cover the requested conversation.
+On phones, SDK navigation without a side panel request that opens a panel closes the destination conversation's panel, so the panel does not cover the requested conversation.
+Opening a room at an event leaves panels open, because the event may redirect into its thread.
 Browser Back and Forward still restore panels in the conversations that own them.
 
 ### Openings that name another conversation
