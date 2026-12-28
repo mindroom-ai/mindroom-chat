@@ -131,14 +131,14 @@ export const setup = (
   const onHttp = vi.fn<(request: Outgoing, recipient: string) => void>((request) => reply(request));
   const send = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (type, recipients) => {
     expect(type).toBe('m.room.encrypted');
-    for (const [userId, batch] of recipients) {
-      expect(agentDevices.has(userId)).toBe(true);
-      const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
-      expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
-      hellos.push(content);
-      helloRecipientCounts.push(batch.size);
-      onHello(content, [...batch.keys()], userId);
-    }
+    expect(recipients.size).toBe(1);
+    const [userId, batch] = recipients.entries().next().value!;
+    expect(agentDevices.has(userId)).toBe(true);
+    const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
+    expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
+    hellos.push(content);
+    helloRecipientCounts.push(batch.size);
+    onHello(content, [...batch.keys()], userId);
     return {};
   });
   const put = vi.spyOn(mx.http, 'fetch').mockImplementation(async (url, init) => {

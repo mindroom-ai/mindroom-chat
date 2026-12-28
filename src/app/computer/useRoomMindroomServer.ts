@@ -12,7 +12,11 @@ import { joinedModelCandidates } from '../matrix/runtimeDeviceTrust';
 import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
+import {
+  isAgentTrustStateEvent,
+  isMemberJoinedOrUnloaded,
+  roomBoundRoster,
+} from '../matrix/protocol/roomAgentTrust';
 import type { MDirectContent } from '../matrix/types/accountData';
 import { getClientConfig, useClientConfig } from '../config/useClientConfig';
 import {
@@ -199,33 +203,11 @@ export const matrixInstallation = (
 ) => {
   const router = room && roomBoundRoster(room)?.boundUserId;
   const anchored = !!router && isMindroomAgentUserIdForViewer(router, mx.getUserId());
+  if (room && anchored && isMemberJoinedOrUnloaded(room, router))
+    return { key: `bound:${router}`, anchored };
   const peers = room ? joinedModelCandidates(mx, room) : [];
   const key = peers.length ? peers.sort().join('\0') : routeKey;
-  return {
-    key: anchored ? `bound:${router}\0${peers.includes(router) ? '' : key}` : key,
-    anchored,
-  };
-};
-
-export const MAX_INSTALLATION_ROOMS = 3;
-
-/** Epochs identify deployments for these account-wide reads, never room request authority. */
-export const mergeMatrixInstallations = (groups: ReadonlyMap<string, MindroomTransport[]>) => {
-  const owners = new Map<string, string>();
-  const merged = new Map<string, MindroomTransport[]>();
-  for (const [key, routes] of groups) {
-    const firstEpoch = routes.find((route) => route.matrixPeerEpoch)?.matrixPeerEpoch;
-    for (const route of routes) {
-      const epoch = route.matrixPeerEpoch ?? firstEpoch;
-      const groupKey =
-        (epoch && owners.get(epoch)) ?? (epoch === firstEpoch ? key : `${key}\0epoch:${epoch}`);
-      if (epoch) owners.set(epoch, groupKey);
-      const group = merged.get(groupKey);
-      if (group) group.push(route);
-      else merged.set(groupKey, [route]);
-    }
-  }
-  return merged;
+  return { key: anchored ? `bound:${router}\0${key}` : key, anchored };
 };
 
 /** A cheap picker hint from cached room state, not a transport or audience check. */

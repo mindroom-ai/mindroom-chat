@@ -3,10 +3,20 @@ import type { ReactNode } from 'react';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  Room,
+  RoomMemberEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from './agentServer';
-import { PersonalCodexAvailability } from './PersonalCodexAvailability';
+import {
+  PersonalCodexAvailability,
+  usePersonalCodexAvailability,
+} from './PersonalCodexAvailability';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { directMindroomTransport, MindroomTransport, mindroomTransport } from './mindroomTransport';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
@@ -549,57 +559,186 @@ it('discovers the foreground room over Matrix without waiting for direct HTTP', 
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
 });
 
-it('refreshes one roster and Codex capability for ten bound rooms and three DMs', async () => {
-  const mx = client();
-  for (let i = 0; i < 10; i += 1) {
-    const room = addRoom(mx, `room-${i}`, agent);
-    addPeers(room, `@mindroom_extra${i}:example.org`);
-    bindRouter(room, agent);
-  }
-  for (let i = 0; i < 3; i += 1) {
-    const dmAgent = `@mindroom_extra${i}:example.org`;
-    bindRouter(addRoom(mx, `dm-${i}`, dmAgent), dmAgent);
-  }
-  const second = addRoom(mx, 'second', OTHER_AGENT);
-  bindRouter(second, OTHER_AGENT);
-  const codex = '/api/client/codex-usage/available';
-  const requests = vi.fn<(path: string, epoch: string) => void>();
+const CODEX_PATH = '/api/client/codex-usage/available';
+
+const mockMatrixAccountReads = (
+  answer: (path: string, roomId: string) => Response | Promise<Response>,
+  mx: MatrixClient
+) => {
+  const requests = vi.fn<(path: string, roomId: string) => void>();
   vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockImplementation(async function (
     this: MatrixHttpCarrier,
     path
   ) {
     const { roomId } = Reflect.get(this, 'target') as { roomId: string };
-    const epoch = roomId === second.roomId ? 'second' : 'first';
+    requests(path, roomId);
+    const response = await answer(path, roomId);
     const userId = mx
       .getRoom(roomId)!
       .getJoinedMembers()
       .find((m) => m.userId !== VIEWER)!.userId;
-    Object.assign(this, { peer: { hello: { epoch }, runtime: { userId } } });
-    requests(path, epoch);
-    const response = Response.json(
-      path === codex ? { available: true } : epoch === 'first' ? { agents: [] } : agents()
-    );
     responseTargetKeys.set(response, matrixPeerKey(roomId, userId));
     return response;
   });
+  return requests;
+};
+
+const mountAccountReads = (mx: MatrixClient) => {
   const Wrapper = wrapperFor(mx);
-  render(
-    <Wrapper>
-      <PersonalCodexAvailability>
-        <DiscoverableMindroomAgentsFeature />
-      </PersonalCodexAvailability>
-    </Wrapper>
+  return renderHook(
+    () => ({
+      roster: useDiscoverableMindroomAgents(),
+      codex: usePersonalCodexAvailability().servers,
+    }),
+    {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
+        </Wrapper>
+      ),
+    }
   );
-  await waitFor(() => expect(requests).toHaveBeenCalledTimes(10));
-  await act(async () => {});
+};
+
+it('refreshes one roster and one Codex capability per steward across ten bound rooms, three DMs and a second server', async () => {
+  const mx = client();
+  const first = addRoom(mx, 'room-0', agent);
+  for (let i = 0; i < 10; i += 1) {
+    const room = i === 0 ? first : addRoom(mx, `room-${i}`, agent);
+    addPeers(room, `@mindroom_extra${i}:example.org`);
+    bindRouter(room, agent);
+  }
+  const dms = Array.from({ length: 3 }, (_, i) => {
+    const dmAgent = `@mindroom_extra${i}:example.org`;
+    const dm = addRoom(mx, `dm-${i}`, dmAgent);
+    bindRouter(dm, dmAgent);
+    return dm;
+  });
+  const second = addRoom(mx, 'second', OTHER_AGENT);
+  bindRouter(second, OTHER_AGENT);
+  const requests = mockMatrixAccountReads(
+    (path, id) =>
+      Response.json(
+        path === CODEX_PATH ? { available: true } : id === second.roomId ? agents() : { agents: [] }
+      ),
+    mx
+  );
+  const { result } = mountAccountReads(mx);
+  await waitFor(() => {
+    expect(result.current.roster).toEqual(new Set([HELPER]));
+    expect(result.current.codex).toHaveLength(5);
+  });
+  expect(requests).toHaveBeenCalledTimes(10);
   requests.mockClear();
   await act(async () => queryClient.refetchQueries({ type: 'active' }));
   expect(requests.mock.calls.sort()).toEqual(
+    [first, ...dms, second]
+      .flatMap(({ roomId }) => [
+        [PATH, roomId],
+        [CODEX_PATH, roomId],
+      ])
+      .sort()
+  );
+});
+
+it('walks past four failed rooms to reach the fifth for both the agent roster and Codex', async () => {
+  const mx = client();
+  const rooms = Array.from({ length: 5 }, (_, i) => {
+    const room = addRoom(mx, `room-${i}`, agent);
+    bindRouter(room, agent);
+    return room.roomId;
+  });
+  const requests = mockMatrixAccountReads(
+    (path, id) =>
+      id === rooms[4]
+        ? Response.json(path === CODEX_PATH ? { available: true } : agents())
+        : new Response(null, { status: 503 }),
+    mx
+  );
+  const { result } = mountAccountReads(mx);
+  await waitFor(() => {
+    expect(result.current.roster).toEqual(new Set([HELPER]));
+    expect(result.current.codex).toHaveLength(1);
+  });
+  for (const path of [PATH, CODEX_PATH]) {
+    expect(
+      requests.mock.calls.filter(([requested]) => requested === path).map(([, id]) => id)
+    ).toEqual(rooms);
+  }
+});
+
+it('retries a transient personal Codex failure over Matrix', async () => {
+  const mx = client();
+  const room = addRoom(mx, 'room', agent);
+  bindRouter(room, agent);
+  const codex = vi
+    .fn<() => Response>()
+    .mockReturnValueOnce(new Response(null, { status: 503 }))
+    .mockImplementation(() => Response.json({ available: true }));
+  const requests = mockMatrixAccountReads(
+    (path) => (path === CODEX_PATH ? codex() : Response.json(agents())),
+    mx
+  );
+  const { result } = mountAccountReads(mx);
+  await waitFor(() => expect(result.current.codex).toMatchObject([{ label: agent }]), {
+    timeout: 2_500,
+  });
+  expect(requests.mock.calls.filter(([path]) => path === CODEX_PATH)).toEqual([
+    [CODEX_PATH, room.roomId],
+    [CODEX_PATH, room.roomId],
+  ]);
+});
+
+it('groups an unopened room with its unloaded steward until the steward is known to have left', async () => {
+  const mx = client();
+  const joined = addRoom(mx, 'a-joined', agent);
+  bindRouter(joined, agent);
+  const requests = mockMatrixAccountReads(
+    (path) => Response.json(path === CODEX_PATH ? { available: true } : agents()),
+    mx
+  );
+  const { result } = mountAccountReads(mx);
+  await waitFor(() => expect(result.current.codex).toMatchObject([{ label: agent }]));
+
+  const unopened = addRoom(mx, 'b-unopened', OTHER_AGENT);
+  vi.mocked(unopened.membersLoaded).mockReturnValue(false);
+  bindRouter(unopened, agent);
+  expect(unopened.getMember(agent)).toBeNull();
+  requests.mockClear();
+  act(() => {
+    mx.emit(ClientEvent.Room, unopened);
+  });
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryCache().find({
+        queryKey: ['discoverable-mindroom-agents'],
+        exact: false,
+        predicate: ({ queryKey }) => queryKey.includes(matrixPeerKey(unopened.roomId)),
+      })
+    ).toBeDefined()
+  );
+  expect(result.current.codex).toMatchObject([{ label: agent }]);
+  expect(requests).not.toHaveBeenCalled();
+  expect(unopened.loadMembersIfNeeded).not.toHaveBeenCalled();
+
+  const leave = new MatrixEvent({
+    room_id: unopened.roomId,
+    type: 'm.room.member',
+    sender: agent,
+    state_key: agent,
+    content: { membership: 'leave' },
+  });
+  act(() => {
+    unopened.currentState.setStateEvents([leave]);
+    mx.emit(RoomMemberEvent.Membership, leave, unopened.getMember(agent)!);
+  });
+  await waitFor(() =>
+    expect(result.current.codex.map(({ label }) => label)).toEqual([agent, OTHER_AGENT])
+  );
+  expect(requests.mock.calls.sort()).toEqual(
     [
-      [PATH, 'first'],
-      [PATH, 'second'],
-      [codex, 'first'],
-      [codex, 'second'],
+      [PATH, unopened.roomId],
+      [CODEX_PATH, unopened.roomId],
     ].sort()
   );
 });
@@ -708,7 +847,7 @@ it('promotes the Invite room then revokes a removed agent on the next installati
   }
 });
 
-it('backs off a failed route until its sibling roster expires', async () => {
+it('refreshes only the successful sibling, then falls back and expires stale rosters after errors', async () => {
   vi.useFakeTimers();
   const mx = client();
   const preferred = addRoom(mx, 'preferred', agent);
@@ -732,7 +871,10 @@ it('backs off a failed route until its sibling roster expires', async () => {
   await act(async () => vi.advanceTimersByTimeAsync(30_010));
   expect(probes(preferred)).toBe(1);
   await act(async () => vi.advanceTimersByTimeAsync(270_010));
+  expect(probes(sibling)).toBe(2);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
   expect(probes(preferred)).toBe(2);
+  expect(result.current).toEqual(new Set([HELPER]));
 
   await act(async () => vi.advanceTimersByTimeAsync(330_010));
   expect(result.current.size).toBe(0);

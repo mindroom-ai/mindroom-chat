@@ -13,8 +13,6 @@ import { directMindroomTransport, type MindroomTransport } from './mindroomTrans
 import { useAgentServerDiscovery } from './useAgentServers';
 import {
   matrixInstallation,
-  MAX_INSTALLATION_ROOMS,
-  mergeMatrixInstallations,
   useRoomMindroomServer,
   useRoomMindroomServerMap,
 } from './useRoomMindroomServer';
@@ -140,13 +138,21 @@ type RosterState = Pick<
   'data' | 'status' | 'dataUpdatedAt' | 'errorUpdatedAt'
 >;
 
-const hasUsableRoster = <T extends RosterState>(
-  state: T | undefined
-): state is T & { data: readonly string[] } =>
+const hasUsableRoster = (
+  state: RosterState | undefined
+): state is RosterState & { data: readonly string[] } =>
   Array.isArray(state?.data) &&
   // A refetch error keeps the data and its timestamp but updates errorUpdatedAt.
   (state.status !== 'error' ||
     (state.dataUpdatedAt > 0 && state.errorUpdatedAt - state.dataUpdatedAt <= MAX_STALE_ROSTER_MS));
+
+// Report each sibling's outcome so consecutive failures still advance the fallback.
+const rosterResults = (results: UseQueryResult<Roster>[]) =>
+  results.map((result) => ({
+    ids: hasUsableRoster(result) ? result.data : undefined,
+    updatedAt: result.dataUpdatedAt,
+    failed: result.isError || typeof result.data === 'string',
+  }));
 
 const useRosters = (
   mx: MatrixClient,
@@ -165,7 +171,7 @@ const useRosters = (
   }
 ) => {
   const client = useQueryClient();
-  return useQueries<[Roster, Error][], { ids?: readonly string[]; failed: boolean }[]>({
+  const results = useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
     queries: viewerId
       ? groups.flatMap((routes) => {
           const states = routes.map((route) =>
@@ -176,10 +182,7 @@ const useRosters = (
             routes[0] === foreground
               ? -1
               : states.findIndex(
-                  (state, i) =>
-                    state?.status === 'success' &&
-                    Array.isArray(state.data) &&
-                    routes[i]?.matrixPeerEpoch !== undefined
+                  (state) => state?.status === 'success' && Array.isArray(state.data)
                 );
           let tryNext = true;
           return routes.map((route, index) => {
@@ -199,28 +202,23 @@ const useRosters = (
                 ) ??
                   false)
             );
-            // Keep cached rosters visible, but only refresh through the first usable sibling.
-            const enabled =
-              confirmed >= 0 ? index === confirmed : tryNext && index < MAX_INSTALLATION_ROOMS;
+            // Prefer a confirmed route; otherwise unlock siblings one failure at a time.
+            const enabled = confirmed >= 0 ? index === confirmed : tryNext;
             tryNext &&= state?.status === 'error' || typeof state?.data === 'string';
             return { ...options, enabled: !pending && enabled };
           });
         })
       : [],
-    combine: (results: UseQueryResult<Roster>[]) => {
-      let offset = 0;
-      return groups.map((routes) => {
-        const siblings = results.slice(offset, (offset += routes.length));
-        const latest = siblings
-          .filter(hasUsableRoster)
-          .sort((a, b) => b.dataUpdatedAt - a.dataUpdatedAt)[0];
-        return {
-          ids: latest?.data,
-          failed: siblings.some((result) => result.isError || typeof result.data === 'string'),
-        };
-      });
-    },
+    combine: rosterResults,
   });
+  return useMemo(() => {
+    let offset = 0;
+    return groups.map((routes) => {
+      const siblings = results.slice(offset, (offset += routes.length));
+      const latest = siblings.filter(({ ids }) => ids).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return { ids: latest?.ids, failed: siblings.some(({ failed }) => failed) };
+    });
+  }, [groups, results]);
 };
 
 /** The authenticated account's roster. The shell mounts it even when no room is selected. */
@@ -249,14 +247,10 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
   }, [mx, deploymentUrl, preference, urls, pending, roomTransport]);
   const alternatives = useMemo(() => [...roomMap.values()], [roomMap]);
   // Wait for routing before sending Direct, without dropping its cached roster in the meantime.
-  const primaryResults = useRosters(
-    mx,
-    viewerId,
-    primary.map((route) => [route]),
-    { pending, alternatives }
-  );
+  const primaryGroups = useMemo(() => primary.map((route) => [route]), [primary]);
+  const primaryResults = useRosters(mx, viewerId, primaryGroups, { pending, alternatives });
   const foreground = !pending && roomTransport?.hasMatrix ? roomTransport : undefined;
-  const matrixGroups = (() => {
+  const matrixGroups = useMemo(() => {
     if (!viewerId) return [];
     const coveredOrigins = new Set(
       primary.flatMap(({ directOrigin }, i) =>
@@ -281,7 +275,7 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
       if (siblings) siblings.push(route);
       else groups.set(key, [route]);
     }
-    return [...mergeMatrixInstallations(groups).values()].map((routes) =>
+    return [...groups.values()].map((routes) =>
       routes.sort(
         (a, b) =>
           // Keep Invite first; otherwise prefer a warm peer over a new discovery attempt.
@@ -289,7 +283,7 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
           Number(b.hasMatrixPeer) - Number(a.hasMatrixPeer)
       )
     );
-  })();
+  }, [mx, client, viewerId, roomId, room, foreground, roomMap, primary, primaryResults]);
   const matrixResults = useRosters(mx, viewerId, matrixGroups, { matrix: true, foreground });
   useEffect(() => {
     if (!viewerId || !foreground) return;

@@ -48,7 +48,6 @@ export const isMindroomReplayable = (init: MindroomRequestInit): boolean =>
 
 export type MindroomCarrier = {
   readonly hasPeer?: boolean;
-  readonly peerEpoch?: string;
   readonly advertised?: boolean;
   update?(target: MatrixHttpTargetSpec): void;
   /** Authenticate a peer without dispatching an HTTP request. */

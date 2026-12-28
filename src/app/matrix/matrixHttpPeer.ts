@@ -1,6 +1,6 @@
 import { ClientEvent, EventType, MatrixError, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
-import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
+import { abortDeadline } from '../lib/combineAbortSignals';
 import {
   MatrixHttpDiscoveryError,
   MindroomServerError,
@@ -9,7 +9,7 @@ import {
 import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
-import { isClientDeactivated, onClientDeactivate } from './client/closeClient';
+import { isClientDeactivated } from './client/closeClient';
 import { refreshStaleMembers } from './client/roomMemberGaps';
 import { ErrorCode } from './cs-errorcode';
 import { parsePowerLevels, readPowerLevel } from './protocol/powerLevels';
@@ -126,7 +126,6 @@ const waitForHttpReply = <T>(
 // for foreground traffic, even when one room's election fans out to several signed devices.
 const HELLO_WINDOW_MS = 10_000;
 const BACKGROUND_HELLO_LIMIT = 12;
-// With responsive stewards, 3 s means at most 12 hellos per 10 s across three tabs, leaving 4 for clicks.
 const BACKGROUND_HELLO_SPACING_MS = 3_000;
 const backgroundHellos = new WeakMap<MatrixClient, { nextAt: number; sentAt: number[] }>();
 const backgroundHelloBudget = (mx: MatrixClient, now: number) => {
@@ -181,14 +180,10 @@ const withinHelloWindow = async <T>(
 export const discoverHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
-  caller: AbortSignal,
+  stop: AbortSignal,
   backgroundPeer?: () => HttpPeer | undefined
 ): Promise<HttpPeer> => {
-  const deactivation = new AbortController();
-  const unregister = onClientDeactivate(mx, () => deactivation.abort());
-  const { signal: stop, cleanup } = combineAbortSignals(caller, deactivation.signal);
   const devicesForRoom = async (signal: AbortSignal) => {
-    signal.throwIfAborted();
     refreshStaleMembers(mx.getRoom(target.roomId));
     if (target.scope === 'agent' && target.pinned) {
       for (const pin of target.pinned.pins()) {
@@ -211,7 +206,7 @@ export const discoverHttpPeer = async (
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
-    const send = async (peers: ModelRuntime[], delivered?: () => void) => {
+    const send = async (peers: ModelRuntime[]) => {
       if (target.pinned) {
         const [runtime] = peers;
         if (!runtime) throw cannotReachPeer();
@@ -232,9 +227,9 @@ export const discoverHttpPeer = async (
         peers,
         request,
         signal,
-        () => signal.aborted || delivered !== undefined,
+        () => signal.aborted,
         undefined,
-        delivered,
+        undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
           admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
@@ -249,16 +244,9 @@ export const discoverHttpPeer = async (
       signal,
       (hello) => hello.request_id === request.request_id,
       async () => {
-        if (backgroundPeer && first.length && remaining.length) {
-          const delivered = await new Promise<boolean>((resolve, reject) => {
-            void send(first, () => resolve(true)).then((sent) => resolve(sent === true), reject);
-          });
-          if (delivered) await abortableDelay(1_500, signal);
-          await send(remaining);
-          return;
-        }
         const preferred = first.length ? send(first) : undefined;
-        if (preferred && remaining.length) await abortableDelay(250, signal);
+        if (preferred && remaining.length)
+          await abortableDelay(backgroundPeer ? 2_000 : 250, signal);
         if (!signal.aborted && remaining.length) await send(remaining);
         await preferred;
       }
@@ -284,13 +272,9 @@ export const discoverHttpPeer = async (
       state?.getStateEvents(EventType.RoomPowerLevels, '')?.getWireContent()
     );
     const power = (id: string) => (creators?.has(id) ? Infinity : readPowerLevel.user(levels, id));
-    const preferred = first.length ? first : remaining;
-    preferred.sort(
-      (a, b) =>
-        power(b.userId) - power(a.userId) ||
-        (a.userId < b.userId ? -1 : Number(a.userId > b.userId))
-    );
-    const pending = [...first, ...remaining];
+    const byPower = (a: ModelRuntime, b: ModelRuntime) =>
+      power(b.userId) - power(a.userId) || (a.userId < b.userId ? -1 : Number(a.userId > b.userId));
+    const pending = [...first.sort(byPower), ...remaining.sort(byPower)];
     while (pending.length) {
       const peer = await withHttpPeerSlot(
         mx,
@@ -321,9 +305,6 @@ export const discoverHttpPeer = async (
     stop.throwIfAborted();
     if (target.pinned) throw pinnedRateLimitError(error) ?? error;
     throw new MatrixHttpDiscoveryError();
-  } finally {
-    unregister();
-    cleanup();
   }
 };
 

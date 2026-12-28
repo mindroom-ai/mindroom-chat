@@ -36,9 +36,6 @@ export const lazyMatrixHttpCarrier = (mx: MatrixClient, initialTarget: MatrixHtt
     get hasPeer() {
       return carrier?.hasPeer ?? false;
     },
-    get peerEpoch() {
-      return carrier?.peerEpoch;
-    },
     async discover(signal, background) {
       const active = carrier ?? (await load(signal));
       if (stop.signal.aborted || signal?.aborted) throw cancelled();

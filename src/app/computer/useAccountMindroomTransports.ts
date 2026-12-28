@@ -2,11 +2,7 @@ import { useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { isLoopbackOrigin } from './agentServer';
 import { useComputerApiUrls } from './useComputerApiUrl';
-import {
-  matrixInstallation,
-  mergeMatrixInstallations,
-  useRoomMindroomServerMap,
-} from './useRoomMindroomServer';
+import { matrixInstallation, useRoomMindroomServerMap } from './useRoomMindroomServer';
 import {
   directMindroomTransport,
   isDirectOriginEligible,
@@ -81,12 +77,5 @@ export function usePersonalCodexTransports(enabled: boolean) {
     if (siblings) siblings.push(route);
     else groups.set(key, [route]);
   }
-  const matrixGroups = [...mergeMatrixInstallations(groups)].map(
-    ([key, routes]) =>
-      [
-        JSON.stringify([key, groups.get(key)?.map((route) => route.key)]),
-        routes.sort((a, b) => Number(b.hasMatrixPeer) - Number(a.hasMatrixPeer)),
-      ] as const
-  );
-  return { directRoutes, matrixGroups, discoveryPending };
+  return { directRoutes, matrixGroups: [...groups.values()], discoveryPending };
 }
