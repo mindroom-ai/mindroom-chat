@@ -1,7 +1,7 @@
 import {
   ConnectionError,
   createClient,
-  MatrixError,
+  Direction,
   MatrixEvent,
   RelationType,
   Room,
@@ -50,17 +50,6 @@ const decisionOf = (card: ReturnType<typeof cardOf>) => ({
     'm.new_content': { ...card.content, status: 'approved' },
   },
 });
-const ordinaryReply = (eventId: string) =>
-  new MatrixEvent({
-    ...original,
-    event_id: eventId,
-    type: 'm.room.message',
-    content: {
-      msgtype: 'm.text',
-      body: 'A reply',
-      'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId },
-    },
-  });
 const setup = () => {
   const mx = createClient({ baseUrl: 'https://matrix.example.org' });
   const room = new Room(roomId, mx, '@alice:example.org');
@@ -82,12 +71,11 @@ const redacted = (value: typeof original) => ({
     } as IEvent,
   },
 });
-const senderIgnored = () => new MatrixError({ errcode: 'M_SENDER_IGNORED' }, 404);
 
 it('gives a discovery asked while a repair of the thread runs its own result', async () => {
   const { mx, scheduler } = setup();
-  vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_roomId, target) => ({
-    chunk: target === threadId ? [original] : [],
+  vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_roomId, target, _, type) => ({
+    chunk: target === threadId && type === original.type ? [original] : [],
   }));
 
   // One provider of the thread repairs an approval it holds; another, mounting, discovers.
@@ -101,39 +89,18 @@ it('gives a discovery asked while a repair of the thread runs its own result', a
   expect(discovered.events.map((event) => event.getId())).toEqual(['$approval']);
 });
 
-it.each([false, true])(
-  'refreshes an omitted retained origin to recover a missed redaction (after ignored: %s)',
-  async (afterIgnored) => {
-    const { mx, scheduler } = setup();
-    const retained = new MatrixEvent(original);
-    const ignored = new MatrixEvent({
-      ...original,
-      event_id: '$ignored',
-      sender: '@muted:example.org',
-    });
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_room, id) => {
-      if (id === '$ignored') throw senderIgnored();
-      return redacted(original);
-    });
-    const result = await enqueueThreadApprovalBackfill(
-      mx,
-      scheduler,
-      roomId,
-      threadId,
-      undefined,
-      afterIgnored ? [ignored, retained] : [retained]
-    );
-    expect(result.error).toBeUndefined();
-    expect(fetch).toHaveBeenCalledWith(roomId, '$approval', {
-      abortSignal: expect.any(AbortSignal),
-    });
-    expect(result.events.map((event) => [event.getId(), event.isRedacted()])).toEqual([
-      ['$approval', true],
-    ]);
-    expect(collectThreadApprovals([retained, ...result.events], roomId, threadId)).toEqual([]);
-  }
-);
+it('refreshes an omitted retained origin to recover a missed redaction', async () => {
+  const { mx, scheduler } = setup();
+  const retained = new MatrixEvent(original);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(redacted(original));
+  const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [
+    retained,
+  ]);
+  expect(fetch).toHaveBeenCalledWith(roomId, '$approval');
+  expect(result.events[0]!.isRedacted()).toBe(true);
+  expect(collectThreadApprovals([retained, ...result.events], roomId, threadId)).toEqual([]);
+});
 
 it('refreshes an omitted retained edit without fetching unrelated origins during targeted repair', async () => {
   const { mx, scheduler } = setup();
@@ -159,7 +126,7 @@ it('refreshes an omitted retained edit without fetching unrelated origins during
     [retained],
     [retained, edit]
   );
-  expect(fetch.mock.calls.map((call) => call.slice(0, 2))).toEqual([[roomId, '$edit']]);
+  expect(fetch.mock.calls).toEqual([[roomId, '$edit']]);
   expect(
     collectThreadApprovals([retained, edit, ...result.events], roomId, threadId)[0]!.approval.status
   ).toBe('pending');
@@ -176,57 +143,72 @@ it('does not infer deletions or refresh omissions when discovery fails partway',
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each(['relations', 'by ID'])(
-  'rejects without a connection (%s) so the caller can wait for reconnect',
-  async (request) => {
-    const { mx, scheduler } = setup();
-    const error = new ConnectionError('fetch failed');
-    const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    if (request === 'relations') relations.mockRejectedValue(error);
-    else vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(error);
-    await expect(
-      enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [
-        new MatrixEvent(original),
-      ])
-    ).rejects.toBe(error);
-  }
-);
+it('rejects without a connection, which is no history error but a wait for the connection', async () => {
+  const { mx, scheduler } = setup();
+  vi.spyOn(mx, 'fetchRelations').mockRejectedValue(new ConnectionError('fetch failed'));
+  await expect(
+    enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId)
+  ).rejects.toBeInstanceOf(ConnectionError);
+});
 
 describe('thread approval backfill', () => {
   it.each(['io.mindroom.tool_approval', 'm.room.message'])(
-    'drains empty pages and repairs a decision outside the timeline (%s)',
+    'discovers a %s card and repairs its decision outside the timeline',
     async (type) => {
       const { mx, scheduler } = setup();
       const card = cardOf(type);
-      const edit = decisionOf(card);
+      const plainReply = {
+        ...card,
+        event_id: '$text',
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Plain reply' },
+      };
       const fetch = vi
         .spyOn(mx, 'fetchRelations')
-        .mockResolvedValueOnce({ chunk: [], next_batch: 'next' })
-        .mockResolvedValueOnce({
-          chunk: [
-            card,
-            {
-              ...card,
-              event_id: '$text',
-              type: 'm.room.message',
-              content: { msgtype: 'm.text', body: 'Plain reply' },
-            },
-          ],
-        })
-        .mockResolvedValueOnce({ chunk: [edit] });
+        .mockImplementation(async (_room, target, _, wire, opts) => {
+          if (target === '$approval') return { chunk: [decisionOf(card)] };
+          if (wire === 'm.room.message')
+            return { chunk: type === wire ? [plainReply, card] : [plainReply] };
+          if (!opts?.from) return { chunk: [], next_batch: 'next' };
+          return { chunk: type === wire ? [card] : [] };
+        });
       const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
       expect(result.error).toBeUndefined();
       expect(fetch.mock.calls.map((call) => [call[1], call[3], call[4]?.from])).toEqual([
-        [threadId, null, undefined],
-        [threadId, null, 'next'],
+        [threadId, 'io.mindroom.tool_approval', undefined],
+        [threadId, 'm.room.message', undefined],
+        [threadId, 'io.mindroom.tool_approval', 'next'],
         ['$approval', type, undefined],
       ]);
+      expect(result.events.map((event) => event.getId())).toEqual(['$approval', '$decision']);
       expect(collectThreadApprovals(result.events, roomId, threadId)[0]!.approval.status).toBe(
         'approved'
       );
       expect(result.repairedEventIds).toEqual(['$approval']);
     }
   );
+
+  it('requests only the newest 100 message replies even when the server offers another page', async () => {
+    const { mx, scheduler } = setup();
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockImplementation(async (_room, _target, _, type) => ({
+        chunk: [],
+        ...(type === 'm.room.message' && { next_batch: 'older' }),
+      }));
+    const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
+    expect(result.error).toBeUndefined();
+    expect(fetch.mock.calls.filter((call) => call[3] === 'm.room.message')).toEqual([
+      [
+        roomId,
+        threadId,
+        RelationType.Thread,
+        'm.room.message',
+        { dir: Direction.Backward, limit: 100 },
+      ],
+    ]);
+  });
+
   it.each(['io.mindroom.tool_approval', 'm.room.message'])(
     'settles a plaintext %s card with a decision encrypted after room encryption was enabled',
     async (type) => {
@@ -287,139 +269,6 @@ describe('thread approval backfill', () => {
     }
   );
 
-  it.each([false, true])(
-    'recovers a missed notice redaction from complete thread rows (also retained: %s)',
-    async (alsoRetained) => {
-      const { mx, scheduler } = setup();
-      const card = cardOf('m.room.message');
-      const cached = new MatrixEvent(card);
-      const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-      const byId = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(redacted(card));
-      const result = await enqueueThreadApprovalBackfill(
-        mx,
-        scheduler,
-        roomId,
-        threadId,
-        undefined,
-        alsoRetained ? [cached] : [],
-        { loadedReplies: [cached, ordinaryReply('$reply')] }
-      );
-      expect(collectThreadApprovals([cached, ...result.events], roomId, threadId)).toEqual([]);
-      expect(result.error).toBeUndefined();
-      expect(result.repairedEventIds).toEqual([]);
-      expect(byId.mock.calls.map((call) => call.slice(0, 2))).toEqual([[roomId, '$approval']]);
-      expect(relations.mock.calls.map((call) => [call[1], call[3]])).toEqual([
-        [threadId, 'io.mindroom.tool_approval'],
-      ]);
-    }
-  );
-
-  it('only requests legacy relations for complete rows with no approvals', async () => {
-    const { mx, scheduler } = setup();
-    const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const byId = vi.spyOn(mx, 'fetchRoomEvent');
-    const result = await enqueueThreadApprovalBackfill(
-      mx,
-      scheduler,
-      roomId,
-      threadId,
-      undefined,
-      [],
-      {
-        loadedReplies: Array.from({ length: 1001 }, (_, i) => ordinaryReply(`$reply-${i}`)),
-      }
-    );
-    expect(result.error).toBeUndefined();
-    expect(result.events).toEqual([]);
-    expect(byId).not.toHaveBeenCalled();
-    expect(relations.mock.calls.map((call) => [call[1], call[3]])).toEqual([
-      [threadId, 'io.mindroom.tool_approval'],
-    ]);
-  });
-
-  it('discovers later notices and legacy approvals after an ignored cached notice', async () => {
-    const { mx, scheduler } = setup();
-    const card = cardOf('m.room.message');
-    const notice = { ...card, content: { ...card.content, status: 'approved' } };
-    const ignored = new MatrixEvent({
-      ...notice,
-      event_id: '$ignored',
-      sender: '@muted:example.org',
-    });
-    const legacy = {
-      ...original,
-      event_id: '$legacy',
-      content: { ...original.content, status: 'approved' },
-    };
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [legacy] });
-    vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_room, id) => {
-      if (id === '$ignored') throw senderIgnored();
-      return notice;
-    });
-    const result = await enqueueThreadApprovalBackfill(
-      mx,
-      scheduler,
-      roomId,
-      threadId,
-      undefined,
-      [],
-      {
-        loadedReplies: [ignored, new MatrixEvent(notice)],
-      }
-    );
-    expect(result.error).toBeUndefined();
-    expect(result.events.map((event) => event.getId())).toEqual(['$approval', '$legacy']);
-    expect(ignored.isRedacted()).toBe(false);
-  });
-
-  it('publishes a settled card from completed thread rows before legacy discovery', async () => {
-    const { mx, scheduler } = setup();
-    const card = cardOf('m.room.message');
-    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(card);
-    const fetch = vi
-      .spyOn(mx, 'fetchRelations')
-      .mockResolvedValueOnce({ chunk: [decisionOf(card)] })
-      .mockResolvedValueOnce({ chunk: [] });
-    const onEvents = vi.fn((batch: readonly MatrixEvent[]) => {
-      expect(fetch).toHaveBeenCalledTimes(1);
-      expect(collectThreadApprovals(batch, roomId, threadId)[0]?.wireStatus).toBe('approved');
-    });
-    await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [], {
-      loadedReplies: [new MatrixEvent(card)],
-      onEvents,
-    });
-    expect(fetch.mock.calls.map((call) => [call[1], call[3]])).toEqual([
-      ['$approval', 'm.room.message'],
-      [threadId, 'io.mindroom.tool_approval'],
-    ]);
-    expect(onEvents).toHaveBeenCalledOnce();
-  });
-
-  it('publishes settled approvals as each page is repaired, not after the last page', async () => {
-    const { mx, scheduler } = setup();
-    const card = cardOf('m.room.message');
-    const onEvents = vi.fn<(batch: readonly MatrixEvent[]) => void>();
-    vi.spyOn(mx, 'fetchRelations')
-      .mockResolvedValueOnce({ chunk: [card], next_batch: 'older' })
-      .mockResolvedValueOnce({ chunk: [decisionOf(card)] })
-      .mockImplementationOnce(async () => {
-        const batch = onEvents.mock.calls[0]?.[0];
-        expect(batch).toBeDefined();
-        expect(collectThreadApprovals(batch!, roomId, threadId)[0]!.wireStatus).toBe('approved');
-        return { chunk: [] };
-      });
-    const result = await enqueueThreadApprovalBackfill(
-      mx,
-      scheduler,
-      roomId,
-      threadId,
-      undefined,
-      [],
-      { onEvents }
-    );
-    expect(result.error).toBeUndefined();
-  });
-
   it('retains undecrypted events for late-key recovery instead of silently discarding them', async () => {
     const { mx, room, scheduler } = setup();
     vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
@@ -437,20 +286,19 @@ describe('thread approval backfill', () => {
     expect(result.repairedEventIds).toEqual([]);
   });
   it('returns partial history with an error and never loops on repeated pagination tokens', async () => {
-    const { mx, scheduler } = setup();
+    const { mx, room, scheduler } = setup();
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
-      .mockResolvedValue({
-        chunk: [{ ...original, content: { ...original.content, status: 'approved' } }],
-        next_batch: 'same',
-      });
+      .mockResolvedValue({ chunk: [original], next_batch: 'same' });
     const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId);
     expect(result.error).toBeTruthy();
     expect(result.events.length).toBeGreaterThan(0);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('stops before another request after a running job is cancelled', async () => {
-    const { mx, scheduler } = setup();
+    const { mx, room, scheduler } = setup();
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
     let release!: (value: { chunk: (typeof original)[]; next_batch: string }) => void;
     const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(
       () =>

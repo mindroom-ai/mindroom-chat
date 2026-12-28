@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSetAtom, useStore } from 'jotai';
 import { threadViewVoiceComposersAtom, voiceComposerKey } from '../composer/roomInputDrafts';
 import { useInConversationView } from '../navigation/conversationView';
@@ -22,7 +22,6 @@ import {
   type RoomInputAttachmentAccess,
 } from '../composer/roomInputAttachmentAccess';
 import { updateClaimedItem } from '../composer/roomInputAttachmentState';
-import { LoadedThreadRowsContext } from '../event-store/threads/loadedThreadRows';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 
@@ -126,11 +125,6 @@ vi.mock('../timeline/RoomTimeline', () => ({
     threadHeader?: React.ReactNode;
   }) => {
     const approvals = useThreadApprovals();
-    const rows = useContext(LoadedThreadRowsContext);
-    const store = useStore();
-    useEffect(() => {
-      if (rows && threadId) store.set(rows, { room, threadId, rows: [], complete: false });
-    }, [rows, store, threadId]);
     if (threadId) timelineScopes.push([threadId, approvals?.threadId]);
     return threadHeader;
   },

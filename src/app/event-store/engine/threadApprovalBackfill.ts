@@ -1,6 +1,4 @@
-import { ConnectionError, Direction, MatrixError, RelationType } from 'matrix-js-sdk';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
-import to from 'await-to-js';
+import { ConnectionError, Direction, MatrixClient, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import {
   isToolApprovalContent,
   isToolApprovalEvent,
@@ -23,14 +21,7 @@ export const enqueueThreadApprovalBackfill = (
   roomId: string,
   threadId: string,
   repairOrigins?: readonly MatrixEvent[],
-  retainedEvents: readonly MatrixEvent[] = [],
-  {
-    loadedReplies,
-    onEvents,
-  }: {
-    loadedReplies?: readonly MatrixEvent[];
-    onEvents?: (events: readonly MatrixEvent[]) => void;
-  } = {}
+  retainedEvents: readonly MatrixEvent[] = []
 ): Promise<{
   events: MatrixEvent[];
   repairedEventIds: string[];
@@ -48,118 +39,84 @@ export const enqueueThreadApprovalBackfill = (
       const room = mx.getRoom(roomId);
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
       const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
-      const fetchById = async (id: string) => {
-        const [error, raw] = await to(mx.fetchRoomEvent(roomId, id, { abortSignal: signal }));
-        // The viewer's ignore list can hide a cached event without redacting it.
-        if (error instanceof MatrixError && error.errcode === 'M_SENDER_IGNORED') return undefined;
-        if (!raw) throw error;
-        if (signal.aborted) return undefined;
-        const event = mapEvent({ ...raw, room_id: roomId });
-        await mx.decryptEventIfNeeded(event);
-        return signal.aborted ? undefined : event;
-      };
-      async function* fetchPages(target: string, relation: RelationType, type: string | null) {
+      const encrypted = room.hasEncryptionStateEvent();
+      const fetchPages = async (
+        target: string,
+        relation: RelationType,
+        eventType: string | null,
+        origin?: MatrixEvent
+      ) => {
+        const onePage = relation === RelationType.Thread && eventType === 'm.room.message';
         let from: string | undefined;
         const seen = new Set<string>();
         do {
           if (signal.aborted) return;
-          const page = await mx.fetchRelations(roomId, target, relation, type, {
+          const page = await mx.fetchRelations(roomId, target, relation, eventType, {
             dir: Direction.Backward,
             limit: 100,
-            abortSignal: signal,
             ...(from ? { from } : {}),
           });
           if (signal.aborted) return;
           const mapped = page.chunk
-            .filter(
-              (raw) =>
-                raw.type === 'm.room.encrypted' ||
-                isToolApprovalContent(raw.type, raw.content ?? {})
-            )
+            .filter((raw) => !onePage || isToolApprovalContent(raw.type, raw.content ?? {}))
             .map((raw) => mapEvent({ ...raw, room_id: roomId }));
           const decryptions = await Promise.allSettled(
             mapped.map((event) => mx.decryptEventIfNeeded(event))
           );
           decryptionFailed ||= decryptions.some((result) => result.status === 'rejected');
+          if (signal.aborted) return;
           // Keep unavailable ciphertext: the provider owns late-key subscriptions.
-          if (!signal.aborted)
-            yield mapped.filter(
-              (event) => isToolApprovalEvent(event) || isUndecryptedApprovalCandidate(event)
+          const relevant = mapped.filter((event) => {
+            if (
+              origin &&
+              (event.getSender() !== origin.getSender() ||
+                event.getRelation()?.rel_type !== relation ||
+                event.getRelation()?.event_id !== target)
+            )
+              return false;
+            return (
+              (isToolApprovalEvent(event) && (!origin || event.getType() === origin.getType())) ||
+              (!onePage && isUndecryptedApprovalCandidate(event))
             );
-          from = page.next_batch ?? undefined;
+          });
+          collected.push(...relevant);
+          from = onePage ? undefined : (page.next_batch ?? undefined);
           if (from && seen.has(from))
             throw new Error('Approval history pagination did not advance');
           if (from) seen.add(from);
         } while (from);
-      }
-      const repair = async (origins: readonly MatrixEvent[]) => {
-        const batch = repairOrigins ? [] : [...origins];
-        try {
-          for (const origin of origins) {
-            if (signal.aborted) return;
-            const id = origin.getId();
-            const { status, auto_approval, thread_id } = origin.getOriginalContent();
-            if (
-              !id ||
-              thread_id !== threadId ||
-              origin.isRedacted() ||
-              !isToolApprovalEvent(origin) ||
-              origin.getRelation()?.rel_type === RelationType.Replace
-            )
-              continue;
-            if (status === 'pending' || auto_approval) {
-              const wire = origin.getWireType();
-              // A decision can be encrypted even if its card predates room encryption.
-              const types =
-                wire !== 'm.room.encrypted' && room.hasEncryptionStateEvent()
-                  ? [wire, 'm.room.encrypted']
-                  : [wire];
-              for (const type of types) {
-                for await (const edits of fetchPages(id, RelationType.Replace, type))
-                  batch.push(
-                    ...edits.filter((edit) => {
-                      const relation = edit.getRelation();
-                      return (
-                        edit.getSender() === origin.getSender() &&
-                        relation?.rel_type === RelationType.Replace &&
-                        relation.event_id === id &&
-                        (edit.getType() === origin.getType() ||
-                          isUndecryptedApprovalCandidate(edit))
-                      );
-                    })
-                  );
-              }
-            }
-            if (!signal.aborted) repairedEventIds.push(id);
-          }
-        } finally {
-          if (!signal.aborted && batch.length) {
-            collected.push(...batch);
-            onEvents?.(batch);
-          }
-        }
+      };
+      const discover = async () => {
+        if (encrypted) return fetchPages(threadId, RelationType.Thread, null);
+        // New-format cards older than the newest 100 replies join the dock once their part loads.
+        const results = await Promise.allSettled([
+          fetchPages(threadId, RelationType.Thread, MINDROOM_TOOL_APPROVAL_EVENT),
+          fetchPages(threadId, RelationType.Thread, 'm.room.message'),
+        ]);
+        for (const result of results) if (result.status === 'rejected') throw result.reason;
       };
       try {
-        if (repairOrigins) await repair(repairOrigins);
-        else {
-          const loaded = !room.hasEncryptionStateEvent() ? loadedReplies : undefined;
-          // Complete rows identify notices without a scan, but can miss older redactions.
-          for (const event of loaded ?? []) {
-            if (signal.aborted) break;
-            const id = event.getId();
-            if (
-              !id ||
-              event.status ||
-              event.getType() !== 'm.room.message' ||
-              !isToolApprovalEvent(event)
-            )
-              continue;
-            const refreshed = await fetchById(id);
-            if (refreshed) await repair([refreshed]);
+        if (!repairOrigins) await discover();
+        const origins = repairOrigins ?? [...collected];
+        for (const event of origins) {
+          if (signal.aborted) break;
+          const id = event.getId();
+          const content = event.getOriginalContent();
+          if (
+            !id ||
+            event.isRedacted() ||
+            !isToolApprovalEvent(event) ||
+            content.thread_id !== threadId
+          )
+            continue;
+          if (content.status === 'pending' || content.auto_approval) {
+            const wireType = event.getWireType();
+            await fetchPages(id, RelationType.Replace, wireType, event);
+            // A decision can be encrypted even if its card predates room encryption.
+            if (encrypted && wireType !== 'm.room.encrypted')
+              await fetchPages(id, RelationType.Replace, 'm.room.encrypted', event);
           }
-          const type = loaded ? MINDROOM_TOOL_APPROVAL_EVENT : null;
-          for await (const page of fetchPages(threadId, RelationType.Thread, type))
-            await repair(page);
+          repairedEventIds.push(id);
         }
         // Relations omit redacted children. Refresh omitted retained events by ID
         // to learn explicit redactions without deleting concurrent live arrivals.
@@ -176,8 +133,10 @@ export const enqueueThreadApprovalBackfill = (
             (relation?.rel_type !== RelationType.Replace || !repairIds.has(relation.event_id))
           )
             continue;
-          const refreshed = await fetchById(id);
-          if (refreshed) collected.push(refreshed);
+          const refreshed = mapEvent({ ...(await mx.fetchRoomEvent(roomId, id)), room_id: roomId });
+          if (signal.aborted) break;
+          await mx.decryptEventIfNeeded(refreshed);
+          collected.push(refreshed);
         }
         return {
           events: collected,

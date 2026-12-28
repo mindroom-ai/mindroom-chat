@@ -42,6 +42,7 @@ const FILLER_ROOMS = 24;
 const HISTORY = 30;
 /** How long the waiting thread gets to make the requests it should not make. */
 const QUIET_MS = 3_000;
+const APPROVAL_EVENT = 'io.mindroom.tool_approval';
 const HISTORY_ERROR = /approval history could not be/i;
 
 const PHONE: BrowserContextOptions = {
@@ -99,7 +100,8 @@ const recordApprovalHistory = (page: Page): { path: string; status: number }[] =
   const statuses: { path: string; status: number }[] = [];
   page.on('response', (response) => {
     const path = pathOf(response.url());
-    if (path.endsWith('/m.thread')) statuses.push({ path, status: response.status() });
+    if (path.endsWith(`/m.thread/${APPROVAL_EVENT}`))
+      statuses.push({ path, status: response.status() });
   });
   return statuses;
 };
@@ -199,9 +201,15 @@ const check = async (page: Page, world: World, label: string) => {
   // The thread's approval history loads for the confirmed ID.
   const rootId = threadIdOf(page);
   await expect
-    .poll(() => approvalHistory.filter(({ path }) => path.includes(`/relations/${rootId}/`)), {
-      timeout: 30_000,
-    })
+    .poll(
+      () =>
+        approvalHistory.filter(({ path }) =>
+          path.endsWith(`/rooms/${world.roomId}/relations/${rootId}/m.thread/${APPROVAL_EVENT}`)
+        ),
+      {
+        timeout: 30_000,
+      }
+    )
     .toContainEqual(expect.objectContaining({ status: 200 }));
   await page.waitForTimeout(1_000);
   await expect(page.getByText(HISTORY_ERROR)).toHaveCount(0);

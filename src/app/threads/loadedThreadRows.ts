@@ -6,8 +6,6 @@ export type LoadedThreadRows = {
   room: Room;
   threadId: string;
   rows: readonly MatrixEvent[];
-  /** Undefined while opening; true only if the displayed history covers the thread. */
-  complete?: boolean;
 };
 
 /** The open thread's materialized own rows, shared only with its conversation dock. */

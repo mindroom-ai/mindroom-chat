@@ -2,10 +2,7 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { atom, getDefaultStore } from 'jotai';
-import {
-  LoadedThreadRowsContext,
-  type LoadedThreadRows,
-} from '../event-store/threads/loadedThreadRows';
+import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';

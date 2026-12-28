@@ -19,11 +19,6 @@ import {
   SyncState,
   ThreadEvent,
 } from 'matrix-js-sdk';
-import { useAtomValue, useStore } from 'jotai';
-import {
-  emptyLoadedThreadRows,
-  LoadedThreadRowsContext,
-} from '../event-store/threads/loadedThreadRows';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
@@ -78,8 +73,7 @@ const Context = createContext<ThreadApprovals | undefined>(undefined);
 // Providers of one thread, in the room's page and in another view of it, share its history load
 // (the scheduler runs one per thread and purpose, discovery or repair): only the last of them to
 // unmount, or to ask again, cancels it.
-type HistoryListener = (events: readonly MatrixEvent[]) => void;
-const historyWaiters = new WeakMap<BackfillScheduler, Map<string, Set<HistoryListener>>>();
+const historyWaiters = new WeakMap<BackfillScheduler, Map<string, number>>();
 export const useThreadApprovals = () => useContext(Context);
 
 type ThreadApprovalScopeProps = {
@@ -196,17 +190,6 @@ function ActiveThreadApprovalProvider({
   const [request, setRequest] = useState<{ revision: number; origins?: MatrixEvent[] }>({
     revision: 0,
   });
-  const dockRows = useContext(LoadedThreadRowsContext);
-  const store = useStore();
-  // Offline, let discovery register for the existing sync recovery instead of waiting for rows.
-  const reuseRows =
-    request.revision === 0 && !room.hasEncryptionStateEvent() && navigator.onLine !== false
-      ? dockRows
-      : undefined;
-  const rows = useAtomValue(reuseRows ?? emptyLoadedThreadRows);
-  const waitForRows =
-    !!reuseRows &&
-    (rows?.room !== room || rows.threadId !== threadId || rows.complete === undefined);
   const [now, setNow] = useState(Date.now);
   const fetching = useRef(false);
   // Whether the last discovery, or a repair since, failed, so the sync's return asks again.
@@ -359,35 +342,19 @@ function ActiveThreadApprovalProvider({
     };
   }, [mx, events, decrypted]);
   useEffect(() => {
-    if (passive || waitForRows) return undefined;
+    if (passive) return undefined;
     let active = true;
-    const jobs = historyWaiters.get(scheduler) ?? new Map<string, Set<HistoryListener>>();
-    historyWaiters.set(scheduler, jobs);
+    const waiters = historyWaiters.get(scheduler) ?? new Map<string, number>();
+    historyWaiters.set(scheduler, waiters);
     const kind = threadApprovalJobKind(request.origins);
     const waitKey = buildBackfillJobKey(room.roomId, threadId, kind);
-    const waiters = jobs.get(waitKey) ?? new Set<HistoryListener>();
-    jobs.set(waitKey, waiters);
-    const onEvents: HistoryListener = (batch) => ingest(batch, true);
-    waiters.add(onEvents);
+    waiters.set(waitKey, (waiters.get(waitKey) ?? 0) + 1);
     const setRequestError = request.origins ? setRepairError : setDiscoveryError;
     fetching.current = true;
     setLoading(true);
-    const loaded = reuseRows && store.get(reuseRows);
-    void enqueueThreadApprovalBackfill(
-      mx,
-      scheduler,
-      room.roomId,
-      threadId,
-      request.origins,
-      [...historyRef.current.events.values()],
-      {
-        loadedReplies:
-          loaded?.room === room && loaded.threadId === threadId && loaded.complete
-            ? loaded.rows
-            : undefined,
-        onEvents: (batch) => waiters.forEach((listener) => listener(batch)),
-      }
-    )
+    void enqueueThreadApprovalBackfill(mx, scheduler, room.roomId, threadId, request.origins, [
+      ...historyRef.current.events.values(),
+    ])
       .then((result) => {
         if (!active) return;
         fetching.current = false;
@@ -416,12 +383,15 @@ function ActiveThreadApprovalProvider({
       });
     return () => {
       active = false;
-      waiters.delete(onEvents);
-      if (waiters.size) return;
-      jobs.delete(waitKey);
+      const left = (waiters.get(waitKey) ?? 1) - 1;
+      if (left > 0) {
+        waiters.set(waitKey, left);
+        return;
+      }
+      waiters.delete(waitKey);
       scheduler.abort(room.roomId, threadId, kind);
     };
-  }, [ingest, mx, passive, request, reuseRows, room, scheduler, store, threadId, waitForRows]);
+  }, [mx, scheduler, room.roomId, threadId, request, ingest, passive]);
   useEffect(() => {
     const onSync = (state: SyncState, previous: SyncState | null) => {
       if (state === SyncState.Syncing && previous !== SyncState.Syncing && failed.current)
@@ -433,7 +403,7 @@ function ActiveThreadApprovalProvider({
     };
   }, [mx, refresh]);
   useEffect(() => {
-    if (passive || waitForRows) return;
+    if (passive) return;
     const origins = [...events]
       .filter(
         ([id, event]) =>
@@ -446,7 +416,7 @@ function ActiveThreadApprovalProvider({
       .map(([, event]) => event);
     if (!fetching.current && !repairError && origins.length > 0)
       setRequest(({ revision }) => ({ revision: revision + 1, origins }));
-  }, [events, loading, threadId, repairError, passive, waitForRows]);
+  }, [events, loading, threadId, repairError, passive]);
   useApprovalDeadlineClock(records, now, setNow);
   const value = useMemo(
     () => ({
