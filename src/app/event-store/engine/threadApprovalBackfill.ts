@@ -1,4 +1,6 @@
-import { ConnectionError, Direction, MatrixClient, MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { ConnectionError, Direction, MatrixError, RelationType } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import to from 'await-to-js';
 import {
   isToolApprovalContent,
   isToolApprovalEvent,
@@ -47,7 +49,10 @@ export const enqueueThreadApprovalBackfill = (
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
       const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
       const fetchById = async (id: string) => {
-        const raw = await mx.fetchRoomEvent(roomId, id, { abortSignal: signal });
+        const [error, raw] = await to(mx.fetchRoomEvent(roomId, id, { abortSignal: signal }));
+        // The viewer's ignore list can hide a cached event without redacting it.
+        if (error instanceof MatrixError && error.errcode === 'M_SENDER_IGNORED') return undefined;
+        if (!raw) throw error;
         if (signal.aborted) return undefined;
         const event = mapEvent({ ...raw, room_id: roomId });
         await mx.decryptEventIfNeeded(event);

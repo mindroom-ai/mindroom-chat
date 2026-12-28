@@ -1,6 +1,7 @@
 import {
   ConnectionError,
   createClient,
+  MatrixError,
   MatrixEvent,
   RelationType,
   Room,
@@ -81,6 +82,7 @@ const redacted = (value: typeof original) => ({
     } as IEvent,
   },
 });
+const senderIgnored = () => new MatrixError({ errcode: 'M_SENDER_IGNORED' }, 404);
 
 it('gives a discovery asked while a repair of the thread runs its own result', async () => {
   const { mx, scheduler } = setup();
@@ -99,18 +101,39 @@ it('gives a discovery asked while a repair of the thread runs its own result', a
   expect(discovered.events.map((event) => event.getId())).toEqual(['$approval']);
 });
 
-it('refreshes an omitted retained origin to recover a missed redaction', async () => {
-  const { mx, scheduler } = setup();
-  const retained = new MatrixEvent(original);
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(redacted(original));
-  const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [
-    retained,
-  ]);
-  expect(fetch).toHaveBeenCalledWith(roomId, '$approval', { abortSignal: expect.any(AbortSignal) });
-  expect(result.events[0]!.isRedacted()).toBe(true);
-  expect(collectThreadApprovals([retained, ...result.events], roomId, threadId)).toEqual([]);
-});
+it.each([false, true])(
+  'refreshes an omitted retained origin to recover a missed redaction (after ignored: %s)',
+  async (afterIgnored) => {
+    const { mx, scheduler } = setup();
+    const retained = new MatrixEvent(original);
+    const ignored = new MatrixEvent({
+      ...original,
+      event_id: '$ignored',
+      sender: '@muted:example.org',
+    });
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_room, id) => {
+      if (id === '$ignored') throw senderIgnored();
+      return redacted(original);
+    });
+    const result = await enqueueThreadApprovalBackfill(
+      mx,
+      scheduler,
+      roomId,
+      threadId,
+      undefined,
+      afterIgnored ? [ignored, retained] : [retained]
+    );
+    expect(result.error).toBeUndefined();
+    expect(fetch).toHaveBeenCalledWith(roomId, '$approval', {
+      abortSignal: expect.any(AbortSignal),
+    });
+    expect(result.events.map((event) => [event.getId(), event.isRedacted()])).toEqual([
+      ['$approval', true],
+    ]);
+    expect(collectThreadApprovals([retained, ...result.events], roomId, threadId)).toEqual([]);
+  }
+);
 
 it('refreshes an omitted retained edit without fetching unrelated origins during targeted repair', async () => {
   const { mx, scheduler } = setup();
@@ -153,13 +176,21 @@ it('does not infer deletions or refresh omissions when discovery fails partway',
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('rejects without a connection, which is no history error but a wait for the connection', async () => {
-  const { mx, scheduler } = setup();
-  vi.spyOn(mx, 'fetchRelations').mockRejectedValue(new ConnectionError('fetch failed'));
-  await expect(
-    enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId)
-  ).rejects.toBeInstanceOf(ConnectionError);
-});
+it.each(['relations', 'by ID'])(
+  'rejects without a connection (%s) so the caller can wait for reconnect',
+  async (request) => {
+    const { mx, scheduler } = setup();
+    const error = new ConnectionError('fetch failed');
+    const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    if (request === 'relations') relations.mockRejectedValue(error);
+    else vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(error);
+    await expect(
+      enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [
+        new MatrixEvent(original),
+      ])
+    ).rejects.toBe(error);
+  }
+);
 
 describe('thread approval backfill', () => {
   it.each(['io.mindroom.tool_approval', 'm.room.message'])(
@@ -304,6 +335,41 @@ describe('thread approval backfill', () => {
     expect(relations.mock.calls.map((call) => [call[1], call[3]])).toEqual([
       [threadId, 'io.mindroom.tool_approval'],
     ]);
+  });
+
+  it('discovers later notices and legacy approvals after an ignored cached notice', async () => {
+    const { mx, scheduler } = setup();
+    const card = cardOf('m.room.message');
+    const notice = { ...card, content: { ...card.content, status: 'approved' } };
+    const ignored = new MatrixEvent({
+      ...notice,
+      event_id: '$ignored',
+      sender: '@muted:example.org',
+    });
+    const legacy = {
+      ...original,
+      event_id: '$legacy',
+      content: { ...original.content, status: 'approved' },
+    };
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [legacy] });
+    vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_room, id) => {
+      if (id === '$ignored') throw senderIgnored();
+      return notice;
+    });
+    const result = await enqueueThreadApprovalBackfill(
+      mx,
+      scheduler,
+      roomId,
+      threadId,
+      undefined,
+      [],
+      {
+        loadedReplies: [ignored, new MatrixEvent(notice)],
+      }
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.events.map((event) => event.getId())).toEqual(['$approval', '$legacy']);
+    expect(ignored.isRedacted()).toBe(false);
   });
 
   it('publishes a settled card from completed thread rows before legacy discovery', async () => {
