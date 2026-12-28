@@ -116,11 +116,7 @@ import {
   readUnknownCommand,
 } from './slashCommandQuery';
 import { sendComposerSticker } from './composerSticker';
-import {
-  getRoomInputPasteMarkerFileNames,
-  isRoomInputAutocompleteQuery,
-  RoomInputReplyContext,
-} from './RoomInputExtensions';
+import { isRoomInputAutocompleteQuery, RoomInputReplyContext } from './RoomInputExtensions';
 import { getAgentCommandQuery } from './commands/agentCommandQuery';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import {
@@ -172,18 +168,14 @@ type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string; intent?: HeldMe
 const heldDocument = (children: Descendant[]): string =>
   isEmptyEditor({ children }) ? '' : JSON.stringify(children);
 
-const heldAttachments = (document: Descendant[], items: TUploadItem[]) => {
-  const missing = getRoomInputPasteMarkerFileNames(document);
-  const staged = items.map(({ originalFile, metadata }) => {
-    const paste = metadata.mindroomPasteAttachment;
-    if (!paste) return { source: originalFile, metadata: JSON.stringify(metadata) };
-    missing.delete(paste.fileName);
-    // Restoration makes a new File for the same generated marker, whose details are in Slate.
-    return { source: paste.fileName, metadata: String(metadata.markedAsSpoiler) };
-  });
-  // The paste owner appends missing files in marker order when it restores them.
-  return [...staged, ...Array.from(missing, (source) => ({ source, metadata: 'false' }))];
-};
+// Paste identity and order are in the document; restoring its text files may reorder the board.
+const heldAttachments = (items: TUploadItem[]) =>
+  items.flatMap(({ originalFile, metadata }) =>
+    metadata.mindroomPasteAttachment
+      ? []
+      : [{ source: originalFile, metadata: JSON.stringify(metadata) }]
+  );
+
 type ComposerProblem = CommandProblem & { kind?: 'model-send-blocked' };
 
 const CreatePollDialog = React.lazy(async () => ({
@@ -998,7 +990,7 @@ export function RoomInput({
       const mode = explicitMode ?? midTurnSend;
       const sendAnyway = options?.sendAnyway;
       const getDraftAttachments = () => attachments.access.snapshot().staged;
-      const attachmentIntent = () => heldAttachments(editor.children, getDraftAttachments());
+      const attachmentIntent = () => heldAttachments(getDraftAttachments());
       const replayIntent = options?.intent;
       const intent =
         replayIntent ??
@@ -1606,8 +1598,7 @@ export function RoomInput({
   rootConfirmedRef.current = (sends) =>
     sends.forEach((send) => {
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
-      else if (send.intent)
-        void handleSend(send.mode, { sendAnyway: send.sendAnyway, intent: send.intent });
+      else void handleSend(send.mode, { sendAnyway: send.sendAnyway, intent: send.intent });
     });
   const placeAboveComposer = (anchor: RectCords, clearance: number): RectCords => {
     const composer = rootRef.current;

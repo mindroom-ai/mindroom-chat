@@ -343,6 +343,52 @@ const check = async (page: Page, world: World, label: string) => {
     heldD.release();
     await heldD.dispose();
   }
+
+  // (e) Restoring a pasted file beside a regular attachment does not revoke Send.
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible();
+  const heldE = await startThread(page, world, `Can we review the ${label} workshop notes?`);
+  try {
+    const caption = 'Here are the notes and the sign-up sheet.';
+    const file = `sign-up-${label.replaceAll(' ', '-')}.txt`;
+    await composer(page).fill(caption);
+    await composer(page).press('End');
+    await composer(page).evaluate((element, text) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+      );
+    }, 'Sample note for the fictional workshop.\n'.repeat(4_000));
+    const chip = composer(page).locator('[data-editor-inline="paste-marker"]');
+    await expect(chip).toContainText(/^mindroom-paste-[a-f0-9]{6}\.txt/);
+    const paste = (await chip.innerText()).trim();
+    const footer = page.locator('[data-footer-of="thread"]:not([inert] *)');
+    await attachFiles(page, footer, file);
+    await pressSend(page);
+    expect(
+      sends.filter((body) => body === file || body === paste || body.startsWith(caption))
+    ).toEqual([]);
+    heldE.release();
+    await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
+    const rootIdE = threadIdOf(page);
+    const bodies = async () =>
+      (await serverReplies(world, rootIdE))
+        .map(({ body }) => (body.startsWith(caption) && body.includes(paste) ? caption : body))
+        .sort();
+    await expect
+      .configure({ soft: true, timeout: 12_000 })
+      .poll(bodies)
+      .toEqual([caption, file, paste].sort());
+    await themeShots(page, `${label}-mixed-paste-reply`);
+    if (sends.includes(file)) {
+      await expectReplyAfterRoot(world, rootIdE, file);
+      await expectReplyAfterRoot(world, rootIdE, paste);
+    }
+  } finally {
+    heldE.release();
+    await heldE.dispose();
+  }
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {

@@ -8,12 +8,12 @@ import { moveMessageDraft } from './roomInputDrafts';
 
 export type HeldMessageIntent = {
   document: string;
-  attachments: { source: File | string; metadata: string }[];
+  attachments: { source: File; metadata: string }[];
 };
 
 /** A send the composer holds while its thread's root waits for the server. */
 export type HeldSend =
-  | { kind: 'message'; mode?: MidTurnMode; sendAnyway?: string; intent?: HeldMessageIntent }
+  | { kind: 'message'; mode?: MidTurnMode; sendAnyway?: string; intent: HeldMessageIntent }
   | { kind: 'sticker'; mxc: string; label: string };
 
 type Held = { root: MatrixEvent; localId: string; sends: HeldSend[] };

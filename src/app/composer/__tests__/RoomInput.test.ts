@@ -7822,11 +7822,9 @@ describe('RoomInput', () => {
         expect(store.get(confirmedDraft)).toEqual([
           { type: 'paragraph', children: [{ text: replacement }] },
         ]);
-        if (change === 'edited text') {
-          stageComposerText(replacement);
-          await submitComposer();
-        }
+        await submitComposer();
       }
+      expect(run).toHaveBeenCalledTimes(change === 'acting command' ? 1 : 0);
       expect(sentBodies()).toEqual(change === 'acting command' ? [] : [replacement]);
       await act(async () => renderer.unmount());
     }
@@ -7910,6 +7908,59 @@ describe('RoomInput', () => {
       expect(sentBodies()).toEqual([]);
       expect(store.get(board)).toHaveLength(change === 'add' ? 3 : change === 'remove' ? 1 : 2);
       await act(async () => renderer.unmount());
+    }
+  );
+
+  it.each(['paste then file', 'pastes in reverse order'] as const)(
+    'replays the unchanged caption and files after paste restoration (%s)',
+    async (layout) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const editor = createEditor();
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      onTestFinished(() => act(() => renderer.unmount()));
+      const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      const text = 'Invented review notes for a sample project.\n'.repeat(4_000);
+      const paste = (content: string) =>
+        act(async () => customEditorState.props!.onPaste?.(createTextPasteEvent(content)));
+      await paste(`First ${text}`);
+      if (layout === 'pastes in reverse order') {
+        await paste(`Second ${text}`);
+        customEditorState.editor!.children[0]!.children.reverse();
+      } else {
+        const file = new File(['Agenda'], 'agenda.txt', { type: 'text/plain' });
+        await act(async () => stageUploadItems(store, [createUploadItem(file)], [file]));
+      }
+      const items = store.get(board);
+      const names = items.map(({ file }) => file.name);
+      const kept = new Map(
+        await Promise.all(
+          items
+            .filter(({ metadata }) => metadata.mindroomPasteAttachment)
+            .map(async ({ file }) => [file.name, await file.text()] as const)
+        )
+      );
+      const read = vi.spyOn(keptPastes, 'readKeptPasteTexts').mockImplementation(
+        async (_user, wanted) =>
+          new Map(
+            wanted.flatMap((name) => {
+              const text = kept.get(name);
+              return text === undefined ? [] : [[name, text]];
+            })
+          )
+      );
+      onTestFinished(() => read.mockRestore());
+      const caption = `Review: ${customEditorState.editor!.children[0]!.children.map((node: { marker: string }) => node.marker).join(' ')}`;
+      editorOutputState.plainText = caption;
+      await submitComposer();
+      expect(sentBodies()).toEqual([]);
+      root.confirm('$root');
+      await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+      await vi.waitFor(() => expect(sentBodies()).toHaveLength(3));
+      expect(sentBodies()).toEqual([...names.reverse(), caption]);
+      for (const [, content] of mxState.sendMessage.mock.calls)
+        expect(content).toHaveProperty(['m.relates_to', 'event_id'], '$root');
     }
   );
 
