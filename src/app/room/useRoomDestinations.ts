@@ -14,6 +14,7 @@ import {
   useDestinationNavigator,
   type RoomDestinationHost,
 } from '../navigation/destinationContext';
+import { conversationKey } from '../navigation/conversationPanels';
 import { openRoomSettingsDestination } from '../navigation/roomSettingsState';
 import { openRoomDestinationDialog } from '../navigation/roomDestinationDialogs';
 import {
@@ -119,7 +120,7 @@ export function useRoomDestinations({
   const destinations = useDestinationNavigator();
   const { registerRoom } = destinations;
   const { controlling, controlledAgent } = computer;
-  const { dialog, showDialog } = useRoomActionDialog(`${roomId}\n${threadId ?? ''}`);
+  const { dialog, showDialog } = useRoomActionDialog(conversationKey(roomId, threadId));
   const canInvite = useRoomInviteAllowed(room, ownUserId, powerLevels);
   const subRoom = useNewSubRoomAvailability(room);
   const pinCount = usePinnedEventIds(room).length;

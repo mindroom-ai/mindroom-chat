@@ -21,6 +21,7 @@ import { registeredPlugins } from '../plugins/registry';
 import { getPluginPageDestination, pluginRoutePath } from '../plugins/pluginPages';
 import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import type { UnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import {
@@ -29,7 +30,7 @@ import {
   pendingRoomDestinationAtom,
 } from '../navigation/destinationContext';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
-import { decodeRouteParam, getOriginBaseUrl, isRoomIdOrAliasSegment } from '../routes/pathUtils';
+import { getOriginBaseUrl, isRoomIdOrAliasSegment } from '../routes/pathUtils';
 import { isDesktopApp } from '../lib/nativeShell';
 import { destinationReasonKey } from '../destinations/destinationRegistry';
 import { coverNoticeSlotAtom, dialogNoticeSlotsAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
@@ -80,7 +81,9 @@ export function DestinationNavigatorProvider({
       ('destination' in pending
         ? action === NavigationType.Pop ||
           pending.visitId !== readDestinationVisit(location.state)?.visitId
-        : !isRoomIdOrAliasSegment(decodeRouteParam(location.pathname.split('/')[2] ?? '')))
+        : !isRoomIdOrAliasSegment(
+            routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias) ?? ''
+          ))
     )
       store.set(pendingRoomDestinationAtom, undefined);
   }, [action, location, store]);

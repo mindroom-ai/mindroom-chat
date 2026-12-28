@@ -120,6 +120,9 @@ function Journey({ controlling, roomHosted }: { controlling: boolean; roomHosted
         {location.search}
       </output>
       <output aria-label="Router state">{JSON.stringify(location.state)}</output>
+      <button type="button" onClick={() => void navigate(otherRoom)}>
+        Visit aliased room
+      </button>
       <button type="button" onClick={() => void navigate(-1)}>
         Back
       </button>
@@ -479,6 +482,15 @@ it('replaces a canceled warm ingress without losing its preceding page or replay
   expect(path()).toBe('/home/');
   expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
+});
+
+it('keeps an unconsumed side panel handoff when navigation enters an encoded room alias', () => {
+  const store = mount();
+  const pending = { roomId: other, threadId, id: 'example/notes' };
+  act(() => store.set(pendingRoomDestinationAtom, pending));
+  button('Visit aliased room');
+  expect(path()).toBe(otherRoom);
+  expect(store.get(pendingRoomDestinationAtom)).toBe(pending);
 });
 
 it('drops an unconsumed side panel handoff when navigation leaves rooms', () => {
