@@ -254,6 +254,24 @@ describe('raw Matrix references in prose', () => {
     expect(container.textContent).toBe(raw);
   });
 
+  it('restores mounted cross-room references when sync deletes the destination', () => {
+    const fixture = rooms();
+    const { client, target } = fixture;
+    const baseline = client.listenerCount(ClientEvent.DeleteRoom);
+    const raw = `${TARGET} and ${MESSAGE} (room ${TARGET}).`;
+    const { container, hrefs, unmount } = renderProse(raw, SOURCE, fixture);
+    expect(hrefs).toEqual([getMatrixToRoom(TARGET), getMatrixToRoomEvent(TARGET, MESSAGE)]);
+    act(() => {
+      client.store.removeRoom(TARGET);
+      client.emit(ClientEvent.DeleteRoom, TARGET);
+    });
+    expect(target.getMyMembership()).toBe(KnownMembership.Join);
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.textContent).toBe(raw);
+    unmount();
+    expect(client.listenerCount(ClientEvent.DeleteRoom)).toBe(baseline);
+  });
+
   it('keeps raw references to a local power-level event wholly literal', async () => {
     const fixture = rooms();
     const eventId = '$PowerLevelsReference';
