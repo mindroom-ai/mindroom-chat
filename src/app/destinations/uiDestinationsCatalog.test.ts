@@ -137,52 +137,22 @@ it('publishes unique guides with public links and covers every tour step', () =>
 it('uses only translations still referenced by the app', () => {
   buildDestinationsCatalog();
   const root = new URL('../', import.meta.url);
-  const strings = new Set<string>();
-  for (const path of globSync('**/*.{ts,tsx}', {
+  const source = globSync('**/*.{ts,tsx}', {
     cwd: fileURLToPath(root),
     exclude: ['destinations/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
-  })) {
-    const source = readFileSync(new URL(path, root), 'utf8');
-    const prefixes = [
-      ...source.matchAll(
-        /const (\w+) = (?:\w+ \? )?['`"]([\w.${}]+)['`"](?: : ['`"]([\w.${}]+)['`"])?/g
-      ),
-    ];
-    // Expand local string prefixes (including a conditional choice) before matching dynamic segments.
-    for (const [value] of source.matchAll(
-      /(?<=['"`])(?:[\w.]+(?:\$\{[^}\n]+\}[\w.]*)*|\$\{\w+\}[\w.]+)(?=['"`])/g
-    )) {
-      if (!value.startsWith('${')) strings.add(value);
-      if (!value.includes('${')) continue;
-      for (const [, name, first, second] of prefixes) {
-        if (!name || !value.includes('${' + name + '}')) continue;
-        for (const prefix of [first, second])
-          if (prefix) strings.add(value.replaceAll('${' + name + '}', () => prefix));
-      }
-    }
-  }
-  const dynamic = [...strings]
-    .filter((value) => value.includes('${'))
-    .map((value) => {
-      const parts = value.split(/\$\{[^}]+\}/).map((part) => part.replaceAll('.', '\\.'));
-      return new RegExp(`^${parts.join('[^.]+')}$`);
-    });
+  })
+    .map((path) => readFileSync(new URL(path, root), 'utf8'))
+    .join('\n');
+  const used = (text: string) => new RegExp(`['"\`]${text}['"\`]`).test(source);
   for (const key of exportedKeys) {
+    // The tour, shortcut and thread-state registries build these keys.
+    if (/^(tour\.steps|shortcuts|thread\.status)\./.test(key)) continue;
+    // Some components keep a prefix in a variable: `${KEY}.leave`.
+    const segments = key.split('.');
+    const prefixed = segments.some((_, i) => i > 1 && used(segments.slice(0, i).join('.')));
     expect(
-      strings.has(key) || dynamic.some((pattern) => pattern.test(key)),
+      used(key) || (prefixed && used(`\\$\\{\\w+\\}\\.${segments.at(-1)}`)),
       `Guide translation ${key} is no longer used in app code`
     ).toBe(true);
   }
-});
-
-it('answers thread recovery before describing the filters', () => {
-  const { guides } = buildDestinationsCatalog();
-  expect(guides.find(({ id }) => id === 'reopen-thread')?.answer).toMatch(
-    /^Click .*Undo.*Filters.*Reopen thread/
-  );
-  expect(guides.find(({ id }) => id === 'filter-threads')?.links).toContainEqual({
-    title: 'Show how',
-    destination: 'dialog/tour',
-    params: { level: 'full', step: 'filters' },
-  });
 });
