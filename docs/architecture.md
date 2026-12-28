@@ -87,7 +87,9 @@ While Deep trace is on and the app is in the foreground, iOS uses its start and 
 The statistics-only Darwin notification is system-wide, so other WebKit processes may also log a breakdown; it does not request garbage collection or memory relief.
 Whether WebContent answers on a release iPhone depends on the OS and is not verified.
 
-The eight newest non-debug readings are kept plus up to one older reading per two-minute age band, preferring richer evidence over periodic and post-shrink footprint lines.
+Up to thirteen non-debug readings are kept, including up to one older reading per two-minute age band, preferring detailed breakdowns and then warnings over ordinary totals.
+The remaining slots prioritize the newest two observations, the earliest warning, the highest-severity pressure reading, the richest pressure breakdown, and separate peaks for physical footprint and resident-plus-swap before and after relief.
+Any free slots are filled newest-first.
 Up to ten debug breakdowns are kept separately, one per one-minute age band, so debug samples do not crowd out warnings or relief readings.
 The band closest to exit keeps its newest breakdown; older bands keep their earliest.
 Subtract each reading's `ageMs` from `webview.termination_reason`'s `monotonicMs` and each activity sample's `ageMs` from `webview.terminated`'s `monotonicMs` to line them up approximately on one timeline.
