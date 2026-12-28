@@ -156,11 +156,10 @@ import {
 import { WorkflowPanelPart } from '../subagents/workflow/WorkflowPanelPart';
 import { subagentConversation } from '../messages/live/subagentRunStore';
 import { useCallViewFloats } from '../calls/window/callWindowState';
-import { saveRememberedPanel } from '../navigation/rememberedPanels';
+import { readRememberedPanel, saveRememberedPanel } from '../navigation/rememberedPanels';
 import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
-import { usePluginPanel } from './usePluginPanel';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAlive } from '../lib/hooks/useAlive';
 import {
@@ -546,13 +545,18 @@ function RoomContent() {
   const membersShown = membersOverPage
     ? membersOpen
     : (membersOverride ?? (membersOpen && !(overviewOrigin && kept)));
-  const pluginPanel = usePluginPanel(
-    ownUserId,
-    conversation,
-    routedConversation,
-    panel,
-    pluginPanels
-  );
+  const savedPluginPanel = useMemo(() => {
+    const choice = readRememberedPanel(ownUserId, conversation, routedConversation);
+    return choice && { ...choice, kind: 'plugin' as const };
+  }, [ownUserId, conversation, routedConversation]);
+  const pluginChoice = panel === undefined ? savedPluginPanel : panel;
+  const pluginPanel =
+    pluginChoice?.kind === 'plugin' &&
+    pluginPanels.some(
+      ({ id, remember }) => id === pluginChoice.id && (panel !== undefined || remember)
+    )
+      ? pluginChoice
+      : undefined;
   const ownedPanel = panel ?? pluginPanel;
   const ownedLayout = ownedPanel?.layout ?? 'beside';
   const closePluginPanel = () =>
@@ -832,8 +836,8 @@ function RoomContent() {
       destination: { id: 'room/panel/subagents' },
       open: subagents.open,
       close: subagents.close,
-      // The room applies requests in the conversation the job names.
-      show: subagents.show,
+      show: (mode) =>
+        request('subagents', () => store.set(subagentsPanelAtom, { roomId, run: undefined }), mode),
       label: t('mindroomUi.subagents.title'),
       covers: mobile,
       // Its runs' transcripts read like the live transcript, so it grows no wider.
