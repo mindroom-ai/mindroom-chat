@@ -75,13 +75,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const readReply = (room: Room) =>
+const readReply = (room: Room, eventId = reply.event_id) =>
   room.addReceipt(
     new MatrixEvent({
       type: 'm.receipt',
       room_id: roomId,
       content: {
-        [reply.event_id]: { [ReceiptType.Read]: { [reader]: { thread_id: rootId, ts: 400 } } },
+        [eventId]: { [ReceiptType.Read]: { [reader]: { thread_id: rootId, ts: 400 } } },
       },
     })
   );
@@ -171,14 +171,17 @@ it('uses a fresh finish for an SDK reply, but not after a newer revision resumes
   expect(getThreadUnread(thread, reader)).toBe(false);
 });
 
-it.each([false, true])('uses a finish from room history (reply held: %s)', async (held) => {
-  const listed = held ? { ...bundle, 'io.mindroom.latest_reply': message('$older', 150) } : bundle;
-  const { room, thread, cardUnread, fetchFn } = fixture(undefined, listed);
-  if (held) thread.addEvent(new MatrixEvent(reply), false);
+it.each(['listed', 'held', 'detached'])('uses a finish from history (%s reply)', async (source) => {
+  const listed = source === 'listed' ? reply : message('$older', 150);
+  const { room, thread, cardUnread, fetchFn } = fixture(undefined, {
+    ...bundle,
+    'io.mindroom.latest_reply': listed,
+  });
+  if (source === 'held') thread.addEvent(new MatrixEvent(reply), false);
   const root = thread.rootEvent!;
   const wire = thread.serverThreadSummary;
   await room.addLiveEvents([root], { addToState: false });
-  readReply(room);
+  readReply(room, source === 'detached' ? listed.event_id : reply.event_id);
   expect(cardUnread()).toBe(false);
 
   const timeline = room.getLiveTimeline();
@@ -203,11 +206,11 @@ it.each([false, true])('uses a finish from room history (reply held: %s)', async
   await pageWithEdit(streamEdit('$finish', 250, 'completed'));
   expect(thread.serverThreadSummary).toBe(wire);
   expect(thread.initialEventsFetched).toBe(false);
-  expect(!!thread.findEventById(reply.event_id)).toBe(held);
+  expect(!!thread.findEventById(reply.event_id)).toBe(source === 'held');
   expect(cardUnread()).toBe(true);
 
-  // The list catches up to the finish before room history brings the resume.
-  room.processListedThreadRoots([root], true, [root.event]);
+  // If the list still names the older reply, room history must not supply an ordinary reply.
+  if (source !== 'detached') room.processListedThreadRoots([root], true, [root.event]);
   await pageWithEdit(streamEdit('$resumed', 270, 'streaming'));
   expect(cardUnread()).toBe(false);
 });

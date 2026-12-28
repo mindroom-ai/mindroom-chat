@@ -114,15 +114,14 @@ const getUnreadBundleReplies = (
     if (!reply || !isUnreadWorthyReply(reply, room)) return undefined;
     const id = reply.getId()!;
     const held = summary?.getId() === id ? summary : thread.findEventById?.(id);
-    if (held ? !matches(held, reply) : !fromWire) return undefined;
-    // Only the wire can supply a detached reply on its own. Room history can also
-    // revise a reply already known from either the wire or the SDK.
+    if (held && !matches(held, reply)) return undefined;
     const peer = fromWire && merged && matches(merged, reply) ? merged : undefined;
     const finish = getFinishingEdit(reply, thread, held, peer);
     return {
       reply: finish && peer?.replacingEvent() === finish ? peer : reply,
       held,
       finish,
+      // Room history can contribute a finish, not an ordinary detached unread reply.
       ordinary: fromWire && !held,
     };
   };
