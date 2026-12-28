@@ -297,6 +297,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const checkPeer = async () => {
       assertDispatchAuthorized(authorize);
       const current = await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal);
+      if (init.background && isClientDeactivated(this.mx)) throw cancelled();
       assertDispatchAuthorized(authorize);
       if (current && (replied || !refusedHttpEpochs(this.mx).has(hello.epoch))) return;
       this.forget(peer);
