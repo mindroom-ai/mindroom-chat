@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   expect,
+  isApprovalCard,
   lobbyEvents,
   openLobby,
   startThread,
@@ -16,8 +17,6 @@ import {
 // come from the backend's interactive blocks, and approvals from its approval script. The lobby
 // opens in Compact, whose cards load their threads, so edits reach the client's thread timelines.
 test.describe.configure({ timeout: 300_000 });
-
-const APPROVAL_EVENT = 'io.mindroom.tool_approval';
 
 /** Opens the rail's Activity popover and returns it. */
 const openActivity = async (page: Page): Promise<Locator> => {
@@ -120,7 +119,7 @@ test('a held tool call is approved from its Activity row and then runs', async (
   await waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === APPROVAL_EVENT && event.content.status === 'pending',
+    (event) => isApprovalCard(event) && event.content.status === 'pending',
     { timeout: 120_000, description: 'a pending tool approval' }
   );
 
@@ -137,7 +136,7 @@ test('a held tool call is approved from its Activity row and then runs', async (
   await waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === APPROVAL_EVENT && event.content.status === 'approved',
+    (event) => isApprovalCard(event) && event.content.status === 'approved',
     { timeout: 90_000, description: 'the approved tool approval' }
   );
   // The call ran once approved: the helper reports its result (whatever the host's shell said).

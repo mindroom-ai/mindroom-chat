@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BrowserContext, BrowserContextOptions, Page } from '@playwright/test';
 import {
   expect,
+  isApprovalCard,
   routeClientConfig,
   saveTesterCryptoState,
   test,
@@ -129,7 +130,7 @@ const seed = async (stack: AgentStack): Promise<World> => {
   await waitForThreadEvent(
     stack,
     approval,
-    (event) => event.type === 'io.mindroom.tool_approval' && event.content.status === 'pending',
+    (event) => isApprovalCard(event) && event.content.status === 'pending',
     { description: 'a pending tool approval' }
   );
 

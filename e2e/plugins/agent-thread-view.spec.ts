@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
   bodyOf,
   expect,
+  isApprovalCard,
   lobbyEvents,
   messageRow,
   openLobby,
@@ -39,8 +40,6 @@ test.skip(
   'needs a build with the example client plugin in MINDROOM_CLIENT_PLUGINS'
 );
 test.describe.configure({ timeout: 360_000 });
-
-const APPROVAL_EVENT = 'io.mindroom.tool_approval';
 
 const threadPanel = (page: Page): Locator =>
   page.getByRole('region', { name: 'Example thread', exact: true });
@@ -83,7 +82,7 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
   await waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === APPROVAL_EVENT && event.content.status === 'pending',
+    (event) => isApprovalCard(event) && event.content.status === 'pending',
     { timeout: 90_000, description: 'a pending tool approval' }
   );
   const panel = await openThreadPanel(page);
@@ -108,7 +107,7 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
   await waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === APPROVAL_EVENT && event.content.status === 'approved',
+    (event) => isApprovalCard(event) && event.content.status === 'approved',
     { timeout: 90_000, description: 'the approved tool approval' }
   );
   await expect(bar).toBeHidden({ timeout: 60_000 });
