@@ -50,6 +50,7 @@ import type { ComputerPanelProps } from '../computer/ComputerPanel';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import * as membersDrawer from '../members/useMembersDrawer';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
+import { PaneCollapsedContext } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { createSessionId, putSession } from '../matrix/session/sessions';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
@@ -530,22 +531,31 @@ function BoundConversationPanels({ children }: { children: React.ReactNode }) {
 const renderRoom = async (size: ScreenSize = ScreenSize.Desktop, accountStore = store) => {
   const { Room } = await import('./Room');
   let screenSize = size;
+  let paused = false;
   const { rerender } = await act(async () =>
     render(<Room />, {
       wrapper: ({ children }) => (
         <Provider store={accountStore}>
           <ScreenSizeProvider value={screenSize}>
-            <DestinationTestProvider>
-              <BoundConversationPanels>{children}</BoundConversationPanels>
-            </DestinationTestProvider>
+            <PaneCollapsedContext value={paused}>
+              <DestinationTestProvider>
+                <BoundConversationPanels>{children}</BoundConversationPanels>
+              </DestinationTestProvider>
+            </PaneCollapsedContext>
           </ScreenSizeProvider>
         </Provider>
       ),
     })
   );
   /** Shows a room or thread in the same place, as a link does. */
-  return async (roomId: string, threadId = state.threadId, nextSize = screenSize) => {
+  return async (
+    roomId: string,
+    threadId = state.threadId,
+    nextSize = screenSize,
+    nextPaused = false
+  ) => {
     screenSize = nextSize;
+    paused = nextPaused;
     state.roomId = roomId;
     state.threadId = threadId;
     await act(async () => rerender(<Room />));
@@ -1436,7 +1446,7 @@ describe('the side panels of a room', () => {
       },
     });
 
-  it.each(['subagents', 'workflow', 'call', 'canvas'] as const)(
+  it.each(['subagents', 'workflow', 'call', 'transcript', 'canvas'] as const)(
     'forgets a remembered plugin on a local %s opening',
     async (panel) => {
       signIn();
@@ -1459,13 +1469,67 @@ describe('the side panels of a room', () => {
           );
           state.loadedEvents.set(id, event);
           state.view?.onCanvasOpen?.(id);
-        } else store.set(callPanelRoomAtom, room.roomId);
+        } else if (panel === 'transcript') openTranscriptPanel(store, room.roomId);
+        else store.set(callPanelRoomAtom, room.roomId);
       });
       expect(state.view?.shownPanel).toBe(panel);
       expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
-      expect(store.get(membersOpenAtom)).toBe(panel === 'call');
+      expect(store.get(membersOpenAtom)).toBe(MEMBERS_YIELD_TO.includes(panel));
     }
   );
+
+  it.each(['dock', 'resize'] as const)(
+    'clears the saved choice only on explicit docking when a floating call moves into the side panel (%s)',
+    async (transition) => {
+      signIn();
+      withCards();
+      await setCallMode('floating');
+      const showRoom = await renderRoom();
+      await act(async () => controls.board?.open('kept'));
+      await open('call');
+      const saved = savedPanel('notes/board', 'kept');
+      expect(screen.getByText('Board request "kept"')).toBeTruthy();
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+      if (transition === 'dock') await setCallMode('docked');
+      else await showRoom(room.roomId, '$thread', ScreenSize.Mobile);
+      expect(state.view?.shownPanel).toBe('call');
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(transition === 'dock' ? null : saved);
+    }
+  );
+
+  it.each(['call', 'transcript'] as const)(
+    'keeps the saved choice when returning to a room where a %s opened',
+    async (panel) => {
+      signIn();
+      withCards();
+      const showRoom = await renderRoom();
+      await act(async () => controls.board?.open('kept'));
+      await showRoom('!other:example.org');
+      await open(panel);
+      const saved = savedPanel('notes/board', 'kept');
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+      await showRoom(room.roomId, '$thread');
+      expect(state.view?.shownPanel).toBe(panel);
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    }
+  );
+
+  it('keeps the saved choice when the call opens in a paused pane', async () => {
+    signIn();
+    withCards();
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    await showRoom(room.roomId, '$thread', ScreenSize.Desktop, true);
+    await open('call');
+    const saved = savedPanel('notes/board', 'kept');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+    await showRoom(room.roomId, '$thread');
+    expect(state.view?.shownPanel).toBe('call');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+  });
 
   it('reopens Sub-agents through a link without applying local preferences', async () => {
     signIn();
