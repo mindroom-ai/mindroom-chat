@@ -274,7 +274,7 @@ export const discoverHttpPeer = async (
     const power = (id: string) => (creators?.has(id) ? Infinity : readPowerLevel.user(levels, id));
     const byPower = (a: ModelRuntime, b: ModelRuntime) =>
       power(b.userId) - power(a.userId) || (a.userId < b.userId ? -1 : Number(a.userId > b.userId));
-    const pending = [...first.sort(byPower), ...remaining.sort(byPower)];
+    const pending = [...first, ...remaining].sort(byPower);
     while (pending.length) {
       const peer = await withHttpPeerSlot(
         mx,

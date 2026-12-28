@@ -146,11 +146,9 @@ const hasUsableRoster = (
   (state.status !== 'error' ||
     (state.dataUpdatedAt > 0 && state.errorUpdatedAt - state.dataUpdatedAt <= MAX_STALE_ROSTER_MS));
 
-// Report each sibling's outcome so consecutive failures still advance the fallback.
 const rosterResults = (results: UseQueryResult<Roster>[]) =>
   results.map((result) => ({
     ids: hasUsableRoster(result) ? result.data : undefined,
-    updatedAt: result.dataUpdatedAt,
     failed: result.isError || typeof result.data === 'string',
   }));
 
@@ -171,7 +169,7 @@ const useRosters = (
   }
 ) => {
   const client = useQueryClient();
-  const results = useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
+  return useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
     queries: viewerId
       ? groups.flatMap((routes) => {
           const states = routes.map((route) =>
@@ -202,8 +200,8 @@ const useRosters = (
                 ) ??
                   false)
             );
-            // Prefer a confirmed route; otherwise unlock siblings one failure at a time.
-            const enabled = confirmed >= 0 ? index === confirmed : tryNext;
+            // Keep refreshing rosters we rely on, but only try new siblings if none has confirmed.
+            const enabled = hasUsableRoster(state) || (confirmed < 0 && tryNext);
             tryNext &&= state?.status === 'error' || typeof state?.data === 'string';
             return { ...options, enabled: !pending && enabled };
           });
@@ -211,14 +209,6 @@ const useRosters = (
       : [],
     combine: rosterResults,
   });
-  return useMemo(() => {
-    let offset = 0;
-    return groups.map((routes) => {
-      const siblings = results.slice(offset, (offset += routes.length));
-      const latest = siblings.filter(({ ids }) => ids).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      return { ids: latest?.ids, failed: siblings.some(({ failed }) => failed) };
-    });
-  }, [groups, results]);
 };
 
 /** The authenticated account's roster. The shell mounts it even when no room is selected. */
@@ -247,8 +237,12 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
   }, [mx, deploymentUrl, preference, urls, pending, roomTransport]);
   const alternatives = useMemo(() => [...roomMap.values()], [roomMap]);
   // Wait for routing before sending Direct, without dropping its cached roster in the meantime.
-  const primaryGroups = useMemo(() => primary.map((route) => [route]), [primary]);
-  const primaryResults = useRosters(mx, viewerId, primaryGroups, { pending, alternatives });
+  const primaryResults = useRosters(
+    mx,
+    viewerId,
+    primary.map((route) => [route]),
+    { pending, alternatives }
+  );
   const foreground = !pending && roomTransport?.hasMatrix ? roomTransport : undefined;
   const matrixGroups = useMemo(() => {
     if (!viewerId) return [];

@@ -188,7 +188,7 @@ it('keeps the original retry timing for a single background device', async () =>
   expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
 });
 
-it('starts with the room creator and falls back after 2 s even if the preferred send stalls', async () => {
+it('starts with an unhinted room creator and falls back after 2 s even if the preferred send stalls', async () => {
   vi.useFakeTimers();
   const t = setup();
   const steward = '@mindroom_steward:example.org';
@@ -206,10 +206,7 @@ it('starts with the room creator and falls back after 2 s even if the preferred 
   t.carrier.update({
     scope: 'room',
     roomId,
-    hintedDeviceIds: new Map([
-      [agent, deviceId],
-      [steward, deviceId],
-    ]),
+    hintedDeviceIds: new Map([[agent, deviceId]]),
   });
   t.onHello.mockImplementation((request, [device], userId) => {
     if (userId === agent)

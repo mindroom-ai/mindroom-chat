@@ -776,7 +776,7 @@ it('publishes a reachable sibling roster to Invite after the shell carrier fails
   }
 });
 
-it('promotes the Invite room then revokes a removed agent on the next installation refresh', async () => {
+it('promotes the Invite room when an equivalent older room has an empty roster', async () => {
   const mx = client();
   const older = addRoom(mx, 'older', agent);
   const opened = addRoom(mx, 'opened', agent);
@@ -814,10 +814,69 @@ it('promotes the Invite room then revokes a removed agent on the next installati
 
     view.rerender(tree(false));
     expect(isTrustedMindroomAgent(HELPER, VIEWER, opened)).toBe(true);
-    matrixSend.mockImplementation(async () => Response.json({ agents: [] }));
-    await act(async () => queryClient.refetchQueries({ type: 'active' }));
-    await waitFor(() => expect(isTrustedMindroomAgent(HELPER, VIEWER, opened)).toBe(false));
-    expect(matrixSend).toHaveBeenCalledTimes(3);
+  } finally {
+    stopTrust();
+  }
+});
+
+it('does not restore a removed agent from a sibling roster when leaving the first room', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  const first = addRoom(mx, 'first', agent);
+  const sibling = addRoom(mx, 'sibling', agent);
+  bindRouter(first, agent, [agent]);
+  bindRouter(sibling, agent, [agent]);
+  const stopTrust = registerTrustClient(mx);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async () => Response.json(agents()));
+  const Wrapper = wrapperFor(mx);
+  const Invite = () => {
+    useKnownMindroomAgents(sibling);
+    return null;
+  };
+  const tree = (open: boolean) => (
+    <Wrapper>
+      <DiscoverableMindroomAgentsFeature />
+      {open && <Invite />}
+    </Wrapper>
+  );
+  try {
+    const view = render(tree(false));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    view.rerender(tree(true));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(matrixSend.mock.contexts).toMatchObject([
+      { target: { roomId: first.roomId } },
+      { target: { roomId: sibling.roomId } },
+    ]);
+    expect(
+      queryClient
+        .getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })
+        .map(([, data]) => data)
+    ).toEqual([[HELPER], [HELPER]]);
+    view.rerender(tree(false));
+
+    matrixSend.mockClear().mockImplementation(async () => Response.json({ agents: [] }));
+    await act(async () => vi.advanceTimersByTimeAsync(300_050));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    const refreshes = matrixSend.mock.contexts.slice();
+
+    // Leave before any newly started query can replace the cached sibling answer.
+    matrixSend.mockReturnValue(deferredResponse().promise);
+    act(() => {
+      first.updateMyMembership('leave');
+      mx.emit(RoomEvent.MyMembership, first, 'leave', 'join');
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(refreshes).toMatchObject([
+      { target: { roomId: first.roomId } },
+      { target: { roomId: sibling.roomId } },
+    ]);
   } finally {
     stopTrust();
   }
