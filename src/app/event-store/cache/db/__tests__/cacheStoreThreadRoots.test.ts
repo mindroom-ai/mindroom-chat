@@ -274,6 +274,31 @@ describe('cached thread roots', () => {
     expect(summary?.count).toBe(1);
   });
 
+  it('writes a live reply edit without rewriting unchanged thread metadata', async () => {
+    const initial = reply('pending');
+    await save([initial], root(initial, 1));
+    const metaKey = buildMetaKey(ROOM_ID, ROOT_ID);
+    const puts = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const metaPuts = () =>
+      puts.mock.calls.filter(
+        ([record]) => (record as Partial<CachedMetaRecord>).metaKey === metaKey
+      );
+    try {
+      await save([reply('pending', edit('$done', 'completed', 4_000))], root(reply('pending'), 1));
+      expect(statusOf(await loadCachedThreadEvent(SESSION_ID, ROOM_ID, ROOT_ID, REPLY_ID))).toBe(
+        'completed'
+      );
+      expect(metaPuts()).toHaveLength(0);
+
+      // A new server count changes the unsigned summary, not the root revision.
+      await save([], root(initial, 2));
+      expect(metaPuts()).toHaveLength(1);
+      expect((await summaryOf())?.count).toBe(2);
+    } finally {
+      puts.mockRestore();
+    }
+  });
+
   it('keep a summary newer than anything the cache holds for the thread', async () => {
     await save([reply('pending', edit('$step', 'streaming', 3_000))]);
     await save([], root(notice('$title', 5_000), 2));
