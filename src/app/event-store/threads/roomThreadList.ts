@@ -144,13 +144,14 @@ export const getUnreadThreadReply = (
     !findReply(thread, id)
   ) {
     const wire = getBundledThreadPreviews(thread.room, thread.rootEvent, { bundle }).reply;
-    // A different synced edit can hide the preview; leave revision selection to presentation.
+    // A listing-only edit cannot prove a receipt, and presentation owns synced revisions.
     const synced = getSyncedEdit(id, thread.room.client);
     const shownId = preview.replacingEvent()?.getId();
     if (
       wire?.getId() === id &&
       wire.getSender() === preview.getSender() &&
       wire.getTs() === preview.getTs() &&
+      wire.replacingEvent()?.getId() === shownId &&
       (!synced || (shownId && synced.getId() === shownId)) &&
       isOrdinaryBundleReply(preview, thread) &&
       isOrdinaryBundleReply(wire, thread)

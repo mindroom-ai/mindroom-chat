@@ -24,6 +24,7 @@ const { room_id: roomId, sender: reader, event_id: rootId } = listedRoot;
 const bundle = listedRoot.unsigned['m.relations']['m.thread'];
 const title = { ...bundle.latest_event, room_id: roomId };
 const reply = { ...bundle['io.mindroom.latest_reply'], room_id: roomId };
+const listedEdit = reply.unsigned['m.relations']['m.replace'];
 
 const unsigned = (wire: object) => ({ 'm.relations': { 'm.thread': wire } });
 const bundledReply = (event: Partial<IEvent>) => ({ ...bundle, 'io.mindroom.latest_reply': event });
@@ -53,17 +54,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([false, true])('agrees before and after hydration (receipted: %s)', async (receipted) => {
+const receipt = (room: Room, target: string) => {
+  const pos = { thread_id: rootId, ts: listedEdit.origin_server_ts + 2 };
+  const content = { [target]: { [ReceiptType.Read]: { [reader]: pos } } };
+  room.addReceipt(new MatrixEvent({ type: 'm.receipt', room_id: roomId, content }));
+};
+
+it.each([
+  { target: undefined, unread: true },
+  { target: reply.event_id, unread: false },
+  { target: listedEdit.event_id, unread: false },
+  { target: '$unknown-edit', unread: true },
+])('agrees before and after hydration (receipt on $target)', async ({ target, unread }) => {
   const { room, thread, fetchFn, cardUnread } = fixture();
-  const pos = { thread_id: rootId, ts: title.origin_server_ts };
-  const content = { [reply.event_id]: { [ReceiptType.Read]: { [reader]: pos } } };
-  if (receipted) room.addReceipt(new MatrixEvent({ type: 'm.receipt', room_id: roomId, content }));
+  if (target) receipt(room, target);
   expect(thread.findEventById(reply.event_id)).toBeUndefined();
-  expect(cardUnread()).toBe(!receipted);
+  expect(cardUnread()).toBe(unread);
   expect(fetchFn).not.toHaveBeenCalled();
   await thread.initialize();
   expect(thread.findEventById(reply.event_id)).toBeDefined();
-  expect(cardUnread()).toBe(!receipted);
+  expect(cardUnread()).toBe(unread);
+});
+
+it('uses an ordinary reply when neither bundle has an edit', () => {
+  const { cardUnread } = fixture(bundledReply({ ...reply, unsigned: {} }));
+  expect(cardUnread()).toBe(true);
 });
 
 it.each([undefined, 0])('requires a positive wire count (%s)', (count) => {
@@ -81,7 +96,7 @@ it('leaves the first relations page in charge', async () => {
 });
 
 const replacement = (target: string, body: Record<string, unknown>) => ({
-  ...reply.unsigned['m.relations']['m.replace'],
+  ...listedEdit,
   origin_server_ts: reply.origin_server_ts,
   content: { 'm.relates_to': { rel_type: 'm.replace', event_id: target }, 'm.new_content': body },
 });
@@ -90,6 +105,18 @@ const withEdit = (event: Partial<IEvent>, edit: Partial<IEvent>) => ({
   unsigned: { 'm.relations': { 'm.replace': edit } },
 });
 const finish = { msgtype: 'm.text', body: 'Done', 'io.mindroom.stream_status': 'completed' };
+
+it('does not mark a reply unread when only the listing carries the receipted edit', () => {
+  const { room, thread, cardUnread } = fixture();
+  const mergedEdit = {
+    ...listedEdit,
+    event_id: '$merged-edit',
+    origin_server_ts: listedEdit.origin_server_ts + 1,
+  };
+  thread.rootEvent!.setUnsigned(unsigned(bundledReply(withEdit(reply, mergedEdit))));
+  receipt(room, listedEdit.event_id);
+  expect(cardUnread()).toBe(false);
+});
 
 it('keeps the held reply and its finish on a tie', () => {
   const { thread } = fixture();
@@ -138,7 +165,7 @@ it.each(['root bundle', 'sync'])('does not use a listed request folded by %s', (
   const pending = { ...reply, sender, content, unsigned: {} };
   const { room, thread, record } = fixture(bundledReply(pending));
   const edit = {
-    ...reply.unsigned['m.relations']['m.replace'],
+    ...listedEdit,
     sender,
     content: secretRequestEditContent(reply.event_id),
   };
@@ -164,6 +191,6 @@ it('does not use a detached plain reply superseded by a separately synced title 
 
 it('keeps a plain reply unread when the synced edit is already bundled', () => {
   const { room, cardUnread } = fixture();
-  syncEdit(room, reply.unsigned['m.relations']['m.replace']);
+  syncEdit(room, listedEdit);
   expect(cardUnread()).toBe(true);
 });
