@@ -122,6 +122,45 @@ it('uses the active room’s cursor page after a live change and skips a room wa
   }
 });
 
+it('makes the open room searchable first and follows a room opened during the fill', async () => {
+  const [openId, nextId, recent] = [
+    '!open:example.test',
+    '!next:example.test',
+    '!recent:example.test',
+  ] as const;
+  const ids: string[] = [openId, nextId, recent];
+  const session = 'open-scan';
+  const { mx, rooms } = setup(recent, openId, nextId);
+  storeThreadSummaryInState(session, recent, '$thread', { summaryText: 'Older checklist' });
+  await ensureThreadSummaryStateLoaded(session, recent);
+  const reads = vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes');
+  let open: string = openId;
+  const published: string[] = [];
+  for (const room of rooms) {
+    vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(ids.indexOf(room.roomId));
+    await room.addLiveEvents([new MatrixEvent(raw(room.roomId, '$live', 'Saved checklist'))], {
+      addToState: false,
+    });
+  }
+  const history = startRecallHistory(
+    mx,
+    session,
+    vi.fn(),
+    ({ roomId }) => {
+      published.push(roomId);
+      open = nextId;
+    },
+    vi.fn(),
+    () => open
+  );
+  try {
+    await vi.waitFor(() => expect(published).toEqual(ids));
+    expect(reads.mock.calls[0]?.[1]).toBe(openId);
+  } finally {
+    history.stop();
+  }
+});
+
 it.each(['one unfinished', 'one ready', 'two unfinished with successful queues'] as const)(
   'makes a quiet room searchable despite repeated batch invalidations (%s)',
   async (scenario) => {
@@ -132,6 +171,8 @@ it.each(['one unfinished', 'one ready', 'two unfinished with successful queues']
     const busyRooms = savedOnly ? [busy, '!also-busy:example.test'] : [busy];
     const { mx, rooms } = setup(quiet, ...busyRooms);
     rooms.forEach((room, i) => vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i));
+    if (scenario === 'one unfinished')
+      vi.mocked(rooms[0]!.getLastActiveTimestamp).mockReturnValue(busyRooms.length + 1);
     const live = (roomId: string) => raw(roomId, '$live', 'Live history');
     if (scenario === 'one unfinished' || savedOnly)
       await rooms[1]!.addLiveEvents([new MatrixEvent(live(busy))], {
@@ -173,7 +214,8 @@ it.each(['one unfinished', 'one ready', 'two unfinished with successful queues']
         }
         if (roomId === quiet) beforeQuiet([...interrupted]);
       },
-      vi.fn()
+      vi.fn(),
+      () => busy
     );
     try {
       await vi.waitFor(() =>

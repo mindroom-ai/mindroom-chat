@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
 import {
   expect,
   test,
@@ -191,7 +192,11 @@ const CARDS = ['Quarterly plan', 'Budget sheet', 'Team roster'];
 const COMMENT = 'Sent for Sam Lee: Sam commented on Quarterly plan: “Move the launch to May.”';
 const COMMENT_REPLY = 'Moved the launch to May in the plan and the roster.';
 const BUDGET_REQUEST = 'Check the budget against last quarter too.';
-const BUDGET_NOTES = ['Reading the budget sheet.', 'Comparing it with last quarter.'];
+const BUDGET_NOTES = [
+  'Reading the budget sheet.',
+  'Comparing it with last quarter.',
+  'Checking which categories changed.',
+];
 const BUDGET_REPLY = 'The budget is 4% under last quarter, mostly from travel.';
 
 /**
@@ -204,6 +209,8 @@ const seedCards = async (name: string) => {
   const rootId = await send(reader, { msgtype: 'm.text', body: PLAN_REQUEST });
   let previousId = rootId;
   const sends = async (session: MatrixSession, content: Record<string, unknown>) => {
+    // The thread breaks server timestamp ties by event ID, not fixture send order.
+    await wait(5);
     previousId = await send(session, { ...content, ...inThread(rootId, previousId) });
     return previousId;
   };
@@ -232,15 +239,27 @@ const seedCards = async (name: string) => {
   });
   const commentReplyId = await sends(agent, { msgtype: 'm.text', body: COMMENT_REPLY, ...AI_RUN });
   await sends(reader, { msgtype: 'm.text', body: BUDGET_REQUEST });
-  const foldedIds = [await sends(agent, { msgtype: 'm.text', body: BUDGET_NOTES[0] })];
+  const firstNoteId = await sends(agent, { msgtype: 'm.text', body: BUDGET_NOTES[0] });
   const keptCardId = await card('Budget sheet');
-  foldedIds.push(await sends(agent, { msgtype: 'm.text', body: BUDGET_NOTES[1] }));
+  const foldedIds: string[] = [];
+  for (const body of BUDGET_NOTES.slice(1)) {
+    foldedIds.push(await sends(agent, { msgtype: 'm.text', body }));
+  }
   const budgetReplyId = await sends(agent, { msgtype: 'm.text', body: BUDGET_REPLY, ...AI_RUN });
   return {
     reader,
     roomId,
     rootId,
-    shownIds: [replyId, ...cardIds, relayId, commentReplyId, keptCardId, budgetReplyId],
+    shownIds: [
+      replyId,
+      ...cardIds,
+      relayId,
+      commentReplyId,
+      firstNoteId,
+      keptCardId,
+      budgetReplyId,
+    ],
+    keptCardId,
     foldedIds,
   };
 };
@@ -371,7 +390,7 @@ const checkCards = async (
   baseURL: string | undefined,
   name: string
 ) => {
-  const { reader, roomId, rootId, shownIds, foldedIds } = await seedCards(name);
+  const { reader, roomId, rootId, shownIds, keptCardId, foldedIds } = await seedCards(name);
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
@@ -388,12 +407,13 @@ const checkCards = async (
     await expect(row(shownIds.at(-1)!)).toContainText(BUDGET_REPLY, { timeout: 60_000 });
     await shot(page, `${name}-cards`);
 
-    // Only the second turn folds, its two notes; its card shows below the break.
+    // The card separates a visible singleton from the two consecutive notes that fold.
     const breaks = page.locator('[data-turn-break]');
     await expect(breaks).toHaveCount(1);
     await expect(breaks.getByRole('button')).toHaveAccessibleName('2 earlier messages');
     for (const id of foldedIds) await expect(row(id)).toHaveCount(0);
     for (const id of shownIds) await expect(row(id)).toBeVisible();
+    await expect(row(keptCardId).getByRole('button', { name: 'Open canvas' })).toBeVisible();
   } finally {
     await context.close();
   }

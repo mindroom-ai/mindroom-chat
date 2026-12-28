@@ -13,7 +13,7 @@ import {
 import { act, useRef, useState, type PropsWithChildren } from 'react';
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   ClientConfigProvider,
   type ClientConfig,
@@ -24,6 +24,7 @@ import { RecallSettings } from '../settings/pages/RecallSettings';
 import '../ui/__tests__/kitSetup';
 import { afterEach, expect, it, vi, type MockInstance } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
+import * as eventRepository from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
@@ -198,7 +199,9 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         view.render(
           <MatrixClientProvider value={mx}>
             <ClientConfigProvider value={{}}>
-              <RecallFeature />
+              <MemoryRouter>
+                <RecallFeature />
+              </MemoryRouter>
             </ClientConfigProvider>
             <ObserveRuntime />
           </MatrixClientProvider>
@@ -296,6 +299,7 @@ const mountRecall = (
     notice?: boolean;
     bindingWitness?: boolean;
     openRoom?: string;
+    navigateTo?: string;
     settings?: boolean;
   }
 ) => {
@@ -331,16 +335,24 @@ const mountRecall = (
           value={options?.displayed ?? siteConfig}
           authority={options?.authority()}
         >
-          {history && <RecallFeature />}
+          <MemoryRouter initialEntries={[`/home/${options?.openRoom ?? ''}`]}>
+            <Routes>
+              <Route
+                path="/home/:roomIdOrAlias?"
+                element={
+                  <>
+                    {history && <RecallFeature />}
+                    {open && <Notice />}
+                    {options?.navigateTo && (
+                      <Link to={`/home/${options.navigateTo}`}>Open next room</Link>
+                    )}
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
           {options?.settings && <RecallSettings />}
           {options?.bindingWitness && <BindingWitness />}
-          {open && (
-            <MemoryRouter initialEntries={[`/home/${options?.openRoom ?? ''}`]}>
-              <Routes>
-                <Route path="/home/:roomIdOrAlias?" element={<Notice />} />
-              </Routes>
-            </MemoryRouter>
-          )}
           {children}
         </ClientConfigProvider>
       </MatrixClientProvider>
@@ -361,6 +373,40 @@ const mountRecall = (
     },
   };
 };
+
+it('follows the room route without restarting the history or worker', async () => {
+  const open = '!open:example.test';
+  const next = '!next:example.test';
+  const recent = '!recent:example.test';
+  vi.mocked(createRecallWorker).mockClear();
+  const pages = vi.spyOn(eventRepository, 'loadRoomOfflineEventBatch');
+  const { cleanup, result } = mountRecall(false, {
+    authority: () => 'unavailable',
+    openRoom: open,
+    navigateTo: next,
+    prepare(mx) {
+      [open, next, recent].forEach((id, i) => {
+        const room = new Room(id, mx, mx.getSafeUserId());
+        mx.store.storeRoom(room);
+        room.updateMyMembership(KnownMembership.Join);
+        vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(i);
+      });
+    },
+  });
+  try {
+    const original = result.current?.history;
+    expect(original).toBeDefined();
+    fireEvent.click(screen.getByRole('link', { name: 'Open next room' }));
+    await waitFor(() =>
+      expect(pages.mock.calls.slice(0, 2).map(([, id]) => id)).toEqual([open, next])
+    );
+    expect(result.current?.history).toBe(original);
+    expect(createRecallWorker).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
+    pages.mockRestore();
+  }
+});
 
 const notifyStorage = (key: string | null) => {
   window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));

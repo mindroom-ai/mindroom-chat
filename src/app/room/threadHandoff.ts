@@ -32,14 +32,14 @@ const identity = (roomId: string, rootId: string) =>
 
 // Reading memory has only presentation leases, unlike the unsent work on the same handle.
 const readings = new WeakMap<AppThreadDraft, ThreadReadingMemory>();
-type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnKeys'>;
+type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnEventIds'>;
 const recentReadings = new WeakMap<MatrixClient, Map<string, ReadingSnapshot>>();
 const rememberReading = (mx: MatrixClient, key: string, memory?: ThreadReadingMemory) => {
   if (!memory || !isNativeIOS()) return;
-  const { place, openTurnKeys } = memory;
+  const { place, openTurnEventIds } = memory;
   const places = recentReadings.get(mx) ?? new Map<string, ReadingSnapshot>();
   places.delete(key);
-  if (place || openTurnKeys?.size) places.set(key, { place, openTurnKeys });
+  if (place || openTurnEventIds?.size) places.set(key, { place, openTurnEventIds });
   if (places.size > 20) places.delete(places.keys().next().value!);
   recentReadings.set(mx, places);
 };
@@ -195,7 +195,7 @@ export const useAppThreadDraft = (
   if (forkDraftId) return { view: draft.view, reading: undefined, getDraftKey: draft.getDraftKey };
   const reading: ThreadReadingMemory = readings.get(draft) ?? {
     place: recalled?.place,
-    recalledTurnKeys: recalled?.openTurnKeys,
+    recalledTurnEventIds: recalled?.openTurnEventIds,
   };
   readings.set(draft, reading);
   return { view: draft.view, reading, getDraftKey: draft.getDraftKey };
