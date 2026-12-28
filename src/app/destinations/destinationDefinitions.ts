@@ -211,7 +211,7 @@ export const OVERLAY_DESTINATIONS = {
   'room/dialog/schedules': roomDialog('featureUi.destinations.schedules', {
     requires: ['mindroom_room'],
   }),
-  'room/dialog/pins': roomDialog('featureUi.destinations.pins'),
+  'room/dialog/pins': roomDialog('featureUi.destinations.pins', { requires: ['pinned_messages'] }),
   'room/dialog/invite': roomDialog('mindroomUi.threads.mindroomRoomViewHeader.invite', {
     requires: ['invite'],
   }),

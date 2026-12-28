@@ -127,7 +127,9 @@ export function useRoomDestinations({
   const activeWorkflow = () => {
     if (!routeReady) return undefined;
     // Read live room state at activation, not the jobs bar's retained finished rows.
-    const events = agentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, { useRoomAwareTrust: true });
+    const events = agentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, {
+      useRoomAwareTrust: true,
+    });
     const runs = new Set<string>();
     for (const job of events.flatMap(parseBackgroundJobsStateEvent)) {
       if (
@@ -263,16 +265,11 @@ export function useRoomDestinations({
         return;
       }
       case 'room/panel/workflow': {
-        if (run)
-          request(
-            'workflow',
-            () => openWorkflowRunPanel(store, roomId, run, threadId ?? null, 'already-arbitrated'),
-            'presentation'
-          );
+        if (run) openWorkflowRunPanel(store, roomId, run, threadId ?? null, 'presentation');
         return;
       }
       default: {
-        if (panel?.show) request(panel.id, () => panel.show?.('presentation'), 'presentation');
+        if (panel?.show) panel.show('presentation');
         else store.set(destinationNoticeAtom, 'unavailable');
       }
     }

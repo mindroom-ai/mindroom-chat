@@ -277,9 +277,15 @@ vi.mock('../computer/useAgentServers', () => ({
   useRoomAgentServers: () => state.servers,
   useBindsOpenIdTokens: () => state.bindsOpenIdTokens,
 }));
-const navigateRoomThread = vi.hoisted(() => vi.fn());
+const { navigateRoom, navigateRoomThread } = vi.hoisted(() => ({
+  navigateRoom: vi.fn(),
+  navigateRoomThread: vi.fn(),
+}));
 vi.mock('../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread }),
+  useRoomNavigate: () => ({
+    navigateRoom: (...args: unknown[]) => navigateRoom(...args),
+    navigateRoomThread,
+  }),
 }));
 const { bumpRecentRoom } = vi.hoisted(() => ({ bumpRecentRoom: vi.fn() }));
 vi.mock('../navigation/recentRooms', () => ({ bumpRecentRoom }));
@@ -467,7 +473,7 @@ const open = async (panel: CorePanel) => {
   } else if (panel === 'transcript') {
     await act(async () => openTranscriptPanel(store, room.roomId));
   } else if (panel === 'subagents') {
-    // A sub-agent job's row in the jobs bar opens it so; the header's toggle by the room's rule.
+    // A sub-agent job's row in the jobs bar and the header's toggle both open it so.
     await act(async () => openSubagentsPanel(store, room.roomId));
   } else {
     await agentRequest('open_panel', { panel: 'members' });
@@ -560,6 +566,7 @@ describe('the side panels of a room', () => {
     state.roomId = room.roomId;
     state.threadId = '$thread';
     state.routeState = undefined;
+    navigateRoom.mockClear();
     navigateRoomThread.mockClear();
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
@@ -1359,7 +1366,7 @@ describe('the side panels of a room', () => {
     expect(store.get(membersOpenAtom)).toBe(true);
   });
 
-  it.each(['thread reply', 'Classic timeline'] as const)(
+  it.each(['thread reply', 'room timeline', 'Classic timeline'] as const)(
     'links to the one active workflow in the %s without changing preferences',
     async (conversation) => {
       signIn();
@@ -1370,7 +1377,10 @@ describe('the side panels of a room', () => {
       } else {
         state.threadId = null;
         const session = createSessionId(mx.getHomeserverUrl(), state.userId);
-        store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+        store.set(
+          roomViewModeAtomFamily(session, room.roomId),
+          conversation === 'Classic timeline' ? 'classic' : 'threaded'
+        );
       }
       state.inView = [
         <Card key="board" panel="board" />,
@@ -1395,9 +1405,41 @@ describe('the side panels of a room', () => {
       expect(store.get(workflowRunPanelAtom)).toMatchObject({ run: 'wf-exact', threadId: thread });
       expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
       expect(store.get(membersOpenAtom)).toBe(true);
+      expect(navigateRoom).not.toHaveBeenCalled();
       expect(navigateRoomThread).not.toHaveBeenCalled();
     }
   );
+
+  it('opens a pending Workflow over a docked call once its thread loads', async () => {
+    const thread = '$loading';
+    const request = {
+      destination: 'room/panel/workflow',
+      params: { room: room.roomId, thread },
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    state.threadId = thread;
+    state.routeState = destinationVisitState('room', 'in-place', 'visit');
+    state.jobEvents = [workflowJobs([{ run: 'wf-ready', thread }])];
+    store.set(callPanelRoomAtom, room.roomId);
+    store.set(pendingRoomDestinationAtom, {
+      visitId: 'visit',
+      roomId: room.roomId,
+      threadId: thread,
+      request,
+      destination,
+    });
+
+    const showRoom = await renderRoom();
+    expect(shown()).toEqual(['call']);
+    expect(store.get(pendingRoomDestinationAtom)).toBeDefined();
+
+    state.loadedEvents.set(thread, new MatrixEvent({ event_id: thread, type: 'm.room.message' }));
+    await showRoom(room.roomId);
+    expect(screen.getByText('Graph of wf-ready')).toBeTruthy();
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  });
 
   it('refuses an unrelated or ambiguous linked workflow in the current thread', async () => {
     state.inView = <JobPanelLink panel="workflow" />;

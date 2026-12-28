@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
+import type { PanelMode } from '../ui/panels/roomPanels';
 
 type Store = ReturnType<typeof useStore>;
 
@@ -7,10 +8,10 @@ type Store = ReturnType<typeof useStore>;
  * The room whose Sub-agents side panel is open, and the conversation it was opened for (a thread
  * root's ID, or `null` the room's own timeline), when it was opened for a run's, with the run
  * it then shows. Every opening is a new value, so the room hears one for a panel that already
- * shows (folded, it unfolds).
+ * shows (folded, it unfolds). `mode` is how the room closes its other panels, `local` without one.
  */
 export const subagentsPanelAtom = atom<
-  { roomId: string; threadId?: string | null; run?: string; arbitrated?: true } | undefined
+  { roomId: string; threadId?: string | null; run?: string; mode?: PanelMode } | undefined
 >(undefined);
 
 /**
@@ -23,12 +24,14 @@ export const openSubagentsPanel = (
   store: Store,
   roomId: string,
   threadId?: string | null,
-  run?: string
+  run?: string,
+  mode?: PanelMode
 ): void =>
   store.set(subagentsPanelAtom, {
     roomId,
     ...(threadId === undefined ? {} : { threadId }),
     ...(run === undefined ? {} : { run }),
+    ...(mode === undefined ? {} : { mode }),
   });
 
 /**
@@ -53,7 +56,7 @@ export const useSubagentsPanel = (roomId: string) => {
   const store = useStore();
   const open = useAtomValue(subagentsPanelAtom)?.roomId === roomId;
   const show = useCallback(
-    () => store.set(subagentsPanelAtom, { roomId, arbitrated: true }),
+    (mode?: PanelMode) => openSubagentsPanel(store, roomId, undefined, undefined, mode),
     [roomId, store]
   );
   const close = useCallback(() => closeSubagentsPanel(store, roomId), [roomId, store]);
