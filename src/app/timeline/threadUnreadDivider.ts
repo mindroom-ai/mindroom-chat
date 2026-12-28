@@ -4,12 +4,8 @@ import { isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
-import {
-  captureThreadReceipts,
-  exactThreadReceiptState,
-  isAfterThreadReceipt,
-  onStartupThreadReceipts,
-} from '../matrix/receiptReadTs';
+import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
+import { captureThreadReceipts, onStartupThreadReceipts } from '../matrix/threadReceiptSnapshot';
 import { useViewScopedState } from './roomTimelineViewScope';
 
 const confirmed = (event: MatrixEvent) => !event.status && isConfirmedMatrixEventId(event.getId());
@@ -66,7 +62,7 @@ export const useThreadUnreadDivider = (options: {
     const finishes = new Map(opening.finishes);
     let id: string | undefined;
     // The SDK can hold finishing evidence even while the initial render holds its rows.
-    const rows = ownEvents.length
+    const rows = replies.length
       ? replies
       : getThreadReplyEventsForRoot(thread?.events ?? [], threadId);
     for (const row of rows) {
@@ -100,16 +96,9 @@ export const useThreadUnreadDivider = (options: {
     return onStartupThreadReceipts(room, viewerId, threadId, openedAt, (receipts) => {
       setOpening((current) => {
         if (current?.visit !== visit) return current;
-        const targets = new Set([
-          ...receipts.threaded,
-          ...receipts.unthreaded.map(({ eventId }) => eventId),
-        ]);
-        const readPositions = new Map(
-          [...current.receipts.readPositions].filter(([id]) => targets.has(id))
-        );
         return {
           ...current,
-          receipts: { ...receipts, threaded: [...receipts.threaded], readPositions },
+          receipts: { ...receipts, readPositions: current.receipts.readPositions },
         };
       });
     });

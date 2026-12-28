@@ -3,9 +3,7 @@ import {
   MatrixEventEvent,
   type Room,
   RoomEvent,
-  SyncState,
   ThreadEvent,
-  type SyncStateData,
   type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
@@ -36,12 +34,12 @@ const unthreadedReceiptEvents = new WeakMap<object, string>();
 // The SDK combines some receipts across scopes and types. Keep each acknowledged scope and type
 // separately, so an older read on another device cannot mask a newer one.
 type SeenReceipt = { eventId: string; ts: number; threadId: string };
-const readTypes = [ReceiptType.Read, ReceiptType.ReadPrivate];
+export const readTypes = [ReceiptType.Read, ReceiptType.ReadPrivate];
 const savedReceiptEventTs = new WeakMap<Room, Map<string, number>>();
 const seenReceiptKey = (userId: string, type: string, threadId: string) =>
   `${userId}\n${type}\n${threadId}`;
 
-function* ownReceipts(receiptEvent: MatrixEvent, userId: string) {
+export function* ownReceipts(receiptEvent: MatrixEvent, userId: string) {
   for (const [eventId, byType] of Object.entries(receiptEvent.getContent())) {
     if (!isRecord(byType)) continue;
     for (const type of readTypes) {
@@ -140,6 +138,9 @@ type NamedEvents = {
   version: number;
 };
 const namedEvents = new WeakMap<Room, NamedEvents>();
+
+export const seenReceipt = (room: Room, userId: string, type: ReceiptType, threadId: string) =>
+  namedEvents.get(room)?.seen.get(seenReceiptKey(userId, type, threadId));
 
 /** Invalidates cached boundaries when hydration or a reset changes named events. */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
@@ -312,7 +313,7 @@ const seenReceipts = (room: Room, userId: string, threadId: string): SeenReceipt
   return receipts;
 };
 
-const unthreadedReceipts = (room: Room, userId: string) => {
+export const unthreadedReceipts = (room: Room, userId: string) => {
   const receipts: { eventId: string | undefined; ts: number }[] = seenReceipts(room, userId, '');
   const sdk = room?.getLastUnthreadedReceiptFor?.(userId);
   if (sdk) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
@@ -363,8 +364,8 @@ export const threadedReceiptEventIds = (
   return ids;
 };
 
-type CapturedThreadReceipts = {
-  unthreaded: ReturnType<typeof unthreadedReceipts>;
+export type CapturedThreadReceipts = {
+  unthreaded: Readonly<ReturnType<typeof unthreadedReceipts>>;
   threaded: readonly string[];
   readPositions?: ReadonlyMap<string | undefined, number>;
 };
@@ -395,7 +396,7 @@ export const exactThreadReceiptState = (
     captured?: CapturedThreadReceipts;
   } = {}
 ) => {
-  const readPositions = new Map(captured?.readPositions);
+  const readPositions = new Map<string | undefined, number>();
   const advance = (id: string | undefined, ts: number) =>
     readPositions.set(id, Math.max(readPositions.get(id) ?? -Infinity, ts));
   const findHeld = (id: string) =>
@@ -407,10 +408,11 @@ export const exactThreadReceiptState = (
     captured?.unthreaded ??
     (acknowledgedOnly ? seenReceipts(room, userId, '') : unthreadedReceipts(room, userId));
   for (const { eventId, ts } of unthreaded) {
-    if (captured?.readPositions?.has(eventId)) continue;
-    const resolved = eventId
-      ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
-      : undefined;
+    const resolved =
+      captured?.readPositions?.get(eventId) ??
+      (eventId
+        ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
+        : undefined);
     if (resolved !== undefined) advance(eventId, resolved);
     else if (includeUnresolvedUnthreaded) advance(eventId, ts);
   }
@@ -426,7 +428,11 @@ export const exactThreadReceiptState = (
       ? acknowledgedThreadReceiptEventIds(room, userId, threadId)
       : threadedReceiptEventIds(room, userId, threadId, thread));
   for (const id of threaded) {
-    if (captured?.readPositions?.has(id)) continue;
+    const capturedTs = captured?.readPositions?.get(id);
+    if (capturedTs !== undefined) {
+      advance(id, capturedTs);
+      continue;
+    }
     const raw = find(id);
     const owner = receiptTargetThreadId(roomId, raw, find);
     const ts =
@@ -438,90 +444,6 @@ export const exactThreadReceiptState = (
     if (typeof ts === 'number' && Number.isFinite(ts)) advance(id, ts);
   }
   return { readPositions, readUpToTs: maxOf(...readPositions.values()) };
-};
-
-/** Keep opening positions already proved; retain identities, not receipt-time estimates, for the rest. */
-export const captureThreadReceipts = (
-  room: Room,
-  userId: string,
-  threadId: string,
-  thread: Thread | null,
-  knownEvents: readonly MatrixEvent[]
-) => {
-  const captured = {
-    unthreaded: unthreadedReceipts(room, userId),
-    threaded: [...threadedReceiptEventIds(room, userId, threadId, thread)],
-  };
-  const { readPositions } = exactThreadReceiptState(room, userId, threadId, {
-    thread,
-    knownEvents,
-    captured,
-    includeUnresolvedUnthreaded: false,
-  });
-  return { ...captured, readPositions };
-};
-
-const hasAppliedServerSync = (state: SyncState | null, data?: SyncStateData | null): boolean =>
-  state === SyncState.Syncing || (state === SyncState.Prepared && !data?.fromCache);
-
-/** Reconcile opening receipts when startup reaches live sync, not when the visit reads its tail. */
-export const onStartupThreadReceipts = (
-  room: Room,
-  userId: string,
-  threadId: string,
-  openedAt: number,
-  apply: (receipts: CapturedThreadReceipts) => void
-) => {
-  const mx = room.client;
-  const state = mx?.getSyncState?.();
-  if (state === undefined || hasAppliedServerSync(state, mx.getSyncStateData?.())) return undefined;
-  const seen = namedEvents.get(room)?.seen;
-  const slots = new Map<string, SeenReceipt | undefined>();
-  for (const scope of ['', threadId]) {
-    for (const type of readTypes) {
-      const key = seenReceiptKey(userId, type, scope);
-      slots.set(key, seen?.get(key));
-    }
-  }
-  let changed = false;
-  const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
-    if (synthetic) return;
-    for (const { eventId, type, data } of ownReceipts(event, userId)) {
-      const scope = data.thread_id ?? '';
-      const ts = data.ts;
-      if (scope !== '' && scope !== threadId) continue;
-      const key = seenReceiptKey(userId, type, scope);
-      if (typeof ts !== 'number' || !(ts > 0 && ts < openedAt) || ts < (slots.get(key)?.ts ?? 0))
-        continue;
-      slots.set(key, { eventId, ts, threadId: scope });
-      changed = true;
-    }
-  };
-  const receipts = (scope: string) =>
-    readTypes.flatMap((type) => {
-      const receipt = slots.get(seenReceiptKey(userId, type, scope));
-      return receipt ? [receipt] : [];
-    });
-  const stop = () => {
-    room.off(RoomEvent.Receipt, onReceipt);
-    mx.off(ClientEvent.Sync, onSync);
-  };
-  const onSync = (
-    state: SyncState | null,
-    _previous: SyncState | null,
-    data?: SyncStateData | null
-  ) => {
-    if (!hasAppliedServerSync(state, data)) return;
-    stop();
-    if (changed)
-      apply({
-        unthreaded: receipts(''),
-        threaded: receipts(threadId).map(({ eventId }) => eventId),
-      });
-  };
-  room.on(RoomEvent.Receipt, onReceipt);
-  mx.on(ClientEvent.Sync, onSync);
-  return stop;
 };
 
 export type ThreadReceiptState = ReturnType<typeof exactThreadReceiptState>;

@@ -188,7 +188,7 @@ const fixture = (withThread = true) => {
           viewKey: rootId,
           hasTail: true,
           ownEvents: rows,
-          replies: rows,
+          replies: rows.filter((row) => row.getId() !== rootId),
           hasOlder,
           revision,
           isHidden: visible,
@@ -311,34 +311,39 @@ for (const alreadyRead of [true, false]) {
   });
 }
 
-it('keeps a pre-entry finish when its edit is replaced by a live resume and refinish', () => {
-  const { read, render } = fixture();
-  const earlier = message('$earlier', 10);
-  const checkpoint = message('$checkpoint', 15);
-  const later = message('$later', 20);
-  earlier.makeReplaced(finish('$earlier', 25));
-  read('$checkpoint', 30);
-  const now = vi.spyOn(Date, 'now').mockReturnValue(40);
-  onTestFinished(() => {
-    now.mockRestore();
-  });
-  const rows = [earlier, checkpoint, later];
-  const { result, rerender } = render(rows, false);
-  expect(result.current).toBe('$earlier');
+it.each([false, true])(
+  'keeps a finish through a live resume and refinish (root-only opening: %s)',
+  (rootOnly) => {
+    const { thread, read, render } = fixture();
+    const earlier = message('$earlier', 10);
+    const checkpoint = message('$checkpoint', 15);
+    const later = message('$later', 20);
+    earlier.makeReplaced(finish('$earlier', 25));
+    read('$checkpoint', 30);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(40);
+    onTestFinished(() => {
+      now.mockRestore();
+    });
+    const rows = [earlier, checkpoint, later];
+    assert(thread?.rootEvent);
+    vi.spyOn(thread, 'events', 'get').mockReturnValue([thread.rootEvent, ...rows]);
+    const { result, rerender } = render(rootOnly ? [thread.rootEvent] : rows, false);
+    expect(result.current).toBe(rootOnly ? undefined : '$earlier');
 
-  const resume = message('$resume', 41, {
-    'm.relates_to': { rel_type: RelationType.Replace, event_id: '$earlier' },
-    'm.new_content': {
-      msgtype: 'm.text',
-      body: 'Working',
-      'io.mindroom.stream_status': 'streaming',
-    },
-  });
-  earlier.makeReplaced(resume);
-  expect(earlier.replacingEvent()).toBe(resume);
-  rerender({ rows, hasOlder: false, revision: '1' });
-  expect(result.current).toBe('$earlier');
-  earlier.makeReplaced(finish('$earlier', 42));
-  rerender({ rows, hasOlder: false, revision: '2' });
-  expect(result.current).toBe('$earlier');
-});
+    const resume = message('$resume', 41, {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$earlier' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Working',
+        'io.mindroom.stream_status': 'streaming',
+      },
+    });
+    earlier.makeReplaced(resume);
+    expect(earlier.replacingEvent()).toBe(resume);
+    rerender({ rows, hasOlder: false, revision: '1' });
+    expect(result.current).toBe('$earlier');
+    earlier.makeReplaced(finish('$earlier', 42));
+    rerender({ rows, hasOlder: false, revision: '2' });
+    expect(result.current).toBe('$earlier');
+  }
+);
