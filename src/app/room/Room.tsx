@@ -991,7 +991,9 @@ function RoomContent() {
       ? (exit: () => void) => {
           if (!second.canMove(liveMain)) return;
           request('thread', () => {
-            if (second.move(liveMain)) exit();
+            if (!second.move(liveMain)) return;
+            if (!overviewOrigin) closeConversationPanel(store, ownUserId, conversationKey(roomId));
+            exit();
           });
         }
       : undefined;

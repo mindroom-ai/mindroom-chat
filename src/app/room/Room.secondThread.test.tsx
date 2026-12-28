@@ -8,7 +8,7 @@ import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
-import { conversationPanelsAtom } from '../navigation/conversationPanels';
+import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
 import { putSession } from '../matrix/session/sessions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -507,6 +507,39 @@ describe('the second thread beside the open one', () => {
       isPeopleDrawer: false,
       membersBesideNarrowRoom: false,
     });
+  });
+
+  it('closes the timeline’s remembered panel when keeping a thread beside it', async () => {
+    const userId = mx.getUserId();
+    putSession({
+      baseUrl: 'https://example.org',
+      userId,
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    const remembered = `mindroom.plugin:${encodeURIComponent(userId)}/:side-panel/conversations`;
+    const timeline = conversationKey(room.roomId);
+    await renderRoom();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual([
+      [timeline, { id: 'test-board/threads' }],
+    ]);
+
+    state.thread = '$a';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBeUndefined();
+    const exit = vi.fn(() => {
+      state.thread = undefined;
+    });
+    await act(async () => state.view?.onKeepThread?.(exit));
+    expect(exit).toHaveBeenCalledOnce();
+    await rerenderRoom?.();
+
+    expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(getDefaultStore().get(conversationPanelsAtom)[timeline]).toBeNull();
+    expect(localStorage.getItem(remembered)).toBeNull();
   });
 
   it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
