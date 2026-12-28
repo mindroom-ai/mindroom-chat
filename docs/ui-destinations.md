@@ -14,6 +14,11 @@ Static plugin pages register under `page/plugin/<pluginId>[/<path>]` unless they
 Panels register under `room/panel/plugin/<pluginId>/<panelId>` when they have a header placement or explicitly opt in with `navigable: true`.
 A client only opens these destinations when the contributing plugin is enabled.
 
+Room panel requests share `pendingRoomDestinationAtom` with other room destinations.
+A request naming a conversation waits for that thread or room timeline to show before panel arbitration, so the conversation left behind keeps its own panel.
+Workflow and Sub-agents jobs can bring their own thread into view, except in Classic where the room timeline lists every thread's jobs.
+A panel opened as a destination presentation does not change the saved plugin panels.
+
 After changing the declarations or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
 Use `node scripts/export-ui-destinations-catalog.mjs --check` to check freshness and `--out <path>` to publish a copy for the backend package.
 The public catalog contains declarations and plugin patterns, never the enabled plugins, servers, or settings of an installation.
