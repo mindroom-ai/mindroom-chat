@@ -68,7 +68,6 @@ it('reads once on activation and reads again after closing, without changing the
   fireEvent.click(inspect());
   expect(await screen.findByRole('status')).toBeTruthy();
   expect(await screen.findByText('Shell job: Running')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Example output.' })).toBeNull();
   expect(document.activeElement).toBe(inspect());
   expect(send).toHaveBeenCalledExactlyOnceWith(
     `/api/rooms/!room%3Aexample.test/background-jobs/${jobId}?sender_id=%40mindroom_demo%3Aexample.test&thread_id=%24thread`,
@@ -80,33 +79,39 @@ it('reads once on activation and reads again after closing, without changing the
   });
   fireEvent.click(inspect());
   expect(screen.queryByRole('status')).toBeNull();
-  send.mockResolvedValueOnce(Response.json({ ...handoff.completed, truncated: true }));
+  send.mockResolvedValueOnce(Response.json(handoff.completed));
   fireEvent.click(inspect());
   expect(screen.queryByText('Shell job: Running')).toBeNull();
   expect(await screen.findByText('Shell job: Done')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Example output.' })).toBeTruthy();
-  expect(screen.getByText('Shell job output preview truncated.')).toBeTruthy();
   expect(inspect().getAttribute('aria-expanded')).toBe('true');
   expect(run().textContent).toContain('Used 2 tools');
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('never renders extra output fields from a job status read', async () => {
+  send.mockResolvedValueOnce(
+    Response.json({ ...handoff.completed, result_preview: 'Unexpected output.', truncated: true })
+  );
+  render(reply());
+  fireEvent.click(run());
+  fireEvent.click(inspect());
+  expect((await screen.findByText('Shell job: Done')).parentElement?.textContent).toBe(
+    'Shell job: Done'
+  );
+});
+
 it.each([
   ['denied', () => Response.json({ detail: 'Private output.' }, { status: 404 })],
-  ['mismatched', () => Response.json({ ...handoff.completed, job_id: 'fedcba9876543210' })],
-  ['malformed', () => Response.json({ ...handoff.completed, truncated: 'false' })],
-  [
-    'nonterminal output',
-    () => Response.json({ ...handoff.running, result_preview: 'Live output.' }),
-  ],
+  ['wrong ID', () => Response.json({ ...handoff.completed, job_id: 'fedcba9876543210' })],
+  ['wrong tool', () => Response.json({ ...handoff.completed, tool: 'demo' })],
+  ['unknown status', () => Response.json({ ...handoff.completed, status: 'other' })],
 ])('keeps a %s lookup unavailable', async (_name, response) => {
   send.mockResolvedValueOnce(response());
   render(reply());
   fireEvent.click(run());
   fireEvent.click(inspect());
   expect(await screen.findByText('Shell job details unavailable.')).toBeTruthy();
-  expect(inspect()).toBeTruthy();
-  expect(screen.queryByText(/output\./)).toBeNull();
+  expect(screen.queryByText('Private output.')).toBeNull();
 });
 
 it.each([
@@ -132,7 +137,6 @@ it.each([
     send.mockResolvedValueOnce(Response.json(handoff.running));
     fireEvent.click(inspect());
     expect(await screen.findByText('Shell job: Running')).toBeTruthy();
-    expect(screen.queryByText('Example output.')).toBeNull();
   }
 );
 

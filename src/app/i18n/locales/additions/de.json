@@ -2505,7 +2505,6 @@
       "continuedInBackground": "Im Hintergrund fortgesetzt",
       "shellJobStatus": "Shell-Auftrag: {{status}}",
       "shellJobUnavailable": "Details zum Shell-Auftrag sind nicht verfügbar.",
-      "shellJobPreviewTruncated": "Die Vorschau der Shell-Ausgabe ist gekürzt.",
       "resumed": "Fortgesetzt",
       "jobAge": "Jobalter",
       "turnElapsed": "Dieser Lauf",

@@ -2564,7 +2564,6 @@
       "continuedInBackground": "Continuou em segundo plano",
       "shellJobStatus": "Tarefa do shell: {{status}}",
       "shellJobUnavailable": "Os detalhes da tarefa do shell não estão disponíveis.",
-      "shellJobPreviewTruncated": "A prévia da saída da tarefa do shell foi truncada.",
       "resumed": "Retomado",
       "jobAge": "Idade da tarefa",
       "turnElapsed": "Este turno",

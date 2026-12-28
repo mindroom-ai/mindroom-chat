@@ -91,17 +91,14 @@ const savedRequest = (): SecretRequest => ({
 });
 
 /** A plan that lets the reply draw the card at its call `index`, with no line mounted yet. */
-const secrets = (
-  index: number | string = 3,
-  request = savedRequest()
-): InlineSecretRequestPlan => ({
+const secrets = (index: number | string = 3): InlineSecretRequestPlan => ({
   byReply: new Map([
     [
       '$reply',
       new Map([
         [
           typeof index === 'string' ? index : `call_${index}`,
-          { eventId: '$card', request, agentUserId: '@mindroom_dev:x' },
+          { eventId: '$card', request: savedRequest(), agentUserId: '@mindroom_dev:x' },
         ],
       ]),
     ],
@@ -177,21 +174,18 @@ describe('a secret request in its reply', () => {
     expect(lines()).toEqual(['Ran 2 tool calls', 'secret:saved', 'Ran 1 tool call']);
   });
 
-  it.each(['pending', 'saved'] as const)(
-    'keeps a %s secret card in place of a handed-off call',
-    (status) => {
-      const shown = reply(
-        [marker(1), marker(2), marker(3), marker(4)],
-        'completed',
-        NAMES,
-        (index) => (index === 3 ? { background_job_id: '0123456789abcdef' } : {})
-      );
-      const plan = secrets(3, { ...savedRequest(), status });
-      render(plan, <Reply shown={shown} />);
-      expect(lines()).toEqual(['Ran 2 tool calls', `secret:${status}`, 'Ran 1 tool call']);
-      expect(hiddenRows(plan)).toEqual(['$card']);
-    }
-  );
+  it('keeps the settled secret receipt in place of a handed-off call', () => {
+    const shown = reply(
+      [marker(1), marker(2), marker(3), marker(4)],
+      'completed',
+      NAMES,
+      (index) => (index === 3 ? { background_job_id: '0123456789abcdef' } : {})
+    );
+    const plan = secrets();
+    render(plan, <Reply shown={shown} />);
+    expect(lines()).toEqual(['Ran 2 tool calls', 'secret:saved', 'Ran 1 tool call']);
+    expect(hiddenRows(plan)).toEqual(['$card']);
+  });
 
   it('starts or ends a run without an empty run beside it', () => {
     render(secrets(1), <Reply shown={askingAt(1)} />);

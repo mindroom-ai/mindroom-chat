@@ -4,17 +4,15 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { useAgentMindroomServer } from '../../computer/useAgentMindroomServer';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import {
-  parseBackgroundJobDetails,
-  type BackgroundJobDetails,
+  parseBackgroundJobStatus,
+  type BackgroundJobStatus,
 } from '../../computer/backgroundJobDetails';
 import { STATUS_READ_TIMEOUTS } from '../../lib/mindroomHttp';
 import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { KitButton } from '../../ui/kit/Button';
-import { ActivityResult } from '../../ui/ThreadActivity';
 import * as css from '../../ui/ThreadActivity.css';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
-import { revealDirectionControls } from '../../ui/directional';
 import { ToolCallMessageContext, type ToolCallMessage } from './toolCallStatus';
 
 type JobScope = NonNullable<ToolCallMessage['jobScope']>;
@@ -23,7 +21,7 @@ type JobRead = { transport: MindroomTransport; path: string };
 
 function JobDetails({ transport, path, jobId }: JobRead & { jobId: string }) {
   const { t } = useTranslation();
-  const [answer, setAnswer] = useState<{ details?: BackgroundJobDetails }>();
+  const [status, setStatus] = useState<BackgroundJobStatus | null>();
   useEffect(() => {
     const controller = new AbortController();
     void transport
@@ -35,34 +33,27 @@ function JobDetails({ transport, path, jobId }: JobRead & { jobId: string }) {
         ...STATUS_READ_TIMEOUTS,
       })
       .then(
-        (value) => parseBackgroundJobDetails(value, jobId),
-        () => undefined
+        (value) => parseBackgroundJobStatus(value, jobId),
+        () => null
       )
-      .then((details) => {
-        if (!controller.signal.aborted) setAnswer({ details });
+      .then((status) => {
+        if (!controller.signal.aborted) setStatus(status);
       });
     return () => controller.abort();
   }, [transport, path, jobId]);
-  const details = answer?.details;
   return (
-    <>
-      <div role="status" className={css.RowText}>
-        {!answer
-          ? t('mindroomUi.messages.mindroomHtmlBlocks.loadingToolDetails')
-          : details
-            ? t('mindroomUi.backgroundJobs.shellJobStatus', {
-                status:
-                  details.status === 'cancel_requested'
-                    ? t('featureUi.reminders.cancelling')
-                    : t(`mindroomUi.subagents.${details.status}`),
-              })
-            : t('mindroomUi.backgroundJobs.shellJobUnavailable')}
-      </div>
-      {details?.preview && <ActivityResult text={revealDirectionControls(details.preview)} />}
-      {details?.truncated && (
-        <div className={css.RowText}>{t('mindroomUi.backgroundJobs.shellJobPreviewTruncated')}</div>
-      )}
-    </>
+    <div role="status" className={css.RowText}>
+      {status === undefined
+        ? t('mindroomUi.messages.mindroomHtmlBlocks.loadingToolDetails')
+        : status === null
+          ? t('mindroomUi.backgroundJobs.shellJobUnavailable')
+          : t('mindroomUi.backgroundJobs.shellJobStatus', {
+              status:
+                status === 'cancel_requested'
+                  ? t('featureUi.reminders.cancelling')
+                  : t(`mindroomUi.subagents.${status}`),
+            })}
+    </div>
   );
 }
 

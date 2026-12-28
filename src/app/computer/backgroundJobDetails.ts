@@ -11,23 +11,12 @@ const STATUSES = [
   'interrupted',
 ] as const;
 
-export type BackgroundJobDetails = {
-  status: (typeof STATUSES)[number];
-  preview?: string;
-  truncated: boolean;
-};
+export type BackgroundJobStatus = (typeof STATUSES)[number];
 
-export const parseBackgroundJobDetails = (
+export const parseBackgroundJobStatus = (
   value: unknown,
   jobId: string
-): BackgroundJobDetails | undefined => {
-  if (!isRecord(value) || value.job_id !== jobId || typeof value.tool !== 'string')
-    return undefined;
-  const { truncated, result_preview: preview } = value;
-  const status = STATUSES.find((item) => item === value.status);
-  if (!status || typeof truncated !== 'boolean') return undefined;
-  const inFlight =
-    status === 'running' || status === 'awaiting_approval' || status === 'cancel_requested';
-  if (preview != null && (typeof preview !== 'string' || inFlight)) return undefined;
-  return { status, preview: preview ?? undefined, truncated };
+): BackgroundJobStatus | null => {
+  if (!isRecord(value) || value.job_id !== jobId || value.tool !== 'shell') return null;
+  return STATUSES.find((status) => status === value.status) ?? null;
 };

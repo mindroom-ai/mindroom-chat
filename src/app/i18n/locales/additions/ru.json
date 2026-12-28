@@ -2623,7 +2623,6 @@
       "continuedInBackground": "Продолжено в фоновом режиме",
       "shellJobStatus": "Задание оболочки: {{status}}",
       "shellJobUnavailable": "Сведения о задании оболочки недоступны.",
-      "shellJobPreviewTruncated": "Предпросмотр вывода задания оболочки сокращён.",
       "resumed": "Возобновлено",
       "jobAge": "Возраст задачи",
       "turnElapsed": "Этот ход",

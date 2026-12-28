@@ -2505,7 +2505,6 @@
       "continuedInBackground": "Continued in background",
       "shellJobStatus": "Shell job: {{status}}",
       "shellJobUnavailable": "Shell job details unavailable.",
-      "shellJobPreviewTruncated": "Shell job output preview truncated.",
       "resumed": "Resumed",
       "jobAge": "Job age",
       "turnElapsed": "This turn",

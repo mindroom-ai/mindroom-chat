@@ -2446,7 +2446,6 @@
       "continuedInBackground": "已在后台继续",
       "shellJobStatus": "Shell 作业：{{status}}",
       "shellJobUnavailable": "无法获取 Shell 作业详情。",
-      "shellJobPreviewTruncated": "Shell 作业输出预览已截断。",
       "resumed": "已继续",
       "jobAge": "任务时长",
       "turnElapsed": "本轮",

@@ -2505,7 +2505,6 @@
       "continuedInBackground": "Arka planda devam etti",
       "shellJobStatus": "Kabuk görevi: {{status}}",
       "shellJobUnavailable": "Kabuk görevinin ayrıntılarına ulaşılamıyor.",
-      "shellJobPreviewTruncated": "Kabuk görevinin çıktı önizlemesi kısaltıldı.",
       "resumed": "Sürdürüldü",
       "jobAge": "Görev yaşı",
       "turnElapsed": "Bu tur",
