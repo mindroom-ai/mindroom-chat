@@ -1,0 +1,156 @@
+import { createClient, MatrixEvent, ReceiptType, Room, type IEvent } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getThreadUnread, getUnreadThreadReply } from './roomThreadList';
+import { buildThreadRecord } from './threadRecord';
+
+const roomId = '!room:example.org';
+const reader = '@reader:example.org';
+const writer = '@writer:example.org';
+const rootId = '$root';
+const message = (id: string, ts: number, sender = writer): IEvent => ({
+  event_id: id,
+  room_id: roomId,
+  sender,
+  type: 'm.room.message',
+  origin_server_ts: ts,
+  unsigned: {},
+  content: {
+    msgtype: 'm.text',
+    body: 'A reply',
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+  },
+});
+const reply = message('$conversation', 200);
+const notice = message('$title', 300, '@mindroom_helper:example.org');
+const title: IEvent = {
+  ...notice,
+  content: {
+    ...notice.content,
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': { summary: 'A title' },
+  },
+};
+const bundle = { count: 2, latest_event: title, 'io.mindroom.latest_reply': reply };
+
+const fixture = (page = [title, reply], wire = bundle) => {
+  const root: IEvent = {
+    ...message(rootId, 100, reader),
+    content: { msgtype: 'm.text', body: 'A root' },
+    unsigned: { 'm.relations': { 'm.thread': wire } },
+  };
+  const fetchFn = vi.fn(async (input: RequestInfo | URL) =>
+    Response.json(
+      String(input).includes('/relations/') ? { chunk: page, next_batch: 'older' } : root
+    )
+  );
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: reader,
+    accessToken: 'token',
+    timelineSupport: true,
+    fetchFn,
+  });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new Room(roomId, mx, reader, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  room.processListedThreadRoots([mx.getEventMapper()(structuredClone(root))], true, [root]);
+  const thread = room.getThread(rootId)!;
+  const cardUnread = () =>
+    buildThreadRecord({ room, threadRootId: rootId, currentUserId: reader }).status.isUnread;
+  return { room, thread, cardUnread, fetchFn };
+};
+
+let support: FeatureSupport;
+beforeEach(() => {
+  support = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+});
+afterEach(() => {
+  Thread.hasServerSideSupport = support;
+  vi.restoreAllMocks();
+});
+
+const readReply = (room: Room) =>
+  room.addReceipt(
+    new MatrixEvent({
+      type: 'm.receipt',
+      room_id: roomId,
+      content: {
+        [reply.event_id]: { [ReceiptType.Read]: { [reader]: { thread_id: rootId, ts: 400 } } },
+      },
+    })
+  );
+
+it.each([false, true])(
+  'marks the conversational reply before and after hydration (receipted: %s)',
+  async (receipted) => {
+    const { room, thread, cardUnread, fetchFn } = fixture();
+    if (receipted) {
+      // Only the current wire summary proves this detached target, not the merged root.
+      thread.rootEvent!.setUnsigned({});
+      readReply(room);
+    }
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.replyToEvent?.getId()).toBe(title.event_id);
+    expect(thread.findEventById(reply.event_id)).toBeUndefined();
+    expect(cardUnread()).toBe(!receipted);
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    await thread.initialize();
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.findEventById(reply.event_id)).toBeDefined();
+    expect(cardUnread()).toBe(!receipted);
+  }
+);
+
+it('does not use the detached reply after the first page takes over', async () => {
+  const { thread } = fixture([title]);
+  expect(getUnreadThreadReply(thread, reader)?.getId()).toBe(reply.event_id);
+  await thread.initialize();
+  expect(thread.initialEventsFetched).toBe(true);
+  expect(getThreadUnread(thread, reader)).toBe(false);
+});
+
+it.each([undefined, 0])('does not use a merged root when the wire count is %s', (count) => {
+  const { thread } = fixture();
+  thread.setServerThreadSummary(
+    count === undefined
+      ? {}
+      : {
+          unsigned: { 'm.relations': { 'm.thread': { ...bundle, count } } },
+        }
+  );
+  expect(getThreadUnread(thread, reader)).toBe(false);
+});
+
+it.each([200, 250])('keeps the viewer’s SDK reply at %s ahead of the bundle', (ts) => {
+  const { thread } = fixture();
+  const own = new MatrixEvent(message('$own', ts, reader));
+  thread.addEvent(own, false);
+  expect(thread.findEventById('$own')).toBe(own);
+  expect(getThreadUnread(thread, reader)).toBe(false);
+});
+
+const streamEdit = (id: string, ts: number, status: string) => ({
+  ...message(id, ts),
+  content: {
+    'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id },
+    'm.new_content': { msgtype: 'm.text', body: 'A reply', 'io.mindroom.stream_status': status },
+  },
+});
+
+it('uses a fresh finish for an SDK reply, but not after a newer revision resumes it', () => {
+  const finished = {
+    ...reply,
+    unsigned: { 'm.relations': { 'm.replace': streamEdit('$finish', 250, 'completed') } },
+  };
+  const { room, thread } = fixture(undefined, { ...bundle, 'io.mindroom.latest_reply': finished });
+  const held = new MatrixEvent(reply);
+  thread.addEvent(held, false);
+  readReply(room);
+  expect(getUnreadThreadReply(thread, reader)?.getId()).toBe(reply.event_id);
+
+  held.makeReplaced(new MatrixEvent(streamEdit('$resumed', 270, 'streaming')));
+  expect(getThreadUnread(thread, reader)).toBe(false);
+});
