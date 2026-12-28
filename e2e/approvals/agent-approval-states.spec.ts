@@ -63,6 +63,7 @@ const waitForShellReply = (stack: AgentStack, rootId: string): Promise<MatrixEve
     (event) =>
       event.sender === stack.agents.helper &&
       event.type === 'm.room.message' &&
+      !isApprovalCard(event) &&
       (hasShellToolTrace(event) || bodyOf(event).includes('run_shell_command')),
     { description: "the helper's reply with its shell call" }
   );
