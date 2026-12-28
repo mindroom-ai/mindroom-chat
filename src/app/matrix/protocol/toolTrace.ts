@@ -74,17 +74,6 @@ export const toolTraceCallId = (event: ToolTraceEvent | undefined): string | und
     ? event.tool_call_id
     : undefined;
 
-/** A handoff is not a result and cannot be inferred from a receipt or a started call. */
-export const isToolHandoff = (event: ToolTraceEvent | undefined): boolean => {
-  const id = event?.background_job_id;
-  return (
-    event?.type === 'tool_call_completed' &&
-    typeof id === 'string' &&
-    (id.length === 16 || id.length === 64) &&
-    !/[^0-9a-f]/.test(id)
-  );
-};
-
 /**
  * The tool calls a reply runs now: those its trace still shows as started. A stream that ended
  * without completing a call (it was stopped, or failed) runs none, so `streaming` false gives none.

@@ -15,9 +15,9 @@ import {
 import {
   getContentToolTraceEvents,
   isToolTraceV2,
-  isToolHandoff,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { hasReplyEnded } from '../matrix/protocol/compactions';
 
 const COPY_TEXT_MSGTYPES = new Set(['m.text', 'm.notice', 'm.emote']);

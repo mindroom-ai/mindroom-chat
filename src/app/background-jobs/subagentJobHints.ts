@@ -1,6 +1,7 @@
 import { isRecord } from '../lib/isRecord';
 import type { AiRunModelInfo } from '../matrix/protocol/aiRun';
-import { isToolHandoff, type ToolTraceEvent } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
+import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
 
 export type SubagentJobHint = {
   title?: string;

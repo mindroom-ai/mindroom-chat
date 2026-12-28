@@ -20,11 +20,11 @@ import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
   toolEndedAt,
-  isToolHandoff,
   toolStartedAt,
   toolTraceCallId,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { formatCostUsd, getAiRunTokenParts } from '../messages/agent-run/aiRunDisplay';
 import {
   extractPrimaryArg,

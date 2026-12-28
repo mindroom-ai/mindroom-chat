@@ -35,10 +35,10 @@ import {
   ToolMetadataStatus,
   getToolTraceV2Events,
   isToolTraceV2,
-  isToolHandoff,
   toolStartedAt,
   toolTraceCallId,
 } from '../../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../../matrix/protocol/toolHandoff';
 import type { SecretRequest } from '../../matrix/protocol/secretRequest';
 import {
   useInlineSecretRequests,

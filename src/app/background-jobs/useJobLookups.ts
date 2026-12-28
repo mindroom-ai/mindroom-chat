@@ -15,7 +15,8 @@ import {
   getLongTextSourceIdentity,
   subscribeLongTextHydration,
 } from '../matrix/protocol/longText';
-import { isToolHandoff, toolTraceCallId } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
+import { toolTraceCallId } from '../matrix/protocol/toolTrace';
 import { getThreadTailEvents } from '../matrix/thread';
 import { getLiveReplyStore, type LiveReplyStore } from '../messages/live/liveReplyStore';
 import {
