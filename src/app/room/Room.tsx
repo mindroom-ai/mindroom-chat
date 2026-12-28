@@ -1037,6 +1037,8 @@ function RoomContent() {
   const shownId = shown?.id;
   const frameScope = shown?.layout ? conversation : roomId;
   const now = useLatestRef({
+    threadId,
+    store,
     frameScope,
     shownId,
     layout,
@@ -1154,21 +1156,24 @@ function RoomContent() {
       if (
         !isHere() ||
         now.current.entryRoomDestination ||
-        besideThread !== threadId ||
+        besideThread !== now.current.threadId ||
         beside.asked ||
         !panel
       ) {
         return;
       }
       // A newly mounted thread's root can run before the room consumes the request.
-      if (now.current.matchPanelRequest(store.get(pendingRoomDestinationAtom))?.showHere) return;
+      if (
+        now.current.matchPanelRequest(now.current.store.get(pendingRoomDestinationAtom))?.showHere
+      )
+        return;
       beside.asked = true;
       if (phone) return;
       if (shownNow === undefined || (shownNow === 'members' && panel.opensOverMembers)) {
         now.current.requestPluginPanel(id, panelRequest);
       }
     },
-    [beside, isHere, now, store, threadId]
+    [beside, isHere, now]
   );
   const closeShownPluginPanel = useCallback<PluginPanelControls['close']>(
     (id) => {

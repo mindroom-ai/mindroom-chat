@@ -210,22 +210,15 @@ export const useRoomSidePanel = (
   const actions = useMemo(
     () =>
       roomOpen &&
-      roomClose && {
+      roomClose &&
+      roomOpenBeside && {
         open: (request?: unknown) => roomOpen(id, request),
         close: () => roomClose(id),
+        openBesideThread: (threadId: string, request?: unknown) =>
+          roomOpenBeside(id, threadId, request),
       },
-    [id, roomClose, roomOpen]
-  );
-  // A root renderer can depend on this callback to open beside its thread.
-  const openBesideThread = useMemo(
-    () =>
-      roomOpenBeside &&
-      ((threadId: string, request?: unknown) => roomOpenBeside(id, threadId, request)),
-    [id, roomOpenBeside]
+    [id, roomClose, roomOpen, roomOpenBeside]
   );
   const isOpen = controls?.shown === id;
-  return useMemo(
-    () => actions && openBesideThread && { ...actions, openBesideThread, isOpen },
-    [actions, isOpen, openBesideThread]
-  );
+  return useMemo(() => actions && { ...actions, isOpen }, [actions, isOpen]);
 };

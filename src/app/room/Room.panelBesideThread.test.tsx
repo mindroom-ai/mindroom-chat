@@ -360,6 +360,19 @@ describe("a plugin's side panel beside the thread shown", () => {
     expect(held?.close).not.toBe(before?.close);
   });
 
+  it('keeps all three callbacks when isOpen changes within a conversation', async () => {
+    state.Root = undefined;
+    state.inView = <Holds />;
+    await renderRoom('$a');
+    const before = held!;
+    expect(before.isOpen).toBe(false);
+    await act(async () => before.open());
+    expect(held?.isOpen).toBe(true);
+    expect(held?.open).toBe(before.open);
+    expect(held?.close).toBe(before.close);
+    expect(held?.openBesideThread).toBe(before.openBesideThread);
+  });
+
   it('does not open on a phone', async () => {
     await renderRoom('$a', ScreenSize.Mobile);
     expect(notes()).toBeNull();
