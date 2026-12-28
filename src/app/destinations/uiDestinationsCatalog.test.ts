@@ -142,13 +142,23 @@ it('uses only translations still referenced by the app', () => {
     cwd: fileURLToPath(root),
     exclude: ['destinations/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
   })) {
-    let source = readFileSync(new URL(path, root), 'utf8');
-    // Expand local prefixes used to build keys, then match computed segments such as step IDs.
-    for (const [, name, prefix] of source.matchAll(/const (\w+) = ['`"]([\w.${}]+)['`"]/g)) {
-      if (name && prefix) source = source.replaceAll('${' + name + '}', () => prefix);
-    }
-    for (const [value] of source.matchAll(/(?<=['"`])[\w.]+(?:\$\{[^}\n]+\}[\w.]*)*(?=['"`])/g)) {
-      strings.add(value);
+    const source = readFileSync(new URL(path, root), 'utf8');
+    const prefixes = [
+      ...source.matchAll(
+        /const (\w+) = (?:\w+ \? )?['`"]([\w.${}]+)['`"](?: : ['`"]([\w.${}]+)['`"])?/g
+      ),
+    ];
+    // Expand local string prefixes (including a conditional choice) before matching dynamic segments.
+    for (const [value] of source.matchAll(
+      /(?<=['"`])(?:[\w.]+(?:\$\{[^}\n]+\}[\w.]*)*|\$\{\w+\}[\w.]+)(?=['"`])/g
+    )) {
+      if (!value.startsWith('${')) strings.add(value);
+      if (!value.includes('${')) continue;
+      for (const [, name, first, second] of prefixes) {
+        if (!name || !value.includes('${' + name + '}')) continue;
+        for (const prefix of [first, second])
+          if (prefix) strings.add(value.replaceAll('${' + name + '}', () => prefix));
+      }
     }
   }
   const dynamic = [...strings]
@@ -163,4 +173,16 @@ it('uses only translations still referenced by the app', () => {
       `Guide translation ${key} is no longer used in app code`
     ).toBe(true);
   }
+});
+
+it('answers thread recovery before describing the filters', () => {
+  const { guides } = buildDestinationsCatalog();
+  expect(guides.find(({ id }) => id === 'reopen-thread')?.answer).toMatch(
+    /^Click .*Undo.*Filters.*Reopen thread/
+  );
+  expect(guides.find(({ id }) => id === 'filter-threads')?.links).toContainEqual({
+    title: 'Show how',
+    destination: 'dialog/tour',
+    params: { level: 'full', step: 'filters' },
+  });
 });
