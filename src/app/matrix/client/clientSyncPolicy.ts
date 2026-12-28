@@ -19,6 +19,7 @@ import { keepSyncedEdits } from './syncedEdits';
 import { emptySupersededJobsState } from './supersededJobsState';
 import { keepUnsentMessages } from './unsentMessages';
 import { recordRecentLiveEvents } from './recentLiveEvents';
+import { onServerSyncApplied } from './serverSyncApplied';
 
 // How the client syncs. The startup orchestrator (src/app/account/lifecycle/initMatrix.ts) creates
 // the client and its stores; the app shell (src/app/shell/ClientRoot.tsx) then calls `startClient`
@@ -106,6 +107,7 @@ export const startClient = async (
   // Messages the last page left unsent come back as Not sent rows once the rooms are known.
   if (mx instanceof MatrixClient && !countedClients.has(mx)) {
     countedClients.add(mx);
+    onServerSyncApplied(mx);
     keepRoomMembersFresh(mx);
     keepBundledEditsInTheirRoom(mx);
     keepNewerEditsOnMappedCopies(mx);

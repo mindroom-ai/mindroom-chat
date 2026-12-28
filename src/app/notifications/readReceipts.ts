@@ -25,7 +25,11 @@ import { isClientClosed } from '../matrix/client/closeClient';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
-import { exactThreadReceiptState, setThreadReceiptFailed } from '../matrix/receiptReadTs';
+import {
+  exactThreadReceiptState,
+  noteOutgoingReceipt,
+  setThreadReceiptFailed,
+} from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
@@ -307,6 +311,7 @@ const sendThreadReceipt = async (
   const eventId = event.getId() ?? '';
   setThreadReceiptFailed(mx, room, eventId, false);
   try {
+    noteOutgoingReceipt(room, eventId, type, rootId);
     await mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
   } catch (error) {
     setThreadReceiptFailed(mx, room, eventId, true);
@@ -649,8 +654,11 @@ export const markRoomAndThreadsAsRead = async (
   // A live event can arrive during the lookup. The server head wins a tie with a local event.
   const target = newer(latestLocal, remote?.ok ? remote.event : undefined);
   if (!target) return;
-  const sendReceipt = () =>
-    mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true);
+  const sendReceipt = () => {
+    const type = receiptTypeFor(hideActivity);
+    noteOutgoingReceipt(room, target.getId() ?? '', type, '');
+    return mx.sendReadReceipt(inRoom(target, roomId), type, true);
+  };
   try {
     await (remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
   } catch {

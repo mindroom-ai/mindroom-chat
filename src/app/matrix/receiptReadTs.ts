@@ -50,6 +50,27 @@ export function* ownReceipts(receiptEvent: MatrixEvent, userId: string) {
   }
 }
 
+type OutgoingReceipt = (eventId: string, type: ReceiptType, scope: string) => void;
+const outgoingReceipts = new WeakMap<Room, Set<OutgoingReceipt>>();
+
+/** Only a visit waiting for startup receipts needs to distinguish this client's sends. */
+export const onOutgoingReceipt = (room: Room, listener: OutgoingReceipt) => {
+  const listeners = outgoingReceipts.get(room) ?? new Set<OutgoingReceipt>();
+  outgoingReceipts.set(room, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) outgoingReceipts.delete(room);
+  };
+};
+
+export const noteOutgoingReceipt = (
+  room: Room,
+  eventId: string,
+  type: ReceiptType,
+  scope: string
+) => outgoingReceipts.get(room)?.forEach((listener) => listener(eventId, type, scope));
+
 const rememberReceipts = (
   receiptEvent: MatrixEvent,
   room: Room,

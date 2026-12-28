@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, SyncState } from 'matrix-js-sdk';
 import { buildSyncFilter, startClient, SYNC_EPHEMERAL_TYPES } from './clientSyncPolicy';
 import { closeClient } from './closeClient';
+import { hasAppliedServerSync } from './serverSyncApplied';
 
 const stateEvent = (eventId: string) =>
   new MatrixEvent({
@@ -30,6 +31,22 @@ describe('sync filter', () => {
 });
 
 describe('startClient', () => {
+  it('records the first applied server sync before any view subscribes', async () => {
+    const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
+    vi.spyOn(mx, 'startClient').mockImplementation(async () => {
+      mx.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: true });
+      expect(hasAppliedServerSync(mx)).toBe(false);
+      mx.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Prepared, { fromCache: false });
+      mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Prepared);
+    });
+    try {
+      await startClient(mx);
+      expect(hasAppliedServerSync(mx)).toBe(true);
+    } finally {
+      closeClient(mx);
+    }
+  });
+
   it('stops checking for uploads on beforeunload when the client closes', async () => {
     const page = new EventTarget();
     vi.stubGlobal('addEventListener', page.addEventListener.bind(page));

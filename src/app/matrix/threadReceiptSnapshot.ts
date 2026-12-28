@@ -1,14 +1,8 @@
-import {
-  ClientEvent,
-  RoomEvent,
-  SyncState,
-  type MatrixEvent,
-  type Room,
-  type SyncStateData,
-  type Thread,
-} from 'matrix-js-sdk';
+import { RoomEvent, type MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
+import { hasAppliedServerSync, onServerSyncApplied } from './client/serverSyncApplied';
 import {
   exactThreadReceiptState,
+  onOutgoingReceipt,
   ownReceipts,
   readTypes,
   seenReceipt,
@@ -38,56 +32,51 @@ export const captureThreadReceipts = (
   return { ...captured, readPositions };
 };
 
-const hasAppliedServerSync = (state: SyncState | null, data?: SyncStateData | null): boolean =>
-  state === SyncState.Syncing || (state === SyncState.Prepared && !data?.fromCache);
-
 /** Reconcile opening receipts when startup reaches live sync, not when the visit reads its tail. */
 export const onStartupThreadReceipts = (
   room: Room,
   userId: string,
   threadId: string,
-  openedAt: number,
   apply: (receipts: CapturedThreadReceipts) => void
 ) => {
   const mx = room.client;
-  const state = mx?.getSyncState?.();
-  if (state === undefined || hasAppliedServerSync(state, mx.getSyncStateData?.())) return undefined;
+  if (!mx?.getSyncState || hasAppliedServerSync(mx)) return undefined;
   const slots = (scope: string) => readTypes.map((type) => seenReceipt(room, userId, type, scope));
   const unthreaded = slots('');
   const threaded = slots(threadId);
+  const sent = new Set<string>();
+  const stopOutgoing = onOutgoingReceipt(room, (id, type, scope) => {
+    if (scope === '' || scope === threadId) sent.add(`${scope}\n${type}\n${id}`);
+  });
   let changed = false;
   const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
     if (synthetic) return;
     for (const { eventId, type, data } of ownReceipts(event, userId)) {
       const scope = data.thread_id ?? '';
-      const receipts = scope === '' ? unthreaded : scope === threadId ? threaded : undefined;
-      if (!receipts) continue;
+      if (scope !== '' && scope !== threadId) continue;
+      // The homeserver's receipt timestamp is not comparable to this device's opening time.
+      if (sent.has(`${scope}\n${type}\n${eventId}`)) continue;
+      const receipts = scope === '' ? unthreaded : threaded;
       const ts = data.ts;
       const index = readTypes.indexOf(type);
-      if (typeof ts !== 'number' || !(ts > 0 && ts < openedAt) || ts < (receipts[index]?.ts ?? 0))
-        continue;
-      receipts[index] = { eventId, ts, threadId: scope as string };
+      if (typeof ts !== 'number' || !(ts > 0) || ts < (receipts[index]?.ts ?? 0)) continue;
+      receipts[index] = { eventId, ts, threadId: scope };
       changed = true;
     }
   };
   const stop = () => {
     room.off(RoomEvent.Receipt, onReceipt);
-    mx.off(ClientEvent.Sync, onSync);
+    stopOutgoing();
+    stopSync();
   };
-  const onSync = (
-    state: SyncState | null,
-    _previous: SyncState | null,
-    data?: SyncStateData | null
-  ) => {
-    if (!hasAppliedServerSync(state, data)) return;
+  room.on(RoomEvent.Receipt, onReceipt);
+  const stopSync = onServerSyncApplied(mx, () => {
     stop();
     if (changed)
       apply({
         unthreaded: unthreaded.filter((receipt) => receipt !== undefined),
         threaded: threaded.flatMap((receipt) => (receipt ? [receipt.eventId] : [])),
       });
-  };
-  room.on(RoomEvent.Receipt, onReceipt);
-  mx.on(ClientEvent.Sync, onSync);
+  });
   return stop;
 };

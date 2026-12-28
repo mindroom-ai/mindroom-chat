@@ -82,6 +82,7 @@ export const useThreadPagination = (
           ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
           : undefined;
         let paginatedWindow: typeof first;
+        let reachedLoadedHistory = false;
         const serverCursor = first?.getPaginationToken(Direction.Backward);
         // After a failed open only a verified cursor can bypass cached pages.
         let networkError: Error | null = null;
@@ -128,6 +129,11 @@ export const useThreadPagination = (
               getThreadTimelineEvents(thread),
               lease.threadId
             );
+            reachedLoadedHistory =
+              !!renderedAnchor &&
+              !!serverAnchor &&
+              (serverAnchor.eventId === renderedAnchor.eventId ||
+                serverAnchor.ts < renderedAnchor.ts);
             if (
               singlePage ||
               !renderedAnchor ||
@@ -208,6 +214,7 @@ export const useThreadPagination = (
         const committed = session.commitPage(lease, {
           kind: 'back-network',
           confirmedBackwardStart: token === null ? confirmBackwardStart(backwardStart) : undefined,
+          ...(reachedLoadedHistory && token !== undefined && { reachedLoadedHistory }),
         });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;

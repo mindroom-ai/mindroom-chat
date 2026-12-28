@@ -41,7 +41,7 @@ export const useThreadUnreadAtOpen = (options: {
     const receipts = captureThreadReceipts(room, viewerId, threadId, thread, ownEvents);
     return {
       receipts,
-      visit: { room, viewerId, threadId, openedAt },
+      visit: { room, viewerId, threadId },
       throughTs,
       finishes: new Map<string, MatrixEvent>(),
     };
@@ -97,8 +97,8 @@ export const useThreadUnreadAtOpen = (options: {
   const visit = opening?.visit;
   useLayoutEffect(() => {
     if (!visit) return undefined;
-    const { room, viewerId, threadId, openedAt } = visit;
-    return onStartupThreadReceipts(room, viewerId, threadId, openedAt, (receipts) => {
+    const { room, viewerId, threadId } = visit;
+    return onStartupThreadReceipts(room, viewerId, threadId, (receipts) => {
       setOpening((current) => {
         if (current?.visit !== visit) return current;
         return {

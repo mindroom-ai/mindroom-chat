@@ -95,7 +95,12 @@ export type ThreadPageCommit =
       hasOlderCachedPages: boolean;
       confirmedBackwardStart?: EventTimeline;
     }
-  | { kind: 'back-network'; confirmedBackwardStart?: EventTimeline };
+  | {
+      kind: 'back-network';
+      confirmedBackwardStart?: EventTimeline;
+      /** The live network window spans all previously displayed replies. */
+      reachedLoadedHistory?: boolean;
+    };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;
   refreshLatest(threadId: string, runtime: ThreadOpenRuntime): Promise<boolean>;

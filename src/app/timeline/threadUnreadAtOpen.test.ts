@@ -12,7 +12,9 @@ import {
 import { assert, expect, it, onTestFinished, vi } from 'vitest';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
+import { onServerSyncApplied } from '../matrix/client/serverSyncApplied';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { markThreadAsRead } from '../notifications/readReceipts';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
@@ -55,6 +57,7 @@ type Rows = { rows: MatrixEvent[]; hasOlder: boolean; revision: string; hasTail?
 const fixture = (withThread = true) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
   const room = new Room(roomId, client, viewer);
+  client.store.storeRoom(room);
   client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
   onTestFinished(keepUnthreadedReceiptEvents(client));
   const thread = withThread
@@ -225,20 +228,17 @@ it('resolves a captured receipt on the finish bundled in a cache-only older repl
 });
 
 it.each([
-  { entry: SyncState.Prepared, syncData: { fromCache: true }, firstUnread: '$first-unread' },
-  {
-    entry: SyncState.Reconnecting,
-    syncData: { error: new Error('First sync failed') },
-    firstUnread: '$first-unread',
-  },
-  { entry: SyncState.Syncing, syncData: null, firstUnread: '$before-open' },
-])(
-  'reconciles pre-entry receipts only at startup when opened in $entry',
-  ({ entry, syncData, firstUnread }) => {
+  [SyncState.Prepared, 80],
+  [SyncState.Reconnecting, 32],
+] as const)(
+  'accepts the first server receipt across clock skew, not a same-visit read (%s)',
+  async (entry, serverReceiptTs) => {
     const { client, room, read, render } = fixture();
     const state = vi.spyOn(client, 'getSyncState').mockReturnValue(entry);
+    const syncData = { fromCache: entry === SyncState.Prepared };
     const data = vi.spyOn(client, 'getSyncStateData').mockReturnValue(syncData);
     const now = vi.spyOn(Date, 'now').mockReturnValue(50);
+    const send = vi.spyOn(client.http, 'authedRequest').mockResolvedValue({});
     onTestFinished(() => {
       vi.restoreAllMocks();
     });
@@ -246,26 +246,47 @@ it.each([
       message('$saved', 10),
       message('$before-open', 20),
       message('$first-unread', 30),
-      message('$latest', 80),
+      message('$latest', 40),
     ];
     read('$saved', 15);
     const receiptListeners = room.listenerCount(RoomEvent.Receipt);
     const { result } = render(rows, false);
     expect(result.current?.candidateId).toBe('$before-open');
 
-    act(() => {
-      read('$before-open', 45);
+    await act(async () => {
       now.mockReturnValue(60);
-      read('$latest', 59);
-      const live = entry === SyncState.Syncing ? SyncState.Syncing : SyncState.Prepared;
-      state.mockReturnValue(live);
+      // At Latest, the app sends before the first live response has been applied.
+      await markThreadAsRead(client, roomId, rootId, false, undefined, rows);
+      expect(
+        send.mock.calls.some(([, path]) => decodeURIComponent(path).endsWith('/$latest'))
+      ).toBe(true);
+      read('$before-open', serverReceiptTs);
+      read('$latest', serverReceiptTs + 1);
+      state.mockReturnValue(SyncState.Prepared);
       data.mockReturnValue({ fromCache: false });
-      client.emit(ClientEvent.Sync, live, entry, { fromCache: false });
+      client.emit(ClientEvent.Sync, SyncState.Prepared, entry, { fromCache: false });
     });
-    expect(result.current?.candidateId).toBe(firstUnread);
+    expect(result.current?.candidateId).toBe('$first-unread');
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(receiptListeners);
   }
 );
+
+it('does not reconcile startup receipts for a visit opened after losing the connection', () => {
+  const { client, room, read, render } = fixture();
+  onServerSyncApplied(client);
+  client.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: false });
+  const state = vi.spyOn(client, 'getSyncState').mockReturnValue(SyncState.Reconnecting);
+  onTestFinished(() => state.mockRestore());
+  read('$saved', 15);
+  const receiptListeners = room.listenerCount(RoomEvent.Receipt);
+  const { result } = render([message('$saved', 10), message('$first-unread', 20)], false);
+  expect(room.listenerCount(RoomEvent.Receipt)).toBe(receiptListeners);
+  act(() => {
+    read('$first-unread', 25);
+    client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+  });
+  expect(result.current?.candidateId).toBe('$first-unread');
+});
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
   const { read, render } = fixture();
