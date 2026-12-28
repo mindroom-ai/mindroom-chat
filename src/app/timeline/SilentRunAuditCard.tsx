@@ -19,6 +19,7 @@ import { revealDirectionControls } from '../ui/directional';
 import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
+  isToolTraceV2,
   toolEndedAt,
   toolStartedAt,
   toolTraceCallId,
@@ -55,11 +56,13 @@ const auditStepState = (call: ToolTraceEvent): StepState => {
 };
 const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
   const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
+  // Version 2 audits already carry one row per execution, even across restarts.
+  const foldLegacyCalls = !isToolTraceV2(run.content);
   const outstanding = new Map<string, number[]>();
   for (const frame of getContentToolTraceEvents(run.content) ?? []) {
     const name = frame.tool_name;
     if (typeof name !== 'string' || !name) continue;
-    const id = toolTraceCallId(frame);
+    const id = foldLegacyCalls ? toolTraceCallId(frame) : undefined;
     const key = id && JSON.stringify([id, name]);
     let started: ToolTraceEvent | undefined;
     if (key) {

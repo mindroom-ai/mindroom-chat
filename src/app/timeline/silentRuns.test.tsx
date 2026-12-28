@@ -1254,7 +1254,7 @@ describe('silent scheduled audits', () => {
     if (label !== '@sample') expect(screen.queryByText('@sample')).toBeNull();
   });
 
-  it('shows each completed execution of a reused call ID in wire order, including its failure', () => {
+  it.each([3, undefined])('folds reused call IDs in legacy traces (version %s)', (version) => {
     const call = { tool_name: 'sample_sensor', tool_call_id: 'reused' };
     const audit = readSilentRun(
       run(
@@ -1263,7 +1263,7 @@ describe('silent scheduled audits', () => {
         {},
         {
           'io.mindroom.tool_trace': {
-            version: 3,
+            version,
             events: [
               { ...call, type: 'tool_call_started' },
               { ...call, type: 'tool_call_completed', is_error: true, result_preview: 'Offline' },
@@ -1293,6 +1293,43 @@ describe('silent scheduled audits', () => {
       .forEach((button) => fireEvent.click(button));
     expect(screen.getByText('Offline')).toBeTruthy();
     expect(screen.getByText('Sample read')).toBeTruthy();
+  });
+
+  it('keeps separate version 2 audit rows when a refusal reuses an interrupted call ID', () => {
+    const call = { tool_name: 'echo', tool_call_id: 'a' };
+    const audit = readSilentRun(
+      run(
+        '$reused-after-restart',
+        10,
+        {},
+        {
+          'io.mindroom.tool_trace': {
+            version: 2,
+            events: [
+              { ...call, type: 'tool_call_started', args_preview: 'text=before' },
+              {
+                ...call,
+                type: 'tool_call_completed',
+                is_error: true,
+                result_preview: 'Invalid tool arguments',
+              },
+            ],
+          },
+        }
+      )
+    )!;
+    render(<SilentRunBreak runs={[audit]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Checked once.*1 tool error/ }));
+    const rows = screen
+      .getAllByText('echo')
+      .map((tool) => tool.closest<HTMLElement>('[data-live-step]')!);
+    expect(rows.map((row) => row.dataset.liveStep)).toEqual(['waiting', 'failed']);
+    const interrupted = within(rows[0]!);
+    const refused = within(rows[1]!);
+    expect(interrupted.getByText(/before/)).toBeTruthy();
+    fireEvent.click(refused.getByRole('button', { name: /echo/ }));
+    expect(refused.getByText('Invalid tool arguments')).toBeTruthy();
+    expect(refused.queryByText(/before/)).toBeNull();
   });
 
   it('shows a silent run handoff as history without a result or errors', () => {
