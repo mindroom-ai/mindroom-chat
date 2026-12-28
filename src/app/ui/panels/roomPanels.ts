@@ -13,6 +13,8 @@ export type PanelMode = 'local' | 'presentation';
 export type RoomPanel = {
   /** Names the panel to the rule and to the place it shows in. */
   id: string;
+  /** A conversation-owned panel keeps layout with its record, not in the room layout map. */
+  layout?: PanelLayout;
   /** Whether its own state has it open; it shows unless an open panel listed before it does. */
   open: boolean;
   /** Closes it, leaving preferences alone in presentation mode. */
@@ -26,14 +28,8 @@ export type RoomPanel = {
   opensElsewhere?: boolean;
 };
 
-/** The layout of each panel, by room. */
+/** The layout of each room-wide panel, by room. */
 type Layouts = Readonly<Record<string, Readonly<Record<string, PanelLayout>>>>;
-
-/**
- * `id` opened: beside the conversation, which is what no layout means, in every room; what it was
- * before no longer holds.
- */
-const opened = (layouts: Layouts, id: string): Layouts => ({ ...layouts, [id]: {} });
 
 /** Closes every panel but `id` that does not yield to it. */
 const makeRoomFor = (panels: readonly RoomPanel[], id: string, mode: PanelMode) =>
@@ -47,29 +43,42 @@ const makeRoomFor = (panels: readonly RoomPanel[], id: string, mode: PanelMode) 
  * then calls `show`, which opens it in its own state.
  * Presentation requests leave saved preferences alone.
  *
- * Each panel of each room (`room`) also has a layout, `layout` for the one shown. A panel opens
- * beside the conversation, by a request or from elsewhere, which forgets its layout in the other
- * rooms; a request for a panel already open that fills the room leaves it so. The layout
- * `setLayout` gives a panel stays while it stays open, also while another panel or another
- * conversation hides it.
+ * A room-wide panel resets its layout in every room on open, unless it already fills this room.
+ * A conversation-owned panel receives its opening layout with its request.
  */
-export function useRoomPanels<Panel extends RoomPanel>(room: string, panels: readonly Panel[]) {
+export function useRoomPanels<Panel extends RoomPanel>(
+  room: string,
+  panels: readonly Panel[],
+  owned?: { save: (id: string, request: unknown) => void; layout: (layout: PanelLayout) => void }
+) {
   // Read as it renders, so code that runs before the room's own effects (a plugin's layout effect)
   // acts on the room shown.
-  const latest = useLatestRef({ room, panels });
+  const latest = useLatestRef({ room, panels, owned });
   const [layouts, setLayouts] = useState<Layouts>({});
   const setLayout = useCallback(
-    (id: string, layout: PanelLayout) =>
-      setLayouts((all) => ({ ...all, [id]: { ...all[id], [latest.current.room]: layout } })),
+    (id: string, layout: PanelLayout) => {
+      const { room: here, panels: current, owned } = latest.current;
+      if (current.find((panel) => panel.id === id)?.layout) owned?.layout(layout);
+      else setLayouts((all) => ({ ...all, [id]: { ...all[id], [here]: layout } }));
+    },
     [latest]
   );
   const request = useCallback(
-    (id: string, show: () => void, mode: PanelMode = 'local') => {
-      const { room: here, panels: current } = latest.current;
+    (
+      id: string,
+      show: (layout: PanelLayout) => void,
+      mode: PanelMode = 'local',
+      request?: unknown
+    ) => {
+      const { room: here, panels: current, owned } = latest.current;
+      if (mode === 'local') owned?.save(id, request);
       makeRoomFor(current, id, mode);
-      const open = current.some((panel) => panel.id === id && panel.open);
-      setLayouts((all) => (open && all[id]?.[here] === 'filled' ? all : opened(all, id)));
-      show();
+      const panel = current.find((panel) => panel.id === id);
+      if (!panel?.layout)
+        setLayouts((all) =>
+          panel?.open && all[id]?.[here] === 'filled' ? all : { ...all, [id]: {} }
+        );
+      show(panel?.open && panel.layout === 'filled' ? 'filled' : 'beside');
     },
     [latest]
   );
@@ -83,8 +92,9 @@ export function useRoomPanels<Panel extends RoomPanel>(room: string, panels: rea
     wasOpen.current[room] = open;
     panels.forEach((panel) => {
       if (panel.opensElsewhere && panel.open && !before.has(panel.id)) {
+        owned?.save(panel.id, undefined);
         makeRoomFor(panels, panel.id, 'local');
-        setLayouts((all) => opened(all, panel.id));
+        setLayouts((all) => ({ ...all, [panel.id]: {} }));
       }
     });
   });
@@ -93,6 +103,7 @@ export function useRoomPanels<Panel extends RoomPanel>(room: string, panels: rea
   // A panel that has just opened elsewhere shows beside the conversation from its first render; the
   // effect above then keeps it so.
   const openedElsewhere = !!shown?.opensElsewhere && !wasOpen.current[room]?.has(shown.id);
-  const layout = (shown && !openedElsewhere && layouts[shown.id]?.[room]) || 'beside';
+  const layout =
+    (shown && !openedElsewhere && (shown.layout ?? layouts[shown.id]?.[room])) || 'beside';
   return { shown, layout, setLayout, request };
 }

@@ -11,8 +11,13 @@ import { ClientConfigProvider, type ClientConfig } from '../../config/useClientC
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { getDefaultStore } from 'jotai';
 import { getSettings, settingsAtom } from '../../preferences/settings';
+import handoff from '../__fixtures__/nested-tool-handoff.json';
 import { showToolCalls } from '../../../test/utils/showToolCalls';
-import { LIVE_REASONING_KEY, LIVE_REASONING_SEGMENTS_KEY } from '../live/useLiveReplyContent';
+import {
+  LIVE_REASONING_KEY,
+  LIVE_REASONING_SEGMENTS_KEY,
+  liveDocsContent,
+} from '../live/useLiveReplyContent';
 import {
   InlineSecretRequestsContext,
   NO_INLINE_SECRET_REQUESTS,
@@ -420,9 +425,31 @@ describe('finished agent work', () => {
     expect(toolCalls()).toEqual(['web_search']);
   });
 
-  it('renders the downloaded answer of a completed long-text reply', async () => {
+  it('keeps a live handoff when the completed long-text reply hydrates', async () => {
+    const md = '🔧 `shell` [1]\n\n🔧 `demo` [2]';
+    render(
+      liveDocsContent({
+        md,
+        tools: handoff.trace.events,
+        status: 'streaming',
+        reasoning: '',
+        activity: '',
+        segments: [],
+      })
+    );
+    act(() => {
+      renderer!.root
+        .find((node) => node.type === 'button' && textOf(node).startsWith('Used 2 tools'))
+        .props.onClick();
+    });
+    expect(text()).toContain('Continued in background');
+
     const url = 'mxc://example.org/completed-reply';
-    sidecarHydrations.set(url, reply(undefined));
+    sidecarHydrations.set(url, {
+      ...reply(undefined, `${marker('shell', 1)}${marker('demo', 2)}<p>The answer.</p>`),
+      body: `${md}\n\nThe answer.`,
+      'io.mindroom.tool_trace': handoff.trace,
+    });
     await act(async () => {
       render({
         msgtype: 'm.file',
@@ -433,6 +460,7 @@ describe('finished agent work', () => {
       });
     });
     expect(text()).toContain('The answer.');
+    expect(text()).toContain('Continued in background');
   });
 
   it('folds the work while the cog hides the tool calls', () => {

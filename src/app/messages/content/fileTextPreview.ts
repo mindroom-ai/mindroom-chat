@@ -1,3 +1,5 @@
+import type { StructuredTextKind } from '../../navigation/attachmentTabs';
+
 import { FALLBACK_MIMETYPE, getFileNameExt, getMimeTypeBase } from '../../lib/mimeTypes';
 
 // Match the grammars bundled in ReactPrism.tsx, plus common files best shown as plain text.
@@ -125,7 +127,7 @@ const getExtension = (fileName: unknown): string =>
 const isGenericTextMime = (mime: string): boolean =>
   mime === 'text/plain' || FILENAME_FALLBACK_MIME_TYPES.has(mime);
 
-export type StructuredTextKind = 'csv' | 'tsv' | 'json' | 'jsonl';
+export type { StructuredTextKind } from '../../navigation/attachmentTabs';
 export const MAX_XLSX_PREVIEW_BYTES = 25 * 1024 * 1024;
 export const MAX_HTML_PREVIEW_BYTES = 25 * 1024 * 1024;
 // All source previews, including HTML Raw and Copy All, enforce this limit before decoding.

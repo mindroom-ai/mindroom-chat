@@ -33,6 +33,7 @@ import { ManualExpansionStateContext } from '../manualExpansionState';
 import { ToolCallsFold } from '../agent-run/ToolCallsFold';
 import { withReasoning } from '../agent-run/Reasoning';
 import backendToolMarkerBodies from '../__fixtures__/backendToolMarkerBodies.json';
+import handoff from '../__fixtures__/nested-tool-handoff.json';
 import { getRenderedToolRefs } from '../agent-run/toolRefDom';
 import { getMessageCopyTexts, scanToolMarkerLines } from '../messageCopyText';
 import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
@@ -1861,9 +1862,9 @@ describe('useToolTraceMarkerParserOptions', () => {
     expect(checkIcon).toBeDefined();
   });
 
-  it('uses a static neutral marker for a started call on a reply ended by steering', async () => {
+  it('distinguishes a handoff from other calls without a result when a reply ends', async () => {
     const renderer = renderTreeWithToolTrace(
-      '<p>🔧 <code>start_job</code> [1]</p><p>🔧 <code>read_file</code> [2] ⏳</p>',
+      '<p>🔧 <code>start_job</code> [1]</p><p>🔧 <code>read_file</code> [2] ⏳</p><p>🔧 <code>demo</code> [3]</p>',
       {
         'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
         'io.mindroom.tool_trace': {
@@ -1875,17 +1876,24 @@ describe('useToolTraceMarkerParserOptions', () => {
               result_preview: '{"job_id":"j1","tool":"start_job","status":"running"}',
             },
             { type: 'tool_call_started', tool_name: 'read_file' },
+            {
+              ...handoff.trace.events[1],
+              args_preview: undefined,
+              result_preview: 'Not a result.',
+            },
           ],
         },
       }
     );
 
-    expect(collectTextContent(renderer.toJSON())).toContain('Used 2 tools');
+    expect(collectTextContent(renderer.toJSON())).toContain('Used 3 tools');
     const toggle = renderer.root.findByType('button');
     await act(() => toggle.props.onClick());
     expect(toolRowText(renderer, 2)).toBe('read_fileNo result in this reply');
+    expect(toolRowText(renderer, 3)).toBe('demoContinued in background');
+    expect(renderer.root.findByProps({ 'data-tool-index': 3 }).findAllByType('button')).toEqual([]);
     const icons = renderer.root.findAllByType('span').map((span) => span.props.src);
-    expect(icons.filter((src) => src === 'Terminal')).toHaveLength(2);
+    expect(icons.filter((src) => src === 'Terminal')).toHaveLength(3);
     expect(icons.filter((src) => src === 'Check')).toHaveLength(1);
     expect(renderer.root.findAllByProps({ size: '50', variant: 'Secondary' })).toHaveLength(0);
     act(() => renderer.unmount());

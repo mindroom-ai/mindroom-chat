@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 import { Blob as NodeBlob } from 'node:buffer';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { downloadCachedAttachment } from '../event-store/cache/attachmentRepository';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { HTML_ATTACHMENT_CLOSE_MESSAGE } from '../messages/canvas/canvasDocument';
 import { describeAttachment, type DockedAttachmentKind } from '../messages/viewers/attachmentDock';
+import {
+  conversationKey,
+  conversationPanelsAtom,
+  useConversationPanel,
+} from '../navigation/conversationPanels';
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
 
@@ -33,7 +39,11 @@ const text = file('text', 'fixture.txt');
 const csv = file('csv', 'fixture.csv');
 
 function Panel({ folded = false }: { folded?: boolean }) {
-  const tabs = useAttachmentTabs(client, userId, room);
+  const [panel, update] = useConversationPanel(
+    client.getSafeUserId(),
+    conversationKey(room.roomId)
+  );
+  const tabs = useAttachmentTabs(room, panel, update);
   return (
     <MatrixClientProvider value={client}>
       {[pdf, html, text, csv].map((item) => (
@@ -68,6 +78,7 @@ const selected = (name: string) => {
 
 afterEach(() => {
   cleanup();
+  getDefaultStore().set(conversationPanelsAtom, {});
   document.documentElement.dir = '';
   vi.resetAllMocks();
   vi.unstubAllGlobals();

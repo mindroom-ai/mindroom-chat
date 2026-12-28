@@ -136,6 +136,13 @@ Writes require current committed source revisions and a room lease; source chang
 Vector bytes count toward eviction without increasing the room's downloaded text depth.
 If the optional store is unavailable, existing history is retained and text search can continue.
 
+### Attachment cache accounting
+
+Healthy budget checks read the room ledger, attachment byte summary and separate mutation stamp in one transaction without counting the attachment index.
+Attachment writes bind byte and count deltas to the new stamp in the same transaction, including writes that move a row without changing its size.
+An unverified summary on a nonempty store is rebuilt from paged index keys and only persisted when its scan is witnessed by an unchanged stamp.
+Admission cannot detect raw changes that bypass both the summary and stamp; eviction planning under pressure scans the index and reconciles both byte and count drift.
+
 ## Layout
 
 The code is grouped by feature: one folder per domain, which holds the screens, hooks, state and helpers of one concept. A file goes where someone looking for that concept would look first.
@@ -261,6 +268,7 @@ Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-
 The URL names the main conversation.
 `useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
 Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
+
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
 App-owned thread slots share event-relative reading state while a live view or the active side selection holds it.
@@ -273,6 +281,18 @@ A failed batch from a newly sent root waits separately until the thread has no u
 Plugin, fork and peek views keep their separate composer state.
 Passive previews do not take over pending sends or recover paste files.
 A retained file is prepared again before Send if the room now requires encryption.
+
+### Conversation panels
+
+Plugin, workflow, attachment and canvas panels share an account-scoped record in `src/app/navigation/conversationPanels.ts`, keyed by room ID and thread root or timeline.
+Until the root is known, the routed address holds the record, and on resolution it replaces the root’s record if there is one.
+Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
+Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
+Keep on side closes the timeline’s panel when returning there, and Swap closes the incoming main thread’s panel, so the requested second column can show.
+The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs and canvases from every conversation, and evicts room records on loss of membership.
+Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.
+A saved entry under the routed address replaces the root’s saved entry on resolution, unless only the root has an in-memory record (including `null`), in which case the routed entry is dropped.
+A room reads the saved choice as the conversation shows or resolves, not on ordinary rerenders, and uses it only when neither address has an in-memory record, preferring the routed address over the root.
 
 ## Placement and naming
 

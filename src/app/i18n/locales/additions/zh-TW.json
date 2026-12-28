@@ -944,6 +944,7 @@
       "newSubspace": "新增子空間",
       "addExistingSubspace": "新增現有子空間",
       "addToSpace": "新增至 {{name}}",
+      "addToSpaceMenu": "新增至空間",
       "subspaceOptions": "{{name}} 選項"
     },
     "calls": {
@@ -2503,6 +2504,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "已在背景繼續",
       "resumed": "已繼續",
       "jobAge": "工作歷時",
       "turnElapsed": "本輪",

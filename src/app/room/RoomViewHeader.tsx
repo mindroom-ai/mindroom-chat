@@ -16,6 +16,7 @@ import {
   type ReactElement,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
@@ -91,7 +92,7 @@ import {
   type RoomHeaderEntry,
 } from './roomHeaderActions';
 import { selectPhoneHeaderActions, useRoomHeaderSlots } from './phoneHeaderActions';
-import { HeaderTopic } from './RoomViewHeader.css';
+import { HeaderRoomLink, HeaderTopic } from './RoomViewHeader.css';
 import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
@@ -101,6 +102,7 @@ export type RoomViewHeaderProps = {
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
+  linkRoomName?: boolean;
   /**
    * The thread the page has open, also in its column beside the room's messages, where `threadId`
    * names none: the plugins' actions run in it.
@@ -220,6 +222,7 @@ export function RoomViewHeader({
   viewOverride,
   joinRequestCount = 0,
   threadId,
+  linkRoomName,
   openThreadId = threadId,
   threadFilterState,
   onDismissFilterBarReveal,
@@ -274,7 +277,7 @@ export function RoomViewHeader({
       listedThreadFilterState(threadFilterState, grouped),
       listedThreadFilterState(defaults, grouped)
     );
-  const { navigateRoomThread } = useRoomNavigate();
+  const { navigateRoomThread, roomPath } = useRoomNavigate();
   const pinnedCount = useRoomPinnedEvents(room).length;
   const authenticatedMedia = useMediaAuthentication();
   const store = useStore();
@@ -683,7 +686,12 @@ export function RoomViewHeader({
       popup: 'dialog',
       expanded: openedFromRow(pinsOpener),
       run: (opener) =>
-        openRoomDestinationDialog(store, room.roomId, { id: 'room/dialog/pins', params: {} }, opener),
+        openRoomDestinationDialog(
+          store,
+          room.roomId,
+          { id: 'room/dialog/pins', params: {} },
+          opener
+        ),
     },
     {
       id: 'members',
@@ -857,8 +865,16 @@ export function RoomViewHeader({
           </Avatar>
         )}
         <Box direction="Column" style={{ minWidth: 0 }}>
-          <Text as="h1" size="H5" truncate {...ownDirectionLine}>
-            {roomName}
+          <Text as="h1" size="H5" truncate={!linkRoomName} {...ownDirectionLine}>
+            {linkRoomName ? (
+              <Link className={HeaderRoomLink} to={roomPath(room.roomId)}>
+                <Text as="span" size="Inherit" truncate style={{ display: 'block' }}>
+                  {roomName}
+                </Text>
+              </Link>
+            ) : (
+              roomName
+            )}
           </Text>
           {!mobile && topic && (
             // eslint-disable-next-line mindroom/no-raw-button -- The truncated topic subtitle is the dialog's opening and return target.
@@ -906,9 +922,7 @@ export function RoomViewHeader({
           </FocusTrap>
         }
       />
-      {pinsHere && !pinsHere.opener && (
-        <RoomPinMenu room={room} requestClose={closePins} modal />
-      )}
+      {pinsHere && !pinsHere.opener && <RoomPinMenu room={room} requestClose={closePins} modal />}
       <PopOut
         anchor={menu.anchor}
         position="Bottom"

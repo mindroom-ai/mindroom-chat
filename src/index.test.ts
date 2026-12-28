@@ -119,7 +119,7 @@ vi.mock('./sw/avatarCache', () => ({
   pruneAvatarCaches: mocks.pruneAvatarCaches,
 }));
 
-vi.mock('./app/plugins/pluginStorage', () => ({
+vi.mock('./app/matrix/session/pluginStorage', () => ({
   deletePluginStorageOfRemovedAccounts: vi.fn(),
 }));
 

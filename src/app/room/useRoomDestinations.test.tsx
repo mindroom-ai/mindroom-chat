@@ -41,6 +41,7 @@ const SENDER = '@mindroom_dev:example.org';
 const OTHER = '@dev:example.org';
 
 type Options = {
+  threadId?: string;
   hasAgent?: boolean;
   computerOpen?: boolean;
   controlledAgent?: string;
@@ -109,8 +110,8 @@ function mount(pending?: ReturnType<typeof makePending>, initialProps: Options =
     (options: Options) => {
       const { dialog, evaluateDestination } = useRoomDestinations({
         room,
-        threadId: THREAD,
-        routedThreadId: THREAD,
+        threadId: options.threadId ?? THREAD,
+        routedThreadId: options.threadId ?? THREAD,
         routeReady: true,
         visitId: options.visitId ?? 'visit',
         hasMindroomAgents: options.hasAgent ?? true,
@@ -200,6 +201,18 @@ it('checks room permissions when consuming an alias handoff', () => {
   );
   expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
   expect(store.get(destinationNoticeAtom)).toBe('permission');
+  expect(result.current.dialog).toBeFalsy();
+});
+
+it('closes a linked dialog when the room switches threads', () => {
+  const { result, rerender } = mount();
+  act(() => {
+    result.current.navigator.openHref('mindroom://ui/room/dialog/jump-to-time');
+  });
+  expect(result.current.dialog).toBeTruthy();
+  rerender({ threadId: '$other' });
+  expect(result.current.dialog).toBeFalsy();
+  rerender({});
   expect(result.current.dialog).toBeFalsy();
 });
 

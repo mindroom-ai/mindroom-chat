@@ -273,6 +273,7 @@ export type CachedAttachmentBytesSummaryRecord = {
   mxcUri: typeof ATTACHMENT_BYTES_SUMMARY_KEY;
   totalBytes: number;
   count: number;
+  stamp: string;
 };
 
 export type CachedAttachmentReferenceRecord = {

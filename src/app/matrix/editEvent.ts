@@ -118,3 +118,13 @@ export const getSameSenderBundledEdit = (event: {
   const edit = isRecord(relations) ? relations[RelationType.Replace] : undefined;
   return isRecord(edit) && edit.sender === event.sender ? edit : undefined;
 };
+
+/** Wire activity, including a bundled edit by the message's sender. */
+export const getBundledEditActivityTs = (event: Partial<IEvent>): number => {
+  const editTs = getSameSenderBundledEdit(event)?.origin_server_ts;
+  const ts = event.origin_server_ts;
+  return Math.max(
+    ts && Number.isFinite(ts) ? ts : 0,
+    editTs && Number.isFinite(editTs) ? editTs : 0
+  );
+};

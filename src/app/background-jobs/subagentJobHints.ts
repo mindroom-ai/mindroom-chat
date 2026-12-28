@@ -1,5 +1,6 @@
 import { isRecord } from '../lib/isRecord';
 import type { AiRunModelInfo } from '../matrix/protocol/aiRun';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
 
 export type SubagentJobHint = {
@@ -11,7 +12,12 @@ export type SubagentJobHint = {
 /** Native background receipts name the exact session. Neither result prose nor task text is metadata. */
 export const readSubagentReceipt = (event: ToolTraceEvent) => {
   const { result_preview: result, args_preview: args } = event;
-  if (event.type !== 'tool_call_completed' || event.tool_name !== 'run_subagent' || event.is_error)
+  if (
+    event.type !== 'tool_call_completed' ||
+    event.tool_name !== 'run_subagent' ||
+    event.is_error ||
+    isToolHandoff(event)
+  )
     return undefined;
   if (typeof result !== 'string' || typeof args !== 'string') return undefined;
   let parsed: unknown;

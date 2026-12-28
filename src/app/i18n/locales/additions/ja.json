@@ -944,6 +944,7 @@
       "newSubspace": "新しいサブスペース",
       "addExistingSubspace": "既存のサブスペースを追加",
       "addToSpace": "{{name}} に追加",
+      "addToSpaceMenu": "スペースに追加",
       "subspaceOptions": "{{name}} のオプション"
     },
     "calls": {
@@ -2503,6 +2504,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "バックグラウンドで続行",
       "resumed": "再開",
       "jobAge": "ジョブ経過",
       "turnElapsed": "このターン",

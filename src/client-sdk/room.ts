@@ -22,6 +22,8 @@ import {
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../app/event-store/threads/threadTags';
 import { nextThreadQuietTs } from '../app/event-store/threads/threadWorkflow';
+import { ScreenSize, useScreenSizeContext } from '../app/lib/hooks/useScreenSize';
+import { closeConversationPanel, conversationKey } from '../app/navigation/conversationPanels';
 import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { getStateEvent } from '../app/matrix/room';
 import { useActiveSession } from '../app/matrix/session/useSessionStore';
@@ -62,7 +64,11 @@ export type RoomNavigateOptions = {
   eventId?: string;
   /** Replaces the current history entry instead of adding one, so Back skips the page it leaves. */
   replace?: boolean;
-  /** Opens an enabled plugin's side panel in the destination room, with an optional request. */
+  /**
+   * Opens an enabled plugin's side panel in the destination room, with an optional request.
+   * Without one that opens, a phone closes the destination conversation's panel, so the conversation is visible.
+   * `navigateRoom` with an `eventId` leaves it open, because the event may be in a thread.
+   */
   sidePanel?: { pluginId: string; panelId: string; request?: unknown };
 };
 
@@ -103,13 +109,19 @@ const appArguments = (options: RoomNavigateOptions | undefined) => {
 export const useRoomNavigate = (): RoomNavigate => {
   const { navigateRoom, navigateRoomThread } = useAppRoomNavigate();
   const store = useStore();
+  const client = useOptionalMatrixClient();
+  const userId = useScreenSizeContext() === ScreenSize.Mobile ? client?.getUserId() : undefined;
   return useMemo(() => {
     const requestPanel = (
       roomId: string,
-      sidePanel: RoomNavigateOptions['sidePanel'],
-      threadId?: string
+      options: RoomNavigateOptions | undefined,
+      threadId: string | null
     ) => {
+      const { eventId, sidePanel } = options ?? {};
       const { pluginId, panelId, request } = sidePanel ?? {};
+      // The event may open in its thread instead of the timeline, so the timeline keeps its panel.
+      if (userId && (threadId || !eventId))
+        closeConversationPanel(store, userId, conversationKey(roomId, threadId));
       store.set(
         pendingRoomDestinationAtom,
         typeof pluginId === 'string' &&
@@ -122,15 +134,15 @@ export const useRoomNavigate = (): RoomNavigate => {
     };
     return {
       navigateRoom: (roomId: string, options?: RoomNavigateOptions) => {
-        requestPanel(roomId, options?.sidePanel);
+        requestPanel(roomId, options, null);
         navigateRoom(roomId, ...appArguments(options));
       },
       navigateRoomThread: (roomId: string, threadId: string, options?: RoomNavigateOptions) => {
-        requestPanel(roomId, options?.sidePanel, threadId);
+        requestPanel(roomId, options, threadId);
         navigateRoomThread(roomId, threadId, ...appArguments(options));
       },
     };
-  }, [navigateRoom, navigateRoomThread, store]);
+  }, [navigateRoom, navigateRoomThread, store, userId]);
 };
 
 /**

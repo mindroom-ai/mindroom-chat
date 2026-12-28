@@ -1,4 +1,5 @@
 import type { IEvent } from 'matrix-js-sdk';
+import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
 import { countCacheProbe } from '../cacheProbe';
 import { notifyHistorySourceChange } from '../historyCacheChanges';
 import {
@@ -364,10 +365,6 @@ export const runSaveRoomAndThreadBatchTxn = (
           const nextRoot = cacheableRootEvent
             ? mergeRawEventRevisions(previousRoot, cacheableRootEvent, relationSnapshotMode)
             : previousRoot;
-          if (rootRevisionChanged(previousRoot, nextRoot)) {
-            changed.add(scope);
-            historyChanges.add(scope);
-          }
           const nextMeta: CachedMetaRecord = {
             metaKey,
             roomId,
@@ -389,7 +386,16 @@ export const runSaveRoomAndThreadBatchTxn = (
             updatedAt: Date.now(),
             lastOpenedTs: currentMeta?.lastOpenedTs,
           };
-          metaStore.put(nextMeta);
+          // Eviction uses lastOpenedTs, not the thread's write timestamp.
+          const comparableMeta = currentMeta && { ...currentMeta, updatedAt: nextMeta.updatedAt };
+          if (!arePlainValuesEqual(comparableMeta, nextMeta)) {
+            if (rootRevisionChanged(previousRoot, nextRoot)) {
+              changed.add(scope);
+              historyChanges.add(scope);
+            }
+            metaStore.put(nextMeta);
+            countCacheProbe('threadMetaPuts');
+          }
           listEmbeddedEvents(
             embeddedStore,
             roomId,
@@ -405,8 +411,7 @@ export const runSaveRoomAndThreadBatchTxn = (
       };
 
       countCacheProbe(thread ? 'threadSaveCalls' : 'roomSaveCalls');
-      if (thread || beforeTokenForEarliest !== undefined)
-        countCacheProbe(thread ? 'threadMetaPuts' : 'roomMetaPuts');
+      if (!thread && beforeTokenForEarliest !== undefined) countCacheProbe('roomMetaPuts');
       scheduleEventPutsWithLedger({
         eventStore,
         embeddedStore,

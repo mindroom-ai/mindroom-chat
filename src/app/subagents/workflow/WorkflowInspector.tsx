@@ -1,3 +1,4 @@
+import { openJobPanel } from '../../navigation/destinationContext';
 import { type Ref, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
@@ -16,7 +17,6 @@ import {
   workflowNodeStatusLabel,
 } from '../../messages/workflow-run/workflowRunLabels';
 import * as cardCss from '../../messages/workflow-run/WorkflowRunCard.css';
-import { openSubagentsPanel } from '../../navigation/subagentsPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { AgentAvatar, useAgentProfile } from '../AgentAvatar';
 import { SandboxBadge, SessionBadge } from './WorkflowGraphChrome';
@@ -221,7 +221,7 @@ export function WorkflowNodeInspector({
           {canOpenSubagent && (
             <KitButton
               type="button"
-              onClick={() => openSubagentsPanel(jotaiStore, room.roomId, threadId, node.run)}
+              onClick={() => openJobPanel(jotaiStore, 'subagents', room.roomId, threadId, node.run)}
             >
               <Text as="span" size="B300">
                 {t('mindroomUi.workflowRun.node.open')}

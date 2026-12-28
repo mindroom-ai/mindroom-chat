@@ -11,7 +11,7 @@ import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
+import { conversationRoomId, conversationPanelsAtom } from '../../navigation/conversationPanels';
 import { pickRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import {
@@ -269,28 +269,24 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
   }, [getLive, segments, snapshot]);
 
   // A durable edit can move a live card into a closed shelf before the card publishes it.
-  // Only forward the record in use by the open Graph panel, not every shelved card.
-  const panel = useAtomValue(workflowRunPanelAtom);
-  const inspected = useMemo(() => {
-    if (panel?.roomId !== roomId) return undefined;
-    for (const { members } of plan.byAnchor.values()) {
-      const member = members.find(({ record }) => record.card.run === panel.run);
-      if (member) return member.record;
-    }
-    return undefined;
-  }, [panel, plan, roomId]);
-  const panelThreadId = panel?.threadId;
+  // Only forward records used by open Graph panels, which can belong to several conversations.
+  const panels = useAtomValue(conversationPanelsAtom);
   useEffect(() => {
-    if (!inspected) return;
-    const { sender, card, receivedAt, threadId } = inspected;
-    // The receipt supplies the active thread even when the root event itself has no thread ID.
-    store.showCard(
-      roomId,
-      sender,
-      card,
-      receivedAt,
-      panelThreadId === undefined ? threadId : panelThreadId
+    const threads = new Map(
+      Object.entries(panels).flatMap(([key, panel]) =>
+        conversationRoomId(key) === roomId && panel?.kind === 'workflow'
+          ? [[panel.run, panel.threadId] as const]
+          : []
+      )
     );
-  }, [inspected, panelThreadId, roomId, store]);
+    for (const { members } of plan.byAnchor.values()) {
+      for (const {
+        record: { sender, card, receivedAt },
+      } of members) {
+        const threadId = threads.get(card.run);
+        if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
+      }
+    }
+  }, [panels, plan, roomId, store]);
   return plan;
 };

@@ -69,7 +69,7 @@ export function NavOptionsMenu({
         role={menuRole}
         aria-label={menuRole ? label : undefined}
         className={scrollableMenuCss.ScrollableMenu}
-        style={{ width: '100vw', maxWidth: toRem(width) }}
+        style={{ width: scrollableMenuCss.anchoredMenuWidth, maxWidth: toRem(width) }}
       >
         <div className={scrollableMenuCss.ScrollableMenuRows}>{children(close)}</div>
       </Menu>

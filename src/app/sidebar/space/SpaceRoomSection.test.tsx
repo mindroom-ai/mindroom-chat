@@ -188,7 +188,7 @@ describe('useSpaceRoomSections inherited Custom snapshot', () => {
 
     // Switching root to Custom freezes !sub's [Zebra, Alder] with mode "inherit" in one write,
     // without touching !overridden, !shadowed (inherits from !overridden), or !savedSub.
-    await act(async () => result.latest.sort.setMode('manual'));
+    await act(async () => result.latest.sort.onModeChange('manual'));
     expect(setAccountData).toHaveBeenCalledTimes(1);
     expect(setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
       lists: { '!savedSub': ['!pine', '!cedar'], '!sub': ['!zebra', '!alder'] },
@@ -204,16 +204,16 @@ describe('useSpaceRoomSections inherited Custom snapshot', () => {
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
 
     // Switching root back to A to Z and Recent still carries down to !sub.
-    await act(async () => result.latest.sort.setMode('name'));
+    await act(async () => result.latest.sort.onModeChange('name'));
     expect(sectionOf('!sub').mode).toBe('name');
     expect(sectionOf('!sub').orderedTop).toEqual(['!alder', '!zebra']);
 
-    await act(async () => result.latest.sort.setMode('recent'));
+    await act(async () => result.latest.sort.onModeChange('recent'));
     expect(sectionOf('!sub').mode).toBe('recent');
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
 
     // Switching root back to Custom restores the preserved [Zebra, Alder] order.
-    await act(async () => result.latest.sort.setMode('manual'));
+    await act(async () => result.latest.sort.onModeChange('manual'));
     expect(sectionOf('!sub').mode).toBe('manual');
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
   });

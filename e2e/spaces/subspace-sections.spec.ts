@@ -182,6 +182,12 @@ const roomPath = (space: string, roomId: string) =>
   new RegExp(`/${escaped(space)}/${escaped(roomId)}/?$`);
 
 const list = (page: Page) => page.getByTestId('resizable-page-nav');
+const menuItem = (page: Page, name: string) =>
+  page.getByRole('menu').getByRole('menuitem', { name, exact: true });
+const expandAdd = async (page: Page) => {
+  await menuItem(page, 'Add to space').click();
+  await expect(menuItem(page, 'New Room')).toBeVisible();
+};
 // A row's name also holds its unread count; the rooms' names share no words.
 const roomRow = (page: Page, name: string) => list(page).getByRole('link', { name });
 const sectionButton = (page: Page, categoryId: string) =>
@@ -461,16 +467,12 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   ]);
   expect(Math.abs(rootCardBox!.x - subspaceCardBox!.x)).toBeLessThanOrEqual(2);
 
-  // Space header ⋮ omits Add entries (deduplicated against +), and Leave Space names the space.
+  // Space header ⋮ folds Add entries; Leave Space names the space.
   await list(page).getByRole('button', { name: 'Space Options', exact: true }).click();
-  const headerOptionsMenu = page.getByRole('menu');
-  await expect(
-    headerOptionsMenu.getByRole('menuitem', { name: 'Space Settings', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerOptionsMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-  ).toHaveCount(0);
-  await headerOptionsMenu.getByRole('menuitem', { name: 'Leave Space', exact: true }).click();
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await expect(menuItem(page, 'New Room')).toHaveCount(0);
+  await expandAdd(page);
+  await menuItem(page, 'Leave Space').click();
   const leaveSpaceDialog = page.getByRole('alertdialog', { name: 'Leave Space' });
   await expect(leaveSpaceDialog).toBeVisible();
   await expect(leaveSpaceDialog.getByText(PARENT, { exact: true })).toBeVisible();
@@ -481,23 +483,14 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   await list(page)
     .getByRole('button', { name: `Add to ${PARENT}`, exact: true })
     .click();
-  const headerAddMenu = page.getByRole('menu');
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'Add Existing Room', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'New Sub-space', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'Add Existing Sub-space', exact: true })
-  ).toBeVisible();
+  await expect(menuItem(page, 'New Room')).toBeVisible();
+  await expect(menuItem(page, 'Add Existing Room')).toBeVisible();
+  await expect(menuItem(page, 'New Sub-space')).toBeVisible();
+  await expect(menuItem(page, 'Add Existing Sub-space')).toBeVisible();
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/space-header-add-menu.png` });
   }
-  await headerAddMenu.getByRole('menuitem', { name: 'New Room', exact: true }).click();
+  await menuItem(page, 'New Room').click();
   const createRootDialog = page.getByRole('dialog');
   await createRootDialog.locator('input[name="nameInput"]').fill('Header Quick Room');
   await createRootDialog.locator('button[type="submit"]').click();
@@ -510,11 +503,8 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   await list(page)
     .getByRole('button', { name: `Add to ${DESIGN}`, exact: true })
     .click();
-  const designAddMenu = page.getByRole('menu');
-  await expect(
-    designAddMenu.getByRole('menuitem', { name: 'New Sub-space', exact: true })
-  ).toBeVisible();
-  await designAddMenu.getByRole('menuitem', { name: 'New Room', exact: true }).click();
+  await expect(menuItem(page, 'New Sub-space')).toBeVisible();
+  await menuItem(page, 'New Room').click();
   const createDesignDialog = page.getByRole('dialog');
   await createDesignDialog.locator('input[name="nameInput"]').fill('Design Quick Room');
   await createDesignDialog.locator('button[type="submit"]').click();
@@ -532,33 +522,20 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
 
   // Right-clicking a room inside a sub-space offers Remove from <sub-space> and unlinks it.
   await designQuickRoomLink.click({ button: 'right' });
-  const roomContextMenu = page.getByRole('menu');
-  await expect(
-    roomContextMenu.getByRole('menuitem', { name: `Remove from ${DESIGN}`, exact: true })
-  ).toBeVisible();
-  await roomContextMenu
-    .getByRole('menuitem', { name: `Remove from ${DESIGN}`, exact: true })
-    .click();
+  await expect(menuItem(page, `Remove from ${DESIGN}`)).toBeVisible();
+  await menuItem(page, `Remove from ${DESIGN}`).click();
   await expect(designQuickRoomLink).toHaveCount(0);
 
-  // 3. Desktop sub-space ⋮ opens management-only options without repeating Add entries.
+  // 3. Desktop sub-space ⋮ folds Add entries into the full menu.
   await sectionButton(page, designId).hover();
   await list(page)
     .getByRole('button', { name: `${DESIGN} options`, exact: true })
     .click();
-  const designOptionsMenu = page.getByRole('menu');
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-  ).toHaveCount(0);
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: 'Space Settings', exact: true })
-  ).toBeVisible();
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
-  ).toBeVisible();
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: `Remove from ${PARENT}`, exact: true })
-  ).toBeVisible();
+  await expect(menuItem(page, 'New Room')).toHaveCount(0);
+  await expandAdd(page);
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await expect(menuItem(page, 'Pin to Sidebar')).toBeVisible();
+  await expect(menuItem(page, `Remove from ${PARENT}`)).toBeVisible();
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/subspace-section-menu.png` });
   }
@@ -567,28 +544,23 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
 
   // 4. Right-clicking nested Research Group includes both Add and Remove from immediate parent.
   await sectionButton(page, researchId).click({ button: 'right' });
-  const researchMenu = page.getByRole('menu');
-  await expect(researchMenu.getByRole('menuitem', { name: 'New Room', exact: true })).toBeVisible();
-  await expect(
-    researchMenu.getByRole('menuitem', { name: `Remove from ${ORGANIZER}`, exact: true })
-  ).toBeVisible();
-  await researchMenu
-    .getByRole('menuitem', { name: `Remove from ${ORGANIZER}`, exact: true })
-    .click();
+  await expandAdd(page);
+  await expect(menuItem(page, `Remove from ${ORGANIZER}`)).toBeVisible();
+  await menuItem(page, `Remove from ${ORGANIZER}`).click();
   await expect(sectionButton(page, researchId)).toHaveCount(0);
 
   // 5. Left-rail right-click on Field Notes opens the grouped rail context menu.
   await sectionContainer(page, rootId).getByRole('link', { name: 'Header Quick Room' }).click();
   await page.locator(`[data-id="${seeded.parent}"]`).first().click({ button: 'right' });
-  const railMenu = page.getByRole('menu');
-  for (const entry of ['New Room', 'New Sub-space', 'Space overview', 'Leave Space']) {
+  await expandAdd(page);
+  for (const entry of ['New Sub-space', 'Space overview', 'Leave Space']) {
     // eslint-disable-next-line no-await-in-loop
-    await expect(railMenu.getByRole('menuitem', { name: entry, exact: true })).toBeVisible();
+    await expect(menuItem(page, entry)).toBeVisible();
   }
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/rail-context-menu.png` });
   }
-  await railMenu.getByRole('menuitem', { name: 'Space overview', exact: true }).click();
+  await menuItem(page, 'Space overview').click();
   await expect(page).toHaveURL(lobbyPath(seeded.parent));
 
   await context.close();
@@ -619,10 +591,7 @@ const checkPhone = async (browser: Browser, engine: string, language?: string) =
     await list(page)
       .getByRole('button', { name: `${DESIGN} options`, exact: true })
       .tap();
-    const phoneDesignMenu = page.getByRole('menu');
-    await expect(
-      phoneDesignMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-    ).toBeVisible();
+    await expandAdd(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
   }

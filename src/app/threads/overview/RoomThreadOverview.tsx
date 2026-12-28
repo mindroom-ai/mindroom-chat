@@ -65,6 +65,7 @@ export type RoomThreadOverviewProps = {
   threadCount: number;
   totalThreadCount: number;
   countPending?: boolean | undefined;
+  hideCountTotal?: boolean;
   statusCounts?: StatusCounts;
   ignoredCount?: number;
   tagCounts?: Record<string, number>;
@@ -172,6 +173,7 @@ export function RoomThreadOverview({
   threadCount,
   totalThreadCount,
   countPending,
+  hideCountTotal = false,
   statusCounts,
   ignoredCount = 0,
   tagCounts,
@@ -273,14 +275,15 @@ export function RoomThreadOverview({
     { crossRoomDsl, hasMindroomAgents, grouped }
   );
 
-  const countSummary = filtersActive
-    ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
-        count: threadCount,
-        total: totalThreadCount,
-      })
-    : t('mindroomUi.threads.roomThreadOverview.showingAllThreads', {
-        count: threadCount,
-      });
+  const countSummary =
+    filtersActive && !hideCountTotal
+      ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
+          count: threadCount,
+          total: totalThreadCount,
+        })
+      : t('mindroomUi.threads.roomThreadOverview.showingAllThreads', {
+          count: threadCount,
+        });
   const filterSummary = state.forMe
     ? t('mindroomUi.threads.roomThreadOverview.forMeSummary', { summary: countSummary })
     : countSummary;
@@ -396,6 +399,7 @@ export function RoomThreadOverview({
           threadCount={threadCount}
           totalThreadCount={totalThreadCount}
           countPending={countPending}
+          hideCountTotal={hideCountTotal}
           staleCleanup={cleanup}
         />
         {onSelectLayout && (

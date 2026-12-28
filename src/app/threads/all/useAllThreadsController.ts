@@ -68,6 +68,7 @@ import { collectSectionHighlights, useSectionHighlightUpdates } from './useSecti
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import { isNativeIOS } from '../../native/nativeSso';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
@@ -132,8 +133,27 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
-  const defaultFilterState = useMemo(() => createDefaultThreadFilterState(), []);
-  const filterState = outsideView ? defaultFilterState : (storedFilterState ?? defaultFilterState);
+  const nativeIOS = isNativeIOS();
+  const defaultFilterState = useMemo(
+    () => ({
+      ...createDefaultThreadFilterState(),
+      ...(nativeIOS && !outsideView ? { time: { kind: 'within' as const, days: 14 } } : {}),
+    }),
+    [nativeIOS, outsideView]
+  );
+  const resolveFilterState = useCallback(
+    (stored: ThreadFilterState | null) => {
+      if (!stored) return defaultFilterState;
+      return defaultFilterState.time && !Object.hasOwn(stored, 'time')
+        ? { ...stored, time: defaultFilterState.time }
+        : stored;
+    },
+    [defaultFilterState]
+  );
+  const filterState = useMemo(
+    () => (outsideView ? defaultFilterState : resolveFilterState(storedFilterState)),
+    [outsideView, defaultFilterState, resolveFilterState, storedFilterState]
+  );
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
   );
@@ -208,14 +228,23 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
           ),
     [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
   );
-  // Room scope can be applied to live cards without the catalogue. Other cold filters
-  // and sort orders may depend on history or encrypted evidence that is not loaded yet.
+  const withinDays = nativeIOS
+    ? filterState.time?.kind === 'within'
+      ? filterState.time.days
+      : null
+    : undefined;
+  // Room scope and iOS recent ranges can filter live cards without the catalogue.
+  // Other cold filters and sort orders may depend on history or encrypted evidence not loaded yet.
   const showLiveWhileRestoring =
     !!space &&
     (visitedSpaces.has(space) ||
       (filterState.sortBy === 'lastReply' &&
         filterState.sortDirection === 'desc' &&
-        !hasActiveThreadFilters({ ...filterState, scope: {} })));
+        !hasActiveThreadFilters({
+          ...filterState,
+          scope: {},
+          time: typeof withinDays === 'number' ? undefined : filterState.time,
+        })));
   const checkpoint = useAllThreadsCheckpoint({
     mx,
     roomById,
@@ -240,7 +269,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
     checkpoint.onListed,
-    checkpoint.refresh
+    checkpoint.refresh,
+    withinDays
   );
   const mergedEntries = useMemo(
     () =>
@@ -454,9 +484,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
 
   const commitFilter = useCallback(
     (mutate: (prev: ThreadFilterState) => ThreadFilterState) => {
-      if (!outsideView) setFilterState((prev) => mutate(prev ?? defaultFilterState));
+      if (!outsideView) setFilterState((prev) => mutate(resolveFilterState(prev)));
     },
-    [defaultFilterState, outsideView, setFilterState]
+    [resolveFilterState, outsideView, setFilterState]
   );
   const {
     update: updateFilter,
@@ -476,7 +506,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     if (outsideView) return;
     clearPendingSearch();
     setThreadSortFreezeState(null);
-    setFilterState(state);
+    setFilterState({ ...state, time: state.time });
     setSearchResetKey((key) => key + 1);
   };
   const resetFilters = () => applyView(createDefaultThreadFilterState());
@@ -509,7 +539,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     (outsideView || (threadListsSettled && standalonesReady));
   const showLoading =
     !isSettled &&
-    (countPending ? displayKeys.length === 0 : result.scopedTotalCount === 0) &&
+    (countPending || nativeIOS ? displayKeys.length === 0 : result.scopedTotalCount === 0) &&
     (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
   const allIgnored =
@@ -556,6 +586,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     metaVersion,
     isSettled,
     countPending,
+    hideCountTotal: typeof withinDays === 'number',
     showLoading,
     allIgnored,
     hideEmptyState,

@@ -94,7 +94,7 @@ it('skips removed discussions and unjoined rooms, but keeps surviving replies an
   rooms.mockRestore();
 });
 
-it('blocks a cross-room direction without skipping it while a plugin panel is open', () => {
+it('steps to the next room without skipping its thread', () => {
   roomA.updateMyMembership('join');
   roomB.updateMyMembership('leave');
   mx.store.storeRoom(roomA);
@@ -107,23 +107,11 @@ it('blocks a cross-room direction without skipping it while a plugin panel is op
     { roomId, threadId: '$next' },
   ]);
   const navigate = vi.fn();
-  const step = getThreadListStep(mx, 'panel-test', visit, roomId, '$current', navigate, true)!;
+  const step = getThreadListStep(mx, 'panel-test', visit, roomId, '$current', navigate)!;
   // Read the current membership at the key, not when the callback was created.
   roomB.updateMyMembership('join');
-  expect(step(1)).toBe(false);
-  expect(navigate).not.toHaveBeenCalled();
+  expect(step(1)).toBe(true);
+  expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomB.roomId, '$otherRoom']);
   expect(step(-1)).toBe(true);
   expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomId, '$previous']);
-
-  const stepWithoutPanel = getThreadListStep(
-    mx,
-    'panel-test',
-    visit,
-    roomId,
-    '$current',
-    navigate,
-    false
-  )!;
-  expect(stepWithoutPanel(1)).toBe(true);
-  expect(navigate.mock.lastCall?.slice(0, 2)).toEqual([roomB.roomId, '$otherRoom']);
 });

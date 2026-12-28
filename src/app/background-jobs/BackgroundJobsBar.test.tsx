@@ -5,8 +5,7 @@ import { screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
-import { subagentsPanelAtom } from '../navigation/subagentsPanel';
-import { workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { isPassiveService, type BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import type { SubagentMeta } from '../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
@@ -273,7 +272,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  getDefaultStore().set(subagentsPanelAtom, undefined);
+  getDefaultStore().set(pendingRoomDestinationAtom, undefined);
   getSubagentRunStore(mx as never).clear();
   vi.unstubAllGlobals();
   showUsageDetails(false);
@@ -1354,10 +1353,11 @@ it("opens the Sub-agents panel on a sub-agent job's run from its row's title, an
   ]);
   expect(rowButtons[2]?.matches('[data-cancel-job]')).toBe(true);
   await act(async () => (opens[0] as HTMLButtonElement).click());
-  expect(getDefaultStore().get(subagentsPanelAtom)).toEqual({
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toEqual({
     roomId: room.roomId,
     threadId: '$other',
-    run: 'run-s1',
+    id: 'subagents',
+    request: 'run-s1',
   });
   // The list stays as it was; the panel opens beside it.
   expect(container.querySelectorAll('li')).toHaveLength(4);
@@ -1386,10 +1386,11 @@ it("opens one sub-agent job's run from beside its title, whose title stays the s
     button(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: 'mindroom_dev' }))
   ).toBeDefined();
   await act(async () => open?.click());
-  expect(getDefaultStore().get(subagentsPanelAtom)).toEqual({
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toEqual({
     roomId: room.roomId,
     threadId: '$thread',
-    run: 'run-s1',
+    id: 'subagents',
+    request: 'run-s1',
   });
 
   // One tool job has no Open, and shows a terminal for a logo.
@@ -1883,15 +1884,13 @@ it('renders a workflow run job row with title, counts, usage cells, and Stop', (
   act(() => {
     openBtn?.click();
   });
-  expect(getDefaultStore().get(workflowRunPanelAtom)).toEqual({
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toEqual({
     roomId: '!room:example.org',
-    run: runId,
+    id: 'workflow',
+    request: runId,
     threadId: '$thread',
   });
-  act(() => {
-    getDefaultStore().set(workflowRunPanelAtom, undefined);
-    workflowStore.clear();
-  });
+  act(() => workflowStore.clear());
 });
 
 it('opens approval review from the folded waiting pill without toggling, and keeps it open until closed or the room changes', () => {
@@ -1974,7 +1973,7 @@ it('on a waiting sub-agent row with a run, clicking the waiting pill opens revie
   expect(
     container.querySelector('[data-testid="job-approval-dialog"]')?.getAttribute('data-job-id')
   ).toBe('a');
-  expect(getDefaultStore().get(subagentsPanelAtom)).toBeUndefined();
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toBeUndefined();
 
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-close-review]')?.click();
@@ -1986,10 +1985,11 @@ it('on a waiting sub-agent row with a run, clicking the waiting pill opens revie
   act(() => {
     openBtn?.click();
   });
-  expect(getDefaultStore().get(subagentsPanelAtom)).toEqual({
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toEqual({
     roomId: room.roomId,
     threadId: '$thread',
-    run: 'run-s1',
+    id: 'subagents',
+    request: 'run-s1',
   });
   expect(container.querySelector('[data-testid="job-approval-dialog"]')).toBeNull();
 });

@@ -184,7 +184,7 @@ test('enabled plugin destinations share the same panel and page as app navigatio
   });
 });
 
-test("the example plugin's side panel fills the room and folds to a tab, per room", async ({
+test("the example plugin's side panel fills the room and folds to a tab, per conversation", async ({
   browser,
 }, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
@@ -194,6 +194,7 @@ test("the example plugin's side panel fills the room and folds to a tab, per roo
     await checkPanelFrame(page, testInfo, room, {
       panel: panelLocator(page, 'plugin'),
       label: 'Example panel',
+      threadOwned: true,
     });
     await expect(page.getByText(`Example panel of ${room.roomId}`)).toBeVisible();
 
