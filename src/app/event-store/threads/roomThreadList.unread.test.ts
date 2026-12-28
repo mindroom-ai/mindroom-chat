@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   createClient,
   FeatureSupport,
   MatrixEvent,
@@ -7,7 +8,8 @@ import {
   Thread,
   type IEvent,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../../matrix/protocol/secretRequest';
 import {
   secretRequestEditContent,
@@ -37,9 +39,8 @@ const fixture = (wire: object = bundle, page = [title, reply]) => {
   mx.store.storeRoom(room);
   room.processListedThreadRoots([mx.getEventMapper()(structuredClone(raw))], true, [raw]);
   const thread = room.getThread(rootId)!;
-  const cardUnread = () =>
-    buildThreadRecord({ room, threadRootId: rootId, currentUserId: reader }).status.isUnread;
-  return { room, thread, cardUnread, fetchFn };
+  const record = () => buildThreadRecord({ room, threadRootId: rootId, currentUserId: reader });
+  return { room, thread, cardUnread: () => record().status.isUnread, record, fetchFn };
 };
 
 let support: FeatureSupport;
@@ -121,14 +122,48 @@ it('still returns a finish only present on a different merged-root reply', () =>
   expect(getFinishingEdit(unread, thread)?.getTs()).toBe(edit.origin_server_ts);
 });
 
-it('does not use a listed request that a newer root bundle has folded', () => {
+const syncEdit = (room: Room, edit: Partial<IEvent>) => {
+  const stop = keepSyncedEdits(room.client);
+  onTestFinished(() => {
+    room.client.emit(ClientEvent.DeleteRoom, room.roomId);
+    stop();
+  });
+  room.client.emit(ClientEvent.Event, new MatrixEvent({ ...edit, room_id: roomId }));
+};
+
+it.each(['root bundle', 'sync'])('does not use a listed request folded by %s', (source) => {
   const sender = '@mindroom_helper:example.org';
   const request = { [MINDROOM_SECRET_REQUEST_KEY]: secretRequestPayload() };
   const content = { ...reply.content, ...request, msgtype: 'm.notice' };
   const pending = { ...reply, sender, content, unsigned: {} };
-  const { thread, cardUnread } = fixture(bundledReply(pending));
-  const edit = { ...reply.unsigned['m.relations']['m.replace'], sender };
-  const saved = withEdit(pending, { ...edit, content: secretRequestEditContent(reply.event_id) });
-  thread.rootEvent!.setUnsigned(unsigned(bundledReply(saved)));
-  expect(cardUnread()).toBe(false);
+  const { room, thread, record } = fixture(bundledReply(pending));
+  const edit = {
+    ...reply.unsigned['m.relations']['m.replace'],
+    sender,
+    content: secretRequestEditContent(reply.event_id),
+  };
+  if (source === 'sync') syncEdit(room, edit);
+  else thread.rootEvent!.setUnsigned(unsigned(bundledReply(withEdit(pending, edit))));
+  const card = record();
+  expect(card.presentation.latestReplyPreviewText).toBeUndefined();
+  expect(card.status.isUnread).toBe(false);
+});
+
+it('does not use a detached plain reply superseded by a separately synced title edit', () => {
+  const { room, record } = fixture();
+  const edit = replacement(reply.event_id, title.content);
+  syncEdit(room, {
+    ...edit,
+    event_id: '$new-revision',
+    origin_server_ts: title.origin_server_ts + 2,
+  });
+  const card = record();
+  expect(card.presentation.latestReplyPreviewText).toBeUndefined();
+  expect(card.status.isUnread).toBe(false);
+});
+
+it('keeps a plain reply unread when the synced edit is already bundled', () => {
+  const { room, cardUnread } = fixture();
+  syncEdit(room, reply.unsigned['m.relations']['m.replace']);
+  expect(cardUnread()).toBe(true);
 });

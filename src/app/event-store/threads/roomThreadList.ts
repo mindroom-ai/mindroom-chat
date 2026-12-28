@@ -12,7 +12,7 @@ import {
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
 import { findReply } from '../../matrix/client/unopenedThreadEdits';
-import { isStreamedReply } from '../../matrix/client/syncedEdits';
+import { getSyncedEdit, isStreamedReply } from '../../matrix/client/syncedEdits';
 import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
@@ -45,6 +45,14 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
  */
 export const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
   isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
+
+const isOrdinaryBundleReply = (reply: MatrixEvent, thread: Thread): boolean =>
+  reply.getType() === 'm.room.message' &&
+  reply.getOriginalContent().msgtype === 'm.text' &&
+  reply.getContent().msgtype === 'm.text' &&
+  isUnreadWorthyReply(reply, thread.room) &&
+  !isStreamedReply(reply) &&
+  !getFinishingEdit(reply, thread);
 
 const extraReplies = (thread: Thread) => [
   thread.replyToEvent,
@@ -133,16 +141,19 @@ export const getUnreadThreadReply = (
     Number.isSafeInteger(bundle.count) &&
     bundle.count > 0 &&
     isThreadSummaryContent(bundle.latest_event?.content ?? {}) &&
-    isUnreadWorthyReply(preview, thread.room) &&
     !findReply(thread, id)
   ) {
     const wire = getBundledThreadPreviews(thread.room, thread.rootEvent, { bundle }).reply;
+    // A different synced edit can hide the preview; leave revision selection to presentation.
+    const synced = getSyncedEdit(id, thread.room.client);
+    const shownId = preview.replacingEvent()?.getId();
     if (
       wire?.getId() === id &&
       wire.getSender() === preview.getSender() &&
       wire.getTs() === preview.getTs() &&
-      wire.getType() === preview.getType() &&
-      [preview, wire].every((reply) => !isStreamedReply(reply) && !getFinishingEdit(reply, thread))
+      (!synced || (shownId && synced.getId() === shownId)) &&
+      isOrdinaryBundleReply(preview, thread) &&
+      isOrdinaryBundleReply(wire, thread)
     )
       latest = preview;
   }
