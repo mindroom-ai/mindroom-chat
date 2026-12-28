@@ -1157,16 +1157,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
   const { history } = session.snapshot;
+  const hasSyncGap =
+    history.cacheCoverage?.hasSyncGap === true && !history.backwardBoundaryConfirmed;
   const unreadAtOpen = useThreadUnreadAtOpen({
     viewKey: findScopeKey,
     room,
     threadId,
     thread: threadState.thread,
     viewerId: forkAt || isLocalEchoEventId(threadId) ? undefined : viewerId,
-    hasTail:
+    tail:
       !threadState.canPaginateThreadFront &&
-      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed) &&
-      (threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
+      (hasSyncGap
+        ? threadTailLoaded && 'sdk'
+        : threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
     hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
     ownEvents: ownThreadEvents,
     replies: ownReplies,

@@ -82,7 +82,6 @@ export const useThreadPagination = (
           ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
           : undefined;
         let paginatedWindow: typeof first;
-        let reachedLoadedHistory = false;
         const serverCursor = first?.getPaginationToken(Direction.Backward);
         // After a failed open only a verified cursor can bypass cached pages.
         let networkError: Error | null = null;
@@ -118,20 +117,17 @@ export const useThreadPagination = (
             paginatedWindow = live;
             pageStart = linked[0]!;
             // Accepted SDK work remains durable even if navigation changed ownership.
-            const events = getThreadTimelineEvents(thread);
             persistThreadEventCache(
               lease.threadId,
-              events,
+              getThreadTimelineEvents(thread),
               thread.rootEvent,
               readSdkBackwardToken(thread, pageStart, true)
             );
             if (!stillCurrent()) return false;
-            const serverAnchor = getEarliestLoadedReplyAnchor(events, lease.threadId);
-            reachedLoadedHistory =
-              !!renderedAnchor &&
-              !!serverAnchor &&
-              (serverAnchor.ts < renderedAnchor.ts ||
-                events.some((event) => event.getId() === renderedAnchor.eventId));
+            const serverAnchor = getEarliestLoadedReplyAnchor(
+              getThreadTimelineEvents(thread),
+              lease.threadId
+            );
             if (
               singlePage ||
               !renderedAnchor ||
@@ -212,7 +208,6 @@ export const useThreadPagination = (
         const committed = session.commitPage(lease, {
           kind: 'back-network',
           confirmedBackwardStart: token === null ? confirmBackwardStart(backwardStart) : undefined,
-          ...(reachedLoadedHistory && token !== undefined && { reachedLoadedHistory }),
         });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;

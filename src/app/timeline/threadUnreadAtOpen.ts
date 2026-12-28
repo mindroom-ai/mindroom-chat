@@ -4,6 +4,8 @@ import { isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
+import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { captureThreadReceipts } from '../matrix/threadReceiptSnapshot';
 import { useViewScopedState } from './roomTimelineViewScope';
@@ -19,7 +21,7 @@ export const useThreadUnreadAtOpen = (options: {
   threadId: string;
   thread: Thread | null;
   viewerId: string | undefined;
-  hasTail: boolean;
+  tail: boolean | 'sdk';
   hasOlder: boolean;
   ownEvents: readonly MatrixEvent[];
   replies: readonly MatrixEvent[];
@@ -27,7 +29,7 @@ export const useThreadUnreadAtOpen = (options: {
   isHidden: (event: MatrixEvent, id: string) => boolean;
   isClosedTurnRow?: (id: string) => boolean;
 }): ThreadUnreadAtOpen | undefined => {
-  const { viewKey, room, threadId, thread, viewerId, hasTail, hasOlder } = options;
+  const { viewKey, room, threadId, thread, viewerId, tail, hasOlder } = options;
   const { ownEvents, replies, revision, isHidden, isClosedTurnRow } = options;
   const [opening, setOpening] = useViewScopedState(viewKey, () => {
     if (!viewerId) return undefined;
@@ -64,10 +66,15 @@ export const useThreadUnreadAtOpen = (options: {
       captured: receipts,
     });
     const canResolve =
-      hasTail &&
-      replies.length > 0 &&
-      receipts.threaded.every((id) => boundary.readPositions.has(id));
-    let covered = !hasOlder;
+      tail && replies.length > 0 && receipts.threaded.every((id) => boundary.readPositions.has(id));
+    const liveIds =
+      tail === 'sdk' &&
+      new Set(
+        (thread && hasLoadedFirstThreadPage(thread) ? getThreadTimelineEvents(thread) : []).map(
+          (event) => event.getId()
+        )
+      );
+    let covered = !liveIds && !hasOlder;
     let candidateId: string | undefined;
     let foldedUnread = false;
     const finishes = new Map(opening.finishes);
@@ -80,7 +87,8 @@ export const useThreadUnreadAtOpen = (options: {
       if (!id || !confirmed(row)) continue;
       const ts = row.getTs();
       // A partial window proves coverage once its contiguous tail reaches the receipt.
-      covered ||= ts <= (boundary.readUpToTs ?? -Infinity);
+      const inSlice = !liveIds || liveIds.has(id);
+      covered ||= inSlice && ts <= (boundary.readUpToTs ?? -Infinity);
       const atOpen = ts <= throughTs;
       if (!atOpen && !foldedUnread) continue;
       if (row.getSender() === viewerId || !isUnreadWorthyReply(row, room)) continue;
@@ -89,14 +97,14 @@ export const useThreadUnreadAtOpen = (options: {
         : undefined;
       if (finish) finishes.set(id, finish);
       else finishes.delete(id);
-      if (!canResolve || candidateId || isHidden(row, id)) continue;
+      if (!inSlice || !canResolve || candidateId || isHidden(row, id)) continue;
       if (!isAfterThreadReceipt(boundary, row, finish)) continue;
       // Only a closed turn can hand opening unread off to a reply that arrived later.
       if (isClosedTurnRow?.(id)) foldedUnread = true;
       else candidateId = id;
     }
     return { candidateId, covered: canResolve && covered, finishes };
-  }, [opening, thread, hasTail, hasOlder, ownEvents, replies, revision, isHidden, isClosedTurnRow]);
+  }, [opening, thread, tail, hasOlder, ownEvents, replies, revision, isHidden, isClosedTurnRow]);
   useLayoutEffect(() => {
     // Keep opening finishes after the SDK replaces or evicts their edit, not the divider row ID.
     if (opening && evidence) opening.finishes = evidence.finishes;

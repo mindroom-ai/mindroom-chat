@@ -361,16 +361,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             page.kind === 'back-network' && current.failedBackward
               ? recoverFailedBackwardState(current, hasForwardGap)
               : { ...current, timelineRevision: current.timelineRevision + 1 };
-          const joinedTail =
-            page.kind === 'back-network' && !hasForwardGap && page.reachedLoadedHistory;
           return {
             ...next,
-            // Retrying can bridge the cache gap without exhausting older server history.
-            ...(joinedTail &&
-              current.cacheCoverage?.hasSyncGap && {
-                cacheCoverage: { ...current.cacheCoverage, hasSyncGap: false },
-                tailLoaded: true,
-              }),
             unbackedBackwardGap: page.kind === 'back-cache' && page.unbackedBackwardGap,
             hasOlderCachedPages:
               page.kind === 'back-cache' ? page.hasOlderCachedPages : next.hasOlderCachedPages,

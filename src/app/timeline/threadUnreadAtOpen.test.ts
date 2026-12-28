@@ -49,7 +49,13 @@ const finish = (id: string, ts: number) =>
   });
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
-type Rows = { rows: MatrixEvent[]; hasOlder: boolean; revision: string; hasTail?: boolean };
+type Rows = {
+  rows: MatrixEvent[];
+  hasOlder: boolean;
+  revision: string;
+  hasTail?: boolean;
+  hasSyncGap?: boolean;
+};
 
 const fixture = (withThread = true) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
@@ -74,14 +80,14 @@ const fixture = (withThread = true) => {
         },
       })
     );
-  const useOpening = ({ rows, hasOlder, revision, hasTail = true }: Rows) =>
+  const useOpening = ({ rows, hasOlder, revision, hasTail = true, hasSyncGap = false }: Rows) =>
     useThreadUnreadAtOpen({
       room,
       threadId: rootId,
       thread,
       viewerId: viewer,
       viewKey: rootId,
-      hasTail,
+      tail: hasTail && (hasSyncGap ? 'sdk' : true),
       ownEvents: rows,
       replies: getThreadReplyEventsForRoot(rows, rootId),
       hasOlder,
@@ -191,6 +197,46 @@ it('sends Jump to the newly covered divider after a page, without rereading the 
   expect(result.current.unread?.candidateId).toBeUndefined();
   rerender(loaded);
   expect(result.current.jump.shown).toBe(false);
+});
+
+it('covers opening unread when the live page reaches the receipt, despite a late cache gap', () => {
+  const { client, thread, read, render } = fixture();
+  vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
+  const oldestCache = message('$oldest-cache', 2);
+  const atOpen = message('$gap-read', 10);
+  const cacheOnly = message('$cache-only', 11);
+  const first = message('$gap-first', 20);
+  const latest = message('$gap-tail', 40);
+  assert(thread);
+  const { timelineSet, liveTimeline } = thread;
+  const addPage = (events: MatrixEvent[], token: string) => {
+    timelineSet.addEventsToTimeline(events, true, false, liveTimeline, token);
+  };
+  addPage([latest, first], 'before-first');
+  thread.initialEventsFetched = false;
+  read('$gap-read', 12);
+  const { result, rerender } = render([first, latest]);
+  expect(result.current?.covered).toBe(false);
+
+  // A late cache result adds disconnected history, including the receipt target.
+  const gappy = {
+    rows: [oldestCache, atOpen, cacheOnly, first, latest],
+    hasOlder: true,
+    hasSyncGap: true,
+    revision: '1',
+  };
+  rerender(gappy);
+  expect(result.current).toMatchObject({ candidateId: undefined, covered: false });
+  thread.initialEventsFetched = true;
+  rerender({ ...gappy, hasTail: false, revision: '2' });
+  expect(result.current).toMatchObject({ candidateId: undefined, covered: false });
+  rerender({ ...gappy, revision: '3' });
+  expect(result.current).toMatchObject({ candidateId: '$gap-first', covered: false });
+
+  // Retry reaches the opening read, not the oldest cached row or the root.
+  addPage([atOpen], 'before-read');
+  rerender({ ...gappy, revision: '4' });
+  expect(result.current).toMatchObject({ candidateId: '$gap-first', covered: true });
 });
 
 it.each(['threaded', 'unthreaded'] as const)(

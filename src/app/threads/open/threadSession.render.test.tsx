@@ -198,7 +198,6 @@ const mountThreadSession = async ({
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
   let firstTargetIndex: number | undefined | null = null;
-  let paginateOnePage: () => Promise<boolean>;
   function Harness({ threadId, eventId }: { threadId: string; eventId?: string }) {
     const { route, session, timeline, runtime } = useRenderedThreadSession({
       mx,
@@ -222,7 +221,6 @@ const mountThreadSession = async ({
       viewport: { onAccepted: () => {}, waitForQuiescence: async () => undefined },
     });
     paginateBack = pagination.paginateBack;
-    paginateOnePage = pagination.paginateBackForFind;
     const showOlder = showThreadLoadOlderMessages({
       token: timeline.threadBackwardPaginationToken,
       history: session.snapshot.history,
@@ -310,7 +308,6 @@ const mountThreadSession = async ({
     canRetryLoad: () => renderer.root.findByType('div').props['data-retryable-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
     paginateBack: () => paginateBack(),
-    paginateOnePage: () => paginateOnePage(),
     switchTo: (threadId: string, targetId = eventId) =>
       act(() => renderer.update(<Harness threadId={threadId} eventId={targetId} />)),
     unmount: rendererCleanup.track(renderer),
@@ -2163,47 +2160,6 @@ describe('the first paint of a thread', () => {
       expect(view.showsOlder()).toBe(true);
       await act(async () => answer());
       await vi.waitFor(() => expect(view.syncGap()).toBe(false));
-    } finally {
-      release();
-    }
-  });
-
-  it('joins the cached tail on retry before reaching the root', async () => {
-    const { mx, room, finishSidecar } = setup('sdk');
-    const thread = room.getThread('$root')!;
-    thread.serverThreadSummary = undefined;
-    const cached = threadMessage(room.roomId, '$old', 1.5, { threadId: '$root', body: 'Old' });
-    const between = threadMessage(room.roomId, '$between', 1.75, { threadId: '$root' });
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-      events: [cached],
-      cachedPage: { events: [cached.event], hasMoreBefore: true, tailLoaded: true },
-    } as unknown as Awaited<ReturnType<typeof loadThreadCachedSnapshot>>);
-    const paginate = vi
-      .spyOn(mx, 'paginateEventTimeline')
-      .mockRejectedValueOnce(new Error('Offline'));
-    const release = holdUnsavedRoomCacheGap(sessionFor(mx), room.roomId);
-    try {
-      const view = await mountThreadSession({ mx, room });
-      finishSidecar();
-      expect(view.openSettled()).toBe(true);
-      expect(view.syncGap()).toBe(true);
-
-      const addPage = (event: MatrixEvent, token: string) =>
-        paginate.mockImplementationOnce(async (timeline) => {
-          thread.timelineSet.addEventsToTimeline([event], true, false, timeline, token);
-          return true;
-        });
-      addPage(between, 'next');
-      await act(async () => expect(await view.paginateOnePage()).toBe(true));
-      expect(view.syncGap()).toBe(true);
-
-      addPage(cached, 'older-still');
-      await act(async () => expect(await view.paginateOnePage()).toBe(true));
-      expect(view.syncGap()).toBe(false);
-      expect(view.tailLoaded()).toBe(true);
-      expect(view.backwardBoundaryConfirmed()).toBe(false);
-      expect(view.showsOlder()).toBe(true);
-      expect(view.backwardToken()).toBe('older-still');
     } finally {
       release();
     }
