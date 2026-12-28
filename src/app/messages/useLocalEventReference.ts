@@ -52,6 +52,8 @@ export function useLocalEventReference(
       if (withThreadLabel) {
         room.on(RoomStateEvent.Update, refresh);
         room.on(ThreadEvent.New, onThread);
+        room.on(ThreadEvent.Update, onThread);
+        room.on(ThreadEvent.Delete, onThread);
       }
     }
     return () => {
@@ -66,6 +68,8 @@ export function useLocalEventReference(
         if (withThreadLabel) {
           room.removeListener(RoomStateEvent.Update, refresh);
           room.removeListener(ThreadEvent.New, onThread);
+          room.removeListener(ThreadEvent.Update, onThread);
+          room.removeListener(ThreadEvent.Delete, onThread);
         }
       }
     };

@@ -9,6 +9,8 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
+import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { getMatrixToRoom, getMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { renderTextWithLatex } from './react-custom-html-parser';
 
@@ -81,9 +83,11 @@ const renderProse = (
   roomId = SOURCE,
   { client }: Pick<ReturnType<typeof rooms>, 'client'> = rooms()
 ) => {
-  const { container } = render(renderTextWithLatex(text, { matrixReferences: { client, roomId } }));
+  const { container, unmount } = render(
+    renderTextWithLatex(text, { matrixReferences: { client, roomId } })
+  );
   const links = [...container.querySelectorAll('a')];
-  return { container, links, hrefs: links.map((link) => link.getAttribute('href')) };
+  return { container, links, unmount, hrefs: links.map((link) => link.getAttribute('href')) };
 };
 
 afterEach(cleanup);
@@ -248,6 +252,33 @@ describe('raw Matrix references in prose', () => {
     expect(hrefs()).toEqual([getMatrixToRoom(TARGET), getMatrixToRoomEvent(TARGET, MESSAGE)]);
     act(() => room.updateMyMembership(KnownMembership.Leave));
     expect(container.textContent).toBe(raw);
+  });
+
+  it('restores the raw pair when a rootless thread adopts a redacted root', () => {
+    const fixture = rooms();
+    const { target } = fixture;
+    const thread = target.createThread(HISTORICAL, undefined, [], false, true);
+    expect(thread.rootEvent).toBeUndefined();
+    const listenerCounts = () =>
+      [ThreadEvent.New, ThreadEvent.Update, ThreadEvent.Delete].map((event) =>
+        target.listenerCount(event)
+      );
+    const baseline = listenerCounts();
+    const raw = `${HISTORICAL} (room ${TARGET})`;
+    const { container, hrefs, unmount } = renderProse(raw, SOURCE, fixture);
+    expect(hrefs).toEqual([getMatrixToRoomEvent(TARGET, HISTORICAL)]);
+    const root = new MatrixEvent({
+      event_id: HISTORICAL,
+      room_id: TARGET,
+      type: 'm.room.message',
+      unsigned: { redacted_because: { type: 'm.room.redaction', redacts: HISTORICAL } },
+    });
+    act(() => adoptCachedThreadRoot(target, root));
+    expect(thread.rootEvent).toBe(root);
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.textContent).toBe(raw);
+    unmount();
+    expect(listenerCounts()).toEqual(baseline);
   });
 
   it.each(['...', '\u2026', '\u2013then', '\u2014then'])(
