@@ -496,6 +496,7 @@ const checkBareOpen = async (
 
   const receipts = trackReads(page)(rootId);
   const box = scrollBox(page);
+  const divider = box.getByRole('separator', { name: 'New Messages' });
   const reply = box.locator(`[data-message-id="${replyId}"]`);
   await card.click();
   await expect(reply).toBeVisible({ timeout: 30_000 });
@@ -506,7 +507,7 @@ const checkBareOpen = async (
       })
       .toBeLessThanOrEqual(LANDED_PX);
     expect(await gapToLatest(box)).toBeGreaterThan(200);
-    await expect(box.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    await expect(divider).toHaveCount(1);
     const jumpToLatest = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     await expect(jumpToLatest).toBeVisible();
     await settlePaint(page);
@@ -525,6 +526,7 @@ const checkBareOpen = async (
     await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
     await card.click();
     await expect(reply).toBeVisible();
+    await expect(divider).toHaveCount(0);
   }
   await expect
     .poll(() => gapToLatest(box), { message: 'opens at Latest' })

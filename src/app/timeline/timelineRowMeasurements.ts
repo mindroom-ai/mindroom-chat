@@ -17,6 +17,7 @@ const EMPTY_SNAPSHOT = {
   hiddenIds: EMPTY_HIDDEN,
   turnBreaks: EMPTY_BREAKS,
   pluginAnchors: EMPTY_ANCHORS,
+  threadUnreadId: undefined as string | undefined,
 };
 
 export type TimelineRowMeasurementResetOptions = {
@@ -27,6 +28,7 @@ export type TimelineRowMeasurementResetOptions = {
   hiddenIds: ReadonlySet<string>;
   turnBreaks?: ThreadTurnFoldView['breaks'];
   pluginAnchors?: PluginMessageGroupPlan['byAnchor'];
+  threadUnreadId?: string;
 };
 
 /**
@@ -43,17 +45,19 @@ export const useTimelineRowMeasurementResets = ({
   hiddenIds,
   turnBreaks = EMPTY_BREAKS,
   pluginAnchors = EMPTY_ANCHORS,
+  threadUnreadId,
 }: TimelineRowMeasurementResetOptions): void => {
   const estimateRef = useLatestRef(estimate);
   const previousRef = useRef(EMPTY_SNAPSHOT);
 
   useLayoutEffect(() => {
     const prev = previousRef.current;
-    previousRef.current = { hiddenIds, turnBreaks, pluginAnchors };
+    previousRef.current = { hiddenIds, turnBreaks, pluginAnchors, threadUnreadId };
 
     const checkHidden = hiddenIds.size > 0 || prev.hiddenIds.size > 0;
     const checkBreaks = turnBreaks.size > 0 || prev.turnBreaks.size > 0;
     const checkAnchors = pluginAnchors.size > 0 || prev.pluginAnchors.size > 0;
+    const checkUnread = threadUnreadId !== prev.threadUnreadId;
 
     // Preserve visibility-first ordering: apply hidden/revealed transitions across all rows before
     // offscreen turn-break and plugin-anchor resets.
@@ -67,7 +71,7 @@ export const useTimelineRowMeasurementResets = ({
       });
     }
 
-    if (checkBreaks || checkAnchors) {
+    if (checkBreaks || checkAnchors || checkUnread) {
       events.forEach((event, index) => {
         const id = event.getId();
         if (!id || hiddenIds.has(id) || prev.hiddenIds.has(id)) return;
@@ -78,11 +82,24 @@ export const useTimelineRowMeasurementResets = ({
           prevAnchor?.contentKey !== currAnchor?.contentKey ||
           prevAnchor?.Component !== currAnchor?.Component;
         // A row unmounted in this commit can still be in the cache, detached.
-        if ((breakChanged || anchorChanged) && !virtualizer.elementsCache.get(id)?.isConnected) {
+        const unreadChanged = checkUnread && (id === threadUnreadId || id === prev.threadUnreadId);
+        if (
+          (breakChanged || anchorChanged || unreadChanged) &&
+          !virtualizer.elementsCache.get(id)?.isConnected
+        ) {
           const itemIndex = index + indexOffset;
           virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
         }
       });
     }
-  }, [virtualizer, events, hiddenIds, turnBreaks, pluginAnchors, indexOffset, estimateRef]);
+  }, [
+    virtualizer,
+    events,
+    hiddenIds,
+    turnBreaks,
+    pluginAnchors,
+    threadUnreadId,
+    indexOffset,
+    estimateRef,
+  ]);
 };

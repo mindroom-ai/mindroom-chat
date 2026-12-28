@@ -94,7 +94,10 @@ import {
   isTimelineAtLiveEnd,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
-import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
+import {
+  isConfirmedMatrixEventId,
+  isLocalEchoEventId,
+} from '../event-store/threads/threadRouteUtils';
 import {
   eventBelongsToThread,
   getKnownThreadReplyCount,
@@ -109,7 +112,7 @@ import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentSchedul
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { UnreadActions } from './roomTimelineUnread';
-import { useThreadJumpToUnread } from './threadJumpToUnread';
+import { useThreadJumpToUnread, useThreadUnreadVisit } from './threadJumpToUnread';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
@@ -213,7 +216,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const env = useTimelineEnvironment();
   const { mx, alive, engine, sessionId, phone, navigateRoomThread, ignoredUsersSet, settings } =
     env;
-  const findScopeKey = `${viewKey}|${forkAt ?? ''}`;
+  const threadViewKey = `${viewKey}|${forkAt ?? ''}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
@@ -327,7 +330,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
   const [findResultId, setFindResultId] = useViewScopedState<string | undefined>(
-    findScopeKey,
+    threadViewKey,
     () => undefined
   );
   const [atBottom, setAtBottom] = useState(true);
@@ -1140,6 +1143,36 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [threadHiddenIds, hiddenCanvasIds]
   );
 
+  const isOpeningRowHidden = useCallback(
+    (event: MatrixEvent, id = event.getId() ?? '') =>
+      rowHiddenIds.has(id) ||
+      closedBreakKeys.has(id) ||
+      ignoredUsersSet.has(event.getSender() ?? '') ||
+      isHiddenBeforeTurnFolds(event) ||
+      isTurnQuietMarker(event),
+    [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+  );
+  const { history } = session.snapshot;
+  const unread = useThreadUnreadVisit({
+    viewKey: threadViewKey,
+    room,
+    threadId,
+    thread: threadState.thread,
+    viewerId,
+    enabled: !forkAt && isConfirmedMatrixEventId(threadId),
+    hasContiguousTail:
+      threadTailLoaded &&
+      !threadState.canPaginateThreadFront &&
+      !session.snapshot.open.firstPaintHeld &&
+      !history.loadError &&
+      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed),
+    replies: ownReplies,
+    revision: dataRevision + session.snapshot.timelineRevision,
+    isHidden: isOpeningRowHidden,
+    hasOlder: showThreadLoadOlder,
+  });
+  const { dividerId: threadUnreadId } = unread;
+
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
   const { heldFraming, reportHeldFraming } = useHeldInlineCanvasFraming();
@@ -1207,6 +1240,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
+      threadUnreadId,
       continuesAfterMetadata,
       turnFolds: turnFolds.view,
       silentRuns,
@@ -1235,6 +1269,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pasteAttachments,
     readingLayout,
     threadLoadOlderAt,
+    threadUnreadId,
     rowDataRevision,
     timelineSetForRow,
     showToolCalls,
@@ -1296,6 +1331,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     hiddenIds: rowHiddenIds,
     turnBreaks: turnFolds.view.breaks,
     pluginAnchors: pluginGroups?.byAnchor,
+    threadUnreadId,
   });
 
   const { scrollToElement, scrollThreadEventIntoView, cancelRowJump } = useTimelineRowJumps({
@@ -1365,15 +1401,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
-  const isOpeningRowHidden = useCallback(
-    (event: MatrixEvent, id = event.getId() ?? '') =>
-      rowHiddenIds.has(id) ||
-      closedBreakKeys.has(id) ||
-      ignoredUsersSet.has(event.getSender() ?? '') ||
-      isHiddenBeforeTurnFolds(event) ||
-      isTurnQuietMarker(event),
-    [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
-  );
   const renderedRows = threadEvents.length;
   useLayoutEffect(() => {
     if (renderedRows) renderTrace?.('render', null, { eventCount: renderedRows });
@@ -1382,6 +1409,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
+    readyToReveal: !unread.awaitingDivider || session.snapshot.open.settled,
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1588,7 +1616,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     voiceTranscripts.byVoiceId,
   ]);
   const find = useTimelineFind({
-    scopeKey: findScopeKey,
+    scopeKey: threadViewKey,
     findEnabled: props.findEnabled,
     paneRef: props.findPaneRef,
     priority: props.findPanePriority ?? 1,
@@ -1625,20 +1653,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const unreadJump = useThreadJumpToUnread({
     visit: `${visit}|${viewMode}`,
-    room,
     threadId,
-    thread: threadState.thread,
-    viewerId,
     bare: visitOpensAtLatest && !forkAt,
-    ready: !hideOpeningThreadRows && threadTailLoaded,
+    ready: !hideOpeningThreadRows && threadTailLoaded && !!threadState.thread && !!viewerId,
     findOpen: find.open,
-    replies: ownReplies,
-    revision: dataRevision + session.snapshot.timelineRevision,
-    isHidden: isOpeningRowHidden,
+    unread,
     scrollElement,
     range: virtualizer.range,
     indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
-    hasOlder: showThreadLoadOlder,
     loadOlder: threadPagination.paginateBackForFind,
     targets: session.targets,
   });
@@ -1869,6 +1891,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadId,
         threadEvents,
         threadLoadOlderAt,
+        threadUnreadId,
         continuesAfterMetadata,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine

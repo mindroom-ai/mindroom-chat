@@ -196,6 +196,7 @@ type FoldOptions = {
   /** Position of a row's event in the loaded timeline, for the unread divider. */
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
+  threadUnreadId?: string;
   /** A row that starts a group whatever is above it: a fork's first own row, under its divider. */
   groupStartIndex?: number;
   /**
@@ -259,6 +260,7 @@ export const foldTimelineRowContexts = ({
   resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
+  threadUnreadId,
   groupStartIndex,
   isQuietMarker: readsAsQuietMarker = () => false,
   joinsQuietRun = () => true,
@@ -429,11 +431,12 @@ export const foldTimelineRowContexts = ({
           (row.joinsPrevious && !!continuesAfterMetadata?.(index, event)));
       const unreadDivider =
         hasRow &&
-        shouldRenderUnreadDividerAt({
-          readUptoAbsoluteIndex,
-          eventAbsoluteIndex: absoluteIndex,
-          prevRenderedEventAbsoluteIndex: lastRowAbsoluteIndex,
-        });
+        (event.getId() === threadUnreadId ||
+          shouldRenderUnreadDividerAt({
+            readUptoAbsoluteIndex,
+            eventAbsoluteIndex: absoluteIndex,
+            prevRenderedEventAbsoluteIndex: lastRowAbsoluteIndex,
+          }));
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,
         inPlaceReplyEventId: hasRow

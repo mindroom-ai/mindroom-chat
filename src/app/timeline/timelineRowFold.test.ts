@@ -84,6 +84,28 @@ describe('foldTimelineRowContexts', () => {
     ]);
   });
 
+  it('repeats the author at the thread divider across virtual windows', () => {
+    const events = ['$read', '$unread', '$next'].map((id, minute) =>
+      toEvent({ id, sender: '@maya:x', type: 'm.room.message', minute })
+    );
+    const foldWindow = (indexes: number[]) =>
+      foldMountedTimelineRowContexts({
+        indexes,
+        getEvent: (index) => events[index],
+        isSkipped: () => false,
+        threadUnreadId: '$unread',
+      });
+    for (const indexes of [
+      [0, 1, 2],
+      [1, 2],
+    ]) {
+      const contexts = foldWindow(indexes);
+      expect(contexts.get(1)).toMatchObject({ unreadDivider: true, collapse: false });
+      expect(contexts.get(2)).toMatchObject({ unreadDivider: false, collapse: true });
+    }
+    expect(foldWindow([2]).get(2)).toMatchObject({ unreadDivider: false, collapse: true });
+  });
+
   it('keeps an agent reply, its approval card and its summary notice under one author line', () => {
     expect(
       fold([

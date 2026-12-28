@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { isReplyUnread, isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
@@ -32,36 +33,74 @@ export const findFirstThreadUnread = (
   rows.find(
     (row) =>
       row.threadRootId === thread.id &&
+      isConfirmedMatrixEventId(row.getId()) &&
       isUnreadWorthyReply(row, thread.room) &&
       !isHidden(row) &&
       isReplyUnread(thread, viewerId, row, boundary)
   );
 
-export const useThreadJumpToUnread = (options: {
-  visit: string;
+export const useThreadUnreadVisit = (options: {
+  viewKey: string;
   room: Room;
   threadId: string;
   thread: Thread | null | undefined;
   viewerId: string | undefined;
-  bare: boolean;
-  ready: boolean;
-  findOpen: boolean;
+  enabled: boolean;
+  hasContiguousTail: boolean;
   replies: readonly MatrixEvent[];
   revision: number;
   isHidden: (event: MatrixEvent) => boolean;
+  hasOlder: boolean;
+}) => {
+  const { viewKey, thread, viewerId, enabled, hasContiguousTail, replies, revision, isHidden } =
+    options;
+  const [boundary] = useViewScopedState(viewKey, () =>
+    enabled && viewerId ? snapshotUnreadBoundary(options, viewerId) : undefined
+  );
+  const { hasOlder } = options;
+  const { unreadId, covered } = useMemo(() => {
+    void revision; // Finishing edits can arrive without changing the reply array.
+    const ts = boundary?.readUpToTs;
+    return {
+      unreadId:
+        boundary && thread && viewerId
+          ? (findFirstThreadUnread(replies, thread, viewerId, boundary, isHidden)?.getId() ?? '')
+          : '',
+      covered: !hasOlder || (ts !== undefined && replies.some((row) => row.getTs() <= ts)),
+    };
+  }, [boundary, thread, viewerId, replies, revision, isHidden, hasOlder]);
+  // A covered opening with no unread reply resolves to the empty ID, not a future live reply.
+  const [heldId, setHeldId] = useViewScopedState<string | undefined>(viewKey, () => undefined);
+  const resolvedId =
+    heldId ?? (boundary && thread && hasContiguousTail && covered ? unreadId : undefined);
+  useLayoutEffect(() => {
+    if (heldId === undefined && resolvedId !== undefined) setHeldId(resolvedId);
+  }, [heldId, resolvedId, setHeldId]);
+  return {
+    unreadId,
+    covered,
+    dividerId: resolvedId || undefined,
+    awaitingDivider: !!boundary && resolvedId === undefined && covered,
+  };
+};
+
+export const useThreadJumpToUnread = (options: {
+  visit: string;
+  threadId: string;
+  bare: boolean;
+  ready: boolean;
+  findOpen: boolean;
+  unread: ReturnType<typeof useThreadUnreadVisit>;
   scrollElement: HTMLElement | null;
   range: { startIndex: number; endIndex: number } | null;
   indexOf: (id: string) => number;
-  hasOlder: boolean;
   loadOlder: () => Promise<boolean>;
   targets: ThreadTargetCommands;
 }) => {
-  const { visit, threadId, thread, viewerId, bare, scrollElement, range } = options;
-  const { replies, isHidden, hasOlder, ready, findOpen, revision } = options;
-  const [marker] = useViewScopedState(visit, () => {
-    const boundary = bare && viewerId ? snapshotUnreadBoundary(options, viewerId) : undefined;
-    return boundary && { boundary, unreadId: '', covered: false, dismissed: false, jumping: false };
-  });
+  const { visit, threadId, bare, scrollElement, range, ready, findOpen, unread } = options;
+  const [marker] = useViewScopedState(visit, () =>
+    bare ? { unreadId: '', covered: false, dismissed: false, jumping: false } : undefined
+  );
   const [shown, setShown] = useState<typeof marker>();
   const latest = useLatestRef({ ...options, marker });
   const dismiss = useCallback(() => {
@@ -88,13 +127,11 @@ export const useThreadJumpToUnread = (options: {
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [marker, scrollElement, refresh]);
   useLayoutEffect(() => {
-    if (!marker || marker.dismissed || !ready || !thread || !viewerId) return;
-    const ts = marker.boundary.readUpToTs;
-    marker.covered = !hasOlder || (ts !== undefined && replies.some((row) => row.getTs() <= ts));
-    const reply = findFirstThreadUnread(replies, thread, viewerId, marker.boundary, isHidden);
-    marker.unreadId = reply?.getId() ?? '';
+    if (!marker || marker.dismissed || !ready) return;
+    marker.covered = unread.covered;
+    marker.unreadId = unread.unreadId;
     if (!marker.unreadId && !marker.jumping) return dismiss();
-  }, [marker, ready, thread, viewerId, replies, isHidden, hasOlder, dismiss, revision]);
+  }, [marker, ready, unread.covered, unread.unreadId, dismiss]);
   useLayoutEffect(() => refresh.current());
 
   const jump = async () => {

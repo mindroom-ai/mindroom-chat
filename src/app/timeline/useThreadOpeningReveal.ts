@@ -14,6 +14,8 @@ type ThreadOpeningRevealOptions = {
   trace?: ThreadViewportTrace;
   /** Whether the open thread opens at its newest reply (no target event). */
   opensAtLatest: boolean;
+  /** An opening annotation whose size must be in the list before placing the rows. */
+  readyToReveal?: boolean;
   /** The rows of the thread's virtual list. */
   rows: readonly MatrixEvent[];
   /** Leading non-event virtual items before the thread's rows. */
@@ -45,6 +47,7 @@ export const useThreadOpeningReveal = ({
   viewKey,
   trace,
   opensAtLatest,
+  readyToReveal = true,
   rows,
   indexOffset = 0,
   scrollRef,
@@ -85,7 +88,7 @@ export const useThreadOpeningReveal = ({
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
     const tookOver = readerTookOver();
-    if (atEnd || tookOver) {
+    if ((atEnd && readyToReveal) || tookOver) {
       didReveal.current.value = true;
       reportReveal.current(viewKey, false, atEnd);
       if (atEnd && !tookOver) beforeRevealRef.current?.();
@@ -94,6 +97,7 @@ export const useThreadOpeningReveal = ({
   }, [
     viewKey,
     revealed,
+    readyToReveal,
     rows.length,
     lastTileIndex,
     indexOffset,
