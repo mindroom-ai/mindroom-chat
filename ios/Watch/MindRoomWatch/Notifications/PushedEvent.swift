@@ -63,14 +63,7 @@ enum PushedEvent {
         guard !ApprovalCard.isApprovalEvent(event) else { return nil }
         // The message as its sender's newest edit that can be read says it.
         let sender = event["sender"] as? String
-        let latestEdit = jsons.dropFirst().compactMap(parse)
-            .filter { edit in
-                let relation = (edit["content"] as? [String: Any])?["m.relates_to"] as? [String: Any]
-                return relation?["rel_type"] as? String == "m.replace" && relation?["event_id"] as? String == eventId
-                    && edit["sender"] as? String == sender && (edit["content"] as? [String: Any])?["m.new_content"] != nil
-            }
-            .max { ($0["origin_server_ts"] as? Int ?? 0) < ($1["origin_server_ts"] as? Int ?? 0) }
-        let content = (latestEdit?["content"] as? [String: Any])?["m.new_content"] as? [String: Any] ?? event["content"] as? [String: Any] ?? [:]
+        let content = ThreadSnapshot.pushedMessageContent(event, related: jsons.dropFirst().compactMap(parse))
         let text = content["msgtype"] as? String == "m.audio"
             ? AudioCaption.of(content) ?? String(localized: "Voice message")
             : PlainText.of(markdown: content["body"] as? String ?? "")
