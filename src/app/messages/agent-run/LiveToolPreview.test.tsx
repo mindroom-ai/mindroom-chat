@@ -152,7 +152,7 @@ describe('LiveToolPreview', () => {
     });
   };
 
-  it('renders a linked subagent card with up to 4 steps, durations, expandable drawer, and Sub-agents jump', () => {
+  it('renders a linked subagent card with up to 4 steps, durations, expandable drawer, and a Sub-agents handoff', () => {
     const bashOutput = ['line 1', 'line 2', 'line 3', 'line 4', 'line 5'].join('\n');
     ingestRun(
       'del-2',
@@ -263,7 +263,7 @@ describe('LiveToolPreview', () => {
       'line 3\nline 4\nline 5'
     );
 
-    // Clicking Sub-agents button opens the panel directly at this turn's run ID.
+    // The Sub-agents button hands off this turn's conversation and run ID.
     const openBtn = container.querySelector<HTMLButtonElement>('[data-live-subagent-open]');
     act(() => openBtn?.click());
     expect(jotaiStore.get(pendingRoomDestinationAtom)).toEqual({

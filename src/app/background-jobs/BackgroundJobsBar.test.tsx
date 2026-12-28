@@ -1890,10 +1890,7 @@ it('renders a workflow run job row with title, counts, usage cells, and Stop', (
     request: runId,
     threadId: '$thread',
   });
-  act(() => {
-    getDefaultStore().set(pendingRoomDestinationAtom, undefined);
-    workflowStore.clear();
-  });
+  act(() => workflowStore.clear());
 });
 
 it('opens approval review from the folded waiting pill without toggling, and keeps it open until closed or the room changes', () => {

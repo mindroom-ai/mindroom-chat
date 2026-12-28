@@ -306,6 +306,13 @@ afterEach(() => {
 });
 
 describe("a plugin's side panel beside the thread shown", () => {
+  /** The controls a plugin can hold and call later. */
+  let held: RoomSidePanelControl | undefined;
+  function Holds() {
+    held = useRoomSidePanel('notes', 'panel');
+    return null;
+  }
+
   beforeEach(() => {
     state.Root = Card;
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -343,19 +350,14 @@ describe("a plugin's side panel beside the thread shown", () => {
   });
 
   it('gives new openBesideThread, open and close callbacks for another conversation', async () => {
-    let control: RoomSidePanelControl | undefined;
-    function Keeps() {
-      control = useRoomSidePanel('notes', 'panel');
-      return null;
-    }
     state.Root = undefined;
-    state.inView = <Keeps />;
+    state.inView = <Holds />;
     await renderRoom('$a');
-    const before = control;
+    const before = held;
     await showThread('$b');
-    expect(control?.openBesideThread).not.toBe(before?.openBesideThread);
-    expect(control?.open).not.toBe(before?.open);
-    expect(control?.close).not.toBe(before?.close);
+    expect(held?.openBesideThread).not.toBe(before?.openBesideThread);
+    expect(held?.open).not.toBe(before?.open);
+    expect(held?.close).not.toBe(before?.close);
   });
 
   it('does not open on a phone', async () => {
@@ -423,30 +425,20 @@ describe("a plugin's side panel beside the thread shown", () => {
       deviceId: 'ROOMTEST',
       accessToken: 'room-test',
     });
-  /** The call a plugin's code got last, which it may make later. */
-  let late: RoomSidePanelControl['openBesideThread'] | undefined;
-  let manualOpen: RoomSidePanelControl['open'] | undefined;
-  function Holds() {
-    const control = useRoomSidePanel('notes', 'panel');
-    late = control?.openBesideThread;
-    manualOpen = control?.open;
-    return null;
-  }
-
   it('keeps open and openBesideThread when the same thread root finishes loading', async () => {
     state.Root = undefined;
     state.inView = <Holds />;
     state.unloaded = '$a';
     await renderRoom('$a');
-    const openBefore = manualOpen;
-    const besideBefore = late;
+    const openBefore = held?.open;
+    const besideBefore = held?.openBesideThread;
     expect(openBefore).toBeTypeOf('function');
     expect(besideBefore).toBeTypeOf('function');
 
     state.unloaded = undefined;
     await rerenderRoom?.();
-    expect(manualOpen).toBe(openBefore);
-    expect(late).toBe(besideBefore);
+    expect(held?.open).toBe(openBefore);
+    expect(held?.openBesideThread).toBe(besideBefore);
   });
 
   it("does nothing for a plugin's late call after the room's page has gone", async () => {
@@ -455,11 +447,11 @@ describe("a plugin's side panel beside the thread shown", () => {
     state.inView = <Holds />;
     await renderRoom('$a');
     cleanup();
-    await act(async () => late?.('$a', 'late'));
+    await act(async () => held?.openBesideThread('$a', 'late'));
     expect(remembered()).toEqual([]);
     // Called while the page shows, the panel opens and the room remembers it.
     await renderRoom('$a');
-    await act(async () => late?.('$a', 'now'));
+    await act(async () => held?.openBesideThread('$a', 'now'));
     expect(notesRequest()).toBe('Notes request "now"');
     expect(remembered()).toHaveLength(1);
   });
@@ -469,14 +461,14 @@ describe("a plugin's side panel beside the thread shown", () => {
     state.Root = undefined;
     state.inView = <Holds />;
     await renderRoom('$a');
-    const fromFirst = late;
+    const fromFirst = held?.openBesideThread;
     state.roomId = '!other:example.org';
     await rerenderRoom?.();
     await act(async () => fromFirst?.('$a', 'late'));
     expect(remembered()).toEqual([]);
     expect(notes()).toBeNull();
     // The call of the room shown opens it there.
-    await act(async () => late?.('$a', 'here'));
+    await act(async () => held?.openBesideThread('$a', 'here'));
     expect(notesRequest()).toBe('Notes request "here"');
   });
 
@@ -484,7 +476,7 @@ describe("a plugin's side panel beside the thread shown", () => {
     state.Root = undefined;
     state.inView = <Holds />;
     await renderRoom('$a');
-    const fromA = late;
+    const fromA = held?.openBesideThread;
     await showThread('$b');
     await act(async () => fromA?.('$a', 'late'));
     expect(notes()).toBeNull();
@@ -520,9 +512,9 @@ describe("a plugin's side panel beside the thread shown", () => {
       state.Root = undefined;
       state.inView = <Holds />;
       await renderRoom('$a');
-      await act(async () => manualOpen?.('chosen'));
+      await act(async () => held?.open('chosen'));
       await click(layout === 'folded' ? 'Fold Notes to the edge' : 'Fill the room with Notes');
-      await act(async () => late?.('$a', 'beside'));
+      await act(async () => held?.openBesideThread('$a', 'beside'));
       expect(notesRequest()).toBe('Notes request "chosen"');
       if (layout === 'folded') expect(frameButton('Unfold Notes')).not.toBeNull();
       else

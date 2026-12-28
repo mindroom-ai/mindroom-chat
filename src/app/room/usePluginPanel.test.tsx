@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
-import { createStore, Provider } from 'jotai';
+import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { RoomSidePanel } from '../plugins/sidePanels';
-import {
-  conversationKey,
-  conversationPanelsAtom,
-  useConversationPanel,
-} from '../navigation/conversationPanels';
+import { conversationKey } from '../navigation/conversationPanels';
 import { usePluginPanel } from './usePluginPanel';
 
 const makePanel = (id: string): RoomSidePanel => ({
@@ -21,23 +16,12 @@ describe('usePluginPanel', () => {
   it('hides a disabled panel and restores it if it is enabled again', () => {
     const panel = makePanel('example/panel');
     const key = conversationKey('!room:example.org');
-    const store = createStore();
+    const open = { kind: 'plugin', id: panel.id, request: { item: 1 } } as const;
     const { result, rerender } = renderHook(
-      ({ panels }: { panels: readonly RoomSidePanel[] }) => {
-        const [open] = useConversationPanel('@alice:example.org', key);
-        return usePluginPanel('@alice:example.org', key, key, open, panels);
-      },
-      {
-        initialProps: { panels: [panel] as readonly RoomSidePanel[] },
-        wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
-      }
+      ({ panels }: { panels: readonly RoomSidePanel[] }) =>
+        usePluginPanel('@alice:example.org', key, key, open, panels),
+      { initialProps: { panels: [panel] } }
     );
-
-    act(() => {
-      store.set(conversationPanelsAtom, {
-        [key]: { kind: 'plugin', id: panel.id, request: { item: 1 } },
-      });
-    });
     expect(result.current).toEqual({
       kind: 'plugin',
       id: 'example/panel',

@@ -219,7 +219,7 @@ describe('WorkflowPanel', () => {
       </JotaiProvider>
     );
 
-  it('withdraws a pinned custom agent graph and blocks a stale confirmation after trust is revoked', () => {
+  it('withdraws an open custom agent graph and blocks a stale confirmation after trust is revoked', () => {
     const { mx, room, sendEvent } = makeClient();
     const sender = '@planner:example.org';
     const { meta, snapshot: graph } = makeSnapshotFrame(

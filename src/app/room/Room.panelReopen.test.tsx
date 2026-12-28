@@ -230,22 +230,8 @@ describe("a remembered plugin's side panel and the members list", () => {
     expect(membersShown()).toBe(true);
   });
 
-  it('returns ahead of Members even without opensOverMembers', async () => {
-    await rememberOpen('board');
-    store.set(membersOpenAtom, true);
-    const showRoom = await renderRoom();
-    expect(region('Board')).not.toBeNull();
-    expect(membersShown()).toBe(false);
-    await showRoom(OTHER_ROOM);
-    await showRoom(room.roomId);
-    expect(region('Board')).not.toBeNull();
-    expect(store.get(membersOpenAtom)).toBe(true);
-  });
-
-  // The computer and a canvas belong to the conversation they opened in: none is open yet as a
-  // room shows.
   it.each(['call', 'transcript'] as const)(
-    'keeps one with opensOverMembers closed while the %s is open',
+    'keeps the remembered panel hidden while the %s is open',
     async (other) => {
       await rememberOpen('over');
       store.set(membersOpenAtom, true);
@@ -260,29 +246,31 @@ describe("a remembered plugin's side panel and the members list", () => {
     }
   );
 
-  it.each(
-    [
-      { where: 'on a phone', size: ScreenSize.Mobile, overlay: false },
-      { where: 'in a room too narrow for them beside it', size: ScreenSize.Desktop, overlay: true },
-    ].flatMap((place) => (['Over', 'Board'] as const).map((label) => ({ ...place, label })))
-  )(
-    'opens $label again over the members $where, and leaves them to the navigation',
-    async ({ size, overlay, label }) => {
-      await rememberOpen(label === 'Over' ? 'over' : 'board');
+  it.each([
+    { where: 'on a phone', size: ScreenSize.Mobile, overlay: false },
+    { where: 'in a room too narrow for them beside it', size: ScreenSize.Desktop, overlay: true },
+  ])(
+    'restores the panel ahead of Members $where without closing them',
+    async ({ size, overlay }) => {
+      await rememberOpen('board');
       state.overlay = overlay;
       store.set(membersOpenAtom, true);
       await renderRoom(size);
-      expect(region(label)).not.toBeNull();
+      expect(region('Board')).not.toBeNull();
       expect(store.get(membersOpenAtom)).toBe(true);
     }
   );
 
-  it('stays ahead of Members opened elsewhere after the panel was restored', async () => {
-    await rememberOpen('over');
-    await renderRoom();
+  it('keeps a restored panel without opensOverMembers ahead of Members, including on return', async () => {
+    await rememberOpen('board');
+    const showRoom = await renderRoom();
     // As the setting changes in another tab.
     await act(async () => store.set(membersOpenAtom, true));
-    expect(region('Over')).not.toBeNull();
+    expect(region('Board')).not.toBeNull();
+    expect(membersShown()).toBe(false);
+    await showRoom(OTHER_ROOM);
+    await showRoom(room.roomId);
+    expect(region('Board')).not.toBeNull();
     expect(store.get(membersOpenAtom)).toBe(true);
   });
 });
