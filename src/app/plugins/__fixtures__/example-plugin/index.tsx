@@ -1048,10 +1048,12 @@ function ExampleThreadTitle({ room, threadId }: { room: Room; threadId: string }
   );
 }
 
-/** The thread the room showed as the panel opened, kept while the room shows another. */
-function ExampleThread({ roomId }: { roomId: string }) {
+/** Shows the requested thread, or the thread that owns the panel. */
+function ExampleThread({ roomId, request }: { roomId: string; request?: unknown }) {
   const client = useMatrixClient();
-  const [threadId] = useState(useShownThread());
+  const shownThread = useShownThread();
+  const threadId = typeof request === 'string' ? request : shownThread;
+  const { navigateRoom } = useRoomNavigate();
   const panel = useRoomSidePanel('example', 'thread');
   const boxRef = useRef<HTMLDivElement>(null);
   const close = panel?.close;
@@ -1069,10 +1071,16 @@ function ExampleThread({ roomId }: { roomId: string }) {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [close]);
   const room = client.getRoom(roomId);
+  const sidePanel = { pluginId: 'example', panelId: 'thread', request: threadId };
   // Its own title row (`title: 'own'`): the room draws none above it.
   const title = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px' }}>
       <h2 style={{ flex: '1 1 auto', fontSize: '1rem' }}>Example thread</h2>
+      {shownThread && threadId && (
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId, { sidePanel })}>
+          Show beside timeline
+        </SDKButton>
+      )}
       <SDKButton size="sm" style={panelButtonLayout} onClick={close}>
         Close Example thread
       </SDKButton>
@@ -1097,10 +1105,12 @@ function ExampleThread({ roomId }: { roomId: string }) {
   );
 }
 
+const boardOpens = new WeakMap<Room, { threadId: string; count: number }>();
+
 /** The room's threads as a board by state, and the thread it opened last. */
 function ExampleBoard({ roomId }: { roomId: string }) {
   const room = useMatrixClient().getRoom(roomId);
-  const [opened, setOpened] = useState<{ threadId: string; count: number }>();
+  const [opened, setOpened] = useState(() => (room ? boardOpens.get(room) : undefined));
   if (!room) return null;
   return (
     <>
@@ -1109,9 +1119,11 @@ function ExampleBoard({ roomId }: { roomId: string }) {
       </output>
       <ThreadBoard
         room={room}
-        onOpenThread={(threadId) =>
-          setOpened((last) => ({ threadId, count: (last?.count ?? 0) + 1 }))
-        }
+        onOpenThread={(threadId) => {
+          const next = { threadId, count: (boardOpens.get(room)?.count ?? 0) + 1 };
+          boardOpens.set(room, next);
+          setOpened(next);
+        }}
       />
     </>
   );
