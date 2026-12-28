@@ -182,6 +182,7 @@ vi.mock('../space/SpaceRoomSection', () => ({
 }));
 
 vi.mock('../space/SpaceMenu', () => ({
+  SPACE_MENU_WIDTH: 300,
   SpaceMenu: ({
     dialogs,
     onClose,
