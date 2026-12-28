@@ -361,31 +361,6 @@ export const threadedReceiptEventIds = (
   return ids;
 };
 
-/** Resolve previously captured IDs without consulting the current receipts. */
-export function* resolveThreadedReceiptPositions(
-  room: Room,
-  userId: string,
-  threadId: string,
-  ids: Iterable<string>,
-  thread: Thread | null | undefined,
-  findHeld: (id: string) => MatrixEvent | null | undefined = (id) =>
-    thread?.findEventById?.(id) ?? findRoomReceiptEvent(room, id)
-): Generator<[string, number]> {
-  const roomId = room?.roomId ?? thread?.roomId;
-  const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
-  for (const id of ids) {
-    const raw = find(id);
-    const owner = receiptTargetThreadId(roomId, raw, find);
-    const ts =
-      owner === threadId
-        ? raw?.origin_server_ts
-        : owner === undefined && roomId
-          ? getThreadReceiptTargetTs(userId, roomId, threadId, id)
-          : undefined;
-    if (typeof ts === 'number' && Number.isFinite(ts)) yield [id, ts];
-  }
-}
-
 /** Exact threaded evidence only: an unknown target has no read boundary. */
 export const exactThreadReceiptState = (
   room: Room,
@@ -398,6 +373,7 @@ export const exactThreadReceiptState = (
     knownTargets,
     includeUnresolvedUnthreaded = true,
     acknowledgedOnly = false,
+    captured,
   }: {
     thread?: Thread | null | undefined;
     lookup?: RoomReceiptLookup | undefined;
@@ -407,9 +383,14 @@ export const exactThreadReceiptState = (
     includeUnresolvedUnthreaded?: boolean;
     /** Leave out local echoes, whose request can still fail. */
     acknowledgedOnly?: boolean;
+    /** Resolve only these opening targets without sampling any current receipts. */
+    captured?: {
+      readPositions: ReadonlyMap<string | undefined, number>;
+      unresolved: readonly string[];
+    };
   } = {}
 ) => {
-  const readPositions = new Map<string | undefined, number>();
+  const readPositions = new Map(captured?.readPositions);
   const advance = (id: string | undefined, ts: number) =>
     readPositions.set(id, Math.max(readPositions.get(id) ?? -Infinity, ts));
   const findHeld = (id: string) =>
@@ -417,9 +398,11 @@ export const exactThreadReceiptState = (
     findRoomReceiptEvent(room, id, lookup) ??
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
-  const unthreaded = acknowledgedOnly
-    ? seenReceipts(room, userId, '')
-    : unthreadedReceipts(room, userId);
+  const unthreaded = captured
+    ? []
+    : acknowledgedOnly
+      ? seenReceipts(room, userId, '')
+      : unthreadedReceipts(room, userId);
   for (const { eventId, ts } of unthreaded) {
     const resolved = eventId
       ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
@@ -427,18 +410,23 @@ export const exactThreadReceiptState = (
     if (resolved !== undefined) advance(eventId, resolved);
     else if (includeUnresolvedUnthreaded) advance(eventId, ts);
   }
-  const threaded = acknowledgedOnly
-    ? acknowledgedThreadReceiptEventIds(room, userId, threadId)
-    : threadedReceiptEventIds(room, userId, threadId, thread);
-  for (const [id, ts] of resolveThreadedReceiptPositions(
-    room,
-    userId,
-    threadId,
-    threaded,
-    thread,
-    findHeld
-  )) {
-    advance(id, ts);
+  const roomId = room?.roomId ?? thread?.roomId;
+  const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
+  const threaded =
+    captured?.unresolved ??
+    (acknowledgedOnly
+      ? acknowledgedThreadReceiptEventIds(room, userId, threadId)
+      : threadedReceiptEventIds(room, userId, threadId, thread));
+  for (const id of threaded) {
+    const raw = find(id);
+    const owner = receiptTargetThreadId(roomId, raw, find);
+    const ts =
+      owner === threadId
+        ? raw?.origin_server_ts
+        : owner === undefined && roomId
+          ? getThreadReceiptTargetTs(userId, roomId, threadId, id)
+          : undefined;
+    if (typeof ts === 'number' && Number.isFinite(ts)) advance(id, ts);
   }
   return { readPositions, readUpToTs: maxOf(...readPositions.values()) };
 };

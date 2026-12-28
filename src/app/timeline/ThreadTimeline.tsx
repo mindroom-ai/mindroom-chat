@@ -46,7 +46,6 @@ import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
-import { matchesServerThreadSummary } from '../event-store/cache/threadCacheSnapshot';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { useRoomThreadForks, useThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
@@ -95,10 +94,7 @@ import {
   isTimelineAtLiveEnd,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
-import {
-  isConfirmedMatrixEventId,
-  isLocalEchoEventId,
-} from '../event-store/threads/threadRouteUtils';
+import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import {
   eventBelongsToThread,
   getKnownThreadReplyCount,
@@ -113,7 +109,8 @@ import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentSchedul
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { UnreadActions } from './roomTimelineUnread';
-import { useThreadJumpToUnread, useThreadUnreadVisit } from './threadJumpToUnread';
+import { useThreadJumpToUnread } from './threadJumpToUnread';
+import { useThreadUnreadDivider } from './threadUnreadDivider';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
@@ -217,7 +214,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const env = useTimelineEnvironment();
   const { mx, alive, engine, sessionId, phone, navigateRoomThread, ignoredUsersSet, settings } =
     env;
-  const threadViewKey = `${viewKey}|${forkAt ?? ''}`;
+  const findScopeKey = `${viewKey}|${forkAt ?? ''}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
@@ -331,7 +328,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
   const [findResultId, setFindResultId] = useViewScopedState<string | undefined>(
-    threadViewKey,
+    findScopeKey,
     () => undefined
   );
   const [atBottom, setAtBottom] = useState(true);
@@ -1153,51 +1150,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  // Edit repair supplies opening evidence; the scroll follow handler is built with the list below.
-  const followRepairedEditsRef = useRef<(() => void) | undefined>(undefined);
-  const onEditsApplied = useCallback(() => {
-    followRepairedEditsRef.current?.();
-    forceDataRender();
-  }, []);
-  const { readEditResetEpoch } = session.commands;
-  const isEditRepairPending = useThreadEditBackfillController({
-    eventId,
-    onEditsApplied,
-    onRepairsChecked: forceDataRender,
-    mx,
-    beginThreadCacheWrite,
-    room,
-    notifyThreadEventsChanged: notifyEventsChanged,
-    editResetEpoch: session.snapshot.open.editResetEpoch,
-    readEditResetEpoch,
-    threadEvents: ownThreadEvents,
-    threadId,
-    threadIdRef,
-    threadTailLoaded,
-  });
-
   const { history } = session.snapshot;
-  const unread = useThreadUnreadVisit({
-    viewKey: threadViewKey,
+  const threadUnreadId = useThreadUnreadDivider({
+    viewKey: findScopeKey,
     room,
     threadId,
     thread: threadState.thread,
     viewerId,
-    enabled: !forkAt && isConfirmedMatrixEventId(threadId),
-    hasContiguousTail:
-      !threadState.canPaginateThreadFront &&
-      !session.snapshot.open.firstPaintHeld &&
-      !history.loadError &&
-      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed) &&
-      // Complete seeded rows can carry the divider even while the SDK initializes.
-      (threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
-    replies: ownReplies,
-    revision: dataRevision + session.snapshot.timelineRevision,
+    enabled: !forkAt && !isLocalEchoEventId(threadId),
+    hasTail:
+      timelineAtLiveEnd &&
+      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed),
+    hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
+    ownEvents: ownThreadEvents,
+    revision: rowDataRevision,
     isHidden: isOpeningRowHidden,
-    hasOlder: showThreadLoadOlder,
-    isEditRepairPending,
   });
-  const { dividerId: threadUnreadId } = unread;
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
@@ -1240,6 +1208,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       heldFraming,
       hiddenCanvasIds,
       threadLoadOlderAt,
+      threadUnreadId,
       getRowContent,
       displayOnlyEvent,
       forkPrefixEventIds,
@@ -1266,7 +1235,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
-      threadUnreadId,
       continuesAfterMetadata,
       turnFolds: turnFolds.view,
       silentRuns,
@@ -1549,7 +1517,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }
   );
 
-  const { refreshLatest, observeLiveTail } = session.commands;
+  const { refreshLatest, readEditResetEpoch, observeLiveTail } = session.commands;
   const refreshLatestThreadSlice = useCallback(
     (id: string) => refreshLatest(id, runtime),
     [refreshLatest, runtime]
@@ -1641,7 +1609,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     voiceTranscripts.byVoiceId,
   ]);
   const find = useTimelineFind({
-    scopeKey: threadViewKey,
+    scopeKey: findScopeKey,
     findEnabled: props.findEnabled,
     paneRef: props.findPaneRef,
     priority: props.findPanePriority ?? 1,
@@ -1678,14 +1646,20 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const unreadJump = useThreadJumpToUnread({
     visit: `${visit}|${viewMode}`,
+    room,
     threadId,
+    thread: threadState.thread,
+    viewerId,
     bare: visitOpensAtLatest && !forkAt,
-    ready: !hideOpeningThreadRows && threadTailLoaded && !!threadState.thread && !!viewerId,
+    ready: !hideOpeningThreadRows && threadTailLoaded,
     findOpen: find.open,
-    unread,
+    replies: ownReplies,
+    revision: dataRevision + session.snapshot.timelineRevision,
+    isHidden: isOpeningRowHidden,
     scrollElement,
     range: virtualizer.range,
     indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
+    hasOlder: showThreadLoadOlder,
     loadOlder: threadPagination.paginateBackForFind,
     targets: session.targets,
   });
@@ -1755,7 +1729,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     atLiveEndRef,
   });
 
-  followRepairedEditsRef.current = followRepairedEdits;
+  const onEditsApplied = useCallback(() => {
+    followRepairedEdits();
+    forceDataRender();
+  }, [followRepairedEdits]);
+  useThreadEditBackfillController({
+    eventId,
+    onEditsApplied,
+    mx,
+    beginThreadCacheWrite,
+    room,
+    notifyThreadEventsChanged: notifyEventsChanged,
+    editResetEpoch: session.snapshot.open.editResetEpoch,
+    readEditResetEpoch,
+    threadEvents: ownThreadEvents,
+    threadId,
+    threadIdRef,
+    threadTailLoaded,
+  });
 
   const { parent: forkParent } = forkPrefix;
   const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');

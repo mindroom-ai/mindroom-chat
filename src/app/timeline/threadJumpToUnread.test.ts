@@ -1,8 +1,11 @@
+// @vitest-environment jsdom
+import { renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
 import { assert, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { findFirstThreadUnread, snapshotUnreadBoundary } from './threadJumpToUnread';
+import { useThreadUnreadDivider } from './threadUnreadDivider';
 
 const roomId = '!garden:example.org';
 const viewer = '@reader:example.org';
@@ -56,13 +59,13 @@ it('admits main and unthreaded receipts but not an unresolved threaded target', 
     );
 
   read(foreign.getId()!, 40, 'main');
-  expect(snapshot().boundary).toMatchObject({ readUpToTs: undefined });
+  expect(snapshot()).toMatchObject({ readUpToTs: undefined });
   read(foreign.getId()!, 50);
-  expect(snapshot().boundary).toMatchObject({ readUpToTs: 21 });
+  expect(snapshot()).toMatchObject({ readUpToTs: 21 });
   read('$not-loaded', 60);
-  expect(snapshot().boundary).toMatchObject({ readUpToTs: 60 });
+  expect(snapshot()).toMatchObject({ readUpToTs: 60 });
   read('$unproven-thread-position', 70, rootId);
-  expect(snapshot().unresolved).toEqual(['$unproven-thread-position']);
+  expect(snapshot()).toBeUndefined();
 });
 
 it('finds the first eligible reply after the receipt snapshot', () => {
@@ -88,8 +91,8 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   );
   const boundaryAtOpen = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer);
   const admittedBoundary = () => {
-    const { boundary, unresolved } = boundaryAtOpen();
-    assert(unresolved.length === 0, 'expected an admitted receipt snapshot');
+    const boundary = boundaryAtOpen();
+    assert(boundary, 'expected an admitted receipt snapshot');
     return boundary;
   };
   const find = (boundary = admittedBoundary(), loaded = rows) =>
@@ -106,7 +109,7 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   expect(find()?.getId()).toBe('$first');
   // Root receipts from this client are main-scoped, not threaded.
   read(rootId, 8);
-  expect(boundaryAtOpen().unresolved).toEqual([rootId]);
+  expect(boundaryAtOpen()).toBeUndefined();
   read('$first', 9);
   expect(find()?.getId()).toBe('$latest');
   expect(
@@ -145,3 +148,83 @@ it('includes the first row when it finishes last and is itself the unread badge 
     findFirstThreadUnread(rows, thread, viewer, getThreadReadState(thread, viewer)!, () => false)
   ).toBe(early);
 });
+
+const visible = () => false;
+
+const fixture = () => {
+  const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room(roomId, client, viewer);
+  client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  onTestFinished(keepUnthreadedReceiptEvents(client));
+  const thread = room.createThread(
+    rootId,
+    message(rootId, 1, { 'm.relates_to': undefined }),
+    [],
+    false
+  );
+  const read = (eventId: string, ts: number) =>
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: { [eventId]: { 'm.read': { [viewer]: { ts, thread_id: rootId } } } },
+      })
+    );
+  const render = (rows: MatrixEvent[], hasOlder = true) =>
+    renderHook(
+      ({ rows, hasOlder, revision }) =>
+        useThreadUnreadDivider({
+          room,
+          threadId: rootId,
+          thread,
+          viewerId: viewer,
+          viewKey: rootId,
+          hasTail: true,
+          ownEvents: rows,
+          hasOlder,
+          revision,
+          isHidden: visible,
+        }),
+      { initialProps: { rows, hasOlder, revision: '0' } }
+    );
+  return { thread, read, render };
+};
+
+it('resolves the opening receipt from cache-only history after the receipt advances', () => {
+  const { thread, read, render } = fixture();
+  const cached = message('$read-at-open', 2);
+  const first = message('$first-unread', 3);
+  const latest = message('$latest', 4);
+  read(cached.getId()!, 5);
+  const { result, rerender } = render([latest]);
+  expect(result.current).toBeUndefined();
+
+  read(latest.getId()!, 6);
+  rerender({ rows: [first, latest], hasOlder: true, revision: '1' });
+  expect(result.current).toBeUndefined();
+  expect(thread.findEventById(cached.getId()!)).toBeUndefined();
+  rerender({ rows: [cached, first, latest], hasOlder: false, revision: '2' });
+  expect(result.current).toBe(first.getId());
+});
+
+for (const alreadyRead of [true, false]) {
+  it(`ignores live finishes in a visit opened ${alreadyRead ? 'read' : 'unread'}`, () => {
+    const { read, render } = fixture();
+    const readReply = message('$opened-read', 10);
+    const unreadReply = message('$opened-unread', 20);
+    const rows = alreadyRead ? [readReply] : [readReply, unreadReply];
+    const expected = alreadyRead ? undefined : unreadReply.getId();
+    read(readReply.getId()!, 30);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(40);
+    onTestFinished(() => {
+      now.mockRestore();
+    });
+    const { result, rerender } = render(rows, false);
+    expect(result.current).toBe(expected);
+
+    readReply.makeReplaced(finish(readReply.getId()!, 41));
+    unreadReply.makeReplaced(finish(unreadReply.getId()!, 42));
+    rerender({ rows: [...rows, message('$live-reply', 43)], hasOlder: false, revision: '1' });
+    expect(result.current).toBe(expected);
+  });
+}

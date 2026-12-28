@@ -431,7 +431,7 @@ export const foldTimelineRowContexts = ({
           (row.joinsPrevious && !!continuesAfterMetadata?.(index, event)));
       const unreadDivider =
         hasRow &&
-        (event.getId() === threadUnreadId ||
+        ((threadUnreadId !== undefined && event.getId() === threadUnreadId) ||
           shouldRenderUnreadDividerAt({
             readUptoAbsoluteIndex,
             eventAbsoluteIndex: absoluteIndex,

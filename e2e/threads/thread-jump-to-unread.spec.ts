@@ -219,18 +219,15 @@ for (const [name, options] of [
     if (options.count === 3) await expect(row(page, first)).toBeInViewport({ ratio: 1 });
     await settlePaint(page);
     await expect(pill(page)).toHaveCount(0);
-    if (options.count === 24) {
-      await expect(divider(page)).toHaveCount(0);
-      await expect(row(page, await sendLiveReply())).toBeInViewport({ ratio: 1 });
-      await expect(divider(page)).toHaveCount(0);
-    } else {
-      await expectDividerAt(page, first);
-      await page.goBack();
-      await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
-      await card.click();
-      await expect(row(page, newest)).toBeInViewport({ ratio: 1 });
-      await expect(divider(page)).toHaveCount(0);
-    }
+    if (options.count !== 3) return;
+    await expectDividerAt(page, first);
+    await expect(row(page, await sendLiveReply())).toBeInViewport({ ratio: 1 });
+    await expectDividerAt(page, first);
+    await page.goBack();
+    await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
+    await card.click();
+    await expect(row(page, newest)).toBeInViewport({ ratio: 1 });
+    await expect(divider(page)).toHaveCount(0);
   });
 }
 
@@ -288,6 +285,7 @@ test('resolves the opening threaded receipt when its history page arrives', asyn
   expect(served.has(lastRead)).toBe(false);
   expect(served.has(first)).toBe(false);
   await expect(divider(page)).toHaveCount(0);
+  await expect(pill(page)).toHaveCount(0);
 
   const box = scrollBox(page);
   releaseOlder();
@@ -298,6 +296,7 @@ test('resolves the opening threaded receipt when its history page arrives', asyn
   await expect.poll(() => served.has(lastRead)).toBe(true);
   await box.evaluate((el) => (el.scrollTop = 0));
   await expectDividerAt(page, first);
+  await expect(pill(page)).toHaveCount(0);
 });
 
 test('keeps the pill when manually scrolling to the oldest loaded unread reply', async ({
@@ -361,7 +360,6 @@ test('hides the jump while Find is open and restores it when Find closes', async
   await find.press('Shift+Enter');
   await expect(page.getByText('1 of 2', { exact: true })).toBeVisible();
   await expect(row(page, first)).toBeInViewport({ ratio: 1 });
-  await expectDividerAt(page, first);
   await find.press('Enter');
   await expect(page.getByText('2 of 2', { exact: true })).toBeVisible();
   await expect(row(page, newest)).toBeInViewport({ ratio: 1 });

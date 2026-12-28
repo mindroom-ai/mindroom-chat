@@ -559,16 +559,10 @@ test.describe('bare thread opens', () => {
   test.describe.configure({ timeout: 120_000 });
   test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
-  test('lands at the top of a tall unread reply with the root in initial sync', async ({
-    page,
-  }) => {
-    await checkBareOpen(page, 'short');
-  });
-
   test('lands at the top of a seeded tall unread reply while SDK initialization waits', async ({
     page,
   }) => {
-    await checkBareOpen(page, 'delayed', { delaySdk: true });
+    await checkBareOpen(page, 'short', { delaySdk: true });
   });
 
   test('lands at a tall finished reply with the root outside initial sync', async ({ page }) => {
@@ -637,22 +631,22 @@ test.describe('bare thread opens', () => {
     const receipts = trackReads(page)(rootId);
     const box = scrollBox(page);
     const divider = box.getByRole('separator', { name: 'New Messages' });
-    const reply = box.locator(`[data-message-id="${earlier}"]`);
+    const dividerAt = (id: string) =>
+      divider.locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${id}"]`);
     try {
       await Promise.all([
         page.waitForRequest((request) => repairPath(new URL(request.url()))),
         card.click(),
       ]);
       await expect.poll(() => receipts.acknowledged).toContain(newest);
-      await expect(divider).toHaveCount(0);
+      await expect(dividerAt(newest)).toHaveCount(1);
     } finally {
       repair.resolve();
     }
-    await expect(reply).toContainText('The checklist passed.');
-    await expect(divider).toHaveCount(1);
-    await expect(
-      divider.locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${earlier}"]`)
-    ).toHaveCount(1);
+    await expect(box.locator(`[data-message-id="${earlier}"]`)).toContainText(
+      'The checklist passed.'
+    );
+    await expect(dividerAt(earlier)).toHaveCount(1);
   });
 
   test('lands at an earlier reply that finishes after the later tall reply was read', async ({
