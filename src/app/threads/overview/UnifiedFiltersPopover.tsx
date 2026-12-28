@@ -338,7 +338,7 @@ export function UnifiedFiltersPopover({
             <Text
               as="span"
               size="T200"
-              className={count > 0 || retiringClear ? css.FiltersLabel : undefined}
+              className={count > 0 || retiringClear ? css.FiltersLabel : css.InactiveFiltersLabel}
             >
               {label}
             </Text>

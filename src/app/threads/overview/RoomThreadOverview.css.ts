@@ -245,17 +245,28 @@ export const CompactCleanUpButton = style({
 });
 export const CleanUpIcon = style({ color: color.Primary.Main });
 
-export const PauseButtonActive = style({
+export const ToolbarSortLock = style({
+  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: { display: 'none' } } } },
+});
+
+const lockedPaint = {
   backgroundColor: color.Warning.Container, // the order holds still while locked
   borderColor: color.Warning.ContainerLine,
   color: color.Warning.OnContainer,
   opacity: '1',
+} as const;
 
+export const PauseButtonActive = style({
+  ...lockedPaint,
   '@media': {
     '(hover: hover)': {
       selectors: { '&:hover': { backgroundColor: color.Warning.ContainerHover } },
     },
   },
+});
+
+export const PhoneSortLocked = style({
+  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: lockedPaint } } },
 });
 
 // ─── Shared filter dropdown ────────────────────────────────────────────────────────
@@ -511,6 +522,15 @@ export const InfoCleanupAction = style([
     },
   },
 ]);
+
+export const InfoSortLock = style({
+  display: 'none',
+  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: { display: 'block' } } } },
+});
+globalStyle(`${InfoSortLock} > ${InfoCleanupAction}`, {
+  minBlockSize: '44px',
+  justifyContent: 'start',
+});
 
 export const InfoSectionDivider = style({
   height: config.borderWidth.B300,

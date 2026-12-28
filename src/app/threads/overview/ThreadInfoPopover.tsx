@@ -10,6 +10,7 @@ import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { ThreadMessagesIcon } from './ThreadMessagesIcon';
+import { ThreadSortLockIcon } from './ThreadSortControl';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as css from './RoomThreadOverview.css';
 
@@ -31,6 +32,7 @@ export function ThreadInfoPopover({
   countPending,
   hideCountTotal,
   staleCleanup,
+  sortLock,
 }: {
   statusCounts?: StatusCounts;
   ignoredCount: number;
@@ -41,6 +43,7 @@ export function ThreadInfoPopover({
   countPending?: boolean | undefined;
   hideCountTotal?: boolean;
   staleCleanup?: StaleCleanupAction | undefined;
+  sortLock?: { label: string; locked: boolean; toggle: () => void } | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const digits = (count: number) => localDigits(String(count), i18n.language);
@@ -145,6 +148,26 @@ export function ThreadInfoPopover({
                   <Text size="T200">{digits(staleCleanup.count)}</Text>
                 </button>
               </>
+            )}
+            {sortLock && (
+              <div className={css.InfoSortLock}>
+                <div className={css.InfoSectionDivider} />
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Like cleanup, keep focus inside the popover on Safari pointer press. */}
+                <button
+                  type="button"
+                  className={css.InfoCleanupAction}
+                  data-thread-sort-freeze="info-popover"
+                  aria-pressed={sortLock.locked}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    close();
+                    sortLock.toggle();
+                  }}
+                >
+                  <ThreadSortLockIcon locked={sortLock.locked} />
+                  <Text size="T200">{sortLock.label}</Text>
+                </button>
+              </div>
             )}
           </>
         )

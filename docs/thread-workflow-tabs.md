@@ -67,6 +67,7 @@ Group and Columns need a MindRoom agent in the Compact room or in at least one r
 Group organizes cards into Open, Working, Later, Quiet, and Done.
 Columns presents them side by side on wide panes.
 Group and Columns have their own ordering, so the sort and its lock are only available in List.
+On phones, tap the thread count to lock or unlock the sort order.
 Compact List hides Done and Snoozed by default.
 Compact Group and Columns include both.
 An explicit status inclusion from search or a migrated filter still narrows the list.
