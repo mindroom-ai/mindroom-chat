@@ -297,7 +297,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     try {
       // Ordinary traffic shares the server's per-user budget across its bots and rooms.
       const queueId = pinned ? `pinned:${runtime.id}` : hello.epoch;
-      return await withHttpPeerSlot(this.mx, queueId, signal, async () => {
+      const run = async () => {
         await checkPeer();
         const { bytes, contentType } = await normalizeRequestBody(
           init.body,
@@ -372,7 +372,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         });
         responseTargetKeys.set(reply, matrixPeerKey(this.target.roomId, runtime.userId));
         return reply;
-      });
+      };
+      return await withHttpPeerSlot(this.mx, queueId, signal, run, 4, init.background);
     } catch (error) {
       if (ambiguous && !replied) {
         this.forget(peer);

@@ -35,6 +35,13 @@
                     android:pathPrefix="/login" />
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mindroom" android:host="ui" />
+            </intent-filter>
+
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -42,6 +49,7 @@
                 <data android:scheme="https" android:host="chat.mindroom.chat" />
                 <data android:path="/connect" />
                 <data android:path="/connect/" />
+                <data android:pathPrefix="/ui/" />
                 <data android:pathPrefix="/home/!" />
                 <data android:pathPrefix="/home/#" />
                 <data android:pathPrefix="/home/%21" />

@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { ISearchResponse } from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -97,7 +98,6 @@ vi.mock('../event-store/cache/db', () => ({
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../search/useOpenSearchResult', () => ({ useOpenSearchResult: () => openResult }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
 
 const ROOM = '!ops:example.org';
 const hitOf = (
@@ -149,7 +149,9 @@ const renderMessages = (
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <DestinationTestProvider navigate={navigate}>{children}</DestinationTestProvider>
+      </QueryClientProvider>
     </Provider>
   );
   return renderHook(
@@ -611,6 +613,18 @@ describe('useCommandPaletteMessages', () => {
     result.current.openSearchPage('walrus');
     expect(navigate).toHaveBeenCalledWith('/home/search/?term=walrus&global=true');
   });
+
+  it.each(['   ', '  C:\\work\\notes  ', 'a'.repeat(256)])(
+    'opens unrestricted local search text %j',
+    (query) => {
+      const { result } = renderMessages('', false);
+      act(() => result.current.openSearchPage(query));
+      const params = new URLSearchParams();
+      if (query.trim()) params.set('term', query.trim());
+      params.set('global', 'true');
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(`/home/search/?${params}`);
+    }
+  );
 });
 
 describe('hasEncryptedRooms', () => {

@@ -96,6 +96,7 @@ export const useRoomMessageRenderers = ({
       };
       const htmlReactParserOptions = getReactCustomHtmlParser(client, targetRoomId, {
         linkifyOpts,
+        matrixReferences: true,
         handleMentionClick,
         useAuthentication,
         showLinkFavicons,

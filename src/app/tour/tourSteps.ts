@@ -1,3 +1,4 @@
+import { QUICK_TOUR_STEP_IDS, TOUR_STEP_IDS } from '../destinations/destinationDefinitions';
 import type { TourLevel, TourStepId } from '../navigation/tourState';
 
 export type { TourStepId } from '../navigation/tourState';
@@ -13,38 +14,40 @@ export type TourStep = {
   phases: readonly number[];
 };
 
-/** The tour's steps in the order they are shown. */
-export const TOUR_STEPS: readonly TourStep[] = [
-  { id: 'conversation', chapter: 'basics', phases: [0] },
+const SCENES: Readonly<Record<TourStepId, Omit<TourStep, 'id'>>> = {
+  conversation: { chapter: 'basics', phases: [0] },
   // The empty composer, the message being typed, the whole message, the new thread, the answer.
-  { id: 'start', chapter: 'basics', phases: [350, 1200, 450, 1000, 0] },
+  start: { chapter: 'basics', phases: [350, 1200, 450, 1000, 0] },
   // The reply box, Back, the list with the new card.
-  { id: 'reply', chapter: 'basics', phases: [1700, 1400, 0] },
+  reply: { chapter: 'basics', phases: [1700, 1400, 0] },
   // The typed message as the title, then the title an agent wrote.
-  { id: 'title', chapter: 'basics', phases: [1300, 0] },
+  title: { chapter: 'basics', phases: [1300, 0] },
   // The list, the reply arriving, the card on top.
-  { id: 'order', chapter: 'basics', phases: [900, 800, 0] },
-  { id: 'states', chapter: 'basics', phases: [0] },
+  order: { chapter: 'basics', phases: [900, 800, 0] },
+  states: { chapter: 'basics', phases: [0] },
   // The card's buttons, the resolved mark, the list without the card.
-  { id: 'resolve', chapter: 'tidy', phases: [1300, 1000, 0] },
+  resolve: { chapter: 'tidy', phases: [1300, 1000, 0] },
   // The button, the bar it shows, Unresolved turned off, the resolved card that is back,
   // Unresolved on again and the list without the card.
-  { id: 'filters', chapter: 'tidy', phases: [1200, 900, 1300, 1500, 0] },
+  filters: { chapter: 'tidy', phases: [1200, 900, 1300, 1500, 0] },
   // The card's buttons, then its menu.
-  { id: 'snooze', chapter: 'tidy', phases: [1000, 0] },
+  snooze: { chapter: 'tidy', phases: [1000, 0] },
   // How to pin, the Pinned section, Edit tags in Thread options, then pinned and tagged.
-  { id: 'pinAndTag', chapter: 'tidy', phases: [1200, 1100, 1200, 0] },
+  pinAndTag: { chapter: 'tidy', phases: [1200, 1100, 1200, 0] },
   // The switch, then the other view.
-  { id: 'views', chapter: 'finding', phases: [1200, 0] },
+  views: { chapter: 'finding', phases: [1200, 0] },
   // The bell, then its list.
-  { id: 'activity', chapter: 'finding', phases: [900, 0] },
-];
+  activity: { chapter: 'finding', phases: [900, 0] },
+};
+
+/** The tour's steps in the order they are shown. */
+export const TOUR_STEPS: readonly TourStep[] = TOUR_STEP_IDS.map((id) => ({ id, ...SCENES[id] }));
 
 /**
  * How many steps the Quick tour has: the first chapter, then how a thread that is done leaves the
  * list and how the filters bring it back.
  */
-export const QUICK_STEP_COUNT = 8;
+export const QUICK_STEP_COUNT = QUICK_TOUR_STEP_IDS.length;
 
 /** The steps of a level: the Quick tour is the Full tour's first steps. */
 export const stepsOf = (level: TourLevel): readonly TourStep[] =>

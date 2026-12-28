@@ -136,6 +136,13 @@ Writes require current committed source revisions and a room lease; source chang
 Vector bytes count toward eviction without increasing the room's downloaded text depth.
 If the optional store is unavailable, existing history is retained and text search can continue.
 
+### Attachment cache accounting
+
+Healthy budget checks read the room ledger, attachment byte summary and separate mutation stamp in one transaction without counting the attachment index.
+Attachment writes bind byte and count deltas to the new stamp in the same transaction, including writes that move a row without changing its size.
+An unverified summary on a nonempty store is rebuilt from paged index keys and only persisted when its scan is witnessed by an unchanged stamp.
+Admission cannot detect raw changes that bypass both the summary and stamp; eviction planning under pressure scans the index and reconciles both byte and count drift.
+
 ## Layout
 
 The code is grouped by feature: one folder per domain, which holds the screens, hooks, state and helpers of one concept. A file goes where someone looking for that concept would look first.
@@ -164,6 +171,7 @@ src/
     preferences/         user settings (settings atom, useSetting), the settings catalog, account settings
     routes/              URL schema: paths, path helpers, search params, deep links, route restore, "is selected" hooks
     shortcuts/           shortcut registry, key labels, useShortcut, DOM helpers
+    destinations/        typed UI destination declarations, link parsing, and public catalog generation
     diagnostics/         debug mode, flight recorder, deep trace and its memory samples, trace schema, timeline debug
                          probes, SDK debug logging, export
     native/              Capacitor layer: platform checks, native sign-in, Cloudflare Access, file save, App Store scenes
@@ -260,6 +268,7 @@ Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-
 The URL names the main conversation.
 `useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
 Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
+
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
 App-owned thread slots share event-relative reading state while a live view or the active side selection holds it.
@@ -272,6 +281,18 @@ A failed batch from a newly sent root waits separately until the thread has no u
 Plugin, fork and peek views keep their separate composer state.
 Passive previews do not take over pending sends or recover paste files.
 A retained file is prepared again before Send if the room now requires encryption.
+
+### Conversation panels
+
+Plugin, workflow, attachment and canvas panels share an account-scoped record in `src/app/navigation/conversationPanels.ts`, keyed by room ID and thread root or timeline.
+Until the root is known, the routed address holds the record, and on resolution it replaces the root’s record if there is one.
+Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
+Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
+Keep on side closes the timeline’s panel when returning there, and Swap closes the incoming main thread’s panel, so the requested second column can show.
+The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs and canvases from every conversation, and evicts room records on loss of membership.
+Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.
+A saved entry under the routed address replaces the root’s saved entry on resolution, unless only the root has an in-memory record (including `null`), in which case the routed entry is dropped.
+A room reads the saved choice as the conversation shows or resolves, not on ordinary rerenders, and uses it only when neither address has an in-memory record, preferring the routed address over the root.
 
 ## Placement and naming
 
@@ -310,24 +331,25 @@ A domain imports only domains in a strictly lower layer. Runtime, type-only and 
 | ----- | -------------------------------------------------------------------------------------- |
 | 0     | `lib`, `src/boot`, `src/types`                                                         |
 | 1     | `config`, `i18n`, `preferences`, `routes`, `shortcuts`, `src/sw`                       |
-| 2     | `diagnostics`, `native`, `ui`                                                          |
-| 3     | `desktop-profiles`, `matrix`, `theme`                                                  |
-| 4     | `avatars`, `navigation`, `plugins`, `rich-text`, `server-admin`, `ui-actions`, `usage` |
-| 5     | `computer`, `emoji`, `event-store`, `models`                                           |
-| 6     | `approvals`, `bug-reports`, `calls`, `connections`, `editor`                           |
-| 7     | `members`, `messages`                                                                  |
-| 8     | `canvas`, `composer`, `notifications`, `schedules`, `search`, `subagents`              |
-| 9     | `triggers`                                                                             |
-| 10    | `rooms`, `threads`                                                                     |
-| 11    | `account`, `activity`, `background-jobs`, `quick-capture`, `spaces`, `timeline`        |
-| 12    | `local-mindroom`                                                                       |
-| 13    | `desktop-access`                                                                       |
-| 14    | `invites`, `room`                                                                      |
-| 15    | `settings`, `tour`                                                                     |
-| 16    | `command-palette`                                                                      |
-| 17    | `sidebar`                                                                              |
-| 18    | `shell`                                                                                |
-| 19    | `src/index.tsx`, `src/client-sdk`                                                      |
+| 2     | `destinations`                                                                         |
+| 3     | `diagnostics`, `native`, `ui`                                                          |
+| 4     | `desktop-profiles`, `matrix`, `theme`                                                  |
+| 5     | `avatars`, `navigation`, `plugins`, `rich-text`, `server-admin`, `ui-actions`, `usage` |
+| 6     | `computer`, `emoji`, `event-store`, `models`                                           |
+| 7     | `approvals`, `bug-reports`, `calls`, `connections`, `editor`                           |
+| 8     | `members`, `messages`                                                                  |
+| 9     | `canvas`, `composer`, `notifications`, `schedules`, `search`, `subagents`              |
+| 10    | `triggers`                                                                             |
+| 11    | `rooms`, `threads`                                                                     |
+| 12    | `account`, `activity`, `background-jobs`, `quick-capture`, `spaces`, `timeline`        |
+| 13    | `local-mindroom`                                                                       |
+| 14    | `desktop-access`                                                                       |
+| 15    | `invites`, `room`                                                                      |
+| 16    | `settings`, `tour`                                                                     |
+| 17    | `command-palette`                                                                      |
+| 18    | `sidebar`                                                                              |
+| 19    | `shell`                                                                                |
+| 20    | `src/index.tsx`, `src/client-sdk`                                                      |
 
 `just lint` enforces it: `eslint.config.mjs` builds `import/no-restricted-paths` zones from the `LAYERS` list, and every violation names its domain and layer and points here. The resolver setting beside it lets the rule see extensionless TypeScript imports; without it the rule would skip them silently. `src/test/layering.test.ts` lints probe imports under made-up paths and fails when the zones go silent, when a folder of `src/app` has no layer, or when a zone names a folder that does not exist. A new domain needs a place in `LAYERS`.
 
@@ -341,6 +363,8 @@ Limits:
 A build can add code from outside this repository: `MINDROOM_CLIENT_PLUGINS` names plugin directories, each with its own installed `node_modules` and a `package.json` that declares the plugin ([`configuration.md`](configuration.md#build-time-variables)).
 A plugin imports the app only through the client SDK (`src/client-sdk/`, `@mindroom/client-sdk/<subpath>`), and its entry's default export, a `ClientPlugin`, lists what it adds to the app (`src/app/plugins/`).
 [`client-plugins.md`](client-plugins.md) describes the plugin API.
+
+See [In-app destinations](ui-destinations.md) for the destination registry and export workflow.
 
 ## MindRoom event formats
 

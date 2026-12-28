@@ -5,7 +5,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ROOM_SETTINGS_EVENT } from '../../../matrix/protocol/roomSettings';
-import { ROOM_SETTING_SECTIONS, type RoomTextSettingDefinition } from './roomSettingDefinitions';
+import {
+  ROOM_SETTING_SECTIONS,
+  type RoomTextSettingDefinition,
+} from '../../../preferences/roomSettingDefinitions';
 import { RoomTextSettingTile } from './RoomTextSettingTile';
 
 const ROOM = { roomId: '!r:example.org' } as Room;

@@ -1,3 +1,4 @@
+import { isMindroomUiHref } from '../destinations/destinationUrl';
 import {
   createEditor,
   Editor,
@@ -12,7 +13,7 @@ import {
   type NodeEntry,
 } from 'slate';
 import { HistoryEditor } from 'slate-history';
-import { find as findLinks } from 'linkifyjs';
+import { findLinks } from '../rich-text/linkifyMindroomUrls';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
 import { parseHttpUrl } from '../lib/httpUrl';
 import { claimedSite, stripBidiControls } from '../rich-text/linkDestination';
@@ -297,9 +298,12 @@ export const insertLinkPaste = (
   const href = rawText.trim();
   // URL accepts missing or extra slashes and strips some controls. Those aren't clipboard URLs.
   // eslint-disable-next-line no-control-regex
-  if (!/^https?:\/\/[^/]/i.test(href) || /[\s\x00-\x1f\x7f\\<>"]/.test(href)) return undefined;
-  const url = parseHttpUrl(href);
-  if (!url || url.username || url.password || stripBidiControls(href) !== href) return undefined;
+  if (/[\s\x00-\x1f\x7f\\<>"]/.test(href) || stripBidiControls(href) !== href) return undefined;
+  if (!isMindroomUiHref(href)) {
+    if (!/^https?:\/\/[^/]/i.test(href)) return undefined;
+    const url = parseHttpUrl(href);
+    if (!url || url.username || url.password) return undefined;
+  }
 
   const [selectionStart, selectionEnd] = Range.edges(selection);
   const line = Path.parent(selectionStart.path);

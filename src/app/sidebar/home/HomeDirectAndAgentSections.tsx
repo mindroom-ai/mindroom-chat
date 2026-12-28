@@ -16,7 +16,7 @@ import {
 } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { mxcUrlToHttp } from '../../matrix/matrix';
 import type { RoomActionDialog } from '../../room/useRoomActionDialog';
-import { getDirectCreatePath } from '../../routes/pathUtils';
+import { useDestinationPageLink } from '../../destinations/destinationNavigator';
 import { ownDirectionLine } from '../../ui/directional';
 import { NavButton, NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { CompactTouchNavRows } from '../../ui/nav/NavItem.css';
@@ -165,6 +165,7 @@ export function HomeDirectSection({
   showDialog,
 }: HomePeopleSectionProps & { visibleRooms: readonly Room[] }) {
   const { t } = useTranslation();
+  const newDirect = useDestinationPageLink('page/direct-create');
   return (
     <NavCategory className={CompactTouchNavRows} data-testid="home-direct-section">
       <EmptyPeopleList filtered={filtered} hasItems={visibleRooms.length > 0} />
@@ -181,7 +182,7 @@ export function HomeDirectSection({
         />
       ))}
       <NavItem radii="400" variant="Background">
-        <NavLink data-home-dm-action="new" to={getDirectCreatePath()}>
+        <NavLink data-home-dm-action="new" {...newDirect}>
           <HomeActionRowContent
             icon={Icons.Plus}
             label={t('featureUi.homeNav.newDirectMessage')}

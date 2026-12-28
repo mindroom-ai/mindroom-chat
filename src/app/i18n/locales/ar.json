@@ -3184,8 +3184,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "عرض الكمبيوتر",
-      "openMembers": "فتح الأعضاء",
       "openCanvas": "فتح اللوحة",
       "canvasDisabled": "اللوحات التفاعلية معطّلة في هذا التطبيق.",
       "canvasDuringCall": "أنهِ المكالمة لفتح اللوحات التفاعلية.",

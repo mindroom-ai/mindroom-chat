@@ -5,6 +5,7 @@ import {
 } from './cacheEvictionProof';
 import {
   adjustAttachmentBytesSummary,
+  isCurrentAttachmentBytesSummary,
   readAttachmentBytesStamp,
   readTotalBytesInTxn,
   repairAttachmentBytesSummary,
@@ -173,8 +174,8 @@ export const planEviction = async (
   if (
     passCurrent() &&
     (persisted || totals.count) &&
-    (stamp === undefined ||
-      persisted?.totalBytes !== totals.totalBytes ||
+    (!isCurrentAttachmentBytesSummary(persisted, stamp) ||
+      persisted.totalBytes !== totals.totalBytes ||
       persisted.count !== totals.count)
   )
     await repairAttachmentBytesSummary(db, totals, revision, stamp);
@@ -297,7 +298,8 @@ export const reclaimOptionalMedia = async (
         freed += cached.byteLength;
         evictedMxcUris.push(mxcUri);
       }
-      adjustAttachmentBytesSummary(blobs, -freed, -(evictedMxcUris.length - evictedBefore));
+      const evictedCount = evictedMxcUris.length - evictedBefore;
+      if (evictedCount) adjustAttachmentBytesSummary(blobs, -freed, -evictedCount);
       return freed;
     };
     const guardedWrite = write().catch((error: unknown) => {

@@ -1,4 +1,5 @@
-import { atom } from 'jotai';
+import { atom, type createStore } from 'jotai';
+import type { ResolvedDestination } from '../destinations/destinationRegistry';
 import type { SettingsPageId } from '../preferences/settingsRegistry';
 import { SettingsPage } from './settingsPages';
 
@@ -10,6 +11,23 @@ export type SettingsModalState = {
 };
 
 export const settingsModalAtom = atom<SettingsModalState | undefined>(undefined);
+
+/** Opens or reveals a tile without changing the contents of Settings. */
+export function openSettingsDestination(
+  store: ReturnType<typeof createStore>,
+  target: ResolvedDestination,
+  requestId?: string
+): boolean {
+  const { kind } = target.definition;
+  if (kind !== 'settings_root' && kind !== 'settings_page') return false;
+  store.set(settingsModalAtom, (previous) => ({
+    initialPage: target.settingPage,
+    initialSetting: target.params.setting,
+    requestId:
+      requestId ?? (previous?.requestId === 'destination:1' ? 'destination:2' : 'destination:1'),
+  }));
+  return true;
+}
 
 export const SETTINGS_PAGE_RECOVERY_COOLDOWN_MS = 60_000;
 

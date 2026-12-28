@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { createStore, Provider } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -160,11 +161,13 @@ const renderHeader = ({
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <RoomViewHeader
-          hasMindroomAgents={hasMindroomAgents}
-          threadFilterState={threadFilterState}
-          {...props}
-        />
+        <DestinationTestProvider>
+          <RoomViewHeader
+            hasMindroomAgents={hasMindroomAgents}
+            threadFilterState={threadFilterState}
+            {...props}
+          />
+        </DestinationTestProvider>
       </Provider>
     );
   });

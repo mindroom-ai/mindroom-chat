@@ -3,7 +3,7 @@ import React from 'react';
 import { getDefaultStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
@@ -876,11 +876,29 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
   });
 
   describe('coming back to the window', () => {
-    const liveMarkerOptions = (eventId = '$linked') => ({
-      room: roomWithTimelines,
-      readUptoEventIdRef: { current: eventId },
-      unreadInfo: { inLiveTimeline: true, readUptoEventId: eventId },
-    });
+    const liveMarkerOptions = (eventId = '$marker', readUpTo = eventId) => {
+      const events = ['$marker', '$arrival', '$latest'].map(
+        (id) => new MatrixEvent({ event_id: id, sender: '@writer:example.org' })
+      );
+      const live = {
+        ...timelineDouble(),
+        getEvents: () => events,
+      };
+      return {
+        room: {
+          roomId: room.roomId,
+          myUserId: '@reader:example.org',
+          getEventReadUpTo: () => readUpTo,
+          getLiveTimeline: () => live,
+          getUnfilteredTimelineSet: () => ({
+            getLiveTimeline: () => live,
+            getTimelineForEvent: (id: string) => (id === '$detached' ? loadedTimelines[id] : live),
+          }),
+        } as unknown as Room,
+        readUptoEventIdRef: { current: eventId },
+        unreadInfo: { inLiveTimeline: true, readUptoEventId: eventId },
+      };
+    };
 
     const focusArea = (gap = 0) => {
       const area = document.createElement('div');
@@ -919,11 +937,40 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       focused.mockReturnValue(true);
       focusWindow();
       runFrames();
-      expect(handleOpenEvent.mock.lastCall?.slice(0, 2)).toEqual(['$linked', false]);
+      expect(handleOpenEvent.mock.lastCall?.slice(0, 2)).toEqual(['$marker', false]);
       expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
       expect(markMainTimelineAsRead).toHaveBeenCalledBefore(handleOpenEvent);
       expect(markRoomAndThreadsAsRead).not.toHaveBeenCalled();
     });
+
+    it.each(['$latest', '$arrival'])(
+      'keeps the live edge on the first refocus when the receipt has passed the divider to %s',
+      (readUpTo) => {
+        const { area } = focusArea();
+        const handleOpenEvent = vi.fn();
+        const reply = new MatrixEvent({ event_id: '$classic-reply' });
+        mount(
+          optionsWith({
+            ...liveMarkerOptions('$marker', readUpTo),
+            classicRows: () => [reply],
+            getScrollElement: () => area,
+            handleOpenEvent,
+          })
+        );
+
+        focusWindow();
+        expect(handleOpenEvent).not.toHaveBeenCalled();
+        expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+        runFrames();
+        expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
+        expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+          mx,
+          room.roomId,
+          [reply],
+          false
+        );
+      }
+    );
 
     it.each([
       ['above the live follow edge', 90, {}],
@@ -951,7 +998,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     const focusClassic = (markerTop: number, accepted = true) => {
       const { area, placeEdge } = focusArea();
       const row = document.createElement('div');
-      row.dataset.messageId = '$linked';
+      row.dataset.messageId = '$marker';
       area.append(row);
       const rowRect = vi.spyOn(row, 'getBoundingClientRect');
       const placeMarker = (top: number) => rowRect.mockReturnValue(new DOMRect(0, top, 400, 40));

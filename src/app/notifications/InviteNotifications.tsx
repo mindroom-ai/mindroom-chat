@@ -1,7 +1,7 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useEffect, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { KnownMembership, type MatrixClient } from 'matrix-js-sdk';
 import InviteSound from '../../../public/sound/invite.ogg';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -10,7 +10,6 @@ import { useSetting } from '../preferences/useSetting';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { settingsAtom } from '../preferences/settings';
 import { desktopBridge } from '../lib/nativeShell';
-import { getActivityInvitesPath } from '../routes/pathUtils';
 import { playChime } from './playChime';
 import { forgetNotified, raiseOnce } from './notifiedOnce';
 import { MESSAGE_NOTIFY_MAX_AGE_MS } from './messageNotificationRules';
@@ -33,9 +32,9 @@ const invitedRoomIds = (mx: MatrixClient): string[] =>
 export function InviteNotifications() {
   const client = useMatrixClient();
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
+  const openDestination = useOpenDestination();
+  const openDestinationRef = useRef(openDestination);
+  openDestinationRef.current = openDestination;
   const invites = useAtomValue(allInvitesAtom);
   const [showNotifications] = useSetting(settingsAtom, 'showNotifications');
   const [notificationSounds] = useSetting(settingsAtom, 'isNotificationSounds');
@@ -74,7 +73,7 @@ export function InviteNotifications() {
               ?.catch(() => undefined);
             window.focus();
             note.close();
-            void navigateRef.current(getActivityInvitesPath());
+            openDestinationRef.current({ destination: 'page/activity/invites' });
           };
         }
       },

@@ -12,7 +12,9 @@ import {
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
 import { getBundledEditActivityTs } from '../../matrix/editEvent';
-import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
+import { findReply } from '../../matrix/client/unopenedThreadEdits';
+import { getSyncedEdit, isStreamedReply } from '../../matrix/client/syncedEdits';
+import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
@@ -44,6 +46,14 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
  */
 export const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
   isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
+
+const isOrdinaryBundleReply = (reply: MatrixEvent, thread: Thread): boolean =>
+  reply.getType() === 'm.room.message' &&
+  reply.getOriginalContent().msgtype === 'm.text' &&
+  reply.getContent().msgtype === 'm.text' &&
+  isUnreadWorthyReply(reply, thread.room) &&
+  !isStreamedReply(reply) &&
+  !getFinishingEdit(reply, thread);
 
 const extraReplies = (thread: Thread) => [
   thread.replyToEvent,
@@ -110,12 +120,44 @@ export const getUnreadThreadReply = (
 ): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
-  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
+  const extras = extraReplies(thread);
+  for (const reply of [...(thread.events ?? []), ...extras]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
     const finish = getFinishingEdit(reply, thread);
     if (!finish || finish.getTs() <= ts) continue;
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
+  }
+  const [, preview] = extras;
+  const id = preview?.getId();
+  const bundle = thread.serverThreadSummary;
+  // A listed title can displace the SDK's reply without displacing the conversational preview.
+  // Only add ordinary activity; the finish scan above still owns edits and ties.
+  if (
+    preview &&
+    id &&
+    preview.getTs() > ts &&
+    !hasLoadedFirstThreadPage(thread) &&
+    bundle &&
+    Number.isSafeInteger(bundle.count) &&
+    bundle.count > 0 &&
+    isThreadSummaryContent(bundle.latest_event?.content ?? {}) &&
+    !findReply(thread, id)
+  ) {
+    const wire = getBundledThreadPreviews(thread.room, thread.rootEvent, { bundle }).reply;
+    // A listing-only edit cannot prove a receipt, and presentation owns synced revisions.
+    const synced = getSyncedEdit(id, thread.room.client);
+    const shownId = preview.replacingEvent()?.getId();
+    if (
+      wire?.getId() === id &&
+      wire.getSender() === preview.getSender() &&
+      wire.getTs() === preview.getTs() &&
+      wire.replacingEvent()?.getId() === shownId &&
+      (!synced || (shownId && synced.getId() === shownId)) &&
+      isOrdinaryBundleReply(preview, thread) &&
+      isOrdinaryBundleReply(wire, thread)
+    )
+      latest = preview;
   }
   if (!latest) return undefined;
   return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;

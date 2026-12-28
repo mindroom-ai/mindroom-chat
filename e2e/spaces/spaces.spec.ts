@@ -132,7 +132,7 @@ test('a space is created from the rail and filled from its lobby', async ({ page
   const rail = page.getByRole('group', { name: 'Spaces' });
   await expect(rail.locator('button[data-id]')).toHaveCount(2);
   await rail.locator('button[data-id]').last().click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Unpin' }).click();
+  await page.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true }).click();
   await expect(rail.locator('button[data-id]')).toHaveCount(1);
 
   // A room's menu marks it suggested, then takes it out of the space.
@@ -354,6 +354,20 @@ test('space shortcuts use the opening page chosen in either space menu', async (
     await expect(choice).toBeFocused();
     await expect(choice).toHaveAttribute('aria-checked', 'true');
     await expect(page).toHaveURL(before);
+    // Arrow keys leave the open choices in menu order. Expanding Sort keeps focus on that row.
+    const openingChoices = ['Resume where I left off', 'All threads', 'Overview'];
+    for (const next of openingChoices.slice(openingChoices.indexOf(name) + 1)) {
+      await page.keyboard.press('ArrowDown');
+      await expect(menu.getByRole('menuitemradio', { name: next, exact: true })).toBeFocused();
+    }
+    await page.keyboard.press('ArrowDown');
+    const sort = menu.getByRole('menuitem', { name: /^Sort rooms/ });
+    await expect(sort).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(sort).toBeFocused();
+    await expect(openingPage).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitemradio', { name: 'Recent activity' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
   };

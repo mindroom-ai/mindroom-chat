@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useAuthoritativeClientConfig } from '../config/useClientConfig';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { listSessions, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
@@ -212,6 +213,8 @@ function useRecallMeaning(
 }
 
 export function RecallFeature() {
+  const selectedRoom = useSelectedRoom();
+  const scanRoom = useEffectEvent(() => selectedRoom);
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
   const settings = useRecallSettings(session);
@@ -231,7 +234,8 @@ export function RecallFeature() {
       session,
       () => notifyRecall(mx),
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
-      (key) => runtimes.get(mx)?.meaning?.remove(key)
+      (key) => runtimes.get(mx)?.meaning?.remove(key),
+      () => scanRoom()
     );
     runtimes.set(mx, { history });
     notifyRecall(mx);

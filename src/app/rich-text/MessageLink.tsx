@@ -1,3 +1,4 @@
+import { isInAppDestinationHref } from '../destinations/destinationUrl';
 import React, { ComponentPropsWithoutRef, createContext, use, useState } from 'react';
 
 // Spoiler text never starts a favicon lookup, even after disclosure.
@@ -9,7 +10,7 @@ const FAILURE_BACKOFF_MS = 5 * 60 * 1000;
 const MAX_FAILED_ICONS = 128;
 
 const getIconUrl = (href: string | undefined): string | undefined => {
-  if (!href) return undefined;
+  if (!href || isInAppDestinationHref(href)) return undefined;
   try {
     const url = new URL(href);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) {

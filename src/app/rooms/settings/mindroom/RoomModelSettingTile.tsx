@@ -14,7 +14,7 @@ import {
 import type { ModelPickerState } from '../../../models/useModelPicker';
 import { PopOut } from '../../../ui/directional';
 import { SettingTile } from '../../../ui/SettingTile';
-import type { RoomModelSettingDefinition } from './roomSettingDefinitions';
+import type { RoomModelSettingDefinition } from '../../../preferences/roomSettingDefinitions';
 import * as tileCss from './RoomModelSettingTile.css';
 import * as textCss from './RoomTextSettingTile.css';
 import { useRoomSetting } from './useRoomSetting';

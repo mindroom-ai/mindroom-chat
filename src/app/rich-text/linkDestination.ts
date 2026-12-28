@@ -1,3 +1,7 @@
+import {
+  normalizeDestinationForCompare,
+  type DestinationAddressing,
+} from '../destinations/destinationUrl';
 /**
  * Bidirectional embedding, override and isolate controls (U+202A to U+202E, U+2066 to U+2069).
  * In a link's text they can reverse what a reader sees, so that text holding
@@ -70,8 +74,17 @@ export const displayAddress = (href: string): string => {
  * opens, as in `<a href="https://evil.example/">https://example.org</a>`. Text that does not read
  * as an address ("the docs") does not count: the link's title names its address instead.
  */
-export const linkTextMisleads = (text: string, href: string): boolean => {
+export const linkTextMisleads = (
+  text: string,
+  href: string,
+  addressing?: DestinationAddressing
+): boolean => {
+  const shown = stripBidiControls(text).trim();
+  const claimedDestination = normalizeDestinationForCompare(shown, addressing);
+  const actualDestination = normalizeDestinationForCompare(href, addressing);
   const claimed = claimedSite(text);
+  if (claimedDestination || (claimed && actualDestination))
+    return claimedDestination !== actualDestination;
   if (claimed === undefined) return false;
   try {
     return siteOf(new URL(href).host) !== claimed;

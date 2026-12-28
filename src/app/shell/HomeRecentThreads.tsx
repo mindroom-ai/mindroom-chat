@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -8,7 +8,6 @@ import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
-import { getThreadsPath } from '../routes/pathUtils';
 import { isSnoozedAt } from '../event-store/threads/threadSnooze';
 import { compareCrossRoomThreadEntries } from '../threads/cross-room/crossRoomThreadOrder';
 import { useThreadEntryRow } from '../sidebar/threads/ThreadNavItem';
@@ -103,7 +102,7 @@ function RecentThreadRow({
 export function HomeRecentThreads() {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const showCachedRoots = !useServerSyncApplied(mx);
   const index = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
@@ -138,7 +137,7 @@ export function HomeRecentThreads() {
         </Text>
         <InlineAction
           className={noticeCss.NoticeAction}
-          onClick={() => void navigate(getThreadsPath())}
+          onClick={() => openDestination({ destination: 'page/threads' })}
         >
           <Text as="span" size="T200">
             {t('home.recent.allThreads')}

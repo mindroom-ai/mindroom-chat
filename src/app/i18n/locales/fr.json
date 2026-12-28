@@ -2989,8 +2989,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Voir l’ordinateur",
-      "openMembers": "Ouvrir les membres",
       "openCanvas": "Ouvrir le panneau",
       "canvasDisabled": "Les panneaux interactifs sont désactivés dans cette app.",
       "canvasDuringCall": "Terminez l'appel pour ouvrir les panneaux interactifs.",

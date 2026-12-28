@@ -24,6 +24,8 @@ export type AccountManagementMetadata = {
 export type ServerConfigs = {
   [Field in keyof ConfigSources]?: Awaited<ReturnType<ConfigSources[Field]>>;
 } & {
+  /** No capabilities are available yet, distinct from a request that failed. */
+  capabilitiesPending: boolean;
   /** Where the auth provider manages the account (MSC2965), when the homeserver delegates auth. */
   authMetadata?: AccountManagementMetadata;
 };
@@ -108,24 +110,9 @@ const loadAccountManagementMetadata = async (
   return { issuer, account_management_uri: accountManagementUri };
 };
 
-const loadServerConfigs = async (client: MatrixClient): Promise<ServerConfigs> => {
-  // Each request may fail on its own (older servers lack auth metadata); the rest still count.
-  const [capabilities, mediaConfig, authMetadata] = await Promise.allSettled([
-    client.getCapabilities(),
-    loadMediaConfig(client),
-    loadAccountManagementMetadata(client),
-  ]);
-  return {
-    capabilities: settledValue(capabilities),
-    mediaConfig: settledValue(mediaConfig),
-    authMetadata: settledValue(authMetadata),
-  };
-};
+const LoadedConfigs = createContext<ServerConfigs>({ capabilitiesPending: false });
 
-const LoadedConfigs = createContext<ServerConfigs>({});
-
-/** Until the homeserver answers, every field reads as missing. */
-const NOT_LOADED: ServerConfigs = {};
+const NOT_LOADED: ServerConfigs = { capabilitiesPending: true };
 
 /**
  * Fetches the homeserver's capabilities, media limits and auth metadata. Children render at once
@@ -133,14 +120,27 @@ const NOT_LOADED: ServerConfigs = {};
  * requests, and render again with what the server reported.
  */
 export function ServerConfigsLoader({ mx, children }: ServerConfigsLoaderProps) {
-  const [configs, setConfigs] = useState<ServerConfigs>(NOT_LOADED);
+  const [loaded, setLoaded] = useState<{ mx: MatrixClient; configs: ServerConfigs }>();
+  const configs = loaded?.mx === mx ? loaded.configs : NOT_LOADED;
 
   useEffect(() => {
     let current = true;
-    setConfigs(NOT_LOADED);
-    void loadServerConfigs(mx).then((loaded) => {
-      if (current) setConfigs(loaded);
-    });
+    setLoaded({ mx, configs: NOT_LOADED });
+    const update = (fields: Partial<ServerConfigs>) => {
+      if (!current) return;
+      setLoaded((previous) => ({
+        mx,
+        configs: { ...(previous?.mx === mx ? previous.configs : NOT_LOADED), ...fields },
+      }));
+    };
+    // Server Accounts only needs capabilities, not media limits or auth metadata.
+    const finishCapabilities = (capabilities?: ServerConfigs['capabilities']) =>
+      update({ capabilities, capabilitiesPending: false });
+    void mx.getCapabilities().then(finishCapabilities, () => finishCapabilities());
+    void Promise.allSettled([loadMediaConfig(mx), loadAccountManagementMetadata(mx)]).then(
+      ([mediaConfig, authMetadata]) =>
+        update({ mediaConfig: settledValue(mediaConfig), authMetadata: settledValue(authMetadata) })
+    );
     return () => {
       current = false;
     };

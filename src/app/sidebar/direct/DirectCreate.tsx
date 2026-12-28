@@ -14,6 +14,7 @@ import { useCapabilities } from '../../matrix/hooks/useCapabilities';
 import { createDirectRoom, findDirectRoom } from '../../matrix/createRoom';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { isUserId } from '../../matrix/matrix';
+import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 import { getDirectCreateSearchParams } from '../../routes/pathSearchParam';
 import { getDirectRoomPath } from '../../routes/pathUtils';
 import { DIRECT_PATH } from '../../routes/paths';
@@ -28,7 +29,8 @@ export function DirectCreate() {
   const { t } = useTranslation();
   const [query] = useSearchParams();
   const { userId: requestedUserId } = getDirectCreateSearchParams(query);
-  const [userIdDraft, setUserIdDraft] = useState(requestedUserId ?? '');
+  const [initialUserId] = useState(requestedUserId ?? '');
+  const [userIdDraft, setUserIdDraft] = useState(initialUserId);
   const [encryption, setEncryption] = useState(true);
   const [creating, setCreating] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -37,6 +39,7 @@ export function DirectCreate() {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   // The room gets the server's default version, whose pinned levels createDirectRoom repeats.
   const roomVersion = useCapabilities()['m.room_versions']?.default;
+  useReportUnsavedAnswer(creating || userIdDraft !== initialUserId || !encryption);
 
   const existingRoomId = requestedUserId ? findDirectRoom(client, requestedUserId) : undefined;
   useEffect(() => {

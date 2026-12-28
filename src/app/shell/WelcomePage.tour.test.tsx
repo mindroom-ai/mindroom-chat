@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
@@ -55,7 +56,9 @@ const showWelcome = (welcome: ClientConfig['welcome']) => {
   const store = createStore();
   render(
     <Provider store={store}>
-      <WelcomePage />
+      <DestinationTestProvider>
+        <WelcomePage />
+      </DestinationTestProvider>
     </Provider>
   );
   return store;

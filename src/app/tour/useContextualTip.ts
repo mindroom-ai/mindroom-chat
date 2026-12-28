@@ -1,5 +1,6 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useCallback, useMemo, useState } from 'react';
-import { useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { isThreadPinned } from '../event-store/threads/threadPinning';
 import { isThreadResolved, MINDROOM_THREAD_TAGS_EVENT } from '../event-store/threads/threadTags';
@@ -14,7 +15,7 @@ import { createSessionId } from '../matrix/session/sessions';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { StateEvent } from '../matrix/types/room';
-import { dismissedTipsSessionAtom, tourAtom } from '../navigation/tourState';
+import { dismissedTipsSessionAtom } from '../navigation/tourState';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import {
   MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE,
@@ -51,7 +52,7 @@ export function useContextualTip(): ContextualTipState {
   const archivedRooms = useAtomValue(archivedRoomsAtom);
   const accountSettingsEvent = useAccountData(MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE);
   const setAccountSettings = useSetAccountSettings();
-  const setTour = useSetAtom(tourAtom);
+  const openDestination = useOpenDestination();
   const sessionDismissed = useAtomValue(dismissedTipsSessionAtom).get(sessionId);
   const [roomStateVersion, setRoomStateVersion] = useState(0);
 
@@ -160,9 +161,12 @@ export function useContextualTip(): ContextualTipState {
   const openTipTour = useCallback(
     (activeTip: ContextualTip) => {
       dismissTip(activeTip.id);
-      setTour({ level: 'full', initialStep: activeTip.tourStep });
+      openDestination({
+        destination: 'dialog/tour',
+        params: { level: 'full', step: activeTip.tourStep },
+      });
     },
-    [dismissTip, setTour]
+    [dismissTip, openDestination]
   );
 
   return { tip, dismissTip, openTipTour };

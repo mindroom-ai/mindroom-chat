@@ -4,7 +4,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { putSession } from '../../matrix/session/sessions';
-import { usePluginStorage } from '../pluginStorage';
+import { usePluginStorage } from '../../matrix/session/pluginStorage';
 
 export const ALICE = '@alice:example.org';
 export const BOB = '@bob:example.org';

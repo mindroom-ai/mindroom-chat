@@ -15,6 +15,7 @@ import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
 import { useBindIgnoredThreads } from '../event-store/threads/useBindIgnoredThreads';
 import { useBindSavedThreadViews } from '../event-store/threads/useBindSavedThreadViews';
 import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
+import { useBindConversationPanels } from '../navigation/conversationPanels';
 import { STATIC_SIDEBAR_FOLD_DEFAULTS } from './ClientInitStorageAtom';
 
 vi.mock('../matrix/state/mDirectList', () => ({ mDirectAtom: {}, useBindMDirectAtom: vi.fn() }));
@@ -52,6 +53,8 @@ vi.mock('../event-store/threads/useBindSavedThreadViews', () => ({
 }));
 vi.mock('../matrix/hooks/useBindSidebarFolds', () => ({ useBindSidebarFolds: vi.fn() }));
 
+vi.mock('../navigation/conversationPanels', () => ({ useBindConversationPanels: vi.fn() }));
+
 describe('useBindAtoms', () => {
   it("feeds the account's live reply and sub-agent frames to their stores, so both update live", () => {
     const client = { id: 'account' } as unknown as MatrixClient;
@@ -68,6 +71,7 @@ describe('useBindAtoms', () => {
     expect(useBindLiveReplyFrames).toHaveBeenCalledWith(client);
     expect(useBindSubagentFrames).toHaveBeenCalledWith(client);
     expect(useBindWorkflowFrames).toHaveBeenCalledWith(client);
+    expect(useBindConversationPanels).toHaveBeenCalledWith(client);
     act(() => renderer?.unmount());
   });
 

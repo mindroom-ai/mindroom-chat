@@ -1,5 +1,6 @@
 import type { HTMLAttributes } from 'react';
-import { useAtom } from 'jotai';
+import { useAtomValue } from 'jotai';
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, Icons, Text } from 'folds';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/SidebarItem';
@@ -24,7 +25,8 @@ type CommandPaletteSidebarTabProps = {
 /** The sidebar's search button: opens the command palette and teaches its shortcut. */
 export function CommandPaletteSidebarTab({ contextMenuProps }: CommandPaletteSidebarTabProps = {}) {
   const { t } = useTranslation();
-  const [openTab, setOpenTab] = useAtom(commandPaletteOpenAtom);
+  const openTab = useAtomValue(commandPaletteOpenAtom);
+  const openDestination = useOpenDestination();
   const open = openTab !== undefined;
   const label = t('commandPalette.open');
 
@@ -49,7 +51,7 @@ export function CommandPaletteSidebarTab({ contextMenuProps }: CommandPaletteSid
             aria-keyshortcuts={getCommandPaletteAriaKeyShortcuts()}
             aria-haspopup="dialog"
             aria-expanded={open}
-            onClick={() => setOpenTab('all')}
+            onClick={() => openDestination({ destination: 'dialog/command-palette' })}
             {...contextMenuProps}
           >
             <Icon src={Icons.Search} />

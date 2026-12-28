@@ -20,6 +20,7 @@ import {
   resolveRecordedOverviewOrigin,
 } from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { getViewedPlace, type ViewedPlace } from '../navigation/viewedPlace';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
@@ -52,12 +53,15 @@ import {
 } from '../routes/roomNavigateState';
 import {
   currentHistoryLocation,
+  destinationVisitState,
+  historyAt,
   historyPageOf,
   isSpaceThreadsPage,
   isThreadOverviewPage,
   previousHistoryOrigin,
   requestOverviewCardReturn,
   RETURN_TO_ROOM_STATE,
+  readDestinationVisit,
   roomFocusEventOf,
   showsRoom,
   type HistoryPage,
@@ -116,7 +120,6 @@ type UseRoomViewThreadStateOptions = {
   eventId?: string;
   forkAt?: string;
   hasMindroomAgents?: boolean;
-  hasPluginPanel?: boolean;
   room: Room;
   preserveOverviewOnOpen?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
@@ -128,6 +131,7 @@ export type RoomViewThreadState = {
   effectiveThreadId?: string;
   getFocusedRoomExit: () => LiveRoomPeekFocus | undefined;
   hasOverviewExit: () => boolean;
+  getKeepDestination: () => ViewedPlace;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
@@ -180,7 +184,6 @@ export const useRoomViewThreadState = ({
   eventId,
   forkAt,
   hasMindroomAgents = true,
-  hasPluginPanel = false,
   preserveOverviewOnOpen,
   room,
   threadBodySwipeWithin,
@@ -252,12 +255,17 @@ export const useRoomViewThreadState = ({
   // back to that entry (on native iOS and in the iOS home screen app, the origin
   // path replaces the thread instead); from anywhere else (Activity, search, another room's link),
   // `toRoom` puts the room in the thread's place, so the browser's back still returns to where the
-  // thread was opened from.
+  // thread was opened from. An explicit destination return instead restores the source entry.
   const locationContext = useContext(UNSAFE_LocationContext);
   const location = locationContext?.location;
   const navigationType = locationContext?.navigationType;
   const locationKey = location?.key;
   const locationState: unknown = location?.state;
+  // Replacing a thread's address with its canonical room or root is still the same visit.
+  const destinationState = useMemo(() => {
+    const visit = readDestinationVisit(locationState);
+    return visit?.kind === 'room' ? destinationVisitState(visit.kind, visit.entry) : undefined;
+  }, [locationState]);
 
   const resolveThreadExit = useCallback(
     (rendering = false) => {
@@ -270,10 +278,17 @@ export const useRoomViewThreadState = ({
       const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
       const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
       const activeSessionId = getActiveSession()?.sessionId;
+      const account = activeSessionId ?? sessionId;
+      const stack =
+        location && destinationState?.destinationVisit.entry === 'return'
+          ? historyAt(location, account, navigationType)
+          : undefined;
+      const source = stack?.entries[stack.index - 1];
+      const destinationSource = source?.sessionId === account ? source : undefined;
       const validateTarget = (target?: RoomThreadExitTarget) =>
         target?.roomId === roomId &&
         threadIds.includes(target.threadId) &&
-        (target.sessionId === undefined || target.sessionId === (activeSessionId ?? sessionId))
+        (target.sessionId === undefined || target.sessionId === account)
           ? target
           : undefined;
       const currentTarget = validateTarget(historyExitTarget);
@@ -335,15 +350,27 @@ export const useRoomViewThreadState = ({
         returnsToRoom,
         returnsToOverview,
         returnsToSpaceThreads,
+        destinationSource,
       };
     },
-    [effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
+    [destinationState, effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
   );
 
   const leaveThread = useCallback(
     (toRoom: () => void, byKey?: true) => {
-      const { exitTarget, origin, originPath, returnsToRoom, returnsToOverview } =
-        resolveThreadExit();
+      const {
+        exitTarget,
+        origin,
+        originPath,
+        destinationSource,
+        returnsToRoom,
+        returnsToOverview,
+      } = resolveThreadExit();
+      if (destinationSource) {
+        // Keep the original entry's URL, state, and composer rather than reconstructing a route.
+        window.history.back();
+        return;
+      }
       // The room itself (with no thread open in it) or the All Threads overview that opened it.
       if (!originPath || (!returnsToRoom && !returnsToOverview)) {
         toRoom();
@@ -406,8 +433,15 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originPeekFocus, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
-      resolveThreadExit();
+    const {
+      originPeekFocus,
+      destinationSource,
+      returnsToRoom,
+      returnsToOverview,
+      returnsToSpaceThreads,
+    } = resolveThreadExit();
+    // The destination's live timeline is not the source; use the neutral swipe backdrop.
+    if (destinationSource) return null;
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }
@@ -489,6 +523,7 @@ export const useRoomViewThreadState = ({
         navigateRoomThread(threadRoom.roomId, failedThreadId, eventId, {
           replace: true,
           preserveOverviewOrigin: true,
+          ...(destinationState && { state: destinationState }),
         });
         return;
       }
@@ -498,7 +533,7 @@ export const useRoomViewThreadState = ({
         })
         .catch(() => setMissingThreadId(failedThreadId));
     },
-    [eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
+    [destinationState, eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
   );
 
   const handleOpenThread = useCallback(
@@ -527,8 +562,7 @@ export const useRoomViewThreadState = ({
     locationState,
     roomId,
     effectiveThreadId,
-    navigateRoomThread,
-    hasPluginPanel
+    navigateRoomThread
   );
 
   const handleSwipeForwardToThread = useCallback(() => {
@@ -550,6 +584,7 @@ export const useRoomViewThreadState = ({
 
   const previousThreadForSwipe = () => {
     if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
+    if (resolveThreadExit().destinationSource) return undefined;
     const session = getActiveSession()?.sessionId ?? sessionId;
     const frame = resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, session);
     if (frame && isAllThreadsEventRemoved(session, frame.roomId, frame.threadId)) return undefined;
@@ -782,12 +817,14 @@ export const useRoomViewThreadState = ({
         rekeyRoomThreadExitTarget(historyExitTarget, effectiveThreadId)
       );
     }
+    if (destinationState) replacementState = { ...replacementState, ...destinationState };
 
     navigateRoomThread(roomId, effectiveThreadId, eventId, {
       replace: true,
       ...(replacementState !== undefined ? { state: replacementState } : {}),
     });
   }, [
+    destinationState,
     effectiveThreadId,
     eventId,
     location,
@@ -814,6 +851,12 @@ export const useRoomViewThreadState = ({
         : undefined;
     },
     hasOverviewExit: () => !!resolveThreadExit(true).returnsToOverview,
+    getKeepDestination: () => {
+      const { destinationSource, returnsToOverview } = resolveThreadExit();
+      return destinationSource
+        ? getViewedPlace(mx, destinationSource)
+        : { roomId: returnsToOverview ? undefined : roomId };
+    },
     handleAddTag,
     handleShowSnoozed,
     handleShowIgnored,

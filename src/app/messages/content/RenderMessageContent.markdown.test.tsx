@@ -1,5 +1,5 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
+import { KnownMembership, MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Editor, Transforms } from 'slate';
 import { createComposerEditor } from '../../editor/Editor';
@@ -10,6 +10,7 @@ import { MathInline } from '../../rich-text/matrixMath.css';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { buildForwardContent } from '../forward/forwardContent';
+import { resolveMessageCopyTexts } from '../messageCopyText';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import { RenderMessageContent } from './RenderMessageContent';
 
@@ -19,6 +20,9 @@ const renderedText = (node: ReactTestInstance | string): string =>
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
 const PERSON = '@person:example.org';
+const ROOM = '!room:example.org';
+const DESTINATION = '!catalog:example.org:8448';
+const EVENT = '$OrchardReference01';
 
 // A finished agent reply whose edit carries only the Markdown body, as MindRoom sometimes sends.
 const BODY = [
@@ -56,13 +60,22 @@ describe('RenderMessageContent with a plain body', () => {
   const render = (sender: string, content = plainBodyContent(), chronological = false) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
-      room_id: '!room:example.org',
+      room_id: ROOM,
       event_id: '$reply',
       sender,
       origin_server_ts: 1,
       content,
     });
-    const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
+    const mx = {
+      getUserId: () => VIEWER,
+      getRoom: (id: string) =>
+        id === DESTINATION
+          ? {
+              name: 'Catalog',
+              getMyMembership: () => KnownMembership.Join,
+            }
+          : null,
+    } as unknown as MatrixClient;
     act(() => renderer?.unmount());
     act(() => {
       renderer = create(
@@ -79,6 +92,7 @@ describe('RenderMessageContent with a plain body', () => {
                 hydrateLongText={false}
                 htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
                   linkifyOpts: LINKIFY_OPTS,
+                  matrixReferences: true,
                 })}
                 linkifyOpts={LINKIFY_OPTS}
               />
@@ -121,6 +135,34 @@ describe('RenderMessageContent with a plain body', () => {
   });
 
   const mentions = () => renderer!.root.findAllByProps({ 'data-room-mention': '' });
+
+  it.each(['plain', 'html', 'agent Markdown'] as const)(
+    'renders references in %s without rewriting the copied body or linking protected text',
+    (kind) => {
+      const pair = `${EVENT} (room ${DESTINATION})`;
+      const url = `https://example.org/${DESTINATION}`;
+      const body = `@here check ${pair}, not \`${DESTINATION}\` or ${url}.`;
+      const content = {
+        msgtype: 'm.text',
+        body,
+        'm.mentions': { room: true },
+        ...(kind === 'html'
+          ? {
+              format: 'org.matrix.custom.html',
+              formatted_body:
+                `<p>@room check ${pair}, not <code>${DESTINATION}</code> or <a href="${url}">${DESTINATION}</a>.</p>` +
+                `<pre>${DESTINATION}</pre><span data-mx-maths="\\notAValidCommand">${DESTINATION}</span>`,
+            }
+          : {}),
+      };
+      const root = render(kind === 'agent Markdown' ? AGENT : PERSON, content, true);
+      const pills = root.findAllByType('a').filter((node) => node.props['data-mention-id']);
+      expect(pills.map((pill) => pill.props['data-mention-event-id'])).toEqual([EVENT]);
+      expect(renderedText(pills[0]!)).toBe('Message in #Catalog');
+      expect(mentions().map(renderedText)).toEqual([kind === 'html' ? '@room' : '@here']);
+      expect(resolveMessageCopyTexts(content, content, undefined, false)?.text).toBe(body);
+    }
+  );
 
   it.each([
     ['@all', '@all, check $x+1$ in the calendar.'],

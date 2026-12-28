@@ -1,8 +1,8 @@
+import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { useTranslation } from 'react-i18next';
 import { Icons } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useOwnDeviceTrust } from './useOwnDeviceTrust';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
 import { WelcomeNotice } from '../onboarding/WelcomeNotice';
 import { recoveryDialogAtom } from '../../navigation/recoveryDialog';
@@ -16,7 +16,7 @@ import { useRecoveryState } from '../encryption/recoveryState';
 export function UnverifiedDeviceCard() {
   const { t } = useTranslation();
   const trust = useOwnDeviceTrust();
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const setRecoveryDialog = useSetAtom(recoveryDialogAtom);
   const recovery = useRecoveryState();
 

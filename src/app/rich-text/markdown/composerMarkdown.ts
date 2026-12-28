@@ -1,3 +1,4 @@
+import { isMindroomUiHref } from '../../destinations/destinationUrl';
 import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
 import { createInsideUrlTest } from '../../lib/regex';
 import {
@@ -109,6 +110,7 @@ const composerRenderer = (schemes: string[]) => {
   const configure = (md: MarkdownIt) => {
     const allowsLink = (url: string) =>
       isFootnoteHref(url) ||
+      isMindroomUiHref(url) ||
       (schemes.includes(url.split(':', 1)[0]!.toLowerCase()) && url.includes(':'));
     let parsingImage = false;
     md.validateLink = (url) => parsingImage || allowsLink(url);

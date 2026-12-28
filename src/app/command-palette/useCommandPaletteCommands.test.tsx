@@ -5,6 +5,7 @@ import { Provider, createStore } from 'jotai';
 import { Icons } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import type { RoomCommand } from '../navigation/roomCommands';
 import { MessageLayout, settingsAtom } from '../preferences/settings';
@@ -119,7 +120,9 @@ const makeRoom = ({ callRoom = false } = {}) =>
 const render = ({ room = makeRoom(), inRoom = true, threadId = '$thread' } = {}) => {
   const store = createStore();
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>{children}</Provider>
+    <Provider store={store}>
+      <DestinationTestProvider>{children}</DestinationTestProvider>
+    </Provider>
   );
   const hook = renderHook(() => useCommandPaletteCommands({ room, inRoom, threadId }), {
     wrapper,
@@ -198,15 +201,22 @@ describe('useCommandPaletteCommands settings', () => {
     expect(store.get(settingsAtom).conversationAppearance).toBeUndefined();
   });
 
-  it('opens Settings at a setting that is no switch', () => {
+  it('opens Settings at a setting that is no switch and refreshes an open request', () => {
     const { store, result } = render();
+    const row = find(search(result.current.commands, 'page zoom'), 'setting:pageZoom');
 
-    act(() => find(search(result.current.commands, 'page zoom'), 'setting:pageZoom').onSelect?.());
-
+    act(() => row.onSelect?.());
     expect(store.get(settingsModalAtom)).toEqual({
       initialPage: 'appearance',
       initialSetting: 'pageZoom',
-      requestId: 'palette:pageZoom',
+      requestId: 'destination:1',
+    });
+
+    act(() => row.onSelect?.());
+    expect(store.get(settingsModalAtom)).toEqual({
+      initialPage: 'appearance',
+      initialSetting: 'pageZoom',
+      requestId: 'destination:2',
     });
   });
 
@@ -220,7 +230,7 @@ describe('useCommandPaletteCommands settings', () => {
     expect(store.get(settingsModalAtom)).toEqual({
       initialPage: 'thisMac',
       initialSetting: 'meetingDetection',
-      requestId: 'palette:meetingDetection',
+      requestId: 'destination:1',
     });
   });
 });
@@ -466,7 +476,14 @@ describe('useCommandPaletteCommands room commands and shortcuts', () => {
   it("lists the open room's header commands, a toggle with its state, closing when chosen", () => {
     const run = vi.fn();
     mocks.roomCommands = [
-      { id: 'viewSwitch', label: 'Compact view', pressed: true, icon: Icons.Message, run },
+      {
+        id: 'viewSwitch',
+        label: 'Compact view',
+        pressed: true,
+        icon: Icons.Message,
+        run,
+        destination: { excluded: 'mutation' },
+      },
     ];
     const { result } = render();
     const row = find(result.current.actions, 'room-command:viewSwitch');
@@ -485,7 +502,14 @@ describe('useCommandPaletteCommands room commands and shortcuts', () => {
 
   it('lists no header command while no room is open', () => {
     mocks.roomCommands = [
-      { id: 'viewSwitch', label: 'Compact view', pressed: true, icon: Icons.Message, run: vi.fn() },
+      {
+        id: 'viewSwitch',
+        label: 'Compact view',
+        pressed: true,
+        icon: Icons.Message,
+        run: vi.fn(),
+        destination: { excluded: 'mutation' },
+      },
     ];
 
     expect(render({ inRoom: false }).result.current.actions.map((item) => item.id)).not.toContain(
@@ -496,7 +520,12 @@ describe('useCommandPaletteCommands room commands and shortcuts', () => {
   it("runs the header's command as it is at that moment, and nothing once it is gone", () => {
     const opened = vi.fn();
     const now = vi.fn();
-    const command = { id: 'viewSwitch', label: 'Compact view', icon: Icons.Message };
+    const command = {
+      id: 'viewSwitch',
+      label: 'Compact view',
+      icon: Icons.Message,
+      destination: { excluded: 'mutation' },
+    } as const;
     mocks.roomCommands = [{ ...command, run: opened }];
     const { result } = render();
     const row = find(result.current.actions, 'room-command:viewSwitch');
@@ -522,6 +551,7 @@ describe('useCommandPaletteCommands room commands and shortcuts', () => {
       keywords: ['survey'],
       run: openPoll,
       requiresSameRun: true,
+      destination: { excluded: 'mutation' },
     } as const;
     mocks.roomCommands = [poll];
     const { result } = render();

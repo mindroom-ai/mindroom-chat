@@ -1,3 +1,4 @@
+import { isMindroomUiHref } from '../../../destinations/destinationUrl';
 import { findInlineLatexMatch } from '../../math';
 import { allowedLinkSchemes } from '../../sanitize';
 import { restoreCodeSource } from './code';
@@ -177,7 +178,8 @@ const createLinkRule = (schemes: readonly string[]): InlineMDRule => {
     match: (text) => {
       LINK_REG.lastIndex = 0;
       for (let match = LINK_REG.exec(text); match; match = LINK_REG.exec(text)) {
-        if (allowed.has(schemeOf(capture(match, 2)) ?? '')) return match;
+        const href = capture(match, 2);
+        if (isMindroomUiHref(href) || allowed.has(schemeOf(href) ?? '')) return match;
       }
       return null;
     },

@@ -600,6 +600,46 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "আমন্ত্রণ",
+      "featured": "বাছাই করা রুম",
+      "search": "বার্তা অনুসন্ধান করুন",
+      "joinRoom": "একটি রুমে জয়েন করুন",
+      "directCreate": "সরাসরি চ্যাট শুরু করুন",
+      "members": "সদস্য",
+      "roomSettings": "রুম সেটিংস",
+      "general": "সাধারণ",
+      "mindroom": "MindRoom",
+      "permissions": "অনুমতি",
+      "emojisStickers": "ইমোজি এবং স্টিকার",
+      "triggers": "ট্রিগার",
+      "schedules": "নির্ধারিত কাজ",
+      "pins": "পিন করা বার্তা",
+      "jumpToTime": "নির্দিষ্ট সময়ে যান",
+      "commandPalette": "যেকোনো কিছু খুঁজুন",
+      "shortcuts": "কিবোর্ড শর্টকাট",
+      "help": "সাহায্য ও গাইড",
+      "agents": "এজেন্ট",
+      "models": "মডেল",
+      "keys": "API কী",
+      "contacts": "পরিচিতি",
+      "apps": "অ্যাপ",
+      "pluginPanel": "সক্রিয় প্লাগইনের রুম প্যানেল",
+      "pluginPage": "সক্রিয় প্লাগইনের পৃষ্ঠা",
+      "openLink": "অ্যাপের ভেতরের লিঙ্ক",
+      "noticeTitle": "এই গন্তব্য খোলা যাচ্ছে না",
+      "unfinishedWork": "বর্তমান কাজটি শেষ করুন বা বাতিল করুন, তারপর আবার চেষ্টা করুন।",
+      "unknown": "MindRoom Chat-এর এই সংস্করণ এই গন্তব্য চিনতে পারছে না।",
+      "invalid": "এই গন্তব্যে ভুল বা অসমর্থিত বিকল্প রয়েছে।",
+      "platform": "এই প্ল্যাটফর্মে এই গন্তব্য উপলভ্য নয়।",
+      "unavailable": "এই গন্তব্য এখানে উপলভ্য নয়।",
+      "roomRequired": "এই গন্তব্য ব্যবহার করতে আপনি যোগ দিয়েছেন এমন একটি রুম খুলুন।",
+      "roomUnavailable": "লক্ষ্য রুম বা থ্রেড উপলভ্য নয়।",
+      "pluginUnavailable": "কোনো সক্রিয় প্লাগইন এই গন্তব্য সরবরাহ করে না।",
+      "permission": "এখানে এই গন্তব্য খোলার অনুমতি আপনার নেই।",
+      "agentScope": "অনুরোধটি সংশ্লিষ্ট রুম, থ্রেড বা এজেন্টের সঙ্গে মেলে না।",
+      "locked": "এজেন্টের অনুরোধ খোলার আগে কম্পিউটারের নিয়ন্ত্রণ ছেড়ে দিন।"
+    },
     "desktopProfiles": {
       "title": "আলাদা অ্যাপ",
       "close": "বন্ধ করুন",
@@ -920,6 +960,7 @@
       "newSubspace": "নতুন সাব-স্পেস",
       "addExistingSubspace": "বিদ্যমান সাব-স্পেস যোগ করুন",
       "addToSpace": "{{name}}-এ যোগ করুন",
+      "addToSpaceMenu": "স্পেসে যোগ করুন",
       "subspaceOptions": "{{name}}-এর বিকল্প"
     },
     "calls": {
@@ -2522,6 +2563,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "পটভূমিতে চলেছে",
       "resumed": "আবার শুরু",
       "jobAge": "কাজের বয়স",
       "turnElapsed": "এই পালা",

@@ -5,6 +5,7 @@ import type { Room } from 'matrix-js-sdk';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { describeError } from '../lib/describeError';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { ownDirectionLine } from '../ui/directional';
 import { TextField } from '../ui/kit/TextField';
 import { isComposingKey } from '../shortcuts/shortcuts';
@@ -26,6 +27,7 @@ export type ThreadTitleEditStart = {
 type TitleEdit = {
   roomId: string;
   rootId: string;
+  initialTitle: string;
   draft: string;
   saving: boolean;
   /** Set once a too long title was sent, so its length shows. */
@@ -43,6 +45,7 @@ export function useInlineThreadTitleEdit(roomId: string, rootId: string, visible
     setEdit(next);
   };
   const shown = visible && edit?.roomId === roomId && edit.rootId === rootId ? edit : undefined;
+  useReportUnsavedAnswer(!!shown);
   // Hiding the editor or opening another thread ends the edit.
   if (edit && !shown) update(undefined);
   return { shown, editRef, update };
@@ -102,7 +105,14 @@ export function InlineThreadTitleEditor({
         {children({
           hint: t('thread.renameHint'),
           onDoubleClick: () =>
-            update({ roomId: room.roomId, rootId, draft: text, saving: false, tooLong: false }),
+            update({
+              roomId: room.roomId,
+              rootId,
+              initialTitle: normalizeSummaryText(text),
+              draft: text,
+              saving: false,
+              tooLong: false,
+            }),
         })}
       </>
     );
@@ -112,7 +122,7 @@ export function InlineThreadTitleEditor({
     const current = editRef.current;
     if (!current || current.saving) return;
     const title = normalizeSummaryText(current.draft);
-    if (!title || title === normalizeSummaryText(text)) {
+    if (!title || title === current.initialTitle || title === normalizeSummaryText(text)) {
       update(undefined);
       return;
     }

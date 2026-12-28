@@ -287,7 +287,17 @@ export const useAllRoomTriggers = (
     () => new Map(directServers.map((server, i) => [server, directResults[i]])),
     [directServers, directResults]
   );
-  const matrixRooms = useMemo(() => [...routes].filter(([, route]) => route.hasMatrix), [routes]);
+  // Sample recency when routes change, not on every message. Room query keys stay the same.
+  const matrixRooms = useMemo(
+    () =>
+      [...routes]
+        .filter(([, route]) => route.hasMatrix)
+        .map(
+          ([id, route]) => [id, route, mx.getRoom(id)?.getLastLiveEvent()?.getTs() ?? 0] as const
+        )
+        .sort((a, b) => b[2] - a[2]),
+    [mx, routes]
+  );
   const matrixRows = useQueries({
     queries: matrixRooms.map(([roomId, route]) => {
       const direct = serverByRoom.get(roomId);

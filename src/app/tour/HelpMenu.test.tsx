@@ -1,16 +1,12 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
-import {
-  helpMenuOpenAtom,
-  tourAtom,
-  type TourLevel,
-  type TourStepId,
-} from '../navigation/tourState';
+import { tourAtom, type TourLevel, type TourStepId } from '../navigation/tourState';
 import { RESOLVE_TIP_ID, type ContextualTip } from './contextualTips';
 import { HelpMenu } from './HelpMenu';
 import { useContextualTip } from './useContextualTip';
@@ -53,12 +49,14 @@ const renderMenu = ({
     store.set(tourAtom, { level: 'full', initialStep: active.tourStep });
   });
   vi.mocked(useContextualTip).mockReturnValue({ tip, dismissTip, openTipTour });
-  const view = render(
+  render(
     <Provider store={store}>
-      <HelpMenu anchor={anchor} below={below} onClose={onClose} />
+      <DestinationTestProvider>
+        <HelpMenu anchor={anchor} below={below} onClose={onClose} />
+      </DestinationTestProvider>
     </Provider>
   );
-  return { store, onClose, dismissTip, openTipTour, view };
+  return { store, onClose, dismissTip, openTipTour };
 };
 
 afterEach(() => {
@@ -75,8 +73,7 @@ describe('HelpMenu', () => {
       scope: 'room',
       openCount: 6,
     };
-    const { store, onClose, dismissTip, openTipTour, view } = renderMenu({ tip });
-    expect(store.get(helpMenuOpenAtom)).toBe(true);
+    const { store, onClose, dismissTip, openTipTour } = renderMenu({ tip });
 
     expect(screen.getByText('1 tip')).toBeTruthy();
     expect(screen.getByText('Suggested for you')).toBeTruthy();
@@ -90,9 +87,6 @@ describe('HelpMenu', () => {
     expect(openTipTour).toHaveBeenCalledWith(tip);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(store.get(tourAtom)).toEqual({ level: 'full', initialStep: 'resolve' });
-
-    view.unmount();
-    expect(store.get(helpMenuOpenAtom)).toBe(false);
   });
 
   it('renders the clean state without a tip and jumps directly to each tour guide', () => {

@@ -13,7 +13,7 @@ import type { SubagentFrame, SubagentMeta, SubagentStatus } from '../matrix/prot
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
 import { MessageTextBody as MessageTextBodyCss } from '../messages/layout/layout.css';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
-import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
+import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { Header as SidePanelHeader } from '../ui/panels/SidePanel.css';
 import { SubagentsPanel } from './SubagentsPanel';
@@ -992,14 +992,14 @@ describe('SubagentsPanel', () => {
       docs('Writing.')
     );
     const store = getDefaultStore();
-    act(() => openSubagentsPanel(store, ROOM_ID, '$thread:example.org', 'c'));
+    act(() => store.set(subagentsPanelAtom, { roomId: ROOM_ID, run: 'c' }));
     render();
     expect(view()?.dataset.subagentView).toBe('c');
 
     act(() => button(container, 'Back').click());
     act(() => button(container, 'Back').click());
     expect(view()).toBeNull();
-    act(() => openSubagentsPanel(store, ROOM_ID, '$thread:example.org', 'c'));
+    act(() => store.set(subagentsPanelAtom, { roomId: ROOM_ID, run: 'c' }));
     expect(view()?.dataset.subagentView).toBe('c');
   });
 
@@ -1014,7 +1014,7 @@ describe('SubagentsPanel', () => {
     HTMLElement.prototype.scrollIntoView = function scrollIntoView(this: Element) {
       scrolled.push(this);
     };
-    act(() => openSubagentsPanel(getDefaultStore(), ROOM_ID, '$thread:example.org', 'a'));
+    act(() => getDefaultStore().set(subagentsPanelAtom, { roomId: ROOM_ID, run: 'a' }));
     render();
     expect(view()?.dataset.subagentView).toBe('p');
     expect(scrolled.map((element) => element.textContent?.trim())).toEqual(['Plan it.']);
@@ -1031,9 +1031,9 @@ describe('SubagentsPanel', () => {
     HTMLElement.prototype.scrollIntoView = function scrollIntoView(this: Element) {
       scrolled.push(this.textContent?.trim() ?? '');
     };
-    act(() => openSubagentsPanel(getDefaultStore(), ROOM_ID, '$thread:example.org', 'a'));
+    act(() => getDefaultStore().set(subagentsPanelAtom, { roomId: ROOM_ID, run: 'a' }));
     render();
-    act(() => openSubagentsPanel(getDefaultStore(), ROOM_ID, '$thread:example.org', 'b'));
+    act(() => getDefaultStore().set(subagentsPanelAtom, { roomId: ROOM_ID, run: 'b' }));
     ingest(
       'b',
       meta('running', { subagent: 'p', task: 'Do it.', startedAt: NOW - 5 }),
@@ -1046,10 +1046,10 @@ describe('SubagentsPanel', () => {
   it('shows the list when opened for a sub-agent it does not have, or for another room', () => {
     ingest('p', meta('running'), docs('Planning.'));
     const store = getDefaultStore();
-    act(() => openSubagentsPanel(store, ROOM_ID, '$thread:example.org', 'gone'));
+    act(() => store.set(subagentsPanelAtom, { roomId: ROOM_ID, run: 'gone' }));
     render();
     expect(view()).toBeNull();
-    act(() => openSubagentsPanel(store, '!other:example.org', null, 'p'));
+    act(() => store.set(subagentsPanelAtom, { roomId: '!other:example.org', run: 'p' }));
     expect(view()).toBeNull();
   });
 

@@ -178,6 +178,7 @@ function LobbyContent() {
   const powerLevels = usePowerLevels(space);
   const members = useRoomMembers(client, space.roomId);
   const [membersOpen, setMembersOpen] = useMembersDrawer();
+  const closeMembers = () => setMembersOpen(false);
   const [closedCategories, setClosedCategories] = useState<Set<string>>(() => new Set());
   // Joins and leaves change which cards open a room and which offer a way in.
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -295,8 +296,8 @@ function LobbyContent() {
 
   const membersPanel = usePanelSlot(
     membersOpen ? (
-      <ResizableMembersPanel key="members" onClose={() => setMembersOpen(false)}>
-        <MembersDrawer key={space.roomId} room={space} members={members} />
+      <ResizableMembersPanel key="members" onClose={closeMembers}>
+        <MembersDrawer key={space.roomId} room={space} members={members} onClose={closeMembers} />
       </ResizableMembersPanel>
     ) : undefined
   );

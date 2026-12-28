@@ -5,9 +5,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { IPowerLevels } from '../matrix/hooks/usePowerLevels';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  getSpaceShareLink,
   SpaceAddMenuEntries,
-  SpaceMenuGroups,
   type SpaceQuickDialogs,
   type SpaceQuickPermissions,
   useSpaceQuickDialogs,
@@ -21,50 +19,22 @@ const mocks = vi.hoisted(() => {
     users: { '@alice:example.org': 0 },
   };
   return {
-    navigate: vi.fn(),
-    copyToClipboard: vi.fn(async () => true),
     openCreateRoom: vi.fn(),
     openCreateSpace: vi.fn(),
-    openRoomSettings: vi.fn(),
-    removeSpaceChild: vi.fn(async () => undefined),
-    pinSpaceToSidebar: vi.fn(async () => undefined),
-    unpinSpaceFromSidebar: vi.fn(async () => undefined),
-    savedSidebarItems: [] as string[],
     creators: new Set<string>(),
     powerLevels,
-    latestLeaveProps: undefined as { onLeft?: () => void; requestClose?: () => void } | undefined,
+    latestLeaveProps: undefined as { onLeft: () => void } | undefined,
     latestAddExistingProps: undefined as
       { kind: string; into: string; requestClose: () => void } | undefined,
-    latestInviteProps: undefined as { room: Room; requestClose: () => void } | undefined,
   };
 });
 
 const mockClient = {
   getUserId: () => '@alice:example.org',
-  getRoom: () => null,
 } as unknown as MatrixClient;
 
-const makeSpace = (roomId = '!space:example.org', name = 'Field Notes'): Room =>
-  ({
-    roomId,
-    name,
-    getCanonicalAlias: () => null,
-    currentState: { getStateEvents: () => [] },
-    getMembersWithMembership: () => [],
-    getLiveTimeline: () => ({ getState: () => null }),
-  }) as unknown as Room;
+const makeSpace = (roomId = '!space:example.org'): Room => ({ roomId }) as Room;
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
-  useNavigate: () => mocks.navigate,
-}));
-
-vi.mock('folds', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('folds')>()),
-  Line: (props: Record<string, unknown>) => <hr data-line {...props} />,
-}));
-
-vi.mock('../lib/dom', () => ({ copyToClipboard: mocks.copyToClipboard }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mockClient }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => mocks.creators }));
 vi.mock('../matrix/hooks/usePowerLevels', async (importOriginal) => ({
@@ -77,20 +47,7 @@ vi.mock('../navigation/useCreateRoomModal', () => ({
 vi.mock('../navigation/useCreateSpaceModal', () => ({
   useOpenCreateSpaceModal: () => mocks.openCreateSpace,
 }));
-vi.mock('../navigation/useRoomSettingsState', () => ({
-  useOpenRoomSettings: () => mocks.openRoomSettings,
-}));
-vi.mock('./lobby/spaceChildren', () => ({ removeSpaceChild: mocks.removeSpaceChild }));
-vi.mock('../navigation/sidebarSpaces', () => ({
-  isSpaceInSidebar: (items: string[], id: string) => items.includes(id),
-  pinSpaceToSidebar: mocks.pinSpaceToSidebar,
-  unpinSpaceFromSidebar: mocks.unpinSpaceFromSidebar,
-  useSavedSidebarItems: () => mocks.savedSidebarItems,
-}));
 vi.mock('../ui/MenuEntry', () => ({
-  MenuGroup: ({ children }: { children?: React.ReactNode }) => (
-    <div data-menu-group>{children}</div>
-  ),
   MenuEntry: ({ label, onSelect }: { label: string; onSelect: () => void }) => (
     <button type="button" data-menu-entry={label} onClick={onSelect}>
       {label}
@@ -104,13 +61,10 @@ vi.mock('./AddExistingModal', () => ({
   },
 }));
 vi.mock('../members/invite/InviteUserPrompt', () => ({
-  InviteUserPrompt: (props: { room: Room; requestClose: () => void }) => {
-    mocks.latestInviteProps = props;
-    return <div data-dialog={`invite:${props.room.roomId}`} />;
-  },
+  InviteUserPrompt: ({ room }: { room: Room }) => <div data-dialog={`invite:${room.roomId}`} />,
 }));
 vi.mock('../rooms/LeaveRoomPrompt', () => ({
-  LeaveRoomPrompt: (props: { roomId: string; onLeft: () => void; requestClose: () => void }) => {
+  LeaveRoomPrompt: (props: { roomId: string; onLeft: () => void }) => {
     mocks.latestLeaveProps = props;
     return <div data-dialog={`leave:${props.roomId}`} />;
   },
@@ -122,20 +76,12 @@ describe('SpaceActions', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
-    mocks.navigate.mockReset();
-    mocks.copyToClipboard.mockReset();
     mocks.openCreateRoom.mockReset();
     mocks.openCreateSpace.mockReset();
-    mocks.openRoomSettings.mockReset();
-    mocks.removeSpaceChild.mockReset();
-    mocks.pinSpaceToSidebar.mockReset();
-    mocks.unpinSpaceFromSidebar.mockReset();
-    mocks.savedSidebarItems = [];
     mocks.creators = new Set();
     mocks.powerLevels = { state_default: 50, invite: 50, users: { '@alice:example.org': 0 } };
     mocks.latestLeaveProps = undefined;
     mocks.latestAddExistingProps = undefined;
-    mocks.latestInviteProps = undefined;
   });
 
   const render = (element: React.ReactElement) => {
@@ -177,7 +123,7 @@ describe('SpaceActions', () => {
     expect(captured).toEqual({ canAdd: true, canInvite: true });
   });
 
-  it('renders 4 add entries normally and 2 entries when roomsOnly is true', () => {
+  it('includes sub-space entries only when the menu supports adding sub-spaces', () => {
     const onClose = vi.fn();
     const onAddRooms = vi.fn();
     const onAddSpaces = vi.fn();
@@ -216,15 +162,9 @@ describe('SpaceActions', () => {
     expect(onAddSpaces).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(4);
 
-    // roomsOnly omits both sub-space entries.
     act(() => renderer!.unmount());
     render(
-      <SpaceAddMenuEntries
-        spaceId="!root:example.org"
-        onClose={onClose}
-        onAddRooms={onAddRooms}
-        roomsOnly
-      />
+      <SpaceAddMenuEntries spaceId="!root:example.org" onClose={onClose} onAddRooms={onAddRooms} />
     );
     const roomOnlyButtons = renderer!.root.findAll((node) => node.type === 'button');
     expect(roomOnlyButtons.map((node) => node.props['data-menu-entry'])).toEqual([
@@ -233,130 +173,8 @@ describe('SpaceActions', () => {
     ]);
   });
 
-  it('composes grouped sections with dividers only between non-empty groups and wires actions', () => {
-    const space = makeSpace('!sub:example.org', 'Design Team');
-    const onClose = vi.fn();
-    const dialogs = {
-      openAddRooms: vi.fn(),
-      openAddSpaces: vi.fn(),
-      openInvite: vi.fn(),
-      openLeave: vi.fn(),
-    };
-
-    // With canAdd=true and canInvite=true: 3 groups and 2 dividers.
-    render(
-      <SpaceMenuGroups
-        space={space}
-        permissions={{ canAdd: true, canInvite: true }}
-        dialogs={dialogs}
-        onClose={onClose}
-        showOverview
-        pinMode="toggle"
-        removeFromParent={{ parentSpaceId: '!ops:example.org', parentName: 'Operations' }}
-      />
-    );
-    expect(renderer!.root.findAll((node) => 'data-menu-group' in node.props)).toHaveLength(3);
-    expect(renderer!.root.findAll((node) => 'data-line' in node.props)).toHaveLength(2);
-
-    const clickEntry = (label: string) => {
-      const button = renderer!.root.find(
-        (node) => node.type === 'button' && node.props['data-menu-entry'] === label
-      );
-      act(() => {
-        button.props.onClick();
-      });
-    };
-
-    clickEntry('Space overview');
-    expect(mocks.navigate).toHaveBeenCalledWith('/!sub%3Aexample.org/lobby');
-
-    clickEntry('Invite');
-    expect(dialogs.openInvite).toHaveBeenCalledTimes(1);
-
-    clickEntry('Copy Link');
-    expect(mocks.copyToClipboard).toHaveBeenCalledWith(getSpaceShareLink(mockClient, space));
-
-    clickEntry('Space Settings');
-    expect(mocks.openRoomSettings).toHaveBeenCalledWith('!sub:example.org');
-
-    clickEntry('Pin to Sidebar');
-    expect(mocks.pinSpaceToSidebar).toHaveBeenCalledWith(mockClient, '!sub:example.org');
-
-    clickEntry('Remove from Operations');
-    expect(mocks.removeSpaceChild).toHaveBeenCalledWith(
-      mockClient,
-      '!ops:example.org',
-      '!sub:example.org'
-    );
-
-    clickEntry('Leave Space');
-    expect(dialogs.openLeave).toHaveBeenCalledTimes(1);
-
-    // With canAdd=false and canInvite=false: Add group omitted, only 2 groups and 1 divider.
-    act(() => renderer!.unmount());
-    mocks.savedSidebarItems = ['!sub:example.org'];
-    render(
-      <SpaceMenuGroups
-        space={space}
-        permissions={{ canAdd: false, canInvite: false }}
-        dialogs={dialogs}
-        onClose={onClose}
-        pinMode="toggle"
-      />
-    );
-    expect(renderer!.root.findAll((node) => 'data-menu-group' in node.props)).toHaveLength(2);
-    expect(renderer!.root.findAll((node) => 'data-line' in node.props)).toHaveLength(1);
-    const labels = renderer!.root
-      .findAll((node) => node.type === 'button')
-      .map((node) => node.props['data-menu-entry']);
-    expect(labels).toEqual(['Copy Link', 'Space Settings', 'Unpin from Sidebar', 'Leave Space']);
-
-    clickEntry('Unpin from Sidebar');
-    expect(mocks.unpinSpaceFromSidebar).toHaveBeenCalledWith(mockClient, '!sub:example.org');
-
-    // Rail pinned tab uses pinMode="unpin" with the concise "Unpin" label.
-    act(() => renderer!.unmount());
-    mocks.unpinSpaceFromSidebar.mockReset();
-    render(
-      <SpaceMenuGroups
-        space={space}
-        permissions={{ canAdd: false, canInvite: false }}
-        dialogs={dialogs}
-        onClose={onClose}
-        pinMode="unpin"
-      />
-    );
-    clickEntry('Unpin');
-    expect(mocks.unpinSpaceFromSidebar).toHaveBeenCalledWith(mockClient, '!sub:example.org');
-
-    // showAdd={false} omits the Add group even when permissions.canAdd is true.
-    act(() => renderer!.unmount());
-    render(
-      <SpaceMenuGroups
-        space={space}
-        permissions={{ canAdd: true, canInvite: true }}
-        dialogs={dialogs}
-        onClose={onClose}
-        showAdd={false}
-        pinMode="toggle"
-      />
-    );
-    expect(renderer!.root.findAll((node) => 'data-menu-group' in node.props)).toHaveLength(2);
-    expect(renderer!.root.findAll((node) => 'data-line' in node.props)).toHaveLength(1);
-    const noAddLabels = renderer!.root
-      .findAll((node) => node.type === 'button')
-      .map((node) => node.props['data-menu-entry']);
-    expect(noAddLabels).toEqual([
-      'Invite',
-      'Copy Link',
-      'Space Settings',
-      'Unpin from Sidebar',
-      'Leave Space',
-    ]);
-  });
-
   it('opens and closes lazy dialogs cleanly and triggers onLeft when leaving', async () => {
-    const space = makeSpace('!field:example.org', 'Field Notes');
+    const space = makeSpace('!field:example.org');
     const onLeft = vi.fn();
     let api!: SpaceQuickDialogs;
 

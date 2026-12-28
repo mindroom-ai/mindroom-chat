@@ -27,6 +27,7 @@ export function RoomSettingsRenderer() {
         key={requested.request}
         room={room}
         openOn={requested.page}
+        initialSetting={requested.initialSetting}
         requestClose={close}
       />
     </Modal500>

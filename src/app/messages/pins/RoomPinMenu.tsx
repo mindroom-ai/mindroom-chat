@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState, useId, type MouseEvent, type Ref } from 'react';
+import { useContext, useMemo, useRef, useState, useId, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Avatar, Box, Icon, Icons, Scroll, Spinner, Text, config } from 'folds';
-import { Menu, Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { Menu, MenuItem, Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { ModalLayer } from '../../ui/ModalLayer';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import {
   MessageBadEncryptedContent,
@@ -27,6 +28,7 @@ import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { useOpenPin } from './useOpenPin';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
+import { OpenDestinationLinkContext } from '../../rich-text/messageDestinationLinks';
 import { Time } from '../Time';
 import { useMentionClickHandler } from '../useMentionClickHandler';
 import { isPinnedToolApprovalEvent, renderPinnedToolApprovalEvent } from './pinnedToolApproval';
@@ -36,6 +38,8 @@ import * as css from './RoomPinMenu.css';
 export type RoomPinMenuProps = {
   room: Room;
   requestClose: (reason: 'dismiss' | 'navigate') => void;
+  /** Center and trap focus when Pins opens without an anchored header button. */
+  modal?: boolean;
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -168,9 +172,9 @@ function PinnedSender({ room, event, timeFormat, timeId, contentId, onOpen }: Pi
   const name = getMemberDisplayName(room, senderId) ?? getMxIdLocalPart(senderId) ?? senderId;
   const pictureUrl = usePinnedSenderPicture(room, senderId);
   return (
-    // eslint-disable-next-line mindroom/no-raw-button -- The sender and time row is the keyboard jump target, separate from Unpin and message controls.
-    <button
+    <MenuItem
       type="button"
+      size="300"
       className={css.PinnedJump}
       data-pin-jump
       aria-label={t('mindroomUi.messages.mindroomRoomPinMenu.jumpToMessageFrom', { name })}
@@ -191,7 +195,7 @@ function PinnedSender({ room, event, timeFormat, timeId, contentId, onOpen }: Pi
         </Text>
       </Box>
       <Time id={timeId} ts={event.getTs()} {...timeFormat} style={{ flexShrink: 0 }} />
-    </button>
+    </MenuItem>
   );
 }
 
@@ -298,8 +302,9 @@ function PinnedEntry({ room, eventId, timeFormat, onOpen, unpin }: PinnedEntryPr
 }
 
 /** The room's pinned messages, newest first; an entry opens its message in the timeline. */
-export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
+export function RoomPinMenu({ requestClose, room, modal = false, ref }: RoomPinMenuProps) {
   const { pinnedEventIds, canPin, setPinned, updating } = useThreadPinning(room);
+  const links = useContext(OpenDestinationLinkContext);
   const [clock24] = useSetting(settingsAtom, 'hour24Clock');
   const [datePattern] = useSetting(settingsAtom, 'dateFormatString');
   const { t } = useTranslation();
@@ -333,12 +338,13 @@ export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
     });
   };
 
-  return (
-    // The header's Pinned Messages button announces a dialog (aria-haspopup), so this is one.
+  const menu = (
+    // The header button announces a dialog; in the centered presentation the layer owns that role.
     <Menu
       ref={ref}
-      role="dialog"
-      aria-label={title}
+      role={modal ? 'none' : 'dialog'}
+      aria-label={modal ? undefined : title}
+      ownsTriggerPress={!modal}
       style={{ width: 'min(24rem, calc(100vw - 2rem))' }}
     >
       <Box direction="Column">
@@ -386,5 +392,26 @@ export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
         </Scroll>
       </Box>
     </Menu>
+  );
+  return (
+    <OpenDestinationLinkContext
+      value={
+        links && {
+          ...links,
+          open: (href, source) => {
+            requestClose('navigate');
+            links.open(href, source);
+          },
+        }
+      }
+    >
+      {modal ? (
+        <ModalLayer aria-label={title} onClose={() => requestClose('dismiss')}>
+          {menu}
+        </ModalLayer>
+      ) : (
+        menu
+      )}
+    </OpenDestinationLinkContext>
   );
 }

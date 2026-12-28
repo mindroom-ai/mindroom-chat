@@ -37,7 +37,7 @@ export {
   type PluginPage,
   type PluginPageProps,
 } from '../app/plugins/pluginPages';
-export { usePluginStorage, type PluginStorage } from '../app/plugins/pluginStorage';
+export { usePluginStorage, type PluginStorage } from '../app/matrix/session/pluginStorage';
 export { useRoomSidePanel, type RoomSidePanelControl } from '../app/plugins/sidePanels';
 export type { ThreadCardBadge, ThreadCardBadgeProps } from '../app/plugins/threadCardBadges';
 export type { ThreadDetail, ThreadDetailProps } from '../app/plugins/threadDetails';

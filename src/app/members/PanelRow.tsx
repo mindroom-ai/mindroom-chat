@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { Box } from 'folds';
+import { getScreenSize, ScreenSize } from '../lib/hooks/useScreenSize';
 import { CONVERSATION_MIN_WIDTH } from '../ui/panels/ResizablePanel';
 
 /**
@@ -17,6 +18,12 @@ import { CONVERSATION_MIN_WIDTH } from '../ui/panels/ResizablePanel';
  */
 const MembersOverlayContext = createContext(false);
 export const useMembersOverlay = (): boolean => useContext(MembersOverlayContext);
+
+/** A drawer action can run before the responsive render has caught up with the viewport. */
+export const isPhoneMembersViewport = (): boolean => {
+  const width = typeof document === 'undefined' ? 0 : (document.body?.clientWidth ?? 0);
+  return width > 0 && getScreenSize(width) === ScreenSize.Mobile;
+};
 
 /**
  * True inside a row that laid out too narrow to read the conversation beside the members: there

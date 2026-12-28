@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'node:events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
@@ -50,7 +51,11 @@ const showWelcome = async ({
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms });
   store.set(allInvitesAtom, { type: 'INITIALIZE', rooms: invites });
   const view = render(<LocalMindroomSetup />, {
-    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+    wrapper: ({ children }) => (
+      <Provider store={store}>
+        <DestinationTestProvider>{children}</DestinationTestProvider>
+      </Provider>
+    ),
   });
   await act(async () => undefined);
   return { ...view, store };
@@ -91,7 +96,11 @@ it.each([
     expect.any(AbortSignal)
   );
   fireEvent.click(screen.getByRole('button', { name: ACTION }));
-  expect(store.get(settingsModalAtom)).toEqual({ initialPage: LOCAL_MINDROOM_SETTINGS_PAGE });
+  expect(store.get(settingsModalAtom)).toEqual({
+    initialPage: LOCAL_MINDROOM_SETTINGS_PAGE,
+    initialSetting: undefined,
+    requestId: expect.any(String),
+  });
 });
 
 it.each<{

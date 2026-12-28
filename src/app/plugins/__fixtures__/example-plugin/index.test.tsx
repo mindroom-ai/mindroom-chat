@@ -237,13 +237,17 @@ describe('example plugin', () => {
     expect((await renderGreeting()).queryByRole('button', { name: 'Show in panel' })).toBeNull();
   });
 
-  it('shows in its thread panel the thread the room showed as it opened, kept after, which an Escape nothing took closes', async () => {
+  it('shows in its thread panel the thread the room shows, or the requested one, which an Escape nothing took closes', async () => {
     const panel = plugin.sidePanels?.find(({ id }) => id === 'thread');
     if (!panel) throw new Error('the example plugin has no thread panel');
     const client = createClient({ baseUrl: 'https://example.org', userId: '@ada:example.org' });
     client.store.storeRoom(new Room('!lobby:example.org', client, '@ada:example.org'));
     // A new element each time, so that a rerender renders the panel again.
-    const ui = () => <panel.Component roomId="!lobby:example.org" />;
+    const ui = (request?: string) => (
+      <MemoryRouter>
+        <panel.Component roomId="!lobby:example.org" request={request} />
+      </MemoryRouter>
+    );
     const options = { id: 'example', plugin, client };
     expect((await renderPluginComponent(ui(), options)).container.textContent).toBe(
       'Example threadClose Example threadNo example thread'
@@ -256,7 +260,7 @@ describe('example plugin', () => {
     const view = await renderPluginComponent(ui(), options);
     const thread = view.getByRole('button', { name: 'Thread $root of !lobby:example.org' });
     roomPage.thread = '$other';
-    view.rerender(ui());
+    view.rerender(ui('$root'));
     expect(view.getByRole('button', { name: 'Thread $root of !lobby:example.org' })).toBe(thread);
 
     // A menu of the thread, or a profile card, takes its Escape at the document.
@@ -279,11 +283,12 @@ describe('example plugin', () => {
     const client = createClient({ baseUrl: 'https://example.org', userId: '@ada:example.org' });
     const close = vi.fn();
     roomPage.closeThreadPanel = close;
-    const view = await renderPluginComponent(<panel.Component roomId="!lobby:example.org" />, {
-      id: 'example',
-      plugin,
-      client,
-    });
+    const view = await renderPluginComponent(
+      <MemoryRouter>
+        <panel.Component roomId="!lobby:example.org" />
+      </MemoryRouter>,
+      { id: 'example', plugin, client }
+    );
     expect(view.getByRole('heading', { name: 'Example thread' })).toBeTruthy();
     fireEvent.click(view.getByRole('button', { name: 'Close Example thread' }));
     expect(close).toHaveBeenCalledTimes(1);

@@ -21,11 +21,7 @@ import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs'
 import { isLiveWorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { type SubagentRun, useRoomSubagentRuns } from '../../messages/live/subagentRunStore';
-import {
-  canActOnWorkflowRun,
-  getWorkflowRunStore,
-  useWorkflowRun,
-} from '../../messages/live/workflowRunStore';
+import { canActOnWorkflowRun, useWorkflowRun } from '../../messages/live/workflowRunStore';
 import {
   workflowRunHeading,
   workflowRunLiveStatus,
@@ -95,7 +91,6 @@ export function WorkflowPanel({
   const tabsId = useId();
   const mx = useMatrixClient();
   const entry = useWorkflowRun(room.roomId, run);
-  useEffect(() => getWorkflowRunStore(mx).pin(room.roomId, run), [mx, room.roomId, run]);
   const subagentRuns = useRoomSubagentRuns(room.roomId);
   const { jobs } = useRoomBackgroundJobs(room);
   const canCancel = useCanCancelBackgroundJob(room, readOnly);

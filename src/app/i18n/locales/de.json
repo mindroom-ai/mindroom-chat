@@ -2924,8 +2924,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Computer ansehen",
-      "openMembers": "Mitglieder öffnen",
       "openCanvas": "Panel öffnen",
       "canvasDisabled": "Interaktive Panels sind in dieser App deaktiviert.",
       "canvasDuringCall": "Beende den Anruf, um interaktive Panels zu öffnen.",

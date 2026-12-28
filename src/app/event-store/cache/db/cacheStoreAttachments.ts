@@ -35,10 +35,7 @@ import {
   noteEvictionAttachmentMutation,
   noteEvictionBytesFreed,
 } from './cacheEvictionProof';
-import {
-  adjustAttachmentBytesSummary,
-  writeAttachmentBytesStamp,
-} from './cacheStoreAttachmentBytes';
+import { adjustAttachmentBytesSummary } from './cacheStoreAttachmentBytes';
 import { deleteScaledPictures, scaledPictureKey } from './cacheStoreScaledPictures';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
 import { requestResult } from './cacheStorePages';
@@ -238,8 +235,7 @@ const putAttachmentTransaction = async (
       }
       blobs.put(record);
       // Existing bodies keep their byte length, but can move across index pages.
-      if (previous) writeAttachmentBytesStamp(blobs);
-      else adjustAttachmentBytesSummary(blobs, record.byteLength, 1);
+      adjustAttachmentBytesSummary(blobs, previous ? 0 : record.byteLength, previous ? 0 : 1);
     }
     await done;
     if (written) noteEvictionAttachmentMutation(db);

@@ -2,6 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { findDisplayLatexBlockMatch, tokenizeTextWithLatex } from './math';
 import { cpuNow } from '../../test/utils/cpuNow';
 
+it('recognizes a portable UI link even when preview math runs before message rendering', () => {
+  expect(tokenizeTextWithLatex('Preview $x$ first.')).toContainEqual({
+    type: 'math',
+    content: 'x',
+    displayMode: false,
+    sourceLength: 3,
+  });
+  const href = 'mindroom://ui/settings';
+  expect(tokenizeTextWithLatex(href)).toEqual([{ type: 'url', content: href }]);
+});
+
 describe('inline math', () => {
   it.each([
     ['The price is $$a_1 + b_1$ per seat.', 'The price is $', 'a_1 + b_1', ' per seat.'],

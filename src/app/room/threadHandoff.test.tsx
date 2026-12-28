@@ -72,7 +72,7 @@ const setup = () => {
     using: MatrixClient;
     restore: boolean;
   }) => {
-    views[slot] = useAppThreadDraft(using, inRoom, root, true, restore);
+    views[slot] = useAppThreadDraft(using, inRoom, root, true, { restoreReadingPlace: restore });
     return null;
   };
   const Frame = ({
@@ -120,21 +120,21 @@ it.each([
   const { client, room, other, views, show, store } = setup();
   const openTurnEventIds = new Set(['$update1', '$update2']);
   await show([rootId]);
-  views[0]!.reading.place = place;
-  views[0]!.reading.openTurnEventIds = openTurnEventIds;
+  views[0]!.reading!.place = place;
+  views[0]!.reading!.openTurnEventIds = openTurnEventIds;
   await show([]);
   expect(store.get(appThreadDraftsAtom).size).toBe(0);
   await show([rootId], undefined, other, client, true);
-  expect(views[0]?.reading.place).toBeUndefined();
-  expect(views[0]?.reading.recalledTurnEventIds).toBeUndefined();
+  expect(views[0]?.reading?.place).toBeUndefined();
+  expect(views[0]?.reading?.recalledTurnEventIds).toBeUndefined();
   await show([rootId], undefined, room, client, true);
-  expect(views[0]?.reading.place).toEqual(place);
-  expect(views[0]?.reading.recalledTurnEventIds).toEqual(openTurnEventIds);
-  views[0]!.reading.openTurnEventIds = openTurnEventIds;
+  expect(views[0]?.reading?.place).toEqual(place);
+  expect(views[0]?.reading?.recalledTurnEventIds).toEqual(openTurnEventIds);
+  views[0]!.reading!.openTurnEventIds = openTurnEventIds;
   await show([]);
   await show([rootId]);
-  expect(views[0]?.reading.place).toBeUndefined();
-  expect(views[0]?.reading.recalledTurnEventIds).toBeUndefined();
+  expect(views[0]?.reading?.place).toBeUndefined();
+  expect(views[0]?.reading?.recalledTurnEventIds).toBeUndefined();
 });
 
 it('does not remount an unsent draft when a recalled reading place is consumed', async () => {
@@ -146,10 +146,10 @@ it('does not remount an unsent draft when a recalled reading place is consumed',
   const mount = vi.spyOn(draft!, 'mount');
   store.set(composerReplyDraftAtom(roomId, draft!.view), exactReply);
   const place = { eventId: exactReply.eventId, offset: -8 };
-  views[0]!.reading.place = place;
+  views[0]!.reading!.place = place;
   await show([]);
   await show([rootId], undefined, room, client, true);
-  expect(views[0]?.reading.place).toEqual(place);
+  expect(views[0]?.reading?.place).toEqual(place);
   await show([rootId], undefined, room, client, true);
   expect(mount).toHaveBeenCalledOnce();
 });
@@ -159,7 +159,7 @@ it('hands reading and draft state across a swap and kept side, then expires only
   await show([rootId, '$side']);
   const draft = views[0]!;
   const capture = vi.fn();
-  draft.reading.capture = capture;
+  draft.reading!.capture = capture;
   const files = composerUploadItemsAtom(roomId, draft.view);
   const reply = composerReplyDraftAtom(roomId, draft.view);
   const item = makeItem(new File(['notes'], 'notes.txt'));

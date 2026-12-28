@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createRoot, type Root } from 'react-dom/client';
 import {
   EventType,
+  MatrixEvent,
   MsgType,
   RelationType,
   type IEventWithRoomId,
@@ -15,6 +16,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import { makeHighlightRegex } from './highlightRegex';
 import { SearchResultBody } from './SearchResultBody';
 
@@ -32,7 +34,9 @@ describe('SearchResultBody', () => {
   let container: HTMLDivElement;
   let root: Root;
 
+  const findEventById = vi.fn<Room['findEventById']>();
   const room = {
+    findEventById,
     roomId: ROOM_ID,
     getMyMembership: () => 'join',
     currentState: { maySendEvent: () => true },
@@ -54,21 +58,24 @@ describe('SearchResultBody', () => {
     sendMessage: vi.fn(),
   }) as unknown as MatrixClient;
 
+  const openDestination = vi.fn();
   const renderHit = (event: IEventWithRoomId, highlights: string[] = []) => {
     act(() => {
       root.render(
         <ClientConfigProvider value={{}}>
           <MatrixClientProvider value={mx}>
-            <SearchResultBody
-              room={room}
-              item={{
-                event,
-                context: { events_before: [], events_after: [], profile_info: {} },
-                rank: 1,
-              }}
-              highlights={highlights}
-              highlightRegex={makeHighlightRegex(highlights)}
-            />
+            <OpenDestinationLinkContext value={{ open: openDestination }}>
+              <SearchResultBody
+                room={room}
+                item={{
+                  event,
+                  context: { events_before: [], events_after: [], profile_info: {} },
+                  rank: 1,
+                }}
+                highlights={highlights}
+                highlightRegex={makeHighlightRegex(highlights)}
+              />
+            </OpenDestinationLinkContext>
           </MatrixClientProvider>
         </ClientConfigProvider>
       );
@@ -78,6 +85,8 @@ describe('SearchResultBody', () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     trustAgentsOfViewer(VIEWER);
+    openDestination.mockClear();
+    findEventById.mockReset();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -86,6 +95,44 @@ describe('SearchResultBody', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it.each([false, true])('opens a destination from an edited threaded hit (snippet: %s)', (snippet) => {
+    const href = 'mindroom://ui/room/panel/members';
+    const body = snippet ? `${href} ${'more text '.repeat(80)}` : href;
+    const original: IEventWithRoomId = {
+      type: EventType.RoomMessage,
+      room_id: ROOM_ID,
+      event_id: '$original-reply',
+      sender: VIEWER,
+      origin_server_ts: 1000,
+      content: {
+        msgtype: MsgType.Text,
+        body: 'Original reply',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' },
+      },
+    };
+    const originalReply = new MatrixEvent(original);
+    findEventById.mockImplementation((id) => (id === original.event_id ? originalReply : undefined));
+    renderHit({
+      ...original,
+      event_id: '$edited-reply',
+      origin_server_ts: 2000,
+      content: {
+        msgtype: MsgType.Text,
+        body: `* ${body}`,
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: original.event_id },
+        'm.new_content': { msgtype: MsgType.Text, body },
+      },
+    });
+    const link = container.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
+    expect(link?.getAttribute('target')).toBeNull();
+    expect(openDestination).not.toHaveBeenCalled();
+    act(() => link?.click());
+    expect(openDestination).toHaveBeenCalledExactlyOnceWith(href, {
+      roomId: ROOM_ID,
+      threadId: '$thread',
+    });
   });
 
   it('refreshes an already displayed transcript when discovery grants and revokes trust', () => {

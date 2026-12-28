@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -25,7 +26,9 @@ import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
 import { useSwipeAway } from '../navigation/useSwipeAway';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { observeLayerHost } from '../lib/overlayFocus';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { pathnameContainsAliasRoute } from '../navigation/clientRouteRestore';
+import { historyAt, isDestinationReturnActive } from '../routes/historyStack';
 import { useInert } from '../lib/hooks/useInert';
 import {
   NoticeSlot,
@@ -48,13 +51,18 @@ const isPanelTransformTransitionRunning = (panel: HTMLElement): boolean =>
 
 /** The drawer follows navigation: out at a section's own page, away on any other. */
 const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean) => void) => {
-  const { key, pathname, state } = useLocation();
+  const location = useLocation();
+  const { key, pathname, state } = location;
   const openPage =
     (state as { phoneNavDrawerClosed?: boolean } | null)?.phoneNavDrawerClosed === true;
   // An alias address shows no page until it turns into a room ID (a replace): that step decides,
   // as the navigation that opened the alias (a push from Search, a pop back) would have.
   const resolvingAlias = pathnameContainsAliasRoute(pathname);
   const action = useNavigationType();
+  const sessionId = useActiveSession()?.sessionId;
+  const history = historyAt(location, sessionId, action);
+  // The page was explicitly chosen, even on Forward or after an in-place query change.
+  const destinationPage = isDestinationReturnActive(history);
   // Read from the store: the page marks itself in a layout effect of the same commit, before this
   // one runs; the value rendered here can lag that by a render.
   const store = useStore();
@@ -73,11 +81,11 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
     const fromSectionRoot = wasSectionRoot.current;
     wasSectionRoot.current = sectionRoot;
     setOpen((open) =>
-      openPage && decidingAction !== NavigationType.Pop
+      destinationPage || (openPage && decidingAction !== NavigationType.Pop)
         ? false
         : nextPhoneNavDrawerOpen(open, sectionRoot, decidingAction, fromSectionRoot)
     );
-  }, [key, rootKey, action, resolvingAlias, openPage, setOpen, store]);
+  }, [key, rootKey, action, resolvingAlias, openPage, destinationPage, setOpen, store]);
 };
 
 /**
@@ -429,8 +437,7 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
     if (!panel) return undefined;
     const closeOnLink = (event: MouseEvent) => {
       // Not a click that goes nowhere (a drag's end) or opens elsewhere (a modifier, a middle button).
-      if (event.defaultPrevented || event.button !== 0) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.defaultPrevented || !isPlainClick(event)) return;
       if (event.target instanceof Element && event.target.closest('a[href]')) close();
     };
     panel.addEventListener('click', closeOnLink, true);

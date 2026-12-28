@@ -7746,11 +7746,12 @@ describe('RoomInput', () => {
 
   it('uses the current thread for a paused live recording sent from primary Send', async () => {
     const store = createStore();
-    const { renderer } = await renderRoomInput(store, { threadId: '$thread-a' });
+    const onRoomMessageSent = vi.fn();
+    const { renderer } = await renderRoomInput(store, { threadId: '$thread-a', onRoomMessageSent });
     await openVoiceRecorder(renderer);
     const file = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
 
-    await updateRoomInput(renderer, store, { threadId: '$thread-b' });
+    await updateRoomInput(renderer, store, { threadId: '$thread-b', onRoomMessageSent });
     queuePrimaryVoiceSend(file, 900);
     await submitComposer();
 
@@ -7761,6 +7762,7 @@ describe('RoomInput', () => {
       }),
     });
 
+    expect(onRoomMessageSent).not.toHaveBeenCalled();
     renderer.unmount();
   });
 
@@ -8148,6 +8150,45 @@ describe('RoomInput', () => {
       expected
     );
   });
+
+  it.each([
+    ['another room', { roomId: OTHER_ROOM_ID }, false],
+    ['another keyed room', { roomId: OTHER_ROOM_ID }, true],
+    ['a thread in the same room', { threadId: '$thread-b' }, false],
+    ['a fork in the same room', { forkFrom: { threadId: '$parent', eventId: '$point' } }, false],
+  ] as const)(
+    'delivers a top-level voice send without opening it after switching to %s',
+    async (_destination, next, keyedRoomSubtree) => {
+      const store = createStore();
+      const onRoomMessageSent = vi.fn(() => true);
+      const { renderer } = await renderRoomInput(store, { onRoomMessageSent, keyedRoomSubtree });
+      await openVoiceRecorder(renderer);
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      queuePrimaryVoiceSend(new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }), 900);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+        await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledTimes(1));
+      });
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+
+      await updateRoomInput(renderer, store, { ...next, onRoomMessageSent, keyedRoomSubtree });
+      await act(async () => {
+        upload.resolve({ content_uri: 'mxc://mindroom/voice' });
+        await sending;
+        renderer.unmount();
+      });
+
+      expect(mxState.sendMessage).toHaveBeenCalledExactlyOnceWith(
+        ROOM_ID,
+        expect.objectContaining({ msgtype: 'm.audio', url: 'mxc://mindroom/voice' }),
+        'txn-room-input'
+      );
+      expect(mxState.sendMessage.mock.calls[0]![1]).not.toHaveProperty('m.relates_to');
+      expect(onRoomMessageSent).not.toHaveBeenCalled();
+    }
+  );
 
   it('keeps a voice send going to where Send was pressed through a navigation before its upload completes', async () => {
     const store = createStore();
@@ -9020,7 +9061,8 @@ describe('RoomInput', () => {
     });
 
     store.set(roomIdToReplyDraftAtomFamily(ROOM_ID), originalReplyDraft);
-    const { renderer } = await renderRoomInput(store);
+    const onRoomMessageSent = vi.fn();
+    const { renderer } = await renderRoomInput(store, { onRoomMessageSent });
     await openVoiceRecorder(renderer);
 
     const file = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
@@ -9045,6 +9087,7 @@ describe('RoomInput', () => {
     expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
     expect(store.get(roomIdToReplyDraftAtomFamily(ROOM_ID))).toEqual(newerReplyDraft);
 
+    expect(onRoomMessageSent).not.toHaveBeenCalled();
     renderer.unmount();
   });
 

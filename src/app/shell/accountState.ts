@@ -1,3 +1,13 @@
+import { conversationPanelsAtom } from '../navigation/conversationPanels';
+import {
+  roomSchedulesDialogAtom,
+  roomDestinationDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
+import {
+  pendingRoomDestinationAtom,
+  destinationNoticeAtom,
+} from '../navigation/destinationContext';
 import type { PrimitiveAtom, useStore } from 'jotai';
 import { forgetCallState } from '../calls/callStore';
 import { agentCallFailureAtom } from '../calls/agent/agentCaller';
@@ -8,12 +18,13 @@ import {
   pauseRequestAtom,
 } from '../calls/transcription/transcriptionState';
 import { transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
-import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
+import {
+  commandPaletteOpenAtom,
+  commandPaletteInitialQueryAtom,
+} from '../command-palette/commandPaletteState';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom } from '../navigation/tourState';
 import { subagentsPanelAtom } from '../navigation/subagentsPanel';
-import { workflowRunPanelAtom } from '../navigation/workflowPanel';
-import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
@@ -88,7 +99,6 @@ import {
   spaceRouteExitTargetAtom,
 } from '../navigation/useRoomExit';
 import { forgetRoomIssueAtom } from '../rooms/ForgetRoomNotice';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { personalStatusAtom } from '../account/status/personalStatusState';
 import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { settingsModalAtom } from '../navigation/settingsModal';
@@ -165,8 +175,9 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(pauseRequestAtom),
   toInitial(transcriptPanelAtom),
   toInitial(subagentsPanelAtom),
-  toInitial(workflowRunPanelAtom),
-  toInitial(pendingPluginPanelAtom),
+  toInitial(conversationPanelsAtom),
+  toInitial(pendingRoomDestinationAtom),
+  toInitial(destinationNoticeAtom),
   toInitial(agentCallFailureAtom),
   toInitial(detachedGrantErrorAtom),
   toInitial(detachedDictationErrorAtom),
@@ -175,6 +186,8 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(recoveryDialogAtom),
   toInitial(roomSettingsAtom),
   toInitial(roomTriggersDialogAtom),
+  toInitial(roomSchedulesDialogAtom),
+  toInitial(roomDestinationDialogAtom),
   toInitial(createRoomModalAtom),
   toInitial(createSpaceModalAtom),
   // The Mac Computer Access sheet, and a browser's pairing invite waiting for consent on this Mac.
@@ -183,6 +196,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   clearAgentOwnershipCache,
   toInitial(userRoomProfileAtom),
   toInitial(commandPaletteOpenAtom),
+  toInitial(commandPaletteInitialQueryAtom),
   toInitial(shortcutHelpOpenAtom),
   toInitial(helpMenuOpenAtom),
   toInitial(tourAtom),

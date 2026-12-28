@@ -72,6 +72,7 @@ describe('Chat UI request buttons', () => {
       threadId: '$thread',
       autoOpenFromHomeservers: ['example.org'],
       ready: true,
+      hasUnsavedWork: () => false,
       perform,
       navigate,
       unavailable: () => undefined,
@@ -110,7 +111,9 @@ describe('Chat UI request buttons', () => {
   it('renders history passively, then opens it on an explicit click', async () => {
     const { perform } = setup();
     expect(perform).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('View computer');
+    expect(container.querySelector('button')?.textContent).toBe(
+      'mindroomUi.threads.mindroomRoomViewHeader.showComputer'
+    );
     await act(async () => container.querySelector('button')!.click());
     expect(perform).toHaveBeenCalledWith(expect.objectContaining({ action: 'show_computer' }));
   });
@@ -124,6 +127,25 @@ describe('Chat UI request buttons', () => {
     render({ threadId: '$thread' });
     expect(perform).toHaveBeenCalledTimes(1);
     render();
+    expect(perform).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not navigate or queue a historical button when departure is blocked', async () => {
+    const { perform, navigate, render } = setup();
+    const blockDeparture = vi.fn(() => true);
+    render({ threadId: '$another', blockDeparture });
+    expect(container.querySelector('button')?.disabled).toBe(false);
+    await act(async () => container.querySelector('button')!.click());
+    expect(blockDeparture).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    render({ threadId: '$thread' });
+    expect(perform).not.toHaveBeenCalled();
+
+    blockDeparture.mockReturnValue(false);
+    render({ threadId: '$another' });
+    await act(async () => container.querySelector('button')!.click());
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('$thread');
+    render({ threadId: '$thread' });
     expect(perform).toHaveBeenCalledTimes(1);
   });
 
@@ -213,6 +235,32 @@ describe('Chat UI request buttons', () => {
     expect(perform).toHaveBeenCalledTimes(1);
   });
 
+  it.each([{ action: 'open_destination', destination: 'page/usage' }, { action: 'show_computer' }])(
+    'keeps a live $action request passive if the conversation is not ready',
+    async (metadata) => {
+      const event = makeUiEvent(metadata);
+      const { mx, perform, render } = setup(event);
+      render({ ready: false });
+      event.event.origin_server_ts = Date.now();
+      await act(() => mx.emit(ClientEvent.Event, event));
+      render({ ready: true });
+      expect(perform).not.toHaveBeenCalled();
+      await act(async () => container.querySelector('button')!.click());
+      expect(perform).toHaveBeenCalledWith(expect.objectContaining(metadata));
+    }
+  );
+
+  it('keeps a live panel request passive while a pane has unsaved work', async () => {
+    const event = makeUiEvent();
+    const { mx, perform, render } = setup(event);
+    render({ hasUnsavedWork: () => true });
+    event.event.origin_server_ts = Date.now();
+    await act(() => mx.emit(ClientEvent.Event, event));
+    expect(perform).not.toHaveBeenCalled();
+    await act(async () => container.querySelector('button')!.click());
+    expect(perform).toHaveBeenCalledWith(expect.objectContaining({ action: 'show_computer' }));
+  });
+
   it.each([false, true])(
     'uses committed callbacks while a replacement render suspends (blocked: %s)',
     async (blocked) => {
@@ -237,7 +285,9 @@ describe('Chat UI request buttons', () => {
         });
       });
       expect(attemptedReplacement).toBe(true);
-      expect(container.textContent).toContain('View computer');
+      expect(container.querySelector('button')?.textContent).toBe(
+        'mindroomUi.threads.mindroomRoomViewHeader.showComputer'
+      );
       event.event.origin_server_ts = Date.now();
       await act(() => mx.emit(ClientEvent.Event, event));
       expect(perform).toHaveBeenCalledTimes(1);

@@ -2,11 +2,34 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { RouterProvider, createBrowserRouter, createHashRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { pluginRoutePath, usePluginRouteHref } from './pluginPages';
+import { getPluginPageDestination, pluginRoutePath, usePluginRouteHref } from './pluginPages';
 
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, '', '/');
+});
+
+describe('getPluginPageDestination', () => {
+  const Component = () => null;
+
+  it.each(['', 'items/v1.2/entry_1', 'a'.repeat(64)])('binds static plugin page %j', (path) => {
+    expect(getPluginPageDestination('example', { path, Component })).toBe(
+      `page/plugin/example${path ? `/${path}` : ''}`
+    );
+  });
+
+  it.each(['items/:itemId', 'items/*', 'one/two/three/four', 'a'.repeat(65), 'board\n'])(
+    'does not bind invalid destination path %j',
+    (path) => {
+      expect(getPluginPageDestination('example', { path, Component })).toBeUndefined();
+    }
+  );
+
+  it('respects opt-out and excludes invalid plugin IDs', () => {
+    const page = { path: 'board', Component };
+    expect(getPluginPageDestination('example', { ...page, navigable: false })).toBeUndefined();
+    expect(getPluginPageDestination('Example', page)).toBeUndefined();
+  });
 });
 
 describe('pluginRoutePath', () => {

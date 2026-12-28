@@ -82,11 +82,12 @@ const blurWindow = (page: Page) =>
   });
 
 /** Gives the window its focus back. */
-const refocusWindow = (page: Page) =>
-  page.evaluate(() => {
+const refocusWindow = (page: Page, duplicate = false) =>
+  page.evaluate((duplicate) => {
     delete (document as { hasFocus?: () => boolean }).hasFocus;
     window.dispatchEvent(new Event('focus'));
-  });
+    if (duplicate) window.dispatchEvent(new Event('focus'));
+  }, duplicate);
 
 /** The timeline's scroll area: its size, where it is, and how far it is above its bottom. */
 const scrollArea = (page: Page) =>
@@ -303,22 +304,26 @@ const readOnFocus = async (page: Page, browserName: string) => {
   await shot(page, `${browserName}-refocus-five-read`);
   receipts.splice(0);
 
+  const sendReports = async (title: string) => {
+    for (let index = 1; index <= 12; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const eventId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: [
+          `${title} ${index}: the north quay inspection found three loose bollards.`,
+          'The harbor master asked for a repair crew before the weekend.',
+          'Two pilots reported fog at the outer buoys after midnight.',
+          'The ferry schedule moves by ten minutes until the repairs end.',
+          'Nothing else to report for this watch.',
+        ].join('\n'),
+      });
+      labels.set(eventId, `${title} ${index}`);
+    }
+  };
+
   // The twelve long messages that arrive while away span more than a screen.
   await blurWindow(page);
-  for (let index = 1; index <= 12; index += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    const eventId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: [
-        `Long report ${index}: the north quay inspection found three loose bollards.`,
-        'The harbor master asked for a repair crew before the weekend.',
-        'Two pilots reported fog at the outer buoys after midnight.',
-        'The ferry schedule moves by ten minutes until the repairs end.',
-        'Nothing else to report for this watch.',
-      ].join('\n'),
-    });
-    labels.set(eventId, `Long report ${index}`);
-  }
+  await sendReports('Long report');
   await expect(inTimeline(page, 'Long report 12:')).toBeVisible({
     timeout: 30_000,
   });
@@ -341,6 +346,34 @@ const readOnFocus = async (page: Page, browserName: string) => {
   await backToBottom(page);
   expect(await badgeAndServer(page, reader, roomId, roomName)).toEqual({ badge: 0, server: 0 });
   expect(receipts, 'receipts after scrolling to the live edge again').toEqual(longReceipt);
+  expect(await unreadLineInView(page)).toBe(false);
+
+  // The divider is still there, but with nothing new it must not pull the reader away from latest.
+  await blurWindow(page);
+  await refocusWindow(page);
+  await syncRoundTrips(page, 1);
+  await shot(page, `${browserName}-refocus-without-arrivals`);
+  expect(
+    (await scrollArea(page)).gap,
+    'gap after returning with no new messages'
+  ).toBeLessThanOrEqual(2);
+  expect(receipts, 'receipts after returning with no new messages').toEqual(longReceipt);
+
+  // A later burst starts a fresh boundary, and returning reads it without a scroll to latest.
+  receipts.splice(0);
+  await blurWindow(page);
+  await sendReports('Follow-up report');
+  await expect.poll(() => sidebarCount(page, roomName)).toBe(12);
+  expect(receipts, 'receipts while away for the later burst').toEqual([]);
+  const followUpReceipt = [{ type: 'm.read', event: 'Follow-up report 12', thread: 'main' }];
+  await refocusWindow(page, true);
+  await expect.poll(() => receipts).toEqual(followUpReceipt);
+  await expect.poll(() => unreadLineInView(page)).toBe(true);
+  expect(await unreadLineRows(page)).toEqual([expect.stringContaining('Follow-up report 1:')]);
+  expect((await scrollArea(page)).gap).toBeGreaterThan(2);
+  await expect.poll(() => serverCount(reader, roomId)).toBe(0);
+  await expect.poll(() => sidebarCount(page, roomName)).toBe(0);
+  expect(receipts, 'one receipt despite repeated focus notifications').toEqual(followUpReceipt);
 };
 
 /**

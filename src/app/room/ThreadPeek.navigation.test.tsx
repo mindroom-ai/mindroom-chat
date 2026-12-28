@@ -12,26 +12,45 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
-import { renderMatrixMention } from '../messages/html/react-custom-html-parser';
+import { useMentionClickHandler } from '../messages/useMentionClickHandler';
+import {
+  renderMatrixMention,
+  renderTextWithLatex,
+} from '../messages/html/react-custom-html-parser';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
 
 const ME = '@reader:example.org';
-const ROOM = '!room:example.org';
+const LEGACY_ROOM = '!room:example.org';
+const V12_ROOM = `!${'Ab_-'.repeat(10)}AbQ`;
 const SOURCE = '$source';
-const TARGET = '$target';
-const REPLY = '$reply';
-const from = withSearchParam(getHomeRoomPath(ROOM), { threadId: SOURCE });
+const TARGET = '$TargetReference0001';
+const REPLY = '$ReplyReference00001';
 
-function ThreadRoute({ mx, eventId }: { mx: MatrixClient; eventId: string }) {
+function ThreadRoute({
+  mx,
+  roomId,
+  eventId,
+  raw,
+}: {
+  mx: MatrixClient;
+  roomId: string;
+  eventId: string;
+  raw: boolean;
+}) {
+  const handleMentionClick = useMentionClickHandler(roomId);
   useHistoryStackRecorder(undefined);
   const { search } = useLocation();
   if (new URLSearchParams(search).get('threadId') !== SOURCE) return <p>Destination thread</p>;
   return (
-    <MessageLinkCards roomId={ROOM}>
-      {renderMatrixMention(mx, ROOM, getMatrixToRoomEvent(ROOM, eventId), {}, 'Read update')}
+    <MessageLinkCards roomId={roomId}>
+      {raw
+        ? renderTextWithLatex(eventId, {
+            matrixReferences: { client: mx, roomId, handleMentionClick },
+          })
+        : renderMatrixMention(mx, roomId, getMatrixToRoomEvent(roomId, eventId), {}, 'Read update')}
     </MessageLinkCards>
   );
 }
@@ -42,24 +61,30 @@ afterEach(() => {
 });
 
 it.each([
-  ['browser', TARGET, createBrowserRouter, '/chat'],
-  ['hash', TARGET, createHashRouter, '#/chat'],
-  ['browser', REPLY, createBrowserRouter, '/chat'],
-  ['hash', REPLY, createHashRouter, '#/chat'],
+  ['browser', TARGET, createBrowserRouter, '/chat', false],
+  ['hash', TARGET, createHashRouter, '#/chat', false],
+  ['browser', REPLY, createBrowserRouter, '/chat', false],
+  ['hash', REPLY, createHashRouter, '#/chat', false],
+  ['raw thread', TARGET, createBrowserRouter, '/chat', true],
+  ['raw reply', REPLY, createHashRouter, '#/chat', true],
 ] as const)(
   'opens the linked event under a %s router with a basename (%s)',
-  async (_mode, eventId, makeRouter, prefix) => {
-    const to = withSearchParam(getHomeRoomPath(ROOM, eventId === TARGET ? undefined : eventId), {
+  async (_mode, eventId, makeRouter, prefix, raw) => {
+    const roomId = raw ? V12_ROOM : LEGACY_ROOM;
+    const from = withSearchParam(getHomeRoomPath(roomId), { threadId: SOURCE });
+    const to = withSearchParam(getHomeRoomPath(roomId, eventId === TARGET ? undefined : eventId), {
       threadId: TARGET,
     });
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-    const room = new Room(ROOM, mx, ME);
+    const room = new Room(roomId, mx, ME);
+    room.name = 'The room';
     room.updateMyMembership('join');
     mx.store.storeRoom(room);
     const root = new MatrixEvent({
-      room_id: ROOM,
+      room_id: roomId,
       event_id: TARGET,
       sender: ME,
+      origin_server_ts: 1000,
       type: 'm.room.message',
       content: { msgtype: 'm.text', body: 'Target root' },
     });
@@ -81,9 +106,12 @@ it.each([
       prefix.startsWith('#') ? `/${prefix}${from}` : `${prefix}${from}`
     );
 
-    const router = makeRouter([{ path: '*', element: <ThreadRoute mx={mx} eventId={eventId} /> }], {
-      basename: '/chat',
-    });
+    const router = makeRouter(
+      [{ path: '*', element: <ThreadRoute mx={mx} roomId={roomId} eventId={eventId} raw={raw} /> }],
+      {
+        basename: '/chat',
+      }
+    );
     try {
       render(
         <MatrixClientProvider value={mx}>
@@ -92,10 +120,14 @@ it.each([
           </ClientConfigProvider>
         </MatrixClientProvider>
       );
+      const pill = () =>
+        screen.getByRole('link', {
+          name: raw ? (eventId === REPLY ? /^Message in/ : /^Thread in/) : 'Read update',
+        });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
         void act(() => {
-          screen.getByRole('link', { name: 'Read update' }).focus();
+          pill().focus();
           vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
         });
       } finally {
@@ -104,11 +136,13 @@ it.each([
       const open = screen.getByRole('link', { name: 'Open thread' });
       if (eventId === REPLY) {
         expect(screen.getByText('Target reply')).toBeTruthy();
-        void act(() => {
-          room.forgetKnownEvent(REPLY);
-        });
-        expect(screen.getByText('No reply preview available.')).toBeTruthy();
-        expect(screen.queryByText('Target reply')).toBeNull();
+        if (!raw) {
+          void act(() => {
+            room.forgetKnownEvent(REPLY);
+          });
+          expect(screen.getByText('No reply preview available.')).toBeTruthy();
+          expect(screen.queryByText('Target reply')).toBeNull();
+        }
       }
       expect(open.getAttribute('href')).toBe(`${prefix}${to}`);
 
@@ -122,23 +156,27 @@ it.each([
       expect(useNativeLink).toHaveReturnedWith(true);
       expect(screen.queryByText('Destination thread')).toBeNull();
 
-      fireEvent.click(open);
+      fireEvent.click(raw ? pill() : open);
       expect(await screen.findByText('Destination thread')).toBeTruthy();
       const { pathname, search } = router.state.location;
-      expect(pathname + search).toBe(`${prefix.replace(/^#/, '')}${to}`);
+      const expected = raw ? getHomeRoomPath(roomId, eventId) : to;
+      expect(pathname + search).toBe(`${prefix.replace(/^#/, '')}${expected}`);
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
-        exitPath: from,
-        roomId: ROOM,
-        threadId: TARGET,
-        useHistoryBack: true,
-      });
+      if (!raw) {
+        expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+          exitPath: from,
+          roomId,
+          threadId: TARGET,
+          useHistoryBack: true,
+        });
+      }
 
       await act(async () => {
         await new Promise(requestAnimationFrame);
         await router.navigate(-1);
       });
-      expect(await screen.findByRole('link', { name: 'Read update' })).toBeTruthy();
+      if (raw) expect(pill()).toBeTruthy();
+      else expect(await screen.findByRole('link', { name: 'Read update' })).toBeTruthy();
     } finally {
       cleanup();
       router.dispose();

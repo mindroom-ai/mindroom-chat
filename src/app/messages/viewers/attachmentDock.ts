@@ -1,19 +1,13 @@
 import { createContext } from 'react';
 import { sourceKey, type AttachmentSource } from '../content/attachmentDownload';
 
-import type { StructuredTextKind } from '../content/fileTextPreview';
+import type {
+  AttachmentDescriptor,
+  AttachmentMode,
+  DockedAttachmentKind,
+} from '../../navigation/attachmentTabs';
 
-export type DockedAttachmentKind =
-  'html' | 'markdown' | 'pdf' | 'text' | 'xlsx' | StructuredTextKind;
-export type AttachmentMode = 'rendered' | 'raw';
-export type AttachmentDescriptor = Readonly<{
-  key: string;
-  kind: DockedAttachmentKind;
-  name: string;
-  langName?: string;
-  size?: number;
-  source: AttachmentSource;
-}>;
+export type { AttachmentDescriptor, AttachmentMode, DockedAttachmentKind };
 
 export const describeAttachment = (
   source: AttachmentSource,

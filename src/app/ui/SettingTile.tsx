@@ -1,5 +1,6 @@
 import { ReactNode, type Ref, useId, useLayoutEffect, useRef } from 'react';
 import { Box, Text } from 'folds';
+import { useSettingsTarget } from '../preferences/settingsTarget';
 import { SettingScopeLabel } from './settings/SettingScopeLabel';
 import { ScopeLine } from './settings/scopeLabel.css';
 import * as css from './SettingTile.css';
@@ -76,6 +77,7 @@ export function SettingTile(props: SettingTileProps) {
     wrapAfter,
     showScope = true,
   } = props;
+  const target = useSettingsTarget();
   const id = useId();
   const titleId = title ? `${id}-title` : undefined;
   const descriptionId = description ? `${id}-description` : undefined;
@@ -92,6 +94,7 @@ export function SettingTile(props: SettingTileProps) {
   return (
     <Box
       data-setting-id={focusId}
+      tabIndex={target && target.id === focusId ? -1 : undefined}
       className={wrapAfter ? css.WrapAfter : undefined}
       gap="300"
       alignItems="Center"

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { fireEvent } from '@testing-library/react';
 import { act as actInDom, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { createStore, Provider } from 'jotai';
@@ -170,7 +171,9 @@ const renderHeader = (
   act(() => {
     renderer = create(
       <Provider store={createStore()}>
-        <RoomViewHeader openThreadId={THREAD} {...props} />
+        <DestinationTestProvider>
+          <RoomViewHeader openThreadId={THREAD} {...props} />
+        </DestinationTestProvider>
       </Provider>,
       createNodeMock ? { createNodeMock } : undefined
     );
@@ -260,10 +263,12 @@ const renderDomHeader = (props: RoomViewHeaderProps, viewport = 390, extra?: () 
     actInDom(() =>
       root.render(
         <Provider>
-          <PopOutContainerProvider value={host}>
-            <RoomViewHeader openThreadId={THREAD} {...props} />
-            {extra?.()}
-          </PopOutContainerProvider>
+          <DestinationTestProvider>
+            <PopOutContainerProvider value={host}>
+              <RoomViewHeader openThreadId={THREAD} {...props} />
+              {extra?.()}
+            </PopOutContainerProvider>
+          </DestinationTestProvider>
         </Provider>
       )
     );
@@ -413,7 +418,9 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     act(() =>
       renderer?.update(
         <Provider store={createStore()}>
-          <RoomViewHeader onPanelToggle={vi.fn()} openThreadId={THREAD} />
+          <DestinationTestProvider>
+            <RoomViewHeader onPanelToggle={vi.fn()} openThreadId={THREAD} />
+          </DestinationTestProvider>
         </Provider>
       )
     );
@@ -814,7 +821,9 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     const { createNodeMock } = phoneLayout();
     const draw = () => (
       <Provider>
-        <RoomViewHeader calls={<CallControl />} />
+        <DestinationTestProvider>
+          <RoomViewHeader calls={<CallControl />} />
+        </DestinationTestProvider>
       </Provider>
     );
     act(() => {

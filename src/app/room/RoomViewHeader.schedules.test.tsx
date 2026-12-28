@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, MsgType, RelationType } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -26,6 +27,7 @@ const {
 } = vi.hoisted(() => ({
   perms: { canSend: true },
   roomState: {
+    roomId: '!room:example.org',
     tombstone: undefined as { getType: () => StateEvent } | undefined,
   },
   sendMessage: vi.fn(async () => ({ event_id: '$sent' })),
@@ -79,7 +81,7 @@ vi.mock('../matrix/session/useSessionStore', async (original) => ({
 }));
 vi.mock('../matrix/hooks/useRoom', () => ({
   useRoom: () => ({
-    roomId: '!room:example.org',
+    roomId: roomState.roomId,
     name: 'General',
     getJoinRule: () => undefined,
     isSpaceRoom: () => false,
@@ -126,7 +128,7 @@ vi.mock('../schedules/RoomSchedulesButton', () => ({
   RoomSchedulesMenuEntry: () => null,
   RoomSchedulesOverlay: (props: CapturedOverlayProps) => {
     overlayCapture.props = props;
-    return null;
+    return <div data-schedule-overlay="" />;
   },
   usePendingRoomSchedules: () => [],
 }));
@@ -160,6 +162,7 @@ afterEach(() => {
   renderer = undefined;
   localStorage.clear();
   perms.canSend = true;
+  roomState.roomId = '!room:example.org';
   roomState.tombstone = undefined;
   sendMessage.mockReset();
   sendMessage.mockResolvedValue({ event_id: '$sent' });
@@ -176,7 +179,9 @@ const renderAndOpen = (props: RoomViewHeaderProps = {}) => {
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <RoomViewHeader hasMindroomAgents {...props} />
+        <DestinationTestProvider>
+          <RoomViewHeader hasMindroomAgents {...props} />
+        </DestinationTestProvider>
       </Provider>
     );
   });
@@ -199,6 +204,35 @@ describe('RoomViewHeader schedule actions', () => {
     if (tombstoned) roomState.tombstone = { getType: () => StateEvent.RoomTombstone };
     renderAndOpen();
     expect(Boolean(overlayCapture.props!.onCancelTask)).toBe(canCancel);
+  });
+
+  it('does not reopen schedules when returning to the original room or thread', () => {
+    const store = createStore();
+    const show = (threadId?: string) => (
+      <Provider store={store}>
+        <DestinationTestProvider>
+          <RoomViewHeader hasMindroomAgents openThreadId={threadId} />
+        </DestinationTestProvider>
+      </Provider>
+    );
+    const overlays = () => renderer?.root.findAllByProps({ 'data-schedule-overlay': '' });
+    act(() => {
+      renderer = create(show('$original'));
+    });
+    act(() => overlayCapture.openTrigger?.());
+    expect(overlays()).toHaveLength(1);
+    act(() => renderer?.update(show('$different')));
+    expect(overlays()).toHaveLength(0);
+    act(() => renderer?.update(show('$original')));
+    expect(overlays()).toHaveLength(0);
+    act(() => overlayCapture.openTrigger?.());
+    expect(overlays()).toHaveLength(1);
+    roomState.roomId = '!other:example.org';
+    act(() => renderer?.update(show()));
+    expect(overlays()).toHaveLength(0);
+    roomState.roomId = '!room:example.org';
+    act(() => renderer?.update(show('$original')));
+    expect(overlays()).toHaveLength(0);
   });
 
   it('opens the scheduled thread in the current room', () => {

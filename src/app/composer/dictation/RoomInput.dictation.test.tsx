@@ -9,6 +9,7 @@ import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { ComposerActionsMenu, ComposerExtraVoiceAction } from '../ComposerActionsMenu';
 import { RoomInput } from '../RoomInput';
+import { composerUploadItemsAtom } from '../roomInputDrafts';
 import { VoiceMessageIcon } from '../voice/VoiceMessageIcon';
 import { useRoomInputDictation } from './useRoomInputDictation';
 
@@ -226,7 +227,14 @@ vi.mock('../useRoomInputSendSessionController', async (importOriginal) => ({
   }),
 }));
 vi.mock('../useRoomInputAttachments', () => ({
-  useRoomInputAttachments: () => ({
+  useRoomInputAttachments: ({
+    roomId,
+    stagedListKey,
+  }: {
+    roomId: string;
+    stagedListKey?: string;
+  }) => ({
+    itemsAtom: composerUploadItemsAtom(stagedListKey ?? roomId, undefined),
     access: { snapshot: () => ({ staged: [] }) },
     hasVisibleFiles: () => false,
     hasSendableFiles: layoutState.hasSendableFiles,

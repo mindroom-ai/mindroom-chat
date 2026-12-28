@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { ActivityTab } from './ActivityTab';
@@ -40,6 +41,16 @@ function CurrentPath() {
   return <output aria-label="Current path">{useLocation().pathname}</output>;
 }
 
+function ActivityTabWithDestinations({ onSelect }: { onSelect?: (selected: boolean) => boolean }) {
+  const navigate = useNavigate();
+  return (
+    <DestinationTestProvider navigate={(path) => void navigate(path)}>
+      <ActivityTab onSelect={onSelect} />
+      <CurrentPath />
+    </DestinationTestProvider>
+  );
+}
+
 const renderTab = (
   screenSize: ScreenSize,
   path = '/home/',
@@ -49,8 +60,7 @@ const renderTab = (
     <Provider store={createStore()}>
       <ScreenSizeProvider value={screenSize}>
         <MemoryRouter initialEntries={[path]}>
-          <ActivityTab onSelect={onSelect} />
-          <CurrentPath />
+          <ActivityTabWithDestinations onSelect={onSelect} />
         </MemoryRouter>
       </ScreenSizeProvider>
     </Provider>

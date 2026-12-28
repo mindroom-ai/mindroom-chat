@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { RefCallback, useMemo } from 'react';
 import { Icon, Icons } from 'folds';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -8,7 +8,6 @@ import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useCanvasesSelected } from '../../routes/useCanvasesSelected';
 import { useHasListedCanvases } from '../../canvas/canvasIndex';
 import { PINNED_CANVASES_TYPE, readPinnedCanvases } from '../../canvas/pinnedCanvases';
-import { getCanvasesPath } from '../../routes/pathUtils';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
 /** Whether the account has a canvas to list: one in this session's index, or a pinned one. */
@@ -22,7 +21,7 @@ export function useHasCanvases(): boolean {
 
 /** The Canvases button of the icon rail, shown once there is a canvas to list. */
 export function CanvasesTab() {
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const active = useCanvasesSelected();
   const { t } = useTranslation();
   const hasCanvases = useHasCanvases();
@@ -39,7 +38,7 @@ export function CanvasesTab() {
       as="button"
       aria-label={label}
       outlined
-      onClick={() => void navigate(getCanvasesPath())}
+      onClick={() => openDestination({ destination: 'page/canvases' })}
       {...railMenuProps}
     >
       <Icon filled={active} src={Icons.Category} />

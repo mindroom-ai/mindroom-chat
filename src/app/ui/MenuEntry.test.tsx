@@ -5,6 +5,7 @@ import { Icons } from 'folds';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Menu } from './glass/GlassPrimitives';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from './MenuEntry';
+import { CollapsibleMenuChoices } from './CollapsibleMenuChoices';
 
 vi.unmock('./glass/GlassPrimitives');
 
@@ -132,6 +133,24 @@ describe('MenuGroup', () => {
 });
 
 describe('MenuSwitchEntry', () => {
+  it('keeps the leading directional icon separate from the trailing switch and label', () => {
+    render(
+      <Menu dir="rtl">
+        <MenuSwitchEntry
+          label="Show times"
+          icon={Icons.Clock}
+          directional
+          checked
+          onToggle={vi.fn()}
+        />
+      </Menu>
+    );
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Show times' });
+    expect(row.firstElementChild?.matches('svg[data-directional][aria-hidden="true"]')).toBe(true);
+    expect(screen.getByText('Show times').previousElementSibling).toBe(row.firstElementChild);
+    expect(row.lastElementChild?.hasAttribute('data-checked')).toBe(true);
+  });
+
   it('renders a menuitemcheckbox with a disabled aria-hidden switch and toggles on click, Enter and Space', () => {
     const onToggle = vi.fn();
     const { rerender } = render(
@@ -210,5 +229,36 @@ describe('MenuSwitchEntry', () => {
 
     const results = await axe.run(container, { runOnly: ['nested-interactive'] });
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('CollapsibleMenuChoices', () => {
+  it('names a valueless disclosure only by its label and delegates changes when controlled', () => {
+    const onExpandedChange = vi.fn();
+    const view = (expanded: boolean) => (
+      <Menu>
+        <CollapsibleMenuChoices
+          label="Add to space"
+          expanded={expanded}
+          onExpandedChange={onExpandedChange}
+        >
+          <MenuEntry label="New Room" onSelect={vi.fn()} />
+        </CollapsibleMenuChoices>
+      </Menu>
+    );
+    const { rerender } = render(view(false));
+    const row = screen.getByRole('menuitem', { name: 'Add to space' });
+    expect(row.getAttribute('aria-labelledby')).toBe(screen.getByText('Add to space').id);
+    expect(row.querySelectorAll('span')).toHaveLength(1);
+    fireEvent.click(row);
+    expect(onExpandedChange).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByRole('menuitem', { name: 'New Room' })).toBeNull();
+    rerender(view(true));
+    expect(screen.getByRole('group', { name: 'Add to space' }).id).toBe(
+      row.getAttribute('aria-controls')
+    );
+    fireEvent.click(row);
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole('menuitem', { name: 'New Room' })).toBeTruthy();
   });
 });

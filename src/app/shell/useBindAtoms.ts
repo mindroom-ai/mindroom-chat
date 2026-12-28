@@ -1,3 +1,4 @@
+import { useBindConversationPanels } from '../navigation/conversationPanels';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useBindLiveReplyFrames } from '../messages/live/bindLiveReplyFrames';
 import { useBindSubagentFrames } from '../messages/live/bindSubagentFrames';
@@ -51,6 +52,7 @@ export function useBindAtoms(client: MatrixClient): void {
   useBindSubagentFrames(client);
   // Agents' workflow runs, kept per room the same way.
   useBindWorkflowFrames(client);
+  useBindConversationPanels(client);
   // The model picker's owner listens from the start, instead of from the first thread that shows
   // a model chip; it reads the same client from MatrixClientProvider.
   useModelControllerLifetime();

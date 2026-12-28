@@ -1,3 +1,6 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
+import { APP_PAGE_DESTINATIONS } from '../destinations/destinationDefinitions';
+import { useOpenDestination } from '../navigation/destinationContext';
 import {
   Fragment,
   useCallback,
@@ -23,12 +26,7 @@ import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getViewedPlace } from '../navigation/viewedPlace';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import {
-  getActivityInvitesPath,
-  getActivityRoomPath,
-  getAuditPath,
-  withSearchParam,
-} from '../routes/pathUtils';
+import { getActivityRoomPath, withSearchParam } from '../routes/pathUtils';
 import type { MindroomTransport } from '../computer/mindroomTransport';
 import {
   reminderRouteKey,
@@ -140,6 +138,7 @@ function ActivityListContent({
   const auditAvailable = useAgentAuditAvailable();
   const location = useLocation();
   const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const { activeView, selectView, tab } = useActivityViewTab(variant === 'page');
   const mx = useMatrixClient();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
@@ -289,7 +288,7 @@ function ActivityListContent({
     };
   }, [hasMore, filterKey, limit]);
   const openInvites = () => {
-    void navigate(getActivityInvitesPath());
+    openDestination({ destination: 'page/activity/invites' });
     onNavigate?.();
   };
   return (
@@ -312,11 +311,12 @@ function ActivityListContent({
       {auditAvailable && (
         <Link
           className={css.AuditLink}
-          to={getAuditPath()}
+          to={APP_PAGE_DESTINATIONS['page/audit'].path}
           onClick={(event) => {
-            if (event.defaultPrevented || event.button !== 0) return;
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            if (event.defaultPrevented || !isPlainClick(event)) return;
+            event.preventDefault();
             onClose?.();
+            openDestination({ destination: 'page/audit' });
           }}
         >
           <IconListSearch size={18} aria-hidden="true" />

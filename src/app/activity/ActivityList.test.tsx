@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent } from 'matrix-js-sdk';
@@ -19,6 +19,7 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import { matrixRoute, reminder } from '../messages/reminders/__tests__/fixtures';
 import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { allInvitesAtom } from '../matrix/state/inviteList';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { getActivityPath } from '../routes/pathUtils';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { activityRowsAtom, activityShowAutomationsAtom } from './activityState';
@@ -243,6 +244,15 @@ function ActivityHistory() {
   );
 }
 
+function ActivityDestinations({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  return (
+    <DestinationTestProvider navigate={(path) => void navigate(path)}>
+      {children}
+    </DestinationTestProvider>
+  );
+}
+
 const renderList = (
   result: ActivityRowsResult,
   bootstrapped = true,
@@ -260,7 +270,9 @@ const renderList = (
       <ClientConfigProvider value={config}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
           <MemoryRouter initialEntries={[initialPath]}>
-            <ActivityList variant={variant} {...callbacks} />
+            <ActivityDestinations>
+              <ActivityList variant={variant} {...callbacks} />
+            </ActivityDestinations>
             <CurrentPath />
             <OpenSavedMessage />
             <ActivityHistory />

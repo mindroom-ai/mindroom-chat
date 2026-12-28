@@ -210,7 +210,7 @@ export function useCanvasHost({
     },
     [placementNow]
   );
-  const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow);
+  const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow, canvas.eventId);
   const answerVisible = !placement || !!destination;
   useLayoutEffect(() => {
     // The standalone notice may be offscreen when an edit removes the answer slot.

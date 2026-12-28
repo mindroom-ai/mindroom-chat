@@ -1,10 +1,8 @@
 import { getActivitySearchParams } from './pathSearchParam';
 import { describe, expect, it } from 'vitest';
 import {
-  getActivityInvitesPath,
   getActivityPath,
   getActivityRoomPath,
-  getAuditPath,
   getConnectionsPath,
   getSpaceThreadsPath,
   getThreadsRoomPath,
@@ -18,11 +16,10 @@ import {
 import { HOME_PATH, THREADS_PATH } from './paths';
 
 describe('Activity and Threads paths', () => {
-  it('addresses the sections and their invite list', () => {
+  it('addresses the sections', () => {
     expect(getActivityPath()).toBe('/activity/');
     expect(getActivityPath('saved')).toBe('/activity/?tab=saved');
     expect(getActivityPath('reminders')).toBe('/activity/?tab=reminders');
-    expect(getActivityInvitesPath()).toBe('/activity/invites/');
     expect(getUsagePath()).toBe('/usage/');
   });
 
@@ -40,10 +37,6 @@ it('encodes server and agent hints as separate parameters on an explicit Connect
   ).toBe(
     '/manage-connections/?view=keys&server=https%3A%2F%2Fserver.example%3A8443&agent=one%26two'
   );
-});
-
-it('addresses the standalone Agent actions page', () => {
-  expect(getAuditPath()).toBe('/audit/');
 });
 
 it('matches mixed-case section indexes without matching descendant routes', () => {

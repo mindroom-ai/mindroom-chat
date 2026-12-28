@@ -9,7 +9,6 @@ import {
   serverUnreadCounts,
   openThread,
   routerToken,
-  showPath,
   showThread,
   startThread,
   test,
@@ -17,13 +16,12 @@ import {
   waitForThreadEvent,
   type AgentStack,
 } from '../helpers/agentStack';
-import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, matrixFetch, seedRoomOverviewState, sendRoomMessage } from '../helpers/matrix';
 import { roomMoreOptions } from '../helpers/roomMenu';
 
 // The client SDK's `ThreadView` end to end: a production build with the example client plugin
 // (src/app/plugins/__fixtures__/example-plugin) against the agent stack. The plugin's "Example
-// thread" panel shows the thread the room showed as it opened and keeps it after the room goes
-// back to its timeline: the thread's root and the helper's reply, the helper's held tool call,
+// thread" panel opens beside the room’s timeline with the active thread as its request: the thread's root and the helper's reply, the helper's held tool call,
 // which the panel approves, and a reply typed in the panel, which the room's own view of the
 // thread then shows. Reply on the root in the panel drafts and sends in the panel's composer, a
 // file staged there stays out of the page's send, and Up in the page's composer edits the page's
@@ -77,6 +75,13 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
   stack,
 }) => {
   await openLobby(page, stack);
+  // In Compact, a message sent from the page would open a new thread and hide the panel.
+  await seedRoomOverviewState({
+    page,
+    roomId: stack.rooms.lobby,
+    userId: stack.tester.userId,
+    viewMode: 'threaded',
+  });
   const word = uniqueWord('panel');
   const rootId = await startThread(stack, `${word} #approve`);
   await showThread(page, stack, rootId);
@@ -88,8 +93,8 @@ test("a plugin's panel shows a thread with its approvals and composer, as the ro
   );
   const panel = await openThreadPanel(page);
 
-  // The room goes back to its timeline; the panel keeps the thread.
-  await showPath(page, `/home/${encodeURIComponent(stack.rooms.lobby)}`);
+  // Open a timeline-owned panel with the same thread as its request.
+  await panel.getByRole('button', { name: 'Show beside timeline' }).click();
   await expect(page.locator('[data-thread-context-banner]')).toHaveCount(0, { timeout: 30_000 });
   await expect(messageRow(panel, rootId)).toContainText(word, { timeout: 60_000 });
   await expect(panel.locator(`[data-user-id="${stack.agents.helper}"]`).first()).toBeVisible({
@@ -303,7 +308,7 @@ test("the page's and the plugin's panel's typing is one notice", async ({ page, 
   const rootId = await startThread(stack, `${word} root`);
   await showThread(page, stack, rootId);
   const panel = await openThreadPanel(page);
-  await showPath(page, `/home/${encodeURIComponent(stack.rooms.lobby)}`);
+  await panel.getByRole('button', { name: 'Show beside timeline' }).click();
   await expect(messageRow(panel, rootId)).toContainText(word, { timeout: 60_000 });
 
   // Typing in the page's composer, then in the panel's: the others see one notice throughout,

@@ -15,6 +15,7 @@ import {
 } from '../../computer/computerServiceSettings';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { settingsModalAtom } from '../../navigation/settingsModal';
+import { RoutedDestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { SettingsModalRenderer } from '../SettingsModalRenderer';
 
 const ALICE = '@alice:one.example';
@@ -101,7 +102,9 @@ const render = (deploymentUrl?: string, userId = ALICE, showMenu = false) => {
             <MemoryRouter initialEntries={['/direct/room/test/?tab=one']}>
               <LocationObserver />
               <ScreenSizeProvider value={ScreenSize.Mobile}>
-                <SettingsModalRenderer />
+                <RoutedDestinationTestProvider>
+                  <SettingsModalRenderer />
+                </RoutedDestinationTestProvider>
               </ScreenSizeProvider>
             </MemoryRouter>
           </ClientConfigProvider>

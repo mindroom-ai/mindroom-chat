@@ -1,3 +1,4 @@
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { createStore, Provider } from 'jotai';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -78,7 +79,11 @@ vi.mock('react-i18next', async (original) => {
 const entries = (onClose = vi.fn()) => {
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(<HiddenRailPages onClose={onClose} />);
+    renderer = create(
+      <DestinationTestProvider navigate={state.navigate}>
+        <HiddenRailPages onClose={onClose} />
+      </DestinationTestProvider>
+    );
   });
   return renderer.root.findAllByType('button');
 };
@@ -125,7 +130,9 @@ describe('HiddenRailPages', () => {
     act(() => {
       renderer = create(
         <Provider store={store}>
-          <HiddenRailPages onClose={onClose} />
+          <DestinationTestProvider navigate={state.navigate}>
+            <HiddenRailPages onClose={onClose} />
+          </DestinationTestProvider>
         </Provider>
       );
     });

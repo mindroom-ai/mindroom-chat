@@ -34,6 +34,7 @@ import {
 import {
   confirmedVoiceThreadId,
   getRoomInputVoiceSendContext,
+  getRoomInputVoiceUploadRelation,
   refreshRoomInputVoiceSendContext,
 } from './RoomInputExtensions';
 import { VoiceMessageIcon } from './voice/VoiceMessageIcon';
@@ -63,6 +64,7 @@ import type { useRoomInputUploadTransport } from './useRoomInputUploadTransport'
 import { ComposerIconButton } from './RoomInput.css';
 import { revealDirectionControls } from '../ui/directional';
 import { useConversationDraftView } from '../navigation/conversationView';
+import { getRoomMessageSentNotificationEventId } from '../event-store/timeline/roomMessageSent';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { isJoined } from '../matrix/state/roomList';
 import type { ShortcutId } from '../shortcuts/shortcuts';
@@ -98,10 +100,9 @@ type UseRoomInputVoiceOptions = {
   >;
   sessions: Pick<
     ReturnType<typeof useRoomInputSendSessionController>,
-    'hasActiveSendSession' | 'startSendSession'
+    'hasActiveSendSession' | 'reportSent' | 'startSendSession'
   >;
   takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
-  onRoomMessageSent?: (eventId: string) => boolean | void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
   acceptMicrophoneClick?: (clickCount: number) => boolean;
@@ -172,9 +173,8 @@ export const useRoomInputVoice = ({
   },
   attachments: attachmentAccess,
   transport: { createVoiceUploadItems, uploadItem, uploadItemWhileStaged, sendVoiceItem },
-  sessions: { hasActiveSendSession, startSendSession },
+  sessions: { hasActiveSendSession, reportSent, startSendSession },
   takeRootModelDraft,
-  onRoomMessageSent,
   recover = true,
   acceptMicrophoneClick,
   keepMicrophoneTextFocus,
@@ -388,7 +388,7 @@ export const useRoomInputVoice = ({
       // calling it unconditionally is safe even on the un-claimed path.
       let fileItems: TUploadItem[] = [];
       let liveContext: PendingVoiceSendContext | null = null;
-      let sentEventIdToNotify: string | undefined;
+      let eventId: string | undefined;
       let voiceSent = false;
       // Left meanwhile, the account sends nothing more: the send fails, and parks nothing.
       const sameAccount = captureAccountGuard(store);
@@ -610,13 +610,7 @@ export const useRoomInputVoice = ({
           throw new Error(t('mindroomUi.voice.errors.sendFailed'));
         }
         try {
-          sentEventIdToNotify = await sendVoiceItem(
-            liveContext,
-            fileItem,
-            mxc,
-            rootModel,
-            midTurnMode
-          );
+          eventId = await sendVoiceItem(liveContext, fileItem, mxc, rootModel, midTurnMode);
         } catch (err) {
           return logAndThrowUploadError(err, 'send');
         }
@@ -630,8 +624,14 @@ export const useRoomInputVoice = ({
         }
         releaseVoiceAutoSend();
       }
-      if (sentEventIdToNotify && sameAccount()) {
-        onRoomMessageSent?.(sentEventIdToNotify);
+      if (liveContext && sameAccount()) {
+        const sentEventIdToNotify = getRoomMessageSentNotificationEventId({
+          eventId,
+          relation: getRoomInputVoiceUploadRelation(liveContext),
+          replyDraft: liveContext.replyDraft,
+          threadId: liveContext.threadId,
+        });
+        if (sentEventIdToNotify) reportSent(liveContext, sentEventIdToNotify);
       }
     },
     [
@@ -645,13 +645,13 @@ export const useRoomInputVoice = ({
       mx,
       prepareAttachmentsForSend,
       releaseVoiceAutoSend,
+      reportSent,
       sendVoiceItem,
       store,
       startSendSession,
       t,
       uploadItem,
       uploadItemWhileStaged,
-      onRoomMessageSent,
     ]
   );
 

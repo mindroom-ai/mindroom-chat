@@ -154,10 +154,11 @@ describe('InlineThreadTitleEditor', () => {
     expect(renderer.root.findAllByType('input')).toHaveLength(0);
   });
 
-  it('saves on blur', async () => {
+  it('saves a real rename on blur after an automatic title arrives', async () => {
     const renderer = render();
     startEditing(renderer);
     type(renderer, 'New title');
+    act(() => renderer.update(editor('Automatic title')));
     await act(async () => {
       input(renderer).props.onBlur();
       await Promise.resolve();
@@ -227,6 +228,30 @@ describe('InlineThreadTitleEditor', () => {
     await press(renderer, 'Enter');
     expect(renderer.root.findAllByType('input')).toHaveLength(0);
     expect(state.save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'blurring untouched', drafts: [], blur: true },
+    { label: 'pressing Enter untouched', drafts: [], blur: false },
+    {
+      label: 'editing back to the starting title',
+      drafts: ['New title', 'First title'],
+      blur: false,
+    },
+    { label: 'typing the current title', drafts: [' Automatic   title '], blur: false },
+  ])('keeps an incoming automatic title when $label', async ({ drafts, blur }) => {
+    const renderer = render(' First   title ');
+    startEditing(renderer);
+    act(() => renderer.update(editor('Automatic title')));
+    for (const draft of drafts) type(renderer, draft);
+    if (blur) {
+      await act(async () => input(renderer).props.onBlur());
+    } else {
+      await press(renderer, 'Enter');
+    }
+    expect(state.save).not.toHaveBeenCalled();
+    expect(renderer.root.findAllByType('input')).toHaveLength(0);
+    expect(title(renderer).children).toEqual(['Automatic title']);
   });
 
   it('keeps editing an over-long title and shows its length', async () => {

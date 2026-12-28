@@ -43,6 +43,16 @@ describe('pasting web links on selected text', () => {
     );
   });
 
+  it('pastes a portable destination on selected text without admitting app auth URLs', () => {
+    const editor = editorWith([paragraph('Open Usage')]);
+    Transforms.select(editor, Editor.range(editor, []));
+    expect(linkPaste(editor, 'mindroom://auth/callback')).not.toBe('inserted');
+    expect(linkPaste(editor, 'mindroom://ui/page/usage')).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      '<p><a href="mindroom://ui/page/usage">Open Usage</a></p>'
+    );
+  });
+
   it.each([false, true])(
     'preserves mixed marks and types outside the link (Markdown: %s)',
     (markdown) => {

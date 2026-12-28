@@ -197,12 +197,20 @@ export const matrixInstallation = (
   room: Room | null | undefined,
   routeKey: string
 ) => {
-  const router = room && roomBoundRoster(room)?.boundUserId;
+  const bound = room && roomBoundRoster(room);
   const peers = room ? joinedModelCandidates(mx, room) : [];
   const key = peers.length ? peers.sort().join('\0') : routeKey;
-  return isMindroomAgentUserIdForViewer(router, mx.getUserId())
-    ? { key: `bound:${router}\0${key}`, anchored: true }
-    : { key, anchored: false };
+  if (!bound || !isMindroomAgentUserIdForViewer(bound.boundUserId, mx.getUserId()))
+    return { key, anchored: false };
+  const { boundUserId: router, roster } = bound;
+  const membership = room?.getMember(router)?.membership;
+  // Only a steward that hasn't departed can vouch for its server's agents.
+  const sameServer =
+    membership !== KnownMembership.Leave &&
+    membership !== KnownMembership.Ban &&
+    roster.size > 0 &&
+    peers.every((id) => id === router || roster.has(id));
+  return { key: sameServer ? `bound:${router}` : `bound:${router}\0${key}`, anchored: true };
 };
 
 /** A cheap picker hint from cached room state, not a transport or audience check. */

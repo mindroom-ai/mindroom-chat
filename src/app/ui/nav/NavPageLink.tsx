@@ -1,4 +1,5 @@
 import { Avatar, Box, Icon, Text, type IconSrc } from 'folds';
+import type { MouseEventHandler } from 'react';
 import { NavItem, NavItemContent, NavLink } from './NavItem';
 
 type NavPageLinkProps = {
@@ -6,13 +7,14 @@ type NavPageLinkProps = {
   icon: IconSrc;
   label: string;
   selected: boolean;
+  onClick?: MouseEventHandler<HTMLAnchorElement>;
 };
 
 /** A navigation row that opens one of the section's own pages (Invites, Featured, a server). */
-export function NavPageLink({ to, icon, label, selected }: NavPageLinkProps) {
+export function NavPageLink({ to, icon, label, selected, onClick }: NavPageLinkProps) {
   return (
     <NavItem variant="Background" radii="400" aria-selected={selected}>
-      <NavLink to={to} aria-current={selected ? 'page' : undefined}>
+      <NavLink to={to} onClick={onClick} aria-current={selected ? 'page' : undefined}>
         <NavItemContent>
           <Box as="span" grow="Yes" gap="200" alignItems="Center">
             <Avatar size="200" radii="400">

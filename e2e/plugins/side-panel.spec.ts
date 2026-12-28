@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { disposableHomeserverIsUp } from '../helpers/disposableAccounts';
+import { DISPOSABLE_HOMESERVER, disposableHomeserverIsUp } from '../helpers/disposableAccounts';
+import { sendRoomMessage, threadRelation } from '../helpers/matrix';
 import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 import {
   CORE_PANELS,
@@ -144,7 +145,46 @@ test("the example plugin's side panel opens, yields and closes as the core panel
   });
 });
 
-test("the example plugin's side panel fills the room and folds to a tab, per room", async ({
+test('enabled plugin destinations share the same panel and page as app navigation', async ({
+  browser,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
+  test.setTimeout(5 * 60_000);
+  await withPanelRoom(browser, async (page, room) => {
+    const source = page.url();
+    const panelHref = 'mindroom://ui/room/panel/plugin/example/panel';
+    const pageHref = 'mindroom://ui/page/plugin/example/window';
+    const event = await sendRoomMessage(
+      DISPOSABLE_HOMESERVER,
+      room.agent.accessToken,
+      room.roomId,
+      {
+        msgtype: 'm.text',
+        body: `[Open Example panel](${panelHref}) [Open Example page](${pageHref})`,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<a href="${panelHref}">Open Example panel</a> <a href="${pageHref}">Open Example page</a>`,
+        ...threadRelation(room.rootId),
+      }
+    );
+    const message = page.locator(`[data-message-id="${event}"]`);
+    const panelLink = message.getByRole('link', { name: 'Open Example panel' });
+    await expect(panelLink).toBeVisible();
+    await expect(panelRegion(page)).toHaveCount(0);
+    await panelLink.click();
+    await expect(panelRegion(page)).toContainText(`Example panel of ${room.roomId}`);
+    await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(source);
+    await closeExamplePanel(page);
+
+    await message.getByRole('link', { name: 'Open Example page' }).click();
+    await expect(page.getByRole('heading', { name: 'Example window page' })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(source);
+    await expect(panelLink).toBeVisible();
+  });
+});
+
+test("the example plugin's side panel fills the room and folds to a tab, per conversation", async ({
   browser,
 }, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
@@ -154,6 +194,7 @@ test("the example plugin's side panel fills the room and folds to a tab, per roo
     await checkPanelFrame(page, testInfo, room, {
       panel: panelLocator(page, 'plugin'),
       label: 'Example panel',
+      threadOwned: true,
     });
     await expect(page.getByText(`Example panel of ${room.roomId}`)).toBeVisible();
 

@@ -1,10 +1,19 @@
 import parse from 'html-react-parser';
 import { Icon, Icons } from 'folds';
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import {
   clearThreadSummarySharedState,
   forgetRedactedThreadSummaries,
@@ -28,6 +37,8 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
   ThreadMessageLinkLeading: 'ThreadMessageLinkLeading',
   ThreadMessageLinkLabel: 'ThreadMessageLinkLabel',
   ThreadMessageLinkRoom: 'ThreadMessageLinkRoom',
+  MessageLinkClock: 'MessageLinkClock',
+  ExactMessageLinkRoom: 'ExactMessageLinkRoom',
   Spoiler: () => 'Spoiler',
   Emoticon: () => 'Emoticon',
 }));
@@ -52,6 +63,7 @@ const ALIAS = '#harbor:example.org';
 const ROOT_ID = '$root';
 const REPLY_ID = '$reply';
 const PLAIN_ID = '$plain';
+const EXACT_ID = '$exact:example.org';
 const STARTER_ID = '@planner:example.org';
 const AVATAR_MXC = 'mxc://example.org/planner';
 const AVATAR_URL = 'https://example.org/_matrix/media/v3/thumbnail/example.org/planner';
@@ -94,9 +106,7 @@ const storeTitle = (event = titleEvent()) => {
 };
 
 const getThread = (eventId: string) =>
-  eventId === ROOT_ID && thread
-    ? { ...thread, rootEvent, findEventById: () => undefined }
-    : null;
+  eventId === ROOT_ID && thread ? { ...thread, rootEvent, findEventById: () => undefined } : null;
 
 /** A client in one room, "Harbor operations", whose thread `$root` holds `$reply`. */
 const client = {
@@ -166,6 +176,82 @@ const mention = (href: string, content?: React.ReactNode) =>
 
 describe('links to messages', () => {
   beforeAll(installEventContentGuard);
+
+  it('keeps a neutral exact link when the timestamp is out of range', () => {
+    const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
+    const room = new Room(ROOM_ID, sdk, STARTER_ID);
+    sdk.store.storeRoom(room);
+    room.updateMyMembership(KnownMembership.Join);
+    room.name = 'Harbor operations';
+    room.addKnownEvent(
+      new MatrixEvent({
+        ...reply.event,
+        event_id: EXACT_ID,
+        origin_server_ts: 8_640_000_000_000_001,
+      })
+    );
+    const root = render(
+      renderTextWithLatex(EXACT_ID, { matrixReferences: { client: sdk, roomId: ROOM_ID } })
+    );
+    expect(textOf(root)).toBe('Message in #Harbor operations');
+    expect(linkOf(root).props['data-mention-event-id']).toBe(EXACT_ID);
+  });
+
+  it('restores the raw pair on membership loss and cache redaction, and cleans up listeners', async () => {
+    const sdk = createClient({ baseUrl: 'https://example.org', userId: STARTER_ID });
+    const room = new Room(ROOM_ID, sdk, STARTER_ID);
+    room.name = 'Harbor operations';
+    sdk.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+    sdk.store.storeRoom(room);
+    room.updateMyMembership(KnownMembership.Join);
+    const message = new MatrixEvent({
+      ...reply.event,
+      event_id: EXACT_ID,
+      content: { body: 'Harbor map' },
+    });
+    room.addKnownEvent(message);
+    const baseline = message.listenerCount(MatrixEventEvent.BeforeRedaction);
+    const membershipListeners = sdk.listenerCount(RoomEvent.MyMembership);
+    const raw = `${EXACT_ID} (room ${ROOM_ID})`;
+    const tree = render(
+      renderTextWithLatex(raw, { matrixReferences: { client: sdk, roomId: ROOM_ID } })
+    );
+    expect(linkOf(tree).props['data-mention-event-id']).toBe(EXACT_ID);
+    act(() => room.updateMyMembership(KnownMembership.Leave));
+    expect(textOf(tree)).toBe(raw);
+    act(() => room.updateMyMembership(KnownMembership.Join));
+    expect(linkOf(tree).props['data-mention-event-id']).toBe(EXACT_ID);
+    const map = createPreferLiveEventMapper(room, (rawEvent) => new MatrixEvent(rawEvent));
+    await act(async () => {
+      expect(
+        map({
+          ...message.event,
+          content: {},
+          unsigned: {
+            redacted_because: {
+              event_id: '$cachedRedaction',
+              room_id: ROOM_ID,
+              type: 'm.room.redaction',
+              redacts: EXACT_ID,
+              sender: STARTER_ID,
+              origin_server_ts: 1200,
+              content: {},
+              unsigned: {},
+            },
+          },
+        })
+      ).toBe(message);
+      expect(message.isRedacted()).toBe(true);
+    });
+    expect(textOf(tree)).toBe(raw);
+    act(() => tree.unmount());
+    renderer = undefined;
+    expect(sdk.listenerCount(RoomEvent.MyMembership)).toBe(membershipListeners);
+    expect(room.listenerCount(RoomEvent.RedactionCancelled)).toBe(0);
+    expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
+    expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
+    expect(message.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(baseline);
+  });
 
   it('name the room and keep the URL as their title instead of showing it', () => {
     const href = LINK(ROOM_ID, PLAIN_ID);
@@ -449,7 +535,11 @@ describe('links to messages', () => {
 
   it('keep a link text of their own', () => {
     storeTitle();
-    const props = { href: 'https://example.org/plan', title: 'Authored title', className: 'custom' };
+    const props = {
+      href: 'https://example.org/plan',
+      title: 'Authored title',
+      className: 'custom',
+    };
     const root = render(
       renderMatrixMention(client, ROOM_ID, LINK(ROOM_ID, ROOT_ID), props, 'the berth plan')
     );

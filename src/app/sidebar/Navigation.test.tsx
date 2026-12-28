@@ -5,6 +5,7 @@ import { Room } from 'matrix-js-sdk';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
+import { RoutedDestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { ExploreTab } from './rail/ExploreTab';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
 import { getStoredNavToActivePath, makeNavToActivePathAtom } from '../routes/navToActivePath';
@@ -111,18 +112,20 @@ function LocationProbe() {
 
 const navigationAtWidth = (width: number, initialPath = '/home/') => (
   <MemoryRouter initialEntries={[initialPath]}>
-    <NavToActivePathProvider value={makeNavToActivePathAtom('@alice:example.org')}>
-      <ScreenSizeProvider value={getScreenSize(width)}>
-        <NavigationProvider>
-          <CollapsibleSidebarNav />
-          <SectionPageRoot nav={<aside data-testid="page-nav" />}>
-            <main data-testid="page-content" />
-            <LocationProbe />
-            <Link to="/activity?tab=saved">Go to Saved</Link>
-          </SectionPageRoot>
-        </NavigationProvider>
-      </ScreenSizeProvider>
-    </NavToActivePathProvider>
+    <RoutedDestinationTestProvider>
+      <NavToActivePathProvider value={makeNavToActivePathAtom('@alice:example.org')}>
+        <ScreenSizeProvider value={getScreenSize(width)}>
+          <NavigationProvider>
+            <CollapsibleSidebarNav />
+            <SectionPageRoot nav={<aside data-testid="page-nav" />}>
+              <main data-testid="page-content" />
+              <LocationProbe />
+              <Link to="/activity?tab=saved">Go to Saved</Link>
+            </SectionPageRoot>
+          </NavigationProvider>
+        </ScreenSizeProvider>
+      </NavToActivePathProvider>
+    </RoutedDestinationTestProvider>
   </MemoryRouter>
 );
 
@@ -174,14 +177,16 @@ const renderPagePerPath = (initialPath: string): Renderer => {
   act(() => {
     renderer = create(
       <MemoryRouter initialEntries={[initialPath]}>
-        <NavToActivePathProvider value={makeNavToActivePathAtom('@alice:example.org')}>
-          <ScreenSizeProvider value={getScreenSize(1280)}>
-            <NavigationProvider>
-              <CollapsibleSidebarNav />
-              <PagePerPath />
-            </NavigationProvider>
-          </ScreenSizeProvider>
-        </NavToActivePathProvider>
+        <RoutedDestinationTestProvider>
+          <NavToActivePathProvider value={makeNavToActivePathAtom('@alice:example.org')}>
+            <ScreenSizeProvider value={getScreenSize(1280)}>
+              <NavigationProvider>
+                <CollapsibleSidebarNav />
+                <PagePerPath />
+              </NavigationProvider>
+            </ScreenSizeProvider>
+          </NavToActivePathProvider>
+        </RoutedDestinationTestProvider>
       </MemoryRouter>
     );
   });

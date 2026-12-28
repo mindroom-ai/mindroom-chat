@@ -1,9 +1,8 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { type CSSProperties, type RefCallback } from 'react';
 import { color } from 'folds';
 import { IconGauge } from '@tabler/icons-react';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { getUsagePath } from '../../routes/pathUtils';
 import { useUsageSelected } from '../../routes/useUsageSelected';
 import {
   SidebarAvatar,
@@ -37,7 +36,7 @@ export const useHasUsage = (): boolean => useUsageNavigation().available;
  * or personal usage and shows a subtle amber dot while any window is under 15%.
  */
 export function UsageTab() {
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const active = useUsageSelected();
   const { t } = useTranslation();
   const { available, hasLowQuota } = useUsageNavigation();
@@ -54,7 +53,7 @@ export function UsageTab() {
       as="button"
       aria-label={label}
       outlined
-      onClick={() => void navigate(getUsagePath())}
+      onClick={() => openDestination({ destination: 'page/usage' })}
       {...railMenuProps}
     >
       <IconGauge size={20} stroke={active ? 2.2 : 1.8} aria-hidden="true" />

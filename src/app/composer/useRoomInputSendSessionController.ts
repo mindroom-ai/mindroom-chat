@@ -691,6 +691,7 @@ export const useRoomInputSendSessionController = ({
   processSendSession: () => Promise<void>;
   startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
   shouldParkPendingUpload: SessionComposer['shouldParkPendingUpload'];
+  reportSent: SessionComposer['reportSent'];
   /** Puts text that was not sent back: into the editor while it shows `context`, else its draft. */
   restoreText: (context: ComposerContext, fragment: Descendant[]) => void;
 } => {
@@ -1641,6 +1642,7 @@ export const useRoomInputSendSessionController = ({
     processSendSession,
     startSendSession,
     shouldParkPendingUpload,
+    reportSent,
     restoreText,
   };
 };

@@ -155,24 +155,67 @@ test('another setting opens Settings at it', async ({ page }) => {
     .toBe(true);
 });
 
-test('Back from Go to Saved returns Activity to All', async ({ page }) => {
-  test.setTimeout(120_000);
-  await signIn(page, await register('saved'));
-  await page.goto('/activity/');
-  const list = page.getByRole('navigation', { name: 'Activity' });
-  const all = list.getByRole('tab', { name: 'All' });
-  const saved = list.getByRole('tab', { name: 'Saved' });
-  await expect(all).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+for (const [tab, label, query] of [
+  ['saved', 'Saved', 'bookmarks'],
+  ['reminders', 'Reminders', 'reminders'],
+] as const) {
+  test(`Back from Go to ${label} returns Activity to All`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await signIn(page, await register(tab));
+    await page.goto('/activity/');
+    const list = page.getByRole('navigation', { name: 'Activity' });
+    const all = list.getByRole('tab', { name: 'All' });
+    const selected = list.getByRole('tab', { name: label });
+    const jump = async () => {
+      await pressPaletteShortcut(page);
+      await findRow(page, query, `go-${tab}`);
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(
+        (url) => url.pathname === '/activity/' && url.search === `?tab=${tab}`
+      );
+      await expect(selected).toHaveAttribute('aria-selected', 'true');
+    };
+    await expect(all).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
 
-  await pressPaletteShortcut(page);
-  await findRow(page, 'bookmarks', 'go-saved');
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/activity\/\?tab=saved$/);
-  await expect(saved).toHaveAttribute('aria-selected', 'true');
+    await jump();
+    await page.getByRole('button', { name: 'Collapse navigation panel' }).click();
+    await expect(list).toBeHidden();
+    await jump();
 
-  await page.goBack();
-  await expect(page).toHaveURL(/\/activity\/$/);
-  await expect(all).toHaveAttribute('aria-selected', 'true');
+    await page.goBack();
+    await expect(selected).toHaveAttribute('aria-selected', 'true');
+    await page.goBack();
+    await expect(page).toHaveURL(/\/activity\/$/);
+    await expect(all).toHaveAttribute('aria-selected', 'true');
+  });
+}
+
+test.describe('phone navigation commands', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Go Direct Messages reopens the phone drawer on the same URL', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await signIn(page, await register('direct'));
+    await page.goto('/direct/');
+
+    const topBar = page.locator('[data-phone-top-bar]');
+    const menu = topBar.getByRole('button', { name: 'Navigation', exact: true });
+    const drawer = page.locator('#phone-nav-drawer');
+    const list = drawer.getByRole('navigation', { name: 'Direct Messages', exact: true });
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(list).toBeVisible();
+    await menu.tap();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawer).not.toHaveAttribute('data-open');
+
+    await topBar.getByRole('button', { name: 'Find anything', exact: true }).tap();
+    await findRow(page, 'Go Direct Messages', 'go-direct');
+    await page.keyboard.press('Enter');
+    await expect(palette(page)).toHaveCount(0);
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(list).toBeVisible();
+    await expect(page).toHaveURL(/\/direct\/$/);
+  });
 });
 
 test('a room command', async ({ page }) => {

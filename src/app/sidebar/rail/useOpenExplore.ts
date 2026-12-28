@@ -1,3 +1,4 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useAtomValue } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -5,12 +6,7 @@ import { useClientConfig } from '../../config/useClientConfig';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useNavToActivePathAtom } from '../../routes/useNavToActivePath';
 import { getMxIdServer } from '../../matrix/matrix';
-import {
-  getExploreFeaturedPath,
-  getExplorePath,
-  getExploreServerPath,
-  joinPathComponent,
-} from '../../routes/pathUtils';
+import { getExploreServerPath, joinPathComponent } from '../../routes/pathUtils';
 
 /**
  * Opens Explore where it was left, else at the featured communities when the deployment opens
@@ -19,13 +15,14 @@ import {
 export function useOpenExplore(): () => void {
   const client = useMatrixClient();
   const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const isMobile = useScreenSizeContext() === ScreenSize.Mobile;
   const { featuredCommunities } = useClientConfig();
   const navToActivePath = useAtomValue(useNavToActivePathAtom());
 
   return () => {
     if (isMobile) {
-      void navigate(getExplorePath());
+      openDestination({ destination: 'page/explore' });
       return;
     }
     const lastPath = navToActivePath.get('explore');
@@ -33,11 +30,10 @@ export function useOpenExplore(): () => void {
       void navigate(joinPathComponent(lastPath));
       return;
     }
-    if (featuredCommunities?.openAsDefault) {
-      void navigate(getExploreFeaturedPath());
-      return;
-    }
-    const server = getMxIdServer(client.getUserId() ?? '');
-    void navigate(server ? getExploreServerPath(server) : getExploreFeaturedPath());
+    const server = featuredCommunities?.openAsDefault
+      ? undefined
+      : getMxIdServer(client.getUserId() ?? '');
+    if (server) void navigate(getExploreServerPath(server));
+    else openDestination({ destination: 'page/explore/featured' });
   };
 }

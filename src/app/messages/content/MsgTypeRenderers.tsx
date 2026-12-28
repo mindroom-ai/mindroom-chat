@@ -1,4 +1,4 @@
-import { type ComponentPropsWithRef, type CSSProperties, type ReactNode, useState } from 'react';
+import { type ComponentPropsWithRef, type CSSProperties, type ReactNode, useContext, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -14,6 +14,7 @@ import { VoiceAudioContent } from './VoiceAudioContent';
 import { MessageTextBody } from '../layout/layout';
 import { isJumboEmojiBody } from './jumboEmoji';
 import { getFormattedMessageBody, getMessageBodyUrls } from './bodyUrls';
+import { OpenDestinationLinkContext } from '../../rich-text/messageDestinationLinks';
 import * as fileCss from './FileRow.css';
 import { useGlassHighlight } from '../../ui/glass/liquid/useLiquidGlass';
 import { revealDirectionControls, textDirection } from '../../ui/directional';
@@ -114,11 +115,12 @@ function TextMessage({
   prefix,
   notice,
 }: TextMessageProps & { prefix?: ReactNode; notice?: boolean }) {
+  const addressing = useContext(OpenDestinationLinkContext)?.addressing;
   const { body } = content;
   if (typeof body !== 'string') return <BrokenContent />;
   const trimmedBody = trimReplyFromBody(body);
   const customBody = getFormattedMessageBody(content);
-  const urls = renderUrlsPreview ? getMessageBodyUrls(previewContent) : [];
+  const urls = renderUrlsPreview ? getMessageBodyUrls(previewContent, addressing) : [];
   // A plain body keeps its line breaks. An HTML body lays out by its markup: the newlines between
   // its paragraphs, list items and tables would otherwise show as blank lines.
   const whiteSpace = customBody ? 'normal' : 'pre-wrap';

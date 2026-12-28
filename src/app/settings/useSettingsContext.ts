@@ -23,7 +23,7 @@ import { themeSettingsAtom } from '../theme/useTheme';
 import type { SettingsContext } from '../preferences/settingsRegistry';
 
 /** What this platform, account and device offer, for the registry's page and setting filters. */
-export const useSettingsContext = (): SettingsContext => {
+export const useSettingsContext = (): SettingsContext & { meetingCapturePending: boolean } => {
   const localMindroom = useShowLocalMindroom();
   const railButtons = useOfferedRailButtons();
   // As the Appearance page shows it, with the deployment's defaults.
@@ -35,6 +35,7 @@ export const useSettingsContext = (): SettingsContext => {
   const macApp = useOffersMacApp();
   const androidPushConfigured = useNativeAndroidPushConfigured();
   const { state } = useMeetingCapture();
+  const hasMeetingBridge = !!desktopBridge()?.meetingCapture;
   // Check raw deployment config so default-off or user-disabled plugins still show Settings -> Plugins.
   const hasPlugins = registeredPlugins.some((plugin) => isPluginEnabled(clientConfig, plugin.id));
   return {
@@ -55,6 +56,8 @@ export const useSettingsContext = (): SettingsContext => {
     macApp,
     hasPlugins,
     desktopAccess: isDesktopAccessAvailable(),
-    meetingCapture: Boolean(desktopBridge()?.meetingCapture && state?.status?.supported),
+    meetingCapture: hasMeetingBridge && state?.status?.supported === true,
+    // The owner is lazy; its initial status request can also fail without producing a status.
+    meetingCapturePending: hasMeetingBridge && !state?.status && state?.issue !== 'hostFailed',
   };
 };

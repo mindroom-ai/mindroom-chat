@@ -1,3 +1,4 @@
+import { useOpenDestination } from './destinationContext';
 import { useCallback } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import {
@@ -11,11 +12,16 @@ export const useRoomSettingsState = (): RoomSettingsState | undefined =>
 
 /** Opens the settings dialog of a room or space, optionally on a given page. */
 export const useOpenRoomSettings = () => {
-  const setState = useSetAtom(roomSettingsAtom);
+  const open = useOpenDestination();
   return useCallback(
-    (roomId: string, page?: RoomSettingsPage) =>
-      setState((open) => ({ roomId, page, request: (open?.request ?? 0) + 1 })),
-    [setState]
+    (roomId: string, page?: RoomSettingsPage) => {
+      open({
+        destination: page ? `room/settings/${page}` : 'room/settings',
+        source: { roomId },
+        roomSettingsInPlace: true,
+      });
+    },
+    [open]
   );
 };
 

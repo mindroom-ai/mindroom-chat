@@ -10,7 +10,7 @@ import {
 } from '../../matrix/protocol/workflowRunContent';
 import frames from './__fixtures__/workflow-frames-v1.json';
 import { bindWorkflowFrames } from './bindWorkflowFrames';
-import { WorkflowRunStore } from './workflowRunStore';
+import { runKey, WorkflowRunStore } from './workflowRunStore';
 
 const firstFrame = frames[0]!;
 const secondFrame = frames[1]!;
@@ -116,7 +116,7 @@ describe('bindWorkflowFrames', () => {
       },
     })!;
     store.showCard(ROOM, AGENT, card, Date.now());
-    const unpin = store.pin(ROOM, run);
+    store.setPanelRuns(new Set([runKey(ROOM, run)]));
     const listener = vi.fn();
     const stop = store.subscribe(ROOM, listener);
     try {
@@ -142,7 +142,7 @@ describe('bindWorkflowFrames', () => {
       });
     } finally {
       stop();
-      unpin();
+      store.setPanelRuns(new Set());
     }
   });
 

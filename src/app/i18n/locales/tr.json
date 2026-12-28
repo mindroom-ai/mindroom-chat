@@ -2924,8 +2924,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Bilgisayarı görüntüle",
-      "openMembers": "Üyeleri aç",
       "openCanvas": "Paneli aç",
       "canvasDisabled": "Etkileşimli paneller bu uygulamada kapalı.",
       "canvasDuringCall": "Etkileşimli panelleri açmak için aramayı sonlandırın.",

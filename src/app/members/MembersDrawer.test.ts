@@ -197,10 +197,6 @@ vi.mock('../preferences/useSetting', () => ({
 
 vi.mock('./useAgentRoles', () => ({ useAgentRoles: () => new Map() }));
 
-vi.mock('./useMembersDrawer', () => ({
-  useMembersDrawer: () => [true, vi.fn()],
-}));
-
 vi.mock('../preferences/settings', () => ({
   settingsAtom: {},
 }));
@@ -303,7 +299,9 @@ describe('MembersDrawer', () => {
     let renderer: ReactTestRenderer | undefined;
 
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room: createRoom(), members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room: createRoom(), members: [] })
+      );
     });
 
     const inviteButton = renderer?.root.findByProps({ 'aria-label': 'Invite people' });
@@ -321,7 +319,9 @@ describe('MembersDrawer', () => {
     let renderer: ReactTestRenderer | undefined;
 
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room: createRoom(), members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room: createRoom(), members: [] })
+      );
     });
 
     const inviteButton = renderer?.root.findByProps({ 'aria-label': 'Invite people' });
@@ -338,6 +338,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer = create(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members,
         })
@@ -353,6 +354,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer = create(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members: [{ membership: 'join', userId: '@alice:example.org' }],
         })
@@ -367,13 +369,16 @@ describe('MembersDrawer', () => {
     let renderer: ReactTestRenderer | undefined;
 
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room, members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room, members: [] })
+      );
     });
     expect(hasVisibleFilterLabel(renderer, 'Joined')).toBe(true);
 
     act(() => {
       renderer?.update(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room,
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -390,6 +395,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer = create(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room,
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -405,6 +411,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer?.update(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room,
           members: [
             { membership: 'knock', userId: '@alice:example.org' },
@@ -421,7 +428,9 @@ describe('MembersDrawer', () => {
     let renderer: ReactTestRenderer | undefined;
 
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room: createRoom(1), members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room: createRoom(1), members: [] })
+      );
     });
     expect(hasVisibleFilterLabel(renderer, 'Joined')).toBe(true);
 
@@ -440,7 +449,9 @@ describe('MembersDrawer', () => {
     let renderer: ReactTestRenderer | undefined;
 
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room, members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room, members: [] })
+      );
     });
     act(() => {
       findButtonsWithLabel(renderer, '2 Invited')[0]!.props.onClick();
@@ -450,6 +461,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer?.update(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room,
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -463,7 +475,9 @@ describe('MembersDrawer', () => {
     let renderer: ReactTestRenderer | undefined;
 
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room: createRoom(), members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room: createRoom(), members: [] })
+      );
     });
 
     expect(hasVisibleFilterLabel(renderer, '3 Members')).toBe(true);
@@ -484,6 +498,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer = create(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -499,6 +514,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer = create(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -512,6 +528,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer?.update(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -524,6 +541,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer?.update(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })
@@ -536,7 +554,9 @@ describe('MembersDrawer', () => {
   it('lists people to invite under the search for someone who may invite', () => {
     let renderer: ReactTestRenderer | undefined;
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room: createRoom(), members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room: createRoom(), members: [] })
+      );
     });
 
     const search = renderer?.root.findByType('input');
@@ -558,7 +578,9 @@ describe('MembersDrawer', () => {
     permissionState.canInvite = false;
     let renderer: ReactTestRenderer | undefined;
     act(() => {
-      renderer = create(React.createElement(MembersDrawer, { room: createRoom(), members: [] }));
+      renderer = create(
+        React.createElement(MembersDrawer, { onClose: vi.fn(), room: createRoom(), members: [] })
+      );
     });
 
     const search = renderer?.root.findByType('input');
@@ -576,6 +598,7 @@ describe('MembersDrawer', () => {
     act(() => {
       renderer = create(
         React.createElement(MembersDrawer, {
+          onClose: vi.fn(),
           room: createRoom(),
           members: [{ membership: 'knock', userId: '@alice:example.org' }],
         })

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MatrixEvent, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
+import { pendingRoomDestinationAtom } from '../../navigation/destinationContext';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../../matrix/hooks/useRoom';
@@ -519,9 +519,10 @@ describe('WorkflowRunCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
     expect(getWorkflowRunStore(mx).getView(ROOM_ID, RUN)?.graph).toBeDefined();
-    expect(jotaiStore.get(workflowRunPanelAtom)).toEqual({
+    expect(jotaiStore.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM_ID,
-      run: RUN,
+      id: 'workflow',
+      request: RUN,
       threadId: THREAD_ID,
     });
   });

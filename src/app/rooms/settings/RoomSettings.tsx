@@ -47,6 +47,7 @@ const firstPage = (
   requested ?? (screen === ScreenSize.Mobile ? undefined : RoomSettingsPage.GeneralPage);
 
 type PageProps = {
+  initialSetting?: string;
   room: Room;
   space: boolean;
   requestClose: () => void;
@@ -110,7 +111,11 @@ function SelectedPage({ page, ...props }: PageProps & { page: RoomSettingsPage }
       return props.space ? (
         <General {...props} />
       ) : (
-        <RoomMindroomPage room={props.room} requestClose={props.requestClose} />
+        <RoomMindroomPage
+          initialSetting={props.initialSetting}
+          room={props.room}
+          requestClose={props.requestClose}
+        />
       );
     case RoomSettingsPage.EmojisStickersPage:
       return <RoomPacksPage room={props.room} requestClose={props.requestClose} />;
@@ -129,6 +134,7 @@ export function RoomSettings(props: {
   room: Room;
   /** The page asked for, such as Permissions from a member's Manage Powers. */
   openOn?: RoomSettingsPage;
+  initialSetting?: string;
   requestClose: () => void;
 }) {
   const { room, openOn, requestClose } = props;
@@ -199,6 +205,7 @@ export function RoomSettings(props: {
       <SelectedPage
         key={page}
         page={page}
+        initialSetting={page === openOn ? props.initialSetting : undefined}
         room={room}
         space={space}
         requestClose={closePage}
