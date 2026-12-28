@@ -1,6 +1,7 @@
 import { RoomEvent, type MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
 import {
   exactThreadReceiptState,
+  onReceiptProofHydrated,
   ownReceipts,
   readTypes,
   seenReceipt,
@@ -34,7 +35,7 @@ export const captureThreadReceipts = (
   const receipts: CapturedThreadReceipts = { ...captured, readPositions };
   return {
     receipts,
-    subscribe: (apply: (receipts: CapturedThreadReceipts) => void) => {
+    subscribe: (apply: (receipts?: CapturedThreadReceipts) => void) => {
       const updated = new Set<string>();
       const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
         if (synthetic) return;
@@ -74,8 +75,14 @@ export const captureThreadReceipts = (
         });
       };
       room.on(RoomEvent.Receipt, onReceipt);
+      const stopProof =
+        room.client &&
+        onReceiptProofHydrated(room.client, (roomId) => {
+          if (roomId === room.roomId) apply();
+        });
       return () => {
         room.removeListener(RoomEvent.Receipt, onReceipt);
+        stopProof?.();
       };
     },
   };

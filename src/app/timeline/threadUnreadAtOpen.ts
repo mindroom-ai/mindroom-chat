@@ -112,7 +112,9 @@ export const useThreadUnreadAtOpen = (options: {
   const visit = opening?.visit;
   useLayoutEffect(() => {
     return visit?.subscribe((receipts) => {
-      setOpening((current) => (current?.visit === visit ? { ...current, receipts } : current));
+      setOpening((current) =>
+        current?.visit === visit ? { ...current, receipts: receipts ?? current.receipts } : current
+      );
     });
   }, [visit, setOpening]);
   return evidence;

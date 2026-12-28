@@ -12,6 +12,7 @@ import { assert, expect, it, onTestFinished, vi } from 'vitest';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
@@ -348,6 +349,51 @@ it('drops an unresolved opening target when a pre-entry receipt replaces it', ()
   expect(result.current?.candidateId).toBeUndefined();
   act(() => read(checkpoint.getId()!, 25));
   expect(result.current).toMatchObject({ candidateId: unread.getId(), covered: true });
+});
+
+it('refreshes the divider and Jump when another tab proves the opening receipt without new rows', async () => {
+  const { client, room, read, useOpening } = fixture();
+  client.store.storeRoom(room);
+  onTestFinished(() => clearThreadReceiptTargets(viewer));
+  const key = `mindroom.threadReceiptTargets:${encodeURIComponent(viewer)}`;
+  const target = '$persisted-opening-target';
+  const rows = [message('$older', 10), message('$first-unread', 30), message('$latest', 40)];
+  read(target, 25);
+  const scrollElement = document.createElement('div');
+  document.body.append(scrollElement);
+  onTestFinished(() => scrollElement.remove());
+  Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
+  const queue = vi.fn<ThreadTargetCommands['queue']>();
+  const { result } = renderHook(() => {
+    const unread = useOpening({ rows, hasOlder: true, revision: '0' });
+    const jump = useThreadJumpToUnread({
+      visit: rootId,
+      threadId: rootId,
+      bare: true,
+      active: true,
+      unread,
+      scrollElement,
+      range: { startIndex: 2, endIndex: 2 },
+      indexOf: (id) => rows.findIndex((row) => row.getId() === id),
+      queue,
+    });
+    return { unread, jump };
+  });
+  act(() => read('$latest', Date.now() + 1000));
+  expect(result.current.unread).toMatchObject({ candidateId: undefined, covered: false });
+  expect(result.current.jump.shown).toBe(false);
+
+  const newValue = JSON.stringify([[roomId, rootId, target, 20]]);
+  act(() => {
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+  });
+
+  expect(result.current.unread).toMatchObject({ candidateId: '$first-unread', covered: true });
+  expect(result.current.jump.shown).toBe(true);
+  await act(() => result.current.jump.jump());
+  expect(queue).toHaveBeenCalledOnce();
+  expect(queue.mock.calls[0]?.[0].eventId).toBe('$first-unread');
 });
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
