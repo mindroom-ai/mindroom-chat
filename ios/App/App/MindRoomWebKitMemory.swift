@@ -228,7 +228,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
 
     private static func bucketPriority(_ reading: Reading) -> Int {
         if hasBreakdown(reading) { return 3 }
-        if reading.source == .warning { return 2 }
+        if pressureSeverity(reading.source) > 0 { return 2 }
         return reading.source == .current || reading.source == .shrink ? 0 : 1
     }
 

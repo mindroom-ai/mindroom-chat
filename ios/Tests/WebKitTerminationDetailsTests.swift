@@ -626,6 +626,31 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertNil(state.webContentJsHeapMb)
     }
 
+    func testOlderMemoryBucketKeepsCriticalPressureOverALaterWarningOnATie() throws {
+        func pressure(_ reason: String, footprint: Int, at offset: TimeInterval)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[123] WebKit memory usage statistics at time of \(reason):\nphys_footprint_mb: \(footprint)",
+                at: offset, category: "MemoryPressure")
+        }
+        let tail = (1...20).reversed().map {
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: -Double($0), category: "MemoryPressure")
+        }
+        let state = details([
+            pressure("warning memory pressure notification", footprint: 100, at: -420),
+            pressure("critical memory pressure notification", footprint: 150, at: -290),
+            pressure("warning memory pressure notification", footprint: 160, at: -270),
+            pressure("out of memory death", footprint: 200, at: -21)
+        ] + tail + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        let trail = try XCTUnwrap(state.webContentMemory)
+        // The early warning and OOM already win the pressure highlights; the critical reading needs its older bucket.
+        XCTAssertEqual(trail.readings.filter { $0.source != .relief }, [
+            .init(ageMs: 420_000, source: .warning, metrics: ["phys_footprint_mb": 100]),
+            .init(ageMs: 290_000, source: .critical, metrics: ["phys_footprint_mb": 150]),
+            .init(ageMs: 21_000, source: .oom, metrics: ["phys_footprint_mb": 200])
+        ])
+    }
+
     func testDirtyDebugHeaderRecoversTheMissingStatsHeaderWithoutDisplacingRelief() throws {
         let category = "MemoryPressure"
         let logs = [
