@@ -1346,8 +1346,10 @@ describe('the side panels of a room', () => {
   const rememberedPanelKey = `mindroom.plugin:${encodeURIComponent(
     ALICE
   )}/:side-panel/conversations`;
+  const threadKey = conversationKey(room.roomId, '$thread');
+  const threadPanel = () => store.get(conversationPanelsAtom)[threadKey];
   const savedPanel = (id: string, request?: unknown) =>
-    JSON.stringify([[conversationKey(room.roomId, '$thread'), { id, request }]]);
+    JSON.stringify([[threadKey, { id, request }]]);
   const reload = () => {
     cleanup();
     store.set(conversationPanelsAtom, {});
@@ -1474,12 +1476,13 @@ describe('the side panels of a room', () => {
       });
       expect(state.view?.shownPanel).toBe(panel);
       expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+      if (panel === 'call' || panel === 'transcript') expect(threadPanel()).toBeNull();
       expect(store.get(membersOpenAtom)).toBe(MEMBERS_YIELD_TO.includes(panel));
     }
   );
 
   it.each(['dock', 'resize'] as const)(
-    'clears the saved choice only on explicit docking when a floating call moves into the side panel (%s)',
+    'closes and forgets the plugin when a floating call moves into the side panel (%s)',
     async (transition) => {
       signIn();
       withCards();
@@ -1494,12 +1497,13 @@ describe('the side panels of a room', () => {
       if (transition === 'dock') await setCallMode('docked');
       else await showRoom(room.roomId, '$thread', ScreenSize.Mobile);
       expect(state.view?.shownPanel).toBe('call');
-      expect(localStorage.getItem(rememberedPanelKey)).toBe(transition === 'dock' ? null : saved);
+      expect(threadPanel()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
     }
   );
 
   it.each(['call', 'transcript'] as const)(
-    'keeps the saved choice when returning to a room where a %s opened',
+    'closes and forgets the plugin when returning to a room where a %s opened',
     async (panel) => {
       signIn();
       withCards();
@@ -1512,7 +1516,8 @@ describe('the side panels of a room', () => {
 
       await showRoom(room.roomId, '$thread');
       expect(state.view?.shownPanel).toBe(panel);
-      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+      expect(threadPanel()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
     }
   );
 
@@ -1521,14 +1526,20 @@ describe('the side panels of a room', () => {
     withCards();
     const showRoom = await renderRoom();
     await act(async () => controls.board?.open('kept'));
+    const panel = threadPanel();
+    expect(panel).toMatchObject({ kind: 'plugin', id: 'notes/board', request: 'kept' });
     await showRoom(room.roomId, '$thread', ScreenSize.Desktop, true);
     await open('call');
     const saved = savedPanel('notes/board', 'kept');
+    expect(threadPanel()).toBe(panel);
     expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
 
     await showRoom(room.roomId, '$thread');
     expect(state.view?.shownPanel).toBe('call');
+    expect(threadPanel()).toBe(panel);
     expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    await act(async () => store.set(callPanelRoomAtom, undefined));
+    expect(screen.getByText('Board request "kept"')).toBeTruthy();
   });
 
   it('reopens Sub-agents through a link without applying local preferences', async () => {
@@ -2502,6 +2513,8 @@ describe('the side panels of a room', () => {
       withCards();
       await renderRoom();
       await act(async () => controls.board?.open());
+      const saved = localStorage.getItem(rememberedPanelKey);
+      expect(saved).not.toBeNull();
       reload();
       if (core === 'call') store.set(callPanelRoomAtom, room.roomId);
       else if (core === 'transcript') openTranscriptPanel(store, room.roomId);
@@ -2509,6 +2522,7 @@ describe('the side panels of a room', () => {
       await renderRoom();
       expect(state.view?.shownPanel).toBe(core === 'members' ? 'notes/board' : core);
       expect(core === 'members' ? store.get(membersOpenAtom) : isOpen(core)).toBe(true);
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
       await act(async () => {
         if (core === 'call') store.set(callPanelRoomAtom, undefined);
         else if (core === 'transcript') closeTranscriptPanel(store, room.roomId);

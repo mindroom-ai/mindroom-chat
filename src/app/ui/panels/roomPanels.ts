@@ -92,6 +92,7 @@ export function useRoomPanels<Panel extends RoomPanel>(
     wasOpen.current[room] = open;
     panels.forEach((panel) => {
       if (panel.opensElsewhere && panel.open && !before.has(panel.id)) {
+        owned?.save(panel.id, undefined);
         makeRoomFor(panels, panel.id, 'local');
         setLayouts((all) => ({ ...all, [panel.id]: {} }));
       }

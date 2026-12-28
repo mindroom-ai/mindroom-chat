@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
-import { atom, useSetAtom, useStore } from 'jotai';
+import { useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box } from 'folds';
@@ -155,7 +155,7 @@ import {
 } from '../navigation/conversationPanels';
 import { WorkflowPanelPart } from '../subagents/workflow/WorkflowPanelPart';
 import { subagentConversation } from '../messages/live/subagentRunStore';
-import { getCallWindowSettingsAtom, useCallViewFloats } from '../calls/window/callWindowState';
+import { useCallViewFloats } from '../calls/window/callWindowState';
 import { saveRememberedPanel } from '../navigation/rememberedPanels';
 import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
@@ -996,22 +996,6 @@ function RoomContent() {
           });
         }
       : undefined;
-  const callDocked = useMemo(
-    () =>
-      atom(
-        (get) =>
-          get(callPanelRoomAtom) === roomId &&
-          (mobile || get(getCallWindowSettingsAtom(ownUserId)).mode === 'docked')
-      ),
-    [mobile, ownUserId, roomId]
-  );
-  useLayoutEffect(
-    () =>
-      store.sub(callDocked, () => {
-        if (isHere() && store.get(callDocked)) savePanelChoice();
-      }),
-    [callDocked, isHere, savePanelChoice, store]
-  );
   const secondSurface = shown?.id === 'thread';
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut also unfolds a call that is already open.
