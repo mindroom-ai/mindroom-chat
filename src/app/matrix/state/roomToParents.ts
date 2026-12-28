@@ -1,6 +1,6 @@
 /**
- * Which joined Spaces and chat rooms list each room, from their `m.space.child` state.
- * A child counts only while its event has a non-empty `via`, as the Matrix spec
+ * Which Spaces and chat rooms list each room, from the `m.space.child` state of the rooms the
+ * client knows. A child counts only while its event has a non-empty `via`, as the Matrix spec
  * defines. A chat room's joined child is a sub-room only while it is not a Space and names the
  * chat room back as its canonical `m.space.parent`, the rule MindRoom's agents follow to join it;
  * one link alone leaves a joined room where it was. A listed room the account has not joined
@@ -123,6 +123,15 @@ const getChildIds = (mx: MatrixClient, room: Room): string[] => {
   });
 };
 
+const isTrackedParent = (room: Room): boolean => {
+  if (!room.isSpaceRoom()) return isJoined(room);
+  const membership = room.getMyMembership();
+  return (
+    !matchesEnum(membership, KnownMembership.Invite) &&
+    !matchesEnum(membership, KnownMembership.Ban)
+  );
+};
+
 /** Builds the parents of every room and follows their changes for the current account. */
 export const useBindRoomToParentsAtom = (
   mx: MatrixClient,
@@ -135,7 +144,7 @@ export const useBindRoomToParentsAtom = (
     const roomToParents: RoomToParents = new Map();
     const chatRooms = new Set<string>();
     mx.getRooms()
-      .filter(isJoined)
+      .filter(isTrackedParent)
       .forEach((parent) => {
         getChildIds(mx, parent).forEach((childId) => {
           const parents = roomToParents.get(childId) ?? new Set<string>();
@@ -147,7 +156,7 @@ export const useBindRoomToParentsAtom = (
     setParents({ type: 'INITIALIZE', roomToParents, chatRooms });
 
     const putParent = (parent: Room) => {
-      if (!isJoined(parent)) return;
+      if (!isTrackedParent(parent)) return;
       setParents({
         type: 'PUT',
         parent: parent.roomId,

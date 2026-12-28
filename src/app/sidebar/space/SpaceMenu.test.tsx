@@ -6,6 +6,7 @@ import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
   createClient,
+  KnownMembership,
   MatrixEvent,
   MemoryStore,
   Room,
@@ -41,11 +42,12 @@ const PARENT = '!parent:example.org';
 const TARGET = '!target:example.org';
 const NESTED = '!nested:example.org';
 const SIBLING = '!sibling:example.org';
+const LEFT = '!left:example.org';
 const item = (name: string | RegExp) => screen.getByRole('menuitem', { name });
 const radio = (name: string) => screen.getByRole('menuitemradio', { name });
 const showTimesSwitch = () => screen.getByRole('menuitemcheckbox', { name: 'Show activity times' });
 
-function renderMenu() {
+function renderMenu(targetMembership = KnownMembership.Join) {
   const client = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
@@ -64,12 +66,13 @@ function renderMenu() {
       new MatrixEvent({ state_key: '', room_id: room.roomId, sender: ME, type, content }),
     ]);
   };
-  const makeRoom = (roomId: string, name?: string) => {
+  const makeRoom = (roomId: string, name?: string, membership = KnownMembership.Join) => {
     const room = new Room(roomId, client, ME);
     if (name) {
       setState(room, StateEvent.RoomCreate, { type: 'm.space' });
       room.name = name;
     }
+    room.updateMyMembership(membership);
     client.store.storeRoom(room);
     client.reEmitter.reEmit(room, [RoomStateEvent.Events]);
     return room;
@@ -80,10 +83,12 @@ function renderMenu() {
       state_default: canAdd ? 0 : 50,
       invite: canInvite ? 0 : 50,
     });
-  const space = makeRoom(TARGET, 'Field Notes');
+  const space = makeRoom(TARGET, 'Field Notes', targetMembership);
   const parentSpace = makeRoom(PARENT, 'Operations');
   makeRoom(NESTED, 'Workshop');
   makeRoom(SIBLING, 'Orchard');
+  makeRoom(LEFT, 'Cached Space', KnownMembership.Leave);
+  makeRoom('!unjoined', undefined, KnownMembership.Leave);
   [space, parentSpace].forEach((room) => permissions(room, true, true));
 
   const paths = new Map([
@@ -91,19 +96,25 @@ function renderMenu() {
     [TARGET, new Set([PARENT])],
     // The shared subspace can appear under the sibling first, but belongs to both branches.
     [NESTED, new Set([SIBLING, TARGET])],
+    [LEFT, new Set([TARGET])],
     ['!direct', new Set([TARGET])],
-    ['!shared', new Set([NESTED, SIBLING])],
+    ['!shared', new Set([LEFT, NESTED, SIBLING])],
     ['!deep', new Set([NESTED])],
+    ['!cached-only', new Set([LEFT])],
     ['!archived', new Set([NESTED])],
     ['!sibling-only', new Set([SIBLING])],
     ['!parent-only', new Set([PARENT])],
+    ['!unjoined', new Set([TARGET])],
   ]);
   [...paths.keys()].filter((id) => !client.getRoom(id)).forEach((id) => makeRoom(id));
 
   const store = createStore();
-  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [PARENT, ...paths.keys()] });
-  makeRoom('!unjoined');
-  paths.set('!unjoined', new Set([TARGET]));
+  store.set(allRoomsAtom, {
+    type: 'INITIALIZE',
+    rooms: [PARENT, ...paths.keys()].filter(
+      (id) => client.getRoom(id)?.getMyMembership() === KnownMembership.Join
+    ),
+  });
   store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents: paths });
   store.set(archivedRoomsAtom, new Set(['!archived']));
   const dialogs = {
@@ -239,11 +250,19 @@ describe('SpaceMenu', () => {
     expect(removeSpaceChild).toHaveBeenCalledExactlyOnceWith(client, PARENT, TARGET);
   });
 
-  it('marks only visible joined rooms in the target space, including nested and shared rooms', () => {
+  it('marks only visible rooms reachable by a joined path, including shared rooms', () => {
     renderMenu();
     fireEvent.click(item('Mark as Read'));
     expect(markRead).toHaveBeenCalledExactlyOnceWith(['!direct', '!shared', '!deep']);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('does not mark any rooms in a space the user has left', () => {
+    renderMenu(KnownMembership.Leave);
+    const markAsRead = item('Mark as Read');
+    expect(markAsRead.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(markAsRead);
+    expect(markRead).not.toHaveBeenCalled();
   });
 
   it.each([false, true])('toggles the live pin state (initially pinned: %s)', async (pinned) => {

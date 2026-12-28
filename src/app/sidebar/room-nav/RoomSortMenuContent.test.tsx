@@ -18,11 +18,14 @@ describe('RoomSortMenuContent', () => {
     const onModeChange = vi.fn();
     function SortOptions() {
       const [open, setOpen] = useState(true);
+      const [expanded, setExpanded] = useState(false);
       return open ? (
         <Menu>
           <RoomSortDisclosure
             mode="name"
             hasSavedOrder
+            expanded={expanded}
+            onExpandedChange={setExpanded}
             onModeChange={onModeChange}
             onClose={() => setOpen(false)}
           />
@@ -65,18 +68,23 @@ describe('RoomSortMenuContent', () => {
     const onModeChange = vi.fn();
     const onReset = vi.fn();
 
-    const options = (overridden: boolean) => (
-      <Menu>
-        <RoomSortDisclosure
-          mode="recent"
-          hasSavedOrder
-          onModeChange={onModeChange}
-          inherit={{ mode: 'recent', overridden, onReset }}
-          onClose={() => undefined}
-        />
-      </Menu>
-    );
-    const { rerender } = render(options(false));
+    function InheritedSort({ overridden }: { overridden: boolean }) {
+      const [expanded, setExpanded] = useState(false);
+      return (
+        <Menu>
+          <RoomSortDisclosure
+            mode="recent"
+            hasSavedOrder
+            expanded={expanded}
+            onExpandedChange={setExpanded}
+            onModeChange={onModeChange}
+            inherit={{ mode: 'recent', overridden, onReset }}
+            onClose={() => undefined}
+          />
+        </Menu>
+      );
+    }
+    const { rerender } = render(<InheritedSort overridden={false} />);
 
     expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Sort rooms Match space (Recent)' }));
@@ -92,7 +100,7 @@ describe('RoomSortMenuContent', () => {
     // An explicit choice stays distinct from inheritance even when it matches the parent.
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Recent activity' }));
     expect(onModeChange).toHaveBeenCalledWith('recent');
-    rerender(options(true));
+    rerender(<InheritedSort overridden />);
     expect(screen.getByRole('menuitem', { name: 'Sort rooms Recent' })).toBeTruthy();
     expect(
       screen

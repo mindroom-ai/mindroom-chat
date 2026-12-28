@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Box, Icon, Icons, Text, config, toRem, type IconSrc } from 'folds';
 import { MenuItem } from './glass/GlassPrimitives';
 import { MenuLeadingIcon } from './MenuEntry';
@@ -52,7 +52,7 @@ export function CollapsibleMenuChoices({
   value,
   icon,
   directional,
-  expanded: controlledExpanded,
+  expanded,
   onExpandedChange,
   children,
 }: {
@@ -60,12 +60,10 @@ export function CollapsibleMenuChoices({
   value?: string;
   icon?: IconSrc;
   directional?: boolean;
-  expanded?: boolean;
-  onExpandedChange?: (expanded: boolean) => void;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
   children: ReactNode;
 }) {
-  const [localExpanded, setLocalExpanded] = useState(false);
-  const expanded = controlledExpanded ?? localExpanded;
   const choicesId = useId();
   const labelId = `${choicesId}-label`;
   const valueId = `${choicesId}-value`;
@@ -88,10 +86,7 @@ export function CollapsibleMenuChoices({
             aria-hidden="true"
           />
         }
-        onClick={() => {
-          if (controlledExpanded === undefined) setLocalExpanded(!expanded);
-          onExpandedChange?.(!expanded);
-        }}
+        onClick={() => onExpandedChange(!expanded)}
       >
         <Text id={labelId} as="span" size="T300" style={labelStyle}>
           {label}
