@@ -21,7 +21,9 @@ export type ConversationPanel =
   | { kind: 'canvas'; event: MatrixEvent };
 
 type Panel = ConversationPanel | null | undefined;
-export type UpdateConversationPanel = (update: Panel | ((current: Panel) => Panel)) => void;
+export type UpdateConversationPanel = (
+  update: Exclude<Panel, undefined> | ((current: Panel) => Panel)
+) => void;
 
 /** `null` keeps a remembered panel closed for this session. */
 export const conversationPanelsAtom = atom<
@@ -41,10 +43,7 @@ export function useConversationPanel(key: string) {
       store.set(conversationPanelsAtom, (all) => {
         const current = all[key];
         const value = typeof next === 'function' ? next(current) : next;
-        if (value === current) return all;
-        if (value !== undefined) return { ...all, [key]: value };
-        const { [key]: _, ...rest } = all;
-        return rest;
+        return value === undefined || value === current ? all : { ...all, [key]: value };
       });
     },
     [key, store]

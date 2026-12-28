@@ -1,21 +1,28 @@
+import { createStore } from 'jotai';
 import { describe, expect, it } from 'vitest';
-import { conversationToShow } from './subagentsPanel';
+import { pendingRoomDestinationAtom } from './destinationContext';
+import { openSubagentsPanel, subagentsPanelAtom } from './subagentsPanel';
 
-describe('conversationToShow', () => {
-  it('shows the thread of a job from another conversation', () => {
-    expect(conversationToShow('$a', undefined, false)).toBe('$a');
-    expect(conversationToShow('$a', '$b', false)).toBe('$a');
-  });
+const ROOM = '!room:example.org';
 
-  it("shows the room's timeline for a job of the room beside an open thread", () => {
-    expect(conversationToShow(null, '$b', false)).toBeNull();
-  });
+describe('openSubagentsPanel', () => {
+  it.each([undefined, null, '$thread'])(
+    'hands off exactly the conversation %s without taking the open panel',
+    (threadId) => {
+      const store = createStore();
+      const current = { roomId: '!other:example.org', run: 'existing' };
+      store.set(subagentsPanelAtom, current);
 
-  it('stays while the panel already lists the run', () => {
-    expect(conversationToShow('$a', '$a', false)).toBeUndefined();
-    expect(conversationToShow(null, undefined, false)).toBeUndefined();
-    // The Classic view lists every run; a panel opened for none stays too.
-    expect(conversationToShow('$a', undefined, true)).toBeUndefined();
-    expect(conversationToShow(undefined, '$b', false)).toBeUndefined();
-  });
+      openSubagentsPanel(store, ROOM, threadId, 'target', 'presentation');
+
+      expect(store.get(subagentsPanelAtom)).toBe(current);
+      expect(store.get(pendingRoomDestinationAtom)).toEqual({
+        roomId: ROOM,
+        id: 'subagents',
+        ...(threadId === undefined ? {} : { threadId }),
+        request: 'target',
+        mode: 'presentation',
+      });
+    }
+  );
 });

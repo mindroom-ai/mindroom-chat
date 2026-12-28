@@ -10,6 +10,7 @@ import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window
 import { openTranscriptPanel, transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
+import { conversationPanelsAtom } from '../navigation/conversationPanels';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { useAppendToShownThread, useShownThread } from '../../client-sdk/room';
 import { useRoomInputDraft } from '../composer/useRoomInputDraft';
@@ -87,7 +88,8 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
       // reply in the first, and the root of a new thread, still sending.
       findTimelineEventById: (eventId: string) => state.loadedEvents.get(eventId),
       findEventById: (eventId: string) =>
-        ['$thread', '$other', '$reply', PENDING].includes(eventId) && eventId !== state.unloaded
+        ['$thread', '$other', '$reply', '$a', '$b', PENDING].includes(eventId) &&
+        eventId !== state.unloaded
           ? {
               getId: () => eventId,
               threadRootId: eventId === '$reply' ? '$thread' : eventId,
@@ -299,6 +301,7 @@ beforeEach(() => {
 
 afterEach(() => {
   state.loadedEvents.clear();
+  store.set(conversationPanelsAtom, {});
   vi.unstubAllGlobals();
 });
 
@@ -316,6 +319,7 @@ describe("a plugin's side panel beside the thread shown", () => {
     state.view = undefined;
     state.inView = undefined;
     state.viewMount = 0;
+    state.unloaded = undefined;
     state.roomId = room.roomId;
     localStorage.clear();
     vi.restoreAllMocks();
@@ -338,7 +342,7 @@ describe("a plugin's side panel beside the thread shown", () => {
     expect(notesRequest()).toBe('Notes request "beside $a"');
   });
 
-  it('gives a new openBesideThread as the room shows another thread, but keeps open and close', async () => {
+  it('gives new openBesideThread, open and close callbacks for another conversation', async () => {
     let control: RoomSidePanelControl | undefined;
     function Keeps() {
       control = useRoomSidePanel('notes', 'panel');
@@ -350,8 +354,8 @@ describe("a plugin's side panel beside the thread shown", () => {
     const before = control;
     await showThread('$b');
     expect(control?.openBesideThread).not.toBe(before?.openBesideThread);
-    expect(control?.open).toBe(before?.open);
-    expect(control?.close).toBe(before?.close);
+    expect(control?.open).not.toBe(before?.open);
+    expect(control?.close).not.toBe(before?.close);
   });
 
   it('does not open on a phone', async () => {
@@ -421,10 +425,29 @@ describe("a plugin's side panel beside the thread shown", () => {
     });
   /** The call a plugin's code got last, which it may make later. */
   let late: RoomSidePanelControl['openBesideThread'] | undefined;
+  let manualOpen: RoomSidePanelControl['open'] | undefined;
   function Holds() {
-    late = useRoomSidePanel('notes', 'panel')?.openBesideThread;
+    const control = useRoomSidePanel('notes', 'panel');
+    late = control?.openBesideThread;
+    manualOpen = control?.open;
     return null;
   }
+
+  it('keeps open and openBesideThread when the same thread root finishes loading', async () => {
+    state.Root = undefined;
+    state.inView = <Holds />;
+    state.unloaded = '$a';
+    await renderRoom('$a');
+    const openBefore = manualOpen;
+    const besideBefore = late;
+    expect(openBefore).toBeTypeOf('function');
+    expect(besideBefore).toBeTypeOf('function');
+
+    state.unloaded = undefined;
+    await rerenderRoom?.();
+    expect(manualOpen).toBe(openBefore);
+    expect(late).toBe(besideBefore);
+  });
 
   it("does nothing for a plugin's late call after the room's page has gone", async () => {
     signIn();
@@ -491,20 +514,21 @@ describe("a plugin's side panel beside the thread shown", () => {
     expect(notesRequest()).toBe('Notes request "beside $a"');
   });
 
-  it('gives a panel that already shows the new request, and leaves it folded or filling the room', async () => {
-    await renderRoom();
-    await act(async () => state.view?.onPanelToggle?.('notes/panel'));
-    await click('Fold Notes to the edge');
-    await showThread('$a');
-    expect(notesRequest()).toBe('Notes request "beside $a"');
-    expect(frameButton('Unfold Notes')).not.toBeNull();
-
-    await click('Unfold Notes');
-    await click('Fill the room with Notes');
-    await showThread('$b');
-    expect(notesRequest()).toBe('Notes request "beside $b"');
-    expect(frameButton('Fill the room with Notes')?.getAttribute('aria-pressed')).toBe('true');
-  });
+  it.each(['folded', 'filled'] as const)(
+    'keeps the request and layout of an already %s panel when the root asks to open beside it',
+    async (layout) => {
+      state.Root = undefined;
+      state.inView = <Holds />;
+      await renderRoom('$a');
+      await act(async () => manualOpen?.('chosen'));
+      await click(layout === 'folded' ? 'Fold Notes to the edge' : 'Fill the room with Notes');
+      await act(async () => late?.('$a', 'beside'));
+      expect(notesRequest()).toBe('Notes request "chosen"');
+      if (layout === 'folded') expect(frameButton('Unfold Notes')).not.toBeNull();
+      else
+        expect(frameButton('Fill the room with Notes')?.getAttribute('aria-pressed')).toBe('true');
+    }
+  );
 });
 
 describe('the thread shown, as a plugin component in the room reads it (useShownThread)', () => {

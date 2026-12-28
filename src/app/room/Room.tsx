@@ -1,6 +1,7 @@
 import {
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
+  type PendingRoomDestination,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
 import { destinationReasonKey, type DestinationBinding } from '../destinations/destinationRegistry';
@@ -144,11 +145,7 @@ import {
   transcriptPanelAtom,
   useTranscriptPanel,
 } from '../calls/transcription/transcriptPanel';
-import {
-  conversationToShow,
-  subagentsPanelAtom,
-  useSubagentsPanel,
-} from '../navigation/subagentsPanel';
+import { subagentsPanelAtom, useSubagentsPanel } from '../navigation/subagentsPanel';
 import { SubagentsPanelPart } from '../subagents/SubagentsPanelPart';
 import {
   conversationKey,
@@ -465,8 +462,8 @@ function RoomContent() {
   const [panel, updatePanel] = useConversationPanel(conversation);
   const alive = useAlive();
   const owner = useLatestRef(panePaused ? undefined : conversation);
-  const isHere = useCallback(
-    () => alive() && owner.current === conversation,
+  const { isHere, beside } = useMemo(
+    () => ({ isHere: () => alive() && owner.current === conversation, beside: { asked: false } }),
     [alive, conversation, owner]
   );
   useLayoutEffect(
@@ -561,18 +558,23 @@ function RoomContent() {
     isHere,
     !threadId || (routeReady && isConfirmedMatrixEventId(threadId))
   );
-  const here = (target: string | null | undefined) =>
-    target === undefined || target === (threadId ?? null) || target === (routedThreadId ?? null);
-  const pendingPanel = store.get(pendingRoomDestinationAtom);
-  const panelHandoff =
-    pendingPanel?.roomId === roomId &&
-    'id' in pendingPanel &&
-    (pendingPanel.id === 'workflow' ||
-      pendingPanel.id === 'subagents' ||
-      pluginPanels.some(({ id }) => id === pendingPanel.id)) &&
-    (here(pendingPanel.threadId) ||
-      (viewMode === 'classic' &&
-        (pendingPanel.id === 'workflow' || pendingPanel.id === 'subagents')));
+  const matchPanelRequest = (pending: PendingRoomDestination | undefined) => {
+    if (pending?.roomId !== roomId || !('id' in pending)) return undefined;
+    const { id, threadId: target } = pending;
+    const run = typeof pending.request === 'string' ? pending.request : undefined;
+    const job = id === 'subagents' || (id === 'workflow' && !!run);
+    const plugin = pluginPanels.find((candidate) => candidate.id === id);
+    const atTarget =
+      target === undefined || target === (threadId ?? null) || target === (routedThreadId ?? null);
+    return {
+      plugin,
+      job,
+      run,
+      atTarget,
+      showHere: (job || !!plugin) && (atTarget || (job && viewMode === 'classic')),
+    };
+  };
+  const panelHandoff = matchPanelRequest(store.get(pendingRoomDestinationAtom))?.showHere;
 
   // The call side panel, while the call view does not float: a floating window is no side panel,
   // so the others neither close it nor are closed by it.
@@ -978,7 +980,8 @@ function RoomContent() {
     layout,
     pluginRequest: pluginPanel?.request,
     dismissPluginPanel,
-    threadId,
+    showPluginPanel,
+    matchPanelRequest,
     entryRoomDestination,
     mobile,
     pluginPanels,
@@ -1037,54 +1040,43 @@ function RoomContent() {
   const openPluginPanel = useCallback<PluginPanelControls['open']>(
     (id, panelRequest) => {
       const panel = now.current.pluginPanels.find((candidate) => candidate.id === id);
-      if (isHere() && panel) request(id, () => showPluginPanel(panel, panelRequest));
+      if (isHere() && panel) request(id, () => now.current.showPluginPanel(panel, panelRequest));
     },
-    [isHere, now, request, showPluginPanel]
+    [isHere, now, request]
   );
 
-  const beside = useMemo(() => ({ conversation, asked: false }), [conversation]);
   const takePanelRequest = useLatestRef((arrival: boolean) => {
     if (!isHere()) return;
     const pending = store.get(pendingRoomDestinationAtom);
     if (!pending || !('id' in pending)) return;
-    const { id, mode, request: payload } = pending;
-    if (pending.roomId === roomId) {
-      const builtIn = id === 'workflow' || id === 'subagents';
-      const target = here(pending.threadId)
-        ? undefined
-        : conversationToShow(pending.threadId, threadId, builtIn && viewMode === 'classic');
-      if (target === undefined) {
-        store.set(pendingRoomDestinationAtom, undefined);
-        const run = typeof payload === 'string' ? payload : undefined;
-        if (id === 'workflow' && run)
-          request(
-            id,
-            () =>
-              updatePanel({
-                kind: 'workflow',
-                run,
-                threadId: here(pending.threadId) ? (threadId ?? null) : pending.threadId,
-              }),
-            mode
-          );
-        else if (id === 'subagents')
-          request(id, () => store.set(subagentsPanelAtom, { roomId, run }), mode);
-        else {
-          const plugin = pluginPanels.find((panel) => panel.id === id);
-          if (plugin) {
-            beside.asked = true;
-            request(id, () => showPluginPanel(plugin, payload, mode), mode);
-          }
-        }
-        return;
+    const match = matchPanelRequest(pending);
+    const { id, mode, request: payload, threadId: target } = pending;
+    if (match?.showHere) {
+      store.set(pendingRoomDestinationAtom, undefined);
+      const { run, plugin } = match;
+      if (id === 'workflow' && run)
+        request(
+          id,
+          () =>
+            updatePanel({
+              kind: 'workflow',
+              run,
+              threadId: match.atTarget ? (threadId ?? null) : target,
+            }),
+          mode
+        );
+      else if (id === 'subagents')
+        request(id, () => store.set(subagentsPanelAtom, { roomId, run }), mode);
+      else if (plugin) {
+        beside.asked = true;
+        request(id, () => showPluginPanel(plugin, payload, mode), mode);
       }
-      // SDK navigation already moved the route; only job requests need navigation here.
-      if (!arrival && builtIn) {
-        if (target === null) navigateRoom(roomId);
-        else navigateRoomThread(roomId, target);
-      }
+    } else if (arrival || match?.atTarget) store.set(pendingRoomDestinationAtom, undefined);
+    // SDK navigation already moved the route; only job requests need navigation here.
+    else if (match?.job && target !== undefined) {
+      if (target === null) navigateRoom(roomId);
+      else navigateRoomThread(roomId, target);
     }
-    if (arrival) store.set(pendingRoomDestinationAtom, undefined);
   });
   useEffect(() => {
     takePanelRequest.current(true);
@@ -1095,17 +1087,11 @@ function RoomContent() {
   // On a destination visit the root card must not choose a panel or save its request.
   const openPluginPanelBesideThread = useCallback<PluginPanelControls['openBesideThread']>(
     (id, besideThread, panelRequest) => {
-      const {
-        shownId: shownNow,
-        threadId: threadNow,
-        mobile: phone,
-        pluginPanels: panels,
-      } = now.current;
+      const { shownId: shownNow, mobile: phone, pluginPanels: panels } = now.current;
       const panel = panels.find((candidate) => candidate.id === id);
       if (
         !isHere() ||
         now.current.entryRoomDestination ||
-        threadNow !== threadId ||
         besideThread !== threadId ||
         beside.asked ||
         !panel
@@ -1113,22 +1099,14 @@ function RoomContent() {
         return;
       }
       // A newly mounted thread's root can run before the room consumes the request.
-      const pending = store.get(pendingRoomDestinationAtom);
-      if (
-        pending?.roomId === roomId &&
-        'id' in pending &&
-        (pending.threadId === undefined ||
-          pending.threadId === besideThread ||
-          pending.threadId === routedThreadId)
-      )
-        return;
+      if (now.current.matchPanelRequest(store.get(pendingRoomDestinationAtom))?.showHere) return;
       beside.asked = true;
       if (phone) return;
       if (shownNow === undefined || (shownNow === 'members' && panel.opensOverMembers)) {
-        request(id, () => showPluginPanel(panel, panelRequest));
+        request(id, () => now.current.showPluginPanel(panel, panelRequest));
       }
     },
-    [beside, isHere, now, request, roomId, routedThreadId, showPluginPanel, store, threadId]
+    [beside, isHere, now, request, store, threadId]
   );
   const closeShownPluginPanel = useCallback<PluginPanelControls['close']>(
     (id) => {

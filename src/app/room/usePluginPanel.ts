@@ -64,6 +64,7 @@ export const usePluginPanel = (
   );
   const show = useCallback(
     ({ id, remember }: RoomSidePanel, request?: unknown, mode?: PanelMode) => {
+      if (mode === 'presentation' && latest.current.here?.id === id) return;
       update({
         kind: 'plugin',
         id,
@@ -72,7 +73,7 @@ export const usePluginPanel = (
       });
       if (mode !== 'presentation' && !remember) save();
     },
-    [save, update]
+    [latest, save, update]
   );
   useEffect(() => {
     if (

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { describe, expect, it, vi } from 'vitest';
 import type { RoomSidePanel } from '../plugins/sidePanels';
+import { conversationKey, useConversationPanel } from '../navigation/conversationPanels';
 import { usePluginPanel } from './usePluginPanel';
 
 vi.mock('../plugins/pluginStorage', () => ({
@@ -20,23 +22,26 @@ const makePanel = (id: string): RoomSidePanel => ({
 });
 
 describe('usePluginPanel', () => {
-  it('closes cleanly when the open panel disappears from enabled panels', () => {
+  it('hides a disabled panel and restores it if it is enabled again', () => {
     const panel = makePanel('example/panel');
-    const dismissMembers = vi.fn();
+    const key = conversationKey('!room:example.org');
+    const store = createStore();
     const { result, rerender } = renderHook(
-      ({ panels }: { panels: readonly RoomSidePanel[] }) =>
-        usePluginPanel('!room:example.org', panels, false, {
-          beside: false,
-          dismiss: dismissMembers,
-        }),
-      { initialProps: { panels: [panel] as readonly RoomSidePanel[] } }
+      ({ panels }: { panels: readonly RoomSidePanel[] }) => {
+        const [open, update] = useConversationPanel(key);
+        return usePluginPanel(key, open, update, panels, () => true, true);
+      },
+      {
+        initialProps: { panels: [panel] as readonly RoomSidePanel[] },
+        wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+      }
     );
 
     act(() => {
       result.current.show(panel, { item: 1 });
     });
     expect(result.current.here).toEqual({
-      roomId: '!room:example.org',
+      kind: 'plugin',
       id: 'example/panel',
       request: { item: 1 },
     });
@@ -45,8 +50,8 @@ describe('usePluginPanel', () => {
     rerender({ panels: [] });
     expect(result.current.here).toBeUndefined();
 
-    // Re-enabling the plugin does not unexpectedly pop the closed panel back open.
+    // The conversation still owns the panel while the plugin is disabled.
     rerender({ panels: [panel] });
-    expect(result.current.here).toBeUndefined();
+    expect(result.current.here).toMatchObject({ id: panel.id, request: { item: 1 } });
   });
 });

@@ -23,6 +23,7 @@ import {
   useConversationPanel,
 } from '../navigation/conversationPanels';
 import { MAX_DOCKED_TABS, useAttachmentTabs } from './useAttachmentTabs';
+import { forgetAccountState } from '../shell/accountState';
 
 const userId = '@reader:example.org';
 const client = createClient({ baseUrl: 'https://example.org', userId });
@@ -45,7 +46,10 @@ afterEach(() => {
 
 function useFixtureTabs(mx: MatrixClient, room: Room) {
   useLayoutEffect(() => {
-    const events = [RoomEvent.Redaction, RoomEvent.MyMembership];
+    const events: (RoomEvent.Redaction | RoomEvent.MyMembership)[] = [
+      RoomEvent.Redaction,
+      RoomEvent.MyMembership,
+    ];
     mx.reEmitter.reEmit(room, events);
     return () => mx.reEmitter.stopReEmitting(room, events);
   }, [mx, room]);
@@ -54,13 +58,13 @@ function useFixtureTabs(mx: MatrixClient, room: Room) {
   return useAttachmentTabs(room, panel, update);
 }
 
-it('keeps tabs on return to a room, but closes its popped-out viewer', () => {
+it('keeps tabs on room return, closes the popout, and starts the next account without tabs', () => {
   const alpha = createRoom('alpha');
   const beta = createRoom('beta');
   const commits: string[][] = [];
   const { result, rerender } = renderHook(
-    ({ room }) => {
-      const dock = useFixtureTabs(client, room);
+    ({ room, mx }) => {
+      const dock = useFixtureTabs(mx, room);
       useLayoutEffect(() => {
         commits.push([
           ...(dock.poppedOut ? [dock.poppedOut.descriptor.name] : []),
@@ -69,7 +73,7 @@ it('keeps tabs on return to a room, but closes its popped-out viewer', () => {
       });
       return dock;
     },
-    { initialProps: { room: alpha } }
+    { initialProps: { room: alpha, mx: client } }
   );
   act(() => {
     result.current.dock(file(alpha, 1));
@@ -78,11 +82,20 @@ it('keeps tabs on return to a room, but closes its popped-out viewer', () => {
   });
   expect(commits.at(-1)).toEqual(['fixture2.html', 'fixture1.html']);
   commits.length = 0;
-  rerender({ room: beta });
+  rerender({ room: beta, mx: client });
   expect(commits).toEqual([[]]);
-  rerender({ room: alpha });
+  rerender({ room: alpha, mx: client });
   expect(result.current.tabs.map(({ descriptor }) => descriptor.name)).toEqual(['fixture1.html']);
   expect(result.current.poppedOut).toBeUndefined();
+
+  const otherUser = '@other:example.org';
+  const otherClient = createClient({ baseUrl: 'https://example.org', userId: otherUser });
+  commits.length = 0;
+  act(() => {
+    forgetAccountState(getDefaultStore());
+    rerender({ room: new Room(alpha.roomId, otherClient, otherUser), mx: otherClient });
+  });
+  expect(commits).toEqual([[]]);
 });
 
 it('deduplicates and updates the mode; the 13th dock evicts the least recently used inactive tab', () => {

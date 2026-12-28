@@ -29,18 +29,6 @@ export const openSubagentsPanel = (
     ...(mode === undefined ? {} : { mode }),
   });
 
-/**
- * The conversation the room must show so that the panel, opened for `requested`, lists its runs:
- * none while it already does (the Classic view lists every run), else the requested thread's root
- * or `null` for the room's own timeline.
- */
-export const conversationToShow = (
-  requested: string | null | undefined,
-  shown: string | undefined,
-  classic: boolean
-): string | null | undefined =>
-  requested === undefined || classic || requested === (shown ?? null) ? undefined : requested;
-
 /** Closes the room's Sub-agents panel; one open in another room stays. */
 export const closeSubagentsPanel = (store: Store, roomId: string): void => {
   if (store.get(subagentsPanelAtom)?.roomId === roomId) store.set(subagentsPanelAtom, undefined);
