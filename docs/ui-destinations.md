@@ -19,6 +19,9 @@ A request naming a conversation waits for that thread or room timeline to show b
 Workflow and Sub-agents jobs can bring their own thread into view, except in Classic where the room timeline lists every thread's jobs.
 See [remembered panels](client-plugins.md#remembered-panels) for how destination presentations and local actions affect the saved choice.
 
-After changing the declarations or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
+Add a one-line description for each new page or surface and a guide for each new everyday feature in `src/app/destinations/agentGuides.ts`.
+Use `t(...)` for button names and other UI labels so they match the app.
+
+After changing the declarations, guides, or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
 Use `node scripts/export-ui-destinations-catalog.mjs --check` to check freshness and `--out <path>` to publish a copy for the backend package.
 The public catalog contains declarations and plugin patterns, never the enabled plugins, servers, or settings of an installation.
