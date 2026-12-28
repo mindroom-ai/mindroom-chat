@@ -15,7 +15,7 @@ import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
-import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
+import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
 const roomId = '!garden:example.org';
 const viewer = '@reader:example.org';
@@ -50,6 +50,7 @@ const finish = (id: string, ts: number) =>
   });
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
+const isClosedTurnRow = () => false;
 type Rows = {
   rows: MatrixEvent[];
   hasOlder: boolean;
@@ -81,8 +82,8 @@ const fixture = (withThread = true) => {
         },
       })
     );
-  const useOpening = ({ rows, hasOlder, revision, hasTail = true, hasSyncGap = false }: Rows) =>
-    useThreadUnreadAtOpen({
+  const useOpening = ({ rows, hasOlder, revision, hasTail = true, hasSyncGap = false }: Rows) => {
+    const evidence = useThreadUnreadAtOpen({
       room,
       threadId: rootId,
       thread,
@@ -93,8 +94,9 @@ const fixture = (withThread = true) => {
       replies: getThreadReplyEventsForRoot(rows, rootId),
       hasOlder,
       revision,
-      isHidden,
     });
+    return projectThreadUnreadAtOpen(evidence, isHidden, isClosedTurnRow);
+  };
   const render = (rows: MatrixEvent[], hasOlder = true) =>
     renderHook<ReturnType<typeof useOpening>, Rows>(useOpening, {
       initialProps: { rows, hasOlder, revision: '0' },

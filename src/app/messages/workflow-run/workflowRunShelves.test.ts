@@ -124,6 +124,14 @@ describe('planWorkflowRunShelves', () => {
     expect(plan([workflowEvent(1), workflowEvent(2)], options).hiddenEventIds.size).toBe(0);
   });
 
+  it('keeps the unread runs together without hiding them under a read run', () => {
+    const result = plan([workflowEvent(1), workflowEvent(2), workflowEvent(3)], {
+      splitGroupBefore: (previousId) => previousId === '$run1',
+    });
+    expect([...result.byAnchor.keys()]).toEqual(['$run2']);
+    expect([...result.hiddenEventIds]).toEqual(['$run3']);
+  });
+
   it('groups fork prefix receipts only within the same ancestor thread', () => {
     const events = [1, 2, 3, 4].map((index) => {
       const event = workflowEvent(index);

@@ -111,7 +111,7 @@ import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJo
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { UnreadActions } from './roomTimelineUnread';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
-import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
+import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
@@ -880,6 +880,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ),
     [forkPrefixEventIds, isQuietMarkerRow, modelChanges, rowTimelineSet, threadSummaryTimeline]
   );
+  const { history } = session.snapshot;
+  const hasSyncGap =
+    history.cacheCoverage?.hasSyncGap === true && !history.backwardBoundaryConfirmed;
+  const openingUnread = useThreadUnreadAtOpen({
+    viewKey: findScopeKey,
+    room,
+    threadId,
+    thread: threadState.thread,
+    viewerId: forkAt || isLocalEchoEventId(threadId) ? undefined : viewerId,
+    tail:
+      !threadState.canPaginateThreadFront &&
+      (hasSyncGap
+        ? threadTailLoaded && 'sdk'
+        : threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
+    hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
+    ownEvents: ownThreadEvents,
+    replies: ownReplies,
+    revision: rowDataRevision,
+  });
   const shelfRows = useMemo(() => {
     void rowDataRevision; // An edit can change the effective status without replacing the row.
     return {
@@ -893,6 +912,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       forkStartId,
       forksByPoint,
       shownForkPoint,
+      splitGroupBefore: openingUnread?.splitGroupBefore,
       isHidden: (event: MatrixEvent) =>
         threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
         secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
@@ -910,6 +930,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkStartId,
     forksByPoint,
     shownForkPoint,
+    openingUnread?.splitGroupBefore,
     threadSummaryTimeline.hiddenEventIds,
     secretRequestTimeline.hiddenEventIds,
     isHiddenBeforeFolding,
@@ -1156,27 +1177,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  const { history } = session.snapshot;
-  const hasSyncGap =
-    history.cacheCoverage?.hasSyncGap === true && !history.backwardBoundaryConfirmed;
-  const unreadAtOpen = useThreadUnreadAtOpen({
-    viewKey: findScopeKey,
-    room,
-    threadId,
-    thread: threadState.thread,
-    viewerId: forkAt || isLocalEchoEventId(threadId) ? undefined : viewerId,
-    tail:
-      !threadState.canPaginateThreadFront &&
-      (hasSyncGap
-        ? threadTailLoaded && 'sdk'
-        : threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
-    hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
-    ownEvents: ownThreadEvents,
-    replies: ownReplies,
-    revision: rowDataRevision,
-    isHidden: isHiddenOutsideTurn,
-    isClosedTurnRow,
-  });
+  const unreadAtOpen = useMemo(
+    () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, isClosedTurnRow),
+    [openingUnread, isHiddenOutsideTurn, isClosedTurnRow]
+  );
   const threadUnreadId = unreadAtOpen?.covered ? unreadAtOpen.candidateId : undefined;
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());

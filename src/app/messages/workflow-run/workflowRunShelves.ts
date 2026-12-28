@@ -48,6 +48,7 @@ type ShelfRows = {
   timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
   isHidden: (event: MatrixEvent) => boolean;
   isGroupingBoundary?: (event: MatrixEvent) => boolean;
+  splitGroupBefore?: (previousId: string, id: string) => boolean;
   pinnedIds?: ReadonlySet<string>;
   findResultId?: string;
   forkPrefixEventIds?: ReadonlySet<string>;
@@ -132,7 +133,8 @@ const collectCandidates = (
     const previous = segment.at(-1);
     if (
       previous &&
-      (previous.record.sender !== sender ||
+      (rows.splitGroupBefore?.(previous.eventId, eventId) ||
+        previous.record.sender !== sender ||
         !inSameDay(previous.event.getTs(), event.getTs()) ||
         forkPrefixThreadId(previous.event, previous.eventId, rows.forkPrefixEventIds) !==
           prefixThreadId)

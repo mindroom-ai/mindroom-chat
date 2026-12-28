@@ -7,6 +7,10 @@ import {
   type BrowserContextOptions,
   type Page,
 } from '@playwright/test';
+import {
+  runId,
+  workflowContent,
+} from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
 import { loginWithPassword } from '../helpers/auth';
 import {
   createPrivateRoom,
@@ -510,6 +514,41 @@ test('the unread divider survives when a live reply folds earlier messages', asy
 
   await box.getByRole('button', { name: 'Hide 2 messages', exact: true }).click();
   await expectDividerAt(liveId);
+});
+
+test('the unread divider separates read and unread workflow runs', async ({ page }) => {
+  const { reader, agent, roomId, send } = await seedRoom('workflow_unread');
+  const rootId = await send(reader, { msgtype: 'm.text', body: QUESTION });
+  const run = (index: number, previousId: string) =>
+    send(agent, { ...workflowContent(index, 'completed', 1), ...inThread(rootId, previousId) });
+  const readId = await run(1, rootId);
+  await wait(5); // The thread breaks server timestamp ties by event ID.
+  const unreadId = await run(2, readId);
+  await wait(5);
+  const lastId = await run(3, unreadId);
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, readId, rootId);
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const card = page.locator(`[data-thread-root-id="${rootId}"]`);
+  await expect(card).toHaveAttribute('data-thread-unread', 'true', { timeout: 30_000 });
+  const receipts = trackReads(page)(rootId);
+  await card.click();
+
+  const box = scrollBox(page);
+  const shelf = box.locator('[data-workflow-run-shelf]');
+  await expect(shelf).toHaveCount(1);
+  const divider = box.getByRole('separator', { name: 'New Messages' });
+  await expect(divider, 'the unread workflow shelf has a divider').toHaveCount(1);
+  await expect(
+    divider.locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${unreadId}"]`)
+  ).toBeVisible();
+  await expect(box.locator(`[data-workflow-run-card="${runId(1)}"]`)).toBeVisible();
+  await shelf.locator('[data-message-disclosure-toggle]').click();
+  await expect(shelf.locator('[data-workflow-run-card]')).toHaveCount(2);
+  await expect.poll(() => receipts.acknowledged).toContain(lastId);
+  await expect(divider).toHaveCount(1);
 });
 
 for (const [form, options] of [

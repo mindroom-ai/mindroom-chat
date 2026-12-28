@@ -14,6 +14,30 @@ const confirmed = (event: MatrixEvent) => !event.status && isConfirmedMatrixEven
 
 export type ThreadUnreadAtOpen = { candidateId: string | undefined; covered: boolean };
 
+type OpeningUnreadEvidence = {
+  covered: boolean;
+  candidates: ReadonlyMap<string, { row: MatrixEvent; atOpen: boolean }>;
+  splitGroupBefore: (previousId: string, id: string) => boolean;
+};
+
+export const projectThreadUnreadAtOpen = (
+  evidence: OpeningUnreadEvidence | undefined,
+  isHidden: (event: MatrixEvent, id: string) => boolean,
+  isClosedTurnRow: (id: string) => boolean
+): ThreadUnreadAtOpen | undefined => {
+  if (!evidence) return undefined;
+  const { candidates, covered } = evidence;
+  let foldedUnread = false;
+  for (const [id, { row, atOpen }] of candidates) {
+    if (!atOpen && !foldedUnread) continue;
+    if (isHidden(row, id)) continue;
+    // Only a closed turn can hand opening unread off to a reply that arrived later.
+    if (isClosedTurnRow(id)) foldedUnread = true;
+    else return { candidateId: id, covered };
+  }
+  return { candidateId: undefined, covered };
+};
+
 /** One opening receipt boundary for both the divider and Jump, even as receipts advance. */
 export const useThreadUnreadAtOpen = (options: {
   viewKey: string;
@@ -26,11 +50,9 @@ export const useThreadUnreadAtOpen = (options: {
   ownEvents: readonly MatrixEvent[];
   replies: readonly MatrixEvent[];
   revision: string;
-  isHidden: (event: MatrixEvent, id: string) => boolean;
-  isClosedTurnRow?: (id: string) => boolean;
-}): ThreadUnreadAtOpen | undefined => {
+}): OpeningUnreadEvidence | undefined => {
   const { viewKey, room, threadId, thread, viewerId, tail, hasOlder } = options;
-  const { ownEvents, replies, revision, isHidden, isClosedTurnRow } = options;
+  const { ownEvents, replies, revision } = options;
   const [opening, setOpening] = useViewScopedState(viewKey, () => {
     if (!viewerId) return undefined;
     const openedAt = Date.now();
@@ -75,8 +97,7 @@ export const useThreadUnreadAtOpen = (options: {
         )
       );
     let covered = !liveIds && !hasOlder;
-    let candidateId: string | undefined;
-    let foldedUnread = false;
+    const candidates = new Map<string, { row: MatrixEvent; atOpen: boolean }>();
     const finishes = new Map(opening.finishes);
     // While the initial render holds the rows, the SDK may already have finishing evidence.
     const rows = replies.length
@@ -90,21 +111,25 @@ export const useThreadUnreadAtOpen = (options: {
       const inSlice = !liveIds || liveIds.has(id);
       covered ||= inSlice && ts <= (boundary.readUpToTs ?? -Infinity);
       const atOpen = ts <= throughTs;
-      if (!atOpen && !foldedUnread) continue;
+      if (!atOpen && !candidates.size) continue;
       if (row.getSender() === viewerId || !isUnreadWorthyReply(row, room)) continue;
       const finish = atOpen
         ? getFinishingEdit(row, thread ?? undefined, { throughTs, held: finishes.get(id) })
         : undefined;
       if (finish) finishes.set(id, finish);
       else finishes.delete(id);
-      if (!inSlice || !canResolve || candidateId || isHidden(row, id)) continue;
-      if (!isAfterThreadReceipt(boundary, row, finish)) continue;
-      // Only a closed turn can hand opening unread off to a reply that arrived later.
-      if (isClosedTurnRow?.(id)) foldedUnread = true;
-      else candidateId = id;
+      if (inSlice && canResolve && isAfterThreadReceipt(boundary, row, finish))
+        candidates.set(id, { row, atOpen });
     }
-    return { candidateId, covered: canResolve && covered, finishes };
-  }, [opening, thread, tail, hasOlder, ownEvents, replies, revision, isHidden, isClosedTurnRow]);
+    return {
+      candidates,
+      covered: canResolve && covered,
+      // Split between members, not at a pinned row that would also break the unread group.
+      splitGroupBefore: (previousId: string, id: string) =>
+        candidates.has(id) && !candidates.has(previousId),
+      finishes,
+    };
+  }, [opening, thread, tail, hasOlder, ownEvents, replies, revision]);
   useLayoutEffect(() => {
     // Keep opening finishes after the SDK replaces or evicts their edit, not the divider row ID.
     if (opening && evidence) opening.finishes = evidence.finishes;

@@ -695,6 +695,14 @@ it.each(overlays)('preserves a host %s overlay', (_, add) => {
 
 type Split = [string, Partial<IEvent>, ((input: Rows) => void)?];
 const midnight = new Date(2026, 0, 2).getTime();
+it('keeps the unread members together without hiding them under a read member', () => {
+  const input = rows([event('$read'), event('$unread'), event('$later')]);
+  input.splitGroupBefore = (previousId) => previousId === '$read';
+  const plan = planPluginMessageGroups(input, undefined);
+  expect([...plan.byAnchor.keys()]).toEqual(['$unread']);
+  expect([...plan.anchorByTail]).toEqual([['$later', '$unread']]);
+});
+
 it.each<Split>([
   ['sender', { sender: '@mindroom_other:example.org' }],
   ['room', { room_id: '!other:example.org' }],
