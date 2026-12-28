@@ -87,9 +87,10 @@ function renderMenu() {
   [space, parentSpace].forEach((room) => permissions(room, true, true));
 
   const paths = new Map([
-    [TARGET, new Set([PARENT])],
-    [NESTED, new Set([TARGET])],
     [SIBLING, new Set([PARENT])],
+    [TARGET, new Set([PARENT])],
+    // The shared subspace can appear under the sibling first, but belongs to both branches.
+    [NESTED, new Set([SIBLING, TARGET])],
     ['!direct', new Set([TARGET])],
     ['!shared', new Set([NESTED, SIBLING])],
     ['!deep', new Set([NESTED])],

@@ -3,6 +3,7 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ClientEvent,
   KnownMembership,
   MatrixClient,
   MatrixEvent,
@@ -64,6 +65,7 @@ const setup = (spaces: Record<string, string[]>) => {
       }),
       ...children.map((childId) => spaceChildEvent(spaceId, childId, true)),
     ]);
+    space.updateMyMembership(KnownMembership.Join);
     // Sync re-emits room events on the client.
     mx.reEmitter.reEmit(space, [RoomStateEvent.Events]);
     mx.store.storeRoom(space);
@@ -187,7 +189,7 @@ const setupChatRooms = ({
     });
   const childParents = () => store.get(roomToParentsAtom).get(CHILD);
   const chatRoomParents = () => store.get(chatRoomParentsAtom);
-  return { parent, child, setState, childParents, chatRoomParents };
+  return { mx, parent, child, setState, childParents, chatRoomParents };
 };
 
 describe('useBindRoomToParentsAtom with a chat room as parent', () => {
@@ -271,5 +273,33 @@ describe('useBindRoomToParentsAtom with a chat room as parent', () => {
     act(() => child.updateMyMembership(KnownMembership.Leave));
 
     expect(childParents()).toBeUndefined();
+  });
+});
+
+describe('useBindRoomToParentsAtom with a left Space', () => {
+  it('ignores a cached child listing when the account left before binding', () => {
+    const { childParents } = setupChatRooms({
+      parentIsSpace: true,
+      parentMembership: KnownMembership.Leave,
+    });
+
+    expect(childParents()).toBeUndefined();
+  });
+
+  it('ignores late child listings until the account rejoins', () => {
+    const { mx, parent, setState, childParents } = setupChatRooms({ parentIsSpace: true });
+    expect(childParents()).toEqual(new Set([PARENT]));
+    act(() => parent.updateMyMembership(KnownMembership.Leave));
+    expect(childParents()).toBeUndefined();
+
+    setState(parent, 'm.space.child', CHILD, { via: ['other.example.org'] });
+    expect(childParents()).toBeUndefined();
+    act(() => {
+      mx.emit(ClientEvent.Room, parent);
+    });
+    expect(childParents()).toBeUndefined();
+
+    act(() => parent.updateMyMembership(KnownMembership.Join));
+    expect(childParents()).toEqual(new Set([PARENT]));
   });
 });
