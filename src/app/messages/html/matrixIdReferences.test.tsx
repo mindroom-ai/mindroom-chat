@@ -260,7 +260,7 @@ describe('raw Matrix references in prose', () => {
     const thread = target.createThread(HISTORICAL, undefined, [], false, true);
     expect(thread.rootEvent).toBeUndefined();
     const listenerCounts = () =>
-      [ThreadEvent.New, ThreadEvent.Update, ThreadEvent.Delete].map((event) =>
+      ([ThreadEvent.New, ThreadEvent.Update, ThreadEvent.Delete] as const).map((event) =>
         target.listenerCount(event)
       );
     const baseline = listenerCounts();
@@ -271,7 +271,17 @@ describe('raw Matrix references in prose', () => {
       event_id: HISTORICAL,
       room_id: TARGET,
       type: 'm.room.message',
-      unsigned: { redacted_because: { type: 'm.room.redaction', redacts: HISTORICAL } },
+      unsigned: {
+        redacted_because: {
+          event_id: '$cachedRedaction',
+          type: 'm.room.redaction',
+          redacts: HISTORICAL,
+          sender: ME,
+          origin_server_ts: 100,
+          content: {},
+          unsigned: {},
+        },
+      },
     });
     act(() => adoptCachedThreadRoot(target, root));
     expect(thread.rootEvent).toBe(root);
