@@ -34,7 +34,7 @@ export type MindroomRequestInit = RequestInit & {
   carrier?: MindroomCarrierKind;
   /** Exact origin or authenticated Matrix agent that owns an established resource. */
   targetKey?: string;
-  /** Pace uncached Matrix discovery for non-interactive account-wide reads. */
+  /** Non-interactive read: pace uncached Matrix discovery and let other queued requests go first. */
   background?: boolean;
   /** Skip a backed-off direct-only route unless a pending recovery probe succeeds. */
   skipDirectWhenDown?: boolean;

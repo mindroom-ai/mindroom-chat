@@ -10,8 +10,8 @@ import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 /**
- * Resolves `roomId` on `mx` while the user is joined to it, re-rendering when the room arrives in
- * the client store or the user's membership in it changes.
+ * Resolves `roomId` on `mx` while the user is joined to it, re-rendering when the room is added to
+ * or removed from the client store, or the user's membership in it changes.
  */
 export const useJoinedRoom = (
   mx: MatrixClient | undefined,
@@ -20,21 +20,27 @@ export const useJoinedRoom = (
   const [, refresh] = useForceUpdate();
 
   useEffect(() => {
-    if (!mx || !roomId) return undefined;
+    if (!mx?.on || !roomId) return undefined;
     const onMembership = (changedRoom: Room) => {
       if (changedRoom.roomId === roomId) refresh();
     };
+    // The SDK can remove a forgotten room without emitting a membership change.
+    const onDeleteRoom = (deletedRoomId: string) => {
+      if (deletedRoomId === roomId) refresh();
+    };
     mx.on(RoomEvent.MyMembership, onMembership);
     mx.on(ClientEvent.Room, onMembership);
+    mx.on(ClientEvent.DeleteRoom, onDeleteRoom);
     return () => {
-      mx.removeListener(RoomEvent.MyMembership, onMembership);
-      mx.removeListener(ClientEvent.Room, onMembership);
+      mx.removeListener?.(RoomEvent.MyMembership, onMembership);
+      mx.removeListener?.(ClientEvent.Room, onMembership);
+      mx.removeListener?.(ClientEvent.DeleteRoom, onDeleteRoom);
     };
   }, [mx, refresh, roomId]);
 
   if (!mx || !roomId) return undefined;
-  const candidate = mx.getRoom(roomId);
-  return candidate && matchesEnum(candidate.getMyMembership(), KnownMembership.Join)
+  const candidate = mx.getRoom?.(roomId);
+  return candidate && matchesEnum(candidate.getMyMembership?.(), KnownMembership.Join)
     ? candidate
     : undefined;
 };

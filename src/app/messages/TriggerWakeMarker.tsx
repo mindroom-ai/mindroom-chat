@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type MouseEvent,
-  type MouseEventHandler,
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -52,6 +51,8 @@ import { useMentionClickHandler } from './useMentionClickHandler';
 import { getRenderableLongTextSource } from './content/renderableLongText';
 import { useResolvedMessageContent } from './content/useResolvedMessageContent';
 import { Time } from './Time';
+import { renderProse, type MatrixReferenceContext } from './html/matrixIdReferences';
+import { tokenizeTextWithLatex } from '../rich-text/math';
 import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './TriggerWakeMarker.css';
 
@@ -71,12 +72,6 @@ const hasAncestor = (node: ChildNode, tags: ReadonlySet<string>): boolean => {
   return false;
 };
 
-type PromptMentionContext = {
-  client: MatrixClient;
-  roomId?: string;
-  handleMentionClick?: MouseEventHandler<HTMLElement>;
-};
-
 const textContent = (nodes: ChildNode[]): string =>
   nodes
     .map((node) => {
@@ -86,9 +81,25 @@ const textContent = (nodes: ChildNode[]): string =>
     })
     .join('');
 
-const createPromptHtmlOptions = (mention?: PromptMentionContext): HTMLReactParserOptions => {
+const renderPromptReferences = (
+  source: string,
+  mention: MatrixReferenceContext,
+  linkifyOpts: LinkifyOpts
+): ReactNode => {
+  let start = 0;
+  return tokenizeTextWithLatex(source, linkifyOpts).flatMap((segment) => {
+    const from = start;
+    start += segment.type === 'math' ? segment.sourceLength : segment.content.length;
+    return segment.type === 'text'
+      ? renderProse(source, from, start, (text) => [text], mention)
+      : [source.slice(from, start)];
+  });
+};
+
+const createPromptHtmlOptions = (mention?: MatrixReferenceContext): HTMLReactParserOptions => {
   const linkifyOpts: LinkifyOpts = {
     ...LINKIFY_OPTS,
+    ignoreTags: ['a'],
     render: factoryRenderLinkifyWithMention((href) =>
       mention
         ? renderMatrixMention(
@@ -113,7 +124,12 @@ const createPromptHtmlOptions = (mention?: PromptMentionContext): HTMLReactParse
             </>
           );
         }
-        return <Linkify options={linkifyOpts}>{revealDirectionControls(node.data)}</Linkify>;
+        const source = revealDirectionControls(node.data);
+        return (
+          <Linkify options={linkifyOpts}>
+            {mention ? renderPromptReferences(source, mention, linkifyOpts) : source}
+          </Linkify>
+        );
       }
       if (!isTag(node)) return undefined;
       const children = domToReact(node.children as DOMNode[], options);
@@ -161,7 +177,7 @@ const createPromptHtmlOptions = (mention?: PromptMentionContext): HTMLReactParse
   return options;
 };
 
-const renderPromptContent = (text: string, mention?: PromptMentionContext): ReactNode => {
+const renderPromptContent = (text: string, mention?: MatrixReferenceContext): ReactNode => {
   try {
     const html = sanitizeCustomHtml(
       parseInlineMDWithRules(sanitizeText(text), PROMPT_INLINE_RULES)
@@ -177,7 +193,7 @@ function TriggerWakePromptBody({
   mention,
 }: {
   text: string;
-  mention?: PromptMentionContext;
+  mention?: MatrixReferenceContext;
 }) {
   const content = useMemo(() => renderPromptContent(text, mention), [text, mention]);
   return (
@@ -197,7 +213,7 @@ function ConnectedTriggerWakePrompt({
   roomId?: string;
 }) {
   const handleMentionClick = useMentionClickHandler(roomId ?? '');
-  const mention = useMemo<PromptMentionContext>(
+  const mention = useMemo<MatrixReferenceContext>(
     () => ({ client, roomId, handleMentionClick }),
     [client, roomId, handleMentionClick]
   );
