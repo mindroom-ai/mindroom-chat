@@ -12,6 +12,7 @@ import {
 import type { ThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
@@ -45,7 +46,7 @@ export type MessageSearchPage = {
   groups: ResultGroup[];
   /** The server's total of hits for the search, when it gives one. */
   count?: number;
-  /** Hits of this page left out: older versions of a message, texts edited away, retitles. */
+  /** Hits of this page left out: older versions of a message, texts edited away, retitles, approval cards. */
   hidden: number;
   nextToken?: string;
 };
@@ -135,7 +136,9 @@ export const projectMessageSearchPage = (
   searchTerm: string
 ): MessageSearchPage => {
   const results = roomEvents.results ?? [];
-  const shown = deduplicateResults(results);
+  const shown = deduplicateResults(
+    results.filter(({ result }) => !isToolApprovalContent(result.type, result.content ?? {}))
+  );
   const words = splitSearchTerms(searchTerm);
   return {
     highlights: roomEvents.highlights ?? [],

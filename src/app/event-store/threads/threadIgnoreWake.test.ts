@@ -120,6 +120,18 @@ it('wakes for direct Matrix mentions after the watermark, not for @room, malform
   expect(wakes(reply('$backfill', 101, mention), true)).toBe(false);
 });
 
+it('does not wake for a marked approval notice or a replacement marked only in new content', () => {
+  const { room, wakes, ignored } = setup();
+  const approval = { msgtype: 'm.notice', 'io.mindroom.tool_approval': true };
+  const target = reply('$ordinary', 90);
+  room.getUnfilteredTimelineSet().addLiveEvent(target, { addToState: false });
+  expect([
+    wakes(reply('$approval', 120, { ...approval, ...mention })),
+    wakes(edit('$ordinary', 130, { ...approval, ...mention })),
+    ignored(),
+  ]).toEqual([false, false, true]);
+});
+
 it('recognizes legacy matrix.to links and whole names without using the quoted fallback', () => {
   const { room } = setup();
   const directly = (content: Record<string, unknown>) =>

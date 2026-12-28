@@ -28,7 +28,6 @@ export const planThreadApprovalTimeline = (
     if (
       id &&
       id !== threadId &&
-      isToolApprovalEvent(event) &&
       !recordIds.has(id) &&
       (event.getType() === MINDROOM_TOOL_APPROVAL_EVENT ||
         parseToolApprovalContent(event.getType(), event.getOriginalContent()))

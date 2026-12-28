@@ -32,6 +32,7 @@ type MessageSpec =
       redacted?: boolean;
       relType?: string;
       title?: boolean;
+      content?: Record<string, unknown>;
       failed?: boolean;
     };
 
@@ -79,7 +80,7 @@ const room = (roomId: string, spec: RoomSpec = {}) => {
   );
   const toEvents = (entries: MessageSpec[]) =>
     entries.map((e) =>
-      Array.isArray(e) ? event(e[0], e[1]) : event(e.sender, e.ts, e.title ? TITLE : {}, e)
+      Array.isArray(e) ? event(e[0], e[1]) : event(e.sender, e.ts, e.title ? TITLE : e.content, e)
     );
   const sdkThread = (rootId: string) => {
     const known = threads[rootId] ?? [];
@@ -192,6 +193,27 @@ describe('readHomeAgents', () => {
       lastUsedTs: 200,
     });
     expect(agents[1]).toMatchObject({ defaultRoomId: '!lobby', lastUsedTs: 50 });
+  });
+
+  it('does not rank a room by an approval notice as if the agent had answered', () => {
+    const rooms = [
+      room('!approved', {
+        agents: [HELPER],
+        messages: [
+          { sender: HELPER, ts: 300, type: 'io.mindroom.tool_approval' },
+          {
+            sender: HELPER,
+            ts: 400,
+            content: { msgtype: 'm.notice', 'io.mindroom.tool_approval': true },
+          },
+        ],
+      }),
+      room('!answered', { agents: [HELPER], messages: [[HELPER, 200]] }),
+    ];
+    expect(readHomeAgents(client(rooms), ids(rooms), [])[0]).toMatchObject({
+      defaultRoomId: '!answered',
+      lastUsedTs: 200,
+    });
   });
 
   it('excludes rooms the agent left, the account cannot post in, or that are tombstoned', () => {

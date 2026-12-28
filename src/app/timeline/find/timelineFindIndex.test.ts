@@ -52,6 +52,20 @@ it('indexes the notice’s literal body, and the sender again on the following r
   ]);
 });
 
+it('does not find approval fallback text or its sender, but still finds ordinary notices', () => {
+  const content = { msgtype: MsgType.Notice, body: 'Approval requested' };
+  const entries = [
+    message('$legacy', content, { type: 'io.mindroom.tool_approval' }),
+    message('$card', { ...content, 'io.mindroom.tool_approval': true }),
+    message('$notice', content),
+  ].map((event) => ({ event, senderName: 'Alice' }));
+  for (const query of ['Approval', 'Alice']) {
+    expect(buildTimelineFindIndex(entries, query).map(({ eventId }) => eventId)).toEqual([
+      '$notice',
+    ]);
+  }
+});
+
 it('resolves the latest relation edit, trimming the quote and never indexing the edit row', () => {
   const event = message('$source', { body: 'original' });
   const edit = message(

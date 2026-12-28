@@ -1,3 +1,4 @@
+import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { isRecord } from '../lib/isRecord';
 import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import {
@@ -19,7 +20,7 @@ import {
 } from '../matrix/protocol/toolTrace';
 import { hasReplyEnded } from '../matrix/protocol/compactions';
 
-const COPY_TEXT_MSGTYPES = new Set(['m.text', 'm.notice', 'm.emote']);
+const COPY_TEXT_MSGTYPES: ReadonlySet<unknown> = new Set(['m.text', 'm.notice', 'm.emote']);
 const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
 
@@ -30,7 +31,7 @@ const asTraceText = (value: unknown): string | undefined =>
   typeof value === 'string' ? value.trim() || undefined : undefined;
 
 export const isCopyTextMessageContent = (content: Record<string, unknown>): boolean =>
-  typeof content.msgtype === 'string' && COPY_TEXT_MSGTYPES.has(content.msgtype);
+  COPY_TEXT_MSGTYPES.has(content.msgtype) && !isToolApprovalContent('m.room.message', content);
 
 export type MessageCopyTextSource = {
   body: string;

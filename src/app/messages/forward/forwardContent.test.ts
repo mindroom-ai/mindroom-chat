@@ -42,6 +42,12 @@ it('forwards notices as quoted text visible in Compact view', () => {
   expect(isZeroReplyStandaloneThreadRootEvent(forwarded, Date.now(), room)).toBe(true);
 });
 
+it('does not offer approval notices as forward sources, like legacy cards', () => {
+  const content = { msgtype: 'm.notice', body: 'Approval requested' };
+  expect(get({ type: 'io.mindroom.tool_approval', content })).toBeUndefined();
+  expect(get({ content: { ...content, 'io.mindroom.tool_approval': true } })).toBeUndefined();
+});
+
 it('quotes plain text with line breaks, blank lines and escaped HTML, plus a caption', () => {
   const body = 'First line\r\n\r\n<script> & > last line';
   const note = 'For review & feedback\nThank you';

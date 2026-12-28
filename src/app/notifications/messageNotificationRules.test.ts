@@ -149,6 +149,26 @@ describe('readMessageNotice', () => {
     });
   });
 
+  it('keeps both approval formats quiet even when the push rules would notify', async () => {
+    const { client, room, getPushActionsForEvent } = setup(loud);
+    const legacy = makeEvent({ status: 'pending' }, { type: 'io.mindroom.tool_approval' });
+    const notice = {
+      msgtype: 'm.notice',
+      body: 'Approval required',
+      'io.mindroom.tool_approval': true,
+    };
+    const ordinaryNotice = makeEvent({ msgtype: 'm.notice', body: 'Reminder' });
+    expect(readMessageNotice(client, room, legacy, NOW)).toBeUndefined();
+    expect([
+      readMessageNotice(client, room, makeEvent(notice), NOW),
+      readMessageNotice(client, room, await makeDecryptedEvent(notice), NOW),
+    ]).toEqual([undefined, undefined]);
+    expect(getPushActionsForEvent).not.toHaveBeenCalled();
+    expect(readMessageNotice(client, room, ordinaryNotice, NOW)?.eventId).toBe(
+      ordinaryNotice.getId()
+    );
+  });
+
   it('stays quiet when the push rules do not notify', () => {
     const { client, room } = setup({ notify: false });
     expect(readMessageNotice(client, room, makeEvent({ body: 'x' }), NOW)).toBeUndefined();

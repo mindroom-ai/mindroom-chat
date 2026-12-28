@@ -138,6 +138,15 @@ describe('getMessageCopyTextSource body selection', () => {
 });
 
 describe('isCopyTextMessageContent', () => {
+  it('does not offer Copy Text for an approval notice', () => {
+    expect(
+      isCopyTextMessageContent({
+        msgtype: 'm.notice',
+        body: 'Approval requested',
+        'io.mindroom.tool_approval': true,
+      })
+    ).toBe(false);
+  });
   it('allows text-like msgtypes', () => {
     expect(isCopyTextMessageContent({ msgtype: 'm.text' })).toBe(true);
     expect(isCopyTextMessageContent({ msgtype: 'm.notice' })).toBe(true);

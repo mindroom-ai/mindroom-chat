@@ -222,6 +222,26 @@ describe('edits in the message search page', () => {
       latest
     );
 
+  it('drops approval notices before deduplication and preserves pagination and hidden hits', () => {
+    const notice = {
+      msgtype: 'm.notice',
+      body: 'Approval required',
+      'io.mindroom.tool_approval': true,
+    };
+    const original = makeSearchResult({ eventId: '$original', ts: 100 });
+    const approval = makeSearchResult({ eventId: '$card', ts: 150, content: notice });
+    const edit = makeSearchResult({ eventId: '$edit', ts: 200, editTargetId: '$original' });
+    edit.result.content['m.new_content'] = notice;
+    const page = projectMessageSearchPage(
+      { results: [original, approval, edit], count: 20, next_batch: 'older' },
+      'approval'
+    );
+    expect(page.groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))).toEqual([
+      '$original',
+    ]);
+    expect(page).toMatchObject({ count: 20, nextToken: 'older', hidden: 2 });
+  });
+
   it('keeps the server hit for a quoted vowel mark between digits', () => {
     const results = ['3ー0', '3-0'].map((body, ts) =>
       makeSearchResult({ eventId: `$hit-${ts}`, ts, content: { body, msgtype: 'm.text' } })

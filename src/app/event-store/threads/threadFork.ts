@@ -1,3 +1,4 @@
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { MatrixClient } from 'matrix-js-sdk/lib/client';
@@ -102,6 +103,7 @@ export const forkTargetFor = (
 ): ThreadForkRef | undefined => {
   const eventId = event.getId();
   if (!isConfirmedMatrixEventId(eventId) || event.getType() !== 'm.room.message') return undefined;
+  if (isToolApprovalEvent(event)) return undefined;
   if (event.isRedacted() || event.getRelation()?.rel_type === 'm.replace') return undefined;
   const eventRoomId = event.getRoomId?.();
   const roomId =

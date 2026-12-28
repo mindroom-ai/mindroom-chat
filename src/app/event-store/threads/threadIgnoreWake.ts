@@ -7,6 +7,7 @@ import { parseMatrixToUser } from '../../matrix/matrix-to';
 import { isPendingLocalEchoEvent } from '../../matrix/protocol/pendingLocalEcho';
 import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
 import type { IgnoredThreadEntry } from '../../preferences/roamingIgnoredThreads';
 import { getPendingThreadEvents } from '../cache/pendingThreadEvents';
@@ -51,6 +52,7 @@ const canWake = (room: Room, event: MatrixEvent): boolean => {
   return (
     (isVisibleThreadTextMessageEventType(type) || type === 'm.sticker') &&
     !isThreadLinkMarker(event) &&
+    !isToolApprovalEvent(event) &&
     !event.isState() &&
     !event.isRedacted() &&
     !event.isDecryptionFailure() &&
