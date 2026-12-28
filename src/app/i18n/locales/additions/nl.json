@@ -960,6 +960,7 @@
       "newSubspace": "Nieuwe subspace",
       "addExistingSubspace": "Bestaande subspace toevoegen",
       "addToSpace": "Toevoegen aan {{name}}",
+      "addToSpaceMenu": "Toevoegen aan ruimte",
       "subspaceOptions": "Opties voor {{name}}"
     },
     "calls": {
@@ -2562,6 +2563,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Op de achtergrond voortgezet",
       "resumed": "Hervat",
       "jobAge": "Taakleeftijd",
       "turnElapsed": "Deze beurt",

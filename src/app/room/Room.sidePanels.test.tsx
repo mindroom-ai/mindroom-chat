@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useContext, useEffect, useLayoutEffect, useState } from 'react';
-import { getDefaultStore, type PrimitiveAtom } from 'jotai';
+import * as router from 'react-router-dom';
+import * as roomNavigation from '../navigation/useRoomNavigate';
+import { createStore, getDefaultStore, Provider, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { destinationVisitState } from '../routes/historyStack';
-import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
   activeCallAtom,
@@ -26,9 +28,15 @@ import {
 } from '../calls/window/callWindowState';
 import {
   destinationNoticeAtom,
+  openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import {
+  conversationKey,
+  conversationPanelsAtom,
+  useBindConversationPanels,
+} from '../navigation/conversationPanels';
 import { getStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { phoneSheetSlotAtom } from '../navigation/phoneNavDrawer';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
@@ -37,14 +45,14 @@ import { resolveDestination } from '../destinations/destinationRegistry';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
-import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
-import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../matrix/protocol/backgroundJobsContract';
 import type { AgentServer } from '../computer/agentServer';
 import type { ComputerPanelProps } from '../computer/ComputerPanel';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import * as membersDrawer from '../members/useMembersDrawer';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
+import { PaneCollapsedContext } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { createSessionId, putSession } from '../matrix/session/sessions';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
@@ -63,6 +71,19 @@ import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { ChatUiActionButton } from '../ui-actions/ChatUiActionButton';
 import { agentId, makeUiEvent } from '../ui-actions/testUtils';
+import { useRoomNavigate as useSdkRoomNavigate } from '../../client-sdk/room';
+import workflowFrames from '../messages/live/__fixtures__/workflow-frames-v1.json';
+import { useBindWorkflowPanelPins } from '../messages/live/bindWorkflowFrames';
+import {
+  getWorkflowRunStore,
+  useWorkflowRun,
+  WORKFLOW_RUN_KEPT_MS,
+} from '../messages/live/workflowRunStore';
+import { parseWorkflowFrame } from '../matrix/protocol/workflowFrame';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
 
 // The room's side panels (the computer, a canvas, the call, its live transcript, the sub-agents, the
 // members and a plugin's panel), opened as their users open them, through the room: the header's
@@ -107,6 +128,7 @@ const { mx, room, state } = vi.hoisted(() => {
       viewRenders: 0,
       // What the conversation shows besides the mock's own element, such as a plugin's cards.
       inView: undefined as React.ReactNode,
+      inBoard: undefined as React.ReactNode,
       userId: '@alice:example.org',
       /** How many times the conversation mounted. */
       mounts: 0,
@@ -127,6 +149,8 @@ const { mx, room, state } = vi.hoisted(() => {
         handlers.add(handler);
         listeners.set(name, handlers);
       },
+      emit: (name: string, ...args: unknown[]) =>
+        listeners.get(name)?.forEach((handle) => handle(...args)),
       removeListener,
       off: removeListener,
     },
@@ -163,7 +187,8 @@ const { mx, room, state } = vi.hoisted(() => {
 });
 
 // The route names no event.
-vi.mock('../navigation/useRoomRouteParams', () => ({
+vi.mock('../navigation/useRoomRouteParams', async (original) => ({
+  ...(await original<typeof import('../navigation/useRoomRouteParams')>()),
   useRoomRouteParams: () => ({}),
 }));
 
@@ -246,8 +271,26 @@ vi.mock('../subagents/SubagentsPanel', async () => {
     ),
   };
 });
+const workflowClient = () => mx as unknown as Parameters<typeof getWorkflowRunStore>[0];
+function RetainedGraph({ roomId, run }: { roomId: string; run: string }) {
+  const graph = useWorkflowRun(roomId, run)?.graph;
+  return <p>{graph ? `Graph with ${graph.nodes.length} nodes` : 'No workflow graph'}</p>;
+}
 vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
-  WorkflowPanelPart: ({ run }: { run: string }) => <p>Graph of {run}</p>,
+  WorkflowPanelPart: ({
+    run,
+    room,
+    threadId,
+  }: {
+    room: { roomId: string };
+    run: string;
+    threadId: string | null;
+  }) =>
+    run === workflowFrames[0]?.run ? (
+      <RetainedGraph roomId={room.roomId} run={run} />
+    ) : (
+      <p data-thread-id={JSON.stringify(threadId)}>Graph of {run}</p>
+    ),
 }));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
@@ -277,9 +320,15 @@ vi.mock('../computer/useAgentServers', () => ({
   useRoomAgentServers: () => state.servers,
   useBindsOpenIdTokens: () => state.bindsOpenIdTokens,
 }));
-const navigateRoomThread = vi.hoisted(() => vi.fn());
+const { navigateRoom, navigateRoomThread } = vi.hoisted(() => ({
+  navigateRoom: vi.fn(),
+  navigateRoomThread: vi.fn(),
+}));
 vi.mock('../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread }),
+  useRoomNavigate: () => ({
+    navigateRoom: (...args: unknown[]) => navigateRoom(...args),
+    navigateRoomThread,
+  }),
 }));
 const { bumpRecentRoom } = vi.hoisted(() => ({ bumpRecentRoom: vi.fn() }));
 vi.mock('../navigation/recentRooms', () => ({ bumpRecentRoom }));
@@ -296,13 +345,24 @@ const { neverLoads } = vi.hoisted(() => ({ neverLoads: new Promise<never>(() => 
  * What the sketch below last saw of its frame, and, while `fillFromEffect`, how often its effect
  * filled the room (20 at most).
  */
-const sketchSeen = { frame: undefined as PanelFrame | undefined, fillFromEffect: false, fills: 0 };
+const sketchSeen = {
+  frame: undefined as PanelFrame | undefined,
+  fillFromEffect: false,
+  fillOnThread: '',
+  fills: 0,
+};
 
 /** A plugin's panel that draws its own frame: a card with its own Fill and Hide. */
 function Sketch({ roomId }: { roomId: string }) {
   // As the client SDK gives it.
   const frame = usePanelFrame();
   sketchSeen.frame = frame;
+  const thread = useContext(PluginPanelControlsContext)?.thread;
+  useLayoutEffect(() => {
+    if (thread !== sketchSeen.fillOnThread || !frame) return;
+    sketchSeen.fillOnThread = '';
+    frame.setLayout('filled');
+  }, [frame, thread]);
   // A plugin may set its layout from an effect that depends on its frame.
   useEffect(() => {
     if (!sketchSeen.fillFromEffect || sketchSeen.fills >= 20) return;
@@ -364,6 +424,7 @@ vi.mock('../plugins/pluginEntries', () => ({
               return (
                 <>
                   <p>Board of {roomId}</p>
+                  {state.inBoard}
                   {request !== undefined && <p>Board request {JSON.stringify(request)}</p>}
                 </>
               );
@@ -467,8 +528,8 @@ const open = async (panel: CorePanel) => {
   } else if (panel === 'transcript') {
     await act(async () => openTranscriptPanel(store, room.roomId));
   } else if (panel === 'subagents') {
-    // A sub-agent job's row in the jobs bar opens it so; the header's toggle by the room's rule.
-    await act(async () => openSubagentsPanel(store, room.roomId));
+    // A sub-agent job's row in the jobs bar and the header's toggle both open it so.
+    await act(async () => openJobPanel(store, 'subagents', room.roomId));
   } else {
     await agentRequest('open_panel', { panel: 'members' });
   }
@@ -485,21 +546,40 @@ const isOpen = (panel: CorePanel): boolean => {
 
 const shown = () => PANELS.filter((panel) => screen.queryByTestId(panelTestId(panel)));
 
-const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
+function BoundConversationPanels({ children }: { children: React.ReactNode }) {
+  useBindConversationPanels(mx as unknown as Parameters<typeof useBindConversationPanels>[0]);
+  useBindWorkflowPanelPins(workflowClient());
+  return children;
+}
+
+const renderRoom = async (size: ScreenSize = ScreenSize.Desktop, accountStore = store) => {
   const { Room } = await import('./Room');
   let screenSize = size;
+  let paused = false;
   const { rerender } = await act(async () =>
     render(<Room />, {
       wrapper: ({ children }) => (
-        <ScreenSizeProvider value={screenSize}>
-          <DestinationTestProvider>{children}</DestinationTestProvider>
-        </ScreenSizeProvider>
+        <Provider store={accountStore}>
+          <ScreenSizeProvider value={screenSize}>
+            <PaneCollapsedContext value={paused}>
+              <DestinationTestProvider>
+                <BoundConversationPanels>{children}</BoundConversationPanels>
+              </DestinationTestProvider>
+            </PaneCollapsedContext>
+          </ScreenSizeProvider>
+        </Provider>
       ),
     })
   );
   /** Shows a room or thread in the same place, as a link does. */
-  return async (roomId: string, threadId = state.threadId, nextSize = screenSize) => {
+  return async (
+    roomId: string,
+    threadId = state.threadId,
+    nextSize = screenSize,
+    nextPaused = false
+  ) => {
     screenSize = nextSize;
+    paused = nextPaused;
     state.roomId = roomId;
     state.threadId = threadId;
     await act(async () => rerender(<Room />));
@@ -541,7 +621,7 @@ describe('the side panels of a room', () => {
     store.set(focusHandOffAtom, undefined);
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
-    store.set(workflowRunPanelAtom, undefined);
+    store.set(conversationPanelsAtom, {});
     store.set(membersOpenAtom, false);
     store.set(phoneSheetSlotAtom, null);
     store.set(getComputerServicePreferenceAtom(ALICE), null);
@@ -552,6 +632,7 @@ describe('the side panels of a room', () => {
     store.set(destinationNoticeAtom, undefined);
     state.view = undefined;
     state.inView = undefined;
+    state.inBoard = undefined;
     state.userId = '@alice:example.org';
     localStorage.clear();
     state.mounts = 0;
@@ -560,9 +641,11 @@ describe('the side panels of a room', () => {
     state.roomId = room.roomId;
     state.threadId = '$thread';
     state.routeState = undefined;
+    navigateRoom.mockClear();
     navigateRoomThread.mockClear();
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
+    sketchSeen.fillOnThread = '';
     sketchSeen.fills = 0;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1144,16 +1227,16 @@ describe('the side panels of a room', () => {
     expect(notes()).toBeNull();
   });
 
-  it('keeps the explicit request when same-room navigation shows a thread with an auto-opening root', async () => {
-    function RootCard() {
-      const thread = useContext(PluginPanelControlsContext)?.thread;
-      const openBeside = useRoomSidePanel('notes', 'panel')?.openBesideThread;
-      useEffect(() => {
-        if (thread) openBeside?.(thread, `root of ${thread}`);
-      }, [openBeside, thread]);
-      return null;
-    }
+  function RootCard() {
+    const thread = useContext(PluginPanelControlsContext)?.thread;
+    const openBeside = useRoomSidePanel('notes', 'panel')?.openBesideThread;
+    useEffect(() => {
+      if (thread) openBeside?.(thread, `root of ${thread}`);
+    }, [openBeside, thread]);
+    return null;
+  }
 
+  it('keeps the explicit request when same-room navigation shows a thread with an auto-opening root', async () => {
     state.inView = <RootCard />;
     state.threadId = null;
     const showRoom = await renderRoom();
@@ -1165,8 +1248,9 @@ describe('the side panels of a room', () => {
         request: 'explicit',
       })
     );
-    // `navigateRoomThread` sends the request synchronously before the route commits.
-    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    // The request waits for the route to commit.
+    expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ threadId: '$thread' });
+    expect(notes()).toBeNull();
     await showRoom(room.roomId, '$thread');
     expect(notes()?.textContent).toContain('Notes request "explicit"');
 
@@ -1174,8 +1258,24 @@ describe('the side panels of a room', () => {
     expect(notes()?.textContent).toContain('Notes request "root of $other"');
     await showRoom(room.roomId, null);
     await showRoom(room.roomId, '$thread');
-    expect(notes()?.textContent).toContain('Notes request "root of $thread"');
+    expect(notes()?.textContent).toContain('Notes request "explicit"');
   });
+
+  it.each(['missing/panel', 'broken/panel', 'workflow'])(
+    'lets the root open beside a thread whose handoff %s is unavailable',
+    async (id) => {
+      state.config = { ...state.config, plugins: { broken: { enabled: false } } } as ClientConfig;
+      state.inView = <RootCard />;
+      state.threadId = null;
+      const showRoom = await renderRoom();
+      act(() =>
+        store.set(pendingRoomDestinationAtom, { roomId: room.roomId, threadId: '$thread', id })
+      );
+      await showRoom(room.roomId, '$thread');
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      expect(screen.getByText('Notes request "root of $thread"')).toBeTruthy();
+    }
+  );
 
   it.each(['notes/panel', 'notes/board'])(
     'opens explicit %s without mounting a remembered panel or request first',
@@ -1185,13 +1285,19 @@ describe('the side panels of a room', () => {
       await act(async () => state.view?.onPanelToggle?.('notes/board'));
       expect(boardMounted).toHaveBeenCalledWith(undefined);
       expect(Object.keys(localStorage).some((key) => key.includes(':side-panel/'))).toBe(true);
-      cleanup();
+      reload();
       boardMounted.mockClear();
 
       store.set(pendingRoomDestinationAtom, { roomId: room.roomId, id, request: 'new' });
       await renderRoom();
       expect(state.view?.shownPanel).toBe(id);
       expect(boardMounted.mock.calls).toEqual(id === 'notes/board' ? [['new']] : []);
+
+      act(() =>
+        store.set(pendingRoomDestinationAtom, { roomId: room.roomId, id: 'missing/panel' })
+      );
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      expect(state.view?.shownPanel).toBe(id);
     }
   );
 
@@ -1259,19 +1365,25 @@ describe('the side panels of a room', () => {
     state.inView = ['panel', 'board', 'missing'].map((panel) => <Card key={panel} panel={panel} />);
   };
   const board = () => screen.queryByRole('region', { name: 'Board' });
-  function PluginDestinationLink({ panel }: { panel: 'board' | 'sketch' }) {
+  function PanelDestinationLink({ path, label }: { path: string; label: string }) {
     const { openHref } = useDestinationNavigator();
     return (
       <OpenDestinationLinkContext value={{ open: openHref }}>
-        <CheckedMessageLink href={`mindroom://ui/room/panel/plugin/notes/${panel}`}>
-          {panel === 'board' ? 'Open Board' : 'Open Sketch'}
-        </CheckedMessageLink>
+        <CheckedMessageLink href={`mindroom://ui/room/panel/${path}`}>{label}</CheckedMessageLink>
       </OpenDestinationLinkContext>
     );
   }
   const rememberedPanelKey = `mindroom.plugin:${encodeURIComponent(
     ALICE
-  )}/:side-panel/${encodeURIComponent(room.roomId)}`;
+  )}/:side-panel/conversations`;
+  const threadKey = conversationKey(room.roomId, '$thread');
+  const threadPanel = () => store.get(conversationPanelsAtom)[threadKey];
+  const savedPanel = (id: string, request?: unknown) =>
+    JSON.stringify([[threadKey, { id, request }]]);
+  const reload = () => {
+    cleanup();
+    store.set(conversationPanelsAtom, {});
+  };
   /** Stores Alice's login in this browser, without which nothing is remembered for her. */
   const signIn = () =>
     putSession({
@@ -1281,16 +1393,224 @@ describe('the side panels of a room', () => {
       accessToken: 'room-test',
     });
 
-  function JobPanelLink({ panel }: { panel: 'workflow' | 'subagents' }) {
-    const { openHref } = useDestinationNavigator();
-    return (
-      <OpenDestinationLinkContext value={{ open: openHref }}>
-        <CheckedMessageLink href={`mindroom://ui/room/panel/${panel}`}>
-          Open job panel
-        </CheckedMessageLink>
-      </OpenDestinationLinkContext>
+  it.each([
+    ['live', 'local'],
+    ['restored', 'local'],
+    ['live', 'presentation'],
+    ['restored', 'presentation'],
+    ['live', 'no'],
+    ['restored', 'no'],
+  ] as const)('re-enables a %s panel after %s replacement while disabled', async (source, mode) => {
+    signIn();
+    withCards();
+    let showRoom = await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    if (source === 'restored') {
+      reload();
+      showRoom = await renderRoom();
+      expect(threadPanel()).toBeUndefined();
+    } else expect(threadPanel()).toMatchObject({ id: 'notes/board' });
+    expect(board()?.textContent).toContain('Board request "kept"');
+
+    const enabled = state.config;
+    state.config = { ...enabled, plugins: { notes: { enabled: false } } } as ClientConfig;
+    await showRoom(room.roomId);
+    expect(board()).toBeNull();
+
+    if (mode === 'local') {
+      await act(async () => state.view?.onPanelToggle?.('subagents'));
+      expect(state.view?.shownPanel).toBe('subagents');
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    } else if (mode === 'presentation') {
+      await agentRequest('open_panel', { panel: 'members' });
+      expect(state.view?.shownPanel).toBe('members');
+    }
+
+    state.config = enabled;
+    await showRoom(room.roomId);
+    if (mode === 'local') {
+      expect(state.view?.shownPanel).toBe('subagents');
+      expect(board()).toBeNull();
+      expect(threadPanel()).toBeNull();
+    } else {
+      expect(board()?.textContent).toContain('Board request "kept"');
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(savedPanel('notes/board', 'kept'));
+    }
+  });
+
+  it.each(['opens', 'closes', 'replaces'] as const)(
+    'leaves the first tab alone on rerender when the second tab %s its remembered panel',
+    async (action) => {
+      signIn();
+      withCards();
+      const original = 'Board request "original"';
+      const changed = 'Board request "other tab"';
+      if (action !== 'opens')
+        localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'original'));
+      const firstTab = await renderRoom();
+      await renderRoom(ScreenSize.Desktop, createStore());
+      const requests = () =>
+        screen.queryAllByText(/^Board request /).map((node) => node.textContent);
+      expect(requests()).toEqual(action === 'opens' ? [] : [original, original]);
+
+      await act(async () => {
+        if (action === 'closes') controls.board?.close();
+        else controls.board?.open('other tab');
+      });
+      const expected =
+        action === 'opens' ? [changed] : action === 'closes' ? [original] : [original, changed];
+      expect(requests()).toEqual(expected);
+      await firstTab(room.roomId);
+      expect(requests()).toEqual(expected);
+    }
+  );
+
+  it('ignores a plugin close saved by a conversation that no longer shows', async () => {
+    signIn();
+    withCards();
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('first'));
+    const lateClose = controls.board!.close;
+    await showRoom(room.roomId, '$other');
+    await act(async () => controls.board?.open('second'));
+    await act(async () => lateClose());
+    expect(screen.getByText('Board request "second"')).toBeTruthy();
+    await showRoom(room.roomId, '$thread');
+    expect(screen.getByText('Board request "first"')).toBeTruthy();
+  });
+
+  it('uncovers a linked thread on a phone and restores the previous panel on Back', async () => {
+    const actualRouter = await vi.importActual<typeof router>('react-router-dom');
+    const actualNavigation = await vi.importActual<typeof roomNavigation>(
+      '../navigation/useRoomNavigate'
     );
-  }
+    vi.spyOn(router, 'useLocation').mockImplementation(actualRouter.useLocation);
+    vi.spyOn(router, 'useSearchParams').mockImplementation(actualRouter.useSearchParams);
+    vi.spyOn(router, 'useNavigationType').mockImplementation(actualRouter.useNavigationType);
+    vi.spyOn(roomNavigation, 'useRoomNavigate').mockImplementation(
+      actualNavigation.useRoomNavigate
+    );
+
+    function LinkedThread() {
+      const { navigateRoomThread } = useSdkRoomNavigate();
+      const [query] = router.useSearchParams();
+      const target = query.get('threadId') === '$thread' ? '$other' : '$thread';
+      const open = (panelId?: string) =>
+        navigateRoomThread(room.roomId, target, {
+          sidePanel: panelId ? { pluginId: 'notes', panelId, request: 'linked' } : undefined,
+        });
+      return (
+        <>
+          <button type="button" onClick={() => open()}>
+            Open linked thread
+          </button>
+          <button type="button" onClick={() => open('board')}>
+            Open with its board
+          </button>
+          <button type="button" onClick={() => open('gone')}>
+            Open with a panel that is gone
+          </button>
+        </>
+      );
+    }
+    function RouteControls() {
+      const navigate = router.useNavigate();
+      const [query] = router.useSearchParams();
+      return (
+        <button type="button" onClick={() => void navigate(-1)}>
+          Back from {query.get('threadId')}
+        </button>
+      );
+    }
+
+    signIn();
+    state.inBoard = <LinkedThread />;
+    const { Room } = await import('./Room');
+    await act(async () =>
+      render(
+        <router.MemoryRouter
+          initialEntries={[`/home/${encodeURIComponent(room.roomId)}?threadId=$thread`]}
+        >
+          <ScreenSizeProvider value={ScreenSize.Mobile}>
+            <DestinationTestProvider>
+              <RouteControls />
+              <Room />
+            </DestinationTestProvider>
+          </ScreenSizeProvider>
+        </router.MemoryRouter>
+      )
+    );
+    await act(async () => state.view?.onPanelToggle?.('notes/board'));
+    expect(board()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open linked thread' }));
+    expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
+    expect(board()).toBeNull();
+    await act(async () => state.view?.onPanelToggle?.('notes/board'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open linked thread' }));
+    expect(screen.getByRole('button', { name: 'Back from $thread' })).toBeTruthy();
+    expect(board()).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back from $thread' }));
+    expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
+    expect(board()).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open with its board' }));
+    expect(screen.getByRole('button', { name: 'Back from $thread' })).toBeTruthy();
+    expect(screen.getByText('Board request "linked"')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open with a panel that is gone' }));
+    expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
+    expect(board()).toBeNull();
+  });
+
+  it('remembers an SDK linked-thread opening, but not a UI destination presentation', async () => {
+    function LinkedThread() {
+      const { navigateRoomThread: sdkNavigate } = useSdkRoomNavigate();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            sdkNavigate(room.roomId, '$other', {
+              sidePanel: { pluginId: 'notes', panelId: 'board', request: 'my selection' },
+            })
+          }
+        >
+          Open linked thread
+        </button>
+      );
+    }
+
+    signIn();
+    state.inView = <LinkedThread />;
+    const showRoom = await renderRoom();
+    fireEvent.click(screen.getByRole('button', { name: 'Open linked thread' }));
+    expect(board()).toBeNull();
+    await showRoom(room.roomId, '$other');
+    expect(board()?.textContent).toContain('Board request "my selection"');
+
+    state.inView = <PanelDestinationLink path="plugin/notes/board" label="Open Board" />;
+    await showRoom(room.roomId, '$elsewhere');
+    fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
+    expect(board()).not.toBeNull();
+    cleanup();
+
+    const showFreshRoom = await renderRoom(ScreenSize.Desktop, createStore());
+    expect(board()).toBeNull();
+    await showFreshRoom(room.roomId, '$other');
+    expect(board()?.textContent).toContain('Board request "my selection"');
+    await showFreshRoom(room.roomId, '$thread');
+    expect(board()).toBeNull();
+  });
+
+  const openLocalCanvas = (id: string) => {
+    state.loadedEvents.set(
+      id,
+      makeUiEvent(
+        { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
+        { event_id: id }
+      )
+    );
+    state.view?.onCanvasOpen?.(id);
+  };
   const workflowJobs = (
     jobs: ReadonlyArray<{ run: string; thread: string | null }>,
     sender = '@mindroom_helper:example.org'
@@ -1313,7 +1633,7 @@ describe('the side panels of a room', () => {
       },
     });
 
-  it.each(['subagents', 'workflow', 'call', 'canvas'] as const)(
+  it.each(['subagents', 'workflow', 'call', 'transcript', 'canvas'] as const)(
     'forgets a remembered plugin on a local %s opening',
     async (panel) => {
       signIn();
@@ -1324,32 +1644,90 @@ describe('the side panels of a room', () => {
       await act(async () => store.set(membersOpenAtom, true));
 
       await act(async () => {
-        if (panel === 'workflow') openWorkflowRunPanel(store, room.roomId, 'wf-local', '$thread');
+        if (panel === 'workflow')
+          openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-local');
         else if (panel === 'subagents')
-          openSubagentsPanel(store, room.roomId, '$thread', 'del-local');
-        else if (panel === 'canvas') {
-          const id = '$local-canvas';
-          const event = makeUiEvent(
-            { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
-            { event_id: id }
-          );
-          state.loadedEvents.set(id, event);
-          state.view?.onCanvasOpen?.(id);
-        } else store.set(callPanelRoomAtom, room.roomId);
+          openJobPanel(store, 'subagents', room.roomId, '$thread', 'del-local');
+        else if (panel === 'canvas') openLocalCanvas('$local-canvas');
+        else if (panel === 'transcript') openTranscriptPanel(store, room.roomId);
+        else store.set(callPanelRoomAtom, room.roomId);
       });
       expect(state.view?.shownPanel).toBe(panel);
       expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
-      expect(store.get(membersOpenAtom)).toBe(panel === 'call');
+      const keepsMembers = panel === 'call' || panel === 'transcript';
+      if (keepsMembers) expect(threadPanel()).toBeNull();
+      expect(store.get(membersOpenAtom)).toBe(keepsMembers);
     }
   );
 
+  it.each(['dock', 'resize'] as const)(
+    'closes and forgets the plugin when a floating call moves into the side panel (%s)',
+    async (transition) => {
+      signIn();
+      withCards();
+      await setCallMode('floating');
+      const showRoom = await renderRoom();
+      await act(async () => controls.board?.open('kept'));
+      await open('call');
+      const saved = savedPanel('notes/board', 'kept');
+      expect(screen.getByText('Board request "kept"')).toBeTruthy();
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+      if (transition === 'dock') await setCallMode('docked');
+      else await showRoom(room.roomId, '$thread', ScreenSize.Mobile);
+      expect(state.view?.shownPanel).toBe('call');
+      expect(threadPanel()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    }
+  );
+
+  it.each(['call', 'transcript'] as const)(
+    'closes and forgets the plugin when returning to a room where a %s opened',
+    async (panel) => {
+      signIn();
+      withCards();
+      const showRoom = await renderRoom();
+      await act(async () => controls.board?.open('kept'));
+      await showRoom('!other:example.org');
+      await open(panel);
+      const saved = savedPanel('notes/board', 'kept');
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+      await showRoom(room.roomId, '$thread');
+      expect(state.view?.shownPanel).toBe(panel);
+      expect(threadPanel()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    }
+  );
+
+  it('keeps the saved choice when the call opens in a paused pane', async () => {
+    signIn();
+    withCards();
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    const panel = threadPanel();
+    expect(panel).toMatchObject({ kind: 'plugin', id: 'notes/board', request: 'kept' });
+    await showRoom(room.roomId, '$thread', ScreenSize.Desktop, true);
+    await open('call');
+    const saved = savedPanel('notes/board', 'kept');
+    expect(threadPanel()).toBe(panel);
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+
+    await showRoom(room.roomId, '$thread');
+    expect(state.view?.shownPanel).toBe('call');
+    expect(threadPanel()).toBe(panel);
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
+    await act(async () => store.set(callPanelRoomAtom, undefined));
+    expect(screen.getByText('Board request "kept"')).toBeTruthy();
+  });
+
   it('reopens Sub-agents through a link without applying local preferences', async () => {
     signIn();
-    state.inView = <JobPanelLink panel="subagents" />;
+    state.inView = <PanelDestinationLink path="subagents" label="Open job panel" />;
     await renderRoom();
     await open('subagents');
     fireEvent.click(screen.getByRole('button', { name: 'Fold Sub-agents to the edge' }));
-    const saved = '{"id":"notes/board","request":"kept"}';
+    const saved = savedPanel('notes/board', 'kept');
     localStorage.setItem(rememberedPanelKey, saved);
     await act(async () => store.set(membersOpenAtom, true));
 
@@ -1359,7 +1737,7 @@ describe('the side panels of a room', () => {
     expect(store.get(membersOpenAtom)).toBe(true);
   });
 
-  it.each(['thread reply', 'Classic timeline'] as const)(
+  it.each(['thread reply', 'room timeline', 'Classic timeline'] as const)(
     'links to the one active workflow in the %s without changing preferences',
     async (conversation) => {
       signIn();
@@ -1370,11 +1748,14 @@ describe('the side panels of a room', () => {
       } else {
         state.threadId = null;
         const session = createSessionId(mx.getHomeserverUrl(), state.userId);
-        store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+        store.set(
+          roomViewModeAtomFamily(session, room.roomId),
+          conversation === 'Classic timeline' ? 'classic' : 'threaded'
+        );
       }
       state.inView = [
         <Card key="board" panel="board" />,
-        <JobPanelLink key="link" panel="workflow" />,
+        <PanelDestinationLink key="link" path="workflow" label="Open job panel" />,
       ];
       await renderRoom();
       await act(async () => controls.board?.open('kept'));
@@ -1391,23 +1772,57 @@ describe('the side panels of a room', () => {
         workflowJobs([{ run: 'wf-untrusted', thread }], '@not_an_agent:example.org'),
       ];
       fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
-      expect(screen.getByText('Graph of wf-exact')).toBeTruthy();
-      expect(store.get(workflowRunPanelAtom)).toMatchObject({ run: 'wf-exact', threadId: thread });
+      expect(screen.getByText('Graph of wf-exact').dataset.threadId).toBe(JSON.stringify(thread));
+      expect(store.get(conversationPanelsAtom)[conversationKey(room.roomId, thread)]).toMatchObject(
+        { kind: 'workflow', run: 'wf-exact', threadId: thread }
+      );
       expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
       expect(store.get(membersOpenAtom)).toBe(true);
+      expect(navigateRoom).not.toHaveBeenCalled();
       expect(navigateRoomThread).not.toHaveBeenCalled();
     }
   );
 
+  it('opens a pending Workflow over a docked call once its thread loads', async () => {
+    const thread = '$loading';
+    const request = {
+      destination: 'room/panel/workflow',
+      params: { room: room.roomId, thread },
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    state.threadId = thread;
+    state.routeState = destinationVisitState('room', 'in-place', 'visit');
+    state.jobEvents = [workflowJobs([{ run: 'wf-ready', thread }])];
+    store.set(callPanelRoomAtom, room.roomId);
+    store.set(pendingRoomDestinationAtom, {
+      visitId: 'visit',
+      roomId: room.roomId,
+      threadId: thread,
+      request,
+      destination,
+    });
+
+    const showRoom = await renderRoom();
+    expect(shown()).toEqual(['call']);
+    expect(store.get(pendingRoomDestinationAtom)).toBeDefined();
+
+    state.loadedEvents.set(thread, new MatrixEvent({ event_id: thread, type: 'm.room.message' }));
+    await showRoom(room.roomId);
+    expect(screen.getByText('Graph of wf-ready')).toBeTruthy();
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  });
+
   it('refuses an unrelated or ambiguous linked workflow in the current thread', async () => {
-    state.inView = <JobPanelLink panel="workflow" />;
+    state.inView = <PanelDestinationLink path="workflow" label="Open job panel" />;
     await renderRoom();
     const click = () => fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
 
     state.jobEvents = [workflowJobs([{ run: 'wf-other', thread: '$other' }])];
     click();
     expect(store.get(destinationNoticeAtom)).toBe('unavailable');
-    expect(store.get(workflowRunPanelAtom)).toBeUndefined();
+    expect(threadPanel()).toBeUndefined();
 
     state.jobEvents = [
       workflowJobs([
@@ -1416,7 +1831,7 @@ describe('the side panels of a room', () => {
       ]),
     ];
     click();
-    expect(store.get(workflowRunPanelAtom)).toBeUndefined();
+    expect(threadPanel()).toBeUndefined();
     expect(navigateRoomThread).not.toHaveBeenCalled();
   });
 
@@ -1442,6 +1857,144 @@ describe('the side panels of a room', () => {
     );
   const attachments = () => screen.queryByTestId('resizable-attachments-panel');
 
+  it.each([
+    ['workflow', 'wf-other'],
+    ['subagents', 'subagent-other'],
+  ] as const)(
+    'opens a %s job in its own thread, without taking the source thread panel',
+    async (kind, run) => {
+      withCards();
+      const showRoom = await renderRoom();
+      await showRoom(room.roomId, '$other');
+      await act(async () => controls.panel?.open('target panel'));
+      await showRoom(room.roomId, '$thread');
+      await act(async () => controls.panel?.open('source panel'));
+      await act(async () => openJobPanel(store, kind, room.roomId, '$other', run));
+      expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
+      expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
+      await showRoom(room.roomId, '$other');
+      expect(state.view?.shownPanel).toBe(kind);
+      if (kind === 'workflow') expect(screen.getByText(`Graph of ${run}`)).toBeTruthy();
+      else expect(store.get(subagentsPanelAtom)?.run).toBe(run);
+      await showRoom(room.roomId, '$thread');
+      expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
+      if (kind === 'subagents') expect(store.get(subagentsPanelAtom)?.roomId).toBe(room.roomId);
+    }
+  );
+
+  it('opens a job in the Classic timeline, not in the thread recording the run', async () => {
+    state.threadId = null;
+    const session = createSessionId(mx.getHomeserverUrl(), state.userId);
+    store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+    try {
+      const showRoom = await renderRoom();
+      await act(async () => openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-classic'));
+      expect(navigateRoomThread).not.toHaveBeenCalled();
+      expect(screen.getByText('Graph of wf-classic').dataset.threadId).toBe(
+        JSON.stringify('$thread')
+      );
+      await showRoom(room.roomId, '$thread');
+      expect(screen.queryByText('Graph of wf-classic')).toBeNull();
+      await showRoom(room.roomId, null);
+      expect(screen.getByText('Graph of wf-classic')).toBeTruthy();
+    } finally {
+      store.set(roomViewModeAtomFamily(session, room.roomId), undefined);
+    }
+  });
+
+  it('opens a timeline job in the room timeline without taking the open thread panel', async () => {
+    withCards();
+    const showRoom = await renderRoom();
+    await act(async () => controls.panel?.open('thread panel'));
+    await act(async () => openJobPanel(store, 'subagents', room.roomId, null, 'timeline-run'));
+    expect(navigateRoom).toHaveBeenCalledExactlyOnceWith(room.roomId);
+    expect(screen.getByText('Notes request "thread panel"')).toBeTruthy();
+    await showRoom(room.roomId, null);
+    expect(state.view?.shownPanel).toBe('subagents');
+    expect(store.get(subagentsPanelAtom)?.run).toBe('timeline-run');
+    await showRoom(room.roomId, '$thread');
+    expect(screen.getByText('Notes request "thread panel"')).toBeTruthy();
+  });
+
+  it.each(['thread', 'room'] as const)(
+    'keeps a finished workflow graph after visiting another %s and its live entry expiring',
+    async (where) => {
+      const showRoom = await renderRoom();
+      const live = workflowFrames[0]!;
+      const meta = { ...live.meta, status: 'completed', ended_at: 1795389811 };
+      const frame = parseWorkflowFrame({ ...live, meta });
+      const card = parseWorkflowRunCard({
+        [WORKFLOW_RUN_CONTENT_KEY]: { ...meta, run: live.run, graph: live.snapshot },
+      });
+      if (!frame || !card) throw new Error('Invalid workflow fixture');
+      const runs = getWorkflowRunStore(workflowClient());
+      vi.useFakeTimers();
+      try {
+        runs.ingest(room.roomId, agentId, frame, Date.now());
+        runs.showCard(room.roomId, agentId, card, Date.now(), '$thread');
+        act(() => openJobPanel(store, 'workflow', room.roomId, '$thread', live.run));
+        expect(screen.getByText('Graph with 2 nodes')).toBeTruthy();
+        await showRoom(where === 'room' ? '!other:example.org' : room.roomId, '$other');
+        act(() => {
+          vi.advanceTimersByTime(WORKFLOW_RUN_KEPT_MS);
+        });
+        expect(runs.get(room.roomId, live.run)).toBeUndefined();
+        // The originating card is not mounted, even back in its thread.
+        await showRoom(room.roomId, '$thread');
+        expect(screen.getByText('Graph with 2 nodes')).toBeTruthy();
+      } finally {
+        runs.clear();
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('drops a handoff when the next conversation is not its target', async () => {
+    const showRoom = await renderRoom();
+    act(() =>
+      store.set(pendingRoomDestinationAtom, {
+        roomId: room.roomId,
+        threadId: '$other',
+        id: 'notes/panel',
+        request: 'abandoned',
+      })
+    );
+    expect(notes()).toBeNull();
+    await showRoom(room.roomId, '$elsewhere');
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    await showRoom(room.roomId, '$other');
+    expect(notes()).toBeNull();
+  });
+
+  it.each(['plugin', 'workflow', 'attachments', 'canvas'] as const)(
+    'shows the %s panel only in the thread it opened in, and again on return',
+    async (panel) => {
+      signIn();
+      withCards();
+      const getDock = attachmentControls();
+      const showRoom = await renderRoom();
+      await act(async () => {
+        if (panel === 'plugin') controls.board?.open('of the thread');
+        else if (panel === 'workflow')
+          openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-thread');
+        else if (panel === 'attachments') getDock()?.dock(attachment(room.roomId));
+        else openLocalCanvas('$thread-canvas');
+      });
+      const id = panel === 'plugin' ? 'notes/board' : panel;
+      expect(state.view?.shownPanel).toBe(id);
+
+      await showRoom(room.roomId, '$other');
+      expect(state.view?.shownPanel).toBeUndefined();
+      await showRoom(room.roomId, '$thread');
+      expect(state.view?.shownPanel).toBe(id);
+
+      await showRoom('!other:example.org', null);
+      expect(state.view?.shownPanel).toBeUndefined();
+      await showRoom(room.roomId, '$thread');
+      expect(state.view?.shownPanel).toBe(id);
+    }
+  );
+
   it('keeps attachment tabs behind the call and transcript and shows them again when both close', async () => {
     const getDock = attachmentControls();
     await renderRoom();
@@ -1458,13 +2011,88 @@ describe('the side panels of a room', () => {
     expect(screen.getByRole('tab', { name: 'fixture.txt' }).id).toBe(tabId);
   });
 
+  const resolveReply = () => {
+    state.loadedEvents.set(
+      '$reply',
+      new MatrixEvent({
+        event_id: '$reply',
+        room_id: room.roomId,
+        type: 'm.room.message',
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+      })
+    );
+  };
+
+  it.each(['$reply', '~pending-root'])(
+    'keeps a panel when %s resolves to its root',
+    async (address) => {
+      withCards();
+      state.threadId = address;
+      const showRoom = await renderRoom();
+      await act(async () => controls.panel?.open('before resolution'));
+      const root = '$thread';
+      if (address === '$reply') {
+        resolveReply();
+        await showRoom(room.roomId, address);
+      } else {
+        await act(async () =>
+          mx.emit(RoomEvent.LocalEchoUpdated, new MatrixEvent({ event_id: root }), room, address)
+        );
+        await showRoom(room.roomId, root);
+      }
+      expect(screen.getByText('Notes request "before resolution"')).toBeTruthy();
+      await showRoom(room.roomId, '$other');
+      expect(notes()).toBeNull();
+      await showRoom(room.roomId, root);
+      expect(screen.getByText('Notes request "before resolution"')).toBeTruthy();
+    }
+  );
+
+  it.each(['redaction', 'revision', 'leave'])(
+    'does not return a hidden attachment after %s',
+    async (reason) => {
+      vi.spyOn(mx, 'getRoom').mockReturnValue(room as never);
+      const getDock = attachmentControls();
+      const showRoom = await renderRoom();
+      const eventId = '$file';
+      const revisionId = '$revision';
+      const descriptor = describeAttachment(
+        {
+          url: 'mxc://example.org/edited',
+          mimeType: 'text/plain',
+          owner: { roomId: room.roomId, eventId, revisionId, revisionTs: 1 },
+        },
+        'text',
+        'edited.txt'
+      );
+      await act(async () => getDock()?.dock(descriptor));
+      expect(state.view?.shownPanel).toBe('attachments');
+      await showRoom(room.roomId, '$other');
+      expect(attachments()).toBeNull();
+      await act(async () => {
+        if (reason === 'leave') mx.emit(RoomEvent.MyMembership, room, 'leave');
+        else
+          mx.emit(
+            ClientEvent.Event,
+            new MatrixEvent({
+              room_id: room.roomId,
+              type: 'm.room.redaction',
+              redacts: reason === 'revision' ? revisionId : eventId,
+            })
+          );
+      });
+      await showRoom(room.roomId, '$thread');
+      expect(attachments()).toBeNull();
+    }
+  );
+
   it('arbitrates with a remembered plugin and rejects foreign or stale docks before changing panels', async () => {
     signIn();
     withCards();
     const getDock = attachmentControls();
     await renderRoom();
     await act(async () => controls.board?.open('remembered'));
-    cleanup();
+    reload();
     const showRoom = await renderRoom();
     expect(board()).not.toBeNull();
     const stale = getDock();
@@ -1483,7 +2111,7 @@ describe('the side panels of a room', () => {
     expect(board()).not.toBeNull();
     await showRoom(room.roomId);
     expect(board()).toBeNull();
-    expect(attachments()).toBeNull();
+    expect(attachments()).not.toBeNull();
   });
 
   it('removes the docking affordance and clears the panel when the room becomes mobile', async () => {
@@ -1546,7 +2174,7 @@ describe('the side panels of a room', () => {
 
   it('restores an opensOverMembers plugin on a destination visit without saving a Members close', async () => {
     signIn();
-    const saved = '{"id":"notes/sketch","request":"kept"}';
+    const saved = savedPanel('notes/sketch', 'kept');
     localStorage.setItem(rememberedPanelKey, saved);
     store.set(membersOpenAtom, true);
     state.inView = <RoomControls />;
@@ -1567,13 +2195,13 @@ describe('the side panels of a room', () => {
     expect(roomControls?.showsRequest('notes/sketch', 'root request')).toBe(true);
     expect(store.get(membersOpenAtom)).toBe(false);
     expect(localStorage.getItem(rememberedPanelKey)).toBe(
-      '{"id":"notes/sketch","request":"root request"}'
+      savedPanel('notes/sketch', 'root request')
     );
   });
 
   it('keeps a saved root request when a shared visit opens its plugin target', async () => {
     signIn();
-    const saved = '{"id":"notes/sketch","request":"kept"}';
+    const saved = savedPanel('notes/sketch', 'kept');
     localStorage.setItem(rememberedPanelKey, saved);
     store.set(membersOpenAtom, true);
     state.roomId = '!source:example.org';
@@ -1604,7 +2232,7 @@ describe('the side panels of a room', () => {
     await act(async () => controls.sketch?.open('explicit SDK'));
     expect(state.view?.shownPanel).toBe('notes/sketch');
     expect(localStorage.getItem(rememberedPanelKey)).toBe(
-      '{"id":"notes/sketch","request":"explicit SDK"}'
+      savedPanel('notes/sketch', 'explicit SDK')
     );
     expect(store.get(membersOpenAtom)).toBe(false);
   });
@@ -1769,7 +2397,7 @@ describe('the side panels of a room', () => {
     withCards();
     await renderRoom();
     await act(async () => controls.board?.open({ item: 'a' }));
-    cleanup();
+    reload();
 
     const showRoom = await renderRoom();
     expect(board()).not.toBeNull();
@@ -1780,34 +2408,43 @@ describe('the side panels of a room', () => {
     await act(async () => controls.panel?.open());
     await showRoom(room.roomId);
     expect(screen.getByText('Board request {"item":"a"}')).toBeTruthy();
-    cleanup();
+    reload();
 
     // Another account never sees it.
     state.userId = '@bob:example.org';
     await renderRoom();
     expect(board()).toBeNull();
-    cleanup();
+    reload();
 
     // A panel that does not remember is gone after a reload, and keeps nothing.
     state.userId = '@alice:example.org';
     await renderRoom();
     await act(async () => controls.panel?.open());
     expect(Object.keys(localStorage).filter((key) => key.includes(':side-panel/'))).toEqual([]);
-    cleanup();
+    reload();
     await renderRoom();
     expect(notes()).toBeNull();
   });
 
-  it.each(['open', 'folded'])(
-    'preserves the request of an already %s plugin panel when its destination link opens it',
-    async (layout) => {
+  it.each([
+    ['open', 'local'],
+    ['folded', 'local'],
+    ['open', 'remembered'],
+    ['folded', 'remembered'],
+  ])(
+    'preserves the request and local ownership for an already %s %s panel when its destination link opens it',
+    async (layout, from) => {
       signIn();
       state.inView = [
         <Card key="board" panel="board" />,
-        <PluginDestinationLink key="link" panel="board" />,
+        <PanelDestinationLink key="link" path="plugin/notes/board" label="Open Board" />,
       ];
       await renderRoom();
       await act(async () => controls.board?.open({ item: 'a' }));
+      if (from === 'remembered') {
+        reload();
+        await renderRoom();
+      }
       const request = 'Board request {"item":"a"}';
       expect(screen.getByText(request)).toBeTruthy();
       if (layout === 'folded') {
@@ -1818,23 +2455,27 @@ describe('the side panels of a room', () => {
       fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
       expect(screen.queryByRole('button', { name: 'Unfold Board' })).toBeNull();
       expect(screen.getByText(request)).toBeTruthy();
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(
+        savedPanel('notes/board', { item: 'a' })
+      );
 
-      cleanup();
+      fireEvent.click(screen.getByRole('button', { name: 'Close Board' }));
+      reload();
       await renderRoom();
-      expect(screen.getByText(request)).toBeTruthy();
+      expect(board()).toBeNull();
     }
   );
 
   it('opens a rememberable plugin panel from a link without saving it', async () => {
     signIn();
-    state.inView = <PluginDestinationLink panel="board" />;
+    state.inView = <PanelDestinationLink path="plugin/notes/board" label="Open Board" />;
     await renderRoom();
 
     fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
     expect(board()).not.toBeNull();
     expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
 
-    cleanup();
+    reload();
     await renderRoom();
     expect(board()).toBeNull();
   });
@@ -1844,11 +2485,11 @@ describe('the side panels of a room', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     state.inView = [
       <Card key="sketch" panel="sketch" />,
-      <PluginDestinationLink key="link" panel="board" />,
+      <PanelDestinationLink key="link" path="plugin/notes/board" label="Open Board" />,
     ];
     await renderRoom();
     await act(async () => controls.sketch?.open('kept'));
-    const saved = '{"id":"notes/sketch","request":"kept"}';
+    const saved = savedPanel('notes/sketch', 'kept');
     expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
     fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
 
@@ -1879,12 +2520,12 @@ describe('the side panels of a room', () => {
       signIn();
       state.inView = [
         <Card key="board" panel="board" />,
-        <PluginDestinationLink key="link" panel="sketch" />,
+        <PanelDestinationLink key="link" path="plugin/notes/sketch" label="Open Sketch" />,
       ];
       await renderRoom();
       await act(async () => controls.board?.open({ item: 'kept' }));
       const saved = localStorage.getItem(rememberedPanelKey);
-      expect(saved).toBe('{"id":"notes/board","request":{"item":"kept"}}');
+      expect(saved).toBe(savedPanel('notes/board', { item: 'kept' }));
 
       if (source === 'link') {
         fireEvent.click(screen.getByRole('link', { name: 'Open Sketch' }));
@@ -1902,24 +2543,158 @@ describe('the side panels of a room', () => {
         expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
       }
 
-      cleanup();
+      reload();
       await renderRoom();
       expect(screen.getByText('Board request {"item":"kept"}')).toBeTruthy();
     }
   );
 
   it('reads what the room remembers at its documented key, and opens no panel for what it cannot read or a panel that does not remember', async () => {
-    for (const stored of ['{not json', 'null', '"notes/board"', '{"id":"notes/panel"}']) {
+    for (const stored of [
+      '{not json',
+      'null',
+      '"notes/board"',
+      '{"id":"notes/board"}',
+      savedPanel('notes/panel'),
+    ]) {
       localStorage.setItem(rememberedPanelKey, stored);
       // eslint-disable-next-line no-await-in-loop
       await renderRoom();
       expect(state.view?.shownPanel).toBeUndefined();
       expect(screen.getByTestId('room-view')).toBeTruthy();
-      cleanup();
+      reload();
     }
-    localStorage.setItem(rememberedPanelKey, '{"id":"notes/board","request":"kept"}');
+    localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'kept'));
     await renderRoom();
     expect(screen.getByText('Board request "kept"')).toBeTruthy();
+  });
+
+  it('keeps a restored panel closed after another reload when its root was still loading', async () => {
+    signIn();
+    localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'kept'));
+    const find = room.findEventById;
+    room.findEventById = () => undefined;
+    try {
+      await renderRoom();
+      expect(screen.getByText('Board request "kept"')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Close Board' }));
+      expect(board()).toBeNull();
+      reload();
+      await renderRoom();
+      expect(board()).toBeNull();
+    } finally {
+      room.findEventById = find;
+    }
+  });
+
+  it('forgets the saved plugin when a local workflow replaces a Members presentation', async () => {
+    signIn();
+    withCards();
+    await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    await agentRequest('open_panel', { panel: 'members' });
+    expect(state.view?.shownPanel).toBe('members');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(savedPanel('notes/board', 'kept'));
+    await act(async () => openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-local'));
+    expect(state.view?.shownPanel).toBe('workflow');
+    reload();
+    await renderRoom();
+    expect(board()).toBeNull();
+  });
+
+  it('keeps a reply’s local panel choice instead of the root’s saved choice after reload', async () => {
+    signIn();
+    withCards();
+    localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'root choice'));
+    state.threadId = '$reply';
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('reply choice'));
+
+    resolveReply();
+    await showRoom(room.roomId, '$reply');
+    expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
+
+    reload();
+    state.threadId = '$thread';
+    await renderRoom();
+    expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      savedPanel('notes/board', 'reply choice')
+    );
+  });
+
+  it('saves the panel at the root even when its layout effect fills it on resolution', async () => {
+    signIn();
+    state.inView = <Card panel="sketch" />;
+    sketchSeen.fillOnThread = '$thread';
+    state.threadId = '$reply';
+    const showRoom = await renderRoom();
+    await act(async () => controls.sketch?.open('reply choice'));
+    expect(screen.getByTestId('sketch').textContent).toContain('beside');
+
+    resolveReply();
+    await showRoom(room.roomId, '$reply');
+    expect(screen.getByTestId('sketch').textContent).toContain('filled');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      savedPanel('notes/sketch', 'reply choice')
+    );
+
+    reload();
+    state.threadId = '$thread';
+    await renderRoom();
+    expect(screen.getByTestId('sketch')).toBeTruthy();
+  });
+
+  it('keeps the filled panel on the first commit when an unresolved reply resolves to its root', async () => {
+    const commits: (string | undefined)[] = [];
+    function AfterResolution() {
+      const thread = useContext(PluginPanelControlsContext)?.thread;
+      useLayoutEffect(() => {
+        if (thread === '$thread') commits.push(state.view?.shownPanel);
+      }, [thread]);
+      return <RootCard />;
+    }
+    signIn();
+    withCards();
+    state.inView = (
+      <>
+        {state.inView}
+        <AfterResolution />
+      </>
+    );
+    state.threadId = '$reply';
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('reply choice'));
+    fireEvent.click(screen.getByRole('button', { name: 'Fill the room with Board' }));
+
+    resolveReply();
+    await showRoom(room.roomId, '$reply');
+    expect(commits).toEqual(['notes/board']);
+    expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Fill the room with Board' }).getAttribute('aria-pressed')
+    ).toBe('true');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      savedPanel('notes/board', 'reply choice')
+    );
+  });
+
+  it('throws an unserializable remembered request to the caller before changing the panel', async () => {
+    signIn();
+    state.inView = [<Card key="board" panel="board" />, <Card key="sketch" panel="sketch" />];
+    await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    let caught: unknown;
+    await act(async () => {
+      try {
+        controls.sketch?.open({ n: 1n });
+      } catch (error) {
+        caught = error;
+      }
+    });
+    expect(caught).toBeInstanceOf(TypeError);
+    expect(screen.getByText('Board request "kept"')).toBeTruthy();
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(savedPanel('notes/board', 'kept'));
   });
 
   it('forgets a panel that remembers when it closes, or another panel opens, in its room', async () => {
@@ -1928,41 +2703,41 @@ describe('the side panels of a room', () => {
     await renderRoom();
     await act(async () => controls.board?.open());
     await act(async () => screen.getByRole('button', { name: 'Close Board' }).click());
-    cleanup();
+    reload();
     await renderRoom();
     expect(board()).toBeNull();
 
     await act(async () => controls.board?.open());
     await act(async () => state.view?.onPanelToggle?.('members'));
     await act(async () => state.view?.onPanelToggle?.('members'));
-    cleanup();
+    reload();
     await renderRoom();
     expect(board()).toBeNull();
   });
 
-  it.each(['call', 'transcript', 'subagents', 'members'] as const)(
-    'opens a panel that remembers again only when no other panel of its room is open: %s',
+  it.each(['call', 'transcript', 'members'] as const)(
+    'puts a remembered panel behind %s only if it has priority',
     async (core) => {
       signIn();
       withCards();
       await renderRoom();
       await act(async () => controls.board?.open());
-      cleanup();
+      const saved = localStorage.getItem(rememberedPanelKey);
+      expect(saved).not.toBeNull();
+      reload();
       if (core === 'call') store.set(callPanelRoomAtom, room.roomId);
       else if (core === 'transcript') openTranscriptPanel(store, room.roomId);
-      else if (core === 'subagents') openSubagentsPanel(store, room.roomId);
       else store.set(membersOpenAtom, true);
       await renderRoom();
-      expect(board()).toBeNull();
-      expect(shown()).toEqual([core]);
-      // Nor when that panel closes.
+      expect(state.view?.shownPanel).toBe(core === 'members' ? 'notes/board' : core);
+      expect(core === 'members' ? store.get(membersOpenAtom) : isOpen(core)).toBe(true);
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
       await act(async () => {
         if (core === 'call') store.set(callPanelRoomAtom, undefined);
         else if (core === 'transcript') closeTranscriptPanel(store, room.roomId);
-        else if (core === 'subagents') store.set(subagentsPanelAtom, undefined);
         else store.set(membersOpenAtom, false);
       });
-      expect(board()).toBeNull();
+      expect(board()).not.toBeNull();
     }
   );
 
@@ -1971,7 +2746,7 @@ describe('the side panels of a room', () => {
     withCards();
     await renderRoom();
     await act(async () => controls.board?.open('kept'));
-    cleanup();
+    reload();
     await setCallMode('floating');
     store.set(callPanelRoomAtom, room.roomId);
     await renderRoom();
@@ -1998,7 +2773,7 @@ describe('the side panels of a room', () => {
     await renderRoom();
     await act(async () => controls.board?.open());
     expect(board()).not.toBeNull();
-    cleanup();
+    reload();
     await renderRoom();
     expect(board()).toBeNull();
   });
@@ -2268,6 +3043,40 @@ describe('the side panels of a room', () => {
     }
   );
 
+  it.each([
+    ['applies both layout changes', ['filled', 'beside'], 'plugin', 'beside'],
+    ['closes after a layout change', ['filled', 'close'], undefined, undefined],
+    ['stays closed after a layout change', ['close', 'filled'], undefined, undefined],
+    ['leaves the next panel beside', ['dock', 'filled'], 'attachments', 'beside'],
+  ] as const)('%s in the same tick', async (_, actions, kind, layout) => {
+    signIn();
+    const getDock = attachmentControls();
+    state.inView = (
+      <>
+        {state.inView}
+        <Card panel="sketch" />
+      </>
+    );
+    await renderRoom();
+    await act(async () => controls.sketch?.open('kept'));
+    expect(sketch()).not.toBeNull();
+    const frame = sketchSeen.frame;
+    await act(async () => {
+      for (const action of actions) {
+        if (action === 'close') controls.sketch?.close();
+        else if (action === 'dock') getDock()?.dock(attachment(room.roomId));
+        else frame?.setLayout(action);
+      }
+    });
+    expect(threadPanel()?.kind).toBe(kind);
+    expect(threadPanel()?.layout).toBe(layout);
+    if (kind === 'plugin') expect(sketch()?.textContent).toContain(layout);
+    else {
+      expect(sketch()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    }
+  });
+
   it('keeps the frame a panel gets while its layout stays, so an effect that sets it settles', async () => {
     sketchSeen.fillFromEffect = true;
     const showRoom = await renderRoom();
@@ -2358,7 +3167,7 @@ describe('the side panels of a room', () => {
 
   it('opens the sub-agents of the room the jobs bar names, not of the room shown', async () => {
     await renderRoom();
-    await act(async () => openSubagentsPanel(store, '!other:example.org'));
+    await act(async () => openJobPanel(store, 'subagents', '!other:example.org'));
     expect(shown()).toEqual([]);
   });
 

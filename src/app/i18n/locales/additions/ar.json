@@ -1024,6 +1024,7 @@
       "newSubspace": "مساحة فرعية جديدة",
       "addExistingSubspace": "إضافة مساحة فرعية موجودة",
       "addToSpace": "إضافة إلى ⁨{{name}}⁩",
+      "addToSpaceMenu": "إضافة إلى المساحة",
       "subspaceOptions": "خيارات ⁨{{name}}⁩"
     },
     "calls": {
@@ -2798,6 +2799,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "استمر في الخلفية",
       "resumed": "مستأنفة",
       "jobAge": "عمر المهمة",
       "turnElapsed": "هذه الجولة",

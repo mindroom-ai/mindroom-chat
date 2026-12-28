@@ -176,6 +176,12 @@ const useRosters = (
             client.getQueryState<Roster>(rosterRouteKey(mx, viewerId, route, matrix))
           );
           const lastRoster = states.findLastIndex(hasUsableRoster);
+          const confirmed =
+            routes[0] === foreground
+              ? -1
+              : states.findIndex(
+                  (state) => state?.status === 'success' && Array.isArray(state.data)
+                );
           let tryNext = true;
           return routes.map((route, index) => {
             const state = states[index];
@@ -194,9 +200,8 @@ const useRosters = (
                 ) ??
                   false)
             );
-            // Equal peer sets avoid duplicate healthy probes, but a failed room does not
-            // rule out its siblings. Keep refreshing any roster we already rely on.
-            const enabled = tryNext || hasUsableRoster(state);
+            // Keep refreshing rosters we rely on, but only try new siblings if none has confirmed.
+            const enabled = hasUsableRoster(state) || (confirmed < 0 && tryNext);
             tryNext &&= state?.status === 'error' || typeof state?.data === 'string';
             return { ...options, enabled: !pending && enabled };
           });

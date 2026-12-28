@@ -22,7 +22,8 @@ import {
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
 import * as messageRenderers from '../../plugins/messageRenderers';
-import { openWorkflowRunPanel, workflowRunPanelAtom } from '../../navigation/workflowPanel';
+import { pendingRoomDestinationAtom } from '../../navigation/destinationContext';
+import { conversationKey, conversationPanelsAtom } from '../../navigation/conversationPanels';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import {
@@ -289,7 +290,9 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   const { wrapper, store, jotai } = shelfHarness();
   const original = parseWorkflowRunCard(second.getContent())!;
   store.showCard(ROOM, AGENT, original, second.getTs());
-  openWorkflowRunPanel(jotai, ROOM, original.run);
+  jotai.set(conversationPanelsAtom, {
+    [conversationKey(ROOM)]: { kind: 'workflow', run: original.run, threadId: null },
+  });
   const showCard = vi.spyOn(store, 'showCard');
   const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {
     initialProps: shelfRows([first, second]),
@@ -361,7 +364,12 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
     fireEvent.click(screen.getByRole('button', { name: /2 workflows/ }));
     expect(store.getView(ROOM, runId(1))?.threadId).toBe(threadId);
     fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
-    expect(jotai.get(workflowRunPanelAtom)).toMatchObject({ run: runId(1), threadId });
+    expect(jotai.get(pendingRoomDestinationAtom)).toEqual({
+      roomId: ROOM,
+      id: 'workflow',
+      request: runId(1),
+      threadId,
+    });
     expect(store.getView(ROOM, runId(1))?.threadId).toBe(threadId);
   } finally {
     cleanup();

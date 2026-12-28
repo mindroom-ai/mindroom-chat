@@ -12,7 +12,7 @@ import './app/i18n/i18n';
 // Before the app routes: a redirect (to sign in, say) must not drop the `?plugins=off` that turns
 // the client plugins off for this load.
 import './app/plugins/registry';
-import { deletePluginStorageOfRemovedAccounts } from './app/plugins/pluginStorage';
+import { deletePluginStorageOfRemovedAccounts } from './app/matrix/session/pluginStorage';
 import App from './app/shell/App';
 import { isNativeApp, registerNativeAppUrlCallbacks } from './app/native/nativeSso';
 import { initializeDeepTraceRecorder, recordDeepTraceEvent } from './app/diagnostics/deepTrace';

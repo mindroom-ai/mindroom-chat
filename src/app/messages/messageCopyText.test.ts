@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import backendBodies from './__fixtures__/backendToolMarkerBodies.json';
+import handoff from './__fixtures__/nested-tool-handoff.json';
 import {
   getMessageCopyTexts,
   getMessageCopyTextSource,
@@ -661,4 +662,17 @@ describe('getMessageCopyTexts backend formatted_body parity', () => {
     expect(texts.text).toBe(expected.text ?? body);
     expect(texts.textWithToolCalls !== undefined).toBe(expected.toolCallCopy);
   });
+});
+
+it('copies a backend handoff as history, not as a result or a job handle', () => {
+  const content = {
+    msgtype: 'm.text',
+    body: '🔧 `shell` [1]\n\n🔧 `demo` [2]\n\nI will follow up.',
+    [TOOL_TRACE_KEY]: handoff.trace,
+  };
+  const copied = resolveMessageCopyTexts(content, content, undefined, true);
+  expect(copied?.text).toBe('I will follow up.');
+  expect(copied?.textWithToolCalls).toContain('Tool call 2 (continued in background)');
+  expect(copied?.textWithToolCalls).toContain('demo(message=hello)');
+  expect(copied?.textWithToolCalls).not.toMatch(/Result:|running|0123456789abcdef/);
 });

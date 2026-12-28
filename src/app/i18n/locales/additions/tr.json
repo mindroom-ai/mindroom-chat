@@ -960,6 +960,7 @@
       "newSubspace": "Yeni alt alan",
       "addExistingSubspace": "Mevcut alt alanı ekle",
       "addToSpace": "{{name}} içine ekle",
+      "addToSpaceMenu": "Alana ekle",
       "subspaceOptions": "{{name}} seçenekleri"
     },
     "calls": {
@@ -2562,6 +2563,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Arka planda devam etti",
       "resumed": "Sürdürüldü",
       "jobAge": "Görev yaşı",
       "turnElapsed": "Bu tur",

@@ -1,4 +1,5 @@
 import { atom, type createStore } from 'jotai';
+import type { PanelMode } from '../ui/panels/roomPanels';
 import { readDestinationVisit } from '../routes/historyStack';
 import type {
   DestinationError,
@@ -7,15 +8,26 @@ import type {
 } from '../destinations/destinationRegistry';
 
 /** There is only one pending room handoff, including existing SDK panel payloads. */
-export type PendingRoomDestination = {
-  roomId: string;
-  threadId?: string;
-} & (
-  | { visitId: string; destination: ResolvedDestination; request: DestinationRequest }
-  | { id: string; request?: unknown }
+export type PendingRoomDestination = { roomId: string } & (
+  | {
+      threadId?: string;
+      visitId: string;
+      destination: ResolvedDestination;
+      request: DestinationRequest;
+    }
+  | { threadId?: string | null; id: string; request?: unknown; mode?: PanelMode }
 );
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
 export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
+
+export const openJobPanel = (
+  store: ReturnType<typeof createStore>,
+  id: 'subagents' | 'workflow',
+  roomId: string,
+  threadId?: string | null,
+  request?: string,
+  mode?: PanelMode
+) => store.set(pendingRoomDestinationAtom, { roomId, id, threadId, request, mode });
 
 export function bindRoomDestinationAlias(
   store: ReturnType<typeof createStore>,

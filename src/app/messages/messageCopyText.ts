@@ -18,6 +18,7 @@ import {
   isToolTraceV2,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { hasReplyEnded } from '../matrix/protocol/compactions';
 
 const COPY_TEXT_MSGTYPES: ReadonlySet<unknown> = new Set(['m.text', 'm.notice', 'm.emote']);
@@ -247,18 +248,21 @@ const formatToolCallMarkdown = (
 ): string[] => {
   const toolName = asTraceText(event?.tool_name) ?? toolRef.toolName;
   const argsPreview = asTraceCodeText(event?.args_preview);
-  const resultPreview = asTraceCodeText(event?.result_preview);
+  const handedOff = isToolHandoff(event);
+  const resultPreview = handedOff ? undefined : asTraceCodeText(event?.result_preview);
   const traceType = asTraceText(event?.type);
 
   const notes: string[] = [];
-  if (
+  if (handedOff) {
+    notes.push('continued in background');
+  } else if (
     traceType === 'tool_call_started' ||
     (traceType !== 'tool_call_completed' && toolRef.pending)
   ) {
     notes.push(replyEnded ? 'no result in this reply' : 'running');
   }
   if (!event) notes.push('details unavailable');
-  if (event?.truncated === true) notes.push('preview truncated');
+  if (!handedOff && event?.truncated === true) notes.push('preview truncated');
 
   const heading = `**${MINDROOM_TOOL_REF_ICON} Tool call ${toolRef.index}${
     notes.length > 0 ? ` (${notes.join(', ')})` : ''

@@ -976,6 +976,7 @@
       "newSubspace": "Nuovo sottospazio",
       "addExistingSubspace": "Aggiungi sottospazio esistente",
       "addToSpace": "Aggiungi a {{name}}",
+      "addToSpaceMenu": "Aggiungi allo spazio",
       "subspaceOptions": "Opzioni di {{name}}"
     },
     "calls": {
@@ -2621,6 +2622,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Proseguito in background",
       "resumed": "Ripreso",
       "jobAge": "Età dell’attività",
       "turnElapsed": "Questo turno",

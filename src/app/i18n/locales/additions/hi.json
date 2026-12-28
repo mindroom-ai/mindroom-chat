@@ -960,6 +960,7 @@
       "newSubspace": "नया सब-स्पेस",
       "addExistingSubspace": "मौजूदा सब-स्पेस जोड़ें",
       "addToSpace": "{{name}} में जोड़ें",
+      "addToSpaceMenu": "स्पेस में जोड़ें",
       "subspaceOptions": "{{name}} विकल्प"
     },
     "calls": {
@@ -2562,6 +2563,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "पृष्ठभूमि में जारी रहा",
       "resumed": "फिर शुरू हुआ",
       "jobAge": "कार्य की आयु",
       "turnElapsed": "यह चरण",

@@ -960,6 +960,7 @@
       "newSubspace": "New Sub-space",
       "addExistingSubspace": "Add Existing Sub-space",
       "addToSpace": "Add to {{name}}",
+      "addToSpaceMenu": "Add to space",
       "subspaceOptions": "{{name}} options"
     },
     "calls": {
@@ -2562,6 +2563,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Continued in background",
       "resumed": "Resumed",
       "jobAge": "Job age",
       "turnElapsed": "This turn",

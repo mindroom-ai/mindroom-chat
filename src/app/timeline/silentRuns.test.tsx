@@ -82,6 +82,7 @@ import {
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useCommitRoomWindow } from './roomTimelinePaginationWindow';
+import handoff from '../messages/__fixtures__/nested-tool-handoff.json';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
@@ -1062,7 +1063,12 @@ describe('silent scheduled audits', () => {
                   is_error: true,
                   result_preview: 'Sensor offline',
                 },
-                { tool_name: 'record_status' },
+                {
+                  tool_name: 'record_status',
+                  tool_call_id: 'record',
+                  type: 'tool_call_started',
+                },
+                { tool_name: 'record_status', tool_call_id: 'record' },
               ],
             },
             'io.mindroom.ai_run': {
@@ -1132,7 +1138,12 @@ describe('silent scheduled audits', () => {
       expect(screen.getByText(/Example Model.*60 tokens/)).toBeTruthy();
       expect(screen.getByText(/\$0\.02/)).toBeTruthy();
       expect(screen.getAllByText('read_sensor')).toHaveLength(1);
-      expect(screen.getByText('record_status')).toBeTruthy();
+      expect(
+        screen
+          .getByText('record_status')
+          .closest('[data-live-step]')
+          ?.getAttribute('data-live-step')
+      ).toBe('done');
     }
   );
 
@@ -1243,7 +1254,7 @@ describe('silent scheduled audits', () => {
     if (label !== '@sample') expect(screen.queryByText('@sample')).toBeNull();
   });
 
-  it('shows each completed execution of a reused call ID in wire order, including its failure', () => {
+  it.each([3, undefined])('folds reused call IDs in legacy traces (version %s)', (version) => {
     const call = { tool_name: 'sample_sensor', tool_call_id: 'reused' };
     const audit = readSilentRun(
       run(
@@ -1252,7 +1263,7 @@ describe('silent scheduled audits', () => {
         {},
         {
           'io.mindroom.tool_trace': {
-            version: 3,
+            version,
             events: [
               { ...call, type: 'tool_call_started' },
               { ...call, type: 'tool_call_completed', is_error: true, result_preview: 'Offline' },
@@ -1282,6 +1293,64 @@ describe('silent scheduled audits', () => {
       .forEach((button) => fireEvent.click(button));
     expect(screen.getByText('Offline')).toBeTruthy();
     expect(screen.getByText('Sample read')).toBeTruthy();
+  });
+
+  it('keeps separate version 2 audit rows when a refusal reuses an interrupted call ID', () => {
+    const call = { tool_name: 'echo', tool_call_id: 'a' };
+    const audit = readSilentRun(
+      run(
+        '$reused-after-restart',
+        10,
+        {},
+        {
+          'io.mindroom.tool_trace': {
+            version: 2,
+            events: [
+              { ...call, type: 'tool_call_started', args_preview: 'text=before' },
+              {
+                ...call,
+                type: 'tool_call_completed',
+                is_error: true,
+                result_preview: 'Invalid tool arguments',
+              },
+            ],
+          },
+        }
+      )
+    )!;
+    render(<SilentRunBreak runs={[audit]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Checked once.*1 tool error/ }));
+    const rows = screen
+      .getAllByText('echo')
+      .map((tool) => tool.closest<HTMLElement>('[data-live-step]')!);
+    expect(rows.map((row) => row.dataset.liveStep)).toEqual(['waiting', 'failed']);
+    const interrupted = within(rows[0]!);
+    const refused = within(rows[1]!);
+    expect(interrupted.getByText(/before/)).toBeTruthy();
+    fireEvent.click(refused.getByRole('button', { name: /echo/ }));
+    expect(refused.getByText('Invalid tool arguments')).toBeTruthy();
+    expect(refused.queryByText(/before/)).toBeNull();
+  });
+
+  it('shows a silent run handoff as history without a result or errors', () => {
+    const call = {
+      ...handoff.trace.events[1],
+      args_preview: undefined,
+      is_error: true,
+      started_at: 100,
+      ended_at: 120,
+      result_preview: 'Not a result.',
+    };
+    const audit = readSilentRun(
+      run('$handoff', 10, {}, { 'io.mindroom.tool_trace': { version: 2, events: [call] } })
+    )!;
+    render(<SilentRunBreak runs={[audit]} />);
+    const pill = screen.getByRole('button', { name: /Checked once/ });
+    fireEvent.click(pill);
+    const step = screen.getByText('Continued in background').closest('[data-live-step]');
+    expect(step?.getAttribute('data-live-step')).toBe('handedOff');
+    expect(step?.querySelector('button, [data-live-step-elapsed]')).toBeNull();
+    expect(pill.textContent).not.toMatch(/tool errors?/);
   });
 
   it('shows the truncation notice when only the tool trace was truncated', () => {

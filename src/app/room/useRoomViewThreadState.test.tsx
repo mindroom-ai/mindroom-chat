@@ -986,6 +986,10 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       locationState: historyStack.destinationVisitState('room', 'return'),
     });
 
+    expect(current().getKeepDestination()).toEqual({
+      roomId: '!source:example.org',
+      threadId: '$draftThread',
+    });
     act(() => current().handleExitThread());
     expect(back).toHaveBeenCalledTimes(1);
 

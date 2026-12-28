@@ -4,6 +4,7 @@ import {
   serializeThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isStoredThreadFilterState } from '../../event-store/threads/threadFilterSerialization';
 
 const STORAGE_KEY_PREFIX = 'mindroom.roomThreadFilter';
 
@@ -33,7 +34,12 @@ const readStoredFilter = (storageKey: string): ThreadFilterState | null => {
   const raw = getStorage()?.getItem(storageKey);
   if (!raw) return null;
   try {
-    return deserializeThreadFilterState(JSON.parse(raw));
+    const value: unknown = JSON.parse(raw);
+    const state = deserializeThreadFilterState(value);
+    // Only local storage distinguishes explicit Any time from an unset default.
+    return !state.time && isStoredThreadFilterState(value) && value.time === null
+      ? { ...state, time: undefined }
+      : state;
   } catch {
     return null;
   }
@@ -47,7 +53,9 @@ const writeStoredFilter = (storageKey: string, state: ThreadFilterState | null):
     if (!state) {
       storage.removeItem(storageKey);
     } else {
-      storage.setItem(storageKey, JSON.stringify(serializeThreadFilterState(state)));
+      const serialized = serializeThreadFilterState(state);
+      const time = serialized.time ?? (Object.hasOwn(state, 'time') ? null : undefined);
+      storage.setItem(storageKey, JSON.stringify({ ...serialized, time }));
     }
   } catch {
     // Storage full or blocked: the filter still applies for this session.

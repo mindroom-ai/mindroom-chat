@@ -7,14 +7,23 @@ import {
   KnownMembership,
   MatrixEvent,
   MatrixEventEvent,
+  type MatrixClient,
   Room,
   RoomEvent,
 } from 'matrix-js-sdk';
+import { getDefaultStore } from 'jotai';
 import { useLayoutEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getEventAttachmentOwner } from '../matrix/protocol/eventAttachments';
 import { describeAttachment } from '../messages/viewers/attachmentDock';
+import {
+  conversationKey,
+  conversationPanelsAtom,
+  useBindConversationPanels,
+  useConversationPanel,
+} from '../navigation/conversationPanels';
 import { MAX_DOCKED_TABS, useAttachmentTabs } from './useAttachmentTabs';
+import { forgetAccountState } from '../shell/accountState';
 
 const userId = '@reader:example.org';
 const client = createClient({ baseUrl: 'https://example.org', userId });
@@ -30,15 +39,32 @@ const file = (room: Room, n: number) =>
     `fixture${n}.html`
   );
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  getDefaultStore().set(conversationPanelsAtom, {});
+});
 
-it('resets before the first commit to another room or account, with no state on return', () => {
+function useFixtureTabs(mx: MatrixClient, room: Room) {
+  useLayoutEffect(() => {
+    const events: (RoomEvent.Redaction | RoomEvent.MyMembership)[] = [
+      RoomEvent.Redaction,
+      RoomEvent.MyMembership,
+    ];
+    mx.reEmitter.reEmit(room, events);
+    return () => mx.reEmitter.stopReEmitting(room, events);
+  }, [mx, room]);
+  useBindConversationPanels(mx);
+  const [panel, update] = useConversationPanel(mx.getSafeUserId(), conversationKey(room.roomId));
+  return useAttachmentTabs(room, panel, update);
+}
+
+it('keeps tabs on room return, closes the popout, and starts the next account without tabs', () => {
   const alpha = createRoom('alpha');
   const beta = createRoom('beta');
   const commits: string[][] = [];
   const { result, rerender } = renderHook(
-    ({ room, account }) => {
-      const dock = useAttachmentTabs(client, account, room);
+    ({ room, mx }) => {
+      const dock = useFixtureTabs(mx, room);
       useLayoutEffect(() => {
         commits.push([
           ...(dock.poppedOut ? [dock.poppedOut.descriptor.name] : []),
@@ -47,7 +73,7 @@ it('resets before the first commit to another room or account, with no state on 
       });
       return dock;
     },
-    { initialProps: { room: alpha, account: userId } }
+    { initialProps: { room: alpha, mx: client } }
   );
   act(() => {
     result.current.dock(file(alpha, 1));
@@ -56,19 +82,25 @@ it('resets before the first commit to another room or account, with no state on 
   });
   expect(commits.at(-1)).toEqual(['fixture2.html', 'fixture1.html']);
   commits.length = 0;
-  rerender({ room: beta, account: userId });
+  rerender({ room: beta, mx: client });
   expect(commits).toEqual([[]]);
-  rerender({ room: alpha, account: userId });
-  expect(result.current.tabs).toEqual([]);
-  act(() => result.current.dock(file(alpha, 3)));
+  rerender({ room: alpha, mx: client });
+  expect(result.current.tabs.map(({ descriptor }) => descriptor.name)).toEqual(['fixture1.html']);
+  expect(result.current.poppedOut).toBeUndefined();
+
+  const otherUser = '@other:example.org';
+  const otherClient = createClient({ baseUrl: 'https://example.org', userId: otherUser });
   commits.length = 0;
-  rerender({ room: alpha, account: '@other:example.org' });
+  act(() => {
+    forgetAccountState(getDefaultStore());
+    rerender({ room: new Room(alpha.roomId, otherClient, otherUser), mx: otherClient });
+  });
   expect(commits).toEqual([[]]);
 });
 
 it('deduplicates and updates the mode; the 13th dock evicts the least recently used inactive tab', () => {
   const room = createRoom('test');
-  const { result } = renderHook(() => useAttachmentTabs(client, userId, room));
+  const { result } = renderHook(() => useFixtureTabs(client, room));
   const files = Array.from({ length: MAX_DOCKED_TABS }, (_, index) => file(room, index));
   const [first, second, third] = [file(room, 0), file(room, 1), file(room, 2)];
   const extra = file(room, MAX_DOCKED_TABS);
@@ -89,7 +121,7 @@ it('deduplicates and updates the mode; the 13th dock evicts the least recently u
 it('preserves mode through pop-out and re-dock, and evicts redacted or left-room attachments', () => {
   const room = createRoom('test');
   room.updateMyMembership(KnownMembership.Join);
-  const { result, unmount } = renderHook(() => useAttachmentTabs(client, userId, room));
+  const { result, unmount } = renderHook(() => useFixtureTabs(client, room));
   const first = file(room, 1);
   const second = file(room, 2);
   act(() => {
@@ -119,6 +151,12 @@ it('preserves mode through pop-out and re-dock, and evicts redacted or left-room
   expect(result.current.poppedOut).toBeUndefined();
   redact('$file1');
   expect(result.current.tabs).toEqual([]);
+  // The canvas panel relies on this listener for deletions of another copy of its request.
+  const key = conversationKey(room.roomId, '$thread');
+  const event = new MatrixEvent({ event_id: '$canvas' });
+  act(() => getDefaultStore().set(conversationPanelsAtom, { [key]: { kind: 'canvas', event } }));
+  redact('$canvas');
+  expect(getDefaultStore().get(conversationPanelsAtom)[key]).toBeNull();
   act(() => {
     result.current.dock(second);
     room.updateMyMembership(KnownMembership.Leave);
@@ -150,7 +188,7 @@ it.each([
   await room.addLiveEvents([message], { addToState: false });
   const beforeRedaction = vi.fn();
   room.on(MatrixEventEvent.BeforeRedaction, beforeRedaction);
-  const { result } = renderHook(() => useAttachmentTabs(mx, userId, room));
+  const { result } = renderHook(() => useFixtureTabs(mx, room));
   act(() => {
     result.current.dock(descriptor);
     if (popOut) result.current.popOutActive();
@@ -202,7 +240,7 @@ it('evicts attachments of cached replies on the SDK client announcement when no 
     ],
     { addToState: false }
   );
-  const { result, unmount } = renderHook(() => useAttachmentTabs(mx, userId, room));
+  const { result, unmount } = renderHook(() => useFixtureTabs(mx, room));
   act(() => {
     result.current.dock(kept);
     result.current.dock(first);
@@ -284,7 +322,7 @@ it.each([
     'html',
     'edited.html'
   );
-  const { result } = renderHook(() => useAttachmentTabs(client, userId, room));
+  const { result } = renderHook(() => useFixtureTabs(client, room));
   act(() => {
     result.current.dock(original);
     result.current.dock(edited);

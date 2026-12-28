@@ -249,9 +249,7 @@ export function HomeRoomsPane({
                         onCategoryClick={onCategoryClick}
                         onReorder={onReorder}
                         roomPath={getHomeRoomPath}
-                        showOverview
                         quietUnread
-                        pinMode="toggle"
                       />
                     ))}
                 </NavCategory>

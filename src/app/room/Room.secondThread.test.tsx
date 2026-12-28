@@ -8,6 +8,8 @@ import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
+import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
+import { putSession } from '../matrix/session/sessions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
@@ -77,6 +79,7 @@ const { mx, room, state } = vi.hoisted(() => {
     mx: {
       getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
+      getHomeserverUrl: () => 'https://matrix.example.org',
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
       on: () => undefined,
@@ -338,6 +341,7 @@ vi.mock('../plugins/pluginEntries', () => ({
           {
             id: 'threads',
             label: 'Board',
+            remember: true,
             Component: () => (
               <>
                 <CompactCard rootId="$c" label="Board thread" />
@@ -471,6 +475,7 @@ afterEach(() => {
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
   store.set(pendingRoomDestinationAtom, undefined);
+  store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
   store.set(conversationBehindPanelAtom, false);
@@ -502,6 +507,165 @@ describe('the second thread beside the open one', () => {
       isPeopleDrawer: false,
       membersBesideNarrowRoom: false,
     });
+  });
+
+  it.each([
+    ['closes the timeline’s remembered panel when keeping a thread beside it', false],
+    ['leaves the timeline’s remembered panel alone when keeping from an overview', true],
+  ] as const)('%s', async (_, overview) => {
+    const userId = mx.getUserId();
+    putSession({
+      baseUrl: 'https://example.org',
+      userId,
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    const remembered = `mindroom.plugin:${encodeURIComponent(userId)}/:side-panel/conversations`;
+    const timeline = conversationKey(room.roomId);
+    await renderRoom();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    const timelinePanel = () => getDefaultStore().get(conversationPanelsAtom)[timeline];
+    const originalPanel = timelinePanel();
+    const saved = localStorage.getItem(remembered);
+    expect(originalPanel).toMatchObject({ kind: 'plugin', id: 'test-board/threads' });
+    expect(JSON.parse(saved ?? '[]')).toEqual([[timeline, { id: 'test-board/threads' }]]);
+
+    if (overview)
+      state.origin = withRoomThreadExitTargetState(undefined, {
+        roomId: room.roomId,
+        threadId: '$a',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
+    state.thread = '$a';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBeUndefined();
+    const exit = vi.fn(() => {
+      state.thread = undefined;
+      if (overview) state.pathname = '/threads/';
+    });
+    await act(async () =>
+      state.view?.onKeepThread?.(exit, overview ? {} : { roomId: room.roomId })
+    );
+    expect(exit).toHaveBeenCalledOnce();
+    if (overview) {
+      expect(timelinePanel()).toBe(originalPanel);
+      expect(localStorage.getItem(remembered)).toBe(saved);
+      return;
+    }
+    await rerenderRoom?.();
+
+    expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(timelinePanel()).toBeNull();
+    expect(localStorage.getItem(remembered)).toBeNull();
+  });
+
+  it('closes the source thread’s panel, not the timeline’s, when keeping a shared-link thread', async () => {
+    const userId = mx.getUserId();
+    putSession({
+      baseUrl: 'https://example.org',
+      userId,
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    const remembered = `mindroom.plugin:${encodeURIComponent(userId)}/:side-panel/conversations`;
+    const timeline = conversationKey(room.roomId);
+    const source = conversationKey(room.roomId, '$a');
+    const records = () => getDefaultStore().get(conversationPanelsAtom);
+    await renderRoom();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    const timelinePanel = records()[timeline];
+    state.thread = '$a';
+    await rerenderRoom?.();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+
+    state.thread = '$b';
+    state.origin = destinationVisitState('room', 'return');
+    await rerenderRoom?.();
+    const back = () => {
+      state.thread = '$a';
+      state.origin = undefined;
+    };
+    await act(async () =>
+      state.view?.onKeepThread?.(back, { roomId: room.roomId, threadId: '$a' })
+    );
+    await rerenderRoom?.();
+
+    expect(state.view?.threadId).toBe('$a');
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(records()[source]).toBeNull();
+    expect(records()[timeline]).toBe(timelinePanel);
+    expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual([
+      [timeline, { id: 'test-board/threads' }],
+    ]);
+  });
+
+  it('leaves another room’s panel alone when keeping a thread its shared link opened', async () => {
+    const elsewhere = conversationKey('!elsewhere:example.org', '$a');
+    const theirs = { kind: 'plugin', id: 'test-board/threads' } as const;
+    getDefaultStore().set(conversationPanelsAtom, { [elsewhere]: theirs });
+    await renderRoom();
+    state.thread = '$b';
+    await rerenderRoom?.();
+    const exit = vi.fn();
+    await act(async () =>
+      state.view?.onKeepThread?.(exit, { roomId: '!elsewhere:example.org', threadId: '$a' })
+    );
+    expect(exit).toHaveBeenCalledOnce();
+    expect(getDefaultStore().get(conversationPanelsAtom)[elsewhere]).toBe(theirs);
+  });
+
+  it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
+    putSession({
+      baseUrl: 'https://example.org',
+      userId: mx.getUserId(),
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    const remembered = `mindroom.plugin:${encodeURIComponent(mx.getUserId())}/:side-panel/conversations`;
+    await renderRoom('$c');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(localStorage.getItem(remembered)).not.toBeNull();
+    state.thread = '$a';
+    await rerenderRoom?.();
+    await openBeside('$c');
+    expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+
+    expect(state.view?.onSwapThreads).toBeTypeOf('function');
+    await act(async () => state.view?.onSwapThreads?.());
+    expect(state.navigateRoomThread).toHaveBeenCalledWith(
+      room.roomId,
+      '$c',
+      undefined,
+      expect.anything()
+    );
+    state.thread = '$c';
+    await rerenderRoom?.();
+    expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(localStorage.getItem(remembered)).toBeNull();
+  });
+
+  it('keeps a returning conversation panel ahead of the second column on ordinary navigation', async () => {
+    await renderRoom('$c');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    state.thread = '$a';
+    await rerenderRoom?.();
+    await openBeside('$b');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+
+    state.thread = '$c';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(panel()).toBeNull();
+    state.thread = '$a';
+    await rerenderRoom?.();
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
 
   it('shows the inherited pick over default Members without widening room-card actions', async () => {
@@ -720,7 +884,7 @@ describe('the second thread beside the open one', () => {
         state.view?.onKeepThread?.(() => {
           state.pathname = '/threads/';
           state.thread = undefined;
-        });
+        }, {});
         rerender(ui());
       });
       expect(screen.getByText('All Threads')).toBeTruthy();

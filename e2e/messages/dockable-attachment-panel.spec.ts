@@ -59,7 +59,7 @@ async function openAttachmentRoom(
 
 test.use({ viewport: { width: 1500, height: 900 } });
 
-test('opens files in modals by default and docks independent, room-scoped tabs on request', async ({
+test('opens files in modals by default and docks independent, conversation-scoped tabs on request', async ({
   page,
 }) => {
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
@@ -238,7 +238,7 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
   await expect(panel).toHaveCount(0);
   await page.getByRole('link', { name: 'Example attachment room', exact: true }).click();
   await expect(open(MD)).toBeVisible();
-  await expect(panel).toHaveCount(0);
+  await expect(tab(MD)).toBeVisible();
 });
 
 test('previews structured files and keeps the data table usable when docked, zoomed, and RTL', async ({

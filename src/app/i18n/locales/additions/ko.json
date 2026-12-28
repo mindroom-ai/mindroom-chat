@@ -944,6 +944,7 @@
       "newSubspace": "새 하위 스페이스",
       "addExistingSubspace": "기존 하위 스페이스 추가",
       "addToSpace": "{{name}}에 추가",
+      "addToSpaceMenu": "스페이스에 추가",
       "subspaceOptions": "{{name}} 옵션"
     },
     "calls": {
@@ -2503,6 +2504,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "백그라운드에서 계속됨",
       "resumed": "재개됨",
       "jobAge": "작업 경과",
       "turnElapsed": "이번 차례",

@@ -29,6 +29,7 @@ export function ThreadInfoPopover({
   threadCount,
   totalThreadCount,
   countPending,
+  hideCountTotal,
   staleCleanup,
 }: {
   statusCounts?: StatusCounts;
@@ -38,12 +39,13 @@ export function ThreadInfoPopover({
   totalThreadCount: number;
   /** Cross-room catalogue; keep its count slot the same width before and after restore. */
   countPending?: boolean | undefined;
+  hideCountTotal?: boolean;
   staleCleanup?: StaleCleanupAction | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const digits = (count: number) => localDigits(String(count), i18n.language);
   const tagEntries = tagCounts ? Object.entries(tagCounts).sort((a, b) => b[1] - a[1]) : [];
-  const isFiltered = threadCount !== totalThreadCount;
+  const showTotal = !hideCountTotal && threadCount !== totalThreadCount;
   const loading = t('sharedUi.threadsView.loadingThreads');
   const reserve =
     countPending === undefined
@@ -86,9 +88,9 @@ export function ThreadInfoPopover({
         ) : (
           <>
             <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
-              {isFiltered
+              {showTotal
                 ? t('thread.stats.showing', { shown: threadCount, total: totalThreadCount })
-                : t('thread.stats.threadCount', { count: totalThreadCount })}
+                : t('thread.stats.threadCount', { count: threadCount })}
             </Text>
             {statusCounts &&
               (Object.keys(STATUS_LABEL_KEYS) as ThreadFilterKey[]).map((key) => (

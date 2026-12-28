@@ -50,6 +50,8 @@ import { popOutPx } from '../test/popOutPlacement';
 import { useBindMDirectAtom } from '../app/matrix/state/mDirectList';
 import { roomToParentsAtom, useBindRoomToParentsAtom } from '../app/matrix/state/roomToParents';
 import { UserRoomProfileRenderer } from '../app/members/profile/UserRoomProfileRenderer';
+import { ScreenSize, ScreenSizeProvider } from '../app/lib/hooks/useScreenSize';
+import { conversationKey, conversationPanelsAtom } from '../app/navigation/conversationPanels';
 import { pendingRoomDestinationAtom } from '../app/navigation/destinationContext';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -226,6 +228,7 @@ describe('useRoomNavigate', () => {
     expect(result.current.location.pathname).toBe('/home/%23lobby%3Aexample.org');
     expect(store.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM,
+      threadId: null,
       id: 'example/notes',
       request: { note: 2 },
     });
@@ -246,6 +249,29 @@ describe('useRoomNavigate', () => {
     act(() => result.current.navigateRoom(ROOM, { sidePanel }));
     act(() => result.current.navigateRoomThread(ROOM, THREAD));
     expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  });
+
+  it('closes the panel of the room it opens on a phone, but not at an event a thread may hold', () => {
+    const store = createStore();
+    const timeline = conversationKey(ROOM);
+    const panel = { kind: 'plugin', id: 'example/notes' } as const;
+    store.set(conversationPanelsAtom, { [timeline]: panel });
+    const signedIn = { ...client, getUserId: () => '@alice:example.org' } as MatrixClient;
+    const { result } = renderHook(() => useRoomNavigate(), {
+      wrapper: ({ children }) => (
+        <StoreProvider store={store}>
+          <MatrixClientProvider value={signedIn}>
+            <ScreenSizeProvider value={ScreenSize.Mobile}>
+              <MemoryRouter>{children}</MemoryRouter>
+            </ScreenSizeProvider>
+          </MatrixClientProvider>
+        </StoreProvider>
+      ),
+    });
+    act(() => result.current.navigateRoom(ROOM, { eventId: '$reply:example.org' }));
+    expect(store.get(conversationPanelsAtom)[timeline]).toBe(panel);
+    act(() => result.current.navigateRoom(ROOM));
+    expect(store.get(conversationPanelsAtom)[timeline]).toBeNull();
   });
 
   it('opens a room, and a thread in it', () => {

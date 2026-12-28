@@ -80,6 +80,7 @@ import {
 import { phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
+import type { ViewedPlace } from '../navigation/viewedPlace';
 import { useRoomViewThreadState, type LiveRoomPeekFocus } from './useRoomViewThreadState';
 import { ThreadView } from './ThreadView';
 import { ComposerNotice, ConversationLayout } from './ConversationLayout';
@@ -101,7 +102,12 @@ const PAGE_ROW_STYLE: CSSProperties = { ...PAGE_STYLE, flexDirection: 'row' };
 
 export type RoomViewProps = Omit<
   RoomViewHeaderProps,
-  'threadId' | 'threadFilterState' | 'passive' | 'openPoll' | 'onDismissFilterBarReveal'
+  | 'threadId'
+  | 'linkRoomName'
+  | 'threadFilterState'
+  | 'passive'
+  | 'openPoll'
+  | 'onDismissFilterBarReveal'
 > & {
   room: Room;
   isAgentDm?: boolean;
@@ -123,9 +129,8 @@ export type RoomViewProps = Omit<
   /** Whether the app's Back put that entry in a thread's place (`RETURN_TO_ROOM_STATE`). */
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
-  onKeepThread?: (exit: () => void) => void;
+  onKeepThread?: (exit: () => void, destination: ViewedPlace) => void;
   hasKeptThread?: boolean;
-  hasPluginPanel?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
   onSwapThreads?: () => void;
@@ -158,7 +163,6 @@ export function RoomView(props: RoomViewProps) {
     onThreadLoadError,
     onKeepThread,
     hasKeptThread,
-    hasPluginPanel,
     keepThreadOverview,
     allowKeepDrag,
     onSwapThreads,
@@ -324,7 +328,6 @@ export function RoomView(props: RoomViewProps) {
     forkAt,
     eventId,
     hasMindroomAgents,
-    hasPluginPanel,
     preserveOverviewOnOpen: !phone && !!keepThreadOverview,
     viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
@@ -635,7 +638,9 @@ export function RoomView(props: RoomViewProps) {
   // An explicit exit can still lead to an overview that does not support kept threads.
   const canKeep =
     canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
-  const currentKeep = useLatestRef(canKeep ? () => onKeepThread(exitThreadColumn) : undefined);
+  const currentKeep = useLatestRef(
+    canKeep ? () => onKeepThread(exitThreadColumn, threadState.getKeepDestination()) : undefined
+  );
   const keepThread = useCallback(() => currentKeep.current?.(), [currentKeep]);
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(
@@ -691,6 +696,7 @@ export function RoomView(props: RoomViewProps) {
         <RoomViewHeader
           hasMindroomAgents={hasMindroomAgents}
           threadId={renderedThreadId}
+          linkRoomName={columnFills && !isForkDraft}
           passive={peekingForwardOnly}
           threadFilterState={threadFilterState}
           openPoll={columnFills ? openPoll : undefined}
@@ -706,6 +712,7 @@ export function RoomView(props: RoomViewProps) {
     [
       columnFills,
       hasMindroomAgents,
+      isForkDraft,
       meetingCapture,
       openPoll,
       stableHeaderProps,

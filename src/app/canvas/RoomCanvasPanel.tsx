@@ -166,19 +166,12 @@ export function RoomCanvasPanel({ event, ...props }: RoomCanvasPanelProps) {
         return !shown || isEventOrderedAfter(candidate, shown) ? replaced : current;
       });
     };
-    // A deletion can also land on another copy; the deleted copy no longer reads as a canvas.
-    const followDeletion = (deleted: MatrixEvent) => {
-      if (deleted.getId() !== eventId) return;
-      queueMicrotask(() => {
-        setRequest(deleted);
-        refresh();
-      });
-    };
     mx.on(MatrixEventEvent.Replaced, followCopy);
-    room.on(MatrixEventEvent.BeforeRedaction, followDeletion);
+    // An edit can land on another copy while the panel is hidden.
+    const live = eventId && room.findEventById(eventId);
+    if (live) followCopy(live);
     return () => {
       mx.off(MatrixEventEvent.Replaced, followCopy);
-      room.off(MatrixEventEvent.BeforeRedaction, followDeletion);
     };
   }, [mx, room, event]);
   useEffect(() => {
