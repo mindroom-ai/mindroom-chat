@@ -8,7 +8,7 @@ type Store = ReturnType<typeof useStore>;
  * The room whose Sub-agents side panel is open, and the conversation it was opened for (a thread
  * root's ID, or `null` the room's own timeline), when it was opened for a run's, with the run
  * it then shows. Every opening is a new value, so the room hears one for a panel that already
- * shows (folded, it unfolds).
+ * shows (folded, it unfolds). `mode` is how the room closes its other panels, `local` without one.
  */
 export const subagentsPanelAtom = atom<
   { roomId: string; threadId?: string | null; run?: string; mode?: PanelMode } | undefined

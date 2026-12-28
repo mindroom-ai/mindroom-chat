@@ -952,9 +952,10 @@ function RoomContent() {
       }),
     [request, roomId, store]
   );
-  // Every opening of these two panels, by a button, a link or a job, sets its atom and is handled
-  // here, so this subscribes before useRoomDestinations opens a waiting destination. A job of another
-  // conversation (the room's jobs bar lists every thread's) shows that one, so the panel lists its run.
+  // Every opening of these two panels here, by a button, a link or a job, sets its atom and is
+  // handled once, so this subscribes before useRoomDestinations opens a waiting destination. A job
+  // of another conversation (the room's jobs bar lists every thread's) also shows that one, except
+  // in the Classic view.
   const shownConversation = useLatestRef({ threadId, classic: viewMode === 'classic' });
   useEffect(() => {
     const bind = (

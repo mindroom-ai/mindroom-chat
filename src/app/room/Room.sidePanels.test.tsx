@@ -473,7 +473,7 @@ const open = async (panel: CorePanel) => {
   } else if (panel === 'transcript') {
     await act(async () => openTranscriptPanel(store, room.roomId));
   } else if (panel === 'subagents') {
-    // A sub-agent job's row in the jobs bar opens it so; the header's toggle by the room's rule.
+    // A sub-agent job's row in the jobs bar and the header's toggle both open it so.
     await act(async () => openSubagentsPanel(store, room.roomId));
   } else {
     await agentRequest('open_panel', { panel: 'members' });
