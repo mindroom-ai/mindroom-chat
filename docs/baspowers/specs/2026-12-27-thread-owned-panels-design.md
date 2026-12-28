@@ -16,66 +16,83 @@ Four panels show one specific thing, and each keeps it by a different rule today
 
 - A panel that shows one specific thing (plugin panel, workflow run, attachments, canvas) belongs to the conversation it opened in: a thread, or the room's own timeline.
 - It hides when the reader leaves that conversation and shows again on return, also from another room or section of the app.
-- A panel about wherever the reader is (Sub-agents, Members) stays open and follows; a conversation's own panel shows ahead of it without closing it.
-- Computer still closes on a thread switch, and the call and its transcript stay with the room, ahead of the conversation's own panels.
+- A conversation has at most one of the four open, because opening one already closes the others.
+- Sub-agents and Members stay open and follow the reader.
+- Opening one of the four still closes Sub-agents and Members, as today; one that returns with its conversation shows ahead of them and leaves them open behind it.
+- Computer still closes on a thread switch, and the call and its transcript stay with the room, ahead of the conversation's own panel.
 - Opening a linked thread from the pull request panel keeps that pull request open in the linked thread too.
-- A panel opened from the second column belongs to the main conversation, beside which it shows.
 
 ## Design
 
 ### One record
 
-A new atom holds, by conversation, what each of the four has open: `Record<conversation, { plugin?, workflow?, attachments?, canvas? }>`.
+`src/app/navigation/conversationPanels.ts` holds one atom, `Record<conversation, ConversationPanel | null>`.
 A conversation is the room ID with the canonical thread root, or with nothing for the room's timeline.
-`useConversationPanel(conversation, kind)` returns the value and a setter bound to that conversation, so a late update reaches its own conversation and no other.
-The four existing hooks keep their interfaces and swap only where they hold state.
+`ConversationPanel` is a union on `kind`: `plugin`, `workflow`, `attachments` or `canvas`.
+`null` means closed here in this session, so a remembered panel does not come back by itself.
+`useConversationPanel(conversation)` returns the value and a setter bound to that conversation.
 The atom is account state and resets with the account.
+
+### Order
+
+`computer`, `call`, `transcript`, then the four, then `subagents`, `members`, `thread`.
+Canvas moves behind the call, and Sub-agents behind the four.
+
+### Layout and the panel slot
+
+A `RoomPanel` may name the scope its layout is kept by; the four name their conversation, the others keep the room.
+The slot key of the four includes the conversation, so one thread's mounted component never serves another.
+A panel left behind by a conversation change goes at once, without its exit motion, so it never covers the next conversation.
+Plugin callbacks (`open`, `close`, `showsRequest`, the frame) act only while their conversation shows.
+
+### Openings that name another conversation
+
+There is one handoff, `pendingRoomDestinationAtom`, and it now also carries Workflow and Sub-agents openings.
+A request waits until its conversation shows, then goes through the usual one-panel rule there, so the conversation being left keeps its panel.
+The room navigates for Workflow and Sub-agents requests; a `sidePanel` navigation has already done so.
+Classic lists every thread's runs in the room's timeline, so those two open there without navigating.
+A conversation change that leads elsewhere drops the request.
 
 ### Identity
 
 The routed ID may be a reply, and a new thread's root starts as a local echo.
-When the canonical root changes within one visit (same room and same routed address, or an echo that got its real ID), the record moves to the new root unless that root already has one.
-
-### Explicit openings
-
-An opening that names another conversation waits until that conversation shows, then goes through the usual one-panel rule there.
-So the source conversation keeps its own panel, and a leaving phone page cannot take the request.
-A request whose conversation never shows is dropped by the next navigation elsewhere.
-
-### Layout
-
-Filled and folded are kept by conversation for the four panels, and by room for the others, as today.
+When the canonical ID becomes known, the record moves to it unless that conversation already has one.
 
 ### Persistence
 
 Only a plugin panel with `remember: true` survives a reload, now by conversation.
 The app keeps one capped, most-recent-first list for the account, because panels are now normally left open.
 Entries written by room are not read: they do not say which thread they came from.
+A panel opened by an agent or a link is never written there.
 Attachments, workflow runs and canvases stay in memory; attachment descriptors can hold decryption keys.
 
 ### Eviction
 
 Redacting an attachment's event, or its revision, removes its tabs in every conversation, shown or hidden.
 Leaving a room, or being removed from it, clears every record of that room.
+The popped-out attachment viewer closes when its conversation goes, so no dialog greets the reader on return.
 
-### Unsaved answers
+### Plugin API
 
-A free-text answer typed in the workflow panel survives a thread switch today, so its draft must survive the panel hiding.
+`openBesideThread` no longer replaces the request of a panel its thread already shows, because that panel is now the reader's own choice for the thread.
+`opensOverMembers` now only lets `openBesideThread` take the place of the members list.
 
 ## Matching plugin change
 
 The pull request plugin passes `sidePanel` in the navigation for linked threads and for the chips on thread cards, instead of navigating and then calling `open`.
-Chat then bumps its pinned plugin commit.
+Chat then bumps its pinned plugin commit in the same pull request.
 
 ## Out of scope
 
 - Restoring workflow, attachment or canvas panels after a reload.
+- Keeping filled or folded across sections of the app, which is lost today too.
 - Any change to Computer, calls, or the second column.
 
 ## Proof
 
-- A failing test first: a plugin panel opened in thread A must not show in thread B, and must return in A.
-- The same journey for each of the four panels, with a room switch in between.
+- A failing test first: each of the four panels shows only in the conversation it opened in, and again on return, across a thread switch and a room switch.
+- A job of another thread opens there and leaves the panel of the thread being left.
+- A `sidePanel` navigation in the same room opens in the target thread only.
 - Redaction and leaving the room while the attachment's thread is hidden.
 - A reply address and a new thread's first message resolving to their root with a panel open.
 - A live check in the real app with a second thread, a linked thread, a reload and a phone-sized window.
