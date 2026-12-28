@@ -3,7 +3,6 @@ import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
-import type { AttachmentMode } from '../messages/viewers/attachmentDock';
 import {
   documentIsRightToLeft,
   ownDirectionLine,
@@ -13,7 +12,7 @@ import { IconTooltip } from '../ui/IconTooltip';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { usePanelPresence } from '../ui/panels/panelPresence';
 import * as css from './AttachmentSidePanel.css';
-import type { DockedTab } from '../navigation/attachmentTabs';
+import type { AttachmentMode, DockedTab } from '../navigation/attachmentTabs';
 
 type Props = {
   tabs: readonly DockedTab[];

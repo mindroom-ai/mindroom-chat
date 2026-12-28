@@ -18,7 +18,7 @@ import { removeTabs, type AttachmentTabsState, type DockedTab } from './attachme
 type Store = ReturnType<typeof useStore>;
 export type ConversationPanel = { layout?: PanelLayout } & (
   | { kind: 'plugin'; id: string; request?: unknown; presented?: boolean }
-  | { kind: 'workflow'; run: string; threadId?: string | null }
+  | { kind: 'workflow'; run: string; threadId: string | null }
   | ({ kind: 'attachments' } & AttachmentTabsState)
   | { kind: 'canvas'; event: MatrixEvent }
 );
@@ -39,7 +39,13 @@ export const conversationRoomId = (key: string) => key.slice(0, key.indexOf('\n'
 export function useConversationPanel(userId: string, key: string, routed = key) {
   const store = useStore();
   const panel = useAtomValue(
-    useMemo(() => selectAtom(conversationPanelsAtom, (all) => at(all, key, routed)), [key, routed])
+    useMemo(
+      () =>
+        selectAtom(conversationPanelsAtom, (all) =>
+          all[routed] === undefined ? all[key] : all[routed]
+        ),
+      [key, routed]
+    )
   );
   const update = useCallback<UpdateConversationPanel>(
     (next) => {
@@ -54,9 +60,6 @@ export function useConversationPanel(userId: string, key: string, routed = key) 
   );
   return [panel, update] as const;
 }
-
-const at = (all: ReturnType<typeof conversationPanelsAtom.read>, key: string, routed: string) =>
-  all[routed] === undefined ? all[key] : all[routed];
 
 export function moveConversationPanel(store: Store, userId: string, from: string, to: string) {
   if (from === to) return;
@@ -84,15 +87,16 @@ export function evictAttachments(store: Store, roomId: string, eventId: string) 
       owner?.roomId === roomId && (owner.eventId === eventId || owner.revisionId === eventId);
     for (const [key, panel] of Object.entries(all)) {
       if (panel?.kind !== 'attachments') continue;
-      const tabs = removeTabs(panel, matches);
+      const remaining = removeTabs(panel, matches);
       const poppedOut = panel.poppedOut && !matches(panel.poppedOut) ? panel.poppedOut : undefined;
-      if (tabs !== panel || poppedOut !== panel.poppedOut) {
-        const remaining =
-          poppedOut || tabs.tabs.length
-            ? { ...panel, ...tabs, kind: 'attachments' as const, poppedOut }
-            : null;
-        next = { ...next, [key]: remaining };
-      }
+      if (remaining !== panel || poppedOut !== panel.poppedOut)
+        next = {
+          ...next,
+          [key]:
+            poppedOut || remaining.tabs.length
+              ? { ...panel, tabs: remaining.tabs, poppedOut }
+              : null,
+        };
     }
     return next;
   });
@@ -113,9 +117,10 @@ export function useBindConversationPanels(client: MatrixClient) {
     };
     const onMembership = (room: Room, membership: Membership) => {
       if (matchesEnum(membership, KnownMembership.Join)) return;
-      const prefix = conversationKey(room.roomId);
       store.set(conversationPanelsAtom, (all) =>
-        Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(prefix)))
+        Object.fromEntries(
+          Object.entries(all).filter(([key]) => conversationRoomId(key) !== room.roomId)
+        )
       );
     };
     const onEcho = (event: MatrixEvent, room: Room, oldId?: string) => {

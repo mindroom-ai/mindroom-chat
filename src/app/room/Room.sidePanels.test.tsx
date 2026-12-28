@@ -273,11 +273,19 @@ function RetainedGraph({ roomId, run }: { roomId: string; run: string }) {
   return <p>{graph ? `Graph with ${graph.nodes.length} nodes` : 'No workflow graph'}</p>;
 }
 vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
-  WorkflowPanelPart: ({ run, room }: { room: { roomId: string }; run: string }) =>
+  WorkflowPanelPart: ({
+    run,
+    room,
+    threadId,
+  }: {
+    room: { roomId: string };
+    run: string;
+    threadId: string | null;
+  }) =>
     run === workflowFrames[0]?.run ? (
       <RetainedGraph roomId={room.roomId} run={run} />
     ) : (
-      <p>Graph of {run}</p>
+      <p data-thread-id={JSON.stringify(threadId)}>Graph of {run}</p>
     ),
 }));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
@@ -1278,6 +1286,12 @@ describe('the side panels of a room', () => {
       await renderRoom();
       expect(state.view?.shownPanel).toBe(id);
       expect(boardMounted.mock.calls).toEqual(id === 'notes/board' ? [['new']] : []);
+
+      act(() =>
+        store.set(pendingRoomDestinationAtom, { roomId: room.roomId, id: 'missing/panel' })
+      );
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      expect(state.view?.shownPanel).toBe(id);
     }
   );
 
@@ -1345,13 +1359,11 @@ describe('the side panels of a room', () => {
     state.inView = ['panel', 'board', 'missing'].map((panel) => <Card key={panel} panel={panel} />);
   };
   const board = () => screen.queryByRole('region', { name: 'Board' });
-  function PluginDestinationLink({ panel }: { panel: 'board' | 'sketch' }) {
+  function PanelDestinationLink({ path, label }: { path: string; label: string }) {
     const { openHref } = useDestinationNavigator();
     return (
       <OpenDestinationLinkContext value={{ open: openHref }}>
-        <CheckedMessageLink href={`mindroom://ui/room/panel/plugin/notes/${panel}`}>
-          {panel === 'board' ? 'Open Board' : 'Open Sketch'}
-        </CheckedMessageLink>
+        <CheckedMessageLink href={`mindroom://ui/room/panel/${path}`}>{label}</CheckedMessageLink>
       </OpenDestinationLinkContext>
     );
   }
@@ -1441,7 +1453,7 @@ describe('the side panels of a room', () => {
     await showRoom(room.roomId, '$other');
     expect(board()?.textContent).toContain('Board request "my selection"');
 
-    state.inView = <PluginDestinationLink panel="board" />;
+    state.inView = <PanelDestinationLink path="plugin/notes/board" label="Open Board" />;
     await showRoom(room.roomId, '$elsewhere');
     fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
     expect(board()).not.toBeNull();
@@ -1455,16 +1467,16 @@ describe('the side panels of a room', () => {
     expect(board()).toBeNull();
   });
 
-  function JobPanelLink({ panel }: { panel: 'workflow' | 'subagents' }) {
-    const { openHref } = useDestinationNavigator();
-    return (
-      <OpenDestinationLinkContext value={{ open: openHref }}>
-        <CheckedMessageLink href={`mindroom://ui/room/panel/${panel}`}>
-          Open job panel
-        </CheckedMessageLink>
-      </OpenDestinationLinkContext>
+  const openLocalCanvas = (id: string) => {
+    state.loadedEvents.set(
+      id,
+      makeUiEvent(
+        { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
+        { event_id: id }
+      )
     );
-  }
+    state.view?.onCanvasOpen?.(id);
+  };
   const workflowJobs = (
     jobs: ReadonlyArray<{ run: string; thread: string | null }>,
     sender = '@mindroom_helper:example.org'
@@ -1502,15 +1514,8 @@ describe('the side panels of a room', () => {
           openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-local');
         else if (panel === 'subagents')
           openJobPanel(store, 'subagents', room.roomId, '$thread', 'del-local');
-        else if (panel === 'canvas') {
-          const id = '$local-canvas';
-          const event = makeUiEvent(
-            { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
-            { event_id: id }
-          );
-          state.loadedEvents.set(id, event);
-          state.view?.onCanvasOpen?.(id);
-        } else if (panel === 'transcript') openTranscriptPanel(store, room.roomId);
+        else if (panel === 'canvas') openLocalCanvas('$local-canvas');
+        else if (panel === 'transcript') openTranscriptPanel(store, room.roomId);
         else store.set(callPanelRoomAtom, room.roomId);
       });
       expect(state.view?.shownPanel).toBe(panel);
@@ -1584,7 +1589,7 @@ describe('the side panels of a room', () => {
 
   it('reopens Sub-agents through a link without applying local preferences', async () => {
     signIn();
-    state.inView = <JobPanelLink panel="subagents" />;
+    state.inView = <PanelDestinationLink path="subagents" label="Open job panel" />;
     await renderRoom();
     await open('subagents');
     fireEvent.click(screen.getByRole('button', { name: 'Fold Sub-agents to the edge' }));
@@ -1616,7 +1621,7 @@ describe('the side panels of a room', () => {
       }
       state.inView = [
         <Card key="board" panel="board" />,
-        <JobPanelLink key="link" panel="workflow" />,
+        <PanelDestinationLink key="link" path="workflow" label="Open job panel" />,
       ];
       await renderRoom();
       await act(async () => controls.board?.open('kept'));
@@ -1633,7 +1638,7 @@ describe('the side panels of a room', () => {
         workflowJobs([{ run: 'wf-untrusted', thread }], '@not_an_agent:example.org'),
       ];
       fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
-      expect(screen.getByText('Graph of wf-exact')).toBeTruthy();
+      expect(screen.getByText('Graph of wf-exact').dataset.threadId).toBe(JSON.stringify(thread));
       expect(store.get(conversationPanelsAtom)[conversationKey(room.roomId, thread)]).toMatchObject(
         { kind: 'workflow', run: 'wf-exact', threadId: thread }
       );
@@ -1676,16 +1681,14 @@ describe('the side panels of a room', () => {
   });
 
   it('refuses an unrelated or ambiguous linked workflow in the current thread', async () => {
-    state.inView = <JobPanelLink panel="workflow" />;
+    state.inView = <PanelDestinationLink path="workflow" label="Open job panel" />;
     await renderRoom();
     const click = () => fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
 
     state.jobEvents = [workflowJobs([{ run: 'wf-other', thread: '$other' }])];
     click();
     expect(store.get(destinationNoticeAtom)).toBe('unavailable');
-    expect(
-      store.get(conversationPanelsAtom)[conversationKey(room.roomId, '$thread')]
-    ).toBeUndefined();
+    expect(threadPanel()).toBeUndefined();
 
     state.jobEvents = [
       workflowJobs([
@@ -1694,9 +1697,7 @@ describe('the side panels of a room', () => {
       ]),
     ];
     click();
-    expect(
-      store.get(conversationPanelsAtom)[conversationKey(room.roomId, '$thread')]
-    ).toBeUndefined();
+    expect(threadPanel()).toBeUndefined();
     expect(navigateRoomThread).not.toHaveBeenCalled();
   });
 
@@ -1722,25 +1723,25 @@ describe('the side panels of a room', () => {
     );
   const attachments = () => screen.queryByTestId('resizable-attachments-panel');
 
-  it.each(['workflow', 'subagents'] as const)(
+  it.each([
+    ['workflow', 'wf-other'],
+    ['subagents', 'subagent-other'],
+  ] as const)(
     'opens a %s job in its own thread, without taking the source thread panel',
-    async (kind) => {
+    async (kind, run) => {
       withCards();
       const showRoom = await renderRoom();
       await showRoom(room.roomId, '$other');
       await act(async () => controls.panel?.open('target panel'));
       await showRoom(room.roomId, '$thread');
       await act(async () => controls.panel?.open('source panel'));
-      await act(async () => {
-        if (kind === 'workflow') openJobPanel(store, 'workflow', room.roomId, '$other', 'wf-other');
-        else openJobPanel(store, 'subagents', room.roomId, '$other', 'subagent-other');
-      });
+      await act(async () => openJobPanel(store, kind, room.roomId, '$other', run));
       expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
       expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
       await showRoom(room.roomId, '$other');
       expect(state.view?.shownPanel).toBe(kind);
-      if (kind === 'workflow') expect(screen.getByText('Graph of wf-other')).toBeTruthy();
-      else expect(store.get(subagentsPanelAtom)?.run).toBe('subagent-other');
+      if (kind === 'workflow') expect(screen.getByText(`Graph of ${run}`)).toBeTruthy();
+      else expect(store.get(subagentsPanelAtom)?.run).toBe(run);
       await showRoom(room.roomId, '$thread');
       expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
       if (kind === 'subagents') expect(store.get(subagentsPanelAtom)?.roomId).toBe(room.roomId);
@@ -1755,7 +1756,9 @@ describe('the side panels of a room', () => {
       const showRoom = await renderRoom();
       await act(async () => openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-classic'));
       expect(navigateRoomThread).not.toHaveBeenCalled();
-      expect(screen.getByText('Graph of wf-classic')).toBeTruthy();
+      expect(screen.getByText('Graph of wf-classic').dataset.threadId).toBe(
+        JSON.stringify('$thread')
+      );
       await showRoom(room.roomId, '$thread');
       expect(screen.queryByText('Graph of wf-classic')).toBeNull();
       await showRoom(room.roomId, null);
@@ -1841,15 +1844,7 @@ describe('the side panels of a room', () => {
         else if (panel === 'workflow')
           openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-thread');
         else if (panel === 'attachments') getDock()?.dock(attachment(room.roomId));
-        else {
-          const id = '$thread-canvas';
-          const event = makeUiEvent(
-            { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
-            { event_id: id }
-          );
-          state.loadedEvents.set(id, event);
-          state.view?.onCanvasOpen?.(id);
-        }
+        else openLocalCanvas('$thread-canvas');
       });
       const id = panel === 'plugin' ? 'notes/board' : panel;
       expect(state.view?.shownPanel).toBe(id);
@@ -1882,6 +1877,18 @@ describe('the side panels of a room', () => {
     expect(screen.getByRole('tab', { name: 'fixture.txt' }).id).toBe(tabId);
   });
 
+  const resolveReply = () => {
+    state.loadedEvents.set(
+      '$reply',
+      new MatrixEvent({
+        event_id: '$reply',
+        room_id: room.roomId,
+        type: 'm.room.message',
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+      })
+    );
+  };
+
   it.each(['$reply', '~pending-root'])(
     'keeps a panel when %s resolves to its root',
     async (address) => {
@@ -1891,15 +1898,7 @@ describe('the side panels of a room', () => {
       await act(async () => controls.panel?.open('before resolution'));
       const root = '$thread';
       if (address === '$reply') {
-        state.loadedEvents.set(
-          address,
-          new MatrixEvent({
-            event_id: address,
-            room_id: room.roomId,
-            type: 'm.room.message',
-            content: { 'm.relates_to': { rel_type: 'm.thread', event_id: root } },
-          })
-        );
+        resolveReply();
         await showRoom(room.roomId, address);
       } else {
         await act(async () =>
@@ -2303,7 +2302,7 @@ describe('the side panels of a room', () => {
       signIn();
       state.inView = [
         <Card key="board" panel="board" />,
-        <PluginDestinationLink key="link" panel="board" />,
+        <PanelDestinationLink key="link" path="plugin/notes/board" label="Open Board" />,
       ];
       await renderRoom();
       await act(async () => controls.board?.open({ item: 'a' }));
@@ -2334,7 +2333,7 @@ describe('the side panels of a room', () => {
 
   it('opens a rememberable plugin panel from a link without saving it', async () => {
     signIn();
-    state.inView = <PluginDestinationLink panel="board" />;
+    state.inView = <PanelDestinationLink path="plugin/notes/board" label="Open Board" />;
     await renderRoom();
 
     fireEvent.click(screen.getByRole('link', { name: 'Open Board' }));
@@ -2351,7 +2350,7 @@ describe('the side panels of a room', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     state.inView = [
       <Card key="sketch" panel="sketch" />,
-      <PluginDestinationLink key="link" panel="board" />,
+      <PanelDestinationLink key="link" path="plugin/notes/board" label="Open Board" />,
     ];
     await renderRoom();
     await act(async () => controls.sketch?.open('kept'));
@@ -2386,7 +2385,7 @@ describe('the side panels of a room', () => {
       signIn();
       state.inView = [
         <Card key="board" panel="board" />,
-        <PluginDestinationLink key="link" panel="sketch" />,
+        <PanelDestinationLink key="link" path="plugin/notes/sketch" label="Open Sketch" />,
       ];
       await renderRoom();
       await act(async () => controls.board?.open({ item: 'kept' }));
@@ -2467,18 +2466,6 @@ describe('the side panels of a room', () => {
     await renderRoom();
     expect(board()).toBeNull();
   });
-
-  const resolveReply = () => {
-    state.loadedEvents.set(
-      '$reply',
-      new MatrixEvent({
-        event_id: '$reply',
-        room_id: room.roomId,
-        type: 'm.room.message',
-        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
-      })
-    );
-  };
 
   it('keeps a reply’s local panel choice instead of the root’s saved choice after reload', async () => {
     signIn();

@@ -11,7 +11,7 @@ import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import { conversationKey, conversationPanelsAtom } from '../../navigation/conversationPanels';
+import { conversationRoomId, conversationPanelsAtom } from '../../navigation/conversationPanels';
 import { pickRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import {
@@ -269,29 +269,22 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
   }, [getLive, segments, snapshot]);
 
   // A durable edit can move a live card into a closed shelf before the card publishes it.
-  // Only forward the record in use by the open Graph panel, not every shelved card.
+  // Only forward records used by open Graph panels, which can belong to several conversations.
   const panels = useAtomValue(conversationPanelsAtom);
   useEffect(() => {
-    const prefix = conversationKey(roomId);
-    const selected = new Map(
+    const threads = new Map(
       Object.entries(panels).flatMap(([key, panel]) =>
-        key.startsWith(prefix) && panel?.kind === 'workflow' ? [[panel.run, panel] as const] : []
+        conversationRoomId(key) === roomId && panel?.kind === 'workflow'
+          ? [[panel.run, panel.threadId] as const]
+          : []
       )
     );
     for (const { members } of plan.byAnchor.values()) {
       for (const {
-        record: { sender, card, receivedAt, threadId },
+        record: { sender, card, receivedAt },
       } of members) {
-        const panel = selected.get(card.run);
-        // The receipt supplies the active thread even when the root event itself has no thread ID.
-        if (panel)
-          store.showCard(
-            roomId,
-            sender,
-            card,
-            receivedAt,
-            panel.threadId === undefined ? threadId : panel.threadId
-          );
+        const threadId = threads.get(card.run);
+        if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
       }
     }
   }, [panels, plan, roomId, store]);

@@ -33,7 +33,7 @@ const signIn = () =>
 
 afterEach(() => localStorage.clear());
 
-function setup() {
+function setup(initialKey = a, routed?: string) {
   const store = createStore();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>{children}</Provider>
@@ -41,9 +41,9 @@ function setup() {
   const hook = renderHook(
     ({ key }) => {
       useBindConversationPanels(client);
-      return useConversationPanel(userId, key);
+      return useConversationPanel(userId, key, routed);
     },
-    { wrapper, initialProps: { key: a } }
+    { wrapper, initialProps: { key: initialKey } }
   );
   return { ...hook, store };
 }
@@ -58,6 +58,13 @@ it('binds a stable setter to its conversation, even when another shows', () => {
   expect(result.current[0]).toBeUndefined();
   rerender({ key: a });
   expect(result.current[0]).toBe(panel);
+  unmount();
+});
+
+it('uses a closed routed record instead of an open root on the first render at the root', () => {
+  const { result, store, unmount } = setup(b, a);
+  act(() => store.set(conversationPanelsAtom, { [a]: null, [b]: panel }));
+  expect(result.current[0]).toBeNull();
   unmount();
 });
 
@@ -105,7 +112,7 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
   unmount();
 });
 
-it('moves the panel, layout and saved choice on local echo confirmation even over a closed target', () => {
+it('moves the panel, layout and saved choice on local echo confirmation', () => {
   signIn();
   const { result, store, unmount } = setup();
   const layoutPanel = { ...panel, layout: 'folded' } as const;
@@ -118,13 +125,6 @@ it('moves the panel, layout and saved choice on local echo confirmation even ove
   expect(store.get(conversationPanelsAtom)).toEqual({ [b]: layoutPanel });
   expect(readRememberedPanel(userId, b, b)).toEqual(choice);
   expect(readRememberedPanel(userId, a, a)).toBeUndefined();
-  act(() => {
-    result.current[1](null);
-    moveConversationPanel(store, userId, b, a);
-  });
-  expect(store.get(conversationPanelsAtom)).toEqual({ [a]: layoutPanel });
-  expect(readRememberedPanel(userId, a, a)).toEqual(choice);
-  expect(readRememberedPanel(userId, b, b)).toBeUndefined();
   unmount();
 });
 

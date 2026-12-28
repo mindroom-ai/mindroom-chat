@@ -291,7 +291,7 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   const original = parseWorkflowRunCard(second.getContent())!;
   store.showCard(ROOM, AGENT, original, second.getTs());
   jotai.set(conversationPanelsAtom, {
-    [conversationKey(ROOM)]: { kind: 'workflow', run: original.run },
+    [conversationKey(ROOM)]: { kind: 'workflow', run: original.run, threadId: null },
   });
   const showCard = vi.spyOn(store, 'showCard');
   const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {

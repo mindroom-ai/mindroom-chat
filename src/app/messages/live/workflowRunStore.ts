@@ -36,6 +36,10 @@ export type WorkflowCardRecord = {
 };
 
 export const runKey = (roomId: string, run: string) => `${roomId}\0${run}`;
+const splitRunKey = (key: string) => {
+  const sep = key.indexOf('\0');
+  return [key.slice(0, sep), key.slice(sep + 1)] as const;
+};
 const agentFromSender = (sender: string) => {
   const local = sender.startsWith('@') ? (sender.slice(1).split(':')[0] ?? sender) : sender;
   return local.startsWith('mindroom_') ? local.slice('mindroom_'.length) : local;
@@ -185,9 +189,7 @@ export class WorkflowRunStore {
     this.panelRuns = open;
     for (const key of previous) {
       if (open.has(key)) continue;
-      const sep = key.indexOf('\0');
-      const roomId = key.slice(0, sep);
-      const run = key.slice(sep + 1);
+      const [roomId, run] = splitRunKey(key);
       const slot = this.rooms.get(roomId)?.get(run);
       if (slot?.card && !slot.live) this.scheduleExpiry(roomId, run, WORKFLOW_RUN_KEPT_MS);
     }
@@ -307,8 +309,8 @@ export class WorkflowRunStore {
   private evictCards(): void {
     const unpinned = [...this.cardOrder].filter((key) => !this.panelRuns.has(key));
     for (const key of unpinned.slice(0, -MAX_CACHED_CARDS)) {
-      const sep = key.indexOf('\0');
-      if (sep > 0) this.dropCard(key.slice(0, sep), key.slice(sep + 1));
+      const [roomId, run] = splitRunKey(key);
+      if (roomId) this.dropCard(roomId, run);
     }
   }
 

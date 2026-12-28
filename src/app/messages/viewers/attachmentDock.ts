@@ -7,11 +7,7 @@ import type {
   DockedAttachmentKind,
 } from '../../navigation/attachmentTabs';
 
-export type {
-  AttachmentDescriptor,
-  AttachmentMode,
-  DockedAttachmentKind,
-} from '../../navigation/attachmentTabs';
+export type { AttachmentDescriptor, AttachmentMode, DockedAttachmentKind };
 
 export const describeAttachment = (
   source: AttachmentSource,

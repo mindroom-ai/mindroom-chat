@@ -28,10 +28,6 @@ export function useAttachmentTabs(
 ) {
   const store = useStore();
   const state = enabled && panel?.kind === 'attachments' ? panel : empty;
-  const clearAll = useCallback(
-    () => updatePanel((current) => (current?.kind === 'attachments' ? null : current)),
-    [updatePanel]
-  );
   const update = useCallback(
     (change: (current: AttachmentTabsState) => AttachmentTabsState, opening?: PanelLayout) => {
       updatePanel((current) => {
@@ -45,6 +41,7 @@ export function useAttachmentTabs(
     },
     [updatePanel]
   );
+  const clearAll = useCallback(() => update(() => empty), [update]);
 
   // The dock holds its own descriptors, so invalidate them before the SDK mutates the event.
   useLayoutEffect(() => {
