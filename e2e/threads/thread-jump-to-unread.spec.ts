@@ -47,6 +47,7 @@ const openThread = async (
     count,
     read = false,
     staged = false,
+    threadedReceipt = !staged,
     roomReceiptAfter,
     pageSize = stagedPageSize,
     findMatches = false,
@@ -54,6 +55,7 @@ const openThread = async (
     count: number;
     read?: boolean;
     staged?: boolean;
+    threadedReceipt?: boolean;
     roomReceiptAfter?: number;
     pageSize?: number;
     findMatches?: boolean;
@@ -106,7 +108,7 @@ const openThread = async (
         reader.accessToken,
         roomId,
         target,
-        staged || roomReceiptAfter !== undefined ? undefined : root
+        threadedReceipt && roomReceiptAfter === undefined ? root : undefined
       );
     }
   }
@@ -274,6 +276,27 @@ test('keeps the jump retryable when older pages are withheld', async ({ page }) 
   await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
   expect(served.has(first)).toBe(true);
   await expect(pill(page)).toHaveCount(0);
+  await expectDividerAt(page, first);
+});
+
+test('resolves the opening threaded receipt when its history page arrives', async ({ page }) => {
+  const { first, lastRead, served, releaseOlder } = await openThread(page, {
+    count: 32,
+    staged: true,
+    threadedReceipt: true,
+  });
+  expect(served.has(lastRead)).toBe(false);
+  expect(served.has(first)).toBe(false);
+  await expect(divider(page)).toHaveCount(0);
+
+  const box = scrollBox(page);
+  releaseOlder();
+  await box.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    el.scrollTop = 0;
+  });
+  await expect.poll(() => served.has(lastRead)).toBe(true);
+  await box.evaluate((el) => (el.scrollTop = 0));
   await expectDividerAt(page, first);
 });
 

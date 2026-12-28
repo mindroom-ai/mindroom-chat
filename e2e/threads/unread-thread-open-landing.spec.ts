@@ -19,11 +19,15 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import {
+  deferred,
   distanceFromReadableTop,
+  filterWithheldEvents,
   gapToLatest,
   scrollBox,
   settlePaint,
+  threadRelations,
   trackReads,
+  withheldEventPaths,
 } from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
@@ -434,7 +438,7 @@ const openFixtureThreadCard = async (
 const checkBareOpen = async (
   page: Page,
   label: string,
-  { count = 3, tall = true, read = false, edit = false } = {}
+  { count = 3, tall = true, read = false, edit = false, delaySdk = false } = {}
 ) => {
   const reader = await registerDisposableUser(`utol_${label}_${RUN}`, PASSWORD);
   // Agent replies render in full rather than folding to the human message preview.
@@ -494,19 +498,36 @@ const checkBareOpen = async (
     await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
   }
 
+  const sdk = deferred<void>();
+  let sdkWaiting = false;
+  if (delaySdk) {
+    await page.route(threadRelations(rootId), async (route) => {
+      sdkWaiting = true;
+      await sdk.promise;
+      await route.continue();
+    });
+  }
+
   const receipts = trackReads(page)(rootId);
   const box = scrollBox(page);
   const divider = box.getByRole('separator', { name: 'New Messages' });
   const reply = box.locator(`[data-message-id="${replyId}"]`);
-  await card.click();
-  await expect(reply).toBeVisible({ timeout: 30_000 });
+  try {
+    await card.click();
+    if (delaySdk) await expect.poll(() => sdkWaiting).toBe(true);
+    await expect(reply).toBeVisible({ timeout: 30_000 });
+    if (tall && !read) {
+      await expect
+        .poll(() => distanceFromReadableTop(reply), {
+          message: 'the tall reply starts just below the header',
+        })
+        .toBeLessThanOrEqual(LANDED_PX);
+      expect(await gapToLatest(box)).toBeGreaterThan(200);
+    }
+  } finally {
+    sdk.resolve();
+  }
   if (tall && !read) {
-    await expect
-      .poll(() => distanceFromReadableTop(reply), {
-        message: 'the tall reply starts just below the header',
-      })
-      .toBeLessThanOrEqual(LANDED_PX);
-    expect(await gapToLatest(box)).toBeGreaterThan(200);
     await expect(divider).toHaveCount(1);
     const jumpToLatest = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     await expect(jumpToLatest).toBeVisible();
@@ -536,6 +557,7 @@ const checkBareOpen = async (
 
 test.describe('bare thread opens', () => {
   test.describe.configure({ timeout: 120_000 });
+  test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
   test('lands at the top of a tall unread reply with the root in initial sync', async ({
     page,
@@ -543,8 +565,94 @@ test.describe('bare thread opens', () => {
     await checkBareOpen(page, 'short');
   });
 
+  test('lands at the top of a seeded tall unread reply while SDK initialization waits', async ({
+    page,
+  }) => {
+    await checkBareOpen(page, 'delayed', { delaySdk: true });
+  });
+
   test('lands at a tall finished reply with the root outside initial sync', async ({ page }) => {
     await checkBareOpen(page, 'long', { count: 24, edit: true });
+  });
+
+  test('places the divider after historical edit repair finds an earlier unread finish', async ({
+    page,
+  }) => {
+    const reader = await registerDisposableUser(`utol_repair_${RUN}`, PASSWORD);
+    const writer = await registerAgentAccount(HOMESERVER, 'utol_repair');
+    const roomName = 'Checklist with delayed edit repair';
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+      name: roomName,
+      invite: [writer.userId],
+    });
+    await joinRoom(HOMESERVER, writer.accessToken, roomId);
+    const send = (content: Record<string, unknown>) =>
+      sendRoomMessage(HOMESERVER, writer.accessToken, roomId, { msgtype: 'm.text', ...content });
+    const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Is the checklist ready?',
+    });
+    const earlier = await send({
+      body: 'Thinking…',
+      'io.mindroom.stream_status': 'streaming',
+      ...threadRelation(rootId),
+    });
+    // A person's reply starts a new turn, keeping the repaired reply in a visible row.
+    const read = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Read checkpoint.',
+      ...threadRelation(rootId, earlier),
+    });
+    await postReadReceipt(HOMESERVER, reader.accessToken, roomId, read, rootId);
+    const finish = await send(finishingContent(earlier, { body: 'The checklist passed.' }));
+    const newest = await send({ body: 'I will share it.', ...threadRelation(rootId, read) });
+
+    const hidden = new Set([finish]);
+    await page.route(
+      (url) => withheldEventPaths.test(url.pathname) || threadRelations(rootId)(url),
+      async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '500');
+        const response = await route.fetch({ url: url.href });
+        const json: unknown = JSON.parse(await response.text(), (key, value) => {
+          if (Array.isArray(value)) return filterWithheldEvents(value, hidden);
+          if (key === 'm.replace' && (value as { event_id?: string } | null)?.event_id === finish)
+            return undefined;
+          return value;
+        });
+        await route.fulfill({ response, json });
+      }
+    );
+    const repair = deferred<void>();
+    const repairPath = (url: URL) =>
+      decodeURIComponent(url.pathname).endsWith(`/relations/${earlier}/m.replace/m.room.message`);
+    await page.route(repairPath, async (route) => {
+      await repair.promise;
+      await route.continue();
+    });
+
+    await setLandingTheme(page);
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    const card = await openFixtureThreadCard(page, roomId, reader.userId, roomName, rootId);
+    const receipts = trackReads(page)(rootId);
+    const box = scrollBox(page);
+    const divider = box.getByRole('separator', { name: 'New Messages' });
+    const reply = box.locator(`[data-message-id="${earlier}"]`);
+    try {
+      await Promise.all([
+        page.waitForRequest((request) => repairPath(new URL(request.url()))),
+        card.click(),
+      ]);
+      await expect.poll(() => receipts.acknowledged).toContain(newest);
+      await expect(divider).toHaveCount(0);
+    } finally {
+      repair.resolve();
+    }
+    await expect(reply).toContainText('The checklist passed.');
+    await expect(divider).toHaveCount(1);
+    await expect(
+      divider.locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${earlier}"]`)
+    ).toHaveCount(1);
   });
 
   test('lands at an earlier reply that finishes after the later tall reply was read', async ({

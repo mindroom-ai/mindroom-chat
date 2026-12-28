@@ -46,6 +46,7 @@ import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
+import { matchesServerThreadSummary } from '../event-store/cache/threadCacheSnapshot';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { useRoomThreadForks, useThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
@@ -1152,6 +1153,29 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  // Edit repair supplies opening evidence; the scroll follow handler is built with the list below.
+  const followRepairedEditsRef = useRef<(() => void) | undefined>(undefined);
+  const onEditsApplied = useCallback(() => {
+    followRepairedEditsRef.current?.();
+    forceDataRender();
+  }, []);
+  const { readEditResetEpoch } = session.commands;
+  const isEditRepairPending = useThreadEditBackfillController({
+    eventId,
+    onEditsApplied,
+    onRepairsChecked: forceDataRender,
+    mx,
+    beginThreadCacheWrite,
+    room,
+    notifyThreadEventsChanged: notifyEventsChanged,
+    editResetEpoch: session.snapshot.open.editResetEpoch,
+    readEditResetEpoch,
+    threadEvents: ownThreadEvents,
+    threadId,
+    threadIdRef,
+    threadTailLoaded,
+  });
+
   const { history } = session.snapshot;
   const unread = useThreadUnreadVisit({
     viewKey: threadViewKey,
@@ -1161,15 +1185,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewerId,
     enabled: !forkAt && isConfirmedMatrixEventId(threadId),
     hasContiguousTail:
-      threadTailLoaded &&
       !threadState.canPaginateThreadFront &&
       !session.snapshot.open.firstPaintHeld &&
       !history.loadError &&
-      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed),
+      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed) &&
+      // Complete seeded rows can carry the divider even while the SDK initializes.
+      (threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
     replies: ownReplies,
     revision: dataRevision + session.snapshot.timelineRevision,
     isHidden: isOpeningRowHidden,
     hasOlder: showThreadLoadOlder,
+    isEditRepairPending,
   });
   const { dividerId: threadUnreadId } = unread;
 
@@ -1409,7 +1435,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
-    readyToReveal: !unread.awaitingDivider || session.snapshot.open.settled,
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1524,7 +1549,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }
   );
 
-  const { refreshLatest, readEditResetEpoch, observeLiveTail } = session.commands;
+  const { refreshLatest, observeLiveTail } = session.commands;
   const refreshLatestThreadSlice = useCallback(
     (id: string) => refreshLatest(id, runtime),
     [refreshLatest, runtime]
@@ -1730,24 +1755,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     atLiveEndRef,
   });
 
-  const onEditsApplied = useCallback(() => {
-    followRepairedEdits();
-    forceDataRender();
-  }, [followRepairedEdits]);
-  useThreadEditBackfillController({
-    eventId,
-    onEditsApplied,
-    mx,
-    beginThreadCacheWrite,
-    room,
-    notifyThreadEventsChanged: notifyEventsChanged,
-    editResetEpoch: session.snapshot.open.editResetEpoch,
-    readEditResetEpoch,
-    threadEvents: ownThreadEvents,
-    threadId,
-    threadIdRef,
-    threadTailLoaded,
-  });
+  followRepairedEditsRef.current = followRepairedEdits;
 
   const { parent: forkParent } = forkPrefix;
   const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');

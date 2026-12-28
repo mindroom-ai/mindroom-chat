@@ -1,11 +1,13 @@
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { isReplyUnread, isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
+import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   exactThreadReceiptState,
+  resolveThreadedReceiptPositions,
   threadedReceiptEventIds,
   type ThreadReceiptState,
 } from '../matrix/receiptReadTs';
@@ -18,10 +20,25 @@ export const snapshotUnreadBoundary = (
   viewerId: string
 ) => {
   const boundary = exactThreadReceiptState(room, viewerId, threadId, { thread });
-  // An unproven threaded target is not evidence of either read or unread history.
-  const targets = [...threadedReceiptEventIds(room, viewerId, threadId, thread)];
-  return targets.some((id) => !boundary.readPositions.has(id)) ? undefined : boundary;
+  const unresolved = [...threadedReceiptEventIds(room, viewerId, threadId, thread)].filter(
+    (id) => !boundary.readPositions.has(id)
+  );
+  return { boundary, unresolved };
 };
+
+const confirmed = (event: MatrixEvent) => !event.status && isConfirmedMatrixEventId(event.getId());
+
+const isUnreadCandidate = (
+  row: MatrixEvent,
+  thread: Thread,
+  viewerId: string,
+  isHidden: (event: MatrixEvent) => boolean
+) =>
+  row.threadRootId === thread.id &&
+  confirmed(row) &&
+  row.getSender() !== viewerId &&
+  isUnreadWorthyReply(row, thread.room) &&
+  !isHidden(row);
 
 export const findFirstThreadUnread = (
   rows: readonly MatrixEvent[],
@@ -32,10 +49,7 @@ export const findFirstThreadUnread = (
 ) =>
   rows.find(
     (row) =>
-      row.threadRootId === thread.id &&
-      isConfirmedMatrixEventId(row.getId()) &&
-      isUnreadWorthyReply(row, thread.room) &&
-      !isHidden(row) &&
+      isUnreadCandidate(row, thread, viewerId, isHidden) &&
       isReplyUnread(thread, viewerId, row, boundary)
   );
 
@@ -51,13 +65,46 @@ export const useThreadUnreadVisit = (options: {
   revision: number;
   isHidden: (event: MatrixEvent) => boolean;
   hasOlder: boolean;
+  isEditRepairPending: (event: MatrixEvent) => boolean;
 }) => {
-  const { viewKey, thread, viewerId, enabled, hasContiguousTail, replies, revision, isHidden } =
-    options;
-  const [boundary] = useViewScopedState(viewKey, () =>
-    enabled && viewerId ? snapshotUnreadBoundary(options, viewerId) : undefined
-  );
-  const { hasOlder } = options;
+  const {
+    viewKey,
+    room,
+    threadId,
+    thread,
+    viewerId,
+    enabled,
+    hasContiguousTail,
+    replies,
+    revision,
+    isHidden,
+    hasOlder,
+    isEditRepairPending,
+  } = options;
+  const [opening] = useViewScopedState(viewKey, () => {
+    if (!enabled || !viewerId) return undefined;
+    const loaded = replies.findLast(confirmed);
+    const preview = thread?.replyToEvent;
+    const newest =
+      preview &&
+      confirmed(preview) &&
+      preview.threadRootId === threadId &&
+      (!loaded || compareThreadRenderOrder(loaded, preview) < 0)
+        ? preview
+        : loaded;
+    return { ...snapshotUnreadBoundary(options, viewerId), newest };
+  });
+  const boundary = useMemo(() => {
+    void revision; // Paging or edit repair can supply proof for a captured target.
+    if (!opening || !viewerId) return undefined;
+    if (!opening.unresolved.length) return opening.boundary;
+    const positions = [
+      ...resolveThreadedReceiptPositions(room, viewerId, threadId, opening.unresolved, thread),
+    ];
+    if (positions.length < opening.unresolved.length) return undefined;
+    const readPositions = new Map([...opening.boundary.readPositions, ...positions]);
+    return { readPositions, readUpToTs: Math.max(...readPositions.values()) };
+  }, [opening, revision, room, thread, threadId, viewerId]);
   const { unreadId, covered } = useMemo(() => {
     void revision; // Finishing edits can arrive without changing the reply array.
     const ts = boundary?.readUpToTs;
@@ -69,19 +116,35 @@ export const useThreadUnreadVisit = (options: {
       covered: !hasOlder || (ts !== undefined && replies.some((row) => row.getTs() <= ts)),
     };
   }, [boundary, thread, viewerId, replies, revision, isHidden, hasOlder]);
-  // A covered opening with no unread reply resolves to the empty ID, not a future live reply.
-  const [heldId, setHeldId] = useViewScopedState<string | undefined>(viewKey, () => undefined);
-  const resolvedId =
-    heldId ?? (boundary && thread && hasContiguousTail && covered ? unreadId : undefined);
+  // Retain the known opening tail, or take it from the first complete tail if no seed was held.
+  // Older pages and historical edits may resolve the anchor; new replies may not create one.
+  const [held, setHeld] = useViewScopedState<{
+    newest: MatrixEvent | null | undefined;
+    id: string | undefined;
+  }>(viewKey, () => ({ newest: opening?.newest, id: undefined }));
+  const newest =
+    held.newest === undefined && hasContiguousTail && opening
+      ? (replies.findLast(confirmed) ?? null)
+      : held.newest;
+  let resolvedId = held.id;
+  if (resolvedId === undefined && boundary && thread && viewerId && hasContiguousTail && covered) {
+    const openingReplies = newest
+      ? replies.filter((row) => compareThreadRenderOrder(row, newest) <= 0)
+      : [];
+    const first = findFirstThreadUnread(openingReplies, thread, viewerId, boundary, isHidden);
+    const earlier = first ? openingReplies.slice(0, openingReplies.indexOf(first)) : openingReplies;
+    if (
+      !earlier.some(
+        (row) => isUnreadCandidate(row, thread, viewerId, isHidden) && isEditRepairPending(row)
+      )
+    ) {
+      resolvedId = first?.getId() ?? ''; // An empty ID is a confirmed absence.
+    }
+  }
   useLayoutEffect(() => {
-    if (heldId === undefined && resolvedId !== undefined) setHeldId(resolvedId);
-  }, [heldId, resolvedId, setHeldId]);
-  return {
-    unreadId,
-    covered,
-    dividerId: resolvedId || undefined,
-    awaitingDivider: !!boundary && resolvedId === undefined && covered,
-  };
+    if (held.newest !== newest || held.id !== resolvedId) setHeld({ newest, id: resolvedId });
+  }, [held, newest, resolvedId, setHeld]);
+  return { unreadId, covered, dividerId: resolvedId || undefined };
 };
 
 export const useThreadJumpToUnread = (options: {

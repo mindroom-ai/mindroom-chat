@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
   Direction,
   RelationType,
@@ -24,6 +24,7 @@ const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 export const useThreadEditBackfillController = ({
   eventId,
   onEditsApplied,
+  onRepairsChecked,
   mx,
   beginThreadCacheWrite,
   room,
@@ -37,6 +38,7 @@ export const useThreadEditBackfillController = ({
 }: {
   eventId?: string;
   onEditsApplied: () => void;
+  onRepairsChecked?: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
@@ -47,7 +49,7 @@ export const useThreadEditBackfillController = ({
   threadId: string | undefined;
   threadIdRef: MutableRefObject<string | undefined>;
   threadTailLoaded: boolean;
-}): void => {
+}) => {
   const threadEditFetchAttemptedRef = useRef(new WeakMap<MatrixEvent, number>());
   const resetEpochRef = useRef(editResetEpoch);
   const approvals = useThreadApprovals();
@@ -89,6 +91,13 @@ export const useThreadEditBackfillController = ({
     },
     []
   );
+  // A known seed can be shown before the tail is ready to start repairs.
+  const isRepairPending = useCallback(
+    (event: MatrixEvent) =>
+      !(approvalRepairOwned && event.getType() === MINDROOM_TOOL_APPROVAL_EVENT) &&
+      shouldFetchThreadEditBackfill(event, threadEditFetchAttemptedRef.current, true, !!eventId),
+    [approvalRepairOwned, eventId]
+  );
   useEffect(() => {
     // Opening resets before this effect in the same commit, before React publishes its snapshot.
     const currentEpoch = readEditResetEpoch();
@@ -96,7 +105,7 @@ export const useThreadEditBackfillController = ({
       resetEpochRef.current = currentEpoch;
       threadEditFetchAttemptedRef.current = new WeakMap<MatrixEvent, number>();
     }
-    if (!threadId || threadEvents.length === 0) return undefined;
+    if (!threadId || !threadTailLoaded || threadEvents.length === 0) return undefined;
     rescanRequestedRef.current = false;
     const targetedOpen = !!eventId;
     const inFlight = inFlightRef.current;
@@ -104,17 +113,7 @@ export const useThreadEditBackfillController = ({
 
     const needsRepair = (mEvent: MatrixEvent) => {
       const id = mEvent.getId();
-      return (
-        !!id &&
-        !inFlight.has(id) &&
-        !(approvalRepairOwned && mEvent.getType() === MINDROOM_TOOL_APPROVAL_EVENT) &&
-        shouldFetchThreadEditBackfill(
-          mEvent,
-          threadEditFetchAttemptedRef.current,
-          threadTailLoaded,
-          targetedOpen
-        )
-      );
+      return !!id && !inFlight.has(id) && isRepairPending(mEvent);
     };
     const missingEditEvents = threadEvents.filter(needsRepair);
     if (missingEditEvents.length === 0) {
@@ -143,6 +142,7 @@ export const useThreadEditBackfillController = ({
     const loadMissingThreadEdits = async () => {
       const persistThreadEventCache = beginThreadCacheWrite();
       let updatedCount = 0;
+      let checked = false;
       const concurrency = MAX_CONCURRENT_THREAD_EDIT_REPAIRS - inFlight.size;
       let cursor = 0;
 
@@ -262,6 +262,7 @@ export const useThreadEditBackfillController = ({
             // most-recent relations first, so even a partial (100-item)
             // page contains the newest edit — the one getLatestEdit
             // picks — making "attempted" safe here.
+            checked = true;
             markThreadEditBackfillAttempted(
               mEvent,
               threadEditFetchAttemptedRef.current,
@@ -295,6 +296,7 @@ export const useThreadEditBackfillController = ({
         onEditsApplied();
         notifyThreadEventsChanged();
       } else {
+        if (checked && !isStale()) onRepairsChecked?.();
         logEditDebug('threadBackfill:noUpdate', {
           threadId,
         });
@@ -309,9 +311,10 @@ export const useThreadEditBackfillController = ({
     // each worker releases its own token-guarded claim.
     return undefined;
   }, [
-    approvalRepairOwned,
+    isRepairPending,
     eventId,
     onEditsApplied,
+    onRepairsChecked,
     mx,
     beginThreadCacheWrite,
     room,
@@ -324,4 +327,5 @@ export const useThreadEditBackfillController = ({
     threadIdRef,
     threadTailLoaded,
   ]);
+  return isRepairPending;
 };

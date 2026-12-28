@@ -56,13 +56,13 @@ it('admits main and unthreaded receipts but not an unresolved threaded target', 
     );
 
   read(foreign.getId()!, 40, 'main');
-  expect(snapshot()).toMatchObject({ readUpToTs: undefined });
+  expect(snapshot().boundary).toMatchObject({ readUpToTs: undefined });
   read(foreign.getId()!, 50);
-  expect(snapshot()).toMatchObject({ readUpToTs: 21 });
+  expect(snapshot().boundary).toMatchObject({ readUpToTs: 21 });
   read('$not-loaded', 60);
-  expect(snapshot()).toMatchObject({ readUpToTs: 60 });
+  expect(snapshot().boundary).toMatchObject({ readUpToTs: 60 });
   read('$unproven-thread-position', 70, rootId);
-  expect(snapshot()).toBeUndefined();
+  expect(snapshot().unresolved).toEqual(['$unproven-thread-position']);
 });
 
 it('finds the first eligible reply after the receipt snapshot', () => {
@@ -88,8 +88,8 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   );
   const boundaryAtOpen = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer);
   const admittedBoundary = () => {
-    const boundary = boundaryAtOpen();
-    assert(boundary, 'expected an admitted receipt snapshot');
+    const { boundary, unresolved } = boundaryAtOpen();
+    assert(unresolved.length === 0, 'expected an admitted receipt snapshot');
     return boundary;
   };
   const find = (boundary = admittedBoundary(), loaded = rows) =>
@@ -106,7 +106,7 @@ it('finds the first eligible reply after the receipt snapshot', () => {
   expect(find()?.getId()).toBe('$first');
   // Root receipts from this client are main-scoped, not threaded.
   read(rootId, 8);
-  expect(boundaryAtOpen()).toBeUndefined();
+  expect(boundaryAtOpen().unresolved).toEqual([rootId]);
   read('$first', 9);
   expect(find()?.getId()).toBe('$latest');
   expect(
