@@ -141,7 +141,6 @@ const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSignal) => 
     const now = Date.now();
     const budget = backgroundHelloBudget(mx, now);
     const { nextAt, sentAt } = budget;
-    // Start a fresh discovery only when there is space for a first send and bootstrap retries.
     const mustExpire = sentAt.length + 3 - BACKGROUND_HELLO_LIMIT;
     const freesCapacityAt = sentAt[mustExpire - 1];
     const wait =
@@ -155,10 +154,10 @@ const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSignal) => 
   }
 };
 
-const admitBackgroundHellos = (mx: MatrixClient, wanted: number) => {
+const admitBackgroundHellos = (mx: MatrixClient, wanted: number, kept = 0) => {
   const now = Date.now();
   const { sentAt } = backgroundHelloBudget(mx, now);
-  const count = Math.min(wanted, BACKGROUND_HELLO_LIMIT - sentAt.length);
+  const count = Math.max(0, Math.min(wanted, BACKGROUND_HELLO_LIMIT - sentAt.length - kept));
   for (let i = 0; i < count; i += 1) sentAt.push(now);
   return count;
 };
@@ -206,7 +205,7 @@ export const discoverHttpPeer = async (
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
-    const send = async (peers: ModelRuntime[], once = false) => {
+    const send = async (peers: ModelRuntime[]) => {
       if (target.pinned) {
         const [runtime] = peers;
         if (!runtime) throw cannotReachPeer();
@@ -221,6 +220,8 @@ export const discoverHttpPeer = async (
           throw cannotReachPeer();
         return sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), signal);
       }
+      // Keep slots for the other devices before admitting preferred retries.
+      const kept = peers === first ? remaining.length : 0;
       return sendEncryptedToDeviceRequest(
         mx,
         HTTP_HELLO_REQUEST_TYPE,
@@ -228,11 +229,11 @@ export const discoverHttpPeer = async (
         request,
         signal,
         () => signal.aborted,
-        once ? AbortSignal.abort() : undefined,
+        undefined,
         undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
-          admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
+          admitRecipients: backgroundPeer && ((n) => admitBackgroundHellos(mx, n, kept)),
         }
       );
     };
@@ -244,10 +245,10 @@ export const discoverHttpPeer = async (
       signal,
       (hello) => hello.request_id === request.request_id,
       async () => {
-        const staged = !!backgroundPeer && remaining.length > 0;
-        const preferred = first.length ? send(first, staged) : undefined;
-        if (preferred && remaining.length) await abortableDelay(staged ? 2_000 : 250, signal);
-        if (!signal.aborted && remaining.length) await send(staged ? active : remaining);
+        const preferred = first.length ? send(first) : undefined;
+        if (preferred && remaining.length)
+          await abortableDelay(backgroundPeer ? 2_000 : 250, signal);
+        if (!signal.aborted && remaining.length) await send(remaining);
         await preferred;
       }
     );
@@ -275,7 +276,6 @@ export const discoverHttpPeer = async (
     const byPower = (a: ModelRuntime, b: ModelRuntime) =>
       power(b.userId) - power(a.userId) || (a.userId < b.userId ? -1 : Number(a.userId > b.userId));
     const devices = [...first, ...remaining];
-    // Promote one device by power, then keep advertised devices ahead of other fallbacks.
     const pending = [...new Set([...[...devices].sort(byPower).slice(0, 1), ...devices])];
     while (pending.length) {
       const peer = await withHttpPeerSlot(
@@ -288,8 +288,7 @@ export const discoverHttpPeer = async (
           const count = await waitForBackgroundHello(mx, stop);
           const answeredWhileQueued = backgroundPeer();
           if (answeredWhileQueued) return answeredWhileQueued;
-          // Fit every device's first send plus one repeat to the preferred device in the fallback batch.
-          const batch = pending.splice(0, count - 1);
+          const batch = pending.splice(0, count);
           // Each batch gets its full reply window after admission. Do not restart from the
           // first recipients when the rest have to wait for the account's budget to refill.
           return withinHelloWindow(stop, (signal) =>
