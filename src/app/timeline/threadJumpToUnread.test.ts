@@ -195,7 +195,7 @@ const fixture = (withThread = true) => {
         }),
       { initialProps: { rows, hasOlder, revision: '0' } }
     );
-  return { client, thread, read, render };
+  return { client, room, thread, read, render };
 };
 
 it.each(['threaded', 'unthreaded'] as const)(
@@ -233,29 +233,48 @@ it('resolves a captured receipt on the finish bundled in a cache-only older repl
   expect(result.current).toBe('$first-unread');
 });
 
-it('reconciles pre-entry receipts, not catch-up auto-read, on the first live sync', () => {
-  const { client, read, render } = fixture();
-  const state = vi.spyOn(client, 'getSyncState').mockReturnValue(SyncState.Prepared);
-  const data = vi.spyOn(client, 'getSyncStateData').mockReturnValue({ fromCache: true });
-  const now = vi.spyOn(Date, 'now').mockReturnValue(50);
-  onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
-  const rows = [message('$saved', 10), message('$before-open', 20), message('$latest', 80)];
-  read('$saved', 15);
-  const { result } = render(rows, false);
-  expect(result.current).toBe('$before-open');
+it.each([
+  { entry: SyncState.Prepared, syncData: { fromCache: true }, firstUnread: '$first-unread' },
+  {
+    entry: SyncState.Reconnecting,
+    syncData: { error: new Error('First sync failed') },
+    firstUnread: '$first-unread',
+  },
+  { entry: SyncState.Syncing, syncData: null, firstUnread: '$before-open' },
+])(
+  'reconciles pre-entry receipts only at startup when opened in $entry',
+  ({ entry, syncData, firstUnread }) => {
+    const { client, room, read, render } = fixture();
+    const state = vi.spyOn(client, 'getSyncState').mockReturnValue(entry);
+    const data = vi.spyOn(client, 'getSyncStateData').mockReturnValue(syncData);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(50);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const rows = [
+      message('$saved', 10),
+      message('$before-open', 20),
+      message('$first-unread', 30),
+      message('$latest', 80),
+    ];
+    read('$saved', 15);
+    const receiptListeners = room.listenerCount(RoomEvent.Receipt);
+    const { result } = render(rows, false);
+    expect(result.current).toBe('$before-open');
 
-  act(() => {
-    read('$before-open', 45);
-    now.mockReturnValue(60);
-    read('$latest', 59);
-    state.mockReturnValue(SyncState.Syncing);
-    data.mockReturnValue({ fromCache: false });
-    client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { fromCache: false });
-  });
-  expect(result.current).toBe('$latest');
-});
+    act(() => {
+      read('$before-open', 45);
+      now.mockReturnValue(60);
+      read('$latest', 59);
+      const live = entry === SyncState.Syncing ? SyncState.Syncing : SyncState.Prepared;
+      state.mockReturnValue(live);
+      data.mockReturnValue({ fromCache: false });
+      client.emit(ClientEvent.Sync, live, entry, { fromCache: false });
+    });
+    expect(result.current).toBe(firstUnread);
+    expect(room.listenerCount(RoomEvent.Receipt)).toBe(receiptListeners);
+  }
+);
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
   const { read, render } = fixture();

@@ -41,19 +41,16 @@ export const useThreadUnreadDivider = (options: {
     const receipts = captureThreadReceipts(room, viewerId, threadId, thread, ownEvents);
     return {
       receipts,
-      openedAt,
-      cachedStartup: room.client?.getSyncStateData?.()?.fromCache === true,
+      visit: { room, viewerId, threadId, openedAt },
       throughTs,
-      room,
-      viewerId,
-      threadId,
       finishes: new Map<string, MatrixEvent>(),
     };
   });
   const evidence = useMemo(() => {
     void revision; // Receipt targets and finishing edits can hydrate without replacing the rows.
     if (!opening) return undefined;
-    const { room, viewerId, threadId, throughTs, receipts } = opening;
+    const { throughTs, receipts, visit } = opening;
+    const { room, viewerId, threadId } = visit;
     const boundary = exactThreadReceiptState(room, viewerId, threadId, {
       thread,
       knownEvents: ownEvents,
@@ -96,28 +93,26 @@ export const useThreadUnreadDivider = (options: {
     // Keep opening finishes after the SDK replaces or evicts their edit, not the divider row ID.
     if (opening && evidence) opening.finishes = evidence.finishes;
   }, [opening, evidence]);
+  const visit = opening?.visit;
   useLayoutEffect(() => {
-    if (!opening?.cachedStartup) return undefined;
-    return onStartupThreadReceipts(
-      opening.room,
-      opening.viewerId,
-      opening.threadId,
-      opening.openedAt,
-      (receipts) => {
+    if (!visit) return undefined;
+    const { room, viewerId, threadId, openedAt } = visit;
+    return onStartupThreadReceipts(room, viewerId, threadId, openedAt, (receipts) => {
+      setOpening((current) => {
+        if (current?.visit !== visit) return current;
         const targets = new Set([
           ...receipts.threaded,
           ...receipts.unthreaded.map(({ eventId }) => eventId),
         ]);
         const readPositions = new Map(
-          [...opening.receipts.readPositions].filter(([id]) => targets.has(id))
+          [...current.receipts.readPositions].filter(([id]) => targets.has(id))
         );
-        setOpening({
-          ...opening,
-          cachedStartup: false,
+        return {
+          ...current,
           receipts: { ...receipts, threaded: [...receipts.threaded], readPositions },
-        });
-      }
-    );
-  }, [opening, setOpening]);
+        };
+      });
+    });
+  }, [visit, setOpening]);
   return evidence?.id;
 };

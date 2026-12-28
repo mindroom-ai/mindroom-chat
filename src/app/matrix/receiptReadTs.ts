@@ -461,7 +461,10 @@ export const captureThreadReceipts = (
   return { ...captured, readPositions };
 };
 
-/** Reconcile cached receipt slots until the first live sync, not until the visit reads its tail. */
+const hasAppliedServerSync = (state: SyncState | null, data?: SyncStateData | null): boolean =>
+  state === SyncState.Syncing || (state === SyncState.Prepared && !data?.fromCache);
+
+/** Reconcile opening receipts when startup reaches live sync, not when the visit reads its tail. */
 export const onStartupThreadReceipts = (
   room: Room,
   userId: string,
@@ -470,7 +473,16 @@ export const onStartupThreadReceipts = (
   apply: (receipts: CapturedThreadReceipts) => void
 ) => {
   const mx = room.client;
-  const slots = new Map(namedEvents.get(room)?.seen);
+  const state = mx?.getSyncState?.();
+  if (state === undefined || hasAppliedServerSync(state, mx.getSyncStateData?.())) return undefined;
+  const seen = namedEvents.get(room)?.seen;
+  const slots = new Map<string, SeenReceipt | undefined>();
+  for (const scope of ['', threadId]) {
+    for (const type of readTypes) {
+      const key = seenReceiptKey(userId, type, scope);
+      slots.set(key, seen?.get(key));
+    }
+  }
   let changed = false;
   const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
     if (synthetic) return;
@@ -499,7 +511,7 @@ export const onStartupThreadReceipts = (
     _previous: SyncState | null,
     data?: SyncStateData | null
   ) => {
-    if ((state !== SyncState.Prepared && state !== SyncState.Syncing) || data?.fromCache) return;
+    if (!hasAppliedServerSync(state, data)) return;
     stop();
     if (changed)
       apply({
@@ -509,7 +521,6 @@ export const onStartupThreadReceipts = (
   };
   room.on(RoomEvent.Receipt, onReceipt);
   mx.on(ClientEvent.Sync, onSync);
-  onSync(mx.getSyncState(), null, mx.getSyncStateData());
   return stop;
 };
 
