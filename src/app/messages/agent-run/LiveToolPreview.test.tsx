@@ -8,7 +8,6 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { SubagentFrame, SubagentMeta } from '../../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../../matrix/protocol/toolTrace';
 import { subagentsPanelAtom } from '../../navigation/subagentsPanel';
-import handoff from '../__fixtures__/nested-tool-handoff.json';
 import { getSubagentRunStore } from '../live/subagentRunStore';
 import { ManualExpansionStateContext } from '../manualExpansionState';
 import {
@@ -272,16 +271,6 @@ describe('LiveToolPreview', () => {
       threadId: THREAD_ID,
       run: 'del-2',
     });
-  });
-
-  it('shows the handoff instead of a running or completed subagent step', () => {
-    ingestRun('del-handoff', { callerToolCallId: 'call_handoff' }, [
-      { ...handoff.trace.events[1], started_at: NOW - 20 },
-    ]);
-    render([subagentItem('call_handoff')]);
-    const step = container.querySelector('[data-live-step="handedOff"]');
-    expect(step?.textContent).toContain('Continued in background');
-    expect(step?.querySelector('[data-live-step-elapsed]')).toBeNull();
   });
 
   it('preserves expanded state across live frame updates and completion into result_preview', () => {

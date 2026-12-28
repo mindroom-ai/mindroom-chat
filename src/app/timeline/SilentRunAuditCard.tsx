@@ -76,7 +76,13 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
         if (!starts.length) outstanding.delete(key);
       }
     }
-    calls.push({ ...started, ...frame, background_job_id: frame.background_job_id, name });
+    calls.push({
+      ...started,
+      ...frame,
+      type: frame.type,
+      background_job_id: frame.background_job_id,
+      name,
+    });
   }
   const senderLabel =
     isTrustedMindroomAgent(run.sender, viewerId) &&

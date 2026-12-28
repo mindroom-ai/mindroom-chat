@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { useStore } from 'jotai';
 import type { SubagentStatus } from '../../matrix/protocol/subagentFrame';
-import { toolEndedAt, isToolHandoff, toolStartedAt } from '../../matrix/protocol/toolTrace';
+import { toolEndedAt, toolStartedAt } from '../../matrix/protocol/toolTrace';
 import { openSubagentsPanel } from '../../navigation/subagentsPanel';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import {
@@ -90,9 +90,8 @@ const recentSubagentSteps = (run: SubagentRun): SubagentStep[] => {
     })
     .slice(-SUBAGENT_STEP_LIMIT)
     .map(({ event, toolName, startedAt, key }) => {
-      const state: StepState = isToolHandoff(event)
-        ? 'handedOff'
-        : event.type === 'tool_call_started'
+      const state: StepState =
+        event.type === 'tool_call_started'
           ? unfinishedState
           : event.is_error === true
             ? 'failed'

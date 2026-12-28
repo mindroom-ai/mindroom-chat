@@ -1063,7 +1063,12 @@ describe('silent scheduled audits', () => {
                   is_error: true,
                   result_preview: 'Sensor offline',
                 },
-                { tool_name: 'record_status' },
+                {
+                  tool_name: 'record_status',
+                  tool_call_id: 'record',
+                  type: 'tool_call_started',
+                },
+                { tool_name: 'record_status', tool_call_id: 'record' },
               ],
             },
             'io.mindroom.ai_run': {
@@ -1133,7 +1138,12 @@ describe('silent scheduled audits', () => {
       expect(screen.getByText(/Example Model.*60 tokens/)).toBeTruthy();
       expect(screen.getByText(/\$0\.02/)).toBeTruthy();
       expect(screen.getAllByText('read_sensor')).toHaveLength(1);
-      expect(screen.getByText('record_status')).toBeTruthy();
+      expect(
+        screen
+          .getByText('record_status')
+          .closest('[data-live-step]')
+          ?.getAttribute('data-live-step')
+      ).toBe('done');
     }
   );
 
