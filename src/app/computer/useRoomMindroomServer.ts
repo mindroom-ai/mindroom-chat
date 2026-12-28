@@ -203,8 +203,13 @@ export const matrixInstallation = (
   if (!bound || !isMindroomAgentUserIdForViewer(bound.boundUserId, mx.getUserId()))
     return { key, anchored: false };
   const { boundUserId: router, roster } = bound;
-  // Only the steward's own roster shows that the joined agents belong to its server.
-  const sameServer = roster.size > 0 && peers.every((id) => id === router || roster.has(id));
+  const membership = room?.getMember(router)?.membership;
+  // Only a steward that hasn't departed can vouch for its server's agents.
+  const sameServer =
+    membership !== KnownMembership.Leave &&
+    membership !== KnownMembership.Ban &&
+    roster.size > 0 &&
+    peers.every((id) => id === router || roster.has(id));
   return { key: sameServer ? `bound:${router}` : `bound:${router}\0${key}`, anchored: true };
 };
 

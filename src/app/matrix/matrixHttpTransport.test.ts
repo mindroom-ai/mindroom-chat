@@ -188,50 +188,58 @@ it('keeps the original retry timing for a single background device', async () =>
   expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
 });
 
-it('starts with an unhinted room creator and falls back after 2 s even if the preferred send stalls', async () => {
-  vi.useFakeTimers();
-  const t = setup();
-  const steward = '@mindroom_steward:example.org';
-  t.addAgent(steward, roomId);
-  const viewer = t.mx.getSafeUserId();
-  const room = new Room(roomId, t.mx, viewer);
-  const state = (type: string, sender: string, content: Record<string, unknown>, stateKey = '') =>
-    new MatrixEvent({ type, room_id: roomId, sender, state_key: stateKey, content });
-  room.currentState.setStateEvents([
-    state('m.room.create', steward, { room_version: '12' }),
-    state('m.room.power_levels', steward, { users: { [agent]: 100 } }),
-    ...[viewer, agent, steward].map((id) => state('m.room.member', id, { membership: 'join' }, id)),
-  ]);
-  vi.mocked(t.mx.getRoom).mockReturnValue(room);
-  t.carrier.update({
-    scope: 'room',
-    roomId,
-    hintedDeviceIds: new Map([[agent, deviceId]]),
-  });
-  t.onHello.mockImplementation((request, [device], userId) => {
-    if (userId === agent)
-      t.emit(
-        HTTP_HELLO_RESPONSE_TYPE,
-        { ...P2_RESPONSE, request_id: request.request_id },
-        agent,
-        device
-      );
-  });
-  const deliver = t.send.getMockImplementation()!;
-  const stalled = new Promise<never>(() => {});
-  t.send.mockImplementationOnce(async (...args) => {
-    await deliver(...args);
-    return stalled;
-  });
-  const result = t.carrier.send(getPath, { background: true });
-  await vi.advanceTimersByTimeAsync(1_999);
-  expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward]);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward, steward, agent]);
-  expect(await result).toMatchObject({ status: 200 });
-  expect(t.hellos).toEqual(Array(3).fill(t.hellos[0]));
-  expect(t.hellos[0]).toMatchObject({ room_id: roomId, scope: 'room' });
-});
+it.each([1, 11])(
+  'starts with an unhinted creator and reaches the advertised device after 2 s even if the first send stalls (%i creator devices)',
+  async (creatorDevices) => {
+    vi.useFakeTimers();
+    const steward = '@mindroom_steward:example.org';
+    const t = setup(steward, true, [
+      deviceId,
+      ...Array.from({ length: creatorDevices - 1 }, (_, i) => `OLD${i}`),
+    ]);
+    t.addAgent(agent, roomId);
+    const viewer = t.mx.getSafeUserId();
+    const room = new Room(roomId, t.mx, viewer);
+    const state = (type: string, sender: string, content: Record<string, unknown>, stateKey = '') =>
+      new MatrixEvent({ type, room_id: roomId, sender, state_key: stateKey, content });
+    room.currentState.setStateEvents([
+      state('m.room.create', steward, { room_version: '12' }),
+      state('m.room.power_levels', steward, { users: { [agent]: 100 } }),
+      ...[viewer, agent, steward].map((id) =>
+        state('m.room.member', id, { membership: 'join' }, id)
+      ),
+    ]);
+    vi.mocked(t.mx.getRoom).mockReturnValue(room);
+    t.carrier.update({
+      scope: 'room',
+      roomId,
+      hintedDeviceIds: new Map([[agent, deviceId]]),
+    });
+    t.onHello.mockImplementation((request, [device], userId) => {
+      if (userId === agent)
+        t.emit(
+          HTTP_HELLO_RESPONSE_TYPE,
+          { ...P2_RESPONSE, request_id: request.request_id },
+          agent,
+          device
+        );
+    });
+    const deliver = t.send.getMockImplementation()!;
+    const stalled = new Promise<never>(() => {});
+    t.send.mockImplementationOnce(async (...args) => {
+      await deliver(...args);
+      return stalled;
+    });
+    const result = Promise.allSettled([t.carrier.send(getPath, { background: true })]);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward, steward, agent]);
+    expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
+    expect(t.hellos).toEqual(Array(3).fill(t.hellos[0]));
+    expect(t.hellos[0]).toMatchObject({ room_id: roomId, scope: 'room' });
+  }
+);
 
 it.each(['timeout', 'hint'] as const)(
   'rediscovers a replacement signed device after %s without replaying a mutation',

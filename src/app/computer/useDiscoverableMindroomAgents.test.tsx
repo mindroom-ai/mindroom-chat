@@ -13,6 +13,7 @@ import {
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { directMindroomTransport, MindroomTransport, mindroomTransport } from './mindroomTransport';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
+import { matrixInstallation } from './useRoomMindroomServer';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { matrixPeerKey, responseTargetKeys, type MindroomRequestInit } from '../lib/mindroomHttp';
 import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
@@ -605,6 +606,7 @@ it('refreshes one roster and one Codex capability per steward across ten bound r
     if (i === 1) {
       vi.mocked(room.membersLoaded).mockReturnValue(false);
       expect(room.getMember(agent)).toBeNull();
+      expect(matrixInstallation(mx, room, room.roomId).key).toBe(`bound:${agent}`);
     }
   }
   const dms = Array.from({ length: 3 }, (_, i) => {
@@ -639,6 +641,55 @@ it('refreshes one roster and one Codex capability per steward across ten bound r
       .sort()
   );
 });
+
+it.each(['leave', 'ban'])(
+  'refreshes both rooms when one steward membership is %s',
+  async (membership) => {
+    const mx = client();
+    const first = addRoom(mx, 'first', agent);
+    const other = addRoom(mx, 'other', OTHER_AGENT);
+    for (const room of [first, other]) bindRouter(room, agent, [agent, OTHER_AGENT]);
+    other.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: other.roomId,
+        type: 'm.room.member',
+        sender: VIEWER,
+        state_key: agent,
+        content: { membership },
+      }),
+    ]);
+    expect(other.getMember(agent)?.membership).toBe(membership);
+    expect(matrixInstallation(mx, first, first.roomId).key).toBe(`bound:${agent}`);
+    expect(matrixInstallation(mx, other, other.roomId).key).toBe(`bound:${agent}\0${OTHER_AGENT}`);
+
+    const requests = mockMatrixAccountReads(
+      (path, id) =>
+        Response.json(
+          path === CODEX_PATH
+            ? { available: true }
+            : id === first.roomId
+              ? { agents: [] }
+              : agents()
+        ),
+      mx
+    );
+    const { result } = mountAccountReads(mx);
+    await waitFor(() => {
+      expect(result.current.roster).toEqual(new Set([HELPER]));
+      expect(result.current.codex).toHaveLength(2);
+    });
+    requests.mockClear();
+    await act(async () => queryClient.refetchQueries({ type: 'active' }));
+    expect(requests.mock.calls.sort()).toEqual(
+      [first, other]
+        .flatMap(({ roomId }) => [
+          [PATH, roomId],
+          [CODEX_PATH, roomId],
+        ])
+        .sort()
+    );
+  }
+);
 
 it('walks past four failed rooms and rechecks Codex when the answering room is left', async () => {
   const mx = client();

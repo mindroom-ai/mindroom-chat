@@ -274,7 +274,9 @@ export const discoverHttpPeer = async (
     const power = (id: string) => (creators?.has(id) ? Infinity : readPowerLevel.user(levels, id));
     const byPower = (a: ModelRuntime, b: ModelRuntime) =>
       power(b.userId) - power(a.userId) || (a.userId < b.userId ? -1 : Number(a.userId > b.userId));
-    const pending = [...first, ...remaining].sort(byPower);
+    const devices = [...first, ...remaining];
+    // Promote one device by power, then keep advertised devices ahead of other fallbacks.
+    const pending = [...new Set([...[...devices].sort(byPower).slice(0, 1), ...devices])];
     while (pending.length) {
       const peer = await withHttpPeerSlot(
         mx,
