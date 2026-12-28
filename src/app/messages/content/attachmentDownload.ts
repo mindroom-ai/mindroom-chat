@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import type { AttachmentSource } from '../../navigation/attachmentTabs';
 import {
   AttachmentByteLimitError,
   downloadCachedAttachment,
@@ -10,12 +9,7 @@ import { saveFile } from '../../native/nativeFileSave';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
-export type AttachmentSource = Readonly<{
-  owner?: EventAttachmentOwner;
-  url: string;
-  mimeType: string;
-  encInfo?: EncryptedAttachmentInfo;
-}>;
+export type { AttachmentSource } from '../../navigation/attachmentTabs';
 
 /** An in-memory identity only. Never expose this key as a DOM attribute. */
 export const sourceKey = ({ url, mimeType, encInfo, owner }: AttachmentSource): string =>

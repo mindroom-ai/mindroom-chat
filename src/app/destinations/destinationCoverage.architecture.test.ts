@@ -61,6 +61,10 @@ const overlayBindings = {
     destination: 'room/panel/subagents',
     owners: ['navigation/subagentsPanel.ts'],
   },
+  conversationPanelsAtom: {
+    destination: 'room/panel/workflow',
+    owners: ['navigation/conversationPanels.ts'],
+  },
   workflowRunPanelAtom: {
     destination: 'room/panel/workflow',
     owners: ['navigation/workflowPanel.ts'],

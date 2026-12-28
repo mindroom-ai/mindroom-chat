@@ -1,3 +1,4 @@
+import { conversationPanelsAtom } from '../navigation/conversationPanels';
 import {
   roomSchedulesDialogAtom,
   roomDestinationDialogAtom,
@@ -176,6 +177,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(transcriptPanelAtom),
   toInitial(subagentsPanelAtom),
   toInitial(workflowRunPanelAtom),
+  toInitial(conversationPanelsAtom),
   toInitial(pendingRoomDestinationAtom),
   toInitial(destinationNoticeAtom),
   toInitial(agentCallFailureAtom),

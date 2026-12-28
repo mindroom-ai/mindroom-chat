@@ -1,0 +1,122 @@
+import { useCallback, useLayoutEffect } from 'react';
+import { atom, useAtomValue, useStore } from 'jotai';
+import {
+  ClientEvent,
+  KnownMembership,
+  RoomEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
+import { removeTabs, type AttachmentTabsState, type DockedTab } from './attachmentTabs';
+
+type Store = ReturnType<typeof useStore>;
+export type ConversationPanel =
+  | { kind: 'plugin'; id: string; request?: unknown; presented?: boolean }
+  | { kind: 'workflow'; run: string; threadId?: string | null }
+  | ({ kind: 'attachments' } & AttachmentTabsState)
+  | { kind: 'canvas'; event: MatrixEvent };
+
+type Panel = ConversationPanel | null | undefined;
+export type UpdateConversationPanel = (update: Panel | ((current: Panel) => Panel)) => void;
+
+/** `null` keeps a remembered panel closed for this session. */
+export const conversationPanelsAtom = atom<
+  Readonly<Partial<Record<string, ConversationPanel | null>>>
+>({});
+export const conversationKey = (roomId: string, threadId?: string | null) =>
+  `${roomId}\n${threadId ?? ''}`;
+
+export function useConversationPanel(key: string) {
+  const store = useStore();
+  const panel = useAtomValue(conversationPanelsAtom)[key];
+  const update = useCallback<UpdateConversationPanel>(
+    (next) => {
+      store.set(conversationPanelsAtom, (all) => {
+        const current = all[key];
+        const value = typeof next === 'function' ? next(current) : next;
+        if (value === current) return all;
+        if (value !== undefined) return { ...all, [key]: value };
+        const { [key]: _, ...rest } = all;
+        return rest;
+      });
+    },
+    [key, store]
+  );
+  return [panel, update] as const;
+}
+
+export function moveConversationPanel(store: Store, from: string, to: string) {
+  store.set(conversationPanelsAtom, (all) => {
+    if (from === to || all[from] === undefined) return all;
+    const { [from]: panel, ...rest } = all;
+    return { ...rest, [to]: rest[to] === undefined ? panel : rest[to] };
+  });
+}
+
+export function evictAttachments(store: Store, roomId: string, eventId: string) {
+  store.set(conversationPanelsAtom, (all) => {
+    let next = all;
+    const matches = ({
+      descriptor: {
+        source: { owner },
+      },
+    }: DockedTab) =>
+      owner?.roomId === roomId && (owner.eventId === eventId || owner.revisionId === eventId);
+    for (const [key, panel] of Object.entries(all)) {
+      if (panel?.kind !== 'attachments') continue;
+      const tabs = removeTabs(panel, matches);
+      const poppedOut = panel.poppedOut && !matches(panel.poppedOut) ? panel.poppedOut : undefined;
+      if (tabs !== panel || poppedOut !== panel.poppedOut) {
+        const remaining =
+          poppedOut || tabs.tabs.length
+            ? { ...tabs, kind: 'attachments' as const, poppedOut }
+            : null;
+        next = { ...next, [key]: remaining };
+      }
+    }
+    return next;
+  });
+}
+
+export function useBindConversationPanels(client: MatrixClient) {
+  const store = useStore();
+  useLayoutEffect(() => {
+    const onRedaction = (event: MatrixEvent, roomId: string | undefined) => {
+      // The SDK clears this ID on redactions it rejects.
+      const target = event.getAssociatedId();
+      if (roomId && target) evictAttachments(store, roomId, target);
+    };
+    const onRoomRedaction = (event: MatrixEvent, room: Room) => onRedaction(event, room.roomId);
+    const onClientEvent = (event: MatrixEvent) => {
+      // Sync announces events after room processing, even for replies only in cache.
+      if (!event.status && event.isRedaction()) onRedaction(event, event.getRoomId());
+    };
+    const onMembership = (room: Room, membership: string) => {
+      if (membership === KnownMembership.Join) return;
+      const prefix = conversationKey(room.roomId);
+      store.set(conversationPanelsAtom, (all) =>
+        Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(prefix)))
+      );
+    };
+    const onEcho = (event: MatrixEvent, room: Room, oldId?: string) => {
+      const id = event.getId();
+      if (oldId && id?.startsWith('$'))
+        moveConversationPanel(
+          store,
+          conversationKey(room.roomId, oldId),
+          conversationKey(room.roomId, id)
+        );
+    };
+    client.on(RoomEvent.Redaction, onRoomRedaction);
+    client.on(ClientEvent.Event, onClientEvent);
+    client.on(RoomEvent.MyMembership, onMembership);
+    client.on(RoomEvent.LocalEchoUpdated, onEcho);
+    return () => {
+      client.removeListener(RoomEvent.Redaction, onRoomRedaction);
+      client.removeListener(ClientEvent.Event, onClientEvent);
+      client.removeListener(RoomEvent.MyMembership, onMembership);
+      client.removeListener(RoomEvent.LocalEchoUpdated, onEcho);
+    };
+  }, [client, store]);
+}
