@@ -10,7 +10,7 @@ import {
   type AttachmentTabsState,
 } from '../navigation/attachmentTabs';
 import {
-  evictAttachments,
+  evictDeleted,
   type ConversationPanel,
   type UpdateConversationPanel,
 } from '../navigation/conversationPanels';
@@ -47,7 +47,7 @@ export function useAttachmentTabs(
   useLayoutEffect(() => {
     const onBeforeRedaction = (event: MatrixEvent) => {
       const id = event.getId();
-      if (id) evictAttachments(store, room.roomId, id);
+      if (id) evictDeleted(store, room.roomId, id);
     };
     room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
     return () => {

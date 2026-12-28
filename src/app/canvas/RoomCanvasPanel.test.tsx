@@ -77,6 +77,7 @@ const VIEWER = '@alice:example.org';
 const room = Object.assign(new EventEmitter(), {
   roomId: ROOM_ID,
   getMember: (userId: string) => ({ userId, membership: 'join', rawDisplayName: 'Planner' }),
+  findEventById: (): MatrixEvent | undefined => undefined,
 }) as unknown as Room & EventEmitter;
 
 const metadata = (html: string) => ({
@@ -402,6 +403,14 @@ describe('RoomCanvasPanel', () => {
     expect(panels.props?.canvas.html).toBe('<p>Step 2</p>');
   });
 
+  it('shows an edit that landed on another copy while the panel was hidden', () => {
+    const copy = request();
+    copy.makeReplaced(edit());
+    vi.spyOn(room, 'findEventById').mockReturnValueOnce(copy);
+    render(request());
+    expect(panels.props?.canvas.html).toBe('<p>Step 2</p>');
+  });
+
   it('never rolls back to an older edit or an edit from someone else on another copy', () => {
     const event = request();
     render(event);
@@ -451,24 +460,6 @@ describe('RoomCanvasPanel', () => {
       mx.emit(MatrixEventEvent.Replaced, copy);
     });
     expect(panels.props?.canvas.html).toBe('<p>B</p>');
-  });
-
-  it('closes when another copy of the request is deleted', async () => {
-    const onClose = vi.fn();
-    render(request(), onClose);
-    const copy = request();
-    await act(async () => {
-      room.emit(
-        MatrixEventEvent.BeforeRedaction,
-        copy,
-        new MatrixEvent({ type: 'm.room.redaction' })
-      );
-      copy.makeRedacted(
-        new MatrixEvent({ type: 'm.room.redaction', redacts: '$canvas', content: {} }),
-        room
-      );
-    });
-    expect(onClose).toHaveBeenCalled();
   });
 
   it('ignores edits of other events', () => {

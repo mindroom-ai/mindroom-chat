@@ -25,6 +25,7 @@ const client = createClient({ baseUrl: 'https://example.org', userId: '@reader:e
 const room = new Room('!room:example.org', client, client.getSafeUserId());
 const a = conversationKey(room.roomId, '$a');
 const b = conversationKey(room.roomId, '$b');
+const c = conversationKey(room.roomId, '$c');
 const other = conversationKey('!other:example.org', '$a');
 const panel = { kind: 'plugin', id: 'notes/board' } as const;
 const userId = client.getSafeUserId();
@@ -84,6 +85,11 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
     },
   });
   const kept = tab('$keep');
+  const canvas = (eventId: string, roomId = room.roomId) => ({
+    kind: 'canvas' as const,
+    event: new MatrixEvent({ event_id: eventId, room_id: roomId }),
+  });
+  const keptCanvas = canvas('$canvas', '!other:example.org');
   act(() => {
     store.set(conversationPanelsAtom, {
       [a]: panel,
@@ -92,12 +98,14 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
         tabs: [kept, tab('$original')],
         poppedOut: tab('$edited', '$revision'),
       },
-      [other]: panel,
+      [c]: canvas('$canvas'),
+      [other]: keptCanvas,
     });
     const redact = (id: string) =>
       new MatrixEvent({ type: 'm.room.redaction', room_id: room.roomId, redacts: id });
     client.emit(RoomEvent.Redaction, redact('$original'), room);
     client.emit(ClientEvent.Event, redact('$revision'));
+    client.emit(ClientEvent.Event, redact('$canvas'));
   });
   expect(result.current[0]).toBe(panel);
   expect(store.get(conversationPanelsAtom)[b]).toEqual({
@@ -105,10 +113,11 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
     tabs: [kept],
     poppedOut: undefined,
   });
+  expect(store.get(conversationPanelsAtom)[c]).toBeNull();
   act(() => {
     client.emit(RoomEvent.MyMembership, room, KnownMembership.Leave);
   });
-  expect(store.get(conversationPanelsAtom)).toEqual({ [other]: panel });
+  expect(store.get(conversationPanelsAtom)).toEqual({ [other]: keptCanvas });
   unmount();
 });
 

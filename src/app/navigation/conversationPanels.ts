@@ -76,7 +76,7 @@ export function closeConversationPanel(store: Store, userId: string, key: string
   store.set(conversationPanelsAtom, (all) => ({ ...all, [key]: null }));
 }
 
-export function evictAttachments(store: Store, roomId: string, eventId: string) {
+export function evictDeleted(store: Store, roomId: string, eventId: string) {
   store.set(conversationPanelsAtom, (all) => {
     let next = all;
     const matches = ({
@@ -86,6 +86,12 @@ export function evictAttachments(store: Store, roomId: string, eventId: string) 
     }: DockedTab) =>
       owner?.roomId === roomId && (owner.eventId === eventId || owner.revisionId === eventId);
     for (const [key, panel] of Object.entries(all)) {
+      if (
+        panel?.kind === 'canvas' &&
+        conversationRoomId(key) === roomId &&
+        panel.event.getId() === eventId
+      )
+        next = { ...next, [key]: null };
       if (panel?.kind !== 'attachments') continue;
       const remaining = removeTabs(panel, matches);
       const poppedOut = panel.poppedOut && !matches(panel.poppedOut) ? panel.poppedOut : undefined;
@@ -108,7 +114,7 @@ export function useBindConversationPanels(client: MatrixClient) {
     const onRedaction = (event: MatrixEvent, roomId: string | undefined) => {
       // The SDK clears this ID on redactions it rejects.
       const target = event.getAssociatedId();
-      if (roomId && target) evictAttachments(store, roomId, target);
+      if (roomId && target) evictDeleted(store, roomId, target);
     };
     const onRoomRedaction = (event: MatrixEvent, room: Room) => onRedaction(event, room.roomId);
     const onClientEvent = (event: MatrixEvent) => {

@@ -289,7 +289,7 @@ Until the root is known, the routed address holds the record, and on resolution 
 Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
 Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
 Keep on side closes the timeline’s panel when returning there, and Swap closes the incoming main thread’s panel, so the requested second column can show.
-The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs from every conversation, and evicts room records on loss of membership.
+The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs and canvases from every conversation, and evicts room records on loss of membership.
 Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.
 A saved entry under the routed address replaces the root’s saved entry on resolution, unless only the root has an in-memory record (including `null`), in which case the routed entry is dropped.
 A room reads the saved choice as the conversation shows or resolves, not on ordinary rerenders, and uses it only when neither address has an in-memory record, preferring the routed address over the root.
