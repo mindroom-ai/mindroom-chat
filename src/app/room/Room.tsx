@@ -152,6 +152,7 @@ import {
   conversationKey,
   moveConversationPanel,
   useConversationPanel,
+  type ConversationPanel,
 } from '../navigation/conversationPanels';
 import { WorkflowPanelPart } from '../subagents/workflow/WorkflowPanelPart';
 import { subagentConversation } from '../messages/live/subagentRunStore';
@@ -545,9 +546,9 @@ function RoomContent() {
   const membersShown = membersOverPage
     ? membersOpen
     : (membersOverride ?? (membersOpen && !(overviewOrigin && kept)));
-  const savedPluginPanel = useMemo(() => {
+  const savedPluginPanel = useMemo<ConversationPanel | undefined>(() => {
     const choice = readRememberedPanel(ownUserId, conversation, routedConversation);
-    return choice && { ...choice, kind: 'plugin' as const };
+    return choice && { ...choice, kind: 'plugin' };
   }, [ownUserId, conversation, routedConversation]);
   const pluginChoice = panel === undefined ? savedPluginPanel : panel;
   const pluginPanel =
