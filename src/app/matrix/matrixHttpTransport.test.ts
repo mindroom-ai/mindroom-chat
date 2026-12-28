@@ -997,3 +997,25 @@ it('cancels only abandoned GET and HEAD requests, once and to the original devic
     .toHaveLength(3);
   expect(t.cancels).toHaveLength(2);
 });
+
+it('lets waiting foreground requests go before waiting background ones', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  await t.carrier.discover();
+  t.onHttp.mockImplementation(() => undefined);
+  const send = (i: number, background = false) =>
+    t.carrier.send(`${getPath}&i=${i}`, { background });
+  const order = () => t.requests.map(({ query }) => String(query).split('&i=')[1]);
+  const pending = [0, 1, 2, 3, 4, 5].map((i) => send(i, true));
+  await vi.advanceTimersByTimeAsync(0);
+  // Background work may use every slot while nothing else is waiting.
+  expect(order()).toEqual(['0', '1', '2', '3']);
+  pending.push(send(6), send(7));
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 8; i += 1) {
+    t.reply(t.requests[i]!);
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  expect(order()).toEqual(['0', '1', '2', '3', '6', '7', '4', '5']);
+  await Promise.all(pending);
+});

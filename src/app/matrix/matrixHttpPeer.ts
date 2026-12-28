@@ -398,34 +398,37 @@ export const dispatchHttpRequest = async (
   return response;
 };
 
-const peerQueues = new WeakMap<
-  MatrixClient,
-  Map<string, { active: number; waiters: Set<() => void> }>
->();
+type PeerQueue = { active: number; foreground: Set<() => void>; background: Set<() => void> };
+const peerQueues = new WeakMap<MatrixClient, Map<string, PeerQueue>>();
 export const withHttpPeerSlot = async <T>(
   mx: MatrixClient,
   id: string,
   signal: AbortSignal,
   run: () => Promise<T>,
-  maxActive = 4
+  maxActive = 4,
+  background = false
 ) => {
   signal.throwIfAborted();
-  const peers =
-    peerQueues.get(mx) ?? new Map<string, { active: number; waiters: Set<() => void> }>();
+  const peers = peerQueues.get(mx) ?? new Map<string, PeerQueue>();
   peerQueues.set(mx, peers);
-  const queue = peers.get(id) ?? { active: 0, waiters: new Set<() => void>() };
+  const queue: PeerQueue = peers.get(id) ?? {
+    active: 0,
+    foreground: new Set(),
+    background: new Set(),
+  };
   peers.set(id, queue);
   if (queue.active === maxActive) {
+    const waiters = background ? queue.background : queue.foreground;
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
-        queue.waiters.delete(wake);
+        waiters.delete(wake);
         reject(signal.reason);
       };
       const wake = () => {
         signal.removeEventListener('abort', onAbort);
         resolve();
       };
-      queue.waiters.add(wake);
+      waiters.add(wake);
       signal.addEventListener('abort', onAbort, { once: true });
     });
   } else queue.active += 1;
@@ -433,9 +436,10 @@ export const withHttpPeerSlot = async <T>(
     signal.throwIfAborted();
     return await run();
   } finally {
-    const next = queue.waiters.values().next().value;
+    const waiters = queue.foreground.size > 0 ? queue.foreground : queue.background;
+    const next = waiters.values().next().value;
     if (next) {
-      queue.waiters.delete(next);
+      waiters.delete(next);
       next();
     } else if (--queue.active === 0) peers.delete(id);
   }
