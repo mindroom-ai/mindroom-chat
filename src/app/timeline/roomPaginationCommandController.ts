@@ -182,7 +182,8 @@ export const useRoomPaginationCommandController = ({
         return;
       }
 
-      setRoomHasMoreCachedBack(false);
+      // A read failure also cannot disprove older cached rows. Keep the affordance to retry.
+      if (cachedPaginationSnapshot) setRoomHasMoreCachedBack(false);
       const preFetchEarliestId = currentEarliest?.getId();
       await handleTimelinePagination(true);
       if (!isCurrent() || !stillRegistered()) return;
