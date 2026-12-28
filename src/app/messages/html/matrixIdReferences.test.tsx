@@ -254,6 +254,26 @@ describe('raw Matrix references in prose', () => {
     expect(container.textContent).toBe(raw);
   });
 
+  it('keeps raw references to a local power-level event wholly literal', async () => {
+    const fixture = rooms();
+    const eventId = '$PowerLevelsReference';
+    const event = new MatrixEvent({
+      event_id: eventId,
+      room_id: TARGET,
+      sender: ME,
+      state_key: '',
+      type: 'm.room.power_levels',
+      origin_server_ts: 100,
+      content: { users: { [ME]: 100 } },
+    });
+    await fixture.target.addLiveEvents([event], { addToState: false });
+    expect(fixture.target.findTimelineEventById(eventId)).toBe(event);
+    const raw = `${eventId} and ${eventId} (room ${TARGET}).`;
+    const { container, hrefs } = renderProse(raw, TARGET, fixture);
+    expect(hrefs).toEqual([]);
+    expect(container.textContent).toBe(raw);
+  });
+
   it('restores the raw pair when a rootless thread adopts a redacted root', () => {
     const fixture = rooms();
     const { target } = fixture;

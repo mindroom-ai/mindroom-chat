@@ -14,19 +14,14 @@ import {
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import {
-  getMemberAvatarMxc,
-  getMemberDisplayName,
-  reactionOrEditEvent,
-  splitUserIdSuffix,
-} from '../../matrix/room';
+import { getMemberAvatarMxc, getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { isPollRelationEventType } from '../../event-store/polls/pollProtocol';
 import {
   getBundledThreadPreviews,
   getRootThreadBundle,
 } from '../../event-store/threads/threadBundledPreviews';
 import { useThreadSummaryStateMap } from '../../event-store/threads/threadSummaryState';
+import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { settingsAtom } from '../../preferences/settings';
@@ -307,11 +302,7 @@ export function RawMatrixReference({
   if (
     (!historical && !event && !thread) ||
     room.redactedBundledEdits?.has(eventId) ||
-    (event &&
-      (event.isRedacted() ||
-        reactionOrEditEvent(event) ||
-        event.isRedaction() ||
-        isPollRelationEventType(event.getType())))
+    (event && (event.isRedacted() || isRowlessTimelineEvent(event)))
   )
     return raw;
   return (
