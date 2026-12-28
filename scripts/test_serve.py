@@ -1,8 +1,13 @@
-"""Regression test for the static server's wildcard bind."""
+"""Regression tests for the static server."""
 
+import io
+import os
 import runpy
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, redirect_stderr
+from http.client import HTTPConnection
 from unittest import mock
 
 
@@ -22,3 +27,35 @@ class ServeTest(unittest.TestCase):
         ):
             runpy.run_path("scripts/serve.py", run_name="__main__")
         serve_forever.assert_called_once()
+
+    def test_access_log_omits_login_token(self):
+        with (
+            mock.patch.object(sys, "argv", ["scripts/serve.py"]),
+            mock.patch.object(sys, "path", ["scripts", *sys.path]),
+            mock.patch.dict(os.environ, {"APP_BASE_PATH": "/"}),
+        ):
+            module = runpy.run_path("scripts/serve.py")
+        path = "/login/matrix.example/"
+        target = f"{path}?loginToken=MARKER"
+        stderr = io.StringIO()
+        with (
+            redirect_stderr(stderr),
+            module["StaticHTTPServer"](
+                ("127.0.0.1", 0), module["SPAHandler"]
+            ) as server,
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            server.timeout = 3
+            handled = executor.submit(server.handle_request)
+            with closing(
+                HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            ) as client:
+                client.request(
+                    "GET", target, headers={"Referer": f"https://chat.example{target}"}
+                )
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                response.read()
+            handled.result()
+        self.assertNotIn("MARKER", stderr.getvalue())
+        self.assertIn(f'"GET {path}" 200', stderr.getvalue())
