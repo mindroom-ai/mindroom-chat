@@ -107,13 +107,14 @@ export const useRoomPaginationCommandController = ({
         prefetchDepthRef.current,
         ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE
       );
+      // An unavailable cache proves nothing about history. Keep the server cursor.
       const cachedPaginationSnapshot = await loadRoomCachedPaginationSnapshot({
         sessionId,
         roomId: room.roomId,
         earliestLoadedEvent,
         limit: cachePageLimit,
         mapEvent: createPreferLiveEventMapper(room, mapper),
-      });
+      }).catch(() => undefined);
 
       if (!stillViewingChain()) return;
       if (followsLive && timelineSet.getLiveTimeline() !== liveAtStart) return;
@@ -122,7 +123,7 @@ export const useRoomPaginationCommandController = ({
       const currentAnchor = getRoomCursorAnchor(currentEarliest?.event);
       if (compareCachedPaginationAnchors(earliestAnchor, currentAnchor) !== 0) return;
 
-      if (cachedPaginationSnapshot.status === 'start-known') {
+      if (cachedPaginationSnapshot?.status === 'start-known') {
         if (firstTimeline.getPaginationToken(Direction.Backward) !== null) {
           firstTimeline.setPaginationToken(null, Direction.Backward);
           setTimeline((currentTimeline) =>
@@ -140,9 +141,9 @@ export const useRoomPaginationCommandController = ({
       // the earliest event, so every later page would read it again: the server pages instead.
       // So does a page of events the room holds already: cached pages run in (sent time, event
       // ID) order, so events sent in the earliest loaded event's millisecond can come back.
-      const cachedEvents = cachedPaginationSnapshot.events;
+      const cachedEvents = cachedPaginationSnapshot?.events ?? [];
       if (
-        cachedPaginationSnapshot.status === 'cache-hit' &&
+        cachedPaginationSnapshot?.status === 'cache-hit' &&
         cachedEvents.some((mEvent) => {
           const id = mEvent.getId() ?? '';
           return (

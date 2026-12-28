@@ -786,92 +786,95 @@ describe('useRoomPaginationCommandController', () => {
     }
   );
 
-  it('joins and clears an active backward pagination', async () => {
-    const timeline = makeTimeline([makeRoomEvent('$loaded')]);
-    const initialTimeline: Timeline = anchored([timeline]);
-    let callback: ((backwards: boolean) => Promise<void>) | undefined;
-    let renderer: ReactTestRenderer | undefined;
-    let rejectSnapshot: ((reason?: unknown) => void) | undefined;
-    loadRoomCachedPaginationSnapshotMock.mockClear();
-    loadRoomCachedPaginationSnapshotMock.mockImplementation(
-      () =>
-        new Promise((_resolve, reject) => {
-          rejectSnapshot = reject;
-        })
-    );
-
-    const room = {
-      roomId: '!room:server',
-      getUnfilteredTimelineSet: () => ({
-        getTimelines: () => [timeline],
-        getLiveTimeline: () => timeline,
-      }),
-      partitionThreadedEvents: vi.fn((events) => [events, [], []]),
-      addEventsToTimeline: vi.fn(),
-      processThreadRoots: vi.fn(),
-      hasEncryptionStateEvent: () => false,
-      relations: {},
-    } as never;
-    const mx = {
-      getEventMapper: () => (rawEvent: unknown) => rawEvent,
-      processAggregatedTimelineEvents: vi.fn(),
-    } as never;
-
-    function Harness() {
-      callback = useRoomPaginationCommandController({
-        alive: () => true,
-        handleTimelinePagination: vi.fn(),
-        mx,
-        beginRoomCacheWrite: () => vi.fn(),
-        recalibrateFilterOptsRef: { current: undefined },
-        room,
-        roomIdRef: { current: '!room:server' },
-        roomPaginatingBackRef: { current: false },
-        prefetchDepthRef: { current: 50 },
-        sessionId: 'session',
-        setRoomHasMoreCachedBack: vi.fn(),
-        setTimeline: vi.fn(),
-        threadId: undefined,
-        threadIdRef: { current: undefined },
-        timeline: initialTimeline,
-      });
-      return null;
-    }
-
-    await act(async () => {
-      renderer = create(React.createElement(Harness));
+  it('shares one server page when the backward cache read rejects', async () => {
+    const { mx, room, first, loaded, message, initial } = makePaginationRoom('live');
+    const snapshot = deferred<unknown>();
+    loadRoomCachedPaginationSnapshotMock.mockClear().mockReturnValueOnce(snapshot.promise);
+    const fetch = vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+      start: 'before',
+      end: 'older',
+      chunk: [message(2).event as IRoomEvent],
     });
+    const page = await mountRoomPagination(mx, room, initial, undefined, roomFilters(room));
+    onTestFinished(page.unmount);
 
-    const first = callback?.(true);
-    const second = callback?.(true);
-    expect(second).toBe(first);
-    const settled = Promise.allSettled([first, second]);
-    let joinedSettled = false;
-    void settled.then(() => {
-      joinedSettled = true;
-    });
-    await Promise.resolve();
-
+    const work = page.paginate(true);
+    const joined = page.paginate(true);
+    const settled = Promise.allSettled([work, joined]);
+    expect(joined).toBe(work);
     expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(1);
-    expect(joinedSettled).toBe(false);
+    expectCacheReadFrom(loaded);
+    expect(page.roomPaginatingBackRef.current).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
 
-    rejectSnapshot?.(new Error('cache failed'));
-    let results: PromiseSettledResult<void>[] = [];
     await act(async () => {
-      results = await settled;
+      snapshot.reject(new Error('IndexedDB blocked'));
+      expect(await settled).toEqual([
+        { status: 'fulfilled', value: undefined },
+        { status: 'fulfilled', value: undefined },
+      ]);
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      room.roomId,
+      'before',
+      50,
+      Direction.Backward,
+      undefined
+    );
+    expect(timelineIds(first)).toEqual(['$2', '$3']);
+    expect(first.getPaginationToken(Direction.Backward)).toBe('older');
+    expect(page.roomPaginatingBackRef.current).toBe(false);
+
+    loadRoomCachedPaginationSnapshotMock.mockResolvedValueOnce({ status: 'start-known' });
+    await act(() => page.paginate(true));
+    expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fetch after a failed cache read for a stale SDK chain', async () => {
+    const { mx, room, first, loaded, initial } = makePaginationRoom('live');
+    const snapshot = deferred<unknown>();
+    loadRoomCachedPaginationSnapshotMock.mockReturnValueOnce(snapshot.promise);
+    const fetch = vi.spyOn(mx, 'createMessagesRequest');
+    const page = await mountRoomPagination(mx, room, initial, undefined, roomFilters(room));
+    onTestFinished(page.unmount);
+
+    const work = page.paginate(true);
+    expectCacheReadFrom(loaded);
+    room.resetLiveTimeline('new-live', 'old-forward');
+    expect(room.getUnfilteredTimelineSet().getTimelines()).toContain(first);
+    await act(() => {
+      snapshot.reject(new Error('IndexedDB blocked'));
+      return work;
     });
 
-    expect(results).toEqual([
-      expect.objectContaining({ status: 'rejected' }),
-      expect.objectContaining({ status: 'rejected' }),
-    ]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(first.getPaginationToken(Direction.Backward)).toBe('before');
+    expect(page.setRoomHasMoreCachedBack).not.toHaveBeenCalled();
+    expect(page.roomPaginatingBackRef.current).toBe(false);
+  });
 
-    loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'start-known' });
+  it('clears joined backward pagination after the page handler rejects', async () => {
+    const { mx, room, initial } = makePaginationRoom('live');
+    loadRoomCachedPaginationSnapshotMock
+      .mockClear()
+      .mockResolvedValueOnce({ status: 'cache-miss' });
+    const page = await mountRoomPagination(mx, room, initial);
+    onTestFinished(page.unmount);
+    const error = new Error('page failed');
+    page.handleTimelinePagination.mockRejectedValueOnce(error);
+
+    const work = page.paginate(true);
+    const joined = page.paginate(true);
+    expect(joined).toBe(work);
     await act(async () => {
-      await callback?.(true);
+      await expect(work).rejects.toBe(error);
     });
-    renderer?.unmount();
+    expect(page.handleTimelinePagination).toHaveBeenCalledExactlyOnceWith(true);
+    expect(page.roomPaginatingBackRef.current).toBe(false);
 
+    loadRoomCachedPaginationSnapshotMock.mockResolvedValueOnce({ status: 'start-known' });
+    await act(() => page.paginate(true));
     expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(2);
   });
 
