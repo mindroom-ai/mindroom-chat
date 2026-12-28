@@ -1,4 +1,5 @@
 import { useAtom } from 'jotai';
+import type { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../matrix/session/sessions';
@@ -13,7 +14,13 @@ const LABELS = {
 const CHOICES: readonly SpaceOpeningPage[] = ['resume', 'threads', 'overview'];
 
 /** A personal preference, changed in place without navigating. */
-export function SpaceOpeningPageMenu({ spaceId }: { spaceId: string }) {
+export function SpaceOpeningPageMenu({
+  spaceId,
+  ...disclosure
+}: { spaceId: string } & Pick<
+  ComponentProps<typeof CollapsibleMenuChoices>,
+  'icon' | 'directional' | 'expanded' | 'onExpandedChange'
+>) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const [pages, choosePage] = useAtom(
@@ -21,7 +28,11 @@ export function SpaceOpeningPageMenu({ spaceId }: { spaceId: string }) {
   );
   const current = pages.get(spaceId) ?? 'resume';
   return (
-    <CollapsibleMenuChoices label={t('featureUi.spaceNav.openingPage')} value={t(LABELS[current])}>
+    <CollapsibleMenuChoices
+      {...disclosure}
+      label={t('featureUi.spaceNav.openingPage')}
+      value={t(LABELS[current])}
+    >
       {CHOICES.map((page) => (
         <MenuRadioItem
           key={page}

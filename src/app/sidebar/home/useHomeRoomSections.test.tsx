@@ -24,8 +24,9 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent, type RoomToParents } from '../../matrix/types/room';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
-import { HOME_ROOM_LIST } from '../room-nav/roomOrder';
-import { useSpaceRoomSections, type SpaceSortControl } from '../space/SpaceRoomSection';
+import { HOME_ROOM_LIST, useRoomOrders } from '../room-nav/roomOrder';
+import { useSpaceRoomSections } from '../space/SpaceRoomSection';
+import type { RoomSortMode } from '../room-nav/roomOrder';
 import { useHomeRoomSections } from './useHomeRoomSections';
 
 const ME = '@alice:example.org';
@@ -339,13 +340,20 @@ describe('useHomeRoomSections', () => {
       return syncAccountData(type, content);
     });
 
-    let sort!: SpaceSortControl;
+    let sort!: {
+      mode: RoomSortMode;
+      showTimes: boolean;
+      setMode: (mode: RoomSortMode) => void;
+      setShowTimes: (show: boolean) => void;
+    };
     const Home = () => {
       sort = useHomeRoomSections(undefined).roomOrder;
       return null;
     };
     const Space = () => {
-      sort = useSpaceRoomSections('!work', undefined).sort;
+      const { mode, onModeChange } = useSpaceRoomSections('!work', undefined).sort;
+      const { showTimes, setShowTimes } = useRoomOrders();
+      sort = { mode, showTimes, setMode: onModeChange, setShowTimes };
       return null;
     };
     const sidebar = (focused: boolean) => (

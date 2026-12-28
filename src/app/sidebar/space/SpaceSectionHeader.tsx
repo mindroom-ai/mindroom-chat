@@ -13,12 +13,10 @@ import { Icon, Icons, Text, type IconSrc, type RectCords } from 'folds';
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Line, IconButton } from '../../ui/glass/GlassPrimitives';
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
-import { type RoomSortInheritOption, RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
-import type { RoomSortMode } from '../room-nav/roomOrder';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { MenuGroup } from '../../ui/MenuEntry';
@@ -28,8 +26,6 @@ import { useFocusSpace } from '../../navigation/useFocusSpace';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import {
   SpaceAddMenuEntries,
-  SpaceMenuGroups,
-  type SpaceMenuGroupsProps,
   useSpaceQuickDialogs,
   useSpaceQuickPermissions,
 } from '../../spaces/SpaceActions';
@@ -39,6 +35,8 @@ import {
 } from '../../spaces/spaceRoomSections';
 import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
 import { SectionMenuPopOut } from '../SectionMenuPopOut';
+import { SpaceMenu } from './SpaceMenu';
+import type { SpaceSortOptions } from './spaceSectionHelpers';
 import * as css from './SpaceSectionHeader.css';
 
 const EMPTY_UNREAD_ATOM = atom((): CollapsedSectionUnread | undefined => undefined);
@@ -188,23 +186,6 @@ export function SectionActionButton({
   );
 }
 
-/** Sub-space options menu with live immediate-parent permissions; mounts only while open. */
-function SubspaceOptionsWithParent({
-  parentSpace,
-  ...props
-}: SpaceMenuGroupsProps & { parentSpace: Room }) {
-  const parentName = useRoomName(parentSpace);
-  const { canAdd: canEditParent } = useSpaceQuickPermissions(parentSpace);
-  return (
-    <SpaceMenuGroups
-      {...props}
-      removeFromParent={
-        canEditParent ? { parentSpaceId: parentSpace.roomId, parentName } : undefined
-      }
-    />
-  );
-}
-
 function SpaceTreeAvatar({ space, name }: { space: Room; name: string }) {
   const src = useSpaceAvatarSrc(space);
   return (
@@ -214,7 +195,7 @@ function SpaceTreeAvatar({ space, name }: { space: Room; name: string }) {
   );
 }
 
-type SectionMenuKind = 'add' | 'options' | 'context';
+type SectionMenuKind = 'add' | 'space';
 type OpenSectionMenu = {
   kind: SectionMenuKind;
   anchor: RectCords;
@@ -230,19 +211,6 @@ const pointerAnchor = (event: MouseEvent): RectCords => ({
   height: 0,
 });
 
-const isTouchOrNoHover = (event: MouseEvent): boolean =>
-  (event.nativeEvent as Partial<PointerEvent> | undefined)?.pointerType === 'touch' ||
-  (typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(hover: none)').matches);
-
-export type SubspaceSortOptions = {
-  mode: RoomSortMode;
-  inherit?: RoomSortInheritOption;
-  hasSavedOrder: boolean;
-  onModeChange: (mode: RoomSortMode) => void;
-};
-
 export type SpaceSectionHeaderProps = {
   /** The space this section lists (root space or joined descendant sub-space). */
   space: Room;
@@ -256,11 +224,7 @@ export type SpaceSectionHeaderProps = {
   selectedRoomId: string | undefined;
   onCategoryClick: MouseEventHandler<HTMLElement>;
   /** Per-section sort controls shown inside the space options menu. */
-  sort?: SubspaceSortOptions;
-  /** Optional sidebar pin entry for space options menus (e.g. `'toggle'` for sub-spaces). */
-  pinMode?: SpaceMenuGroupsProps['pinMode'];
-  /** Include a `Space overview` entry navigating directly to the space lobby. */
-  showOverview?: boolean;
+  sort?: SpaceSortOptions;
   /** Use calm quiet dots for collapsed unread state (Home sidebar). */
   quietUnread?: boolean;
   /** Heading level (`aria-level`) for nested space trees (defaults to `3`). */
@@ -282,8 +246,6 @@ export function SpaceSectionHeader({
   selectedRoomId,
   onCategoryClick,
   sort,
-  pinMode,
-  showOverview = false,
   quietUnread = false,
   headingLevel = 3,
 }: SpaceSectionHeaderProps) {
@@ -295,6 +257,7 @@ export function SpaceSectionHeader({
   const dialogs = useSpaceQuickDialogs(space);
 
   const [menu, setMenu] = useState<OpenSectionMenu>();
+  if (menu?.kind === 'add' && !permissions.canAdd) setMenu(undefined);
   const headerRef = useRef<HTMLDivElement>(null);
   const headingButtonRef = useRef<HTMLButtonElement>(null);
   const handleFocusSpace: MouseEventHandler<HTMLButtonElement> = (event) => {
@@ -302,7 +265,9 @@ export function SpaceSectionHeader({
   };
   const closeMenu = useCallback(() => setMenu(undefined), []);
 
-  const contextKind: SectionMenuKind = isRoot ? 'add' : 'context';
+  const contextKind: SectionMenuKind = isRoot ? 'add' : 'space';
+  const addLabel = t('featureUi.spaceNav.addToSpace', { name: label });
+  const optionsLabel = t('featureUi.spaceNav.subspaceOptions', { name: spaceName });
   const actionCount = (permissions.canAdd ? 1 : 0) + (!isRoot ? 1 : 0);
   const hasActions = actionCount > 0;
 
@@ -347,16 +312,6 @@ export function SpaceSectionHeader({
     });
   };
 
-  const optionsProps: SpaceMenuGroupsProps = {
-    space,
-    permissions,
-    dialogs,
-    onClose: closeMenu,
-    showAdd: menu?.kind === 'context',
-    showOverview,
-    pinMode,
-  };
-
   return (
     <>
       <NavCategoryHeader
@@ -387,7 +342,7 @@ export function SpaceSectionHeader({
             {permissions.canAdd && (
               <SectionActionButton
                 icon={Icons.Plus}
-                label={t('featureUi.spaceNav.addToSpace', { name: label })}
+                label={addLabel}
                 className={classNames(
                   !isRoot && css.SubspaceAddButton,
                   isEmpty && css.EmptyAddButton
@@ -399,14 +354,9 @@ export function SpaceSectionHeader({
             {!isRoot && (
               <SectionActionButton
                 icon={Icons.VerticalDots}
-                label={t('featureUi.spaceNav.subspaceOptions', { name: spaceName })}
-                menuOpen={menu?.kind === 'options' || menu?.kind === 'context'}
-                onClick={(event) =>
-                  openFromButton(
-                    isTouchOrNoHover(event) ? 'context' : 'options',
-                    event.currentTarget
-                  )
-                }
+                label={optionsLabel}
+                menuOpen={menu?.kind === 'space'}
+                onClick={(event) => openFromButton('space', event.currentTarget)}
               />
             )}
           </div>
@@ -417,6 +367,8 @@ export function SpaceSectionHeader({
           anchor={menu.anchor}
           position={menu.position}
           align={menu.align}
+          menuRole="menu"
+          label={menu.kind === 'add' ? addLabel : optionsLabel}
           returnFocusTo={menu.opener}
           onClose={closeMenu}
         >
@@ -431,25 +383,15 @@ export function SpaceSectionHeader({
               />
             </MenuGroup>
           ) : (
-            <>
-              {sort && (
-                <>
-                  <RoomSortMenuContent
-                    mode={sort.mode}
-                    hasSavedOrder={sort.hasSavedOrder}
-                    inherit={sort.inherit}
-                    onModeChange={sort.onModeChange}
-                    onClose={closeMenu}
-                  />
-                  <Line size="300" />
-                </>
-              )}
-              {parentSpace ? (
-                <SubspaceOptionsWithParent {...optionsProps} parentSpace={parentSpace} />
-              ) : (
-                <SpaceMenuGroups {...optionsProps} />
-              )}
-            </>
+            sort && (
+              <SpaceMenu
+                space={space}
+                sort={sort}
+                parentSpace={parentSpace}
+                dialogs={dialogs}
+                onClose={closeMenu}
+              />
+            )
           )}
         </SectionMenuPopOut>
       )}

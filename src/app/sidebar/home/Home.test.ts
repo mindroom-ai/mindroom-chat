@@ -443,19 +443,14 @@ vi.mock('../space/SpaceRoomSection', () => {
     childNodes = [],
     subtreeShownRoomIds,
     roomPath,
-    showOverview,
     quietUnread,
-    pinMode,
   }: {
     section: MockSection;
     childNodes?: MockChildNode[];
     subtreeShownRoomIds?: string[];
     roomPath?: (roomId: string) => string;
-    showOverview?: boolean;
     quietUnread?: boolean;
-    pinMode?: string | ((target: MockSection) => string | undefined);
   }): React.ReactElement => {
-    const resolvedPin = typeof pinMode === 'function' ? pinMode(section) : pinMode;
     return React.createElement(
       'div',
       {
@@ -465,9 +460,7 @@ vi.mock('../space/SpaceRoomSection', () => {
         'data-listed-rooms': section.listedRoomIds.join(','),
         'data-subtree-rooms': (subtreeShownRoomIds ?? section.shownRoomIds).join(','),
         'data-room-path': roomPath?.('!sample') ?? '',
-        'data-show-overview': String(Boolean(showOverview)),
         'data-quiet-unread': String(Boolean(quietUnread)),
-        'data-pin-mode': resolvedPin ?? '',
       },
       React.createElement('button', { 'data-category-id': section.categoryId }),
       !section.closed
@@ -478,9 +471,7 @@ vi.mock('../space/SpaceRoomSection', () => {
               childNodes: child.children,
               subtreeShownRoomIds: child.subtreeShownRoomIds,
               roomPath,
-              showOverview,
               quietUnread,
-              pinMode,
             })
           )
         : null
@@ -1102,9 +1093,7 @@ describe('Home', () => {
         listed: node.props['data-listed-rooms'],
         subtree: node.props['data-subtree-rooms'],
         roomPath: node.props['data-room-path'],
-        showOverview: node.props['data-show-overview'],
         quietUnread: node.props['data-quiet-unread'],
-        pinMode: node.props['data-pin-mode'],
       }))
     ).toEqual([
       {
@@ -1114,9 +1103,7 @@ describe('Home', () => {
         listed: '!planning:example.org',
         subtree: '!planning:example.org,!sketches:example.org',
         roomPath: '/home/!sample',
-        showOverview: 'true',
         quietUnread: 'true',
-        pinMode: 'toggle',
       },
       {
         spaceId: '!design:example.org',
@@ -1125,9 +1112,7 @@ describe('Home', () => {
         listed: '!sketches:example.org',
         subtree: '!sketches:example.org',
         roomPath: '/home/!sample',
-        showOverview: 'true',
         quietUnread: 'true',
-        pinMode: 'toggle',
       },
     ]);
 

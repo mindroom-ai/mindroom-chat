@@ -18,8 +18,15 @@ import {
 } from '../../spaces/spaceRoomSections';
 import { type ActivityTrackedSection, orderRoomsForMode } from '../room-nav/roomActivity';
 import type { RoomOrders, RoomSortMode } from '../room-nav/roomOrder';
+import type { RoomSortInheritOption } from '../room-nav/RoomSortMenuContent';
 import { buildSubRoomList } from '../room-nav/SubRoomRows';
-import type { SubspaceSortOptions } from './SpaceSectionHeader';
+
+export type SpaceSortOptions = {
+  mode: RoomSortMode;
+  inherit?: RoomSortInheritOption;
+  hasSavedOrder: boolean;
+  onModeChange: (mode: RoomSortMode) => void;
+};
 
 export type RenderedSpaceRoomSection = SpaceRoomSectionData &
   ReturnType<typeof buildSubRoomList> & {
@@ -27,8 +34,36 @@ export type RenderedSpaceRoomSection = SpaceRoomSectionData &
     mode: RoomSortMode;
     showTimes: boolean;
     inheritFrom: readonly string[] | undefined;
-    sort?: SubspaceSortOptions;
+    sort?: SpaceSortOptions;
   };
+
+export const buildSpaceSortOptions = ({
+  spaceId,
+  inheritFrom,
+  roomOrders,
+  getOrderedTop,
+  getSections,
+}: {
+  spaceId: string;
+  inheritFrom: readonly string[] | undefined;
+  roomOrders: RoomOrders;
+  getOrderedTop: () => readonly string[] | undefined;
+  getSections: () => readonly RenderedSpaceRoomSection[];
+}): SpaceSortOptions => {
+  const parentId = inheritFrom?.[0];
+  return {
+    mode: roomOrders.modeOf(spaceId, inheritFrom),
+    inherit: parentId
+      ? {
+          mode: roomOrders.modeOf(parentId, inheritFrom?.slice(1)),
+          overridden: roomOrders.hasExplicitMode(spaceId),
+          onReset: () => roomOrders.resetSubspaceOverride(spaceId),
+        }
+      : undefined,
+    hasSavedOrder: roomOrders.hasSavedOrder(spaceId),
+    onModeChange: (mode) => roomOrders.setMode(spaceId, mode, getOrderedTop(), getSections()),
+  };
+};
 
 /** Builds an `ActivityTrackedSection` descriptor for `useRoomActivityListener`. */
 export const toActivityTrackedSection = (
@@ -224,20 +259,14 @@ export const buildRenderedSpaceSections = ({
       selectedRoomId,
       closedCategories
     );
-    const sort: SubspaceSortOptions | undefined = section.isRoot
+    const sort = section.isRoot
       ? undefined
-      : {
-          mode,
-          inherit: inheritFrom
-            ? {
-                mode: roomOrders.modeOf(inheritFrom[0]!, inheritFrom.slice(1)),
-                overridden: roomOrders.hasExplicitMode(section.spaceId),
-                onReset: () => roomOrders.resetSubspaceOverride(section.spaceId),
-              }
-            : undefined,
-          hasSavedOrder: roomOrders.hasSavedOrder(section.spaceId),
-          onModeChange: (nextMode) =>
-            roomOrders.setMode(section.spaceId, nextMode, list.orderedTop, sectionsRef.current),
-        };
+      : buildSpaceSortOptions({
+          spaceId: section.spaceId,
+          inheritFrom,
+          roomOrders,
+          getOrderedTop: () => list.orderedTop,
+          getSections: () => sectionsRef.current,
+        });
     return { ...section, closed, ...list, mode, showTimes, inheritFrom, sort };
   });

@@ -115,6 +115,48 @@ test('keeps a phone sub-space options menu clear of the top and bottom safe area
       expect(box.top).toBeGreaterThanOrEqual(Math.max(menuBox.top, 59 + 7));
       expect(box.bottom).toBeLessThanOrEqual(menuBox.bottom);
     }
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const [language, options, value] of [
+      ['de', 'Optionen für Canopy', 'Dort weitermachen, wo ich aufgehört habe'],
+      ['ru', 'Параметры Canopy', 'Продолжить с того места, где я остановился'],
+      ['ar', 'خيارات', 'استئناف من حيث توقفت'],
+    ] as const) {
+      await test.step(`${language}: the opening page value fits and the leading icon follows direction`, async () => {
+        await page.evaluate((locale) => localStorage.setItem('i18nextLng', locale), language);
+        await page.reload();
+        const rtl = language === 'ar';
+        await expect(page.locator('html')).toHaveAttribute('dir', rtl ? 'rtl' : 'ltr');
+        await expect(menuButton).toBeVisible();
+        if ((await menuButton.getAttribute('aria-expanded')) !== 'true') await menuButton.tap();
+        await expect(drawer).toBeVisible();
+        await drawer
+          .getByRole('button', { name: new RegExp(options) })
+          .first()
+          .tap();
+        const opening = menu.getByRole('menuitem', { name: new RegExp(value) });
+        await expect(opening).toBeVisible();
+        const summary = opening.getByText(value, { exact: true });
+        const metrics = await summary.evaluate((element) => {
+          const row = element.closest('[role="menuitem"]')!;
+          const icon = row.querySelector('[data-directional]')!;
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const rects = [...range.getClientRects()];
+          const { left, right } = row.getBoundingClientRect();
+          return {
+            lines: rects.length,
+            clipped: rects.some((rect) => rect.left < left - 1 || rect.right > right + 1),
+            transform: getComputedStyle(icon).transform,
+            leading: icon.getBoundingClientRect().x > element.getBoundingClientRect().x,
+          };
+        });
+        expect(metrics.clipped).toBe(false);
+        expect(metrics.leading).toBe(rtl);
+        expect(metrics.transform).toBe(rtl ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none');
+        if (!rtl) expect(metrics.lines).toBeGreaterThan(1);
+      });
+    }
   } finally {
     await context.close();
   }

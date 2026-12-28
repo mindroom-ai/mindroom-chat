@@ -138,6 +138,8 @@ type MenuSwitchEntryProps = Omit<
   'role' | 'aria-checked' | 'tabIndex' | 'onClick' | 'children'
 > & {
   label: string;
+  icon?: IconSrc;
+  directional?: boolean;
   checked: boolean;
   onToggle: () => void;
 };
@@ -145,6 +147,8 @@ type MenuSwitchEntryProps = Omit<
 /** One toggle switch row of a menu: toggles in place without closing the menu. */
 export function MenuSwitchEntry({
   label,
+  icon,
+  directional,
   checked,
   onToggle,
   onKeyDown,
@@ -161,6 +165,17 @@ export function MenuSwitchEntry({
       radii="300"
       variant="Surface"
       fill="None"
+      before={
+        icon && (
+          <Icon
+            size="100"
+            src={icon}
+            aria-hidden="true"
+            data-directional={directional || undefined}
+            style={{ marginInlineEnd: '0.25rem' }}
+          />
+        )
+      }
       after={<SwitchMark checked={checked} />}
       onClick={onToggle}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {

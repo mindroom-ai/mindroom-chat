@@ -507,7 +507,7 @@ describe('Space navigation', () => {
 
   const sortChoices = (options: ReactTestInstance) => {
     const sort = options.find(
-      (node) => node.type === 'button' && textOf(node).startsWith('Sort rooms')
+      (node) => node.type === 'button' && textOf(node).trim().startsWith('Sort rooms')
     );
     if (!sort.props['aria-expanded']) {
       act(() => {
@@ -950,7 +950,11 @@ describe('Space navigation', () => {
     expect(matchSpaceRadio.props['aria-checked']).toBe(true);
 
     // The override changes only Design Team's sort, not its activity times.
-    expect(subMenu().findAllByProps({ role: 'menuitemcheckbox' })).toHaveLength(0);
+    expect(
+      subMenu().find((node) => node.type === 'div' && node.props.role === 'menuitemcheckbox').props[
+        'aria-checked'
+      ]
+    ).toBe(true);
     const subAToZ = subMenu().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
     );
@@ -1023,7 +1027,8 @@ describe('Space navigation', () => {
     const options = sortChoices(headerOptions());
     expect(
       options.find(
-        (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
+        (node) =>
+          node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
       ).props['aria-checked']
     ).toBe(true);
     const showTimes = options.find((node) => node.props.role === 'menuitemcheckbox');
@@ -1367,7 +1372,7 @@ describe('Space navigation', () => {
       [designReview]: [design],
     });
 
-    // Space header ⋮ omits Add entries because + sits directly beside it.
+    // Space Options includes the folded Add entries and keeps the direct + shortcut.
     const headerOptionsMenu = renderer!.root.find(
       (node) => typeof node.type === 'string' && node.props['data-nav-options'] === 'Space Options'
     );
@@ -1376,6 +1381,12 @@ describe('Space navigation', () => {
       .map((node) => node.props['data-menu-entry']);
     expect(headerOptionsEntries).not.toContain('New Room');
     expect(headerOptionsEntries).toContain('Space Settings');
+    act(() => {
+      headerOptionsMenu
+        .find((node) => node.type === 'button' && textOf(node).trim() === 'Add to space')
+        .props.onClick();
+    });
+    expect(headerOptionsMenu.findByProps({ 'data-menu-entry': 'New Room' })).toBeDefined();
 
     // Top-level room rows receive removeFromSpaceId for their own section; sub-room rows do not.
     const joinedRow = renderer!.root.find((node) => node.props['data-row-room'] === joined);
@@ -1452,6 +1463,33 @@ describe('Space navigation', () => {
     expect(openCreateSpaceMock).toHaveBeenCalledWith(design);
   });
 
+  it('closes an already open section + menu when edit permission is revoked', () => {
+    const { space, design, designReview } = rooms.ids;
+    editableSpaces.add(design);
+    const { rerender } = renderSpace([space, design, designReview], {
+      [design]: [space],
+      [designReview]: [design],
+    });
+    const addButton = renderer!.root.find(
+      (node) => node.type === 'button' && node.props['aria-label'] === 'Add to Design Team'
+    );
+    const rect = { x: 0, y: 0, width: 24, height: 24 };
+    act(() => {
+      addButton.props.onClick({ currentTarget: { getBoundingClientRect: () => rect } });
+    });
+    expect(
+      renderer!.root
+        .findByProps({ 'data-popout': true })
+        .findByProps({ 'data-menu-entry': 'New Room' })
+    ).toBeDefined();
+    editableSpaces.delete(design);
+    rerender();
+    expect(renderer!.root.findAllByProps({ 'data-popout': true })).toHaveLength(0);
+    editableSpaces.add(design);
+    rerender();
+    expect(renderer!.root.findAllByProps({ 'data-popout': true })).toHaveLength(0);
+  });
+
   it('targets the immediate nested parent space in sub-space Remove from menu', () => {
     const { space, joined, organizer, research, readingList } = rooms.ids;
     editableSpaces.add(space);
@@ -1517,7 +1555,7 @@ describe('Space navigation', () => {
     ).toHaveLength(0);
   });
 
-  it('opens header context menus on right-click and distinguishes desktop vs touch options', () => {
+  it('opens the same space menu by right-click, mouse, and touch, but root Rooms stays add-only', () => {
     const { space, joined, organizer, design, designReview } = rooms.ids;
     editableSpaces.add(organizer);
     editableSpaces.add(design);
@@ -1545,74 +1583,40 @@ describe('Space navigation', () => {
       });
     });
     expect(preventDefault).toHaveBeenCalledTimes(1);
-    const designPopout = renderer!.root.find(
-      (node) => typeof node.type === 'string' && 'data-popout' in node.props
-    );
-    const designLabels = designPopout
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
-    // Right-clicking a sub-space header opens the full context menu (Add + management).
-    expect(designLabels).toContain('New Room');
-    expect(designLabels).toContain('Space Settings');
-    expect(designLabels).toContain('Leave Space');
+    const popout = () => renderer!.root.findByProps({ 'data-popout': true });
+    const checkSpaceMenu = () => {
+      expect(
+        popout().findByProps({ 'aria-label': 'Design Team options', role: 'menu' })
+      ).toBeDefined();
+      const disclosure = popout().find(
+        (node) => node.type === 'button' && textOf(node).trim() === 'Add to space'
+      );
+      expect(disclosure.props['aria-expanded']).toBe(false);
+      expect(popout().findAllByProps({ 'data-menu-entry': 'New Room' })).toHaveLength(0);
+      act(() => {
+        disclosure.props.onClick();
+      });
+      for (const label of ['New Room', 'Space Settings', 'Leave Space']) {
+        expect(popout().findByProps({ 'data-menu-entry': label })).toBeDefined();
+      }
+      act(() => {
+        popout().findByProps({ 'data-menu-entry': 'Space overview' }).props.onClick();
+      });
+    };
+    checkSpaceMenu();
 
-    // Clicking sub-space ⋮ on a hover-capable mouse omits Add; touch pointerType includes Add.
-    const designOptionsButton = renderer!.root.find(
+    const optionsButton = renderer!.root.find(
       (node) => node.type === 'button' && node.props['aria-label'] === 'Design Team options'
     );
     const rect = { x: 0, y: 0, width: 24, height: 24 };
-    act(() => {
-      designOptionsButton.props.onClick({
-        currentTarget: { getBoundingClientRect: () => rect },
-        nativeEvent: { pointerType: 'mouse' },
-      });
-    });
-    const desktopOptionsLabels = renderer!.root
-      .find((node) => typeof node.type === 'string' && 'data-popout' in node.props)
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
-    expect(desktopOptionsLabels).not.toContain('New Room');
-    expect(desktopOptionsLabels).toContain('Space Settings');
-
-    act(() => {
-      designOptionsButton.props.onClick({
-        currentTarget: { getBoundingClientRect: () => rect },
-        nativeEvent: { pointerType: 'touch' },
-      });
-    });
-    const touchOptionsLabels = renderer!.root
-      .find((node) => typeof node.type === 'string' && 'data-popout' in node.props)
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
-    expect(touchOptionsLabels).toContain('New Room');
-    expect(touchOptionsLabels).toContain('Space Settings');
-
-    // Non-hover devices (matchMedia '(hover: none)') also open the full menu from ⋮.
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn((query: string) => ({
-      matches: query === '(hover: none)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(() => false),
-    }));
-    try {
+    for (const pointerType of ['mouse', 'touch']) {
       act(() => {
-        designOptionsButton.props.onClick({
+        optionsButton.props.onClick({
           currentTarget: { getBoundingClientRect: () => rect },
-          nativeEvent: { pointerType: '' },
+          nativeEvent: { pointerType },
         });
       });
-      const noHoverOptionsLabels = renderer!.root
-        .find((node) => typeof node.type === 'string' && 'data-popout' in node.props)
-        .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-        .map((node) => node.props['data-menu-entry']);
-      expect(noHoverOptionsLabels).toContain('New Room');
-    } finally {
-      window.matchMedia = originalMatchMedia;
+      checkSpaceMenu();
     }
 
     // Making root space editable enables right-click on root Rooms header (rooms-only Add menu).
@@ -1647,7 +1651,7 @@ describe('Space navigation', () => {
     ).toEqual(['New Room', 'Add Existing Room']);
   });
 
-  it('supports Home roomPath, showOverview, pinMode, and optional sort.inherit on SpaceRoomSection', () => {
+  it('keeps Home room routes and shows inheritance only in sub-space sections', () => {
     const { space, joined, design, designReview } = rooms.ids;
     const store = createStore();
     seedSidebarFolds(store, '@alice:example.org');
@@ -1708,8 +1712,6 @@ describe('Space navigation', () => {
               onCategoryClick={vi.fn()}
               onReorder={vi.fn()}
               roomPath={getHomeRoomPath}
-              showOverview
-              pinMode={undefined}
             />
             <SpaceRoomSection
               section={subSection}
@@ -1720,8 +1722,6 @@ describe('Space navigation', () => {
               onCategoryClick={vi.fn()}
               onReorder={vi.fn()}
               roomPath={getHomeRoomPath}
-              showOverview
-              pinMode="toggle"
             />
           </ClosedNavCategoriesProvider>
         </Provider>
@@ -1749,7 +1749,7 @@ describe('Space navigation', () => {
 
     const rect = { x: 0, y: 0, width: 24, height: 24 };
 
-    // Top-level Home space section: shows Space overview, omits Match space and Pin/Unpin.
+    // Top-level Home space section: shows Space overview and Pin to Sidebar, but omits Match space.
     const topOptions = renderer!.root.find(
       (node) => node.type === 'button' && node.props['aria-label'] === 'garden options'
     );
@@ -1770,7 +1770,7 @@ describe('Space navigation', () => {
       .map((node) => node.props['data-menu-entry']);
     expect(topRadios.some((label) => label.includes('Match space'))).toBe(false);
     expect(topEntries).toContain('Space overview');
-    expect(topEntries).not.toContain('Pin to Sidebar');
+    expect(topEntries).toContain('Pin to Sidebar');
     expect(topEntries).not.toContain('Unpin from Sidebar');
 
     // Sub-space Home section: shows Space overview, Match space, and Pin to Sidebar.
@@ -1843,7 +1843,6 @@ describe('Space navigation', () => {
               onCategoryClick={vi.fn()}
               onReorder={vi.fn()}
               roomPath={getHomeRoomPath}
-              showOverview
               quietUnread
             />
           </ClosedNavCategoriesProvider>

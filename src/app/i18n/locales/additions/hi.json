@@ -960,6 +960,7 @@
       "newSubspace": "नया सब-स्पेस",
       "addExistingSubspace": "मौजूदा सब-स्पेस जोड़ें",
       "addToSpace": "{{name}} में जोड़ें",
+      "addToSpaceMenu": "स्पेस में जोड़ें",
       "subspaceOptions": "{{name}} विकल्प"
     },
     "calls": {

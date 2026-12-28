@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Menu } from '../../ui/glass/GlassPrimitives';
-import { RoomSortMenuContent } from './RoomSortMenuContent';
+import { RoomSortDisclosure, RoomSortMenuContent } from './RoomSortMenuContent';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
 vi.mock('react-i18next', async () => {
@@ -14,19 +14,16 @@ vi.mock('react-i18next', async () => {
 afterEach(cleanup);
 
 describe('RoomSortMenuContent', () => {
-  it('folds sort choices inline, with arrow navigation and an independent activity switch', () => {
+  it('folds sort choices inline with arrow navigation and closes upon selection', () => {
     const onModeChange = vi.fn();
     function SortOptions() {
       const [open, setOpen] = useState(true);
-      const [showTimes, setShowTimes] = useState(false);
       return open ? (
         <Menu>
-          <RoomSortMenuContent
+          <RoomSortDisclosure
             mode="name"
-            showTimes={showTimes}
             hasSavedOrder
             onModeChange={onModeChange}
-            onShowTimesChange={setShowTimes}
             onClose={() => setOpen(false)}
           />
         </Menu>
@@ -35,18 +32,14 @@ describe('RoomSortMenuContent', () => {
     render(<SortOptions />);
 
     const sort = screen.getByRole('menuitem', { name: 'Sort rooms A to Z' });
-    const showTimes = screen.getByRole('menuitemcheckbox', { name: 'Show activity times' });
     expect(sort.tagName).toBe('BUTTON');
     expect(sort.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('menuitemradio')).toBeNull();
-    fireEvent.click(showTimes);
-    expect(showTimes.getAttribute('aria-checked')).toBe('true');
 
     fireEvent.click(sort);
     expect(sort.getAttribute('aria-expanded')).toBe('true');
     const choices = screen.getByRole('group', { name: 'Sort rooms' });
     expect(choices.id).toBe(sort.getAttribute('aria-controls'));
-    expect(choices.contains(showTimes)).toBe(false);
     expect(screen.getByRole('menuitemradio', { name: 'A to Z' }).getAttribute('aria-checked')).toBe(
       'true'
     );
@@ -58,11 +51,6 @@ describe('RoomSortMenuContent', () => {
     expect(document.activeElement).toBe(
       screen.getByRole('menuitemradio', { name: 'Recent activity' })
     );
-    fireEvent.keyDown(sort, { key: 'End' });
-    expect(document.activeElement).toBe(showTimes);
-    fireEvent.keyDown(showTimes, { key: ' ' });
-    expect(showTimes.getAttribute('aria-checked')).toBe('false');
-    expect(sort.getAttribute('aria-expanded')).toBe('true');
 
     fireEvent.click(sort);
     expect(sort.getAttribute('aria-expanded')).toBe('false');
@@ -79,7 +67,7 @@ describe('RoomSortMenuContent', () => {
 
     const options = (overridden: boolean) => (
       <Menu>
-        <RoomSortMenuContent
+        <RoomSortDisclosure
           mode="recent"
           hasSavedOrder
           onModeChange={onModeChange}
@@ -128,7 +116,6 @@ describe('RoomSortMenuContent', () => {
           hasSavedOrder
           onModeChange={onModeChange}
           onClose={onClose}
-          collapsible={false}
         />
       </Menu>
     );

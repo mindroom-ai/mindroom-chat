@@ -960,6 +960,7 @@
       "newSubspace": "Yeni alt alan",
       "addExistingSubspace": "Mevcut alt alanı ekle",
       "addToSpace": "{{name}} içine ekle",
+      "addToSpaceMenu": "Alana ekle",
       "subspaceOptions": "{{name}} seçenekleri"
     },
     "calls": {

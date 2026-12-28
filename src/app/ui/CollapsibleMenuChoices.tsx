@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { Box, Icon, Icons, Text, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, config, toRem, type IconSrc } from 'folds';
 import { MenuItem } from './glass/GlassPrimitives';
 
 // Both columns can wrap in longer translations without clipping or widening the menu.
@@ -43,17 +43,26 @@ export function MenuRadioItem({
   );
 }
 
-/** An inline disclosure for a radio preference and its current value. */
+/** An inline disclosure for menu choices, with an optional current value. */
 export function CollapsibleMenuChoices({
   label,
   value,
+  icon,
+  directional,
+  expanded: controlledExpanded,
+  onExpandedChange,
   children,
 }: {
   label: string;
-  value: string;
+  value?: string;
+  icon?: IconSrc;
+  directional?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const expanded = controlledExpanded ?? localExpanded;
   const choicesId = useId();
   const labelId = `${choicesId}-label`;
   const valueId = `${choicesId}-value`;
@@ -65,9 +74,20 @@ export function CollapsibleMenuChoices({
         radii="300"
         variant="Surface"
         style={rowStyle}
-        aria-labelledby={`${labelId} ${valueId}`}
+        aria-labelledby={value ? `${labelId} ${valueId}` : labelId}
         aria-expanded={expanded}
         aria-controls={expanded ? choicesId : undefined}
+        before={
+          icon && (
+            <Icon
+              size="100"
+              src={icon}
+              aria-hidden="true"
+              data-directional={directional || undefined}
+              style={{ marginInlineEnd: '0.25rem' }}
+            />
+          )
+        }
         after={
           <Icon
             size="50"
@@ -75,14 +95,19 @@ export function CollapsibleMenuChoices({
             aria-hidden="true"
           />
         }
-        onClick={() => setExpanded((open) => !open)}
+        onClick={() => {
+          if (controlledExpanded === undefined) setLocalExpanded(!expanded);
+          onExpandedChange?.(!expanded);
+        }}
       >
         <Text id={labelId} as="span" size="T300" style={labelStyle}>
           {label}
         </Text>
-        <Text id={valueId} as="span" size="T200" priority="300" style={valueStyle}>
-          {value}
-        </Text>
+        {value && (
+          <Text id={valueId} as="span" size="T200" priority="300" style={valueStyle}>
+            {value}
+          </Text>
+        )}
       </MenuItem>
       {expanded && (
         <Box
