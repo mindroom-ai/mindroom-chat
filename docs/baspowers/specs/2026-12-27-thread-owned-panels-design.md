@@ -68,7 +68,7 @@ Without a routed saved entry, the move leaves the root’s saved choice alone so
 
 Only a plugin panel with `remember: true` survives a reload, now by conversation.
 The app keeps one capped, most-recent-first list for the account, because panels are now normally left open.
-A conversation reads its saved choice once as it shows, and looks up the newest entry matching either address when the root resolves.
+A conversation reads its saved choice once as it shows, and prefers the routed entry over the root’s entry when the root resolves.
 Rerenders in that conversation do not pick up writes from other tabs.
 Entries written by room are not read: they do not say which thread they came from.
 A local action synchronously saves the chosen panel if it is a remembering plugin and otherwise forgets the conversation's saved panel.

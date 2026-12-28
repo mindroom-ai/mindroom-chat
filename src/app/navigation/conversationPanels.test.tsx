@@ -140,3 +140,16 @@ it('replaces the root’s saved choice with the routed choice', () => {
   expect(readRememberedPanel(userId, b, b)).toEqual(routed);
   expect(readRememberedPanel(userId, a, a)).toBeUndefined();
 });
+
+it('reads the older routed choice over a newer root choice before moving it', () => {
+  signIn();
+  const store = createStore();
+  const routed = { id: panel.id, request: 'older reply choice' };
+  saveRememberedPanel(userId, a, a, routed);
+  saveRememberedPanel(userId, b, b, { id: panel.id, request: 'newer root choice' });
+
+  const before = readRememberedPanel(userId, b, a);
+  moveConversationPanel(store, userId, a, b);
+  expect(before).toEqual(readRememberedPanel(userId, b, b));
+  expect(before).toEqual(routed);
+});

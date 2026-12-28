@@ -26,8 +26,10 @@ const write = (storage: PluginStorage, entries: Entry[]) => {
   else storage.removeItem(KEY);
 };
 
-export const readRememberedPanel = (userId: string, key: string, routed: string) =>
-  read(storageFor(userId).getItem(KEY)).find(([id]) => id === key || id === routed)?.[1];
+export function readRememberedPanel(userId: string, key: string, routed: string) {
+  const entries = read(storageFor(userId).getItem(KEY));
+  return (entries.find(([id]) => id === routed) ?? entries.find(([id]) => id === key))?.[1];
+}
 
 /** A local panel choice replaces both names of this conversation, even before a pending move. */
 export function saveRememberedPanel(userId: string, key: string, routed: string, choice?: Choice) {
