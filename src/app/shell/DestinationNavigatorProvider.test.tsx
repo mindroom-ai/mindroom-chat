@@ -481,6 +481,23 @@ it('replaces a canceled warm ingress without losing its preceding page or replay
   expect(store.get(destinationNoticeAtom)).toBeUndefined();
 });
 
+it('drops an unconsumed side panel handoff when navigation leaves rooms', () => {
+  const store = mount();
+  act(() =>
+    store.set(pendingRoomDestinationAtom, {
+      roomId,
+      threadId,
+      id: 'example/notes',
+      request: 'abandoned',
+    })
+  );
+  link('Usage');
+  expect(path()).toBe('/usage/');
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+  button('Back');
+  expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+});
+
 it('does not dispatch a room ingress abandoned before the server response', () => {
   const ingress = `/ui/room/panel/members?room=${encodeURIComponent(other)}`;
   const store = mount(ingress, 'cached');

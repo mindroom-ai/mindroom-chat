@@ -7,6 +7,7 @@ import {
   RoomEvent,
   type MatrixClient,
   type MatrixEvent,
+  type Membership,
   type Room,
 } from 'matrix-js-sdk';
 import { removeTabs, type AttachmentTabsState, type DockedTab } from './attachmentTabs';
@@ -95,7 +96,7 @@ export function useBindConversationPanels(client: MatrixClient) {
       // Sync announces events after room processing, even for replies only in cache.
       if (!event.status && event.isRedaction()) onRedaction(event, event.getRoomId());
     };
-    const onMembership = (room: Room, membership: string) => {
+    const onMembership = (room: Room, membership: Membership) => {
       if (membership === KnownMembership.Join) return;
       const prefix = conversationKey(room.roomId);
       store.set(conversationPanelsAtom, (all) =>

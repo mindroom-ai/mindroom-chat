@@ -107,7 +107,7 @@ export const useRoomNavigate = (): RoomNavigate => {
     const requestPanel = (
       roomId: string,
       sidePanel: RoomNavigateOptions['sidePanel'],
-      threadId?: string
+      threadId: string | null
     ) => {
       const { pluginId, panelId, request } = sidePanel ?? {};
       store.set(
@@ -116,13 +116,13 @@ export const useRoomNavigate = (): RoomNavigate => {
           pluginId !== '' &&
           typeof panelId === 'string' &&
           panelId !== ''
-          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
+          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request, mode: 'presentation' }
           : undefined
       );
     };
     return {
       navigateRoom: (roomId: string, options?: RoomNavigateOptions) => {
-        requestPanel(roomId, options?.sidePanel);
+        requestPanel(roomId, options?.sidePanel, null);
         navigateRoom(roomId, ...appArguments(options));
       },
       navigateRoomThread: (roomId: string, threadId: string, options?: RoomNavigateOptions) => {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { SubagentFrame, SubagentMeta } from '../../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../../matrix/protocol/toolTrace';
-import { subagentsPanelAtom } from '../../navigation/subagentsPanel';
+import { pendingRoomDestinationAtom } from '../../navigation/destinationContext';
 import { getSubagentRunStore } from '../live/subagentRunStore';
 import { ManualExpansionStateContext } from '../manualExpansionState';
 import {
@@ -266,10 +266,11 @@ describe('LiveToolPreview', () => {
     // Clicking Sub-agents button opens the panel directly at this turn's run ID.
     const openBtn = container.querySelector<HTMLButtonElement>('[data-live-subagent-open]');
     act(() => openBtn?.click());
-    expect(jotaiStore.get(subagentsPanelAtom)).toEqual({
+    expect(jotaiStore.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM_ID,
       threadId: THREAD_ID,
-      run: 'del-2',
+      id: 'subagents',
+      request: 'del-2',
     });
   });
 
@@ -823,10 +824,11 @@ describe('LiveToolPreview', () => {
     act(() => {
       container.querySelector<HTMLButtonElement>('[data-live-subagent-open]')?.click();
     });
-    expect(jotaiStore.get(subagentsPanelAtom)).toEqual({
+    expect(jotaiStore.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM_ID,
       threadId: THREAD_ID,
-      run: 'run-agent-a',
+      id: 'subagents',
+      request: 'run-agent-a',
     });
 
     // Without a known sender, keep the progress fallback instead of guessing a run.

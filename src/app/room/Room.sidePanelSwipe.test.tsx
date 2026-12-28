@@ -9,7 +9,7 @@ import type { ClientConfig } from '../config/useClientConfig';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { openTranscriptPanel } from '../calls/transcription/transcriptPanel';
 import { getCallWindowSettingsAtom } from '../calls/window/callWindowState';
-import { subagentsPanelAtom } from '../navigation/subagentsPanel';
+import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { RoomPanelEdgeSwipeContext } from '../navigation/roomPanelEdgeSwipeContext';
 import { SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
@@ -429,7 +429,7 @@ describe('Room covering side panel interactive swipes on phones', () => {
     });
 
     // Another panel takes over mid-drag before release.
-    await act(async () => store.set(subagentsPanelAtom, { roomId: ROOM_ID }));
+    await act(async () => openSubagentsPanel(store, ROOM_ID));
     expect(container.querySelector('[data-testid="subagents-panel"]')).not.toBeNull();
 
     act(() => {

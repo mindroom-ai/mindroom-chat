@@ -91,7 +91,9 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
     tabs: [kept],
     poppedOut: undefined,
   });
-  act(() => client.emit(RoomEvent.MyMembership, room, KnownMembership.Leave));
+  act(() => {
+    client.emit(RoomEvent.MyMembership, room, KnownMembership.Leave);
+  });
   expect(store.get(conversationPanelsAtom)).toEqual({ [other]: panel });
   unmount();
 });

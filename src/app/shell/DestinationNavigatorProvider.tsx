@@ -29,7 +29,7 @@ import {
   pendingRoomDestinationAtom,
 } from '../navigation/destinationContext';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
-import { getOriginBaseUrl } from '../routes/pathUtils';
+import { decodeRouteParam, getOriginBaseUrl, isRoomIdOrAliasSegment } from '../routes/pathUtils';
 import { isDesktopApp } from '../lib/nativeShell';
 import { destinationReasonKey } from '../destinations/destinationRegistry';
 import { coverNoticeSlotAtom, dialogNoticeSlotsAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
@@ -77,9 +77,10 @@ export function DestinationNavigatorProvider({
     const pending = store.get(pendingRoomDestinationAtom);
     if (
       pending &&
-      'destination' in pending &&
-      (action === NavigationType.Pop ||
-        pending.visitId !== readDestinationVisit(location.state)?.visitId)
+      ('destination' in pending
+        ? action === NavigationType.Pop ||
+          pending.visitId !== readDestinationVisit(location.state)?.visitId
+        : !isRoomIdOrAliasSegment(decodeRouteParam(location.pathname.split('/')[2] ?? '')))
     )
       store.set(pendingRoomDestinationAtom, undefined);
   }, [action, location, store]);

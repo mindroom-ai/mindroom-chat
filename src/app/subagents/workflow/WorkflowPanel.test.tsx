@@ -18,7 +18,7 @@ import type { WorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getSubagentRunStore } from '../../messages/live/subagentRunStore';
 import { getWorkflowRunStore } from '../../messages/live/workflowRunStore';
 import { keepCancelsOf } from '../../matrix/state/sentCancels';
-import { subagentsPanelAtom } from '../../navigation/subagentsPanel';
+import { pendingRoomDestinationAtom } from '../../navigation/destinationContext';
 import * as AgentAvatarModule from '../AgentAvatar';
 import { WorkflowPanel } from './WorkflowPanel';
 import { GroupTitle } from './workflowPanel.css';
@@ -918,10 +918,11 @@ describe('WorkflowPanel', () => {
     expect(screen.getByText('Messages to frontend: 2')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-    expect(store.get(subagentsPanelAtom)).toEqual({
+    expect(store.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM_ID,
       threadId: null,
-      run: 'delegation-1',
+      id: 'subagents',
+      request: 'delegation-1',
     });
 
     await act(async () => {

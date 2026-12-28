@@ -566,8 +566,9 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     const testRoom = await getTestRoom();
     const { getDefaultStore } = await import('jotai');
-    const { closeWorkflowRunPanel, openWorkflowRunPanel } =
-      await import('../../navigation/workflowPanel');
+    const { openWorkflowRunPanel } = await import('../../navigation/workflowPanel');
+    const { conversationPanelsAtom } = await import('../../navigation/conversationPanels');
+    const { pendingRoomDestinationAtom } = await import('../../navigation/destinationContext');
     const store = getDefaultStore();
     const run = 'wf-11111111111111111111111111111111';
     openWorkflowRunPanel(store, room.roomId, run, null);
@@ -584,6 +585,8 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.search = '?threadId=%24thread';
       roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
       await act(async () => renderer?.update(testRoom()));
+      expect(roomState.roomViewProps).toMatchObject({ shownPanel: undefined });
+      await act(async () => openWorkflowRunPanel(store, room.roomId, run, '$thread'));
       expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: false });
       expect(roomState.viewMode).toBe('classic');
 
@@ -592,7 +595,8 @@ describe('Room', { timeout: 30_000 }, () => {
     } finally {
       await act(async () => {
         renderer?.unmount();
-        closeWorkflowRunPanel(store, room.roomId);
+        store.set(conversationPanelsAtom, {});
+        store.set(pendingRoomDestinationAtom, undefined);
       });
     }
   });

@@ -43,7 +43,7 @@ import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
-import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { openWorkflowRunPanel } from '../navigation/workflowPanel';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../matrix/protocol/backgroundJobsContract';
 import type { AgentServer } from '../computer/agentServer';
 import type { ComputerPanelProps } from '../computer/ComputerPanel';
@@ -561,7 +561,6 @@ describe('the side panels of a room', () => {
     store.set(focusHandOffAtom, undefined);
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
-    store.set(workflowRunPanelAtom, undefined);
     store.set(conversationPanelsAtom, {});
     store.set(membersOpenAtom, false);
     store.set(phoneSheetSlotAtom, null);
@@ -1424,7 +1423,9 @@ describe('the side panels of a room', () => {
       ];
       fireEvent.click(screen.getByRole('link', { name: 'Open job panel' }));
       expect(screen.getByText('Graph of wf-exact')).toBeTruthy();
-      expect(store.get(workflowRunPanelAtom)).toMatchObject({ run: 'wf-exact', threadId: thread });
+      expect(store.get(conversationPanelsAtom)[conversationKey(room.roomId, thread)]).toMatchObject(
+        { kind: 'workflow', run: 'wf-exact', threadId: thread }
+      );
       expect(localStorage.getItem(rememberedPanelKey)).toBe(saved);
       expect(store.get(membersOpenAtom)).toBe(true);
       expect(navigateRoom).not.toHaveBeenCalled();
@@ -1471,7 +1472,9 @@ describe('the side panels of a room', () => {
     state.jobEvents = [workflowJobs([{ run: 'wf-other', thread: '$other' }])];
     click();
     expect(store.get(destinationNoticeAtom)).toBe('unavailable');
-    expect(store.get(workflowRunPanelAtom)).toBeUndefined();
+    expect(
+      store.get(conversationPanelsAtom)[conversationKey(room.roomId, '$thread')]
+    ).toBeUndefined();
 
     state.jobEvents = [
       workflowJobs([
@@ -1480,7 +1483,9 @@ describe('the side panels of a room', () => {
       ]),
     ];
     click();
-    expect(store.get(workflowRunPanelAtom)).toBeUndefined();
+    expect(
+      store.get(conversationPanelsAtom)[conversationKey(room.roomId, '$thread')]
+    ).toBeUndefined();
     expect(navigateRoomThread).not.toHaveBeenCalled();
   });
 
@@ -1505,6 +1510,66 @@ describe('the side panels of a room', () => {
       'fixture.txt'
     );
   const attachments = () => screen.queryByTestId('resizable-attachments-panel');
+
+  it.each(['workflow', 'subagents'] as const)(
+    'opens a %s job in its own thread, without taking the source thread panel',
+    async (kind) => {
+      withCards();
+      const showRoom = await renderRoom();
+      await showRoom(room.roomId, '$other');
+      await act(async () => controls.panel?.open('target panel'));
+      await showRoom(room.roomId, '$thread');
+      await act(async () => controls.panel?.open('source panel'));
+      await act(async () => {
+        if (kind === 'workflow') openWorkflowRunPanel(store, room.roomId, 'wf-other', '$other');
+        else openSubagentsPanel(store, room.roomId, '$other', 'subagent-other');
+      });
+      expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
+      expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
+      await showRoom(room.roomId, '$other');
+      expect(state.view?.shownPanel).toBe(kind);
+      if (kind === 'workflow') expect(screen.getByText('Graph of wf-other')).toBeTruthy();
+      else expect(store.get(subagentsPanelAtom)?.run).toBe('subagent-other');
+      await showRoom(room.roomId, '$thread');
+      expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
+      if (kind === 'subagents') expect(store.get(subagentsPanelAtom)?.roomId).toBe(room.roomId);
+    }
+  );
+
+  it('opens a job in the Classic timeline, not in the thread recording the run', async () => {
+    state.threadId = null;
+    const session = createSessionId(mx.getHomeserverUrl(), state.userId);
+    store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
+    try {
+      const showRoom = await renderRoom();
+      await act(async () => openWorkflowRunPanel(store, room.roomId, 'wf-classic', '$thread'));
+      expect(navigateRoomThread).not.toHaveBeenCalled();
+      expect(screen.getByText('Graph of wf-classic')).toBeTruthy();
+      await showRoom(room.roomId, '$thread');
+      expect(screen.queryByText('Graph of wf-classic')).toBeNull();
+      await showRoom(room.roomId, null);
+      expect(screen.getByText('Graph of wf-classic')).toBeTruthy();
+    } finally {
+      store.set(roomViewModeAtomFamily(session, room.roomId), undefined);
+    }
+  });
+
+  it('drops a handoff when the next conversation is not its target', async () => {
+    const showRoom = await renderRoom();
+    act(() =>
+      store.set(pendingRoomDestinationAtom, {
+        roomId: room.roomId,
+        threadId: '$other',
+        id: 'notes/panel',
+        request: 'abandoned',
+      })
+    );
+    expect(notes()).toBeNull();
+    await showRoom(room.roomId, '$elsewhere');
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    await showRoom(room.roomId, '$other');
+    expect(notes()).toBeNull();
+  });
 
   it.each(['plugin', 'workflow', 'attachments', 'canvas'] as const)(
     'shows the %s panel only in the thread it opened in, and again on return',

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { isRecord } from '../lib/isRecord';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ConversationPanel, UpdateConversationPanel } from '../navigation/conversationPanels';
@@ -33,7 +33,9 @@ export const usePluginPanel = (
   conversation: string,
   panel: ConversationPanel | null | undefined,
   update: UpdateConversationPanel,
-  panels: readonly RoomSidePanel[]
+  panels: readonly RoomSidePanel[],
+  isHere: () => boolean,
+  canonical: boolean
 ) => {
   const storage = usePluginStorage(REMEMBERED);
   const stored = panel === undefined ? storage.getItem(KEY) : null;
@@ -52,13 +54,13 @@ export const usePluginPanel = (
   const latest = useLatestRef({ conversation, here });
   const save = useCallback(
     (entry?: Remembered[1]) => {
-      if (!conversation.endsWith('\n') && !conversation.split('\n')[1]?.startsWith('$')) return;
+      if (!canonical) return;
       const next = read(storage.getItem(KEY)).filter(([key]) => key !== conversation);
       if (entry) next.unshift([conversation, entry]);
       if (next.length) storage.setItem(KEY, JSON.stringify(next.slice(0, LIMIT)));
       else storage.removeItem(KEY);
     },
-    [conversation, storage]
+    [canonical, conversation, storage]
   );
   const show = useCallback(
     ({ id, remember }: RoomSidePanel, request?: unknown, mode?: PanelMode) => {
@@ -68,10 +70,19 @@ export const usePluginPanel = (
         request,
         ...(mode === 'presentation' ? { presented: true } : {}),
       });
-      if (mode !== 'presentation') save(remember ? { id, request } : undefined);
+      if (mode !== 'presentation' && !remember) save();
     },
     [save, update]
   );
+  useEffect(() => {
+    if (
+      isHere() &&
+      panel?.kind === 'plugin' &&
+      !panel.presented &&
+      panels.some(({ id, remember }) => id === panel.id && remember)
+    )
+      save({ id: panel.id, request: panel.request });
+  }, [isHere, panel, panels, save]);
   const close = (id: string, mode?: PanelMode) => {
     if (here?.id !== id) return;
     update((now) => (now === undefined || now === here ? null : now));
@@ -79,7 +90,12 @@ export const usePluginPanel = (
   };
   const dismiss = () => {
     // A retiring panel can still call its dismissal callback.
-    if (!here || latest.current.conversation !== conversation || latest.current.here !== here)
+    if (
+      !isHere() ||
+      !here ||
+      latest.current.conversation !== conversation ||
+      latest.current.here !== here
+    )
       return;
     latest.current = { conversation, here: undefined };
     close(here.id, here.presented ? 'presentation' : 'local');

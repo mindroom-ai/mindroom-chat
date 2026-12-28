@@ -1,18 +1,12 @@
 import { useCallback } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
+import { pendingRoomDestinationAtom } from './destinationContext';
 import type { PanelMode } from '../ui/panels/roomPanels';
 
 type Store = ReturnType<typeof useStore>;
 
-/**
- * The room whose Sub-agents side panel is open, and the conversation it was opened for (a thread
- * root's ID, or `null` the room's own timeline), when it was opened for a run's, with the run
- * it then shows. Every opening is a new value, so the room hears one for a panel that already
- * shows (folded, it unfolds). `mode` is how the room closes its other panels, `local` without one.
- */
-export const subagentsPanelAtom = atom<
-  { roomId: string; threadId?: string | null; run?: string; mode?: PanelMode } | undefined
->(undefined);
+/** The room with Sub-agents open and the run that a job asks it to show. */
+export const subagentsPanelAtom = atom<{ roomId: string; run?: string } | undefined>(undefined);
 
 /**
  * Opens the room's Sub-agents panel, as the header's toggle and a sub-agent job in the jobs bar do;
@@ -27,10 +21,11 @@ export const openSubagentsPanel = (
   run?: string,
   mode?: PanelMode
 ): void =>
-  store.set(subagentsPanelAtom, {
+  store.set(pendingRoomDestinationAtom, {
     roomId,
+    id: 'subagents',
     ...(threadId === undefined ? {} : { threadId }),
-    ...(run === undefined ? {} : { run }),
+    ...(run === undefined ? {} : { request: run }),
     ...(mode === undefined ? {} : { mode }),
   });
 

@@ -30,7 +30,7 @@ import { serveBuild } from '../helpers/staticBuildServer';
 // its room, with its request, which the browser keeps without the greeting's text, and only there.
 // Another account in the same browser never sees it, and signing out deletes it. It may take the
 // members list's place (`opensOverMembers`): back in its room after the members opened elsewhere, it
-// opens again and the members close, while on a phone it opens again over them as before. Its name
+// opens again ahead of Members on desktop and on a phone. Its name
 // is a key of the plugin's strings, "Beispielbereich" in German: the toggle, the panel and its Close
 // follow the language picked in Settings, wide and on a phone, without a reload.
 // Set PLUGIN_SHOTS=<directory> to save screenshots.
@@ -50,6 +50,8 @@ let alice: DisposableUser;
 let bob: DisposableUser;
 let roomId = '';
 let threadPath = '';
+let firstRoot = '';
+let plainRoot = '';
 let roomPath = '';
 const greetings: { id: string; text: string }[] = [];
 
@@ -78,7 +80,7 @@ test.beforeAll(async () => {
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   await joinRoom(HOMESERVER, bob.accessToken, roomId);
   await createRoom(HOMESERVER, alice.accessToken, { name: ELSEWHERE });
-  const rootId = await sendRoomMessage(HOMESERVER, alice.accessToken, roomId, {
+  firstRoot = await sendRoomMessage(HOMESERVER, alice.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'Greet me twice, please.',
   });
@@ -88,12 +90,21 @@ test.beforeAll(async () => {
       msgtype: 'm.text',
       body: text,
       'com.example.greeting': { text },
-      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      'm.relates_to': { rel_type: 'm.thread', event_id: firstRoot },
     });
     greetings.push({ id, text });
   }
   roomPath = `/home/${encodeURIComponent(roomId)}`;
-  threadPath = `${roomPath}?threadId=${encodeURIComponent(rootId)}`;
+  threadPath = `${roomPath}?threadId=${encodeURIComponent(firstRoot)}`;
+  plainRoot = await sendRoomMessage(HOMESERVER, alice.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'A separate conversation',
+  });
+  await sendRoomMessage(HOMESERVER, bob.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'No plugin panel belongs here',
+    'm.relates_to': { rel_type: 'm.thread', event_id: plainRoot },
+  });
 });
 
 test.afterAll(() => {
@@ -187,7 +198,7 @@ const panelKeysOf = (page: Page, userId: string) =>
     `mindroom.plugin:${encodeURIComponent(userId)}/:side-panel/`
   );
 
-test("a card opens the plugin's panel with its request, which stays open in its room", ({
+test("a card opens the plugin's panel with its request, which stays open in its thread", ({
   browser,
 }) =>
   asAlice(browser, async (page) => {
@@ -222,7 +233,9 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     await shot(page, 'after-reload');
     const [remembered] = await panelKeysOf(page, alice.userId);
     expect(await page.evaluate((key) => localStorage.getItem(key), remembered!)).toBe(
-      JSON.stringify({ id: 'example/panel', request: greetings[1]!.id })
+      JSON.stringify([
+        [`${roomId}\n${firstRoot}`, { id: 'example/panel', request: greetings[1]!.id }],
+      ])
     );
 
     // Another room shows without it. Opened there from its toggle, with no request, it takes the
@@ -239,6 +252,12 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     });
     await expect(page.getByRole('link', { name: ROOM })).toHaveAccessibleName(`${ROOM} 1`);
     await showRoom(page, ROOM);
+    await expect(panel(page)).toHaveCount(0);
+    await page.locator(`[data-thread-root-id="${plainRoot}"]`).first().click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(plainRoot)));
+    await expect(panel(page)).toHaveCount(0);
+    await showRoom(page, ROOM);
+    await page.locator(`[data-thread-root-id="${firstRoot}"]`).first().click();
     await expect(panel(page)).toContainText('Greeting: Good evening');
     await shot(page, 'back-in-its-room');
     // Closed there, it stays closed after a reload.
@@ -256,7 +275,7 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     await expect(panel(page)).toHaveCount(0);
     await shot(page, 'other-account');
     await switchToStoredUsername(page, alice.username);
-    await showRoom(page, ROOM);
+    await page.goto(threadPath);
     await expect(panel(page)).toContainText('Greeting: Good evening');
 
     // Signing out deletes it with the account's plugin storage.
@@ -267,7 +286,7 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     expect(await panelKeysOf(page, alice.userId)).toEqual([]);
   }));
 
-test('the panel opens again over the members beside the conversation, which close; on a phone as before', ({
+test('the panel returns ahead of Members without closing them, on desktop and on a phone', ({
   browser,
 }) =>
   asAlice(browser, async (page) => {
@@ -278,7 +297,7 @@ test('the panel opens again over the members beside the conversation, which clos
     await expect(panel(page)).toBeVisible();
     await expect(membersButton(page, 'Show Members')).toBeVisible();
 
-    // Back in its room after the members opened in another, it opens again and they close.
+    // Back in its room it returns ahead of Members without closing them.
     await showRoom(page, ELSEWHERE);
     await expect(panel(page)).toHaveCount(0);
     await membersButton(page, 'Show Members').click();
@@ -286,11 +305,10 @@ test('the panel opens again over the members beside the conversation, which clos
     await shot(page, 'members-elsewhere');
     await showRoom(page, ROOM);
     await expect(panel(page)).toBeVisible();
-    await expect(membersButton(page, 'Show Members')).toBeVisible();
     await shot(page, 'over-members');
 
-    // The members take its place again from their button, as before.
-    await membersButton(page, 'Show Members').click();
+    // Members are already open when the returned panel closes.
+    await page.getByRole('button', { name: 'Close Example panel', exact: true }).click();
     await expect(panel(page)).toHaveCount(0);
     await expect(membersButton(page, 'Hide Members')).toBeVisible();
     await shot(page, 'members-again');
