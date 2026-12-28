@@ -204,6 +204,8 @@ export const discoverHttpPeer = async (
 
   const probe = async (first: ModelRuntime[], remaining: ModelRuntime[], signal: AbortSignal) => {
     const active = [...first, ...remaining];
+    // Reserve slots for fallback devices until their first hellos are admitted.
+    let kept = remaining.length;
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
     const send = async (peers: ModelRuntime[]) => {
@@ -221,8 +223,6 @@ export const discoverHttpPeer = async (
           throw cannotReachPeer();
         return sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), signal);
       }
-      // Keep slots for the other devices before admitting preferred retries.
-      const kept = peers === first ? remaining.length : 0;
       return sendEncryptedToDeviceRequest(
         mx,
         HTTP_HELLO_REQUEST_TYPE,
@@ -234,7 +234,14 @@ export const discoverHttpPeer = async (
         undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
-          admitRecipients: backgroundPeer && ((n) => admitBackgroundHellos(mx, n, kept)),
+          admitRecipients:
+            backgroundPeer &&
+            ((n) => {
+              if (peers === first) return admitBackgroundHellos(mx, n, kept);
+              const admitted = admitBackgroundHellos(mx, n);
+              kept = Math.max(0, kept - admitted);
+              return admitted;
+            }),
         }
       );
     };
