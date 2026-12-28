@@ -6,6 +6,8 @@ import { showToolCalls } from '../../../test/utils/showToolCalls';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { createCanvasPlacementSlots } from '../canvas/canvasPlacementSlots';
+import { InlineCanvasPlacementContext } from '../canvas/inlineCanvasPlacement';
 import { ToolCallClockContext, ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { liveDocsContent } from '../live/useLiveReplyContent';
 import { ManualExpansionStateContext } from '../manualExpansionState';
@@ -23,7 +25,6 @@ const scope = {
   sender: '@mindroom_demo:example.test',
   eventId: '$reply',
 };
-const now = 1_800_000_000;
 const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
 const mEvent = new MatrixEvent({
   event_id: scope.eventId,
@@ -66,23 +67,21 @@ const preview = {
   'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
   url: 'mxc://example.test/answer',
 };
-const reply = (phase: 'live' | 'inline' | 'sidecar', expansion: Map<string, boolean>) => (
+const reply = (content: Record<string, unknown>, expansion: Map<string, boolean>) => (
   <MatrixClientProvider value={mx}>
     <ClientConfigProvider value={{}}>
       <ManualExpansionStateContext value={expansion}>
-        <ToolCallClockContext value={now * 1000}>
-          <ToolCallMessageContext value={{ ...scope, jobScope: scope }}>
-            {renderAgentMessageContent({
-              mEvent,
-              fromMindroomAgent: true,
-              displayName: 'Agent',
-              msgType: phase === 'sidecar' ? 'm.file' : phase === 'inline' ? 'm.text' : 'm.notice',
-              content: phase === 'sidecar' ? preview : phase === 'inline' ? finished : streamed,
-              htmlReactParserOptions: parserOptions,
-              linkifyOpts,
-            })}
-          </ToolCallMessageContext>
-        </ToolCallClockContext>
+        <ToolCallMessageContext value={{ ...scope, jobScope: scope }}>
+          {renderAgentMessageContent({
+            mEvent,
+            fromMindroomAgent: true,
+            displayName: 'Agent',
+            msgType: typeof content.msgtype === 'string' ? content.msgtype : 'm.text',
+            content,
+            htmlReactParserOptions: parserOptions,
+            linkifyOpts,
+          })}
+        </ToolCallMessageContext>
       </ManualExpansionStateContext>
     </ClientConfigProvider>
   </MatrixClientProvider>
@@ -119,10 +118,10 @@ it('keeps the focused inspection when an inline final edit preserves its marker'
     pending: false,
   });
   const expansion = new Map<string, boolean>();
-  const { rerender, unmount } = render(reply('live', expansion));
+  const { rerender, unmount } = render(reply(streamed, expansion));
   const inspect = openInspection();
 
-  rerender(reply('inline', expansion));
+  rerender(reply(finished, expansion));
   expect(screen.getByText('The reply is finished.')).toBeTruthy();
   expect(inspectButton()).toBe(inspect);
   expect(document.activeElement).toBe(inspect);
@@ -133,7 +132,7 @@ it('keeps the focused inspection when an inline final edit preserves its marker'
   fireEvent.click(inspect);
   expect(document.activeElement).toBe(inspect);
   unmount();
-  render(reply('inline', expansion));
+  render(reply(finished, expansion));
   expect(screen.getByRole('button', { name: /^Worked/ })).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
 });
@@ -156,14 +155,14 @@ it('shows the cold terminal preview and aborts its missing inspection until the 
     pending: false,
   });
   const expansion = new Map<string, boolean>();
-  const { rerender } = render(reply('live', expansion));
+  const { rerender } = render(reply(streamed, expansion));
   expect(screen.getByText('Preparing the demonstration.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Thinking' })).toBeTruthy();
   openInspection();
   const signal = send.mock.calls[0]?.[1].signal;
   expect(signal?.aborted).toBe(false);
 
-  rerender(reply('sidecar', expansion));
+  rerender(reply(preview, expansion));
   expect(screen.getByText('The reply is finished.')).toBeTruthy();
   expect(screen.queryByText('Let me run the demonstration.')).toBeNull();
   expect(screen.queryByText('Preparing the demonstration.')).toBeNull();
@@ -189,4 +188,62 @@ it('shows the cold terminal preview and aborts its missing inspection until the 
   fireEvent.click(inspect);
   expect(await panel.findByText('Shell job: Done')).toBeTruthy();
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a placed Canvas through a cold preview without keeping tool inspection or live timing', () => {
+  showToolCalls();
+  hydrate.mockReturnValue(new Promise(() => undefined));
+  const send = vi.fn((_path: string, _init: RequestInit) => new Promise<Response>(() => undefined));
+  route.mockReturnValue({
+    transport: new MindroomTransport('handoff', undefined, undefined, { send }),
+    pending: false,
+  });
+  const canvasId = '$canvas';
+  const canvas = new MatrixEvent({ event_id: canvasId });
+  const ids = new Map([[canvasId, canvas]]);
+  const slots = createCanvasPlacementSlots();
+  const placement = {
+    byReply: new Map([[scope.eventId, ids]]),
+    notices: ids,
+    slots,
+  };
+  const href = 'https://matrix.to/#/%21room%3Aexample.test/%24canvas';
+  const expansion = new Map<string, boolean>();
+  const now = 1_800_000_000;
+  const placed = (content: Record<string, unknown>) => (
+    <InlineCanvasPlacementContext value={placement}>
+      <ToolCallClockContext value={now * 1000}>{reply(content, expansion)}</ToolCallClockContext>
+    </InlineCanvasPlacementContext>
+  );
+  const { container, rerender } = render(
+    placed({
+      ...streamed,
+      formatted_body: `<p>🔧 <code>shell</code> [1]</p><p>🔧 <code>demo</code> [2]</p><p>One more check.</p><p>🔧 <code>run_shell_command</code> [3] ⏳</p><p><a href="${href}">Sample Canvas</a></p>`,
+      'io.mindroom.tool_trace': {
+        version: 2,
+        events: [
+          ...handoff.trace.events,
+          {
+            type: 'tool_call_started',
+            tool_name: 'run_shell_command',
+            started_at: now - 20,
+          },
+        ],
+      },
+    })
+  );
+  const destination = slots.locationOf(canvasId);
+  expect(destination).toMatchObject({ kind: 'answer', node: expect.any(HTMLDivElement) });
+  openInspection();
+  fireEvent.click(screen.getByRole('button', { name: /^Running 1 tool call/ }));
+  expect(container.querySelector('[data-tool-elapsed]')).not.toBeNull();
+  rerender(placed(preview));
+  expect(slots.locationOf(canvasId)).toBe(destination);
+  expect(screen.queryByRole('button', { name: 'Continued in background' })).toBeNull();
+  expect(
+    container.querySelector(
+      '[data-shell-job-details], [data-tool-elapsed], [data-live-step-elapsed]'
+    )
+  ).toBeNull();
+  expect(send.mock.calls[0]?.[1].signal?.aborted).toBe(true);
 });

@@ -8,6 +8,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { SubagentFrame, SubagentMeta } from '../../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../../matrix/protocol/toolTrace';
 import { subagentsPanelAtom } from '../../navigation/subagentsPanel';
+import handoff from '../__fixtures__/nested-tool-handoff.json';
 import { getSubagentRunStore } from '../live/subagentRunStore';
 import { ManualExpansionStateContext } from '../manualExpansionState';
 import {
@@ -271,6 +272,45 @@ describe('LiveToolPreview', () => {
       threadId: THREAD_ID,
       run: 'del-2',
     });
+  });
+
+  it('shows a subagent handoff without live progress, a result, or a job action', () => {
+    const meta = { callerToolCallId: 'call_handoff' };
+    const started = {
+      type: 'tool_call_started',
+      tool_name: 'demo',
+      tool_call_id: 'inner-call',
+      started_at: NOW - 20,
+    };
+    ingestRun('del-handoff', meta, [started]);
+    render([subagentItem('call_handoff')]);
+    expect(
+      container.querySelector('[data-live-step="running"] [data-live-step-elapsed]')
+    ).not.toBeNull();
+    ingestRun(
+      'del-handoff',
+      meta,
+      [
+        {
+          ...handoff.trace.events[1],
+          ...started,
+          args_preview: undefined,
+          type: 'tool_call_completed',
+          ended_at: NOW,
+          is_error: true,
+          result_preview: 'Not a result.',
+        },
+      ],
+      1
+    );
+    const step = container.querySelector('[data-live-step="handedOff"]');
+    expect(step).not.toBeNull();
+    expect(step?.textContent).toContain('Continued in background');
+    expect(
+      step?.querySelector(
+        'button, [data-live-step-elapsed], [data-live-step-result], [data-shell-job-details]'
+      )
+    ).toBeNull();
   });
 
   it('preserves expanded state across live frame updates and completion into result_preview', () => {

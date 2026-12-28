@@ -5,6 +5,7 @@ import { atom, getDefaultStore } from 'jotai';
 import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readSubagentReceipt } from './subagentJobHints';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import {
   clearLongTextHydrationCache,
@@ -639,6 +640,19 @@ it('uses the projected original reply, not live frames or a thread-stamped stand
   act(() => getDefaultStore().set(loadedRows, { room, threadId: '$elsewhere', rows: [reply] }));
   expect(container.textContent).toBe('');
   expect(hydrateCachedLongText).not.toHaveBeenCalled();
+});
+
+it('does not read a native subagent receipt from a handed-off call', () => {
+  const event = {
+    type: 'tool_call_completed',
+    tool_name: 'run_subagent',
+    args_preview: 'title=Invented title',
+    result_preview: '{"subagent_id":"delegation"}',
+  };
+  expect(readSubagentReceipt(event)?.session).toBe('delegation');
+  expect(
+    readSubagentReceipt({ ...event, background_job_id: handoff.running.job_id })
+  ).toBeUndefined();
 });
 
 it('updates when an uncached long_text sidecar hydrates externally', async () => {

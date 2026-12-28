@@ -26,7 +26,7 @@ const other = createClient({ baseUrl: 'https://example.test', userId: '@other:ex
 const send = vi.fn();
 const transport = new MindroomTransport('fixture', undefined, undefined, { send });
 const formattedBody = '<p>🔧 <code>shell</code> [1]</p><p>🔧 <code>demo</code> [2]</p>';
-const reply = (jobScope = scope, client = mx, events = handoff.trace.events) => (
+const reply = (jobScope = scope, client = mx) => (
   <MatrixClientProvider value={client}>
     <ToolCallMessageContext value={{ jobScope, sender: scope.sender }}>
       {parse(
@@ -35,7 +35,7 @@ const reply = (jobScope = scope, client = mx, events = handoff.trace.events) => 
           {},
           {
             'io.mindroom.stream_status': 'completed',
-            'io.mindroom.tool_trace': { version: 2, events },
+            'io.mindroom.tool_trace': handoff.trace,
           }
         )
       )}
@@ -43,8 +43,8 @@ const reply = (jobScope = scope, client = mx, events = handoff.trace.events) => 
   </MatrixClientProvider>
 );
 const run = () => screen.getByRole('button', { name: /^(Used 2 tools|Ran 2 tool calls)/ });
-const inspect = () => screen.getByRole('button', { name: 'Continued in background' });
 const label = 'Continued in background';
+const inspect = () => screen.getByRole('button', { name: label });
 beforeEach(() => {
   showToolCalls();
   route.mockReturnValue({ transport, pending: false });

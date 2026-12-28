@@ -12,9 +12,12 @@ import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { getDefaultStore } from 'jotai';
 import { getSettings, settingsAtom } from '../../preferences/settings';
 import handoff from '../__fixtures__/nested-tool-handoff.json';
-import { liveDocsContent } from '../live/useLiveReplyContent';
 import { showToolCalls } from '../../../test/utils/showToolCalls';
-import { LIVE_REASONING_KEY, LIVE_REASONING_SEGMENTS_KEY } from '../live/useLiveReplyContent';
+import {
+  LIVE_REASONING_KEY,
+  LIVE_REASONING_SEGMENTS_KEY,
+  liveDocsContent,
+} from '../live/useLiveReplyContent';
 import {
   InlineSecretRequestsContext,
   NO_INLINE_SECRET_REQUESTS,

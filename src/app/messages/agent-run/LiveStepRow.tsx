@@ -305,12 +305,10 @@ export function LiveStepRow({
   const drawerRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, drawerRef);
   const statusLabel = t(stepStatusLabelKey(state, waitingStatus));
-  const stepNameClass =
-    css.StepName[
-      state === 'running' || state === 'waiting' ? 'active' : state === 'handedOff' ? 'done' : state
-    ];
+  const active = state === 'running' || state === 'waiting';
+  const stepNameClass = css.StepName[active ? 'active' : state === 'failed' ? 'failed' : 'done'];
   const detail = detailText ?? arg;
-  const activeOutput = state === 'running' || state === 'waiting' ? output : undefined;
+  const activeOutput = active ? output : undefined;
   const stepResult = state === 'done' || state === 'failed' ? result : undefined;
   const expandable = Boolean(detail || activeOutput || stepResult);
 

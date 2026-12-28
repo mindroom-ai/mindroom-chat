@@ -122,7 +122,9 @@ describe('useAgentMindroomServer', () => {
         publishedServer(OTHER_AGENT, OTHER_PUBLISHED, 2),
         advertisedServer(LOOPBACK),
       ];
-      expect(resolve({ apiUrl: LOOPBACK }, null, 'room', undefined, true).transport).toMatchObject({
+      const resolved = resolve({ apiUrl: LOOPBACK }, null, 'room', undefined, true);
+      expect(resolved.apiUrl).toBeUndefined();
+      expect(resolved.transport).toMatchObject({
         directOrigin: undefined,
         hasMatrix: true,
         key: matrixPeerKey(ROOM.roomId, AGENT),

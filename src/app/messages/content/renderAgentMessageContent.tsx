@@ -567,8 +567,6 @@ function AgentTextMessage({
     trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
   const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
   const bodyRef = useRef<HTMLDivElement>(null);
-  const sidecarPending =
-    !!longTextSource && resolved.toolMetadataStatus === 'loading' && !resolved.isCompleteContent;
   const interaction = useRef<Element | 'scroll' | null>(null);
   const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
   useLayoutEffect(() => {
@@ -677,7 +675,9 @@ function AgentTextMessage({
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
             canvasBody={
-              sidecarPending
+              longTextSource &&
+              resolved.toolMetadataStatus === 'loading' &&
+              !resolved.isCompleteContent
                 ? 'loading'
                 : (!longTextSource || resolved.isCompleteContent) &&
                     getFormattedMessageBody(longTextSource ? resolved.content : outerContent)

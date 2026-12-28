@@ -1317,7 +1317,36 @@ describe('silent scheduled audits', () => {
     expect(step.textContent).toContain('Continued in background');
     expect(step.textContent).not.toContain('Not a result.');
     expect(step.querySelector('button, [data-live-step-elapsed]')).toBeNull();
-    expect(screen.queryByText('1 tool error')).toBeNull();
+    expect(pill.textContent).not.toMatch(/tool errors?/);
+  });
+
+  it('does not inherit a handoff ID from the started frame when pairing audit calls', () => {
+    const call = { tool_name: 'demo', tool_call_id: 'inner-call' };
+    const audit = readSilentRun(
+      run(
+        '$bad-handoff',
+        10,
+        {},
+        {
+          'io.mindroom.tool_trace': {
+            version: 2,
+            events: [
+              { ...call, type: 'tool_call_started', background_job_id: '0123456789abcdef' },
+              {
+                ...call,
+                type: 'tool_call_completed',
+                is_error: true,
+                result_preview: 'Demo failed.',
+              },
+            ],
+          },
+        }
+      )
+    )!;
+    render(<SilentRunBreak runs={[audit]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Checked once.*1 tool error/ }));
+    fireEvent.click(screen.getByRole('button', { name: /demo/ }));
+    expect(screen.getByText('Demo failed.')).toBeTruthy();
   });
 
   it('shows the truncation notice when only the tool trace was truncated', () => {

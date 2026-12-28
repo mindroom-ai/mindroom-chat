@@ -466,7 +466,6 @@ function ToolRefGroupBlock({
     // An ended reply cannot report further progress, even if work continues in a job.
     return state === 'running' && replyEnded && waitingStatus === undefined ? 'unresolved' : state;
   };
-  const states = loadedTools.map(stateOf);
   // A repeated marker shows on each of its lines, but counts as one call.
   const calls = parsedTools.filter(
     (tool, position) => parsedTools.findIndex(({ index }) => index === tool.index) === position
@@ -521,7 +520,7 @@ function ToolRefGroupBlock({
         )
       }
     >
-      {loadedTools.map((parsedTool, index) => {
+      {loadedTools.map((parsedTool) => {
         const occurrence = seenToolIndexes.get(parsedTool.index) ?? 0;
         seenToolIndexes.set(parsedTool.index, occurrence + 1);
         const occSuffix = occurrence > 0 ? `#${occurrence}` : '';
@@ -529,7 +528,7 @@ function ToolRefGroupBlock({
           <ToolRefGroupItem
             key={`tool-group-item-${parsedTool.index}${occSuffix}`}
             parsedTool={parsedTool}
-            state={states[index]!}
+            state={stateOf(parsedTool)}
             resultDisclosureKey={
               scope ? `${scope}tool-result:${parsedTool.index}${occSuffix}` : undefined
             }

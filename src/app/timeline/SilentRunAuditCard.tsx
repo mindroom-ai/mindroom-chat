@@ -32,6 +32,7 @@ import {
   LiveStepRow,
   normalizeToolOutput,
   StepCopyButton,
+  type StepState,
 } from '../messages/agent-run/LiveStepRow';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import { TimelineDisclosure } from './TimelineDisclosure';
@@ -46,6 +47,11 @@ const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
     source === 'external_trigger' ||
     (source === undefined && !!wake)
   );
+};
+const auditStepState = (call: ToolTraceEvent): StepState => {
+  if (toolHandoffJobId(call)) return 'handedOff';
+  if (call.is_error === true) return 'failed';
+  return call.type === 'tool_call_started' ? 'waiting' : 'done';
 };
 const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
   const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
@@ -70,7 +76,13 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
         if (!starts.length) outstanding.delete(key);
       }
     }
-    calls.push({ ...started, ...frame, type: frame.type, name });
+    calls.push({
+      ...started,
+      ...frame,
+      type: frame.type,
+      background_job_id: frame.background_job_id,
+      name,
+    });
   }
   const senderLabel =
     isTrustedMindroomAgent(run.sender, viewerId) &&
@@ -81,7 +93,7 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
     run,
     title: run.description ?? (isTriggerCheck(run) && !run.wake ? undefined : run.taskId),
     senderLabel,
-    errors: calls.filter((call) => call?.is_error === true && !toolHandoffJobId(call)).length,
+    errors: calls.filter((call) => call && auditStepState(call) === 'failed').length,
     calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
   };
 };
@@ -161,15 +173,7 @@ function SilentRunAuditCard({
             return (
               <LiveStepRow
                 key={id}
-                state={
-                  toolHandoffJobId(call)
-                    ? 'handedOff'
-                    : call.is_error === true
-                      ? 'failed'
-                      : call.type === 'tool_call_started'
-                        ? 'waiting'
-                        : 'done'
-                }
+                state={auditStepState(call)}
                 toolName={call.name}
                 arg={extractPrimaryArg(args)}
                 detailText={extractStepDetail(call.name, args)}

@@ -3,10 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useAgentMindroomServer } from '../../computer/useAgentMindroomServer';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
-import {
-  parseBackgroundJobStatus,
-  type BackgroundJobStatus,
-} from '../../computer/backgroundJobDetails';
+import { isRecord } from '../../lib/isRecord';
 import { STATUS_READ_TIMEOUTS } from '../../lib/mindroomHttp';
 import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -17,10 +14,51 @@ import { ToolCallMessageContext, type ToolCallMessage } from './toolCallStatus';
 
 type JobScope = NonNullable<ToolCallMessage['jobScope']>;
 
-type JobRead = { transport: MindroomTransport; path: string };
+const STATUSES = [
+  'running',
+  'awaiting_approval',
+  'cancel_requested',
+  'completed',
+  'failed',
+  'cancelled',
+  'denied',
+  'interrupted',
+] as const;
 
-function JobDetails({ transport, path, jobId }: JobRead & { jobId: string }) {
+type BackgroundJobStatus = (typeof STATUSES)[number];
+
+const parseBackgroundJobStatus = (value: unknown, jobId: string): BackgroundJobStatus | null => {
+  if (!isRecord(value) || value.job_id !== jobId || value.tool !== 'shell') return null;
+  return STATUSES.find((status) => status === value.status) ?? null;
+};
+
+function JobStatus({ status }: { status?: BackgroundJobStatus | null }) {
   const { t } = useTranslation();
+  return (
+    <div role="status" className={css.RowText}>
+      {status === undefined
+        ? t('mindroomUi.messages.mindroomHtmlBlocks.loadingToolDetails')
+        : status === null
+          ? t('mindroomUi.backgroundJobs.shellJobUnavailable')
+          : t('mindroomUi.backgroundJobs.shellJobStatus', {
+              status:
+                status === 'cancel_requested'
+                  ? t('featureUi.reminders.cancelling')
+                  : t(`mindroomUi.subagents.${status}`),
+            })}
+    </div>
+  );
+}
+
+function JobDetails({
+  transport,
+  path,
+  jobId,
+}: {
+  transport: MindroomTransport;
+  path: string;
+  jobId: string;
+}) {
   const [status, setStatus] = useState<BackgroundJobStatus | null>();
   useEffect(() => {
     const controller = new AbortController();
@@ -41,39 +79,17 @@ function JobDetails({ transport, path, jobId }: JobRead & { jobId: string }) {
       });
     return () => controller.abort();
   }, [transport, path, jobId]);
-  return (
-    <div role="status" className={css.RowText}>
-      {status === undefined
-        ? t('mindroomUi.messages.mindroomHtmlBlocks.loadingToolDetails')
-        : status === null
-          ? t('mindroomUi.backgroundJobs.shellJobUnavailable')
-          : t('mindroomUi.backgroundJobs.shellJobStatus', {
-              status:
-                status === 'cancel_requested'
-                  ? t('featureUi.reminders.cancelling')
-                  : t(`mindroomUi.subagents.${status}`),
-            })}
-    </div>
-  );
+  return <JobStatus status={status} />;
 }
 
 function InspectJob({ mx, scope, jobId }: { mx: MatrixClient; scope: JobScope; jobId: string }) {
-  const { t } = useTranslation();
   const { roomId, sender, threadId } = scope;
   const joined = useJoinedRoom(mx, roomId);
   const { transport, pending } = useAgentMindroomServer(mx, roomId, sender, {
     trust: 'room',
     senderHttpsOnly: true,
   });
-  if (pending || !transport || !joined) {
-    return (
-      <div role="status" className={css.RowText}>
-        {pending
-          ? t('mindroomUi.messages.mindroomHtmlBlocks.loadingToolDetails')
-          : t('mindroomUi.backgroundJobs.shellJobUnavailable')}
-      </div>
-    );
-  }
+  if (pending || !transport || !joined) return <JobStatus status={pending ? undefined : null} />;
   const query = new URLSearchParams({ sender_id: sender });
   if (threadId) query.set('thread_id', threadId);
   const path = `/api/rooms/${encodeURIComponent(roomId)}/background-jobs/${jobId}?${query}`;

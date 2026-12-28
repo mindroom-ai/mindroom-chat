@@ -220,15 +220,13 @@ function CoreMessageContent({
   const toolThreadId = threadId ?? mEvent?.threadRootId;
   const toolRoomId = roomId ?? mEvent?.getRoomId();
   const toolSender = mEvent?.getSender();
-  const originalRoomId = mEvent?.getRoomId();
-  const originalEventId = mEvent?.getId();
   const inspect =
     inspectToolJobs &&
     fromMindroomAgent &&
     !passive &&
     !readOnly &&
-    originalRoomId === toolRoomId &&
-    originalEventId === toolEventId &&
+    mEvent?.getRoomId() === toolRoomId &&
+    mEvent?.getId() === toolEventId &&
     !mEvent?.isRedacted();
   // Unlike threadRootId, the original relation stays absent when a room reply becomes a root.
   const relation: unknown = inspect ? mEvent?.getWireContent()['m.relates_to'] : undefined;
@@ -245,10 +243,10 @@ function CoreMessageContent({
       threadId: toolThreadId,
       sender: toolSender,
       jobScope:
-        scoped && originalRoomId && originalEventId && toolSender
+        scoped && toolRoomId && toolEventId && toolSender
           ? {
-              eventId: originalEventId,
-              roomId: originalRoomId,
+              eventId: toolEventId,
+              roomId: toolRoomId,
               sender: toolSender,
               threadId: originalThreadId,
             }
@@ -262,8 +260,6 @@ function CoreMessageContent({
       toolThreadId,
       toolSender,
       scoped,
-      originalRoomId,
-      originalEventId,
       originalThreadId,
       passive,
       passiveApprovals,

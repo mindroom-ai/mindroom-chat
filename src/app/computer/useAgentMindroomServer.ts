@@ -132,7 +132,7 @@ export const useAgentMindroomServer = (
       ? undefined
       : apiUrl;
   return {
-    apiUrl: configPending ? undefined : apiUrl,
+    apiUrl: configPending ? undefined : directOrigin,
     isCurrentOrigin,
     transport: matrix
       ? mindroomTransport(mx, {
