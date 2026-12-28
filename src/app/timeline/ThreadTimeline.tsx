@@ -1656,8 +1656,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadJump = useThreadJumpToUnread({
     visit: `${visit}|${viewMode}`,
     threadId,
-    active:
-      visitOpensAtLatest && !forkAt && !hideOpeningThreadRows && threadTailLoaded && !find.open,
+    bare: visitOpensAtLatest && !forkAt,
+    active: !hideOpeningThreadRows && threadTailLoaded && !find.open,
     unread: unreadAtOpen,
     scrollElement,
     range: virtualizer.range,

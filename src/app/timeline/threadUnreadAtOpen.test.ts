@@ -129,13 +129,21 @@ it('sends Jump to the newly covered divider after a page, without rereading the 
   });
   const loadOlder = () => page;
   const queue = vi.fn<ThreadTargetCommands['queue']>();
-  const initialProps: Rows = { rows: [latest], hasOlder: true, revision: '0' };
+  type JumpProps = Rows & { bare: boolean; visit: string };
+  const initialProps: JumpProps = {
+    rows: [latest],
+    hasOlder: true,
+    revision: '0',
+    bare: false,
+    visit: 'restored',
+  };
   const { result, rerender } = renderHook(
-    (props: Rows) => {
+    (props: JumpProps) => {
       const unread = useOpening(props);
       const jump = useThreadJumpToUnread({
-        visit: rootId,
+        visit: props.visit,
         threadId: rootId,
+        bare: props.bare,
         active: true,
         unread,
         scrollElement,
@@ -148,19 +156,24 @@ it('sends Jump to the newly covered divider after a page, without rereading the 
     },
     { initialProps }
   );
+  // Clearing the saved place does not turn a restored visit into one opened at Latest.
+  rerender({ ...initialProps, bare: true });
+  expect(result.current.jump.shown).toBe(false);
+  const bareVisit = { ...initialProps, bare: true, visit: 'bare' };
+  rerender(bareVisit);
   expect(result.current.unread).toMatchObject({ candidateId: '$latest', covered: false });
   expect(result.current.jump.shown).toBe(true);
 
   // A positive gap suppresses even the provisional candidate. It does not dismiss the visit.
-  rerender({ ...initialProps, hasTail: false });
+  rerender({ ...bareVisit, hasTail: false });
   expect(result.current.unread?.candidateId).toBeUndefined();
   expect(result.current.jump.shown).toBe(false);
-  rerender(initialProps);
+  rerender(bareVisit);
   expect(result.current.jump.shown).toBe(true);
 
   const jumping = result.current.jump.jump();
   read('$latest', 50, null);
-  const loaded = { rows: [readAtOpen, first, latest], hasOlder: true, revision: '2' };
+  const loaded = { ...bareVisit, rows: [readAtOpen, first, latest], revision: '2' };
   rerender(loaded);
   await act(async () => {
     pageLoaded(true);

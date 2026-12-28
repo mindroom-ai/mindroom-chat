@@ -9,6 +9,7 @@ import type { ThreadUnreadAtOpen } from './threadUnreadAtOpen';
 export const useThreadJumpToUnread = (options: {
   visit: string;
   threadId: string;
+  bare: boolean;
   active: boolean;
   unread: ThreadUnreadAtOpen | undefined;
   scrollElement: HTMLElement | null;
@@ -17,10 +18,15 @@ export const useThreadJumpToUnread = (options: {
   loadOlder?: () => Promise<boolean>;
   queue: ThreadTargetCommands['queue'];
 }) => {
-  const { visit, active, unread, scrollElement, range } = options;
-  const [marker] = useViewScopedState(visit, () => ({ dismissed: false, jumping: false }));
+  const { visit, unread, scrollElement, range } = options;
+  const [marker] = useViewScopedState(visit, () => ({
+    bare: options.bare,
+    dismissed: false,
+    jumping: false,
+  }));
+  const active = marker.bare && options.active;
   const [shown, setShown] = useState<typeof marker>();
-  const latest = useLatestRef({ ...options, marker });
+  const latest = useLatestRef({ ...options, active, marker });
   const dismiss = () => {
     marker.dismissed = true;
     setShown(undefined);
