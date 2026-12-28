@@ -936,9 +936,12 @@ function RoomContent() {
       ),
     layout: (layout) => {
       if (ownedPanel)
-        updatePanel((active) =>
-          active === panel && ownedPanel.layout !== layout ? { ...ownedPanel, layout } : active
-        );
+        updatePanel((active) => {
+          const current = active === undefined ? pluginPanel : active;
+          return current && current.kind === ownedPanel.kind && current.layout !== layout
+            ? { ...current, layout }
+            : active;
+        });
     },
   });
   const requestPluginPanel = (id: string, payload: unknown, mode?: PanelMode) =>

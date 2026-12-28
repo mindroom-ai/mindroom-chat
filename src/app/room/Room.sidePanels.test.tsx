@@ -2921,18 +2921,38 @@ describe('the side panels of a room', () => {
     }
   );
 
-  it('closes a plugin after a layout change in the same tick', async () => {
+  it.each([
+    ['applies both layout changes', ['filled', 'beside'], 'plugin', 'beside'],
+    ['closes after a layout change', ['filled', 'close'], undefined, undefined],
+    ['stays closed after a layout change', ['close', 'filled'], undefined, undefined],
+    ['leaves the next panel beside', ['dock', 'filled'], 'attachments', 'beside'],
+  ] as const)('%s in the same tick', async (_, actions, kind, layout) => {
     signIn();
-    state.inView = <Card panel="sketch" />;
+    const getDock = attachmentControls();
+    state.inView = (
+      <>
+        {state.inView}
+        <Card panel="sketch" />
+      </>
+    );
     await renderRoom();
     await act(async () => controls.sketch?.open('kept'));
     expect(sketch()).not.toBeNull();
+    const frame = sketchSeen.frame;
     await act(async () => {
-      sketchSeen.frame?.setLayout('filled');
-      controls.sketch?.close();
+      for (const action of actions) {
+        if (action === 'close') controls.sketch?.close();
+        else if (action === 'dock') getDock()?.dock(attachment(room.roomId));
+        else frame?.setLayout(action);
+      }
     });
-    expect(sketch()).toBeNull();
-    expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    expect(threadPanel()?.kind).toBe(kind);
+    expect(threadPanel()?.layout).toBe(layout);
+    if (kind === 'plugin') expect(sketch()?.textContent).toContain(layout);
+    else {
+      expect(sketch()).toBeNull();
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    }
   });
 
   it('keeps the frame a panel gets while its layout stays, so an effect that sets it settles', async () => {
