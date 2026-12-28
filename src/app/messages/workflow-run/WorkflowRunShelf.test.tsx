@@ -22,7 +22,8 @@ import {
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
 import * as messageRenderers from '../../plugins/messageRenderers';
-import { openWorkflowRunPanel, workflowRunPanelAtom } from '../../navigation/workflowPanel';
+import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
+import { conversationKey, conversationPanelsAtom } from '../../navigation/conversationPanels';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import {
@@ -289,7 +290,9 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   const { wrapper, store, jotai } = shelfHarness();
   const original = parseWorkflowRunCard(second.getContent())!;
   store.showCard(ROOM, AGENT, original, second.getTs());
-  openWorkflowRunPanel(jotai, ROOM, original.run);
+  jotai.set(conversationPanelsAtom, {
+    [conversationKey(ROOM)]: { kind: 'workflow', run: original.run },
+  });
   const showCard = vi.spyOn(store, 'showCard');
   const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {
     initialProps: shelfRows([first, second]),

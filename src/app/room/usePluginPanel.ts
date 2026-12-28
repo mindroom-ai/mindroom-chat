@@ -1,117 +1,88 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useStore } from 'jotai';
-import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { useCallback, useMemo } from 'react';
 import { isRecord } from '../lib/isRecord';
-import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import type { ConversationPanel, UpdateConversationPanel } from '../navigation/conversationPanels';
 import { usePluginStorage } from '../plugins/pluginStorage';
 import type { RoomSidePanel } from '../plugins/sidePanels';
 import type { PanelMode } from '../ui/panels/roomPanels';
 
-/**
- * Where the panels that `remember` are kept, by room: beside the plugins' own storage of the
- * account, which the app deletes with it; no plugin id starts with `:`.
- */
 const REMEMBERED = ':side-panel';
+const KEY = 'conversations';
+const LIMIT = 200;
+type PluginPanel = Extract<ConversationPanel, { kind: 'plugin' }>;
+type Remembered = [string, { id: string; request?: unknown }];
 
-/** What a room remembers, `{ id, request }` when this app wrote it. */
-const parse = (stored: string | null): unknown => {
+function read(stored: string | null): Remembered[] {
   try {
-    return stored === null ? undefined : JSON.parse(stored);
+    const value: unknown = JSON.parse(stored ?? 'null');
+    return Array.isArray(value)
+      ? value.filter(
+          (entry): entry is Remembered =>
+            Array.isArray(entry) &&
+            typeof entry[0] === 'string' &&
+            isRecord(entry[1]) &&
+            typeof entry[1].id === 'string'
+        )
+      : [];
   } catch {
-    return undefined;
+    return [];
   }
-};
+}
 
-/**
- * The plugin panel open in the room `roomId` of the page, from `panels`: `show` opens one there, and
- * `close` closes the one open, in whichever room, and forgets the one this room remembers. One that
- * `remember`s stays open in its room for the signed-in account until it closes there: it opens again
- * when its room shows, unless another of the room's panels is open then (`othersOpen`), or the
- * members list beside the conversation (`members.beside`) and the panel has no `opensOverMembers`.
- * One that does takes the list's place via the room's Members dismissal callback.
- * Presentation mode leaves the remembered panel alone, including when dismissing the presentation.
- */
 export const usePluginPanel = (
-  roomId: string,
-  panels: readonly RoomSidePanel[],
-  othersOpen: boolean,
-  members: { beside: boolean; dismiss: () => void }
+  conversation: string,
+  panel: ConversationPanel | null | undefined,
+  update: UpdateConversationPanel,
+  panels: readonly RoomSidePanel[]
 ) => {
-  const store = useStore();
-  const remembered = usePluginStorage(REMEMBERED);
-  const key = encodeURIComponent(roomId);
-  const [open, setOpen] = useState<{
-    roomId: string;
-    id: string;
-    request?: unknown;
-    overMembers?: boolean;
-    presented?: boolean;
-  }>();
-  const [lookedUpIn, setLookedUpIn] = useState<string>();
-  const enteringRoom = lookedUpIn !== roomId;
-  const queued = enteringRoom ? store.get(pendingRoomDestinationAtom) : undefined;
-  const pending = queued && 'id' in queued ? queued : undefined;
-  // Room applies explicit requests through normal panel arbitration. Do not mount an old
-  // panel first, including one left in this hook's state from a previous visit.
-  const willOpen = pending?.roomId === roomId && panels.some(({ id }) => id === pending.id);
-  if (enteringRoom) {
-    setLookedUpIn(roomId);
-    const entry = othersOpen || willOpen ? undefined : parse(remembered.getItem(key));
-    if (isRecord(entry)) {
-      const panel = panels.find(
-        (candidate) =>
-          candidate.id === entry.id &&
-          candidate.remember &&
-          (!members.beside || candidate.opensOverMembers)
-      );
-      if (panel) {
-        setOpen({ roomId, id: panel.id, request: entry.request, overMembers: members.beside });
-      }
-    }
-  }
-  // Close cleanly if the open panel disappears (for example, when its plugin is disabled).
-  const activeOpen =
-    !willOpen && open && panels.some((candidate) => candidate.id === open.id) ? open : undefined;
-  if (open && !activeOpen) {
-    setOpen(undefined);
-  }
-  const dismissMembers = useLatestRef(members.dismiss);
-  useEffect(() => {
-    if (activeOpen?.overMembers) dismissMembers.current();
-  }, [activeOpen, dismissMembers]);
-
+  const storage = usePluginStorage(REMEMBERED);
+  const stored = panel === undefined ? storage.getItem(KEY) : null;
+  const remembered = useMemo<PluginPanel | undefined>(() => {
+    const entry = read(stored).find(([key]) => key === conversation)?.[1];
+    return entry && panels.some(({ id, remember }) => id === entry.id && remember)
+      ? { ...entry, kind: 'plugin' }
+      : undefined;
+  }, [conversation, panels, stored]);
+  const here =
+    panel?.kind === 'plugin'
+      ? panels.some(({ id }) => id === panel.id)
+        ? panel
+        : undefined
+      : remembered;
+  const latest = useLatestRef({ conversation, here });
+  const save = useCallback(
+    (entry?: Remembered[1]) => {
+      if (!conversation.endsWith('\n') && !conversation.split('\n')[1]?.startsWith('$')) return;
+      const next = read(storage.getItem(KEY)).filter(([key]) => key !== conversation);
+      if (entry) next.unshift([conversation, entry]);
+      if (next.length) storage.setItem(KEY, JSON.stringify(next.slice(0, LIMIT)));
+      else storage.removeItem(KEY);
+    },
+    [conversation, storage]
+  );
   const show = useCallback(
     ({ id, remember }: RoomSidePanel, request?: unknown, mode?: PanelMode) => {
-      if (mode === 'presentation') {
-        setOpen((current) =>
-          current?.roomId === roomId && current.id === id ? current : { roomId, id, presented: true }
-        );
-      } else {
-        setOpen({ roomId, id, request });
-        if (remember) remembered.setItem(key, JSON.stringify({ id, request }));
-      }
+      update({
+        kind: 'plugin',
+        id,
+        request,
+        ...(mode === 'presentation' ? { presented: true } : {}),
+      });
+      if (mode !== 'presentation') save(remember ? { id, request } : undefined);
     },
-    [key, remembered, roomId]
+    [save, update]
   );
-  const close = useCallback(
-    (id: string, mode?: PanelMode) => {
-      if (mode === 'presentation') {
-        setOpen((current) => (current?.roomId === roomId && current.id === id ? undefined : current));
-      } else {
-        setOpen(undefined);
-        remembered.removeItem(key);
-      }
-    },
-    [key, remembered, roomId]
-  );
-  const here = activeOpen?.roomId === roomId ? activeOpen : undefined;
-  const latestHere = useLatestRef(here);
-  // The exit slot keeps this callback after its panel is no longer the active instance.
-  const dismiss = useCallback(() => {
-    if (!here || latestHere.current !== here) return;
-    latestHere.current = undefined;
-    setOpen((current) => (current === here ? undefined : current));
-    if (!here.presented) remembered.removeItem(key);
-  }, [here, key, latestHere, remembered]);
+  const close = (id: string, mode?: PanelMode) => {
+    if (here?.id !== id) return;
+    update((now) => (now === undefined || now === here ? null : now));
+    if (mode !== 'presentation') save();
+  };
+  const dismiss = () => {
+    // A retiring panel can still call its dismissal callback.
+    if (!here || latest.current.conversation !== conversation || latest.current.here !== here)
+      return;
+    latest.current = { conversation, here: undefined };
+    close(here.id, here.presented ? 'presentation' : 'local');
+  };
   return { here, show, close, dismiss };
 };

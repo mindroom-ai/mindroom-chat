@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect } from 'react';
+import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import {
   ClientEvent,
   KnownMembership,
@@ -29,7 +30,9 @@ export const conversationKey = (roomId: string, threadId?: string | null) =>
 
 export function useConversationPanel(key: string) {
   const store = useStore();
-  const panel = useAtomValue(conversationPanelsAtom)[key];
+  const panel = useAtomValue(
+    useMemo(() => selectAtom(conversationPanelsAtom, (all) => all[key]), [key])
+  );
   const update = useCallback<UpdateConversationPanel>(
     (next) => {
       store.set(conversationPanelsAtom, (all) => {

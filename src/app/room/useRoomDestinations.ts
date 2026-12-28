@@ -20,7 +20,7 @@ import {
   ROOM_TIMELINE_BESIDE_THREAD,
   useUnsavedAnswers,
 } from '../navigation/unsavedMessageAnswers';
-import { openWorkflowRunPanel, workflowRunPanelAtom } from '../navigation/workflowPanel';
+import { openWorkflowRunPanel } from '../navigation/workflowPanel';
 import { agentRoomState } from '../matrix/protocol/agentRoomState';
 import {
   isPassiveService,
@@ -67,6 +67,7 @@ type RoomDestinations = {
   classic: boolean;
   powerLevels: IPowerLevels;
   panels: readonly DestinationPanel[];
+  workflowRun?: string;
   visiblePanel?: string;
   request: (id: string, show: () => void, mode: PanelMode) => void;
   computer: {
@@ -103,6 +104,7 @@ export function useRoomDestinations({
   classic,
   powerLevels,
   panels,
+  workflowRun,
   visiblePanel,
   request,
   computer,
@@ -141,8 +143,7 @@ export function useRoomDestinations({
       )
         runs.add(job.workflow);
     }
-    const selected = store.get(workflowRunPanelAtom);
-    if (selected?.roomId === roomId && runs.has(selected.run)) return selected.run;
+    if (workflowRun && runs.has(workflowRun)) return workflowRun;
     return runs.size === 1 ? runs.values().next().value : undefined;
   };
   const findComputer = (target: ResolvedDestination, intent: DestinationRequest) => {
@@ -227,7 +228,7 @@ export function useRoomDestinations({
     const coversConversation = panel?.covers || (id === 'room/panel/canvas' && intent.fillCanvas);
     const replacesContent =
       (canvasEventId !== undefined && canvasEventId !== canvas.openId) ||
-      (run !== undefined && run !== store.get(workflowRunPanelAtom)?.run);
+      (run !== undefined && run !== workflowRun);
     if (
       panel &&
       (intent.returnToOrigin || intent.initiator === 'agent') &&
