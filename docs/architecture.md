@@ -136,6 +136,13 @@ Writes require current committed source revisions and a room lease; source chang
 Vector bytes count toward eviction without increasing the room's downloaded text depth.
 If the optional store is unavailable, existing history is retained and text search can continue.
 
+### Attachment cache accounting
+
+Healthy budget checks read the room ledger, attachment byte summary and separate mutation stamp in one transaction without counting the attachment index.
+Attachment writes bind byte and count deltas to the new stamp in the same transaction, including writes that move a row without changing its size.
+An unverified summary on a nonempty store is rebuilt from paged index keys and only persisted when its scan is witnessed by an unchanged stamp.
+Admission cannot detect raw changes that bypass both the summary and stamp; eviction planning under pressure scans the index and reconciles both byte and count drift.
+
 ## Layout
 
 The code is grouped by feature: one folder per domain, which holds the screens, hooks, state and helpers of one concept. A file goes where someone looking for that concept would look first.
