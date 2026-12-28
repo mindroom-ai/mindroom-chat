@@ -509,7 +509,10 @@ describe('the second thread beside the open one', () => {
     });
   });
 
-  it('closes the timeline’s remembered panel when keeping a thread beside it', async () => {
+  it.each([
+    ['closes the timeline’s remembered panel when keeping a thread beside it', false],
+    ['leaves the timeline’s remembered panel alone when keeping from an overview', true],
+  ] as const)('%s', async (_, overview) => {
     const userId = mx.getUserId();
     putSession({
       baseUrl: 'https://example.org',
@@ -522,23 +525,38 @@ describe('the second thread beside the open one', () => {
     await renderRoom();
     await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
     expect(state.view?.shownPanel).toBe('test-board/threads');
-    expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual([
-      [timeline, { id: 'test-board/threads' }],
-    ]);
+    const timelinePanel = () => getDefaultStore().get(conversationPanelsAtom)[timeline];
+    const originalPanel = timelinePanel();
+    const saved = localStorage.getItem(remembered);
+    expect(originalPanel).toMatchObject({ kind: 'plugin', id: 'test-board/threads' });
+    expect(JSON.parse(saved ?? '[]')).toEqual([[timeline, { id: 'test-board/threads' }]]);
 
+    if (overview)
+      state.origin = withRoomThreadExitTargetState(undefined, {
+        roomId: room.roomId,
+        threadId: '$a',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
     state.thread = '$a';
     await rerenderRoom?.();
     expect(state.view?.shownPanel).toBeUndefined();
     const exit = vi.fn(() => {
       state.thread = undefined;
+      if (overview) state.pathname = '/threads/';
     });
     await act(async () => state.view?.onKeepThread?.(exit));
     expect(exit).toHaveBeenCalledOnce();
+    if (overview) {
+      expect(timelinePanel()).toBe(originalPanel);
+      expect(localStorage.getItem(remembered)).toBe(saved);
+      return;
+    }
     await rerenderRoom?.();
 
     expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
     expect(state.view?.shownPanel).toBe('thread');
-    expect(getDefaultStore().get(conversationPanelsAtom)[timeline]).toBeNull();
+    expect(timelinePanel()).toBeNull();
     expect(localStorage.getItem(remembered)).toBeNull();
   });
 
