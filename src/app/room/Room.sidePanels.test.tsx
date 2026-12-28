@@ -1387,6 +1387,51 @@ describe('the side panels of a room', () => {
       accessToken: 'room-test',
     });
 
+  it.each([
+    ['live', 'local'],
+    ['restored', 'local'],
+    ['live', 'presentation'],
+    ['restored', 'presentation'],
+    ['live', 'no'],
+    ['restored', 'no'],
+  ] as const)('re-enables a %s panel after %s replacement while disabled', async (source, mode) => {
+    signIn();
+    withCards();
+    let showRoom = await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    if (source === 'restored') {
+      reload();
+      showRoom = await renderRoom();
+      expect(threadPanel()).toBeUndefined();
+    } else expect(threadPanel()).toMatchObject({ id: 'notes/board' });
+    expect(board()?.textContent).toContain('Board request "kept"');
+
+    const enabled = state.config;
+    state.config = { ...enabled, plugins: { notes: { enabled: false } } } as ClientConfig;
+    await showRoom(room.roomId);
+    expect(board()).toBeNull();
+
+    if (mode === 'local') {
+      await act(async () => state.view?.onPanelToggle?.('subagents'));
+      expect(state.view?.shownPanel).toBe('subagents');
+      expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+    } else if (mode === 'presentation') {
+      await agentRequest('open_panel', { panel: 'members' });
+      expect(state.view?.shownPanel).toBe('members');
+    }
+
+    state.config = enabled;
+    await showRoom(room.roomId);
+    if (mode === 'local') {
+      expect(state.view?.shownPanel).toBe('subagents');
+      expect(board()).toBeNull();
+      expect(threadPanel()).toBeNull();
+    } else {
+      expect(board()?.textContent).toContain('Board request "kept"');
+      expect(localStorage.getItem(rememberedPanelKey)).toBe(savedPanel('notes/board', 'kept'));
+    }
+  });
+
   it.each(['opens', 'closes', 'replaces'] as const)(
     'leaves the first tab alone on rerender when the second tab %s its remembered panel',
     async (action) => {

@@ -925,12 +925,16 @@ function RoomContent() {
   const savePanelChoice = (choice?: { id: string; request?: unknown }) =>
     saveRememberedPanel(ownUserId, conversation, routedConversation, choice);
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels, {
-    save: (id, payload) =>
+    save: (id, payload) => {
       savePanelChoice(
         pluginPanels.some((plugin) => plugin.id === id && plugin.remember)
           ? { id, request: payload }
           : undefined
-      ),
+      );
+      updatePanel((active) =>
+        active === undefined || (active?.kind === 'plugin' && active.id !== id) ? null : active
+      );
+    },
     layout: (layout) => {
       if (ownedPanel)
         updatePanel((active) => {
