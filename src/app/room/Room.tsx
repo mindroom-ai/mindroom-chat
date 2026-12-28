@@ -997,16 +997,13 @@ function RoomContent() {
   const swapThreads = liveMain && kept ? () => promoteKept(liveMain) : undefined;
   const keepMain: RoomViewProps['onKeepThread'] =
     liveMain && !kept
-      ? (exit, destination) => {
+      ? (exit, target) => {
           if (!second.canMove(liveMain)) return;
           request('thread', () => {
             if (!second.move(liveMain)) return;
-            if (destination.roomId)
-              closeConversationPanel(
-                store,
-                ownUserId,
-                conversationKey(destination.roomId, destination.threadId)
-              );
+            // Another room's second column cannot show this thread, so its panel stays.
+            if (target.roomId === roomId)
+              closeConversationPanel(store, ownUserId, conversationKey(roomId, target.threadId));
             exit();
           });
         }

@@ -604,6 +604,21 @@ describe('the second thread beside the open one', () => {
     ]);
   });
 
+  it('leaves another room’s panel alone when keeping a thread its shared link opened', async () => {
+    const elsewhere = conversationKey('!elsewhere:example.org', '$a');
+    const theirs = { kind: 'plugin', id: 'test-board/threads' } as const;
+    getDefaultStore().set(conversationPanelsAtom, { [elsewhere]: theirs });
+    await renderRoom();
+    state.thread = '$b';
+    await rerenderRoom?.();
+    const exit = vi.fn();
+    await act(async () =>
+      state.view?.onKeepThread?.(exit, { roomId: '!elsewhere:example.org', threadId: '$a' })
+    );
+    expect(exit).toHaveBeenCalledOnce();
+    expect(getDefaultStore().get(conversationPanelsAtom)[elsewhere]).toBe(theirs);
+  });
+
   it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
     putSession({
       baseUrl: 'https://example.org',
