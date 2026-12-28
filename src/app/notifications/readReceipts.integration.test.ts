@@ -413,7 +413,8 @@ describe('thread receipt unread state with SDK models', () => {
         undefined,
         { thread_id: '$root' }
       );
-      expect(ownReceipt).toHaveBeenCalledTimes(arrival === 'none' ? 2 : 1);
+      expect(ownReceipt).toHaveBeenCalledTimes(2);
+      expect(ownReceipt).toHaveBeenNthCalledWith(2, expect.any(Function), arrival === 'none');
       if (shown) {
         expect(getThreadUnread(thread, USER_ID)).toBe(true);
 

@@ -2,7 +2,6 @@ import { RoomEvent, type MatrixEvent, type Room, type Thread } from 'matrix-js-s
 import { hasAppliedServerSync, onServerSyncApplied } from './client/serverSyncApplied';
 import {
   exactThreadReceiptState,
-  onOutgoingReceipt,
   ownReceipts,
   readTypes,
   seenReceipt,
@@ -10,6 +9,7 @@ import {
   unthreadedReceipts,
   type CapturedThreadReceipts,
 } from './receiptReadTs';
+import { isSendingReceipt } from './state/roomToUnread';
 
 /** Keep opening positions already proved; retain identities, not receipt-time estimates, for the rest. */
 export const captureThreadReceipts = (
@@ -45,17 +45,19 @@ export const onStartupThreadReceipts = (
   const unthreaded = slots('');
   const threaded = slots(threadId);
   const sent = new Set<string>();
-  const stopOutgoing = onOutgoingReceipt(room, (id, type, scope) => {
-    if (scope === '' || scope === threadId) sent.add(`${scope}\n${type}\n${id}`);
-  });
   let changed = false;
   const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
-    if (synthetic) return;
+    if (synthetic && !isSendingReceipt()) return;
     for (const { eventId, type, data } of ownReceipts(event, userId)) {
       const scope = data.thread_id ?? '';
       if (scope !== '' && scope !== threadId) continue;
+      const key = `${scope}\n${type}\n${eventId}`;
+      if (synthetic) {
+        sent.add(key);
+        continue;
+      }
       // The homeserver's receipt timestamp is not comparable to this device's opening time.
-      if (sent.has(`${scope}\n${type}\n${eventId}`)) continue;
+      if (sent.has(key)) continue;
       const receipts = scope === '' ? unthreaded : threaded;
       const ts = data.ts;
       const index = readTypes.indexOf(type);
@@ -66,7 +68,6 @@ export const onStartupThreadReceipts = (
   };
   const stop = () => {
     room.off(RoomEvent.Receipt, onReceipt);
-    stopOutgoing();
     stopSync();
   };
   room.on(RoomEvent.Receipt, onReceipt);
