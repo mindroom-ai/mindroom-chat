@@ -30,7 +30,10 @@ import {
 } from './toolCallStatus';
 import * as css from './LiveToolPreview.css';
 
-export type StepState = Extract<ToolCallState, 'running' | 'waiting' | 'done' | 'failed'>;
+export type StepState = Extract<
+  ToolCallState,
+  'running' | 'waiting' | 'done' | 'failed' | 'handedOff'
+>;
 export type TerminalLines = keyof typeof css.LIVE_OUTPUT_LINES;
 
 const COPY_FEEDBACK_MS = 1_500;
@@ -65,6 +68,8 @@ const stepStatusLabelKey = (state: StepState, waitingStatus: ToolCallWaitingStat
       return 'mindroomUi.subagents.completed';
     case 'failed':
       return 'mindroomUi.messages.mindroomHtmlBlocks.toolCallFailed';
+    case 'handedOff':
+      return 'mindroomUi.backgroundJobs.continuedInBackground';
   }
 };
 
@@ -300,7 +305,10 @@ export function LiveStepRow({
   const drawerRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, drawerRef);
   const statusLabel = t(stepStatusLabelKey(state, waitingStatus));
-  const stepNameClass = css.StepName[state === 'running' || state === 'waiting' ? 'active' : state];
+  const stepNameClass =
+    css.StepName[
+      state === 'running' || state === 'waiting' ? 'active' : state === 'handedOff' ? 'done' : state
+    ];
   const detail = detailText ?? arg;
   const activeOutput = state === 'running' || state === 'waiting' ? output : undefined;
   const stepResult = state === 'done' || state === 'failed' ? result : undefined;
@@ -322,12 +330,18 @@ export function LiveStepRow({
         </span>
       )}
       <span className={css.StepTrail}>
-        <LiveStepElapsed
-          state={state}
-          startedAt={startedAt}
-          endedAt={endedAt}
-          language={language}
-        />
+        {state === 'handedOff' ? (
+          <span className={css.StepElapsed} aria-hidden>
+            {statusLabel}
+          </span>
+        ) : (
+          <LiveStepElapsed
+            state={state}
+            startedAt={startedAt}
+            endedAt={endedAt}
+            language={language}
+          />
+        )}
         {expandable && (
           <Icon size="50" className={css.StepChevron} src={Icons.ChevronRight} aria-hidden />
         )}

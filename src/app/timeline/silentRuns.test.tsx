@@ -1284,6 +1284,42 @@ describe('silent scheduled audits', () => {
     expect(screen.getByText('Sample read')).toBeTruthy();
   });
 
+  it('shows a scheduled no-report handoff as history, not a success, error, or job action', () => {
+    const audit = readSilentRun(
+      run(
+        '$handoff',
+        10,
+        {},
+        {
+          'io.mindroom.tool_trace': {
+            version: 2,
+            events: [
+              { type: 'tool_call_completed', tool_name: 'shell' },
+              {
+                type: 'tool_call_completed',
+                tool_name: 'demo',
+                started_at: 100,
+                ended_at: 120,
+                background_job_id: '0123456789abcdef',
+                is_error: true,
+                result_preview: 'Not a result.',
+              },
+            ],
+          },
+        }
+      )
+    )!;
+    render(<SilentRunBreak runs={[audit]} />);
+    const pill = screen.getByRole('button', { name: /Checked once/ });
+    fireEvent.click(pill);
+    const step = screen.getByText('demo').closest<HTMLElement>('[data-live-step]')!;
+    expect(step.getAttribute('data-live-step')).toBe('handedOff');
+    expect(step.textContent).toContain('Continued in background');
+    expect(step.textContent).not.toContain('Not a result.');
+    expect(step.querySelector('button, [data-live-step-elapsed]')).toBeNull();
+    expect(screen.queryByText('1 tool error')).toBeNull();
+  });
+
   it('shows the truncation notice when only the tool trace was truncated', () => {
     const audit = readSilentRun(
       run(

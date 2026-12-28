@@ -20,6 +20,7 @@ import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
   toolEndedAt,
+  toolHandoffJobId,
   toolStartedAt,
   toolTraceCallId,
   type ToolTraceEvent,
@@ -80,7 +81,7 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
     run,
     title: run.description ?? (isTriggerCheck(run) && !run.wake ? undefined : run.taskId),
     senderLabel,
-    errors: calls.filter((call) => call?.is_error === true).length,
+    errors: calls.filter((call) => call?.is_error === true && !toolHandoffJobId(call)).length,
     calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
   };
 };
@@ -161,11 +162,13 @@ function SilentRunAuditCard({
               <LiveStepRow
                 key={id}
                 state={
-                  call.is_error === true
-                    ? 'failed'
-                    : call.type === 'tool_call_started'
-                      ? 'waiting'
-                      : 'done'
+                  toolHandoffJobId(call)
+                    ? 'handedOff'
+                    : call.is_error === true
+                      ? 'failed'
+                      : call.type === 'tool_call_started'
+                        ? 'waiting'
+                        : 'done'
                 }
                 toolName={call.name}
                 arg={extractPrimaryArg(args)}
