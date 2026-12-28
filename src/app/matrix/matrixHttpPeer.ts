@@ -141,6 +141,7 @@ const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSignal) => 
     const now = Date.now();
     const budget = backgroundHelloBudget(mx, now);
     const { nextAt, sentAt } = budget;
+    // Start a fresh discovery only when there is space for a first send and bootstrap retries.
     const mustExpire = sentAt.length + 3 - BACKGROUND_HELLO_LIMIT;
     const freesCapacityAt = sentAt[mustExpire - 1];
     const wait =
