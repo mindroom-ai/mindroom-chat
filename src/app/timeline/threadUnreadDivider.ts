@@ -53,7 +53,6 @@ export const useThreadUnreadDivider = (options: {
       thread,
       knownEvents: ownEvents,
       captured: receipts,
-      includeUnresolvedUnthreaded: false,
     });
     const replies = getThreadReplyEventsForRoot(ownEvents, threadId);
     const ts = boundary.readUpToTs ?? -Infinity;
@@ -62,7 +61,6 @@ export const useThreadUnreadDivider = (options: {
       hasTail &&
       replies.length > 0 &&
       !receipts.threaded.some((id) => !boundary.readPositions.has(id)) &&
-      !receipts.unthreaded.some(({ eventId }) => !boundary.readPositions.has(eventId)) &&
       (!hasOlder || replies.some((row) => confirmed(row) && row.getTs() <= ts));
     const finishes = new Map(opening.finishes);
     let id: string | undefined;

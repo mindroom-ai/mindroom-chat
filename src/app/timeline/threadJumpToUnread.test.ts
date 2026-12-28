@@ -212,6 +212,19 @@ it.each(['threaded', 'unthreaded'] as const)(
   }
 );
 
+it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
+  const { read, render } = fixture();
+  read('$older-room-event', 25, false);
+  read('$thread-read', 30);
+  const { result } = render([
+    message('$thread-read', 20),
+    message('$provisionally-read', 24),
+    message('$first-unread', 31),
+    message('$latest', 32),
+  ]);
+  expect(result.current).toBe('$first-unread');
+});
+
 for (const alreadyRead of [true, false]) {
   it(`ignores live finishes in a visit opened ${alreadyRead ? 'read' : 'unread'}`, () => {
     const { read, render } = fixture();
