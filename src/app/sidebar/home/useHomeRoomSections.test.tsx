@@ -341,7 +341,7 @@ describe('useHomeRoomSections', () => {
 
     let homeOrder!: ReturnType<typeof useHomeRoomSections>['roomOrder'];
     let spaceSort!: ReturnType<typeof useSpaceRoomSections>['sort'];
-    let spaceShowTimes: boolean;
+    let spaceShowTimes!: boolean;
     const Home = () => {
       homeOrder = useHomeRoomSections(undefined).roomOrder;
       return null;
