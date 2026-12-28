@@ -46,6 +46,13 @@ export const enqueueThreadApprovalBackfill = (
       const room = mx.getRoom(roomId);
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
       const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+      const fetchById = async (id: string) => {
+        const raw = await mx.fetchRoomEvent(roomId, id, { abortSignal: signal });
+        if (signal.aborted) return undefined;
+        const event = mapEvent({ ...raw, room_id: roomId });
+        await mx.decryptEventIfNeeded(event);
+        return signal.aborted ? undefined : event;
+      };
       async function* fetchPages(target: string, relation: RelationType, type: string | null) {
         let from: string | undefined;
         const seen = new Set<string>();
@@ -131,13 +138,20 @@ export const enqueueThreadApprovalBackfill = (
         if (repairOrigins) await repair(repairOrigins);
         else {
           const loaded = !room.hasEncryptionStateEvent() ? loadedReplies : undefined;
-          // The server cannot filter by marker, so reuse complete thread pages for notices.
-          if (loaded)
-            await repair(
-              loaded.filter(
-                (event) => event.getType() === 'm.room.message' && isToolApprovalEvent(event)
-              )
-            );
+          // Complete rows identify notices without a scan, but can miss older redactions.
+          for (const event of loaded ?? []) {
+            if (signal.aborted) break;
+            const id = event.getId();
+            if (
+              !id ||
+              event.status ||
+              event.getType() !== 'm.room.message' ||
+              !isToolApprovalEvent(event)
+            )
+              continue;
+            const refreshed = await fetchById(id);
+            if (refreshed) await repair([refreshed]);
+          }
           const type = loaded ? MINDROOM_TOOL_APPROVAL_EVENT : null;
           for await (const page of fetchPages(threadId, RelationType.Thread, type))
             await repair(page);
@@ -157,10 +171,8 @@ export const enqueueThreadApprovalBackfill = (
             (relation?.rel_type !== RelationType.Replace || !repairIds.has(relation.event_id))
           )
             continue;
-          const refreshed = mapEvent({ ...(await mx.fetchRoomEvent(roomId, id)), room_id: roomId });
-          if (signal.aborted) break;
-          await mx.decryptEventIfNeeded(refreshed);
-          collected.push(refreshed);
+          const refreshed = await fetchById(id);
+          if (refreshed) collected.push(refreshed);
         }
         return {
           events: collected,

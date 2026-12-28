@@ -49,6 +49,17 @@ const decisionOf = (card: ReturnType<typeof cardOf>) => ({
     'm.new_content': { ...card.content, status: 'approved' },
   },
 });
+const ordinaryReply = (eventId: string) =>
+  new MatrixEvent({
+    ...original,
+    event_id: eventId,
+    type: 'm.room.message',
+    content: {
+      msgtype: 'm.text',
+      body: 'A reply',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId },
+    },
+  });
 const setup = () => {
   const mx = createClient({ baseUrl: 'https://matrix.example.org' });
   const room = new Room(roomId, mx, '@alice:example.org');
@@ -96,7 +107,7 @@ it('refreshes an omitted retained origin to recover a missed redaction', async (
   const result = await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [
     retained,
   ]);
-  expect(fetch).toHaveBeenCalledWith(roomId, '$approval');
+  expect(fetch).toHaveBeenCalledWith(roomId, '$approval', { abortSignal: expect.any(AbortSignal) });
   expect(result.events[0]!.isRedacted()).toBe(true);
   expect(collectThreadApprovals([retained, ...result.events], roomId, threadId)).toEqual([]);
 });
@@ -125,7 +136,7 @@ it('refreshes an omitted retained edit without fetching unrelated origins during
     [retained],
     [retained, edit]
   );
-  expect(fetch.mock.calls).toEqual([[roomId, '$edit']]);
+  expect(fetch.mock.calls.map((call) => call.slice(0, 2))).toEqual([[roomId, '$edit']]);
   expect(
     collectThreadApprovals([retained, edit, ...result.events], roomId, threadId)[0]!.approval.status
   ).toBe('pending');
@@ -245,14 +256,68 @@ describe('thread approval backfill', () => {
     }
   );
 
+  it.each([false, true])(
+    'recovers a missed notice redaction from complete thread rows (also retained: %s)',
+    async (alsoRetained) => {
+      const { mx, scheduler } = setup();
+      const card = cardOf('m.room.message');
+      const cached = new MatrixEvent(card);
+      const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      const byId = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(redacted(card));
+      const result = await enqueueThreadApprovalBackfill(
+        mx,
+        scheduler,
+        roomId,
+        threadId,
+        undefined,
+        alsoRetained ? [cached] : [],
+        { loadedReplies: [cached, ordinaryReply('$reply')] }
+      );
+      expect(collectThreadApprovals([cached, ...result.events], roomId, threadId)).toEqual([]);
+      expect(result.error).toBeUndefined();
+      expect(result.repairedEventIds).toEqual([]);
+      expect(byId.mock.calls.map((call) => call.slice(0, 2))).toEqual([[roomId, '$approval']]);
+      expect(relations.mock.calls.map((call) => [call[1], call[3]])).toEqual([
+        [threadId, 'io.mindroom.tool_approval'],
+      ]);
+    }
+  );
+
+  it('only requests legacy relations for complete rows with no approvals', async () => {
+    const { mx, scheduler } = setup();
+    const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const byId = vi.spyOn(mx, 'fetchRoomEvent');
+    const result = await enqueueThreadApprovalBackfill(
+      mx,
+      scheduler,
+      roomId,
+      threadId,
+      undefined,
+      [],
+      {
+        loadedReplies: Array.from({ length: 1001 }, (_, i) => ordinaryReply(`$reply-${i}`)),
+      }
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.events).toEqual([]);
+    expect(byId).not.toHaveBeenCalled();
+    expect(relations.mock.calls.map((call) => [call[1], call[3]])).toEqual([
+      [threadId, 'io.mindroom.tool_approval'],
+    ]);
+  });
+
   it('publishes a settled card from completed thread rows before legacy discovery', async () => {
     const { mx, scheduler } = setup();
     const card = cardOf('m.room.message');
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(card);
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({ chunk: [decisionOf(card)] })
       .mockResolvedValueOnce({ chunk: [] });
-    const onEvents = vi.fn(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const onEvents = vi.fn((batch: readonly MatrixEvent[]) => {
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(collectThreadApprovals(batch, roomId, threadId)[0]?.wireStatus).toBe('approved');
+    });
     await enqueueThreadApprovalBackfill(mx, scheduler, roomId, threadId, undefined, [], {
       loadedReplies: [new MatrixEvent(card)],
       onEvents,
