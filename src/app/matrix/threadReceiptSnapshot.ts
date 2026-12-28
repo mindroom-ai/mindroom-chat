@@ -40,20 +40,17 @@ export const captureThreadReceipts = (
     captured,
     includeUnresolvedUnthreaded: false,
   });
+  const receipts: CapturedThreadReceipts = { ...captured, readPositions };
   return {
-    receipts: { ...captured, readPositions },
+    receipts,
     subscribe: (apply: (receipts: CapturedThreadReceipts) => void) => {
-      const echoes = new Set<string>();
       const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
+        if (synthetic) return;
         let changed = false;
         for (const { eventId, type, data } of ownReceipts(event, userId)) {
           const scope = data.thread_id ?? '';
           const receipts = scope === '' ? unthreaded : scope === threadId ? threaded : undefined;
           if (!receipts) continue;
-          const key = `${scope}\n${type}\n${eventId}`;
-          // A local read's server echo can pass the cutoff with clock skew.
-          if (synthetic) echoes.add(key);
-          if (echoes.has(key)) continue;
           const ts = data.ts;
           const index = readTypes.indexOf(type);
           if (

@@ -242,8 +242,8 @@ it.each([rootId, null])(
       message('$first-unread', openedAt - 700),
       message('$latest', openedAt - 600),
     ];
-    const latest = rows.at(-1)!;
-    latest.setThreadId(rootId);
+    const otherDevice = rows[2]!;
+    otherDevice.setThreadId(rootId);
     read('$saved', openedAt - 500, scope);
     assert(thread);
     vi.spyOn(thread, 'events', 'get').mockReturnValue(rows);
@@ -252,18 +252,19 @@ it.each([rootId, null])(
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners + 1);
     expect(result.current?.candidateId).toBe('$before-open');
 
-    // This device reads the tail, but its server echo can look older than the visit.
     now.mockReturnValue(openedAt + 300);
-    act(() => room.addLocalEchoReceipt(viewer, latest, ReceiptType.Read, scope === null));
-    act(() => read('$latest', openedAt - 50, scope));
-    expect(result.current?.candidateId).toBe('$before-open');
-
-    // Receipts delayed until after entry still count, including another type in a later batch.
     act(() => read('$before-open', openedAt - 250, scope));
+    expect(result.current?.candidateId).toBe('$other-device');
+
+    // The visit's synthetic read does not move the divider or mask an earlier real read
+    // of the same event, scope, and type that arrives in the next sync batch.
+    act(() =>
+      room.addLocalEchoReceipt(viewer, otherDevice, ReceiptType.ReadPrivate, scope === null)
+    );
     expect(result.current?.candidateId).toBe('$other-device');
     act(() => read('$other-device', openedAt - 200, scope, ReceiptType.ReadPrivate));
     expect(result.current?.candidateId).toBe('$first-unread');
-    act(() => read('$first-unread', openedAt + 100, scope));
+    act(() => read('$latest', openedAt + 100, scope, ReceiptType.ReadPrivate));
     expect(result.current?.candidateId).toBe('$first-unread');
 
     unmount();
