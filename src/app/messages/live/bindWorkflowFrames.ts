@@ -8,7 +8,7 @@ import {
   subscribeLiveFrameTrust,
   SYNTHETIC_EVENT_ID_PREFIX,
 } from './bindLiveReplyFrames';
-import { getWorkflowRunStore, type WorkflowRunStore } from './workflowRunStore';
+import { getWorkflowRunStore, runKey, type WorkflowRunStore } from './workflowRunStore';
 
 // Under the prefix the patched SDK keeps out of its key retries, apart from reply and sub-agent ids.
 const WORKFLOW_EVENT_ID_PREFIX = `${SYNTHETIC_EVENT_ID_PREFIX}workflow.`;
@@ -45,27 +45,19 @@ export const useBindWorkflowPanelPins = (mx: MatrixClient) => {
   const store = useStore();
   useLayoutEffect(() => {
     const runs = getWorkflowRunStore(mx);
-    const pinned = new Map<string, () => void>();
-    const sync = () => {
-      const open = new Set<string>();
-      for (const [conversation, panel] of Object.entries(store.get(conversationPanelsAtom))) {
-        if (panel?.kind !== 'workflow') continue;
-        const roomId = conversationRoomId(conversation);
-        const key = `${roomId}\0${panel.run}`;
-        open.add(key);
-        if (!pinned.has(key)) pinned.set(key, runs.pin(roomId, panel.run));
-      }
-      for (const [key, unpin] of pinned) {
-        if (open.has(key)) continue;
-        unpin();
-        pinned.delete(key);
-      }
-    };
+    const sync = () =>
+      runs.setPanelRuns(
+        new Set(
+          Object.entries(store.get(conversationPanelsAtom)).flatMap(([key, panel]) =>
+            panel?.kind === 'workflow' ? [runKey(conversationRoomId(key), panel.run)] : []
+          )
+        )
+      );
     const unsubscribe = store.sub(conversationPanelsAtom, sync);
     sync();
     return () => {
       unsubscribe();
-      pinned.forEach((unpin) => unpin());
+      runs.setPanelRuns(new Set());
     };
   }, [mx, store]);
 };

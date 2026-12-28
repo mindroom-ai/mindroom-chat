@@ -26,6 +26,7 @@ import {
 } from '../calls/window/callWindowState';
 import {
   destinationNoticeAtom,
+  openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
@@ -42,8 +43,7 @@ import { resolveDestination } from '../destinations/destinationRegistry';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
-import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
-import { openWorkflowRunPanel } from '../navigation/workflowPanel';
+import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../matrix/protocol/backgroundJobsContract';
 import type { AgentServer } from '../computer/agentServer';
 import type { ComputerPanelProps } from '../computer/ComputerPanel';
@@ -504,7 +504,7 @@ const open = async (panel: CorePanel) => {
     await act(async () => openTranscriptPanel(store, room.roomId));
   } else if (panel === 'subagents') {
     // A sub-agent job's row in the jobs bar and the header's toggle both open it so.
-    await act(async () => openSubagentsPanel(store, room.roomId));
+    await act(async () => openJobPanel(store, 'subagents', room.roomId));
   } else {
     await agentRequest('open_panel', { panel: 'members' });
   }
@@ -1447,9 +1447,10 @@ describe('the side panels of a room', () => {
       await act(async () => store.set(membersOpenAtom, true));
 
       await act(async () => {
-        if (panel === 'workflow') openWorkflowRunPanel(store, room.roomId, 'wf-local', '$thread');
+        if (panel === 'workflow')
+          openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-local');
         else if (panel === 'subagents')
-          openSubagentsPanel(store, room.roomId, '$thread', 'del-local');
+          openJobPanel(store, 'subagents', room.roomId, '$thread', 'del-local');
         else if (panel === 'canvas') {
           const id = '$local-canvas';
           const event = makeUiEvent(
@@ -1616,8 +1617,8 @@ describe('the side panels of a room', () => {
       await showRoom(room.roomId, '$thread');
       await act(async () => controls.panel?.open('source panel'));
       await act(async () => {
-        if (kind === 'workflow') openWorkflowRunPanel(store, room.roomId, 'wf-other', '$other');
-        else openSubagentsPanel(store, room.roomId, '$other', 'subagent-other');
+        if (kind === 'workflow') openJobPanel(store, 'workflow', room.roomId, '$other', 'wf-other');
+        else openJobPanel(store, 'subagents', room.roomId, '$other', 'subagent-other');
       });
       expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
       expect(screen.getByText('Notes request "source panel"')).toBeTruthy();
@@ -1637,7 +1638,7 @@ describe('the side panels of a room', () => {
     store.set(roomViewModeAtomFamily(session, room.roomId), 'classic');
     try {
       const showRoom = await renderRoom();
-      await act(async () => openWorkflowRunPanel(store, room.roomId, 'wf-classic', '$thread'));
+      await act(async () => openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-classic'));
       expect(navigateRoomThread).not.toHaveBeenCalled();
       expect(screen.getByText('Graph of wf-classic')).toBeTruthy();
       await showRoom(room.roomId, '$thread');
@@ -1653,7 +1654,7 @@ describe('the side panels of a room', () => {
     withCards();
     const showRoom = await renderRoom();
     await act(async () => controls.panel?.open('thread panel'));
-    await act(async () => openSubagentsPanel(store, room.roomId, null, 'timeline-run'));
+    await act(async () => openJobPanel(store, 'subagents', room.roomId, null, 'timeline-run'));
     expect(navigateRoom).toHaveBeenCalledExactlyOnceWith(room.roomId);
     expect(screen.getByText('Notes request "thread panel"')).toBeTruthy();
     await showRoom(room.roomId, null);
@@ -1679,7 +1680,7 @@ describe('the side panels of a room', () => {
       try {
         runs.ingest(room.roomId, agentId, frame, Date.now());
         runs.showCard(room.roomId, agentId, card, Date.now(), '$thread');
-        act(() => openWorkflowRunPanel(store, room.roomId, live.run, '$thread'));
+        act(() => openJobPanel(store, 'workflow', room.roomId, '$thread', live.run));
         expect(screen.getByText('Graph with 2 nodes')).toBeTruthy();
         await showRoom(where === 'room' ? '!other:example.org' : room.roomId, '$other');
         act(() => {
@@ -1723,7 +1724,7 @@ describe('the side panels of a room', () => {
       await act(async () => {
         if (panel === 'plugin') controls.board?.open('of the thread');
         else if (panel === 'workflow')
-          openWorkflowRunPanel(store, room.roomId, 'wf-thread', '$thread');
+          openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-thread');
         else if (panel === 'attachments') getDock()?.dock(attachment(room.roomId));
         else {
           const id = '$thread-canvas';
@@ -2319,6 +2320,99 @@ describe('the side panels of a room', () => {
     expect(screen.getByText('Board request "kept"')).toBeTruthy();
   });
 
+  it('keeps a restored panel closed after another reload when its root was still loading', async () => {
+    signIn();
+    localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'kept'));
+    const find = room.findEventById;
+    room.findEventById = () => undefined;
+    try {
+      await renderRoom();
+      expect(screen.getByText('Board request "kept"')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Close Board' }));
+      expect(board()).toBeNull();
+      reload();
+      await renderRoom();
+      expect(board()).toBeNull();
+    } finally {
+      room.findEventById = find;
+    }
+  });
+
+  it('forgets the saved plugin when a local workflow replaces a Members presentation', async () => {
+    signIn();
+    withCards();
+    await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    await agentRequest('open_panel', { panel: 'members' });
+    expect(state.view?.shownPanel).toBe('members');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(savedPanel('notes/board', 'kept'));
+    await act(async () => openJobPanel(store, 'workflow', room.roomId, '$thread', 'wf-local'));
+    expect(state.view?.shownPanel).toBe('workflow');
+    reload();
+    await renderRoom();
+    expect(board()).toBeNull();
+  });
+
+  it('keeps the filled panel on the first commit when an unresolved reply resolves to its root', async () => {
+    const commits: (string | undefined)[] = [];
+    function AfterResolution() {
+      const thread = useContext(PluginPanelControlsContext)?.thread;
+      useLayoutEffect(() => {
+        if (thread === '$thread') commits.push(state.view?.shownPanel);
+      }, [thread]);
+      return <RootCard />;
+    }
+    signIn();
+    withCards();
+    state.inView = (
+      <>
+        {state.inView}
+        <AfterResolution />
+      </>
+    );
+    state.threadId = '$reply';
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('reply choice'));
+    fireEvent.click(screen.getByRole('button', { name: 'Fill the room with Board' }));
+
+    state.loadedEvents.set(
+      '$reply',
+      new MatrixEvent({
+        event_id: '$reply',
+        room_id: room.roomId,
+        type: 'm.room.message',
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+      })
+    );
+    await showRoom(room.roomId, '$reply');
+    expect(commits).toEqual(['notes/board']);
+    expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Fill the room with Board' }).getAttribute('aria-pressed')
+    ).toBe('true');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      savedPanel('notes/board', 'reply choice')
+    );
+  });
+
+  it('throws an unserializable remembered request to the caller before changing the panel', async () => {
+    signIn();
+    state.inView = [<Card key="board" panel="board" />, <Card key="sketch" panel="sketch" />];
+    await renderRoom();
+    await act(async () => controls.board?.open('kept'));
+    let caught: unknown;
+    await act(async () => {
+      try {
+        controls.sketch?.open({ n: 1n });
+      } catch (error) {
+        caught = error;
+      }
+    });
+    expect(caught).toBeInstanceOf(TypeError);
+    expect(screen.getByText('Board request "kept"')).toBeTruthy();
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(savedPanel('notes/board', 'kept'));
+  });
+
   it('forgets a panel that remembers when it closes, or another panel opens, in its room', async () => {
     signIn();
     withCards();
@@ -2752,7 +2846,7 @@ describe('the side panels of a room', () => {
 
   it('opens the sub-agents of the room the jobs bar names, not of the room shown', async () => {
     await renderRoom();
-    await act(async () => openSubagentsPanel(store, '!other:example.org'));
+    await act(async () => openJobPanel(store, 'subagents', '!other:example.org'));
     expect(shown()).toEqual([]);
   });
 

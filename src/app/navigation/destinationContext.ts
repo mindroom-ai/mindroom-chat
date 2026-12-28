@@ -20,6 +20,15 @@ export type PendingRoomDestination = { roomId: string } & (
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
 export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
 
+export const openJobPanel = (
+  store: ReturnType<typeof createStore>,
+  id: 'subagents' | 'workflow',
+  roomId: string,
+  threadId?: string | null,
+  request?: string,
+  mode?: PanelMode
+) => store.set(pendingRoomDestinationAtom, { roomId, id, threadId, request, mode });
+
 export function bindRoomDestinationAlias(
   store: ReturnType<typeof createStore>,
   state: unknown,

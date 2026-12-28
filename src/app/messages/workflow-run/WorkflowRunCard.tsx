@@ -1,3 +1,4 @@
+import { openJobPanel } from '../../navigation/destinationContext';
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
@@ -9,7 +10,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../../matrix/hooks/useRoom';
 import type { WorkflowRunCounts } from '../../matrix/protocol/workflowFrame';
 import type { WorkflowRunCard as WorkflowRunCardData } from '../../matrix/protocol/workflowRunContent';
-import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
 import { KitButton } from '../../ui/kit/Button';
@@ -136,7 +136,7 @@ export function WorkflowRunCard({
         className={css.GraphAction}
         onClick={() => {
           publishCard();
-          openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
+          openJobPanel(jotaiStore, 'workflow', roomId, threadId, card.run);
         }}
       >
         <Text as="span" size="B300">

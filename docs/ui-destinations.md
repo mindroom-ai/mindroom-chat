@@ -17,7 +17,9 @@ A client only opens these destinations when the contributing plugin is enabled.
 Room panel requests share `pendingRoomDestinationAtom` with other room destinations.
 A request naming a conversation waits for that thread or room timeline to show before panel arbitration, so the conversation left behind keeps its own panel.
 Workflow and Sub-agents jobs can bring their own thread into view, except in Classic where the room timeline lists every thread's jobs.
-A panel opened as a destination presentation does not change the saved plugin panels.
+Opening or dismissing a destination presentation does not change the conversation's saved plugin panel.
+Presenting the panel already shown keeps its ownership, so dismissing a locally opened panel still clears the saved choice.
+A later local opening replaces or clears the saved choice even if the presentation already hid that plugin panel.
 
 After changing the declarations or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
 Use `node scripts/export-ui-destinations-catalog.mjs --check` to check freshness and `--out <path>` to publish a copy for the backend package.

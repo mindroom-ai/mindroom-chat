@@ -10,7 +10,8 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
+import { putSession } from '../matrix/session/sessions';
 import {
   conversationKey,
   conversationPanelsAtom,
@@ -18,6 +19,7 @@ import {
   useBindConversationPanels,
   useConversationPanel,
 } from './conversationPanels';
+import { rememberedPanelSnapshot, saveRememberedPanel } from './rememberedPanels';
 
 const client = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
 const room = new Room('!room:example.org', client, client.getSafeUserId());
@@ -25,6 +27,11 @@ const a = conversationKey(room.roomId, '$a');
 const b = conversationKey(room.roomId, '$b');
 const other = conversationKey('!other:example.org', '$a');
 const panel = { kind: 'plugin', id: 'notes/board' } as const;
+const userId = client.getSafeUserId();
+const signIn = () =>
+  putSession({ baseUrl: 'https://example.org', userId, deviceId: 'TEST', accessToken: 'test' });
+
+afterEach(() => localStorage.clear());
 
 function setup() {
   const store = createStore();
@@ -98,17 +105,33 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
   unmount();
 });
 
-it('moves a local echo to the confirmed ID and preserves an existing target record', () => {
+it('moves the panel, layout and saved choice on local echo confirmation without replacing a closed target', () => {
+  signIn();
   const { result, store, unmount } = setup();
+  const layoutPanel = { ...panel, layout: 'folded' } as const;
+  const choice = { id: panel.id, request: 'echo' };
   act(() => {
-    result.current[1](panel);
+    result.current[1](layoutPanel);
+    saveRememberedPanel(userId, a, a, choice);
     client.emit(RoomEvent.LocalEchoUpdated, new MatrixEvent({ event_id: '$b' }), room, '$a');
   });
-  expect(store.get(conversationPanelsAtom)).toEqual({ [b]: panel });
+  expect(store.get(conversationPanelsAtom)).toEqual({ [b]: layoutPanel });
+  expect(rememberedPanelSnapshot(userId)).toBe(JSON.stringify([[b, choice]]));
   act(() => {
     result.current[1](null);
-    moveConversationPanel(store, b, a);
+    moveConversationPanel(store, userId, b, a);
   });
   expect(store.get(conversationPanelsAtom)).toEqual({ [a]: null });
+  expect(rememberedPanelSnapshot(userId)).toBeNull();
   unmount();
+});
+
+it('keeps the root’s own saved choice over one written at a routed address', () => {
+  signIn();
+  const store = createStore();
+  const root = { id: panel.id, request: 'at the root' };
+  saveRememberedPanel(userId, b, b, root);
+  saveRememberedPanel(userId, a, a, { id: panel.id, request: 'at the reply' });
+  moveConversationPanel(store, userId, a, b);
+  expect(rememberedPanelSnapshot(userId)).toBe(JSON.stringify([[b, root]]));
 });

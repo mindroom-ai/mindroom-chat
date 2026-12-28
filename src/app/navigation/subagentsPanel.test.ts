@@ -1,11 +1,11 @@
 import { createStore } from 'jotai';
 import { describe, expect, it } from 'vitest';
-import { pendingRoomDestinationAtom } from './destinationContext';
-import { openSubagentsPanel, subagentsPanelAtom } from './subagentsPanel';
+import { openJobPanel, pendingRoomDestinationAtom } from './destinationContext';
+import { subagentsPanelAtom } from './subagentsPanel';
 
 const ROOM = '!room:example.org';
 
-describe('openSubagentsPanel', () => {
+describe('Sub-agents handoff', () => {
   it.each([undefined, null, '$thread'])(
     'hands off exactly the conversation %s without taking the open panel',
     (threadId) => {
@@ -13,7 +13,7 @@ describe('openSubagentsPanel', () => {
       const current = { roomId: '!other:example.org', run: 'existing' };
       store.set(subagentsPanelAtom, current);
 
-      openSubagentsPanel(store, ROOM, threadId, 'target', 'presentation');
+      openJobPanel(store, 'subagents', ROOM, threadId, 'target', 'presentation');
 
       expect(store.get(subagentsPanelAtom)).toBe(current);
       expect(store.get(pendingRoomDestinationAtom)).toEqual({

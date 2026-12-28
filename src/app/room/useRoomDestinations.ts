@@ -8,6 +8,7 @@ import {
   type ResolvedDestination,
 } from '../destinations/destinationRegistry';
 import {
+  openJobPanel,
   destinationNoticeAtom,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
@@ -20,7 +21,6 @@ import {
   ROOM_TIMELINE_BESIDE_THREAD,
   useUnsavedAnswers,
 } from '../navigation/unsavedMessageAnswers';
-import { openWorkflowRunPanel } from '../navigation/workflowPanel';
 import { agentRoomState } from '../matrix/protocol/agentRoomState';
 import {
   isPassiveService,
@@ -266,7 +266,7 @@ export function useRoomDestinations({
         return;
       }
       case 'room/panel/workflow': {
-        if (run) openWorkflowRunPanel(store, roomId, run, threadId ?? null, 'presentation');
+        if (run) openJobPanel(store, 'workflow', roomId, threadId ?? null, run, 'presentation');
         return;
       }
       default: {

@@ -602,9 +602,12 @@ These calls leave the source conversation's panel alone and open the destination
 
 Only a locally opened plugin panel with `remember: true` returns after a reload, with its request and in the conversation that opened it.
 Opening a `mindroom://ui` destination from a link or agent request does not change what is remembered, and closing that presentation leaves the saved list alone.
-A local close or replacement forgets what that conversation remembered.
-The app stores at most the 200 most recent entries for each account as JSON pairs of conversation keys and `{ id, request }`, under `mindroom.plugin:<encoded user ID>/:side-panel/conversations` (`src/app/room/usePluginPanel.ts`).
-A key is the room ID, a newline, and the canonical thread root ID or an empty string for the room timeline.
+Presenting an already shown panel does not change who opened it.
+A local close or opening a panel that does not remember clears the saved choice, even after a presentation replaced it.
+For a remembered panel, `open(request)` serializes the request synchronously and throws to the caller before changing the panel if the request cannot be serialized.
+The app stores at most the 200 most recent entries for each account as JSON pairs of conversation keys and `{ id, request }`, under `mindroom.plugin:<encoded user ID>/:side-panel/conversations` (`src/app/navigation/rememberedPanels.ts`).
+A key is the room ID, a newline, and the thread ID or an empty string for the room timeline.
+An unresolved thread uses the routed ID until the root is known, then moves its saved choice without replacing the root's own choice.
 Old room-only keys are not read, and the list is deleted with the account's plugin storage.
 Pass only data JSON can hold and only what the panel needs to open again, never secrets or message text.
 
@@ -640,7 +643,7 @@ A `run` that throws, or whose promise rejects, is logged with `[plugin <id>@<ver
 
 ## Account storage
 
-Account storage (`src/app/plugins/pluginStorage.ts`): `usePluginStorage(id)` gives a plugin's components strings by key (`getItem`, `setItem`, `removeItem`) for the signed-in account, in localStorage under `mindroom.plugin:<encoded user ID>/<id>/`, so no account reads what another stored.
+Account storage (`src/app/matrix/session/pluginStorage.ts`): `usePluginStorage(id)` gives a plugin's components strings by key (`getItem`, `setItem`, `removeItem`) for the signed-in account, in localStorage under `mindroom.plugin:<encoded user ID>/<id>/`, so no account reads what another stored.
 When this browser deletes an account's local data (Logout, Remove from Device, a logout the homeserver reports, deactivation) and no other login of the same user ID stays, the app deletes every plugin's storage for that account and calls each plugin's `forgetAccount(userId)`, an optional function of its `ClientPlugin`, for what the plugin keeps elsewhere (its own IndexedDB database, say; the account's components are still mounted then, in this tab and maybe others, so a plugin closes its connections when they get `versionchange`, or the deletion waits).
 It waits for the promise `forgetAccount` returns, five seconds at most, before the page reloads; one that throws or rejects is logged with the plugin's tag.
 `setItem` stores nothing while no login of the account is left in this browser (it returns false), so a component that saves as it unmounts, in this tab or another, puts nothing back.

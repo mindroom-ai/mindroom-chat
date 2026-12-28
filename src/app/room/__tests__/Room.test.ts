@@ -566,12 +566,12 @@ describe('Room', { timeout: 30_000 }, () => {
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     const testRoom = await getTestRoom();
     const { getDefaultStore } = await import('jotai');
-    const { openWorkflowRunPanel } = await import('../../navigation/workflowPanel');
+    const { openJobPanel, pendingRoomDestinationAtom } =
+      await import('../../navigation/destinationContext');
     const { conversationPanelsAtom } = await import('../../navigation/conversationPanels');
-    const { pendingRoomDestinationAtom } = await import('../../navigation/destinationContext');
     const store = getDefaultStore();
     const run = 'wf-11111111111111111111111111111111';
-    openWorkflowRunPanel(store, room.roomId, run, null);
+    openJobPanel(store, 'workflow', room.roomId, null, run);
     let renderer: ReturnType<typeof create> | undefined;
     try {
       await act(async () => {
@@ -586,11 +586,11 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
       await act(async () => renderer?.update(testRoom()));
       expect(roomState.roomViewProps).toMatchObject({ shownPanel: undefined });
-      await act(async () => openWorkflowRunPanel(store, room.roomId, run, '$thread'));
+      await act(async () => openJobPanel(store, 'workflow', room.roomId, '$thread', run));
       expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: false });
       expect(roomState.viewMode).toBe('classic');
 
-      await act(async () => openWorkflowRunPanel(store, room.roomId, run, '$other'));
+      await act(async () => openJobPanel(store, 'workflow', room.roomId, '$other', run));
       expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
     } finally {
       await act(async () => {

@@ -20,7 +20,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
-import { useSetAtom, useStore } from 'jotai';
+import { atom, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box } from 'folds';
@@ -149,12 +149,14 @@ import { subagentsPanelAtom, useSubagentsPanel } from '../navigation/subagentsPa
 import { SubagentsPanelPart } from '../subagents/SubagentsPanelPart';
 import {
   conversationKey,
+  conversationPanelsAtom,
   moveConversationPanel,
   useConversationPanel,
 } from '../navigation/conversationPanels';
 import { WorkflowPanelPart } from '../subagents/workflow/WorkflowPanelPart';
 import { subagentConversation } from '../messages/live/subagentRunStore';
-import { useCallViewFloats } from '../calls/window/callWindowState';
+import { getCallWindowSettingsAtom, useCallViewFloats } from '../calls/window/callWindowState';
+import { saveRememberedPanel } from '../navigation/rememberedPanels';
 import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
@@ -459,7 +461,7 @@ function RoomContent() {
   const store = useStore();
   const routedConversation = conversationKey(roomId, routedThreadId);
   const conversation = conversationKey(roomId, threadId);
-  const [panel, updatePanel] = useConversationPanel(conversation);
+  const [panel, updatePanel] = useConversationPanel(conversation, routedConversation);
   const alive = useAlive();
   const owner = useLatestRef(panePaused ? undefined : conversation);
   const { isHere, beside } = useMemo(
@@ -467,8 +469,8 @@ function RoomContent() {
     [alive, conversation, owner]
   );
   useLayoutEffect(
-    () => moveConversationPanel(store, routedConversation, conversation),
-    [conversation, routedConversation, store]
+    () => moveConversationPanel(store, ownUserId, routedConversation, conversation),
+    [conversation, ownUserId, routedConversation, store]
   );
 
   const joinRequestCount = useMemo(
@@ -545,19 +547,23 @@ function RoomContent() {
   const membersShown = membersOverPage
     ? membersOpen
     : (membersOverride ?? (membersOpen && !(overviewOrigin && kept)));
-  const {
-    here: pluginPanel,
-    show: showPluginPanel,
-    close: closePluginPanel,
-    dismiss: dismissPluginPanel,
-  } = usePluginPanel(
+  const pluginPanel = usePluginPanel(
+    ownUserId,
     conversation,
+    routedConversation,
     panel,
-    updatePanel,
-    pluginPanels,
-    isHere,
-    !threadId || (routeReady && isConfirmedMatrixEventId(threadId))
+    pluginPanels
   );
+  const ownedPanel = panel ?? pluginPanel;
+  const ownedLayout = ownedPanel?.layout ?? 'beside';
+  const closePluginPanel = () =>
+    updatePanel((active) => (active === undefined || active === pluginPanel ? null : active));
+  const dismissPluginPanel = () => {
+    if (!isHere() || !pluginPanel || now.current.pluginPanel !== pluginPanel) return;
+    if (!pluginPanel.presented) savePanelChoice();
+    now.current.pluginPanel = undefined;
+    closePluginPanel();
+  };
   const matchPanelRequest = (pending: PendingRoomDestination | undefined) => {
     if (pending?.roomId !== roomId || !('id' in pending)) return undefined;
     const { id, threadId: target } = pending;
@@ -678,7 +684,7 @@ function RoomContent() {
     },
     {
       id: 'canvas',
-      scope: conversation,
+      layout: ownedLayout,
       destination: { id: 'room/panel/canvas' },
       open: !!canvas,
       close: closeCanvas,
@@ -701,7 +707,7 @@ function RoomContent() {
     },
     {
       id: 'workflow',
-      scope: conversation,
+      layout: ownedLayout,
       destination: { id: 'room/panel/workflow' },
       open: !!workflowPanel,
       close: closeWorkflow,
@@ -738,7 +744,7 @@ function RoomContent() {
     },
     {
       id: 'attachments',
-      scope: conversation,
+      layout: ownedLayout,
       destination: { excluded: 'ephemeral' },
       open: attachmentsOpen,
       close: attachments.clearAll,
@@ -774,15 +780,19 @@ function RoomContent() {
     },
     ...pluginPanels.map((panel): PanelEntry => ({
       id: panel.id,
-      scope: conversation,
+      layout: ownedLayout,
       destination: getRoomSidePanelBinding(panel),
       open: !panelHandoff && pluginPanel?.id === panel.id,
-      close: (mode) => closePluginPanel(panel.id, mode),
-      dismiss: dismissPluginPanel,
-      show: (mode) => {
-        const panelRequest = pluginPanel?.id === panel.id ? pluginPanel.request : undefined;
-        request(panel.id, () => showPluginPanel(panel, panelRequest, mode), mode);
+      close: () => {
+        if (pluginPanel?.id === panel.id) closePluginPanel();
       },
+      dismiss: dismissPluginPanel,
+      show: (mode) =>
+        requestPluginPanel(
+          panel.id,
+          pluginPanel?.id === panel.id ? pluginPanel.request : undefined,
+          mode
+        ),
       label: panel.label,
       covers: mobile,
       ownFrame: panel.frame === 'own',
@@ -911,7 +921,40 @@ function RoomContent() {
         )),
     },
   ];
-  const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
+  const savePanelChoice = useCallback(
+    (choice?: { id: string; request?: unknown }) =>
+      saveRememberedPanel(ownUserId, conversation, routedConversation, choice),
+    [conversation, ownUserId, routedConversation]
+  );
+  const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels, {
+    save: (id, payload) =>
+      savePanelChoice(
+        pluginPanels.some((plugin) => plugin.id === id && plugin.remember)
+          ? { id, request: payload }
+          : undefined
+      ),
+    layout: (layout) => {
+      if (ownedPanel)
+        updatePanel((active) =>
+          active === panel && ownedPanel.layout !== layout ? { ...ownedPanel, layout } : active
+        );
+    },
+  });
+  const requestPluginPanel = (id: string, payload: unknown, mode?: PanelMode) =>
+    request(
+      id,
+      (layout) => {
+        const current = mode === 'presentation' && pluginPanel?.id === id ? pluginPanel : undefined;
+        if (!current || (current.layout ?? 'beside') !== layout)
+          updatePanel(
+            current
+              ? { ...current, layout }
+              : { kind: 'plugin', id, request: payload, layout, presented: mode === 'presentation' }
+          );
+      },
+      mode,
+      payload
+    );
   const clearMembersForSecond = useLatestRef(() => {
     // In an overview, the Members entry yields to the thread without saving a close.
     if (!overviewOrigin) return;
@@ -932,6 +975,9 @@ function RoomContent() {
     if (!kept || !second.allows(kept)) return;
     if (swapFrom) {
       if (!second.move(swapFrom)) return;
+      const key = conversationKey(kept.roomId, kept.rootId);
+      saveRememberedPanel(ownUserId, key, key);
+      store.set(conversationPanelsAtom, (all) => ({ ...all, [key]: null }));
     } else saveThreadReadingPlace(client, store, kept);
     navigateRoomThread(kept.roomId, kept.rootId, undefined, {
       replace: !!threadId || isForkDraft,
@@ -950,6 +996,22 @@ function RoomContent() {
           });
         }
       : undefined;
+  const callDocked = useMemo(
+    () =>
+      atom(
+        (get) =>
+          get(callPanelRoomAtom) === roomId &&
+          (mobile || get(getCallWindowSettingsAtom(ownUserId)).mode === 'docked')
+      ),
+    [mobile, ownUserId, roomId]
+  );
+  useLayoutEffect(
+    () =>
+      store.sub(callDocked, () => {
+        if (isHere() && store.get(callDocked)) savePanelChoice();
+      }),
+    [callDocked, isHere, savePanelChoice, store]
+  );
   const secondSurface = shown?.id === 'thread';
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut also unfolds a call that is already open.
@@ -974,13 +1036,14 @@ function RoomContent() {
   const folded = layout === 'folded';
   // Plugin callbacks belong to the conversation that supplied them.
   const shownId = shown?.id;
+  const frameScope = shown?.layout ? conversation : roomId;
   const now = useLatestRef({
-    frameScope: shown?.scope ?? roomId,
+    frameScope,
     shownId,
     layout,
-    pluginRequest: pluginPanel?.request,
+    pluginPanel,
     dismissPluginPanel,
-    showPluginPanel,
+    requestPluginPanel,
     matchPanelRequest,
     entryRoomDestination,
     mobile,
@@ -1001,7 +1064,7 @@ function RoomContent() {
         !isJoinedRoom(room)
       )
         return;
-      request('attachments', () => dock(descriptor, mode));
+      request('attachments', (layout) => dock(descriptor, mode, layout));
     },
     [dock, isHere, now, request, room, roomId]
   );
@@ -1014,7 +1077,6 @@ function RoomContent() {
   // members, a list their header button already shows and hides, have none either. A panel that
   // draws its own frame gets its layout on phones too. The frame keeps its identity while the
   // layout stays, and acts only in the room it came from.
-  const frameScope = shown?.scope ?? roomId;
   const frameLabel = !mobile || shown?.ownFrame ? shown?.label : undefined;
   const frame = useMemo<PanelFrame | undefined>(
     () =>
@@ -1040,9 +1102,9 @@ function RoomContent() {
   const openPluginPanel = useCallback<PluginPanelControls['open']>(
     (id, panelRequest) => {
       const panel = now.current.pluginPanels.find((candidate) => candidate.id === id);
-      if (isHere() && panel) request(id, () => now.current.showPluginPanel(panel, panelRequest));
+      if (isHere() && panel) now.current.requestPluginPanel(id, panelRequest);
     },
-    [isHere, now, request]
+    [isHere, now]
   );
 
   const takePanelRequest = useLatestRef((arrival: boolean) => {
@@ -1057,9 +1119,10 @@ function RoomContent() {
       if (id === 'workflow' && run)
         request(
           id,
-          () =>
+          (layout) =>
             updatePanel({
               kind: 'workflow',
+              layout,
               run,
               threadId: match.atTarget ? (threadId ?? null) : target,
             }),
@@ -1069,7 +1132,7 @@ function RoomContent() {
         request(id, () => store.set(subagentsPanelAtom, { roomId, run }), mode);
       else if (plugin) {
         beside.asked = true;
-        request(id, () => showPluginPanel(plugin, payload, mode), mode);
+        requestPluginPanel(id, payload, mode);
       }
     } else if (arrival || match?.atTarget) store.set(pendingRoomDestinationAtom, undefined);
     // SDK navigation already moved the route; only job requests need navigation here.
@@ -1103,10 +1166,10 @@ function RoomContent() {
       beside.asked = true;
       if (phone) return;
       if (shownNow === undefined || (shownNow === 'members' && panel.opensOverMembers)) {
-        request(id, () => now.current.showPluginPanel(panel, panelRequest));
+        now.current.requestPluginPanel(id, panelRequest);
       }
     },
-    [beside, isHere, now, request, store, threadId]
+    [beside, isHere, now, store, threadId]
   );
   const closeShownPluginPanel = useCallback<PluginPanelControls['close']>(
     (id) => {
@@ -1120,10 +1183,10 @@ function RoomContent() {
   // as it is when called, so it keeps its identity while the room shows.
   const showsPluginRequest = useCallback<PluginPanelControls['showsRequest']>(
     (id, panelRequest) => {
-      const { shownId: shownNow, layout: layoutNow, pluginRequest } = now.current;
+      const { shownId: shownNow, layout: layoutNow, pluginPanel: pluginNow } = now.current;
       if (!isHere() || shownNow !== id || layoutNow === 'folded') return false;
       try {
-        return JSON.stringify(pluginRequest) === JSON.stringify(panelRequest);
+        return JSON.stringify(pluginNow?.request) === JSON.stringify(panelRequest);
       } catch {
         // A request JSON cannot hold, such as one with a BigInt or a cycle, matches nothing.
         return false;
@@ -1163,13 +1226,10 @@ function RoomContent() {
     (event: MatrixEvent, filled = false, mode: PanelMode = 'presentation') =>
       request(
         'canvas',
-        () => {
-          updatePanel({ kind: 'canvas', event });
-          setLayout('canvas', filled ? 'filled' : 'beside');
-        },
+        () => updatePanel({ kind: 'canvas', event, layout: filled ? 'filled' : 'beside' }),
         mode
       ),
-    [request, setLayout, updatePanel]
+    [request, updatePanel]
   );
   const onComputerToggle = useCallback(() => {
     if (computer.open) toggleComputer();
@@ -1556,7 +1616,7 @@ function RoomContent() {
   const slotScope = `\0${ownUserId}\0${conversation}`;
   const sidePanel = usePanelSlot(
     shown && (
-      <PanelFrameProvider key={shown.scope ? shown.id + slotScope : shown.id} value={frame}>
+      <PanelFrameProvider key={shown.layout ? shown.id + slotScope : shown.id} value={frame}>
         <PluginPanelControlsContext value={pluginPanelControls}>
           <UnsavedPanelContext value={shown.id}>{shown.render()}</UnsavedPanelContext>
         </PluginPanelControlsContext>

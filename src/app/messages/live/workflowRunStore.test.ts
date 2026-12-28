@@ -6,6 +6,7 @@ import {
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
 import {
+  runKey,
   WORKFLOW_RUN_FRESHNESS_MS,
   WORKFLOW_RUN_KEPT_MS,
   WorkflowRunStore,
@@ -453,7 +454,7 @@ describe('WorkflowRunStore', () => {
     const unsub = store.subscribe(ROOM, () => undefined);
     store.showCard(ROOM, AGENT, c2, 2000);
     store.showCard(ROOM, AGENT, cPinned, 2000);
-    const unpin = store.pin(ROOM, cPinned.run);
+    store.setPanelRuns(new Set([runKey(ROOM, cPinned.run)]));
     unsub();
     expect(store.getView(ROOM, c2.run)).toBeUndefined();
     expect(store.getView(ROOM, cPinned.run)?.graph).toBeDefined();
@@ -467,7 +468,7 @@ describe('WorkflowRunStore', () => {
     expect(store.getView(ROOM, makeCardFor('2c').run)?.graph).toBeDefined();
     vi.advanceTimersByTime(24 * 60 * 60 * 1000);
     expect(store.getView(ROOM, cPinned.run)?.graph).toBeDefined();
-    unpin();
+    store.setPanelRuns(new Set());
     vi.advanceTimersByTime(WORKFLOW_RUN_KEPT_MS);
     expect(store.getView(ROOM, cPinned.run)).toBeUndefined();
   });

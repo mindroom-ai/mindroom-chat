@@ -1,18 +1,14 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { RoomSidePanel } from '../plugins/sidePanels';
-import { conversationKey, useConversationPanel } from '../navigation/conversationPanels';
+import {
+  conversationKey,
+  conversationPanelsAtom,
+  useConversationPanel,
+} from '../navigation/conversationPanels';
 import { usePluginPanel } from './usePluginPanel';
-
-vi.mock('../plugins/pluginStorage', () => ({
-  usePluginStorage: () => ({
-    getItem: () => null,
-    setItem: () => undefined,
-    removeItem: () => undefined,
-  }),
-}));
 
 const makePanel = (id: string): RoomSidePanel => ({
   id,
@@ -28,8 +24,8 @@ describe('usePluginPanel', () => {
     const store = createStore();
     const { result, rerender } = renderHook(
       ({ panels }: { panels: readonly RoomSidePanel[] }) => {
-        const [open, update] = useConversationPanel(key);
-        return usePluginPanel(key, open, update, panels, () => true, true);
+        const [open] = useConversationPanel(key);
+        return usePluginPanel('@alice:example.org', key, key, open, panels);
       },
       {
         initialProps: { panels: [panel] as readonly RoomSidePanel[] },
@@ -38,9 +34,11 @@ describe('usePluginPanel', () => {
     );
 
     act(() => {
-      result.current.show(panel, { item: 1 });
+      store.set(conversationPanelsAtom, {
+        [key]: { kind: 'plugin', id: panel.id, request: { item: 1 } },
+      });
     });
-    expect(result.current.here).toEqual({
+    expect(result.current).toEqual({
       kind: 'plugin',
       id: 'example/panel',
       request: { item: 1 },
@@ -48,10 +46,10 @@ describe('usePluginPanel', () => {
 
     // Disabling the plugin removes its panel from `panels`.
     rerender({ panels: [] });
-    expect(result.current.here).toBeUndefined();
+    expect(result.current).toBeUndefined();
 
     // The conversation still owns the panel while the plugin is disabled.
     rerender({ panels: [panel] });
-    expect(result.current.here).toMatchObject({ id: panel.id, request: { item: 1 } });
+    expect(result.current).toMatchObject({ id: panel.id, request: { item: 1 } });
   });
 });

@@ -9,6 +9,7 @@ import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { conversationPanelsAtom } from '../navigation/conversationPanels';
+import { putSession } from '../matrix/session/sessions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
@@ -78,6 +79,7 @@ const { mx, room, state } = vi.hoisted(() => {
     mx: {
       getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
+      getHomeserverUrl: () => 'https://matrix.example.org',
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
       on: () => undefined,
@@ -339,6 +341,7 @@ vi.mock('../plugins/pluginEntries', () => ({
           {
             id: 'threads',
             label: 'Board',
+            remember: true,
             Component: () => (
               <>
                 <CompactCard rootId="$c" label="Board thread" />
@@ -504,6 +507,55 @@ describe('the second thread beside the open one', () => {
       isPeopleDrawer: false,
       membersBesideNarrowRoom: false,
     });
+  });
+
+  it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
+    putSession({
+      baseUrl: 'https://example.org',
+      userId: mx.getUserId(),
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    const remembered = `mindroom.plugin:${encodeURIComponent(mx.getUserId())}/:side-panel/conversations`;
+    await renderRoom('$c');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(localStorage.getItem(remembered)).not.toBeNull();
+    state.thread = '$a';
+    await rerenderRoom?.();
+    await openBeside('$c');
+    expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+
+    expect(state.view?.onSwapThreads).toBeTypeOf('function');
+    await act(async () => state.view?.onSwapThreads?.());
+    expect(state.navigateRoomThread).toHaveBeenCalledWith(
+      room.roomId,
+      '$c',
+      undefined,
+      expect.anything()
+    );
+    state.thread = '$c';
+    await rerenderRoom?.();
+    expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(localStorage.getItem(remembered)).toBeNull();
+  });
+
+  it('keeps a returning conversation panel ahead of the second column on ordinary navigation', async () => {
+    await renderRoom('$c');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    state.thread = '$a';
+    await rerenderRoom?.();
+    await openBeside('$b');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+
+    state.thread = '$c';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(panel()).toBeNull();
+    state.thread = '$a';
+    await rerenderRoom?.();
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
 
   it('shows the inherited pick over default Members without widening room-card actions', async () => {

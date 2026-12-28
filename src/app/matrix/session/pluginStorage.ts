@@ -5,9 +5,9 @@ import {
   getStorageKeysSafe,
   removeStorageItemSafe,
   setStorageItemSafe,
-} from '../lib/safeLocalStorage';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { listSessions, readSnapshot } from '../matrix/session/sessions';
+} from '../../lib/safeLocalStorage';
+import { useMatrixClient } from '../hooks/useMatrixClient';
+import { listSessions, readSnapshot } from './sessions';
 
 /** Strings a plugin keeps by key for the signed-in account, in this browser's localStorage. */
 export type PluginStorage = {
@@ -37,22 +37,21 @@ const deleteKeys = (doomed: (key: string) => boolean): void => {
  * The storage of plugin `pluginId` for the signed-in account. The app deletes it with the rest of
  * the account's local data ({@link deletePluginStorageOfAccount}).
  */
+export const pluginStorageFor = (userId: string, pluginId: string): PluginStorage => {
+  const prefix = `${accountPrefix(userId)}${pluginId}/`;
+  return {
+    getItem: (key) => getStorageItemSafe(getSafeLocalStorage(), prefix + key),
+    // Sign-out deletes the login before deleting the storage, and other tabs may still be open.
+    setItem: (key, value) =>
+      listSessions().some((session) => session.userId === userId) &&
+      setStorageItemSafe(getSafeLocalStorage(), prefix + key, value),
+    removeItem: (key) => removeStorageItemSafe(getSafeLocalStorage(), prefix + key),
+  };
+};
+
 export const usePluginStorage = (pluginId: string): PluginStorage => {
   const userId = useMatrixClient().getSafeUserId();
-  return useMemo(() => {
-    const prefix = `${accountPrefix(userId)}${pluginId}/`;
-    return {
-      getItem: (key) => getStorageItemSafe(getSafeLocalStorage(), prefix + key),
-      // Sign-out removes the login before it deletes the storage, and the account's components, in
-      // this tab and others, unmount after that: one that saves as it goes must not put values back.
-      setItem: (key, value) =>
-        listSessions().some((session) => session.userId === userId) &&
-        setStorageItemSafe(getSafeLocalStorage(), prefix + key, value),
-      removeItem: (key) => {
-        removeStorageItemSafe(getSafeLocalStorage(), prefix + key);
-      },
-    };
-  }, [pluginId, userId]);
+  return useMemo(() => pluginStorageFor(userId, pluginId), [pluginId, userId]);
 };
 
 /** Deletes every plugin's storage for `userId`. */

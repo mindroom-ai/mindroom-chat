@@ -11,14 +11,17 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { matchesEnum } from '../lib/matchesEnum';
+import type { PanelLayout } from '../ui/panels/roomPanels';
+import { moveRememberedPanel } from './rememberedPanels';
 import { removeTabs, type AttachmentTabsState, type DockedTab } from './attachmentTabs';
 
 type Store = ReturnType<typeof useStore>;
-export type ConversationPanel =
+export type ConversationPanel = { layout?: PanelLayout } & (
   | { kind: 'plugin'; id: string; request?: unknown; presented?: boolean }
   | { kind: 'workflow'; run: string; threadId?: string | null }
   | ({ kind: 'attachments' } & AttachmentTabsState)
-  | { kind: 'canvas'; event: MatrixEvent };
+  | { kind: 'canvas'; event: MatrixEvent }
+);
 
 type Panel = ConversationPanel | null | undefined;
 export type UpdateConversationPanel = (
@@ -33,27 +36,32 @@ export const conversationKey = (roomId: string, threadId?: string | null) =>
   `${roomId}\n${threadId ?? ''}`;
 export const conversationRoomId = (key: string) => key.slice(0, key.indexOf('\n'));
 
-export function useConversationPanel(key: string) {
+export function useConversationPanel(key: string, routed = key) {
   const store = useStore();
   const panel = useAtomValue(
-    useMemo(() => selectAtom(conversationPanelsAtom, (all) => all[key]), [key])
+    useMemo(() => selectAtom(conversationPanelsAtom, (all) => at(all, key, routed)), [key, routed])
   );
   const update = useCallback<UpdateConversationPanel>(
     (next) => {
       store.set(conversationPanelsAtom, (all) => {
-        const current = all[key];
+        const current = at(all, key, routed);
         const value = typeof next === 'function' ? next(current) : next;
         return value === undefined || value === current ? all : { ...all, [key]: value };
       });
     },
-    [key, store]
+    [key, routed, store]
   );
   return [panel, update] as const;
 }
 
-export function moveConversationPanel(store: Store, from: string, to: string) {
+const at = (all: ReturnType<typeof conversationPanelsAtom.read>, key: string, routed: string) =>
+  all[key] === undefined ? all[routed] : all[key];
+
+export function moveConversationPanel(store: Store, userId: string, from: string, to: string) {
+  if (from === to) return;
+  moveRememberedPanel(userId, from, to, store.get(conversationPanelsAtom)[to] !== undefined);
   store.set(conversationPanelsAtom, (all) => {
-    if (from === to || all[from] === undefined) return all;
+    if (all[from] === undefined) return all;
     const { [from]: panel, ...rest } = all;
     return { ...rest, [to]: rest[to] === undefined ? panel : rest[to] };
   });
@@ -75,7 +83,7 @@ export function evictAttachments(store: Store, roomId: string, eventId: string) 
       if (tabs !== panel || poppedOut !== panel.poppedOut) {
         const remaining =
           poppedOut || tabs.tabs.length
-            ? { ...tabs, kind: 'attachments' as const, poppedOut }
+            ? { ...panel, ...tabs, kind: 'attachments' as const, poppedOut }
             : null;
         next = { ...next, [key]: remaining };
       }
@@ -109,6 +117,7 @@ export function useBindConversationPanels(client: MatrixClient) {
       if (oldId && id?.startsWith('$'))
         moveConversationPanel(
           store,
+          client.getSafeUserId(),
           conversationKey(room.roomId, oldId),
           conversationKey(room.roomId, id)
         );
