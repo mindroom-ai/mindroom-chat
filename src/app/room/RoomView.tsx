@@ -101,7 +101,12 @@ const PAGE_ROW_STYLE: CSSProperties = { ...PAGE_STYLE, flexDirection: 'row' };
 
 export type RoomViewProps = Omit<
   RoomViewHeaderProps,
-  'threadId' | 'threadFilterState' | 'passive' | 'openPoll' | 'onDismissFilterBarReveal'
+  | 'threadId'
+  | 'linkRoomName'
+  | 'threadFilterState'
+  | 'passive'
+  | 'openPoll'
+  | 'onDismissFilterBarReveal'
 > & {
   room: Room;
   isAgentDm?: boolean;
@@ -691,6 +696,7 @@ export function RoomView(props: RoomViewProps) {
         <RoomViewHeader
           hasMindroomAgents={hasMindroomAgents}
           threadId={renderedThreadId}
+          linkRoomName={columnFills && !isForkDraft}
           passive={peekingForwardOnly}
           threadFilterState={threadFilterState}
           openPoll={columnFills ? openPoll : undefined}
@@ -706,6 +712,7 @@ export function RoomView(props: RoomViewProps) {
     [
       columnFills,
       hasMindroomAgents,
+      isForkDraft,
       meetingCapture,
       openPoll,
       stableHeaderProps,
