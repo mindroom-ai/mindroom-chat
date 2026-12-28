@@ -4,6 +4,8 @@ import {
   ownReceipts,
   readTypes,
   seenReceipt,
+  threadedReceiptEventIds,
+  unthreadedReceipts,
   type CapturedThreadReceipts,
 } from './receiptReadTs';
 
@@ -16,24 +18,13 @@ export const captureThreadReceipts = (
   knownEvents: readonly MatrixEvent[],
   openedAt: number
 ) => {
-  const slots = (scope: string, context: Room | Thread | null) =>
-    readTypes.map((type) => {
-      // The SDK's default slot includes local echoes; its room slot also combines scopes.
-      const sdk = context?.getReadReceiptForUserId(userId, true, type);
-      return (
-        seenReceipt(room, userId, type, scope) ??
-        (sdk && (sdk.data.thread_id ?? '') === scope
-          ? { eventId: sdk.eventId, ts: sdk.data.ts }
-          : undefined)
-      );
-    });
-  const unthreaded = slots('', room);
-  const threaded = slots(threadId, thread);
-  const snapshot = (): CapturedThreadReceipts => ({
-    unthreaded: unthreaded.flatMap((receipt) => (receipt ? [receipt] : [])),
-    threaded: threaded.flatMap((receipt) => (receipt ? [receipt.eventId] : [])),
-  });
-  const captured = snapshot();
+  const captured = {
+    unthreaded: unthreadedReceipts(room, userId),
+    threaded: [...threadedReceiptEventIds(room, userId, threadId, thread)],
+  };
+  const slots = (scope: string) => readTypes.map((type) => seenReceipt(room, userId, type, scope));
+  const unthreaded = slots('');
+  const threaded = slots(threadId);
   const { readPositions } = exactThreadReceiptState(room, userId, threadId, {
     thread,
     knownEvents,
@@ -44,13 +35,14 @@ export const captureThreadReceipts = (
   return {
     receipts,
     subscribe: (apply: (receipts: CapturedThreadReceipts) => void) => {
+      const updated = new Set<string>();
       const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
         if (synthetic) return;
         let changed = false;
         for (const { eventId, type, data } of ownReceipts(event, userId)) {
           const scope = data.thread_id ?? '';
-          const receipts = scope === '' ? unthreaded : scope === threadId ? threaded : undefined;
-          if (!receipts) continue;
+          if (scope !== '' && scope !== threadId) continue;
+          const receipts = scope === '' ? unthreaded : threaded;
           const ts = data.ts;
           const index = readTypes.indexOf(type);
           if (
@@ -59,14 +51,31 @@ export const captureThreadReceipts = (
             ts < (receipts[index]?.ts ?? 0)
           )
             continue;
-          receipts[index] = { eventId, ts };
+          receipts[index] = { eventId, ts, threadId: scope };
+          updated.add(scope);
           changed = true;
         }
-        if (changed) apply({ ...snapshot(), readPositions });
+        if (!changed) return;
+        // Drop replaced unresolved targets, but keep opening positions already proved.
+        apply({
+          readPositions,
+          unthreaded: updated.has('')
+            ? [
+                ...captured.unthreaded.filter(({ eventId }) => readPositions.has(eventId)),
+                ...unthreaded.filter((receipt) => receipt !== undefined),
+              ]
+            : captured.unthreaded,
+          threaded: updated.has(threadId)
+            ? [
+                ...captured.threaded.filter((id) => readPositions.has(id)),
+                ...threaded.flatMap((receipt) => (receipt ? [receipt.eventId] : [])),
+              ]
+            : captured.threaded,
+        });
       };
       room.on(RoomEvent.Receipt, onReceipt);
       return () => {
-        room.off(RoomEvent.Receipt, onReceipt);
+        room.removeListener(RoomEvent.Receipt, onReceipt);
       };
     },
   };

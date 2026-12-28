@@ -95,7 +95,9 @@ const fixture = (withThread = true) => {
       isHidden,
     });
   const render = (rows: MatrixEvent[], hasOlder = true) =>
-    renderHook(useOpening, { initialProps: { rows, hasOlder, revision: '0' } });
+    renderHook<ReturnType<typeof useOpening>, Rows>(useOpening, {
+      initialProps: { rows, hasOlder, revision: '0' },
+    });
   return { client, room, thread, read, render, useOpening };
 };
 
@@ -121,6 +123,25 @@ it('chooses the first eligible reply even when a different reply produces the ba
   read('$read', 16);
   expect(getUnreadThreadReply(thread, viewer)).toBe(later);
   expect(render(rows).result.current).toMatchObject({ candidateId: '$early', covered: true });
+});
+
+it('reads up to an own reply that the SDK had already read at entry', () => {
+  const { room, thread, read, render } = fixture();
+  const a = message('$own-test-a', 10);
+  const b = message('$own-test-b', 20);
+  const own = message('$own-test-m', 30, {}, viewer);
+  const d = message('$own-test-d', 40);
+  own.setThreadId(rootId);
+  assert(thread);
+  read(a.getId()!, 15);
+  room.addLocalEchoReceipt(viewer, own, ReceiptType.Read);
+  expect(thread.getReadReceiptForUserId(viewer)?.eventId).toBe(own.getId());
+  expect(thread.getReadReceiptForUserId(viewer, true)?.eventId).toBe(a.getId());
+  expect(render([a, b, own], false).result.current?.candidateId).toBeUndefined();
+  const { result } = render([a, b, own, d], false);
+  expect(result.current?.candidateId).toBe(d.getId());
+  act(() => read(b.getId()!, 25));
+  expect(result.current?.candidateId).toBe(d.getId());
 });
 
 it('sends Jump to the newly covered divider after a page, without rereading the thread at its tail', async () => {
@@ -317,6 +338,17 @@ it.each([rootId, null])(
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners);
   }
 );
+
+it('drops an unresolved opening target when a pre-entry receipt replaces it', () => {
+  const { read, render } = fixture();
+  const checkpoint = message('$replacement-read', 20);
+  const unread = message('$replacement-unread', 30);
+  read('$unavailable-opening-target', 15);
+  const { result } = render([checkpoint, unread]);
+  expect(result.current?.candidateId).toBeUndefined();
+  act(() => read(checkpoint.getId()!, 25));
+  expect(result.current).toMatchObject({ candidateId: unread.getId(), covered: true });
+});
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
   const { read, render } = fixture();

@@ -313,7 +313,7 @@ const seenReceipts = (room: Room, userId: string, threadId: string): SeenReceipt
   return receipts;
 };
 
-const unthreadedReceipts = (room: Room, userId: string) => {
+export const unthreadedReceipts = (room: Room, userId: string) => {
   const receipts: { eventId: string | undefined; ts: number }[] = seenReceipts(room, userId, '');
   const sdk = room?.getLastUnthreadedReceiptFor?.(userId);
   if (sdk) receipts.push({ eventId: unthreadedReceiptEvents.get(sdk), ts: sdk.ts });
