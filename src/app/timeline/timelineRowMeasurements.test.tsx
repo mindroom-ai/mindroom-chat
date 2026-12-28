@@ -11,7 +11,7 @@ import { threadTimelineRowSizing } from './roomTimelineRows';
 // must take its estimate again rather than keep that height.
 
 const events = ['$q', '$a1', '$a2', '$a3'].map((id) => ({ getId: () => id }) as MatrixEvent);
-const fold: ThreadTurnFold = { key: '$q', hiddenIds: ['$a1', '$a2'], count: 2 };
+const fold: ThreadTurnFold = { hiddenIds: ['$a1', '$a2'], count: 2 };
 const estimate = (index: number) => (index === 1 ? 42 : 30);
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 

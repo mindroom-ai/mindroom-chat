@@ -20,6 +20,7 @@ import { getSpaceLobbyPath } from '../routes/pathUtils';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { revealDirectionControls } from '../ui/directional';
 import { removeSpaceChild } from './lobby/spaceChildren';
+import { SpaceOpeningPageMenu } from './SpaceOpeningPageMenu';
 import {
   isSpaceInSidebar,
   pinSpaceToSidebar,
@@ -232,6 +233,8 @@ export type SpaceMenuGroupsProps = {
   beforeMain?: ReactNode;
   /** Include a `Space overview` entry navigating directly to the space lobby. */
   showOverview?: boolean;
+  /** Include the personal opening page preference on the rail and focused space header. */
+  showOpeningPage?: boolean;
   /**
    * Optional sidebar pin action in the main group:
    * - `'toggle'` shows Pin to Sidebar / Unpin from Sidebar (space lists and headers)
@@ -257,6 +260,7 @@ export function SpaceMenuGroups({
   showAdd = true,
   beforeMain,
   showOverview = false,
+  showOpeningPage = false,
   pinMode,
   removeFromParent,
 }: SpaceMenuGroupsProps) {
@@ -330,6 +334,7 @@ export function SpaceMenuGroups({
             unpinOnly={pinMode === 'unpin'}
           />
         )}
+        {showOpeningPage && <SpaceOpeningPageMenu spaceId={space.roomId} />}
       </MenuGroup>
     ),
   });

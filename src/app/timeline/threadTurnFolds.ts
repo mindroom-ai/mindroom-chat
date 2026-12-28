@@ -31,13 +31,10 @@ export const threadRowAuthor = (
 };
 
 /**
- * A finished turn of an open thread whose rows between the person's message and the agent's
- * answer fold behind one break (`TurnBreak`), as a long reply folds its work (`FinishedWorkFold`).
+ * A consecutive group of rows folded behind a break (`TurnBreak`) in a finished thread turn.
  */
 export type ThreadTurnFold = {
-  /** The row that starts the turn (`startsTurn`): the reader's choice is kept under its ID. */
-  key: string;
-  /** The rows between that row and the answer, but cards, in order; the first draws the break. */
+  /** The group's rows in order; the first draws the break. */
   hiddenIds: readonly string[];
   /** How many of them are messages, not quiet markers: what the break counts. */
   count: number;
@@ -46,7 +43,7 @@ export type ThreadTurnFold = {
 export type ThreadTurnRules = {
   /** A row that ends the turn before it and starts its own: a person's message, a wake-up. */
   startsTurn: (event: MatrixEvent) => boolean;
-  /** A card the reader opens, which stays in view where it is, its turn folded or not. */
+  /** A visible anchor, such as a direct reply or card, which separates foldable groups. */
   keepsRow: (event: MatrixEvent) => boolean;
   /** A row that renders nothing here already: another plan, a plugin, an ignored sender. */
   isSkipped: (event: MatrixEvent) => boolean;
@@ -67,18 +64,15 @@ export type ThreadTurnRules = {
   lastTurnBusy: boolean;
 };
 
-/** Fewer messages than this between a turn's question and its answer leave the turn unfolded. */
+/** A group with fewer messages than this stays visible. */
 const MIN_FOLDED_MESSAGES = 2;
 
 /**
- * The turns of an open thread's rows (`events`, in order) that fold. A turn runs from a person's
- * message or a wake-up to the next. Its answer is its last agent message of the best `answerRank`:
- * its last run's reply, else its last message that is not an attachment, else its last message.
- * The rows after it (what the run posted as it worked, attachments, quiet markers) stay, and the
- * rows before it but cards fold once at least `MIN_FOLDED_MESSAGES` of them are messages. A
- * turn that is not finished (a row holds it, or it is the newest while the thread works) or that
- * would hide a pinned row stays unfolded. Rows without one of their own (edits, reactions) and
- * rows other plans hide take no part.
+ * A turn runs from a person's message or a wake-up to the next.
+ * Its answer is the last agent message of the best `answerRank`, and everything after it stays visible.
+ * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
+ * Unfinished turns and turns that would hide a pinned row stay unfolded.
+ * Edits, reactions and rows other plans hide take no part.
  */
 export const planThreadTurnFolds = (
   events: readonly MatrixEvent[],
@@ -86,8 +80,7 @@ export const planThreadTurnFolds = (
 ): ThreadTurnFold[] => {
   const folds: ThreadTurnFold[] = [];
   const foldTurn = (start: number, end: number, lastTurn: boolean) => {
-    const key = events[start]?.getId();
-    if (!key || (lastTurn && rules.lastTurnBusy)) return;
+    if (!events[start]?.getId() || (lastTurn && rules.lastTurnBusy)) return;
     const rows: MatrixEvent[] = [];
     for (let index = start + 1; index < end; index += 1) {
       const event = events[index];
@@ -105,14 +98,31 @@ export const planThreadTurnFolds = (
       answerRank = rank;
     });
     if (answerAt < 0) return;
-    const hidden = rows.slice(0, answerAt).filter((event) => !rules.keepsRow(event));
-    const hiddenIds = hidden.flatMap((event) => event.getId() ?? []);
-    if (hiddenIds.length !== hidden.length || hiddenIds.some((id) => rules.pinnedIds.has(id))) {
-      return;
+    const groups: ThreadTurnFold[] = [];
+    let group: MatrixEvent[] = [];
+    const finishGroup = () => {
+      const count = group.filter((event) => !rules.isQuietMarker(event)).length;
+      if (count >= MIN_FOLDED_MESSAGES) {
+        const hiddenIds = group.flatMap((event) => event.getId() ?? []);
+        if (
+          !hiddenIds[0] ||
+          hiddenIds.length !== group.length ||
+          hiddenIds.some((id) => rules.pinnedIds.has(id))
+        ) {
+          return false;
+        }
+        groups.push({ hiddenIds, count });
+      }
+      group = [];
+      return true;
+    };
+    for (const [index, event] of rows.entries()) {
+      if (index === answerAt) break;
+      if (!rules.keepsRow(event)) group.push(event);
+      else if (!finishGroup()) return;
     }
-    const count = hidden.filter((event) => !rules.isQuietMarker(event)).length;
-    if (count < MIN_FOLDED_MESSAGES) return;
-    folds.push({ key, hiddenIds, count });
+    // A pin in any foldable group keeps the whole turn open.
+    if (finishGroup()) for (const fold of groups) folds.push(fold);
   };
   let turnStart: number | undefined;
   events.forEach((event, index) => {
@@ -124,17 +134,17 @@ export const planThreadTurnFolds = (
   return folds;
 };
 
-/** What the open thread shows of its folding turns, with the reader's choice for each. */
+/** What the open thread shows of its fold groups, with the reader's choice for each. */
 export type ThreadTurnFoldView = {
-  /** Rows of closed turns sized as nothing: all but the first, which draws its turn's break. */
+  /** Rows of closed groups sized as nothing: all but the first, which draws the break. */
   hiddenIds: ReadonlySet<string>;
-  /** Each turn's break, under the ID of the row that draws it (its first hidden row). */
+  /** Each group's break, under the ID of its first row. */
   breaks: ReadonlyMap<string, { fold: ThreadTurnFold; open: boolean }>;
 };
 
 export const EMPTY_TURN_FOLD_VIEW: ThreadTurnFoldView = { hiddenIds: new Set(), breaks: new Map() };
 
-/** The rows `folds` hide and their breaks, a turn open where `isOpen` says so. */
+/** The rows `folds` hide and their breaks, a group open where `isOpen` says so. */
 export const viewThreadTurnFolds = (
   folds: readonly ThreadTurnFold[],
   isOpen: (fold: ThreadTurnFold) => boolean
