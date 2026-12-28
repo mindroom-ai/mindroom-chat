@@ -198,8 +198,11 @@ function ActiveThreadApprovalProvider({
   });
   const dockRows = useContext(LoadedThreadRowsContext);
   const store = useStore();
+  // Offline, let discovery register for the existing sync recovery instead of waiting for rows.
   const reuseRows =
-    request.revision === 0 && !room.hasEncryptionStateEvent() ? dockRows : undefined;
+    request.revision === 0 && !room.hasEncryptionStateEvent() && navigator.onLine !== false
+      ? dockRows
+      : undefined;
   const rows = useAtomValue(reuseRows ?? emptyLoadedThreadRows);
   const waitForRows =
     !!reuseRows &&

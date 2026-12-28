@@ -1111,6 +1111,28 @@ describe('thread approval provider rescans', () => {
     }
   );
 
+  it('asks again after reconnect without waiting for offline thread rows to settle', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    mocks.backfill.mockRejectedValueOnce(new ConnectionError('offline'));
+    await act(async () => {
+      renderer = create(
+        <LoadedThreadRowsContext.Provider value={atom<LoadedThreadRows | undefined>(undefined)}>
+          <ThreadApprovalProvider room={room} threadId="$thread">
+            <Probe />
+          </ThreadApprovalProvider>
+        </LoadedThreadRowsContext.Provider>
+      );
+    });
+    expect(mocks.backfill).toHaveBeenCalledOnce();
+    expect(current.error).toBeUndefined();
+    vi.stubGlobal('navigator', { onLine: true });
+    await act(async () => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+    });
+    expect(mocks.backfill).toHaveBeenCalledTimes(2);
+    expect(current.loading).toBe(false);
+  });
+
   it('defers approval history backfill while passive and starts it on activation without remounting children', async () => {
     let childMounts = 0;
     function Child() {
