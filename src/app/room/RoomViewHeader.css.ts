@@ -9,7 +9,7 @@ export const HeaderRoomLink = style([
     textDecoration: 'none',
     selectors: { '&:hover, &:focus-visible': { textDecoration: 'underline' } },
   },
-  touchTarget('2px'),
+  touchTarget('22px'),
 ]);
 
 /** The topic line under a room's name: a plain button that opens the whole topic. */
