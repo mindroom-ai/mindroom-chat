@@ -111,7 +111,11 @@ export const useThreadUnreadDivider = (options: {
         const readPositions = new Map(
           [...opening.receipts.readPositions].filter(([id]) => targets.has(id))
         );
-        setOpening({ ...opening, cachedStartup: false, receipts: { ...receipts, readPositions } });
+        setOpening({
+          ...opening,
+          cachedStartup: false,
+          receipts: { ...receipts, threaded: [...receipts.threaded], readPositions },
+        });
       }
     );
   }, [opening, setOpening]);

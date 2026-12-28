@@ -81,8 +81,8 @@ export const threadTargetLookup =
   (id) => {
     const held = findHeld(id);
     if (held) return held;
-    const roomId = thread?.roomId ?? known?.roomId;
-    if (!roomId) return undefined;
+    if (!thread && !known) return undefined;
+    const roomId = thread ? thread.roomId : known!.roomId;
     for (const event of [
       thread?.rootEvent,
       thread?.replyToEvent,
