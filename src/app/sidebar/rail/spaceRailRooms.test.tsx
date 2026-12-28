@@ -1,21 +1,15 @@
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
-import { useSpaceRailRooms } from './spaceRailRooms';
-
-// The space page lists its joined rooms without the archived ones; its rail button counts and
-// marks read the same rooms.
+import { useSpaceRailUnread } from './spaceRailRooms';
 
 const SPACE = '!garden';
-vi.mock('../../matrix/state/useSpaceSearchRooms', () => ({
-  useSpaceNavigationRooms: () => ['!seedlings', '!old-harvest'],
-}));
 
 describe('a space on the rail', () => {
-  it('counts and marks read only the rooms its page lists, not the archived ones', () => {
+  it('counts only the rooms its page lists, not the archived ones', () => {
     const store = createStore();
     store.set(roomToParentsAtom, {
       type: 'INITIALIZE',
@@ -32,9 +26,9 @@ describe('a space on the rail', () => {
       ],
     });
     store.set(archivedRoomsAtom, new Set(['!old-harvest']));
-    let seen: ReturnType<typeof useSpaceRailRooms> | undefined;
+    let seen: ReturnType<typeof useSpaceRailUnread> | undefined;
     function Probe() {
-      seen = useSpaceRailRooms(SPACE);
+      seen = useSpaceRailUnread(SPACE);
       return null;
     }
 
@@ -46,7 +40,6 @@ describe('a space on the rail', () => {
       );
     });
 
-    expect(seen?.rooms).toEqual(['!seedlings']);
-    expect(seen?.unread).toMatchObject({ total: 2, highlight: 0 });
+    expect(seen).toMatchObject({ total: 2, highlight: 0 });
   });
 });

@@ -992,6 +992,7 @@
       "newSubspace": "Новое подпространство",
       "addExistingSubspace": "Добавить существующее подпространство",
       "addToSpace": "Добавить в {{name}}",
+      "addToSpaceMenu": "Добавить в пространство",
       "subspaceOptions": "Параметры {{name}}"
     },
     "calls": {

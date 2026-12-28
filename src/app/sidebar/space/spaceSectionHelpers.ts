@@ -18,8 +18,8 @@ import {
 } from '../../spaces/spaceRoomSections';
 import { type ActivityTrackedSection, orderRoomsForMode } from '../room-nav/roomActivity';
 import type { RoomOrders, RoomSortMode } from '../room-nav/roomOrder';
+import type { RoomSortOptions } from '../room-nav/RoomSortMenuContent';
 import { buildSubRoomList } from '../room-nav/SubRoomRows';
-import type { SubspaceSortOptions } from './SpaceSectionHeader';
 
 export type RenderedSpaceRoomSection = SpaceRoomSectionData &
   ReturnType<typeof buildSubRoomList> & {
@@ -27,8 +27,36 @@ export type RenderedSpaceRoomSection = SpaceRoomSectionData &
     mode: RoomSortMode;
     showTimes: boolean;
     inheritFrom: readonly string[] | undefined;
-    sort?: SubspaceSortOptions;
+    sort?: RoomSortOptions;
   };
+
+export const buildSpaceSortOptions = ({
+  spaceId,
+  inheritFrom,
+  roomOrders,
+  orderedTop,
+  sectionsRef,
+}: {
+  spaceId: string;
+  inheritFrom: readonly string[] | undefined;
+  roomOrders: RoomOrders;
+  orderedTop: readonly string[] | undefined;
+  sectionsRef: RefObject<readonly RenderedSpaceRoomSection[]>;
+}): RoomSortOptions => {
+  const parentId = inheritFrom?.[0];
+  return {
+    mode: roomOrders.modeOf(spaceId, inheritFrom),
+    inherit: parentId
+      ? {
+          mode: roomOrders.modeOf(parentId, inheritFrom?.slice(1)),
+          overridden: roomOrders.hasExplicitMode(spaceId),
+          onReset: () => roomOrders.resetSubspaceOverride(spaceId),
+        }
+      : undefined,
+    hasSavedOrder: roomOrders.hasSavedOrder(spaceId),
+    onModeChange: (mode) => roomOrders.setMode(spaceId, mode, orderedTop, sectionsRef.current),
+  };
+};
 
 /** Builds an `ActivityTrackedSection` descriptor for `useRoomActivityListener`. */
 export const toActivityTrackedSection = (
@@ -184,7 +212,7 @@ export type BuildRenderedSpaceSectionsOptions = {
   chatRooms: ReadonlySet<string>;
   roomOrders: RoomOrders;
   selectedRoomId: string | undefined;
-  sectionsRef: { current: readonly RenderedSpaceRoomSection[] };
+  sectionsRef: RefObject<readonly RenderedSpaceRoomSection[]>;
 };
 
 /** Hydrates raw space sections with collapse state, sub-room trees, sort modes, and menu controls. */
@@ -224,20 +252,14 @@ export const buildRenderedSpaceSections = ({
       selectedRoomId,
       closedCategories
     );
-    const sort: SubspaceSortOptions | undefined = section.isRoot
+    const sort = section.isRoot
       ? undefined
-      : {
-          mode,
-          inherit: inheritFrom
-            ? {
-                mode: roomOrders.modeOf(inheritFrom[0]!, inheritFrom.slice(1)),
-                overridden: roomOrders.hasExplicitMode(section.spaceId),
-                onReset: () => roomOrders.resetSubspaceOverride(section.spaceId),
-              }
-            : undefined,
-          hasSavedOrder: roomOrders.hasSavedOrder(section.spaceId),
-          onModeChange: (nextMode) =>
-            roomOrders.setMode(section.spaceId, nextMode, list.orderedTop, sectionsRef.current),
-        };
+      : buildSpaceSortOptions({
+          spaceId: section.spaceId,
+          inheritFrom,
+          roomOrders,
+          orderedTop: list.orderedTop,
+          sectionsRef,
+        });
     return { ...section, closed, ...list, mode, showTimes, inheritFrom, sort };
   });

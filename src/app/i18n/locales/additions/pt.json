@@ -976,6 +976,7 @@
       "newSubspace": "Novo subespaço",
       "addExistingSubspace": "Adicionar subespaço existente",
       "addToSpace": "Adicionar a {{name}}",
+      "addToSpaceMenu": "Adicionar ao espaço",
       "subspaceOptions": "Opções de {{name}}"
     },
     "calls": {

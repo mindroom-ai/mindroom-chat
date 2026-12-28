@@ -5,8 +5,10 @@ import * as deepTrace from '../../../../diagnostics/deepTrace';
 import { saveAttachmentOwner } from '../../__tests__/attachmentFixtures';
 import {
   adjustAttachmentBytesSummary,
+  readAttachmentBytesStamp,
   readCachedByteBreakdown,
   readTotalCachedBytes,
+  writeAttachmentBytesStamp,
 } from '../cacheStoreAttachmentBytes';
 import * as cacheStorePages from '../cacheStorePages';
 import { requestResult, transactionComplete } from '../cacheStorePages';
@@ -858,48 +860,56 @@ it('keeps a cached verdict when a small redaction leaves protected bytes well ov
   expect(evictionTraces(trace)).toHaveLength(1);
 });
 
-const attachmentKeyCursorCalls = (spy: { mock: { contexts: unknown[] } }) =>
-  (spy.mock.contexts as IDBIndex[]).filter((index) => index.objectStore.name === 'attachments');
+const attachmentIndexCalls = (spy: { mock: { contexts: unknown[] } }) =>
+  (spy.mock.contexts as IDBIndex[]).filter((index) => index.objectStore.name === ATTACHMENTS_STORE);
 
-const seedRawAttachment = async (mxcUri: string, byteLength: number): Promise<void> => {
+const seedRawAttachment = async (
+  mxcUri: string,
+  byteLength: number,
+  rotateStamp = false
+): Promise<void> => {
   const db = await store.openCacheStore(session);
   if (!db) throw new Error('cache store unavailable');
-  await new Promise<void>((resolve, reject) => {
-    const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
-    txn.objectStore(ATTACHMENTS_STORE).put({
-      mxcUri,
-      bytes: new ArrayBuffer(byteLength),
-      mimeType: 'application/octet-stream',
-      byteLength,
-      essential: false,
-      storedAt: 1,
-      lastAccessedAt: 1,
-    } satisfies CachedAttachmentRecord);
-    txn.oncomplete = () => resolve();
-    txn.onerror = () => reject(txn.error);
-    txn.onabort = () => reject(txn.error);
-  });
+  const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+  const blobs = txn.objectStore(ATTACHMENTS_STORE);
+  blobs.put({
+    mxcUri,
+    bytes: new ArrayBuffer(byteLength),
+    mimeType: 'application/octet-stream',
+    byteLength,
+    essential: false,
+    storedAt: 1,
+    lastAccessedAt: 1,
+  } satisfies CachedAttachmentRecord);
+  if (rotateStamp) writeAttachmentBytesStamp(blobs);
+  await transactionComplete(txn);
 };
 
-it('admits repeated under-budget checks without rescanning attachments with a cursor', async () => {
+it('admits repeated under-budget checks without counting or rescanning attachments', async () => {
   await save('a', 'room-a');
   await save('b', 'room-b');
   await saveAttachmentOwner(session, 'room-c', '$photo', 1, [
     { mxcUri: 'mxc://test/photo', essential: false },
   ]);
-  await putCachedScaledPicture(
-    session,
-    { mxcUri: 'mxc://test/photo', bytes: new ArrayBuffer(1500), mimeType: 'image/jpeg' },
-    { roomId: 'room-c', eventId: '$photo', revisionTs: 1 }
-  );
+  const saveScaled = () =>
+    putCachedScaledPicture(
+      session,
+      { mxcUri: 'mxc://test/photo', bytes: new ArrayBuffer(1500), mimeType: 'image/jpeg' },
+      { roomId: 'room-c', eventId: '$photo', revisionTs: 1 }
+    );
+  expect(await saveScaled()).toBe(true);
   const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');
-  const rawCursor = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
-  // First admission seeds the summary once; repeated checks and later puts avoid cursor scans.
+  // Only the first admission may scan keys or count rows to seed the summary.
   const first = await store.runCacheEvictionIfOverBudget(session);
   expect(first.underPressure).toBe(false);
   expect(first.bytesBefore).toBeGreaterThanOrEqual(5500);
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(1);
 
+  const indexCount = vi.spyOn(IDBIndex.prototype, 'count');
+  const storeCount = vi.spyOn(IDBObjectStore.prototype, 'count');
+  const indexCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+  const storeCursor = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+  const storeKeyCursor = vi.spyOn(IDBObjectStore.prototype, 'openKeyCursor');
   for (let i = 0; i < 3; i += 1) {
     // eslint-disable-next-line no-await-in-loop
     expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
@@ -907,13 +917,31 @@ it('admits repeated under-budget checks without rescanning attachments with a cu
       underPressure: false,
     });
   }
+  const db = (await store.openCacheStore(session))!;
+  const readStamp = () =>
+    readAttachmentBytesStamp(db.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE));
+  const stamp = await readStamp();
+  expect(await save('a', 'room-a')).toBe('committed');
+  const touchedStamp = await readStamp();
+  expect(touchedStamp).not.toBe(stamp);
+  expect(await saveScaled()).toBe(true);
+  expect(await readStamp()).not.toBe(touchedStamp);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    bytesBefore: first.bytesBefore,
+    underPressure: false,
+  });
   await save('c', 'room-d');
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
     bytesBefore: first.bytesBefore + 2000,
     underPressure: false,
   });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
-  expect(rawCursor).not.toHaveBeenCalled();
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(1);
+  expect(attachmentIndexCalls(indexCount)).toHaveLength(0);
+  expect(attachmentIndexCalls(indexCursor)).toHaveLength(0);
+  for (const spy of [storeCount, storeCursor, storeKeyCursor]) {
+    const stores = spy.mock.contexts as IDBObjectStore[];
+    expect(stores.filter((blobs) => blobs.name === ATTACHMENTS_STORE)).toHaveLength(0);
+  }
 });
 
 it('breaks down text and attachment bytes and counts only rooms with cached events', async () => {
@@ -938,24 +966,35 @@ it('breaks down text and attachment bytes and counts only rooms with cached even
   expect(await store.readSessionCachedByteBreakdown('unavailable')).toBeNull();
 });
 
-it('seeds a persisted summary once for pre-existing rows and heals count mismatches', async () => {
+it('seeds a legacy summary once and does not carry a stale summary across new writes', async () => {
   await seedRawAttachment('mxc://test/pre-1', 1200);
   await seedRawAttachment('mxc://test/pre-2', 800);
+  const db = (await store.openCacheStore(session))!;
+  const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+  // A legacy summary can have the right count without a witnessed byte total.
+  txn.objectStore(ATTACHMENTS_STORE).put({
+    mxcUri: ATTACHMENT_BYTES_SUMMARY_KEY,
+    totalBytes: 1000,
+    count: 2,
+  });
+  await transactionComplete(txn);
   const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
     bytesBefore: 2000,
     underPressure: false,
   });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(1);
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 2000 });
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 2000 });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(1);
 
-  await seedRawAttachment('mxc://test/pre-3', 500);
-  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 2500 });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(2);
-  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 2500 });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(2);
+  // A mutation that advances the stamp without advancing the summary invalidates it.
+  await seedRawAttachment('mxc://test/pre-3', 500, true);
+  await save('pre-new', 'room-d');
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 4500 });
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(2);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 4500 });
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(2);
 });
 
 it.each(['normal', 'quota error on stamp'] as const)(
@@ -1030,7 +1069,7 @@ it('evicts accurately when adding bytes crosses budget or when the budget is low
     bytesBefore: 4000,
     underPressure: false,
   });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(1);
 
   await save('third', 'room-c');
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
@@ -1039,12 +1078,12 @@ it('evicts accurately when adding bytes crosses budget or when the budget is low
     evictedMxcUris: ['mxc://test/first'],
     underPressure: false,
   });
-  const scansAfterFirstEviction = attachmentKeyCursorCalls(keyCursor).length;
+  const scansAfterFirstEviction = attachmentIndexCalls(keyCursor).length;
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
     bytesBefore: 4000,
     underPressure: false,
   });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(scansAfterFirstEviction);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(scansAfterFirstEviction);
 
   store.__setCacheStoreByteBudgetForTests(3000);
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
@@ -1053,12 +1092,12 @@ it('evicts accurately when adding bytes crosses budget or when the budget is low
     evictedMxcUris: ['mxc://test/second'],
     underPressure: false,
   });
-  const scansAfterSecondEviction = attachmentKeyCursorCalls(keyCursor).length;
+  const scansAfterSecondEviction = attachmentIndexCalls(keyCursor).length;
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
     bytesBefore: 2000,
     underPressure: false,
   });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(scansAfterSecondEviction);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(scansAfterSecondEviction);
 });
 
 it('keeps summary accounting accurate across scaled overwrites, room clears, and redaction prunes', async () => {
@@ -1098,7 +1137,7 @@ it('keeps summary accounting accurate across scaled overwrites, room clears, and
   const afterRedact = await store.runCacheEvictionIfOverBudget(session);
   expect(afterRedact.bytesBefore).toBeLessThan(textOnly + 1000);
   expect(afterRedact.underPressure).toBe(false);
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(0);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(0);
 });
 
 it('returns the scanned total in one cursor walk when seeding the summary hits QuotaExceededError', async () => {
@@ -1118,17 +1157,24 @@ it('returns the scanned total in one cursor walk when seeding the summary hits Q
     bytesBefore: 1500,
     underPressure: false,
   });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
+  expect(attachmentIndexCalls(keyCursor)).toHaveLength(1);
 });
 
-it.each(['sync', 'async'] as const)(
-  'frees room content when clearRoomCachedContent hits %s QuotaExceededError on summary put',
-  async (mode) => {
+it.each([
+  ['sync', 'summary'],
+  ['async', 'summary'],
+  ['sync', 'stamp'],
+  ['async', 'stamp'],
+] as const)(
+  'frees room content when clearRoomCachedContent hits %s QuotaExceededError on %s put',
+  async (mode, metadata) => {
     await saveText('room-a', 1);
     await save('a', 'room-a');
     await save('b', 'room-b');
     await store.runCacheEvictionIfOverBudget(session);
 
+    const metadataKey =
+      metadata === 'summary' ? ATTACHMENT_BYTES_SUMMARY_KEY : ATTACHMENT_BYTES_STAMP_KEY;
     const originalPut = IDBObjectStore.prototype.put;
     const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function failQuota(
       this: IDBObjectStore,
@@ -1136,9 +1182,9 @@ it.each(['sync', 'async'] as const)(
       key
     ) {
       const mxcUri = (value as { mxcUri?: unknown } | null)?.mxcUri;
-      if (this.name === ATTACHMENTS_STORE && mxcUri === ATTACHMENT_BYTES_SUMMARY_KEY) {
+      if (this.name === ATTACHMENTS_STORE && mxcUri === metadataKey) {
         if (mode === 'sync') throw new DOMException('Storage full', 'QuotaExceededError');
-        // Trigger a real async IDBRequest error event on the existing summary key.
+        // Trigger a real async IDBRequest error event on the existing metadata key.
         const req = this.add(value);
         Object.defineProperty(req, 'error', {
           get: () => new DOMException('Storage full', 'QuotaExceededError'),
@@ -1155,11 +1201,28 @@ it.each(['sync', 'async'] as const)(
     expect(await store.loadCachedAttachment(session, 'mxc://test/a')).toBeUndefined();
     expect(await hasText('room-a')).toBe(false);
     expect(await store.loadCachedAttachment(session, 'mxc://test/b')).toBeDefined();
-    // The stale summary was deleted on quota failure, so the next check re-seeds accurately.
+    const db = (await store.openCacheStore(session))!;
+    const readBlobs = () => db.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE);
+    expect(await requestResult<unknown>(readBlobs().get(metadataKey))).toBeUndefined();
     expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
       bytesBefore: 2000,
       underPressure: false,
     });
+    if (metadata === 'stamp') {
+      // The first scan can restore the witness but cannot certify its unwitnessed total.
+      const blobs = readBlobs();
+      const [stamp, summary] = await Promise.all([
+        readAttachmentBytesStamp(blobs),
+        requestResult<CachedAttachmentBytesSummaryRecord | undefined>(
+          blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)
+        ),
+      ]);
+      expect(stamp).toBeTypeOf('string');
+      expect(summary?.stamp).not.toBe(stamp);
+      expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+        bytesBefore: 2000,
+      });
+    }
   }
 );
 
@@ -1202,39 +1265,45 @@ it('commits media eviction when reclaimOptionalMedia hits QuotaExceededError on 
   });
 });
 
-it('self-heals drifted summary bytes when reclaimOptionalMedia runs without evicting', async () => {
-  await save('focused', 'room-focused');
-  await store.runCacheEvictionIfOverBudget(session);
-  const db = await store.openCacheStore(session);
-  if (!db) throw new Error('cache store unavailable');
-  await new Promise<void>((resolve, reject) => {
+it.each(['bytes', 'count'] as const)(
+  'repairs silent %s drift under pressure without evicting',
+  async (drift) => {
+    await save('focused', 'room-focused');
+    if (drift === 'count') await save('removed', 'room-removed');
+    await store.runCacheEvictionIfOverBudget(session);
+    const db = await store.openCacheStore(session);
+    if (!db) throw new Error('cache store unavailable');
     const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
-    txn.objectStore(ATTACHMENTS_STORE).put({
-      mxcUri: ATTACHMENT_BYTES_SUMMARY_KEY,
-      totalBytes: 5000,
-      count: 1,
-    } satisfies CachedAttachmentBytesSummaryRecord);
-    txn.oncomplete = () => resolve();
-    txn.onerror = () => reject(txn.error);
-    txn.onabort = () => reject(txn.error);
-  });
+    const blobs = txn.objectStore(ATTACHMENTS_STORE);
+    // Leave the stamp unchanged so only the authoritative pressure scan can detect drift.
+    if (drift === 'count') blobs.delete('mxc://test/removed');
+    else {
+      const summary = await requestResult<CachedAttachmentBytesSummaryRecord>(
+        blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)
+      );
+      blobs.put({ ...summary, totalBytes: 5000 });
+    }
+    await transactionComplete(txn);
 
-  store.setEvictionProtectedRoomIds(['room-focused']);
-  store.__setCacheStoreByteBudgetForTests(1000);
-  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
-  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
-    evictedMxcUris: [],
-    underPressure: true,
-  });
-  expect(
-    transaction.mock.calls.filter(([, mode]) => mode === 'readwrite').map(([stores]) => stores)
-  ).toEqual([ATTACHMENTS_STORE]);
+    store.setEvictionProtectedRoomIds(['room-focused']);
+    store.__setCacheStoreByteBudgetForTests(1000);
+    const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+    expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+      bytesBefore: drift === 'bytes' ? 5000 : 4000,
+      bytesAfter: 2000,
+      evictedMxcUris: [],
+      underPressure: true,
+    });
+    expect(
+      transaction.mock.calls.filter(([, mode]) => mode === 'readwrite').map(([stores]) => stores)
+    ).toEqual([ATTACHMENTS_STORE]);
 
-  store.__setCacheStoreByteBudgetForTests(3000);
-  const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');
-  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
-    bytesBefore: 2000,
-    underPressure: false,
-  });
-  expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(0);
-});
+    store.__setCacheStoreByteBudgetForTests(3000);
+    const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');
+    expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+      bytesBefore: 2000,
+      underPressure: false,
+    });
+    expect(attachmentIndexCalls(keyCursor)).toHaveLength(0);
+  }
+);

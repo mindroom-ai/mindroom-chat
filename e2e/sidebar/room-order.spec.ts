@@ -452,3 +452,76 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   await expect(row(page, 'Grove', birch)).toBeVisible();
   await expect(row(page, 'Grove', birch).locator('[data-room-activity-time]')).toHaveCount(0);
 });
+
+test('rail Custom order snapshots a focused sub-space and its inheriting descendants only', async ({
+  page,
+}) => {
+  const account = await registerAndLogin('rail-sort');
+  const make = (name: string, space = false) =>
+    createRoom(HOMESERVER, account.accessToken, { name, space });
+  const [[parent, target, nested, overridden], [alder, birch, cedar, dahlia, elm]] =
+    await Promise.all([
+      Promise.all([
+        make('Grove', true),
+        make('Canopy', true),
+        make('Saplings', true),
+        make('Orchard', true),
+      ]),
+      Promise.all([make('Alder'), make('Birch'), make('Cedar'), make('Dahlia'), make('Elm')]),
+    ]);
+  const before = {
+    lists: { home: [elm], [parent]: [elm] },
+    modes: { home: 'manual', [parent]: 'recent', [overridden]: 'name' },
+  };
+  await Promise.all([
+    ...[
+      [parent, target],
+      [target, nested],
+      [target, overridden],
+      [target, alder],
+      [target, birch],
+      [nested, cedar],
+      [nested, dahlia],
+      [overridden, elm],
+    ].map(([space, room]) => addRoomToSpace(HOMESERVER, account.accessToken, space!, room!)),
+    setAccountData(HOMESERVER, account.accessToken, account.userId, 'io.mindroom.spaces', {
+      sidebar: [target],
+    }),
+    setAccountData(
+      HOMESERVER,
+      account.accessToken,
+      account.userId,
+      'io.mindroom.room_order',
+      before
+    ),
+  ]);
+  for (const room of [alder, cedar, birch, dahlia]) {
+    await sendRoomMessage(HOMESERVER, account.accessToken, room, {
+      msgtype: 'm.text',
+      body: 'Activity',
+    });
+  }
+  await signIn(page, account);
+  const shortcut = page.locator(`button[data-id="${target}"]`);
+  await shortcut.click({ button: 'right' });
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: /^Remove from/ })).toHaveCount(0);
+  await menu
+    .getByRole('menuitem', { name: 'Sort rooms Match space (Recent)', exact: true })
+    .click();
+  await expect(
+    menu.getByRole('menuitemradio', { name: 'Match space (Recent)', checked: true })
+  ).toBeVisible();
+  await menu.getByRole('menuitemradio', { name: 'Custom order', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect
+    .poll(() => savedRoomOrder(account))
+    .toEqual({
+      lists: { ...before.lists, [target]: [birch, alder], [nested]: [dahlia, cedar] },
+      modes: { ...before.modes, [target]: 'manual', [nested]: 'inherit' },
+    });
+  await shortcut.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Sort rooms Custom', exact: true }).click();
+  await menu.getByRole('menuitemradio', { name: 'Match space (Recent)', exact: true }).click();
+  await expect.poll(async () => (await savedRoomOrder(account))?.modes?.[target]).toBe('inherit');
+});

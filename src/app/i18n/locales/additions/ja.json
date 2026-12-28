@@ -944,6 +944,7 @@
       "newSubspace": "新しいサブスペース",
       "addExistingSubspace": "既存のサブスペースを追加",
       "addToSpace": "{{name}} に追加",
+      "addToSpaceMenu": "スペースに追加",
       "subspaceOptions": "{{name}} のオプション"
     },
     "calls": {

@@ -5,10 +5,7 @@ import {
   openCacheStore,
 } from './cacheStoreDb';
 import { noteEvictionAttachmentMutation } from './cacheEvictionProof';
-import {
-  adjustAttachmentBytesSummary,
-  writeAttachmentBytesStamp,
-} from './cacheStoreAttachmentBytes';
+import { adjustAttachmentBytesSummary } from './cacheStoreAttachmentBytes';
 import { requestResult } from './cacheStorePages';
 import {
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
@@ -119,13 +116,11 @@ export const putCachedScaledPicture = async (
         lastAccessedAt: now,
       } satisfies CachedAttachmentRecord);
       // Even a same-size replacement can move the record across index pages.
-      if (previous?.byteLength === input.bytes.byteLength) writeAttachmentBytesStamp(blobs);
-      else
-        adjustAttachmentBytesSummary(
-          blobs,
-          input.bytes.byteLength - (previous?.byteLength ?? 0),
-          previous ? 0 : 1
-        );
+      adjustAttachmentBytesSummary(
+        blobs,
+        input.bytes.byteLength - (previous?.byteLength ?? 0),
+        previous ? 0 : 1
+      );
     }
     await done;
     if (owned) noteEvictionAttachmentMutation(db);

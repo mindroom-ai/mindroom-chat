@@ -944,6 +944,7 @@
       "newSubspace": "新建子空间",
       "addExistingSubspace": "添加现有子空间",
       "addToSpace": "添加到 {{name}}",
+      "addToSpaceMenu": "添加到空间",
       "subspaceOptions": "{{name}} 选项"
     },
     "calls": {

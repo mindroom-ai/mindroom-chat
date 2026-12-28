@@ -944,6 +944,7 @@
       "newSubspace": "Sub-space Baru",
       "addExistingSubspace": "Tambahkan Sub-space yang Ada",
       "addToSpace": "Tambahkan ke {{name}}",
+      "addToSpaceMenu": "Tambahkan ke ruang",
       "subspaceOptions": "Opsi {{name}}"
     },
     "calls": {

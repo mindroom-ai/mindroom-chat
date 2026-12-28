@@ -960,6 +960,7 @@
       "newSubspace": "নতুন সাব-স্পেস",
       "addExistingSubspace": "বিদ্যমান সাব-স্পেস যোগ করুন",
       "addToSpace": "{{name}}-এ যোগ করুন",
+      "addToSpaceMenu": "স্পেসে যোগ করুন",
       "subspaceOptions": "{{name}}-এর বিকল্প"
     },
     "calls": {

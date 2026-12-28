@@ -128,7 +128,6 @@ export function HomeUnspacedRoomsSection({
             hasSavedOrder={roomOrder.hasSavedOrder}
             onModeChange={roomOrder.setMode}
             onClose={closeSortMenu}
-            collapsible={false}
           />
         </SectionMenuPopOut>
       )}

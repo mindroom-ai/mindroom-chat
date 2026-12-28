@@ -49,19 +49,19 @@ const LANDSCAPE_PHONE: BrowserContextOptions = {
 const HOLD_MS = 700;
 /** The entries of a space's menu for its creator, who may add rooms/sub-spaces and invite. */
 const ENTRIES = [
-  'New Room',
-  'Add Existing Room',
-  'New Sub-space',
-  'Add Existing Sub-space',
   'Mark as Read',
   'Space overview',
+  'Add to space',
   'Invite',
   'Copy Link',
-  'Space Settings',
-  'Unpin',
   'Open space to Resume where I left off',
+  'Sort rooms A to Z',
+  'Show activity times',
+  'Unpin from Sidebar',
+  'Space Settings',
   'Leave Space',
 ];
+const ADD_ENTRIES = ['New Room', 'Add Existing Room', 'New Sub-space', 'Add Existing Sub-space'];
 
 test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
@@ -102,23 +102,29 @@ const tab = (page: Page, spaceId: string) => rail(page).locator(`button[data-id=
 /** The open space menu: the menu that offers Space Settings. */
 const spaceMenu = (page: Page) => page.getByRole('menu').filter({ hasText: 'Space Settings' });
 
-const menuEntries = (menu: Locator) =>
-  menu.evaluate((element) =>
-    Array.from(element.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-      .filter((row) => row.closest('[role="menu"]') === element)
-      .map((row) =>
-        (
-          row
-            .getAttribute('aria-labelledby')
-            ?.split(' ')
-            .map((id) => document.getElementById(id)?.textContent)
-            .join(' ') ??
-          row.textContent ??
-          ''
+const menuEntries = (menu: Locator, includeSwitches = false) =>
+  menu.evaluate(
+    (element, includeSwitches) =>
+      Array.from(
+        element.querySelectorAll<HTMLElement>(
+          includeSwitches ? '[role="menuitem"], [role="menuitemcheckbox"]' : '[role="menuitem"]'
         )
-          .replace(/\s+/g, ' ')
-          .trim()
       )
+        .filter((row) => row.closest('[role="menu"]') === element)
+        .map((row) =>
+          (
+            row
+              .getAttribute('aria-labelledby')
+              ?.split(' ')
+              .map((id) => document.getElementById(id)?.textContent)
+              .join(' ') ??
+            row.textContent ??
+            ''
+          )
+            .replace(/\s+/g, ' ')
+            .trim()
+        ),
+    includeSwitches
   );
 
 const save = async (page: Page, name: string) => {
@@ -184,7 +190,9 @@ const checkLongPress = async (page: Page, target: RailButton, tag: string) => {
   await page.waitForTimeout(300);
   await save(page, `${tag}-${target.name}-long-press`);
   await expect(menu, `${where}: a long press opens the menu`).toBeVisible();
-  expect(await menuEntries(menu), `${where}: the menu's entries`).toEqual(entries);
+  expect(await menuEntries(menu, target.name === 'space'), `${where}: the menu's entries`).toEqual(
+    entries
+  );
   expect(press.liftAllowed, `${where}: the lift after the menu opens does not click`).toBe(false);
   expect(page.url(), `${where}: the long press opens nothing`).toBe(url);
   expect(await railOrder(page), `${where}: nothing moved`).toEqual(before);
@@ -200,6 +208,11 @@ const checkLongPress = async (page: Page, target: RailButton, tag: string) => {
   const open = await look(button);
   expect(open.slide, `${where}: the button looks pressed (slide)`).not.toBe(rest.slide);
   expect(open.indicator, `${where}: the button looks pressed (indicator)`).not.toBe(rest.indicator);
+  if (target.name === 'space') {
+    await menu.getByRole('menuitem', { name: 'Add to space', exact: true }).tap();
+    const add = menu.getByRole('group', { name: 'Add to space' });
+    await expect(add.getByRole('menuitem')).toHaveText(ADD_ENTRIES);
+  }
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect.poll(() => look(button), `${where}: the button rests again`).toEqual(rest);
@@ -399,7 +412,7 @@ test('on a landscape phone the editable rail menu stays in the viewport and Leav
 
     const menu = spaceMenu(page);
     await expect(menu, 'landscape rail menu opens on long press').toBeVisible();
-    expect(await menuEntries(menu)).toEqual(ENTRIES);
+    expect(await menuEntries(menu, true)).toEqual(ENTRIES);
 
     const viewportHeight = LANDSCAPE_PHONE.viewport!.height;
     const menuBox = (await menu.boundingBox())!;
