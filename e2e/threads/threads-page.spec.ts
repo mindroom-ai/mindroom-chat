@@ -31,6 +31,7 @@ const PASSWORD = 'all-threads-e2e-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SPACE = 'Paper Workshop';
 const SKETCH_ROOM = 'Sketch Pad';
+const SKETCH_TOPIC = 'A place to try paper patterns.';
 const CUTTING_ROOM = 'Cutting Table for the Weekend Folded Paper and Envelope Exhibit';
 const SKETCH = 'Draw lantern patterns';
 const CUTTING = 'Cut folded paper stars';
@@ -44,6 +45,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const overview = (page: Page) => page.getByRole('main').locator('[data-room-thread-overview]');
 const list = (page: Page) => page.getByRole('main').locator('[data-space-threads-list]');
+const sketchHeading = (page: Page) =>
+  page.getByRole('main').getByRole('heading', { name: SKETCH_ROOM, level: 1, exact: true });
+const sketchRoomLink = (page: Page) => sketchHeading(page).getByRole('link', { name: SKETCH_ROOM });
 const filtersPopover = (page: Page) => overview(page).locator('[data-filters-popover]');
 const chips = (page: Page) => filtersPopover(page).locator('[data-active-filter-chips]');
 const filtersButton = (page: Page) => overview(page).locator('[data-filters-button]');
@@ -126,6 +130,7 @@ test.beforeAll(async () => {
   const subspaceId = await createPrivateSpace(HOMESERVER, token, { name: 'Pattern Studio' });
   const sketch = await createThreadFixture(HOMESERVER, token, {
     name: SKETCH_ROOM,
+    topic: SKETCH_TOPIC,
     rootBody: SKETCH,
     replyBody: 'Use the round stencil.',
   });
@@ -254,6 +259,24 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   await list(page).getByText(SKETCH, { exact: true }).click();
   const banner = page.locator('[data-thread-context-banner="true"]');
   await expect(banner).toBeVisible({ timeout: 20_000 });
+  const threadUrl = page.url();
+  const threadRoomPath = new URL(threadUrl).pathname;
+  const roomLink = sketchRoomLink(page);
+  await expect(roomLink).toHaveAttribute('href', threadRoomPath);
+  const topic = page.getByRole('button', { name: SKETCH_TOPIC, exact: true });
+  await topic.click();
+  await expect(page.getByRole('dialog', { name: SKETCH_ROOM, exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(topic).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(roomLink).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(threadRoomPath);
+  await expect(banner).toBeHidden();
+  await expect(sketchHeading(page)).toBeVisible();
+  await expect(roomLink).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(threadUrl);
   await banner.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(/\/threads\/$/);
   await expectThreads(page, TITLES);
@@ -505,6 +528,12 @@ test.describe('on phones', () => {
     const card = list(page).getByText(SKETCH, { exact: true });
     await card.tap();
     const banner = page.locator('[data-thread-context-banner="true"]');
+    await expect(banner).toBeVisible();
+    const threadUrl = page.url();
+    await sketchRoomLink(page).tap();
+    await expect(page).toHaveURL(new URL(threadUrl).pathname);
+    await page.goBack();
+    await expect(page).toHaveURL(threadUrl);
     await banner.getByRole('button', { name: 'Back', exact: true }).tap();
     await expect(page).toHaveURL(/\/threads$/);
     await expect(card).toBeVisible();
