@@ -480,11 +480,12 @@ export const markThreadAsRead = async (
   const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
   const tail = thread && !shown ? wholeThreadTail(room, thread, sdkTail) : undefined;
   const known = newer(tail?.target, isConfirmed(seen) ? seen : undefined);
+  const shownTarget = shown ? reachedReply(shown, thread, room) : undefined;
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const fetched = !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
   const target = shown
-    ? reachedReply(shown, thread, room)
+    ? shownTarget
     : (known ??
       fetched?.target ??
       room
