@@ -104,6 +104,10 @@ export class MindroomTransport {
     return this.matrix?.hasPeer === true;
   }
 
+  get matrixPeerEpoch() {
+    return this.matrix?.peerEpoch;
+  }
+
   /** Shared by direct and hybrid routes for the same Matrix client and origin. */
   get directSessionIdentity(): object | undefined {
     return this.direct;

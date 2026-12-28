@@ -80,6 +80,14 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     return this.cachedPeer !== undefined;
   }
 
+  get peerEpoch() {
+    const peer = this.cachedPeer;
+    const room = this.mx.getRoom(this.target.roomId);
+    if (peer && room?.getMember(peer.runtime.userId)?.membership === 'join')
+      return peer.hello.epoch;
+    return undefined;
+  }
+
   private get cachedPeer() {
     const peer = this.peer;
     return peer && !refusedHttpEpochs(this.mx).has(peer.hello.epoch) ? peer : undefined;

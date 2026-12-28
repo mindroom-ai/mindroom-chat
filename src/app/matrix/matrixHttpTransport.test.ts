@@ -769,8 +769,10 @@ it.each(['left the room', 'rotated its key without answering hello'])(
     const t = setup();
     await t.carrier.send(getPath);
     const left = change === 'left the room';
-    if (left) t.members.delete(agent);
-    else {
+    if (left) {
+      t.members.delete(agent);
+      expect(t.carrier.peerEpoch).toBeUndefined();
+    } else {
       t.rotate();
       t.onHello.mockImplementation(() => undefined);
     }

@@ -118,7 +118,7 @@ function app(
 ) {
   if (matrixRoutes)
     vi.mocked(usePersonalCodexTransports).mockReturnValue({
-      matrixGroups: matrixRoutes.map((route) => [route]),
+      matrixGroups: matrixRoutes.map((route) => [route.key, [route]]),
       directRoutes,
       discoveryPending: false,
     });
@@ -253,7 +253,7 @@ it('shows the missing server by its pinned identity without reading the remainin
   view.open();
   await screen.findByRole('article', { name: 'fictional-work' });
   vi.mocked(usePersonalCodexTransports).mockReturnValue({
-    matrixGroups: [[other.server]],
+    matrixGroups: [[other.server.key, [other.server]]],
     directRoutes: [],
     discoveryPending: false,
   });
@@ -341,7 +341,7 @@ it('pins the chosen server and drops late results after changing route and clien
   expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
   const newIdentity = route('two.test', { available: false });
   vi.mocked(usePersonalCodexTransports).mockReturnValue({
-    matrixGroups: [[newIdentity.server]],
+    matrixGroups: [[newIdentity.server.key, [newIdentity.server]]],
     directRoutes: [],
     discoveryPending: false,
   });
@@ -415,7 +415,10 @@ it('keeps the same Matrix agent selected when its representative room changes', 
   );
 
   vi.mocked(usePersonalCodexTransports).mockReturnValue({
-    matrixGroups: [[other.server], [replacement.server]],
+    matrixGroups: [
+      [other.server.key, [other.server]],
+      [replacement.server.key, [replacement.server]],
+    ],
     directRoutes: [],
     discoveryPending: false,
   });

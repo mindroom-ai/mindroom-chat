@@ -6,11 +6,12 @@ import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from './agentServer';
+import { PersonalCodexAvailability } from './PersonalCodexAvailability';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { directMindroomTransport, MindroomTransport, mindroomTransport } from './mindroomTransport';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
-import { matrixPeerKey, type MindroomRequestInit } from '../lib/mindroomHttp';
+import { matrixPeerKey, responseTargetKeys, type MindroomRequestInit } from '../lib/mindroomHttp';
 import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { P4_RESPONSE } from '../matrix/matrixHttp.testFixtures';
@@ -548,6 +549,61 @@ it('discovers the foreground room over Matrix without waiting for direct HTTP', 
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
 });
 
+it('refreshes one roster and Codex capability for ten bound rooms and three DMs', async () => {
+  const mx = client();
+  for (let i = 0; i < 10; i += 1) {
+    const room = addRoom(mx, `room-${i}`, agent);
+    addPeers(room, `@mindroom_extra${i}:example.org`);
+    bindRouter(room, agent);
+  }
+  for (let i = 0; i < 3; i += 1) {
+    const dmAgent = `@mindroom_extra${i}:example.org`;
+    bindRouter(addRoom(mx, `dm-${i}`, dmAgent), dmAgent);
+  }
+  const second = addRoom(mx, 'second', OTHER_AGENT);
+  bindRouter(second, OTHER_AGENT);
+  const codex = '/api/client/codex-usage/available';
+  const requests = vi.fn<(path: string, epoch: string) => void>();
+  vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockImplementation(async function (
+    this: MatrixHttpCarrier,
+    path
+  ) {
+    const { roomId } = Reflect.get(this, 'target') as { roomId: string };
+    const epoch = roomId === second.roomId ? 'second' : 'first';
+    const userId = mx
+      .getRoom(roomId)!
+      .getJoinedMembers()
+      .find((m) => m.userId !== VIEWER)!.userId;
+    Object.assign(this, { peer: { hello: { epoch }, runtime: { userId } } });
+    requests(path, epoch);
+    const response = Response.json(
+      path === codex ? { available: true } : epoch === 'first' ? { agents: [] } : agents()
+    );
+    responseTargetKeys.set(response, matrixPeerKey(roomId, userId));
+    return response;
+  });
+  const Wrapper = wrapperFor(mx);
+  render(
+    <Wrapper>
+      <PersonalCodexAvailability>
+        <DiscoverableMindroomAgentsFeature />
+      </PersonalCodexAvailability>
+    </Wrapper>
+  );
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(10));
+  await act(async () => {});
+  requests.mockClear();
+  await act(async () => queryClient.refetchQueries({ type: 'active' }));
+  expect(requests.mock.calls.sort()).toEqual(
+    [
+      [PATH, 'first'],
+      [PATH, 'second'],
+      [codex, 'first'],
+      [codex, 'second'],
+    ].sort()
+  );
+});
+
 it('tries distinct peer sets sharing a bound router when the older room fails', async () => {
   const mx = client();
   const room = addRoom(mx, 'current', agent);
@@ -605,7 +661,7 @@ it('publishes a reachable sibling roster to Invite after the shell carrier fails
   }
 });
 
-it('promotes the Invite room when an equivalent older room has an empty roster', async () => {
+it('promotes the Invite room then revokes a removed agent on the next installation refresh', async () => {
   const mx = client();
   const older = addRoom(mx, 'older', agent);
   const opened = addRoom(mx, 'opened', agent);
@@ -643,6 +699,10 @@ it('promotes the Invite room when an equivalent older room has an empty roster',
 
     view.rerender(tree(false));
     expect(isTrustedMindroomAgent(HELPER, VIEWER, opened)).toBe(true);
+    matrixSend.mockImplementation(async () => Response.json({ agents: [] }));
+    await act(async () => queryClient.refetchQueries({ type: 'active' }));
+    await waitFor(() => expect(isTrustedMindroomAgent(HELPER, VIEWER, opened)).toBe(false));
+    expect(matrixSend).toHaveBeenCalledTimes(3);
   } finally {
     stopTrust();
   }

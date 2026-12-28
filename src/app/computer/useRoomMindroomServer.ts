@@ -198,11 +198,34 @@ export const matrixInstallation = (
   routeKey: string
 ) => {
   const router = room && roomBoundRoster(room)?.boundUserId;
+  const anchored = !!router && isMindroomAgentUserIdForViewer(router, mx.getUserId());
   const peers = room ? joinedModelCandidates(mx, room) : [];
   const key = peers.length ? peers.sort().join('\0') : routeKey;
-  return isMindroomAgentUserIdForViewer(router, mx.getUserId())
-    ? { key: `bound:${router}\0${key}`, anchored: true }
-    : { key, anchored: false };
+  return {
+    key: anchored ? `bound:${router}\0${peers.includes(router) ? '' : key}` : key,
+    anchored,
+  };
+};
+
+export const MAX_INSTALLATION_ROOMS = 3;
+
+/** Epochs identify deployments for these account-wide reads, never room request authority. */
+export const mergeMatrixInstallations = (groups: ReadonlyMap<string, MindroomTransport[]>) => {
+  const owners = new Map<string, string>();
+  const merged = new Map<string, MindroomTransport[]>();
+  for (const [key, routes] of groups) {
+    const firstEpoch = routes.find((route) => route.matrixPeerEpoch)?.matrixPeerEpoch;
+    for (const route of routes) {
+      const epoch = route.matrixPeerEpoch ?? firstEpoch;
+      const groupKey =
+        (epoch && owners.get(epoch)) ?? (epoch === firstEpoch ? key : `${key}\0epoch:${epoch}`);
+      if (epoch) owners.set(epoch, groupKey);
+      const group = merged.get(groupKey);
+      if (group) group.push(route);
+      else merged.set(groupKey, [route]);
+    }
+  }
+  return merged;
 };
 
 /** A cheap picker hint from cached room state, not a transport or audience check. */

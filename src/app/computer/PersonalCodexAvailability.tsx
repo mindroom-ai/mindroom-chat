@@ -20,6 +20,7 @@ import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeC
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PersonalCodexUsageAvailable } from '../usage/personalCodexUsageAvailable';
 import type { MindroomTransport } from './mindroomTransport';
+import { MAX_INSTALLATION_ROOMS } from './useRoomMindroomServer';
 import { usePersonalCodexTransports } from './useAccountMindroomTransports';
 
 export type PersonalCodexServer = { route: MindroomTransport; targetKey: string; label: string };
@@ -40,17 +41,15 @@ function probeOptions(
   mx: MatrixClient,
   scope: number,
   routes: readonly MindroomTransport[],
-  carrier: MindroomCarrierKind
+  carrier: MindroomCarrierKind,
+  installationKey = routes[0]?.directOrigin
 ) {
   return queryOptions({
-    queryKey: [
-      ...capabilityKey(scope),
-      carrier,
-      carrier === 'direct' ? routes[0]?.directOrigin : routes.map(({ key }) => key).sort(),
-    ],
+    queryKey: [...capabilityKey(scope), carrier, installationKey],
     queryFn: async ({ signal }) => {
       // A failed room doesn't rule out peers in its sibling rooms. Stop at the first answer.
-      for (const [index, route] of routes.entries()) {
+      const candidates = routes.slice(0, MAX_INSTALLATION_ROOMS);
+      for (const [index, route] of candidates.entries()) {
         try {
           return await route.withResponse(
             '/api/client/codex-usage/available',
@@ -69,7 +68,8 @@ function probeOptions(
             () => !isClientDeactivated(mx)
           );
         } catch (error) {
-          if (signal.aborted || isClientDeactivated(mx) || index === routes.length - 1) throw error;
+          if (signal.aborted || isClientDeactivated(mx) || index === candidates.length - 1)
+            throw error;
         }
       }
       return null;
@@ -78,7 +78,7 @@ function probeOptions(
     // The backend can add or remove support on reload. Only capabilities tick while focused.
     refetchInterval: CAPABILITY_RECHECK_MS,
     gcTime: 0,
-    retry: carrier === 'matrix' ? 1 : false,
+    retry: false,
   });
 }
 
@@ -107,12 +107,14 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
       ? []
       : [
           ...directRoutes.map((route) => probeOptions(mx, scope, [route], 'direct')),
-          ...matrixGroups.map((routes) => probeOptions(mx, scope, routes, 'matrix')),
+          ...matrixGroups.map(([key, routes]) => probeOptions(mx, scope, routes, 'matrix', key)),
         ],
   });
   const servers = new Map<string, PersonalCodexServer>();
+  const currentRoutes = new Set([...directRoutes, ...matrixGroups.flatMap(([, routes]) => routes)]);
   for (const { data } of probes)
-    if (data && !servers.has(data.label)) servers.set(data.label, data);
+    if (data && currentRoutes.has(data.route) && !servers.has(data.label))
+      servers.set(data.label, data);
   return (
     <Availability
       value={{

@@ -2,7 +2,11 @@ import { useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { isLoopbackOrigin } from './agentServer';
 import { useComputerApiUrls } from './useComputerApiUrl';
-import { matrixInstallation, useRoomMindroomServerMap } from './useRoomMindroomServer';
+import {
+  matrixInstallation,
+  mergeMatrixInstallations,
+  useRoomMindroomServerMap,
+} from './useRoomMindroomServer';
 import {
   directMindroomTransport,
   isDirectOriginEligible,
@@ -34,7 +38,8 @@ function useAccountRoutes(enabled: boolean, personal = false) {
     .filter(([, route]) => route.hasMatrix)
     .sort(
       ([a, routeA], [b, routeB]) =>
-        Number(routeB.hasMatrixPeer) - Number(routeA.hasMatrixPeer) || (a < b ? -1 : a > b ? 1 : 0)
+        (personal ? 0 : Number(routeB.hasMatrixPeer) - Number(routeA.hasMatrixPeer)) ||
+        (a < b ? -1 : a > b ? 1 : 0)
     );
   const origins = [...new Set((discovered ? urls : urls.slice(0, 1)).filter(eligible))].sort(
     (a, b) => originTier(a) - originTier(b) || (a < b ? -1 : a > b ? 1 : 0)
@@ -76,5 +81,12 @@ export function usePersonalCodexTransports(enabled: boolean) {
     if (siblings) siblings.push(route);
     else groups.set(key, [route]);
   }
-  return { directRoutes, matrixGroups: [...groups.values()], discoveryPending };
+  const matrixGroups = [...mergeMatrixInstallations(groups)].map(
+    ([key, routes]) =>
+      [
+        JSON.stringify([key, groups.get(key)?.map((route) => route.key)]),
+        routes.sort((a, b) => Number(b.hasMatrixPeer) - Number(a.hasMatrixPeer)),
+      ] as const
+  );
+  return { directRoutes, matrixGroups, discoveryPending };
 }
