@@ -143,7 +143,7 @@ it('uses only translations still referenced by the app', () => {
   })
     .map((path) => readFileSync(new URL(path, root), 'utf8'))
     .join('\n');
-  const used = (text: string) => new RegExp(`['"\`]${text}['"\`]`).test(source);
+  const used = (text: string) => ["'", '"', '`'].some((q) => source.includes(q + text + q));
   for (const key of exportedKeys) {
     // The tour, shortcut and thread-state registries build these keys.
     if (/^(tour\.steps|shortcuts|thread\.status)\./.test(key)) continue;
@@ -151,7 +151,7 @@ it('uses only translations still referenced by the app', () => {
     const segments = key.split('.');
     const prefixed = segments.some((_, i) => i > 1 && used(segments.slice(0, i).join('.')));
     expect(
-      used(key) || (prefixed && used(`\\$\\{\\w+\\}\\.${segments.at(-1)}`)),
+      used(key) || (prefixed && new RegExp(`\`\\$\\{\\w+\\}\\.${segments.at(-1)}\``).test(source)),
       `Guide translation ${key} is no longer used in app code`
     ).toBe(true);
   }
