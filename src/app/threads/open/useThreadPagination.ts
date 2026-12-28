@@ -118,22 +118,20 @@ export const useThreadPagination = (
             paginatedWindow = live;
             pageStart = linked[0]!;
             // Accepted SDK work remains durable even if navigation changed ownership.
+            const events = getThreadTimelineEvents(thread);
             persistThreadEventCache(
               lease.threadId,
-              getThreadTimelineEvents(thread),
+              events,
               thread.rootEvent,
               readSdkBackwardToken(thread, pageStart, true)
             );
             if (!stillCurrent()) return false;
-            const serverAnchor = getEarliestLoadedReplyAnchor(
-              getThreadTimelineEvents(thread),
-              lease.threadId
-            );
+            const serverAnchor = getEarliestLoadedReplyAnchor(events, lease.threadId);
             reachedLoadedHistory =
               !!renderedAnchor &&
               !!serverAnchor &&
-              (serverAnchor.eventId === renderedAnchor.eventId ||
-                serverAnchor.ts < renderedAnchor.ts);
+              (serverAnchor.ts < renderedAnchor.ts ||
+                events.some((event) => event.getId() === renderedAnchor.eventId));
             if (
               singlePage ||
               !renderedAnchor ||

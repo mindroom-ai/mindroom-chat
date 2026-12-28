@@ -175,23 +175,23 @@ export const getRoomUnreadAction = (
   ignoredRootIds?: ReadonlySet<string>
 ): RoomToUnreadAction => toUnreadAction(mx, room, [], ignoredRootIds);
 
-/** Undefined except during a send; true only if that receipt reaches the end of its context. */
-let sendingOwnReceipt: boolean | undefined;
-export const isSendingReceipt = () => sendingOwnReceipt !== undefined;
+/** Set while this client sends a read receipt; see `sendOwnReceipt`. */
+let sendingOwnReceipt = false;
 
 /**
- * The SDK adds a send's local echo while `send` runs, and that echo lowers the counts
+ * Runs `send` for this client's receipt at the end of its context. Do not use this for a partial
+ * read. The SDK adds the receipt's local echo while `send` runs, and that echo lowers the counts
  * (`computeUnreadInfo`): it is ahead of the server. The user's other receipts are
  * not. One from a sync comes after that sync's counts, which already include it, and the SDK
  * also makes up a receipt for each message of the user's that it loads, though messages after it
  * may still be unread.
  */
-export const sendOwnReceipt = <T>(send: () => T, reachesTail = true): T => {
-  sendingOwnReceipt = reachesTail;
+export const sendOwnReceipt = <T>(send: () => T): T => {
+  sendingOwnReceipt = true;
   try {
     return send();
   } finally {
-    sendingOwnReceipt = undefined;
+    sendingOwnReceipt = false;
   }
 };
 

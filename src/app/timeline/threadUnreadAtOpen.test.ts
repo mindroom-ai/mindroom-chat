@@ -1,20 +1,17 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import {
-  ClientEvent,
   createClient,
   MatrixEvent,
+  ReceiptType,
   RelationType,
   Room,
   RoomEvent,
-  SyncState,
 } from 'matrix-js-sdk';
 import { assert, expect, it, onTestFinished, vi } from 'vitest';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
-import { onServerSyncApplied } from '../matrix/client/serverSyncApplied';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
-import { markThreadAsRead } from '../notifications/readReceipts';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
@@ -57,19 +54,23 @@ type Rows = { rows: MatrixEvent[]; hasOlder: boolean; revision: string; hasTail?
 const fixture = (withThread = true) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
   const room = new Room(roomId, client, viewer);
-  client.store.storeRoom(room);
   client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
   onTestFinished(keepUnthreadedReceiptEvents(client));
   const thread = withThread
     ? room.createThread(rootId, message(rootId, 1, { 'm.relates_to': undefined }), [], false)
     : null;
-  const read = (eventId: string, ts: number, scope: string | null = rootId) =>
+  const read = (
+    eventId: string,
+    ts: number,
+    scope: string | null = rootId,
+    type = ReceiptType.Read
+  ) =>
     room.addReceipt(
       new MatrixEvent({
         type: 'm.receipt',
         room_id: roomId,
         content: {
-          [eventId]: { 'm.read': { [viewer]: { ts, thread_id: scope ?? undefined } } },
+          [eventId]: { [type]: { [viewer]: { ts, thread_id: scope ?? undefined } } },
         },
       })
     );
@@ -175,7 +176,7 @@ it('sends Jump to the newly covered divider after a page, without rereading the 
   expect(result.current.jump.shown).toBe(true);
 
   const jumping = result.current.jump.jump();
-  read('$latest', 50, null);
+  read('$latest', Date.now(), null);
   const loaded = { ...bareVisit, rows: [readAtOpen, first, latest], revision: '2' };
   rerender(loaded);
   await act(async () => {
@@ -203,7 +204,7 @@ it.each(['threaded', 'unthreaded'] as const)(
     const { result, rerender } = render([latest]);
     expect(result.current?.candidateId).toBeUndefined();
 
-    read(latest.getId()!, 60, scope === 'threaded' ? rootId : null);
+    read(latest.getId()!, Date.now(), scope === 'threaded' ? rootId : null);
     rerender({ rows: [first, latest], hasOlder: true, revision: '1' });
     expect(result.current?.candidateId).toBeUndefined();
     expect(thread?.findEventById(cached.getId()!)).toBeUndefined();
@@ -222,71 +223,53 @@ it('resolves a captured receipt on the finish bundled in a cache-only older repl
   read(edit.getId()!, 40);
   const { result, rerender } = render([first, latest]);
   expect(result.current?.candidateId).toBeUndefined();
-  read('$latest', 41);
+  read('$latest', Date.now());
   rerender({ rows: [cached, first, latest], hasOlder: true, revision: '1' });
   expect(result.current?.candidateId).toBe('$first-unread');
 });
 
-it.each([
-  [SyncState.Prepared, 80],
-  [SyncState.Reconnecting, 32],
-] as const)(
-  'accepts the first server receipt across clock skew, not a same-visit read (%s)',
-  async (entry, serverReceiptTs) => {
-    const { client, room, read, render } = fixture();
-    const state = vi.spyOn(client, 'getSyncState').mockReturnValue(entry);
-    const syncData = { fromCache: entry === SyncState.Prepared };
-    const data = vi.spyOn(client, 'getSyncStateData').mockReturnValue(syncData);
-    const now = vi.spyOn(Date, 'now').mockReturnValue(50);
-    const send = vi.spyOn(client.http, 'authedRequest').mockResolvedValue({});
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
+it.each([rootId, null])(
+  'reconciles only pre-entry reads throughout the visit (scope: %s)',
+  (scope) => {
+    const { room, thread, read, render } = fixture();
+    const openedAt = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(openedAt);
+    onTestFinished(() => now.mockRestore());
     const rows = [
-      message('$saved', 10),
-      message('$before-open', 20),
-      message('$first-unread', 30),
-      message('$latest', 40),
+      message('$saved', openedAt - 1000),
+      message('$before-open', openedAt - 900),
+      message('$other-device', openedAt - 800),
+      message('$first-unread', openedAt - 700),
+      message('$latest', openedAt - 600),
     ];
-    read('$saved', 15);
-    const receiptListeners = room.listenerCount(RoomEvent.Receipt);
-    const { result } = render(rows, false);
+    const latest = rows.at(-1)!;
+    latest.setThreadId(rootId);
+    read('$saved', openedAt - 500, scope);
+    assert(thread);
+    vi.spyOn(thread, 'events', 'get').mockReturnValue(rows);
+    const listeners = room.listenerCount(RoomEvent.Receipt);
+    const { result, unmount } = render(rows, false);
+    expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners + 1);
     expect(result.current?.candidateId).toBe('$before-open');
 
-    await act(async () => {
-      now.mockReturnValue(60);
-      // At Latest, the app sends before the first live response has been applied.
-      await markThreadAsRead(client, roomId, rootId, false, undefined, rows);
-      expect(
-        send.mock.calls.some(([, path]) => decodeURIComponent(path).endsWith('/$latest'))
-      ).toBe(true);
-      read('$before-open', serverReceiptTs);
-      read('$latest', serverReceiptTs + 1);
-      state.mockReturnValue(SyncState.Prepared);
-      data.mockReturnValue({ fromCache: false });
-      client.emit(ClientEvent.Sync, SyncState.Prepared, entry, { fromCache: false });
-    });
+    // This device reads the tail, but its server echo can look older than the visit.
+    now.mockReturnValue(openedAt + 300);
+    act(() => room.addLocalEchoReceipt(viewer, latest, ReceiptType.Read, scope === null));
+    act(() => read('$latest', openedAt - 50, scope));
+    expect(result.current?.candidateId).toBe('$before-open');
+
+    // Receipts delayed until after entry still count, including another type in a later batch.
+    act(() => read('$before-open', openedAt - 250, scope));
+    expect(result.current?.candidateId).toBe('$other-device');
+    act(() => read('$other-device', openedAt - 200, scope, ReceiptType.ReadPrivate));
     expect(result.current?.candidateId).toBe('$first-unread');
-    expect(room.listenerCount(RoomEvent.Receipt)).toBe(receiptListeners);
+    act(() => read('$first-unread', openedAt + 100, scope));
+    expect(result.current?.candidateId).toBe('$first-unread');
+
+    unmount();
+    expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners);
   }
 );
-
-it('does not reconcile startup receipts for a visit opened after losing the connection', () => {
-  const { client, room, read, render } = fixture();
-  onServerSyncApplied(client);
-  client.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: false });
-  const state = vi.spyOn(client, 'getSyncState').mockReturnValue(SyncState.Reconnecting);
-  onTestFinished(() => state.mockRestore());
-  read('$saved', 15);
-  const receiptListeners = room.listenerCount(RoomEvent.Receipt);
-  const { result } = render([message('$saved', 10), message('$first-unread', 20)], false);
-  expect(room.listenerCount(RoomEvent.Receipt)).toBe(receiptListeners);
-  act(() => {
-    read('$first-unread', 25);
-    client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
-  });
-  expect(result.current?.candidateId).toBe('$first-unread');
-});
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
   const { read, render } = fixture();

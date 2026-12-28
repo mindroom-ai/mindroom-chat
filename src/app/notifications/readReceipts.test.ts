@@ -475,7 +475,7 @@ describe('markRoomAndThreadsAsRead', () => {
         ReceiptType.Read,
         true
       );
-      expect(sendOwnReceipt).toHaveBeenCalledExactlyOnceWith(expect.any(Function), found);
+      expect(sendOwnReceipt).toHaveBeenCalledTimes(found ? 1 : 0);
     }
   );
 
@@ -561,7 +561,7 @@ describe('markRoomAndThreadsAsRead', () => {
     await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
 
     expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(latest, ReceiptType.Read, true);
-    expect(sendOwnReceipt).toHaveBeenCalledExactlyOnceWith(expect.any(Function), false);
+    expect(sendOwnReceipt).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

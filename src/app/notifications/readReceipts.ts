@@ -285,8 +285,7 @@ const sendThreadReceipt = async (
   rootId: string,
   event: MatrixEvent,
   hideActivity: boolean,
-  parent: MatrixEvent | undefined,
-  reachesTail: boolean
+  parent?: MatrixEvent
 ) => {
   if (isClientClosed(mx)) return;
   const type = receiptTypeFor(hideActivity);
@@ -308,11 +307,7 @@ const sendThreadReceipt = async (
   const eventId = event.getId() ?? '';
   setThreadReceiptFailed(mx, room, eventId, false);
   try {
-    await sendOwnReceipt(
-      () =>
-        mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId }),
-      reachesTail
-    );
+    await mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
   } catch (error) {
     setThreadReceiptFailed(mx, room, eventId, true);
     throw error;
@@ -395,16 +390,10 @@ export const markThreadFinishAsRead = async (
     undefined;
   if (threadReceiptReads(thread.room, thread, userId, finish, parent)) return;
 
+  const sendFinish = () =>
+    sendThreadReceipt(mx, thread.room, thread.id, finish, hideActivity, parent);
   await send(
-    sendThreadReceipt(
-      mx,
-      thread.room,
-      thread.id,
-      finish,
-      hideActivity,
-      parent,
-      receiptReachesKnownTail(thread, finish, loadedTail)
-    )
+    receiptReachesKnownTail(thread, finish, loadedTail) ? sendOwnReceipt(sendFinish) : sendFinish()
   );
 };
 
@@ -512,12 +501,13 @@ export const markThreadAsRead = async (
     (target === tail?.target ? tail.parent : undefined) ??
     sdkTail;
   if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) return;
+  const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
   const liveTail = !shown && current ? wholeThreadTail(room, current).target : undefined;
   const reachesTail = shown
     ? !current || receiptReachesKnownTail(current, target, shown)
     : !liveTail || liveTail.getTs() <= target.getTs();
-  await send(sendThreadReceipt(mx, room, rootId, target, hideActivity, parent, reachesTail));
+  await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
 };
 
 const readShownThreadReplies = async (
@@ -545,7 +535,9 @@ const readShownThreadReplies = async (
           : seen;
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
-      await send(sendThreadReceipt(mx, room, rootId, target, hideActivity, parent, true));
+      await send(
+        sendOwnReceipt(() => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent))
+      );
     })
   );
 };
@@ -657,11 +649,10 @@ export const markRoomAndThreadsAsRead = async (
   // A live event can arrive during the lookup. The server head wins a tie with a local event.
   const target = newer(latestLocal, remote?.ok ? remote.event : undefined);
   if (!target) return;
+  const sendReceipt = () =>
+    mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true);
   try {
-    await sendOwnReceipt(
-      () => mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true),
-      remote?.ok !== false
-    );
+    await (remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
   } catch {
     // The SDK echoes even a failed receipt locally. Keep the seen roots for the next reload.
     return;

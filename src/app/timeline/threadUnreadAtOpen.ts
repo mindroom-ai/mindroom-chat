@@ -5,7 +5,7 @@ import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils'
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
-import { captureThreadReceipts, onStartupThreadReceipts } from '../matrix/threadReceiptSnapshot';
+import { captureThreadReceipts } from '../matrix/threadReceiptSnapshot';
 import { useViewScopedState } from './roomTimelineViewScope';
 
 const confirmed = (event: MatrixEvent) => !event.status && isConfirmedMatrixEventId(event.getId());
@@ -38,10 +38,17 @@ export const useThreadUnreadAtOpen = (options: {
       thread?.replyToEvent?.getTs() ?? 0,
       ownEvents.findLast(confirmed)?.getTs() ?? 0
     );
-    const receipts = captureThreadReceipts(room, viewerId, threadId, thread, ownEvents);
+    const { receipts, subscribe } = captureThreadReceipts(
+      room,
+      viewerId,
+      threadId,
+      thread,
+      ownEvents,
+      openedAt
+    );
     return {
       receipts,
-      visit: { room, viewerId, threadId },
+      visit: { room, viewerId, threadId, subscribe },
       throughTs,
       finishes: new Map<string, MatrixEvent>(),
     };
@@ -96,16 +103,8 @@ export const useThreadUnreadAtOpen = (options: {
   }, [opening, evidence]);
   const visit = opening?.visit;
   useLayoutEffect(() => {
-    if (!visit) return undefined;
-    const { room, viewerId, threadId } = visit;
-    return onStartupThreadReceipts(room, viewerId, threadId, (receipts) => {
-      setOpening((current) => {
-        if (current?.visit !== visit) return current;
-        return {
-          ...current,
-          receipts: { ...receipts, readPositions: current.receipts.readPositions },
-        };
-      });
+    return visit?.subscribe((receipts) => {
+      setOpening((current) => (current?.visit === visit ? { ...current, receipts } : current));
     });
   }, [visit, setOpening]);
   return evidence;
