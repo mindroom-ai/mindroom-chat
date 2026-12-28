@@ -45,6 +45,7 @@ import { createTimelineDebugTrace } from '../diagnostics/timelineDebug';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
+import { matchesServerThreadSummary } from '../event-store/cache/threadCacheSnapshot';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { useRoomThreadForks, useThreadForks } from '../threads/fork/useThreadForks';
@@ -1158,9 +1159,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     thread: threadState.thread,
     viewerId: forkAt || isLocalEchoEventId(threadId) ? undefined : viewerId,
     hasTail:
-      threadTailLoaded &&
       !threadState.canPaginateThreadFront &&
-      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed),
+      (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed) &&
+      (threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
     hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
     ownEvents: ownThreadEvents,
     revision: rowDataRevision,
