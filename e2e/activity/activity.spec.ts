@@ -354,9 +354,10 @@ test('a row opens its thread beside the Activity list, and reading it clears the
   await expect(page.getByRole('dialog', { name: 'Activity' })).toBeHidden();
 
   const list = page.getByRole('navigation', { name: 'Activity' });
-  const replyRow = list.locator('[data-activity-row="reply"]');
+  const title = `When should I leave for the airport ${RUN}?`;
+  const replyRow = list.locator('[data-activity-row="reply"]').filter({ hasText: title });
   await expect(replyRow).toContainText('Leave at 7:45 AM.', { timeout: 60_000 });
-  await replyRow.getByText(`When should I leave for the airport ${RUN}?`).click();
+  await replyRow.getByText(title).click();
   await expect(page).toHaveURL(
     new RegExp(`/activity/[^/?]+\\?threadId=${encodeURIComponent(fixture.replyRoot)}`)
   );
@@ -369,7 +370,7 @@ test('a row opens its thread beside the Activity list, and reading it clears the
   // With Unread on, the row of the thread beside the list stays while it shows, read once the
   // thread view sends its receipt; once the thread is left, the read row goes.
   await list.getByRole('switch', { name: 'Unread' }).click();
-  const row = list.getByText(`When should I leave for the airport ${RUN}?`);
+  const row = list.getByText(title);
   await expect(row).toBeVisible();
   await expect(replyRow).not.toContainText('1 new', { timeout: 60_000 });
   await page.goBack();
