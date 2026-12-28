@@ -46,8 +46,7 @@ function probeOptions(
     queryKey: [
       ...capabilityKey(scope),
       carrier,
-      // Appending siblings should not drop the current capability result.
-      carrier === 'direct' ? routes[0]?.directOrigin : routes[0]?.key,
+      carrier === 'direct' ? routes[0]?.directOrigin : routes.map(({ key }) => key).sort(),
     ],
     queryFn: async ({ signal }) => {
       // A failed room doesn't rule out peers in its sibling rooms. Stop at the first answer.
@@ -112,10 +111,8 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
         ],
   });
   const servers = new Map<string, PersonalCodexServer>();
-  const currentRoutes = new Set([...directRoutes, ...matrixGroups.flat()]);
   for (const { data } of probes)
-    if (data && currentRoutes.has(data.route) && !servers.has(data.label))
-      servers.set(data.label, data);
+    if (data && !servers.has(data.label)) servers.set(data.label, data);
   return (
     <Availability
       value={{

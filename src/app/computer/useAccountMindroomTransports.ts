@@ -34,8 +34,7 @@ function useAccountRoutes(enabled: boolean, personal = false) {
     .filter(([, route]) => route.hasMatrix)
     .sort(
       ([a, routeA], [b, routeB]) =>
-        (personal ? 0 : Number(routeB.hasMatrixPeer) - Number(routeA.hasMatrixPeer)) ||
-        (a < b ? -1 : a > b ? 1 : 0)
+        Number(routeB.hasMatrixPeer) - Number(routeA.hasMatrixPeer) || (a < b ? -1 : a > b ? 1 : 0)
     );
   const origins = [...new Set((discovered ? urls : urls.slice(0, 1)).filter(eligible))].sort(
     (a, b) => originTier(a) - originTier(b) || (a < b ? -1 : a > b ? 1 : 0)

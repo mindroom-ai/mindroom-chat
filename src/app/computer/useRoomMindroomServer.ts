@@ -12,11 +12,7 @@ import { joinedModelCandidates } from '../matrix/runtimeDeviceTrust';
 import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import {
-  isAgentTrustStateEvent,
-  isMemberJoinedOrUnloaded,
-  roomBoundRoster,
-} from '../matrix/protocol/roomAgentTrust';
+import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import type { MDirectContent } from '../matrix/types/accountData';
 import { getClientConfig, useClientConfig } from '../config/useClientConfig';
 import {
@@ -201,13 +197,15 @@ export const matrixInstallation = (
   room: Room | null | undefined,
   routeKey: string
 ) => {
-  const router = room && roomBoundRoster(room)?.boundUserId;
-  const anchored = !!router && isMindroomAgentUserIdForViewer(router, mx.getUserId());
-  if (room && anchored && isMemberJoinedOrUnloaded(room, router))
-    return { key: `bound:${router}`, anchored };
+  const bound = room && roomBoundRoster(room);
   const peers = room ? joinedModelCandidates(mx, room) : [];
   const key = peers.length ? peers.sort().join('\0') : routeKey;
-  return { key: anchored ? `bound:${router}\0${key}` : key, anchored };
+  if (!bound || !isMindroomAgentUserIdForViewer(bound.boundUserId, mx.getUserId()))
+    return { key, anchored: false };
+  const { boundUserId: router, roster } = bound;
+  // Only the steward's own roster shows that the joined agents belong to its server.
+  const sameServer = roster.size > 0 && peers.every((id) => id === router || roster.has(id));
+  return { key: sameServer ? `bound:${router}` : `bound:${router}\0${key}`, anchored: true };
 };
 
 /** A cheap picker hint from cached room state, not a transport or audience check. */

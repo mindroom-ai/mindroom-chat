@@ -125,11 +125,11 @@ it('charges every hello recipient against the background account budget', async 
     )
   );
   await vi.advanceTimersByTimeAsync(9_999);
-  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 3]);
+  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 2]);
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 3]);
+  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 2]);
   await vi.advanceTimersByTimeAsync(2_001);
-  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 3, 1, 7]);
+  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 2, 1, 7]);
   expect(await pending).toMatchObject(
     Array(3).fill({ status: 'fulfilled', value: { status: 200 } })
   );
@@ -138,8 +138,18 @@ it('charges every hello recipient against the background account budget', async 
 it('reaches a background steward outside the first admitted batch', async () => {
   vi.useFakeTimers();
   const steward = 'STEWARD';
-  const devices = [deviceId, ...Array.from({ length: 11 }, (_, i) => `OTHER${i}`), steward];
+  const devices = [deviceId, ...Array.from({ length: 10 }, (_, i) => `OTHER${i}`), steward];
   const t = setup(agent, true, devices);
+  const crypto = t.mx.getCrypto()!;
+  const lookup = crypto.getUserDeviceInfo.bind(crypto);
+  vi.spyOn(crypto, 'getUserDeviceInfo')
+    .mockImplementationOnce(lookup) // Initial discovery.
+    .mockImplementationOnce(lookup) // First send to the preferred device.
+    .mockImplementationOnce(async (...args) => {
+      // The preferred retry can spend its slot while the fallback rechecks devices.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return lookup(...args);
+    });
   t.onHello.mockImplementation((request, recipients) => {
     if (recipients.includes(steward)) {
       t.emit(
@@ -151,12 +161,14 @@ it('reaches a background steward outside the first admitted batch', async () => 
     }
   });
   t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
-  const result = t.carrier.send(getPath, { background: true });
-  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS - 1);
-  expect(t.helloRecipientCounts).toEqual([1, 11]);
+  const result = Promise.allSettled([t.carrier.send(getPath, { background: true })]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(t.helloRecipientCounts).toEqual([1, 1]);
+  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS - 2_001);
+  expect(t.helloRecipientCounts).toEqual([1, 1, 10]);
   await vi.advanceTimersByTimeAsync(1);
-  await expect(result).resolves.toMatchObject({ status: 200 });
-  expect(t.helloRecipientCounts).toEqual([1, 11, 1]);
+  expect(t.helloRecipientCounts).toEqual([1, 1, 10, 1]);
+  expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
   expect(t.onHttp).toHaveBeenCalledWith(expect.anything(), steward);
 });
 

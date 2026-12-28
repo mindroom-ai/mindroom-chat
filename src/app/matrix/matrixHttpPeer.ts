@@ -286,7 +286,8 @@ export const discoverHttpPeer = async (
           const count = await waitForBackgroundHello(mx, stop);
           const answeredWhileQueued = backgroundPeer();
           if (answeredWhileQueued) return answeredWhileQueued;
-          const batch = pending.splice(0, count);
+          // Leave one recipient slot for the preferred device's retry during fallback setup.
+          const batch = pending.splice(0, count - 1);
           // Each batch gets its full reply window after admission. Do not restart from the
           // first recipients when the rest have to wait for the account's budget to refill.
           return withinHelloWindow(stop, (signal) =>
