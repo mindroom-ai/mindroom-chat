@@ -148,8 +148,8 @@ import {
 import { subagentsPanelAtom, useSubagentsPanel } from '../navigation/subagentsPanel';
 import { SubagentsPanelPart } from '../subagents/SubagentsPanelPart';
 import {
+  closeConversationPanel,
   conversationKey,
-  conversationPanelsAtom,
   moveConversationPanel,
   useConversationPanel,
 } from '../navigation/conversationPanels';
@@ -975,9 +975,7 @@ function RoomContent() {
     if (!kept || !second.allows(kept)) return;
     if (swapFrom) {
       if (!second.move(swapFrom)) return;
-      const key = conversationKey(kept.roomId, kept.rootId);
-      saveRememberedPanel(ownUserId, key, key);
-      store.set(conversationPanelsAtom, (all) => ({ ...all, [key]: null }));
+      closeConversationPanel(store, ownUserId, conversationKey(kept.roomId, kept.rootId));
     } else saveThreadReadingPlace(client, store, kept);
     navigateRoomThread(kept.roomId, kept.rootId, undefined, {
       replace: !!threadId || isForkDraft,

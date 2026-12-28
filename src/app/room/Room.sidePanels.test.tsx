@@ -1476,8 +1476,9 @@ describe('the side panels of a room', () => {
       });
       expect(state.view?.shownPanel).toBe(panel);
       expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
-      if (panel === 'call' || panel === 'transcript') expect(threadPanel()).toBeNull();
-      expect(store.get(membersOpenAtom)).toBe(MEMBERS_YIELD_TO.includes(panel));
+      const keepsMembers = panel === 'call' || panel === 'transcript';
+      if (keepsMembers) expect(threadPanel()).toBeNull();
+      expect(store.get(membersOpenAtom)).toBe(keepsMembers);
     }
   );
 

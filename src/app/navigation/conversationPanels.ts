@@ -12,7 +12,7 @@ import {
 } from 'matrix-js-sdk';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { PanelLayout } from '../ui/panels/roomPanels';
-import { moveRememberedPanel } from './rememberedPanels';
+import { moveRememberedPanel, saveRememberedPanel } from './rememberedPanels';
 import { removeTabs, type AttachmentTabsState, type DockedTab } from './attachmentTabs';
 
 type Store = ReturnType<typeof useStore>;
@@ -65,6 +65,11 @@ export function moveConversationPanel(store: Store, userId: string, from: string
     const { [from]: panel, ...rest } = all;
     return { ...rest, [to]: rest[to] === undefined ? panel : rest[to] };
   });
+}
+
+export function closeConversationPanel(store: Store, userId: string, key: string) {
+  saveRememberedPanel(userId, key, key);
+  store.set(conversationPanelsAtom, (all) => ({ ...all, [key]: null }));
 }
 
 export function evictAttachments(store: Store, roomId: string, eventId: string) {
