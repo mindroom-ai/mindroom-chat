@@ -868,7 +868,6 @@ export const useTimelineMessageFeature = ({
         // Approval cards send their responses to this room and thread.
         roomId: eventRoom.roomId,
         threadId: rowThreadId ?? event.threadRootId,
-        inspectToolJobs: isAgentReply && kind === 'message' && !readOnly,
         readOnly,
         recommendationShortcut,
         displayName:

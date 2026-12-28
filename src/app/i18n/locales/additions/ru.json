@@ -2621,8 +2621,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Продолжено в фоновом режиме",
-      "shellJobStatus": "Задание оболочки: {{status}}",
-      "shellJobUnavailable": "Сведения о задании оболочки недоступны.",
       "resumed": "Возобновлено",
       "jobAge": "Возраст задачи",
       "turnElapsed": "Этот ход",

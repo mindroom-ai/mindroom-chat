@@ -15,7 +15,6 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
     return verb === 'GET';
   if (/^\/api\/audit\/agent-actions(?:\/[^/]+)?$/.test(path)) return verb === 'GET';
   if (path === '/api/github/request') return verb === 'POST';
-  if (/^\/api\/rooms\/[^/]+\/background-jobs\/[^/]+$/.test(path)) return verb === 'GET';
   if (path === '/api/reminders') return verb === 'GET' || verb === 'POST';
   if (/^\/api\/reminders\/[^/]+$/.test(path)) return verb === 'PATCH' || verb === 'DELETE';
   if (path === '/api/personal-status') return ['GET', 'PUT', 'DELETE'].includes(verb);

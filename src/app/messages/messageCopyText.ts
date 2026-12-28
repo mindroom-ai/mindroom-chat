@@ -13,14 +13,15 @@ import {
   type RenderedToolRefs,
 } from './agent-run/toolRefDom';
 import {
-  getToolTraceV2Events,
-  MINDROOM_TOOL_TRACE_KEY,
-  toolHandoffJobId,
+  getContentToolTraceEvents,
+  isToolTraceV2,
+  isToolHandoff,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
 import { hasReplyEnded } from '../matrix/protocol/compactions';
 
 const COPY_TEXT_MSGTYPES = new Set(['m.text', 'm.notice', 'm.emote']);
+const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
 
 const asNonEmptyString = (value: unknown): string | undefined =>
@@ -71,7 +72,7 @@ export const getMessageCopyTextSource = (
   if (!family || !bodySource) return undefined;
 
   const traceSource = [bodySource, ...family].find(
-    (candidate) => candidate[MINDROOM_TOOL_TRACE_KEY] !== undefined
+    (candidate) => candidate[TOOL_TRACE_KEY] !== undefined
   );
 
   return {
@@ -81,7 +82,10 @@ export const getMessageCopyTextSource = (
       typeof bodySource.formatted_body === 'string' ? bodySource.formatted_body : undefined,
     plainBodyFallback:
       family === families[1] && !family.some((candidate) => candidate[LONG_TEXT_KEY] !== undefined),
-    toolTraceEvents: getToolTraceV2Events(traceSource?.[MINDROOM_TOOL_TRACE_KEY]),
+    toolTraceEvents:
+      traceSource && isToolTraceV2(traceSource)
+        ? getContentToolTraceEvents(traceSource)
+        : undefined,
   };
 };
 
@@ -243,18 +247,19 @@ const formatToolCallMarkdown = (
 ): string[] => {
   const toolName = asTraceText(event?.tool_name) ?? toolRef.toolName;
   const argsPreview = asTraceCodeText(event?.args_preview);
-  const handedOff = toolHandoffJobId(event) !== undefined;
+  const handedOff = isToolHandoff(event);
   const resultPreview = handedOff ? undefined : asTraceCodeText(event?.result_preview);
   const traceType = asTraceText(event?.type);
 
   const notes: string[] = [];
-  if (
+  if (handedOff) {
+    notes.push('continued in background');
+  } else if (
     traceType === 'tool_call_started' ||
     (traceType !== 'tool_call_completed' && toolRef.pending)
   ) {
     notes.push(replyEnded ? 'no result in this reply' : 'running');
   }
-  if (handedOff) notes.push('continued in background');
   if (!event) notes.push('details unavailable');
   if (!handedOff && event?.truncated === true) notes.push('preview truncated');
 

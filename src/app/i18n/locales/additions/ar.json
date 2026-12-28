@@ -2739,8 +2739,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "استمر في الخلفية",
-      "shellJobStatus": "مهمة سطر الأوامر: ⁨{{status}}⁩",
-      "shellJobUnavailable": "تفاصيل مهمة سطر الأوامر غير متاحة.",
       "resumed": "مستأنفة",
       "jobAge": "عمر المهمة",
       "turnElapsed": "هذه الجولة",

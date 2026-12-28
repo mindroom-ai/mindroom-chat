@@ -35,7 +35,7 @@ import {
   ToolMetadataStatus,
   getToolTraceV2Events,
   isToolTraceV2,
-  toolHandoffJobId,
+  isToolHandoff,
   toolStartedAt,
   toolTraceCallId,
 } from '../../matrix/protocol/toolTrace';
@@ -69,7 +69,6 @@ import {
   withFailures,
 } from '../agent-run/toolCallStatus';
 import { CompactionSeamsAt, ReasoningSegmentsAt } from '../agent-run/ReasoningAnchors';
-import { ToolHandoff } from '../agent-run/ToolHandoff';
 import { normalizeToolOutput } from '../agent-run/LiveStepRow';
 import { LiveToolPreview, type LiveToolItem } from '../agent-run/LiveToolPreview';
 import { useThreadApprovals } from '../../approvals/ThreadApprovalProvider';
@@ -234,7 +233,7 @@ type LoadedToolBlock = LiveToolItem & {
   metadataStatus?: undefined;
   pending: boolean;
   result?: string;
-  handoffJobId?: string;
+  handedOff?: boolean;
   /** Whether the completed call's trace entry says it did not succeed (`is_error`). */
   failed?: boolean;
 };
@@ -258,12 +257,11 @@ const buildToolRefRenderData = (
   };
   if (!eventRaw && metadataStatus) return { ...marker, metadataStatus };
 
+  if (isToolHandoff(eventRaw)) return { ...marker, pending: false, handedOff: true };
   const traceType = asToolTraceText(eventRaw?.type);
   const pending =
     traceType === 'tool_call_started' || (traceType !== 'tool_call_completed' && toolRef.pending);
   const call = { ...marker, pending, toolCallId: toolTraceCallId(eventRaw) };
-  const handoffJobId = toolHandoffJobId(eventRaw);
-  if (handoffJobId) return { ...call, handoffJobId };
   return pending
     ? {
         ...call,
@@ -323,7 +321,9 @@ function ToolRefGroupItem({
               {t(
                 state === 'failed'
                   ? 'mindroomUi.messages.mindroomHtmlBlocks.toolCallFailed'
-                  : 'mindroomUi.messages.mindroomHtmlBlocks.toolCallNoResult'
+                  : parsedTool.handedOff
+                    ? 'mindroomUi.backgroundJobs.continuedInBackground'
+                    : 'mindroomUi.messages.mindroomHtmlBlocks.toolCallNoResult'
               )}
             </span>
           )}
@@ -333,7 +333,6 @@ function ToolRefGroupItem({
             <ApprovalArgumentFields value={parsedTool.argsPreview} parse={toToolArgumentFields} />
           </div>
         )}
-        {parsedTool.handoffJobId && <ToolHandoff jobId={parsedTool.handoffJobId} />}
         {parsedTool.result && (
           <ActivityResult text={parsedTool.result} disclosureKey={resultDisclosureKey} />
         )}
@@ -401,7 +400,7 @@ const useToolCallStates = (reply: ReplyToolCalls): ReadonlyMap<number, ToolCallS
   const loaded = [...reply.tools.values()]
     .filter(
       (tool): tool is LoadedToolBlock =>
-        isLoadedTool(tool) && !tool.handoffJobId && !secretMarkers.has(tool.index)
+        isLoadedTool(tool) && !tool.handedOff && !secretMarkers.has(tool.index)
     )
     .sort((a, b) => a.index - b.index);
   const calls = loaded.map((tool) => ({
@@ -461,11 +460,12 @@ function ToolRefGroupBlock({
   const replyStates = useToolCallStates(replyTools);
   const metadataStatus = parsedTools.find((tool) => !isLoadedTool(tool))?.metadataStatus;
   const stateOf = (tool: ToolBlockRenderData): ToolCallState => {
-    if (isLoadedTool(tool) && tool.handoffJobId) return 'handedOff';
+    if (isLoadedTool(tool) && tool.handedOff) return 'unresolved';
     const state = replyStates.get(tool.index) ?? 'done';
     // An ended reply cannot report further progress, even if work continues in a job.
     return state === 'running' && replyEnded && waitingStatus === undefined ? 'unresolved' : state;
   };
+  const states = loadedTools.map(stateOf);
   // A repeated marker shows on each of its lines, but counts as one call.
   const calls = parsedTools.filter(
     (tool, position) => parsedTools.findIndex(({ index }) => index === tool.index) === position
@@ -520,7 +520,7 @@ function ToolRefGroupBlock({
         )
       }
     >
-      {loadedTools.map((parsedTool) => {
+      {loadedTools.map((parsedTool, index) => {
         const occurrence = seenToolIndexes.get(parsedTool.index) ?? 0;
         seenToolIndexes.set(parsedTool.index, occurrence + 1);
         const occSuffix = occurrence > 0 ? `#${occurrence}` : '';
@@ -528,7 +528,7 @@ function ToolRefGroupBlock({
           <ToolRefGroupItem
             key={`tool-group-item-${parsedTool.index}${occSuffix}`}
             parsedTool={parsedTool}
-            state={stateOf(parsedTool)}
+            state={states[index]!}
             resultDisclosureKey={
               scope ? `${scope}tool-result:${parsedTool.index}${occSuffix}` : undefined
             }

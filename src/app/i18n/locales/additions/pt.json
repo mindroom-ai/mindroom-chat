@@ -2562,8 +2562,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Continuou em segundo plano",
-      "shellJobStatus": "Tarefa do shell: {{status}}",
-      "shellJobUnavailable": "Os detalhes da tarefa do shell não estão disponíveis.",
       "resumed": "Retomado",
       "jobAge": "Idade da tarefa",
       "turnElapsed": "Este turno",

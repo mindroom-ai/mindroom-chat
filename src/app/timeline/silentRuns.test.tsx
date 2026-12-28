@@ -82,6 +82,7 @@ import {
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useCommitRoomWindow } from './roomTimelinePaginationWindow';
+import handoff from '../messages/__fixtures__/nested-tool-handoff.json';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
@@ -1284,69 +1285,25 @@ describe('silent scheduled audits', () => {
     expect(screen.getByText('Sample read')).toBeTruthy();
   });
 
-  it('shows a scheduled no-report handoff as history, not a success, error, or job action', () => {
+  it('shows a silent run handoff as history without a result or errors', () => {
+    const call = {
+      ...handoff.trace.events[1],
+      args_preview: undefined,
+      is_error: true,
+      started_at: 100,
+      ended_at: 120,
+      result_preview: 'Not a result.',
+    };
     const audit = readSilentRun(
-      run(
-        '$handoff',
-        10,
-        {},
-        {
-          'io.mindroom.tool_trace': {
-            version: 2,
-            events: [
-              { type: 'tool_call_completed', tool_name: 'shell' },
-              {
-                type: 'tool_call_completed',
-                tool_name: 'demo',
-                started_at: 100,
-                ended_at: 120,
-                background_job_id: '0123456789abcdef',
-                is_error: true,
-                result_preview: 'Not a result.',
-              },
-            ],
-          },
-        }
-      )
+      run('$handoff', 10, {}, { 'io.mindroom.tool_trace': { version: 2, events: [call] } })
     )!;
     render(<SilentRunBreak runs={[audit]} />);
     const pill = screen.getByRole('button', { name: /Checked once/ });
     fireEvent.click(pill);
-    const step = screen.getByText('demo').closest<HTMLElement>('[data-live-step]')!;
-    expect(step.getAttribute('data-live-step')).toBe('handedOff');
-    expect(step.textContent).toContain('Continued in background');
-    expect(step.textContent).not.toContain('Not a result.');
-    expect(step.querySelector('button, [data-live-step-elapsed]')).toBeNull();
+    const step = screen.getByText('Continued in background').closest('[data-live-step]');
+    expect(step?.getAttribute('data-live-step')).toBe('handedOff');
+    expect(step?.querySelector('button, [data-live-step-elapsed]')).toBeNull();
     expect(pill.textContent).not.toMatch(/tool errors?/);
-  });
-
-  it('does not inherit a handoff ID from the started frame when pairing audit calls', () => {
-    const call = { tool_name: 'demo', tool_call_id: 'inner-call' };
-    const audit = readSilentRun(
-      run(
-        '$bad-handoff',
-        10,
-        {},
-        {
-          'io.mindroom.tool_trace': {
-            version: 2,
-            events: [
-              { ...call, type: 'tool_call_started', background_job_id: '0123456789abcdef' },
-              {
-                ...call,
-                type: 'tool_call_completed',
-                is_error: true,
-                result_preview: 'Demo failed.',
-              },
-            ],
-          },
-        }
-      )
-    )!;
-    render(<SilentRunBreak runs={[audit]} />);
-    fireEvent.click(screen.getByRole('button', { name: /Checked once.*1 tool error/ }));
-    fireEvent.click(screen.getByRole('button', { name: /demo/ }));
-    expect(screen.getByText('Demo failed.')).toBeTruthy();
   });
 
   it('shows the truncation notice when only the tool trace was truncated', () => {

@@ -425,9 +425,31 @@ describe('finished agent work', () => {
     expect(toolCalls()).toEqual(['web_search']);
   });
 
-  it('renders the downloaded answer of a completed long-text reply', async () => {
+  it('keeps a live handoff when the completed long-text reply hydrates', async () => {
+    const md = '🔧 `shell` [1]\n\n🔧 `demo` [2]';
+    render(
+      liveDocsContent({
+        md,
+        tools: handoff.trace.events,
+        status: 'streaming',
+        reasoning: '',
+        activity: '',
+        segments: [],
+      })
+    );
+    act(() => {
+      renderer!.root
+        .find((node) => node.type === 'button' && textOf(node).startsWith('Used 2 tools'))
+        .props.onClick();
+    });
+    expect(text()).toContain('Continued in background');
+
     const url = 'mxc://example.org/completed-reply';
-    sidecarHydrations.set(url, reply(undefined));
+    sidecarHydrations.set(url, {
+      ...reply(undefined, `${marker('shell', 1)}${marker('demo', 2)}<p>The answer.</p>`),
+      body: `${md}\n\nThe answer.`,
+      'io.mindroom.tool_trace': handoff.trace,
+    });
     await act(async () => {
       render({
         msgtype: 'm.file',
@@ -438,45 +460,7 @@ describe('finished agent work', () => {
       });
     });
     expect(text()).toContain('The answer.');
-  });
-
-  it('projects the same handoff from live frames and hydrated sidecar content', async () => {
-    const body = '🔧 `shell` [1]\n\n🔧 `demo` [2]';
-    const url = 'mxc://example.org/handoff';
-    render(
-      liveDocsContent({
-        md: body,
-        tools: handoff.trace.events,
-        status: 'streaming',
-        reasoning: '',
-        activity: '',
-        segments: [],
-      })
-    );
-    const run = () =>
-      renderer!.root.find(
-        (node) => node.type === 'button' && textOf(node).startsWith('Used 2 tools')
-      );
-    act(() => {
-      run().props.onClick();
-    });
     expect(text()).toContain('Continued in background');
-    sidecarHydrations.set(url, {
-      ...reply(undefined, `${marker('shell', 1)}${marker('demo', 2)}`),
-      body,
-      'io.mindroom.tool_trace': handoff.trace,
-    });
-    await act(async () => {
-      render({
-        msgtype: 'm.file',
-        body: 'Response preview',
-        url,
-        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-      });
-    });
-    expect(run().props['aria-expanded']).toBe(true);
-    expect(text()).toContain('Continued in background');
-    expect(text()).not.toContain('No result in this reply');
   });
 
   it('folds the work while the cog hides the tool calls', () => {

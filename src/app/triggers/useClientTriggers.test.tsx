@@ -386,31 +386,6 @@ it('uses an unadvertised Matrix route only after the configured direct origin fa
   expect(matrixSend).toHaveBeenCalledTimes(2);
 });
 
-it('reads a shell job over the unpublished sender’s Matrix route, not the configured deployment', async () => {
-  const mx = createMatrixClient();
-  const room = makeRoom(mx, '!unpublished:example.org');
-  const { result } = renderHook(
-    () => useAgentMindroomServer(mx, room.roomId, agent, { trust: 'room', senderHttpsOnly: true }),
-    { wrapper: makeWrapper(new QueryClient(), () => mx) }
-  );
-  await waitFor(() => expect(result.current.pending).toBe(false));
-  const transport = result.current.transport!;
-  const path = `/api/rooms/${encodeURIComponent(room.roomId)}/background-jobs/0123456789abcdef?sender_id=${encodeURIComponent(agent)}`;
-  send.mockImplementation(() => Response.json({ detail: 'Unavailable' }, { status: 404 }));
-  matrixSend.mockResolvedValueOnce(Response.json({ status: 'running' }));
-
-  await expect(transport.request(path)).resolves.toEqual({ status: 'running' });
-  expect(transport.key).toBe(matrixPeerKey(room.roomId, agent));
-  expect(matrixSend).toHaveBeenCalledExactlyOnceWith(room.roomId, path, {});
-  expect(probe).not.toHaveBeenCalled();
-  expect(send).not.toHaveBeenCalled();
-
-  matrixSend.mockResolvedValueOnce(Response.json({ detail: 'Unavailable' }, { status: 404 }));
-  await expect(transport.request(path)).rejects.toMatchObject({ status: 404 });
-  expect(matrixSend).toHaveBeenCalledTimes(2);
-  expect(send).not.toHaveBeenCalled();
-});
-
 it('replaces stale direct rows with Matrix room rows in both trigger views', async () => {
   const mx = createMatrixClient();
   const room = makeRoom(mx, '!roaming:example.org', primary, 'join', true);

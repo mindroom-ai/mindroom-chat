@@ -2503,8 +2503,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Arka planda devam etti",
-      "shellJobStatus": "Kabuk görevi: {{status}}",
-      "shellJobUnavailable": "Kabuk görevinin ayrıntılarına ulaşılamıyor.",
       "resumed": "Sürdürüldü",
       "jobAge": "Görev yaşı",
       "turnElapsed": "Bu tur",

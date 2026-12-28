@@ -20,7 +20,7 @@ import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
   toolEndedAt,
-  toolHandoffJobId,
+  isToolHandoff,
   toolStartedAt,
   toolTraceCallId,
   type ToolTraceEvent,
@@ -49,7 +49,7 @@ const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
   );
 };
 const auditStepState = (call: ToolTraceEvent): StepState => {
-  if (toolHandoffJobId(call)) return 'handedOff';
+  if (isToolHandoff(call)) return 'handedOff';
   if (call.is_error === true) return 'failed';
   return call.type === 'tool_call_started' ? 'waiting' : 'done';
 };
@@ -76,13 +76,7 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
         if (!starts.length) outstanding.delete(key);
       }
     }
-    calls.push({
-      ...started,
-      ...frame,
-      type: frame.type,
-      background_job_id: frame.background_job_id,
-      name,
-    });
+    calls.push({ ...started, ...frame, background_job_id: frame.background_job_id, name });
   }
   const senderLabel =
     isTrustedMindroomAgent(run.sender, viewerId) &&

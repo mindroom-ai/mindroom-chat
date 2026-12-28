@@ -1,6 +1,6 @@
 import { isRecord } from '../lib/isRecord';
 import type { AiRunModelInfo } from '../matrix/protocol/aiRun';
-import { toolHandoffJobId, type ToolTraceEvent } from '../matrix/protocol/toolTrace';
+import { isToolHandoff, type ToolTraceEvent } from '../matrix/protocol/toolTrace';
 
 export type SubagentJobHint = {
   title?: string;
@@ -15,7 +15,7 @@ export const readSubagentReceipt = (event: ToolTraceEvent) => {
     event.type !== 'tool_call_completed' ||
     event.tool_name !== 'run_subagent' ||
     event.is_error ||
-    toolHandoffJobId(event)
+    isToolHandoff(event)
   )
     return undefined;
   if (typeof result !== 'string' || typeof args !== 'string') return undefined;

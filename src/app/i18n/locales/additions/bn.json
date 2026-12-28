@@ -2503,8 +2503,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "পটভূমিতে চলেছে",
-      "shellJobStatus": "শেল কাজ: {{status}}",
-      "shellJobUnavailable": "শেল কাজের বিবরণ পাওয়া যাচ্ছে না।",
       "resumed": "আবার শুরু",
       "jobAge": "কাজের বয়স",
       "turnElapsed": "এই পালা",

@@ -2503,8 +2503,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Continued in background",
-      "shellJobStatus": "Shell job: {{status}}",
-      "shellJobUnavailable": "Shell job details unavailable.",
       "resumed": "Resumed",
       "jobAge": "Job age",
       "turnElapsed": "This turn",

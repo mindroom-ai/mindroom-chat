@@ -2562,8 +2562,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Poursuivi en arrière-plan",
-      "shellJobStatus": "Tâche du terminal : {{status}}",
-      "shellJobUnavailable": "Les détails de la tâche du terminal sont indisponibles.",
       "resumed": "Reprise",
       "jobAge": "Âge de la tâche",
       "turnElapsed": "Ce tour",

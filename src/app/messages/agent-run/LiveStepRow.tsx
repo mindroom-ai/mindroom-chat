@@ -30,10 +30,8 @@ import {
 } from './toolCallStatus';
 import * as css from './LiveToolPreview.css';
 
-export type StepState = Extract<
-  ToolCallState,
-  'running' | 'waiting' | 'done' | 'failed' | 'handedOff'
->;
+export type StepState =
+  Extract<ToolCallState, 'running' | 'waiting' | 'done' | 'failed'> | 'handedOff';
 export type TerminalLines = keyof typeof css.LIVE_OUTPUT_LINES;
 
 const COPY_FEEDBACK_MS = 1_500;
@@ -169,6 +167,13 @@ function LiveStepElapsed({
     state === 'running' && startedAt !== undefined && sharedNow === undefined
   );
 
+  if (state === 'handedOff') {
+    return (
+      <span className={css.StepElapsed} aria-hidden>
+        {t(stepStatusLabelKey(state))}
+      </span>
+    );
+  }
   if (startedAt === undefined || state === 'waiting') return null;
   let duration: string | undefined;
   if (state === 'running') {
@@ -318,7 +323,11 @@ export function LiveStepRow({
         {state === 'running' ? (
           <Spinner size="50" variant="Secondary" aria-hidden />
         ) : (
-          <Icon size="50" src={TOOL_STATE_ICON[state].src} aria-hidden />
+          <Icon
+            size="50"
+            src={TOOL_STATE_ICON[state === 'handedOff' ? 'unresolved' : state].src}
+            aria-hidden
+          />
         )}
       </span>
       <span className={stepNameClass}>{toolName}</span>
@@ -328,18 +337,12 @@ export function LiveStepRow({
         </span>
       )}
       <span className={css.StepTrail}>
-        {state === 'handedOff' ? (
-          <span className={css.StepElapsed} aria-hidden>
-            {statusLabel}
-          </span>
-        ) : (
-          <LiveStepElapsed
-            state={state}
-            startedAt={startedAt}
-            endedAt={endedAt}
-            language={language}
-          />
-        )}
+        <LiveStepElapsed
+          state={state}
+          startedAt={startedAt}
+          endedAt={endedAt}
+          language={language}
+        />
         {expandable && (
           <Icon size="50" className={css.StepChevron} src={Icons.ChevronRight} aria-hidden />
         )}

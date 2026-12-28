@@ -2503,8 +2503,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "पृष्ठभूमि में जारी रहा",
-      "shellJobStatus": "शेल कार्य: {{status}}",
-      "shellJobUnavailable": "शेल कार्य का विवरण उपलब्ध नहीं है।",
       "resumed": "फिर शुरू हुआ",
       "jobAge": "कार्य की आयु",
       "turnElapsed": "यह चरण",

@@ -2444,8 +2444,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Dilanjutkan di latar belakang",
-      "shellJobStatus": "Tugas shell: {{status}}",
-      "shellJobUnavailable": "Rincian tugas shell tidak tersedia.",
       "resumed": "Dilanjutkan",
       "jobAge": "Umur tugas",
       "turnElapsed": "Giliran ini",

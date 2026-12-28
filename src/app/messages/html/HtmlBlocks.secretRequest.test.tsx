@@ -174,19 +174,6 @@ describe('a secret request in its reply', () => {
     expect(lines()).toEqual(['Ran 2 tool calls', 'secret:saved', 'Ran 1 tool call']);
   });
 
-  it('keeps the settled secret receipt in place of a handed-off call', () => {
-    const shown = reply(
-      [marker(1), marker(2), marker(3), marker(4)],
-      'completed',
-      NAMES,
-      (index) => (index === 3 ? { background_job_id: '0123456789abcdef' } : {})
-    );
-    const plan = secrets();
-    render(plan, <Reply shown={shown} />);
-    expect(lines()).toEqual(['Ran 2 tool calls', 'secret:saved', 'Ran 1 tool call']);
-    expect(hiddenRows(plan)).toEqual(['$card']);
-  });
-
   it('starts or ends a run without an empty run beside it', () => {
     render(secrets(1), <Reply shown={askingAt(1)} />);
     expect(lines()).toEqual(['secret:saved', 'Ran 3 tool calls']);

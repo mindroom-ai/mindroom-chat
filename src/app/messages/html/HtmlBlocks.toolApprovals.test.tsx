@@ -206,18 +206,6 @@ describe("a reply's approval cards across its runs of calls", () => {
     expect(lines()).toEqual(['Denied 1 tool call', 'secret:saved', 'Ran 1 tool call']);
   });
 
-  it('keeps a handoff neutral and gives an ordinary sibling its approval', () => {
-    deniedShell();
-    const content = twoRuns();
-    Object.assign(content['io.mindroom.tool_trace'].events[0]!, {
-      background_job_id: '0123456789abcdef',
-      is_error: true,
-      result_preview: 'Not a result',
-    });
-    render(content);
-    expect(lines()).toEqual(['Used 1 tool', 'Denied 1 tool call']);
-  });
-
   it("resolves a repeated marker as one call, both its lines showing that call's state", () => {
     deniedShell();
     render(

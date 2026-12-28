@@ -2503,8 +2503,6 @@
     },
     "backgroundJobs": {
       "continuedInBackground": "Im Hintergrund fortgesetzt",
-      "shellJobStatus": "Shell-Auftrag: {{status}}",
-      "shellJobUnavailable": "Details zum Shell-Auftrag sind nicht verfügbar.",
       "resumed": "Fortgesetzt",
       "jobAge": "Jobalter",
       "turnElapsed": "Dieser Lauf",

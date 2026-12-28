@@ -15,7 +15,7 @@ import {
   getLongTextSourceIdentity,
   subscribeLongTextHydration,
 } from '../matrix/protocol/longText';
-import { toolHandoffJobId, toolTraceCallId } from '../matrix/protocol/toolTrace';
+import { isToolHandoff, toolTraceCallId } from '../matrix/protocol/toolTrace';
 import { getThreadTailEvents } from '../matrix/thread';
 import { getLiveReplyStore, type LiveReplyStore } from '../messages/live/liveReplyStore';
 import {
@@ -68,7 +68,7 @@ export const indexJobToolCalls = (
       .filter((event) => event.getSender() === agentId)
       .forEach((reply) =>
         getShownToolCalls(room, reply, store, now, mx).forEach((event) => {
-          if (toolHandoffJobId(event)) return;
+          if (isToolHandoff(event)) return;
           const toolCallId = toolTraceCallId(event);
           const activity = toolCallId && toolActivity(event);
           if (!activity) return;

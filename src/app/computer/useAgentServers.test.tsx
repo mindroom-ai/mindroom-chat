@@ -3,11 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createClient, MatrixEvent, MemoryStore, Room, RoomStateEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
-import { matrixPeerKey } from '../lib/mindroomHttp';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT, type AgentServer } from './agentServer';
-import { disposeMindroomTransports } from './mindroomTransportLifecycle';
-import { useAgentMindroomServer } from './useAgentMindroomServer';
 import {
   useBindsOpenIdTokens,
   useAgentServerDiscovery,
@@ -71,7 +68,6 @@ const addState = (room: Room, event: MatrixEvent) =>
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
-  native.isNativePlatform = false;
   vi.unstubAllGlobals();
 });
 
@@ -317,61 +313,7 @@ it('ignores a published localhost server in the native apps, where it is the pho
   native.isNativePlatform = true;
   const seen = mount(room);
   expect(seen.at(-1)).toEqual([]);
-});
-
-it('routes a native HTTPS-only read to the original agent over Matrix after filtering its localhost origin', async () => {
-  native.isNativePlatform = true;
-  vi.stubGlobal('fetch', async () =>
-    Response.json({
-      versions: ['v1.11'],
-      unstable_features: { 'io.mindroom.openid_audience': true },
-    })
-  );
-  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
-  const room = makeRoom(mx);
-  room.updateMyMembership('join');
-  mx.store.storeRoom(room);
-  await room.addLiveEvents(
-    [
-      membership('join'),
-      stateEvent(MINDROOM_SERVER_EVENT, agent, {
-        api_origin: 'http://localhost:8765',
-        matrix_http: { v: 1 },
-      }),
-    ],
-    { addToState: true }
-  );
-  const seen: ReturnType<typeof useAgentMindroomServer>[] = [];
-  function Probe() {
-    seen.push(
-      useAgentMindroomServer(mx, room.roomId, agent, { trust: 'room', senderHttpsOnly: true })
-    );
-    return null;
-  }
-  try {
-    await act(async () => {
-      renderer = create(
-        <MatrixClientProvider value={mx}>
-          <ClientConfigProvider
-            value={{ mindroom: { computers: { apiUrl: 'https://deployment.example.org' } } }}
-          >
-            <Probe />
-          </ClientConfigProvider>
-        </MatrixClientProvider>
-      );
-    });
-    expect(seen.at(-1)).toMatchObject({
-      pending: false,
-      transport: {
-        directOrigin: undefined,
-        hasDirect: false,
-        matrixAdvertised: true,
-        key: matrixPeerKey(room.roomId, agent),
-      },
-    });
-  } finally {
-    disposeMindroomTransports(mx);
-  }
+  native.isNativePlatform = false;
 });
 
 it('offers outside a room only the published servers on the trusted list', async () => {
@@ -403,4 +345,5 @@ it('ignores a trusted localhost server in the native apps', async () => {
   native.isNativePlatform = true;
   const { seen } = await mountServerUrls({ trustedApiUrls: ['http://localhost:8765'] });
   expect(seen.at(-1)).toEqual([]);
+  native.isNativePlatform = false;
 });

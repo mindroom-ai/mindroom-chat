@@ -83,11 +83,7 @@ export const useAgentMindroomServer = (
   mx: MatrixClient,
   roomId: string,
   agentUserId: string,
-  options?: {
-    trust?: 'chosen' | 'room';
-    /** Use direct HTTPS only if the sender publishes that origin; otherwise discover over Matrix. */
-    senderHttpsOnly?: boolean;
-  }
+  options?: { trust?: 'chosen' | 'room' }
 ) => {
   const trust = options?.trust ?? 'chosen';
   const binding = useOpenIdBinding();
@@ -125,18 +121,12 @@ export const useAgentMindroomServer = (
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
-  // An agent can be discoverable over Matrix without permission to publish its origin in the room.
-  const directOrigin =
-    options?.senderHttpsOnly &&
-    (!apiUrl?.startsWith('https:') || publishedServer?.apiUrl !== apiUrl)
-      ? undefined
-      : apiUrl;
   return {
-    apiUrl: configPending ? undefined : directOrigin,
+    apiUrl: configPending ? undefined : apiUrl,
     isCurrentOrigin,
     transport: matrix
       ? mindroomTransport(mx, {
-          directOrigin,
+          directOrigin: apiUrl,
           matrix: {
             scope: 'agent',
             roomId,
@@ -146,7 +136,7 @@ export const useAgentMindroomServer = (
           },
         })
       : trust === 'room'
-        ? directMindroomTransport(mx, directOrigin)
+        ? directMindroomTransport(mx, apiUrl)
         : undefined,
     pending: binding === undefined || configPending,
   };
