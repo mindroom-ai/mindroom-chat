@@ -171,11 +171,15 @@ export const ThreadScheduledIcon = style({
   color: 'currentColor',
 });
 
-const streamingPulse = keyframes({
-  '0%': { opacity: 1, transform: 'scale(1)' },
-  '50%': { opacity: 0.35, transform: 'scale(0.8)' },
-  '100%': { opacity: 1, transform: 'scale(1)' },
+// Holding each pose limits redraws to 20 per second.
+const pulseSteps = 40;
+const pulseFrames = Array.from({ length: pulseSteps + 1 }, (_, step) => {
+  const fade = (1 - Math.cos((2 * Math.PI * step) / pulseSteps)) / 2;
+  const opacity = (1 - 0.65 * fade).toFixed(4);
+  const scale = (1 - 0.2 * fade).toFixed(4);
+  return [`${(step * 100) / pulseSteps}%`, { opacity, transform: `scale(${scale})` }];
 });
+const streamingPulse = keyframes(Object.fromEntries(pulseFrames));
 
 /** Pulsing dot of a thread an agent is replying in. */
 export const ThreadStreamingDot = style({
@@ -185,7 +189,7 @@ export const ThreadStreamingDot = style({
   height: toRem(6),
   borderRadius: '50%',
   backgroundColor: color.Success.Main,
-  animation: `${streamingPulse} 1.4s ease-in-out infinite`,
+  animation: `${streamingPulse} 2s step-end infinite`,
   '@media': {
     '(prefers-reduced-motion: reduce)': {
       animation: 'none',

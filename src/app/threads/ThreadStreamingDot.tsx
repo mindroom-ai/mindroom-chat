@@ -17,6 +17,12 @@ export function ThreadStreamingDot(props: ThreadStreamingDotProps) {
     }
     return observeElementVisibility(dot, (visible) => {
       dot.style.animationPlayState = visible ? 'running' : 'paused';
+      if (visible) {
+        // Share one redraw per step by keeping the dots in phase.
+        dot.getAnimations?.().forEach((animation) => {
+          animation.startTime = 0;
+        });
+      }
     });
   }, [collapsed]);
 
