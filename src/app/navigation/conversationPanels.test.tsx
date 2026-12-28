@@ -128,28 +128,34 @@ it('moves the panel, layout and saved choice on local echo confirmation even ove
   unmount();
 });
 
-it('replaces the root’s saved choice with the routed choice', () => {
+const routedChoice = { id: panel.id, request: 'older reply choice' };
+const rootChoice = { id: panel.id, request: 'newer root choice' };
+const routedRecord = { ...panel, ...routedChoice };
+const rootRecord = { ...panel, ...rootChoice };
+
+it.each([
+  ['routed record over a live root', routedRecord, rootRecord, routedRecord, routedChoice, true],
+  ['routed record over a closed root', routedRecord, null, routedRecord, routedChoice, true],
+  ['live root over a saved reply', undefined, rootRecord, rootRecord, rootChoice, true],
+  ['closed root over a saved reply', undefined, null, null, rootChoice, true],
+  ['saved reply over a newer saved root', undefined, undefined, undefined, routedChoice, true],
+  ['saved root without a saved reply', undefined, undefined, undefined, rootChoice, false],
+] as const)('keeps %s on resolution', (_, from, to, record, saved, hasSavedReply) => {
   signIn();
   const store = createStore();
-  const root = { id: panel.id, request: 'at the root' };
-  saveRememberedPanel(userId, b, b, root);
-  const routed = { id: panel.id, request: 'at the reply' };
-  saveRememberedPanel(userId, a, a, routed);
-  expect(readRememberedPanel(userId, b, a)).toEqual(routed);
+  store.set(conversationPanelsAtom, {
+    ...(from !== undefined && { [a]: from }),
+    ...(to !== undefined && { [b]: to }),
+  });
+  if (hasSavedReply) saveRememberedPanel(userId, a, a, routedChoice);
+  saveRememberedPanel(userId, b, b, rootChoice);
+  if (from === undefined && to === undefined)
+    expect(readRememberedPanel(userId, b, a)).toEqual(saved);
+
   moveConversationPanel(store, userId, a, b);
-  expect(readRememberedPanel(userId, b, b)).toEqual(routed);
+  expect(store.get(conversationPanelsAtom)).toStrictEqual(
+    record === undefined ? {} : { [b]: record }
+  );
+  expect(readRememberedPanel(userId, b, b)).toEqual(saved);
   expect(readRememberedPanel(userId, a, a)).toBeUndefined();
-});
-
-it('reads the older routed choice over a newer root choice before moving it', () => {
-  signIn();
-  const store = createStore();
-  const routed = { id: panel.id, request: 'older reply choice' };
-  saveRememberedPanel(userId, a, a, routed);
-  saveRememberedPanel(userId, b, b, { id: panel.id, request: 'newer root choice' });
-
-  const before = readRememberedPanel(userId, b, a);
-  moveConversationPanel(store, userId, a, b);
-  expect(before).toEqual(readRememberedPanel(userId, b, b));
-  expect(before).toEqual(routed);
 });

@@ -60,12 +60,12 @@ const at = (all: ReturnType<typeof conversationPanelsAtom.read>, key: string, ro
 
 export function moveConversationPanel(store: Store, userId: string, from: string, to: string) {
   if (from === to) return;
-  moveRememberedPanel(userId, from, to);
-  store.set(conversationPanelsAtom, (all) => {
-    if (all[from] === undefined) return all;
-    const { [from]: panel, ...rest } = all;
-    return { ...rest, [to]: panel };
-  });
+  const all = store.get(conversationPanelsAtom);
+  if (all[from] === undefined && all[to] !== undefined) saveRememberedPanel(userId, from, from);
+  else moveRememberedPanel(userId, from, to);
+  if (all[from] === undefined) return;
+  const { [from]: panel, ...rest } = all;
+  store.set(conversationPanelsAtom, { ...rest, [to]: panel });
 }
 
 export function closeConversationPanel(store: Store, userId: string, key: string) {

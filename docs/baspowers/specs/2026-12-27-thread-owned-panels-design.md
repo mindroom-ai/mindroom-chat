@@ -60,7 +60,7 @@ A conversation change that leads elsewhere drops the request.
 The routed ID may be a reply, and a new thread's root starts as a local echo.
 While the canonical ID is unknown, local changes use the routed address.
 The first render at the canonical ID prefers the routed record, including `null`, if there is one.
-The move gives the root the routed record and layout if present, and replaces the root’s saved entry if the routed name has one.
+The move gives the root the routed record and layout if present, and replaces the root’s saved entry if the routed name has one, unless only the root has an in-memory record (including `null`), in which case the routed entry is dropped.
 An update at the root settles the move before changing the record, even if it comes from a child layout effect.
 Without a routed saved entry, the move leaves the root’s saved choice alone so a presentation cannot erase it.
 
@@ -68,7 +68,7 @@ Without a routed saved entry, the move leaves the root’s saved choice alone so
 
 Only a plugin panel with `remember: true` survives a reload, now by conversation.
 The app keeps one capped, most-recent-first list for the account, because panels are now normally left open.
-A conversation reads its saved choice once as it shows, and prefers the routed entry over the root’s entry when the root resolves.
+A conversation reads its saved choice as it shows or resolves and, if neither name has an in-memory record, uses the routed entry if present and the root’s entry otherwise.
 Rerenders in that conversation do not pick up writes from other tabs.
 Entries written by room are not read: they do not say which thread they came from.
 A local action synchronously saves the chosen panel if it is a remembering plugin and otherwise forgets the conversation's saved panel.
