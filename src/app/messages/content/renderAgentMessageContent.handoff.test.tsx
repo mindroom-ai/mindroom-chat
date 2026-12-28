@@ -7,7 +7,7 @@ import { MindroomTransport } from '../../computer/mindroomTransport';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { LongTextSource } from '../../matrix/protocol/longText';
-import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
+import { ToolCallClockContext, ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { liveDocsContent } from '../live/useLiveReplyContent';
 import { ManualExpansionStateContext } from '../manualExpansionState';
 import handoff from '../__fixtures__/nested-tool-handoff.json';
@@ -24,6 +24,7 @@ const scope = {
   sender: '@mindroom_demo:example.test',
   eventId: '$reply',
 };
+const now = 1_800_000_000;
 const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
 const mEvent = new MatrixEvent({
   event_id: scope.eventId,
@@ -73,26 +74,30 @@ const reply = (
     sidecar = false,
     client = mx,
     jobScope = scope,
+    liveContent = streamed,
   }: {
     sidecar?: boolean;
     client?: typeof mx;
     jobScope?: typeof scope & { threadId?: string };
+    liveContent?: typeof streamed;
   } = {}
 ) => (
   <MatrixClientProvider value={client}>
     <ClientConfigProvider value={{}}>
       <ManualExpansionStateContext value={expansion}>
-        <ToolCallMessageContext value={{ ...scope, jobScope }}>
-          {renderAgentMessageContent({
-            mEvent,
-            fromMindroomAgent: true,
-            displayName: 'Agent',
-            msgType: sidecar ? 'm.file' : ended ? 'm.text' : 'm.notice',
-            content: sidecar ? preview : ended ? finished : streamed,
-            htmlReactParserOptions: parserOptions,
-            linkifyOpts,
-          })}
-        </ToolCallMessageContext>
+        <ToolCallClockContext value={now * 1000}>
+          <ToolCallMessageContext value={{ ...scope, jobScope }}>
+            {renderAgentMessageContent({
+              mEvent,
+              fromMindroomAgent: true,
+              displayName: 'Agent',
+              msgType: sidecar ? 'm.file' : ended ? 'm.text' : 'm.notice',
+              content: sidecar ? preview : ended ? finished : liveContent,
+              htmlReactParserOptions: parserOptions,
+              linkifyOpts,
+            })}
+          </ToolCallMessageContext>
+        </ToolCallClockContext>
       </ManualExpansionStateContext>
     </ClientConfigProvider>
   </MatrixClientProvider>
@@ -156,7 +161,7 @@ it.each(['pending', 'loaded'])(
   }
 );
 
-const loadingSidecar = async () => {
+const loadingSidecar = async (liveContent = streamed) => {
   showToolCalls();
   let finishHydration!: (content: Record<string, unknown>) => void;
   hydrate.mockReturnValue(
@@ -170,8 +175,8 @@ const loadingSidecar = async () => {
     pending: false,
   });
   const expansion = new Map<string, boolean>();
-  const { rerender } = render(reply(false, expansion));
-  fireEvent.click(screen.getByRole('button', { name: /^Used 2 tools/ }));
+  const { rerender, container } = render(reply(false, expansion, { liveContent }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Used 2 tools|Running 3 tool calls)/ }));
   const inspect = inspectButton();
   inspect.focus();
   fireEvent.click(inspect);
@@ -179,12 +184,16 @@ const loadingSidecar = async () => {
 
   const showSidecar = (options?: Parameters<typeof reply>[2]) =>
     rerender(reply(true, expansion, { sidecar: true, ...options }));
+  if (liveContent !== streamed) {
+    expect(container.querySelector('[data-live-shell="3"]')).not.toBeNull();
+    expect(container.querySelector('[data-tool-elapsed]')).not.toBeNull();
+  }
   showSidecar();
   await waitFor(() => expect(hydrate).toHaveBeenCalledOnce());
   expect(inspectButton()).toBe(inspect);
   expect(document.activeElement).toBe(inspect);
   expect(screen.getByText('Shell job: Running')).toBe(status);
-  return { finishHydration, showSidecar, inspect, status, send };
+  return { finishHydration, showSidecar, inspect, status, send, container };
 };
 
 it('keeps a focused shell inspection while a terminal answer-only sidecar loads', async () => {
@@ -194,6 +203,36 @@ it('keeps a focused shell inspection while a terminal answer-only sidecar loads'
   expect(inspectButton()).toBe(inspect);
   expect(document.activeElement).toBe(inspect);
   expect(screen.getByText('Shell job: Running')).toBe(status);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('stops a live sibling while the focused inspection survives a cold terminal sidecar', async () => {
+  const liveContent = liveDocsContent(
+    {
+      md: `${body}\n\n🔧 \`run_shell_command\` [3] ⏳`,
+      tools: [
+        ...handoff.trace.events,
+        {
+          type: 'tool_call_started',
+          tool_name: 'run_shell_command',
+          tool_call_id: 'sibling-shell',
+          started_at: now - 20,
+          progress: 'Working on a different command.',
+        },
+      ],
+      status: 'streaming',
+      reasoning: '',
+      activity: '',
+      segments: [],
+    },
+    { msgtype: 'm.notice' }
+  );
+  const { container, inspect, send } = await loadingSidecar(liveContent);
+  const sibling = container.querySelector<HTMLElement>('[data-tool-index="3"]')!;
+  expect(within(sibling).getByText('No result in this reply')).toBeTruthy();
+  expect(container.querySelector('[data-live-tool-preview]')).toBeNull();
+  expect(container.querySelector('[data-tool-elapsed], [data-live-step-elapsed]')).toBeNull();
+  expect(inspect.getAttribute('aria-expanded')).toBe('true');
   expect(send).toHaveBeenCalledOnce();
 });
 

@@ -571,7 +571,7 @@ function AgentTextMessage({
   const bodyContent = useReplyInspectionBody(
     bodyRef,
     resolved.content,
-    ended && sidecarPending && options.hydrateLongText !== false
+    ended && sidecarPending && options.hydrateLongText !== false ? outerContent : undefined
   );
   const interaction = useRef<Element | 'scroll' | null>(null);
   const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
