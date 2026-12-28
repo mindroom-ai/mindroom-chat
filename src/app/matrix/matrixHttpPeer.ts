@@ -206,7 +206,7 @@ export const discoverHttpPeer = async (
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
-    const send = async (peers: ModelRuntime[]) => {
+    const send = async (peers: ModelRuntime[], once = false) => {
       if (target.pinned) {
         const [runtime] = peers;
         if (!runtime) throw cannotReachPeer();
@@ -227,7 +227,7 @@ export const discoverHttpPeer = async (
         peers,
         request,
         signal,
-        () => signal.aborted,
+        () => once || signal.aborted,
         undefined,
         undefined,
         {
@@ -244,10 +244,10 @@ export const discoverHttpPeer = async (
       signal,
       (hello) => hello.request_id === request.request_id,
       async () => {
-        const preferred = first.length ? send(first) : undefined;
-        if (preferred && remaining.length)
-          await abortableDelay(backgroundPeer ? 2_000 : 250, signal);
-        if (!signal.aborted && remaining.length) await send(remaining);
+        const staged = !!backgroundPeer && remaining.length > 0;
+        const preferred = first.length ? send(first, staged) : undefined;
+        if (preferred && remaining.length) await abortableDelay(staged ? 2_000 : 250, signal);
+        if (!signal.aborted && remaining.length) await send(staged ? active : remaining);
         await preferred;
       }
     );
@@ -286,7 +286,7 @@ export const discoverHttpPeer = async (
           const count = await waitForBackgroundHello(mx, stop);
           const answeredWhileQueued = backgroundPeer();
           if (answeredWhileQueued) return answeredWhileQueued;
-          // Leave one recipient slot for the preferred device's retry during fallback setup.
+          // Fit every device's first send plus one repeat to the preferred device in the fallback batch.
           const batch = pending.splice(0, count - 1);
           // Each batch gets its full reply window after admission. Do not restart from the
           // first recipients when the rest have to wait for the account's budget to refill.

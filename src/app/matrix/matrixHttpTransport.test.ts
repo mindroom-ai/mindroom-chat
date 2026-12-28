@@ -125,20 +125,20 @@ it('charges every hello recipient against the background account budget', async 
     )
   );
   await vi.advanceTimersByTimeAsync(9_999);
-  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 2]);
+  expect(t.helloRecipientCounts).toEqual([1, 8, 1, 2]);
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 2]);
+  expect(t.helloRecipientCounts).toEqual([1, 8, 1, 2]);
   await vi.advanceTimersByTimeAsync(2_001);
-  expect(t.helloRecipientCounts).toEqual([1, 7, 1, 2, 1, 7]);
+  expect(t.helloRecipientCounts).toEqual([1, 8, 1, 2, 1, 8]);
   expect(await pending).toMatchObject(
     Array(3).fill({ status: 'fulfilled', value: { status: 200 } })
   );
 });
 
-it('reaches a background steward outside the first admitted batch', async () => {
+it('reaches the last background device in the first batch despite a slow fallback lookup', async () => {
   vi.useFakeTimers();
   const steward = 'STEWARD';
-  const devices = [deviceId, ...Array.from({ length: 10 }, (_, i) => `OTHER${i}`), steward];
+  const devices = [deviceId, ...Array.from({ length: 9 }, (_, i) => `OTHER${i}`), steward];
   const t = setup(agent, true, devices);
   const crypto = t.mx.getCrypto()!;
   const lookup = crypto.getUserDeviceInfo.bind(crypto);
@@ -146,8 +146,8 @@ it('reaches a background steward outside the first admitted batch', async () => 
     .mockImplementationOnce(lookup) // Initial discovery.
     .mockImplementationOnce(lookup) // First send to the preferred device.
     .mockImplementationOnce(async (...args) => {
-      // The preferred retry can spend its slot while the fallback rechecks devices.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // This used to leave time for both independent preferred retries to spend the budget.
+      await new Promise((resolve) => setTimeout(resolve, 3_100));
       return lookup(...args);
     });
   t.onHello.mockImplementation((request, recipients) => {
@@ -162,14 +162,27 @@ it('reaches a background steward outside the first admitted batch', async () => 
   });
   t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
   const result = Promise.allSettled([t.carrier.send(getPath, { background: true })]);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(t.helloRecipientCounts).toEqual([1, 1]);
-  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS - 2_001);
-  expect(t.helloRecipientCounts).toEqual([1, 1, 10]);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(t.helloRecipientCounts).toEqual([1, 1, 10, 1]);
+  await vi.advanceTimersByTimeAsync(5_100);
+  expect(t.onHello.mock.lastCall?.[1]).toEqual(devices);
+  expect(t.helloRecipientCounts).toEqual([1, 11]);
   expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
   expect(t.onHttp).toHaveBeenCalledWith(expect.anything(), steward);
+});
+
+it('keeps the original retry timing for a single background device', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const times: number[] = [];
+  const start = Date.now();
+  const reply = t.onHello.getMockImplementation()!;
+  t.onHello.mockImplementation((...args) => {
+    times.push(Date.now() - start);
+    if (times.length === 3) reply(...args);
+  });
+  const result = Promise.allSettled([t.carrier.send(getPath, { background: true })]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(times).toEqual([0, 2_000, 5_000]);
+  expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
 });
 
 it('starts with the room creator and falls back after 2 s even if the preferred send stalls', async () => {
@@ -214,9 +227,9 @@ it('starts with the room creator and falls back after 2 s even if the preferred 
   await vi.advanceTimersByTimeAsync(1_999);
   expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward]);
   await vi.advanceTimersByTimeAsync(1);
-  expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward, agent]);
+  expect(t.onHello.mock.calls.map(([, , userId]) => userId)).toEqual([steward, steward, agent]);
   expect(await result).toMatchObject({ status: 200 });
-  expect(t.hellos).toEqual([t.hellos[0], t.hellos[0]]);
+  expect(t.hellos).toEqual(Array(3).fill(t.hellos[0]));
   expect(t.hellos[0]).toMatchObject({ room_id: roomId, scope: 'room' });
 });
 
