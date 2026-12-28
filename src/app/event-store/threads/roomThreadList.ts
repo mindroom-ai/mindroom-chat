@@ -95,6 +95,43 @@ export const isReplyUnread = (
   return isAfterThreadReceipt(resolvedReadState, reply, finish);
 };
 
+const getUnreadBundleReplies = (
+  thread: Thread,
+  bundle: NonNullable<Thread['serverThreadSummary']>
+) => {
+  const { room, rootEvent, replyToEvent: summary } = thread;
+  if (!room || !Number.isSafeInteger(bundle.count) || bundle.count <= 0) return [];
+  const wire = getBundledThreadPreviews(room, rootEvent, { bundle }).reply;
+  const merged =
+    bundle !== getRootThreadBundle(rootEvent)
+      ? getBundledThreadPreviews(room, rootEvent).reply
+      : undefined;
+  const matches = (peer: MatrixEvent, reply: MatrixEvent) =>
+    peer.getId() === reply.getId() &&
+    peer.getSender() === reply.getSender() &&
+    isUnreadWorthyReply(peer, room);
+  const candidate = (reply: MatrixEvent | undefined, fromWire: boolean) => {
+    if (!reply || !isUnreadWorthyReply(reply, room)) return undefined;
+    const id = reply.getId()!;
+    const held = summary?.getId() === id ? summary : thread.findEventById?.(id);
+    if (held ? !matches(held, reply) : !fromWire) return undefined;
+    // Only the wire can supply a detached reply on its own. Room history can also
+    // revise a reply already known from either the wire or the SDK.
+    const peer = fromWire && merged && matches(merged, reply) ? merged : undefined;
+    const finish = getFinishingEdit(reply, thread, held, peer);
+    return {
+      reply: finish && peer?.replacingEvent() === finish ? peer : reply,
+      held,
+      finish,
+      ordinary: fromWire && !held,
+    };
+  };
+  const listed = candidate(wire, true);
+  const refreshed =
+    merged?.getId() !== listed?.reply.getId() ? candidate(merged, false) : undefined;
+  return [listed, refreshed].filter((source) => source !== undefined);
+};
+
 /** The reply that makes the thread unread, excluding title notices. */
 export const getUnreadThreadReply = (
   thread: Thread,
@@ -103,69 +140,42 @@ export const getUnreadThreadReply = (
   detached?: MatrixEvent
 ): MatrixEvent | undefined => {
   const { room, rootEvent, replyToEvent: summary } = thread;
-  // Only a current wire reply can compete as a detached reply without a finish.
   const bundle = hasLoadedFirstThreadPage(thread) ? undefined : thread.serverThreadSummary;
-  const preview =
-    room && (!bundle || (Number.isSafeInteger(bundle.count) && bundle.count > 0))
-      ? getBundledThreadPreviews(room, rootEvent, bundle && { bundle }).reply
-      : undefined;
-  const id = bundle && preview?.getId();
-  const held = id ? (summary?.getId() === id ? summary : thread.findEventById?.(id)) : undefined;
-  const wireReply =
-    id &&
-    preview &&
-    isUnreadWorthyReply(preview, room) &&
-    (!held || (held.getSender() === preview.getSender() && isUnreadWorthyReply(held, room)))
-      ? preview
-      : undefined;
-
-  // Room history can refresh the root without touching the wire summary. Use it only for
-  // stream revisions of the validated reply, not for picking a different detached reply.
-  const merged =
-    wireReply && bundle !== getRootThreadBundle(rootEvent)
-      ? getBundledThreadPreviews(room, rootEvent).reply
-      : undefined;
-  const rootPeer =
-    merged &&
-    merged.getId() === id &&
-    merged.getSender() === wireReply?.getSender() &&
-    isUnreadWorthyReply(merged, room)
-      ? merged
-      : undefined;
-  const wireFinish = wireReply && getFinishingEdit(wireReply, thread, held, rootPeer);
-  const isWireReply = (reply: MatrixEvent) =>
-    !!wireReply && (reply === wireReply || reply === held);
-  const finishOf = (reply: MatrixEvent) =>
-    isWireReply(reply) ? wireFinish : getFinishingEdit(reply, thread);
+  const bundled = bundle ? getUnreadBundleReplies(thread, bundle) : [];
+  const legacy = !bundle && room ? getBundledThreadPreviews(room, rootEvent).reply : undefined;
+  const sourceOf = (reply: MatrixEvent) =>
+    bundled.find((source) => reply === source.reply || reply === source.held);
 
   let latest = getLatestReply(thread, isUnreadWorthyReply);
-  let finish = latest && finishOf(latest);
+  let source = latest && sourceOf(latest);
+  let finish = source ? source.finish : latest && getFinishingEdit(latest, thread);
   let ts = latest ? getThreadReplyActivityTs(latest, finish) : -Infinity;
-  for (const reply of [...(thread.events ?? []), summary, bundle ? wireReply : preview]) {
+  for (const reply of [...(thread.events ?? []), summary, legacy, ...bundled.map((b) => b.reply)]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, room)) continue;
-    const edit = finishOf(reply);
-    // A held copy already supplies the ordinary candidate, but a finish may be newer.
-    const activity =
-      reply === wireReply && !held ? getThreadReplyActivityTs(reply, edit) : edit?.getTs();
+    const bundledSource = sourceOf(reply);
+    const edit = bundledSource ? bundledSource.finish : getFinishingEdit(reply, thread);
+    const activity = bundledSource?.ordinary
+      ? getThreadReplyActivityTs(reply, edit)
+      : edit?.getTs();
     if (activity === undefined || activity <= ts) continue;
     latest = reply;
+    source = bundledSource;
     finish = edit;
     ts = Math.max(reply.getTs(), activity);
   }
   if (!latest || latest.getSender() === userId) return undefined;
-  const fromBundle = isWireReply(latest);
+  // Keep the finishing edit on the returned reply for callers that read its activity.
+  if (finish && source?.reply.replacingEvent() === finish) latest = source.reply;
   const state = getThreadReadState(
     thread,
     userId,
     lookup,
     undefined,
     detached,
-    fromBundle ? latest : undefined,
-    fromBundle ? finish : undefined
+    source ? latest : undefined,
+    source ? finish : undefined
   );
-  if (!isAfterThreadReceipt(state, latest, finish)) return undefined;
-  // Keep the finishing edit on the returned reply for callers that read its activity.
-  return fromBundle && finish && rootPeer?.replacingEvent() === finish ? rootPeer : latest;
+  return isAfterThreadReceipt(state, latest, finish) ? latest : undefined;
 };
 
 export const getThreadUnread = (
