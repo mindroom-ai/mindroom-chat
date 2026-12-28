@@ -30,7 +30,7 @@ const message = (
     },
   });
 const finish = (id: string, ts: number) =>
-  message(`$finish-${id}`, ts, {
+  message(`$finish-${id}-${ts}`, ts, {
     'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
     'm.new_content': {
       msgtype: 'm.text',
@@ -162,12 +162,14 @@ const fixture = () => {
     [],
     false
   );
-  const read = (eventId: string, ts: number) =>
+  const read = (eventId: string, ts: number, threaded = true) =>
     room.addReceipt(
       new MatrixEvent({
         type: 'm.receipt',
         room_id: roomId,
-        content: { [eventId]: { 'm.read': { [viewer]: { ts, thread_id: rootId } } } },
+        content: {
+          [eventId]: { 'm.read': { [viewer]: { ts, thread_id: threaded ? rootId : undefined } } },
+        },
       })
     );
   const render = (rows: MatrixEvent[], hasOlder = true) =>
@@ -190,22 +192,25 @@ const fixture = () => {
   return { thread, read, render };
 };
 
-it('resolves the opening receipt from cache-only history after the receipt advances', () => {
-  const { thread, read, render } = fixture();
-  const cached = message('$read-at-open', 2);
-  const first = message('$first-unread', 3);
-  const latest = message('$latest', 4);
-  read(cached.getId()!, 5);
-  const { result, rerender } = render([latest]);
-  expect(result.current).toBeUndefined();
+it.each(['threaded', 'unthreaded'] as const)(
+  'resolves the opening %s receipt from cache-only history after it advances',
+  (scope) => {
+    const { thread, read, render } = fixture();
+    const cached = message('$read-at-open', 2);
+    const first = message('$first-unread', 3);
+    const latest = message('$latest', 4);
+    read(cached.getId()!, 50, scope === 'threaded');
+    const { result, rerender } = render([latest]);
+    expect(result.current).toBeUndefined();
 
-  read(latest.getId()!, 6);
-  rerender({ rows: [first, latest], hasOlder: true, revision: '1' });
-  expect(result.current).toBeUndefined();
-  expect(thread.findEventById(cached.getId()!)).toBeUndefined();
-  rerender({ rows: [cached, first, latest], hasOlder: false, revision: '2' });
-  expect(result.current).toBe(first.getId());
-});
+    read(latest.getId()!, 60, scope === 'threaded');
+    rerender({ rows: [first, latest], hasOlder: true, revision: '1' });
+    expect(result.current).toBeUndefined();
+    expect(thread.findEventById(cached.getId()!)).toBeUndefined();
+    rerender({ rows: [cached, first, latest], hasOlder: false, revision: '2' });
+    expect(result.current).toBe(first.getId());
+  }
+);
 
 for (const alreadyRead of [true, false]) {
   it(`ignores live finishes in a visit opened ${alreadyRead ? 'read' : 'unread'}`, () => {
@@ -228,3 +233,35 @@ for (const alreadyRead of [true, false]) {
     expect(result.current).toBe(expected);
   });
 }
+
+it('keeps a pre-entry finish when its edit is replaced by a live resume and refinish', () => {
+  const { read, render } = fixture();
+  const earlier = message('$earlier', 10);
+  const checkpoint = message('$checkpoint', 15);
+  const later = message('$later', 20);
+  earlier.makeReplaced(finish('$earlier', 25));
+  read('$checkpoint', 30);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(40);
+  onTestFinished(() => {
+    now.mockRestore();
+  });
+  const rows = [earlier, checkpoint, later];
+  const { result, rerender } = render(rows, false);
+  expect(result.current).toBe('$earlier');
+
+  const resume = message('$resume', 41, {
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: '$earlier' },
+    'm.new_content': {
+      msgtype: 'm.text',
+      body: 'Working',
+      'io.mindroom.stream_status': 'streaming',
+    },
+  });
+  earlier.makeReplaced(resume);
+  expect(earlier.replacingEvent()).toBe(resume);
+  rerender({ rows, hasOlder: false, revision: '1' });
+  expect(result.current).toBe('$earlier');
+  earlier.makeReplaced(finish('$earlier', 42));
+  rerender({ rows, hasOlder: false, revision: '2' });
+  expect(result.current).toBe('$earlier');
+});

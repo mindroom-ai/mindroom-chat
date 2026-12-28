@@ -361,6 +361,12 @@ export const threadedReceiptEventIds = (
   return ids;
 };
 
+type CapturedThreadReceipts = {
+  unthreaded: ReturnType<typeof unthreadedReceipts>;
+  threaded: readonly string[];
+  readPositions?: ReadonlyMap<string | undefined, number>;
+};
+
 /** Exact threaded evidence only: an unknown target has no read boundary. */
 export const exactThreadReceiptState = (
   room: Room,
@@ -384,10 +390,7 @@ export const exactThreadReceiptState = (
     /** Leave out local echoes, whose request can still fail. */
     acknowledgedOnly?: boolean;
     /** Resolve only these opening targets without sampling any current receipts. */
-    captured?: {
-      readPositions: ReadonlyMap<string | undefined, number>;
-      unresolved: readonly string[];
-    };
+    captured?: CapturedThreadReceipts;
   } = {}
 ) => {
   const readPositions = new Map(captured?.readPositions);
@@ -398,12 +401,11 @@ export const exactThreadReceiptState = (
     findRoomReceiptEvent(room, id, lookup) ??
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
-  const unthreaded = captured
-    ? []
-    : acknowledgedOnly
-      ? seenReceipts(room, userId, '')
-      : unthreadedReceipts(room, userId);
+  const unthreaded =
+    captured?.unthreaded ??
+    (acknowledgedOnly ? seenReceipts(room, userId, '') : unthreadedReceipts(room, userId));
   for (const { eventId, ts } of unthreaded) {
+    if (captured?.readPositions?.has(eventId)) continue;
     const resolved = eventId
       ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
       : undefined;
@@ -413,11 +415,12 @@ export const exactThreadReceiptState = (
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
   const threaded =
-    captured?.unresolved ??
+    captured?.threaded ??
     (acknowledgedOnly
       ? acknowledgedThreadReceiptEventIds(room, userId, threadId)
       : threadedReceiptEventIds(room, userId, threadId, thread));
   for (const id of threaded) {
+    if (captured?.readPositions?.has(id)) continue;
     const raw = find(id);
     const owner = receiptTargetThreadId(roomId, raw, find);
     const ts =
@@ -429,6 +432,27 @@ export const exactThreadReceiptState = (
     if (typeof ts === 'number' && Number.isFinite(ts)) advance(id, ts);
   }
   return { readPositions, readUpToTs: maxOf(...readPositions.values()) };
+};
+
+/** Keep opening positions already proved; retain identities, not receipt-time estimates, for the rest. */
+export const captureThreadReceipts = (
+  room: Room,
+  userId: string,
+  threadId: string,
+  thread: Thread | null,
+  knownEvents: readonly MatrixEvent[]
+) => {
+  const captured = {
+    unthreaded: unthreadedReceipts(room, userId),
+    threaded: [...threadedReceiptEventIds(room, userId, threadId, thread)],
+  };
+  const { readPositions } = exactThreadReceiptState(room, userId, threadId, {
+    thread,
+    knownEvents,
+    captured,
+    includeUnresolvedUnthreaded: false,
+  });
+  return { ...captured, readPositions };
 };
 
 export type ThreadReceiptState = ReturnType<typeof exactThreadReceiptState>;
