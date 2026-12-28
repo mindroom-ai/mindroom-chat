@@ -73,7 +73,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'resolve-thread',
       'How do I resolve a thread, and what is the shortcut?',
       `For a thread you can change that isn’t pinned, choose “${t('thread.resolve')}” in “${t('threadActions.more')}” (⋯). With nothing typed in the composer, use ${keys('resolveThread')} in the open thread when resolving is available. To get it back immediately, use “${t('sharedUi.imageTile.undo')}” on the notice.`,
-      ['finish', 'close', 'complete'],
+      ['finish', 'close', 'complete', 'done'],
     ],
     filters: [
       'filter-threads',
@@ -214,7 +214,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'reply-cost',
       'Where can I see what a reply cost, its model, and its tokens?',
       `Open “${t('mindroomUi.messages.mindroomMessageControls.replyDetails')}” in the reply’s toolbar or its “${t('mindroomUi.messages.mindroomMessage.moreOptions')}” (⋯) menu. This appears when the reply has run details; costs and token counts are only shown when available.`,
-      ['price', 'spend', 'usage', 'billing']
+      ['price', 'spend', 'usage', 'billing', 'answered']
     ),
     guide(
       'show-tool-calls',
@@ -229,13 +229,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'stop-or-steer-reply',
       'How do I stop a reply, and what happens if I send while the agent is replying?',
       `Press “${t('mindroomUi.messages.stopReply.label')}” when it appears on the reply. With a draft ready while an agent is replying in the thread, hold “${t('composer.sendMessage')}” to choose “${t('composer.midTurn.steer')}” (interrupt and continue with this message), “${t('composer.midTurn.queue')}” (send after the reply), or “${t('composer.midTurn.auto')}” (let the agent decide). To choose which happens by default when you press “${t('composer.sendMessage')}” during a reply, go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.agentsServers')} → “${t('composer.midTurn.settingTitle')}”.`,
-      ['abort', 'cancel', 'follow-up'],
+      ['abort', 'cancel', 'interrupt', 'response', 'follow-up'],
       link('settings/mindroom', t('composer.midTurn.settingTitle'), { setting: 'midTurnSend' })
     ),
     guide(
       'tool-approvals',
       'How do I approve a tool call, auto-approve for a time, or stop auto-approval?',
-      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (or “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” if shown) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration; use “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}” on your active approval to end it early.`,
+      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration; use “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}” on your active approval to end it early.`,
       ['permission', 'consent', 'revoke'],
       link('page/activity', t('activity.title'))
     ),
@@ -299,7 +299,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'room-notifications',
       'How do I mute a room or change notifications and keywords?',
       `Open the ${roomMenu}, choose ${t('mindroomUi.threads.mindroomRoomViewHeader.notifications')}, and pick “${t('sharedUi.roomNotificationSwitcher.option3')}” or another mode. To get notifications for specific words, go to ${t('settings.title')} → ${t('settings.nav.notifications')} → “${t('featureUi.settings.notifications.keywordMessages.keywordMessages')}” to add words that should notify you.`,
-      ['silence', 'bell', 'alerts', 'push'],
+      ['silence', 'bell', 'alerts', 'push', 'disable'],
       link('settings/notifications', t('settings.nav.notifications'), { setting: 'notifyKeywords' })
     ),
     guide(
@@ -317,7 +317,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'voice-call',
       'How do I start a voice call?',
-      `Use the phone icon in the room header when calling is supported: “${t('featureUi.calls.header.startCall')}” starts a room call. If the header offers agent calls, use its agent call button or “${t('mindroomUi.calls.agentCallHeaderButton.chooseAgent')}” if there are several to choose from.`,
+      `Use the phone icon in the room header when calling is supported: “${t('featureUi.calls.header.startCall')}” opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. If the header also has an agent call button, pressing it calls the agent, or lets you choose one if several can take calls.`,
       ['talk', 'ring', 'meeting']
     ),
     guide(
@@ -380,10 +380,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'back-up-encryption-keys',
       'How do I back up my encryption keys?',
-      `Go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → ${t('sharedUi.backupRestore.encryptionBackup')} to check the server backup; select “${t('sharedUi.recoveryPassword.turnOnBackup')}” if offered on your verified session. For a password-protected file, use “${t('featureUi.settings.devices.localBackup.exportMessagesData')}” on that same page.`,
+      `Go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → ${t('sharedUi.backupRestore.encryptionBackup')} to check the server backup; select “${t('sharedUi.recoveryPassword.turnOnBackup')}” if offered on your verified session. For a password-protected file, open “${t('featureUi.settings.advanced')}” on that same page and use “${t('featureUi.settings.devices.localBackup.exportMessagesData')}”.`,
       ['recovery', 'restore', 'device', 'encrypted history'],
       link('settings/privacy', t('sharedUi.backupRestore.encryptionBackup'), {
         setting: 'keyBackup',
+      }),
+      link('settings/privacy', t('featureUi.settings.devices.localBackup.exportMessagesData'), {
+        setting: 'exportKeys',
       })
     ),
     guide(
@@ -402,6 +405,9 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
   ];
 }
 
+const CREATE_ROOM =
+  'Name a new chat room and choose who can join, with encryption options where available.';
+
 export const destinationDescriptions = (t: Translate): Readonly<Record<string, string>> => ({
   'connections/agents': 'See the agents and tools available from a connected server.',
   'connections/apps': 'Control access to your agents’ tools from external apps.',
@@ -411,8 +417,7 @@ export const destinationDescriptions = (t: Translate): Readonly<Record<string, s
   'connections/models': 'Manage personal model sign-ins and see their usage.',
   'connections/overview': t('mindroomUi.connectionsNav.description'),
   'dialog/command-palette': 'Find rooms, threads, messages, settings, and actions in one place.',
-  'dialog/create-room':
-    'Name a new chat room and choose who can join, with encryption options where available.',
+  'dialog/create-room': CREATE_ROOM,
   'dialog/create-space':
     'Create a space to organize related rooms, with its own name and access rules.',
   'dialog/desktop-access':
@@ -426,8 +431,7 @@ export const destinationDescriptions = (t: Translate): Readonly<Record<string, s
   'page/activity/invites': 'Review and answer pending room invites.',
   'page/audit': t('commandPalette.actions.goAgentActionsDescription'),
   'page/canvases': 'Browse and reopen interactive pages agents made for you.',
-  'page/create-room':
-    'Name a new chat room and choose who can join, with encryption options where available.',
+  'page/create-room': CREATE_ROOM,
   'page/direct': 'Browse your one-to-one conversations with people and agents.',
   'page/direct-create': 'Find someone and open a direct conversation with them.',
   'page/explore': 'Browse public rooms and spaces you can join.',
