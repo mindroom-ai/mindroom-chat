@@ -81,7 +81,10 @@ const setFixtureTime = async (page: Page, now: Date, timestamps: Map<string, num
   });
 };
 
-const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true } = {}) => {
+const openRoom = async (
+  page: Page,
+  { cleanupEligible = false, withAgent = true, extraThreads = 0 } = {}
+) => {
   const reader = await registerDisposableUser(
     `toolbar_${randomUUID().slice(0, 8)}`,
     'toolbar-spec-password'
@@ -99,7 +102,7 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
     accessToken: participant.accessToken,
     body: JSON.stringify({ displayname: 'Garden Helper' }),
   });
-  const now = new Date();
+  const now = new Date(Date.now() - 12 * HOUR_MS);
   now.setUTCHours(12, 0, 0, 0);
   const timestamps = new Map<string, number>();
   const seed = async (
@@ -180,6 +183,11 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
     HOUR_MS,
     'supplies'
   );
+  await Promise.all(
+    Array.from({ length: extraThreads }, (_, index) =>
+      seed(`Garden project ${index + 1}`, 'Ready to review.', (9 + index) * DAY_MS, 'planning')
+    )
+  );
   await setFixtureTime(page, now, timestamps);
   if (cleanupEligible) await mockEmptyRoomTriggers(page, reader.userId, now);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
@@ -188,7 +196,7 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
   const overview = page.locator('[data-room-thread-overview]');
   const toolbar = overview.getByRole('toolbar');
   const compact = page.locator(COMPACT_VIEW);
-  await expectCompactCardCount(compact, 3, { timeout: 60_000 });
+  await expectCompactCardCount(compact, 3 + extraThreads, { timeout: 60_000 });
   await expect(toolbar.locator('[data-layout-option="list"][aria-pressed="true"]')).toHaveCount(
     withAgent ? 1 : 0
   );
@@ -843,7 +851,7 @@ const expectInsideViewport = async (panel: Locator) => {
 };
 
 const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: number) => {
-  const search = toolbar.getByRole('button', { name: 'Search threads', exact: true });
+  const search = toolbar.locator('[data-search-toggle]');
   await expect(search).toHaveAttribute('aria-expanded', 'false');
   await expect(search).toHaveCSS('width', `${size}px`);
   await expect(search).toHaveCSS('height', `${size}px`);
@@ -863,7 +871,7 @@ test.describe('375 px', () => {
   test('unfiltered Compact List fits one phone row in English and German @webkit', async ({
     page,
   }) => {
-    const { toolbar } = await openRoom(page);
+    const { toolbar } = await openRoom(page, { extraThreads: 6 });
     for (const [language, filtersLabel] of [
       ['en', 'Filters'],
       ['de', 'Filter'],
@@ -871,6 +879,10 @@ test.describe('375 px', () => {
       await page.evaluate((code) => localStorage.setItem('i18nextLng', code), language);
       await page.reload();
       await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName(filtersLabel);
+      await expect(toolbar.locator('[data-thread-count] [data-reserve]')).toHaveAttribute(
+        'data-reserve',
+        '10'
+      );
       await expect(toolbar.locator('[data-layout-option="list"]')).toHaveAttribute(
         'aria-pressed',
         'true'
@@ -893,6 +905,11 @@ test.describe('375 px', () => {
           .toEqual({ height: width === 430 ? 28 : 32, overflow: 0 });
       }
     }
+    await page.setViewportSize({ width: 360, height: 844 });
+    await expectCollapsedSearchHitArea(page, toolbar, 32);
+    const buttons = toolbar.getByRole('button');
+    await expectNoCompetingHits(buttons);
+    for (const button of await buttons.all()) await expectCoarseTouchHeight(button);
   });
 
   test('the phone count popover locks and unlocks Last Reply order @webkit', async ({ page }) => {

@@ -237,12 +237,14 @@ const checkSurfaces = async (
         header.getByRole('heading', { name: ROOM })
       );
       const filterBar = page.locator('[data-room-thread-overview]');
+      const filters = filterBar.getByRole('button', { name: 'Filters', exact: true });
       await measure(
         page,
         results,
         `${prefix}-filter-bar`,
         filterBar,
-        filterBar.locator('[data-filters-button]').getByText('Filters', { exact: true })
+        // Touch toolbars show the icon; the button still has the same name.
+        size === 'phone' ? filters.locator('svg') : filters.getByText('Filters', { exact: true })
       );
 
       // The Compact view's cards pass under the composer.

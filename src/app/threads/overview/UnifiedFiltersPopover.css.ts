@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { menuItemRadius } from '../../ui/glass/Surface.css';
@@ -8,8 +8,6 @@ import {
   COMPACT_LABEL_BAR,
   NARROW_BAR,
   PHONE_BAR,
-  FilterButton,
-  TOOLBAR_CONTROL_SIZE,
   SPLIT_CONTROL_SIZE,
   SplitFilterButton,
   splitInnerRadius,
@@ -30,19 +28,6 @@ export const FiltersLabel = style({
 });
 export const InactiveFiltersLabel = style({
   '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: visuallyHidden } } },
-});
-globalStyle(`${FilterButton}[data-filters-button]:has(${InactiveFiltersLabel})`, {
-  '@media': {
-    '(pointer: coarse)': {
-      '@container': {
-        [PHONE_BAR]: {
-          minInlineSize: TOOLBAR_CONTROL_SIZE,
-          paddingInline: 0,
-          justifyContent: 'center',
-        },
-      },
-    },
-  },
 });
 export const SavedViewTriggerLabel = style({
   maxInlineSize: toRem(140),

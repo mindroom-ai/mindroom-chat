@@ -85,93 +85,90 @@ export function ThreadInfoPopover({
         </>
       }
     >
-      {(close, getTrigger) =>
-        countPending ? (
-          <Text size="T200">{loading}</Text>
-        ) : (
-          <>
-            <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
-              {showTotal
-                ? t('thread.stats.showing', { shown: threadCount, total: totalThreadCount })
-                : t('thread.stats.threadCount', { count: threadCount })}
-            </Text>
-            {statusCounts &&
-              (Object.keys(STATUS_LABEL_KEYS) as ThreadFilterKey[]).map((key) => (
-                <div key={key} className={css.InfoStatRow}>
-                  <Text size="T200">{t(STATUS_LABEL_KEYS[key])}</Text>
-                  <Text size="T200">{digits(statusCounts[key])}</Text>
-                </div>
-              ))}
-            {ignoredCount > 0 && (
-              <div className={css.InfoStatRow}>
-                <Text size="T200">{t('threadFilters.ignored')}</Text>
-                <Text size="T200">{digits(ignoredCount)}</Text>
-              </div>
-            )}
-            {tagEntries.length > 0 && (
-              <>
-                <div className={css.InfoSectionDivider} />
-                <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(2) }}>
-                  {t('thread.stats.tags')}
+      {(close, getTrigger) => {
+        const action = (kind: 'cleanup' | 'lock') => (
+          <div className={kind === 'lock' ? css.InfoSortLock : undefined}>
+            <div className={css.InfoSectionDivider} />
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Keep focus inside the popover on pointer press, including in Safari, then restore focus to the count. */}
+            <button
+              type="button"
+              className={css.InfoAction}
+              data-stale-cleanup-trigger={kind === 'cleanup' ? 'info-popover' : undefined}
+              data-thread-sort-freeze={kind === 'lock' ? 'info-popover' : undefined}
+              aria-pressed={kind === 'lock' ? sortLock?.locked : undefined}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                close();
+                if (kind === 'lock') sortLock?.toggle();
+                else staleCleanup?.onOpen(getTrigger() ?? event.currentTarget);
+              }}
+            >
+              <Box as="span" alignItems="Center" gap="100">
+                {kind === 'lock' ? (
+                  <ThreadSortLockIcon locked={sortLock?.locked ?? false} />
+                ) : (
+                  <IconCheck
+                    style={iconSizeStyle(14)}
+                    stroke={1.8}
+                    className={css.CleanUpIcon}
+                    aria-hidden="true"
+                  />
+                )}
+                <Text size="T200">
+                  {kind === 'lock' ? sortLock?.label : t('staleThreads.cleanUp')}
                 </Text>
-                {tagEntries.map(([tag, count]) => (
-                  <div key={tag} className={css.InfoStatRow}>
-                    <Text size="T200">{tag}</Text>
-                    <Text size="T200">{digits(count)}</Text>
-                  </div>
-                ))}
-              </>
-            )}
-            {staleCleanup && (
+              </Box>
+              {kind === 'cleanup' && staleCleanup && (
+                <Text size="T200">{digits(staleCleanup.count)}</Text>
+              )}
+            </button>
+          </div>
+        );
+        return (
+          <>
+            {countPending ? (
+              <Text size="T200">{loading}</Text>
+            ) : (
               <>
-                <div className={css.InfoSectionDivider} />
-                {/* eslint-disable-next-line mindroom/no-raw-button -- Cleanup keeps focus inside the popover on pointer press, including in Safari, then restores Info focus before opening the dialog. */}
-                <button
-                  type="button"
-                  className={css.InfoCleanupAction}
-                  data-stale-cleanup-trigger="info-popover"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={(event) => {
-                    close();
-                    staleCleanup.onOpen(getTrigger() ?? event.currentTarget);
-                  }}
-                >
-                  <Box as="span" alignItems="Center" gap="100">
-                    <IconCheck
-                      style={iconSizeStyle(14)}
-                      stroke={1.8}
-                      className={css.CleanUpIcon}
-                      aria-hidden="true"
-                    />
-                    <Text size="T200">{t('staleThreads.cleanUp')}</Text>
-                  </Box>
-                  <Text size="T200">{digits(staleCleanup.count)}</Text>
-                </button>
+                <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
+                  {showTotal
+                    ? t('thread.stats.showing', { shown: threadCount, total: totalThreadCount })
+                    : t('thread.stats.threadCount', { count: threadCount })}
+                </Text>
+                {statusCounts &&
+                  (Object.keys(STATUS_LABEL_KEYS) as ThreadFilterKey[]).map((key) => (
+                    <div key={key} className={css.InfoStatRow}>
+                      <Text size="T200">{t(STATUS_LABEL_KEYS[key])}</Text>
+                      <Text size="T200">{digits(statusCounts[key])}</Text>
+                    </div>
+                  ))}
+                {ignoredCount > 0 && (
+                  <div className={css.InfoStatRow}>
+                    <Text size="T200">{t('threadFilters.ignored')}</Text>
+                    <Text size="T200">{digits(ignoredCount)}</Text>
+                  </div>
+                )}
+                {tagEntries.length > 0 && (
+                  <>
+                    <div className={css.InfoSectionDivider} />
+                    <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(2) }}>
+                      {t('thread.stats.tags')}
+                    </Text>
+                    {tagEntries.map(([tag, count]) => (
+                      <div key={tag} className={css.InfoStatRow}>
+                        <Text size="T200">{tag}</Text>
+                        <Text size="T200">{digits(count)}</Text>
+                      </div>
+                    ))}
+                  </>
+                )}
               </>
             )}
-            {sortLock && (
-              <div className={css.InfoSortLock}>
-                <div className={css.InfoSectionDivider} />
-                {/* eslint-disable-next-line mindroom/no-raw-button -- Like cleanup, keep focus inside the popover on Safari pointer press. */}
-                <button
-                  type="button"
-                  className={css.InfoCleanupAction}
-                  data-thread-sort-freeze="info-popover"
-                  aria-pressed={sortLock.locked}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    close();
-                    sortLock.toggle();
-                  }}
-                >
-                  <ThreadSortLockIcon locked={sortLock.locked} />
-                  <Text size="T200">{sortLock.label}</Text>
-                </button>
-              </div>
-            )}
+            {!countPending && staleCleanup && action('cleanup')}
+            {sortLock && action('lock')}
           </>
-        )
-      }
+        );
+      }}
     </ToolbarPopover>
   );
 }

@@ -254,6 +254,7 @@ export function UnifiedFiltersPopover({
     });
   };
   const label = t('thread.filters.open');
+  const inactive = !savedName && count === 0 && !retiringClear;
   const navigate = (event: KeyboardEvent<HTMLButtonElement>) => {
     const at = facets.indexOf(active);
     const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
@@ -278,6 +279,7 @@ export function UnifiedFiltersPopover({
       name="filters"
       label={name(label, count)}
       buttonLabel={null}
+      buttonData={inactive ? { 'data-filters-inactive': 'true' } : {}}
       active={count > 0 || Boolean(matchedSavedView)}
       className={css.Popover}
       onOpenChange={() =>
@@ -338,7 +340,7 @@ export function UnifiedFiltersPopover({
             <Text
               as="span"
               size="T200"
-              className={count > 0 || retiringClear ? css.FiltersLabel : css.InactiveFiltersLabel}
+              className={inactive ? css.InactiveFiltersLabel : css.FiltersLabel}
             >
               {label}
             </Text>
