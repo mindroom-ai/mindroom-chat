@@ -257,18 +257,24 @@ const lockedPaint = {
   color: color.Warning.OnContainer,
   opacity: '1',
 } as const;
+const lockedHoverPaint = { backgroundColor: color.Warning.ContainerHover };
 
 export const PauseButtonActive = style({
   ...lockedPaint,
   '@media': {
     '(hover: hover)': {
-      selectors: { '&:hover': { backgroundColor: color.Warning.ContainerHover } },
+      selectors: { '&:hover': lockedHoverPaint },
     },
   },
 });
 
 export const PhoneSortLocked = style({
-  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: lockedPaint } } },
+  '@media': {
+    '(pointer: coarse)': { '@container': { [PHONE_BAR]: lockedPaint } },
+    '(pointer: coarse) and (hover: hover)': {
+      '@container': { [PHONE_BAR]: { selectors: { '&&:hover': lockedHoverPaint } } },
+    },
+  },
 });
 
 // ─── Shared filter dropdown ────────────────────────────────────────────────────────

@@ -889,6 +889,17 @@ test.describe('375 px', () => {
       );
       for (const width of [360, 375, 390, 430]) {
         await page.setViewportSize({ width, height: 844 });
+        for (const selector of [
+          '[data-thread-count]',
+          '[data-layout-option="list"]',
+          '[data-layout-option="group"]',
+          '[data-sort-by]',
+          '[data-time-filter-button]',
+          '[data-filters-inactive]',
+          '[data-search-toggle]',
+        ]) {
+          await expect(toolbar.locator(selector)).toBeVisible();
+        }
         await expect
           .poll(
             () =>
@@ -949,6 +960,19 @@ test.describe('375 px', () => {
         await expectCardOrder(compact, today, read, older);
       }
     }
+    await count.tap();
+    const visibleLock = toolbar.locator('[data-thread-sort-freeze]:visible');
+    for (const [width, location] of [
+      [458, 'info-popover'],
+      [459, 'true'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(info).toBeVisible();
+      await expect(visibleLock).toHaveCount(1);
+      await expect(visibleLock).toHaveAttribute('data-thread-sort-freeze', location);
+    }
+    await page.setViewportSize({ width: 375, height: 844 });
+    await count.tap();
     await selectThreadLayout(toolbar, 'group');
     await count.tap();
     await expect(info).toBeVisible();
