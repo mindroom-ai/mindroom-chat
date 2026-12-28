@@ -47,7 +47,7 @@ export function useAttachmentTabs(
   useLayoutEffect(() => {
     const onBeforeRedaction = (event: MatrixEvent) => {
       const id = event.getId();
-      if (id) evictDeleted(store, room.roomId, id);
+      if (id) evictDeleted(store, room, id);
     };
     room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
     return () => {

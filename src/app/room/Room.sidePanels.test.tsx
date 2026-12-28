@@ -2051,6 +2051,7 @@ describe('the side panels of a room', () => {
   it.each(['redaction', 'revision', 'leave'])(
     'does not return a hidden attachment after %s',
     async (reason) => {
+      vi.spyOn(mx, 'getRoom').mockReturnValue(room as never);
       const getDock = attachmentControls();
       const showRoom = await renderRoom();
       const eventId = '$file';

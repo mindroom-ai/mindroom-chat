@@ -76,7 +76,8 @@ export function closeConversationPanel(store: Store, userId: string, key: string
   store.set(conversationPanelsAtom, (all) => ({ ...all, [key]: null }));
 }
 
-export function evictDeleted(store: Store, roomId: string, eventId: string) {
+/** `sender` is who asked for a deletion the SDK could not authorize, for want of its event. */
+export function evictDeleted(store: Store, room: Room, eventId: string, sender?: string) {
   store.set(conversationPanelsAtom, (all) => {
     let next = all;
     const matches = ({
@@ -84,12 +85,13 @@ export function evictDeleted(store: Store, roomId: string, eventId: string) {
         source: { owner },
       },
     }: DockedTab) =>
-      owner?.roomId === roomId && (owner.eventId === eventId || owner.revisionId === eventId);
+      owner?.roomId === room.roomId && (owner.eventId === eventId || owner.revisionId === eventId);
     for (const [key, panel] of Object.entries(all)) {
       if (
         panel?.kind === 'canvas' &&
-        conversationRoomId(key) === roomId &&
-        panel.event.getId() === eventId
+        conversationRoomId(key) === room.roomId &&
+        panel.event.getId() === eventId &&
+        (sender === undefined || room.currentState.maySendRedactionForEvent(panel.event, sender))
       )
         next = { ...next, [key]: null };
       if (panel?.kind !== 'attachments') continue;
@@ -111,15 +113,16 @@ export function evictDeleted(store: Store, roomId: string, eventId: string) {
 export function useBindConversationPanels(client: MatrixClient) {
   const store = useStore();
   useLayoutEffect(() => {
-    const onRedaction = (event: MatrixEvent, roomId: string | undefined) => {
+    const onRedaction = (event: MatrixEvent, room: Room | null, sender?: string) => {
       // The SDK clears this ID on redactions it rejects.
       const target = event.getAssociatedId();
-      if (roomId && target) evictDeleted(store, roomId, target);
+      if (room && target) evictDeleted(store, room, target, sender);
     };
-    const onRoomRedaction = (event: MatrixEvent, room: Room) => onRedaction(event, room.roomId);
+    const onRoomRedaction = (event: MatrixEvent, room: Room) => onRedaction(event, room);
     const onClientEvent = (event: MatrixEvent) => {
       // Sync announces events after room processing, even for replies only in cache.
-      if (!event.status && event.isRedaction()) onRedaction(event, event.getRoomId());
+      if (!event.status && event.isRedaction())
+        onRedaction(event, client.getRoom(event.getRoomId()), event.getSender() ?? '');
     };
     const onMembership = (room: Room, membership: Membership) => {
       if (matchesEnum(membership, KnownMembership.Join)) return;

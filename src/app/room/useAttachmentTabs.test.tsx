@@ -151,6 +151,12 @@ it('preserves mode through pop-out and re-dock, and evicts redacted or left-room
   expect(result.current.poppedOut).toBeUndefined();
   redact('$file1');
   expect(result.current.tabs).toEqual([]);
+  // The canvas panel relies on this listener for deletions of another copy of its request.
+  const key = conversationKey(room.roomId, '$thread');
+  const event = new MatrixEvent({ event_id: '$canvas' });
+  act(() => getDefaultStore().set(conversationPanelsAtom, { [key]: { kind: 'canvas', event } }));
+  redact('$canvas');
+  expect(getDefaultStore().get(conversationPanelsAtom)[key]).toBeNull();
   act(() => {
     result.current.dock(second);
     room.updateMyMembership(KnownMembership.Leave);
