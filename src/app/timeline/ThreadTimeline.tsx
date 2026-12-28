@@ -1164,6 +1164,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       (threadTailLoaded || matchesServerThreadSummary(threadState.thread, ownThreadEvents)),
     hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
     ownEvents: ownThreadEvents,
+    replies: ownReplies,
     revision: rowDataRevision,
     isHidden: isOpeningRowHidden,
   });

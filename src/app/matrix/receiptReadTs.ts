@@ -3,7 +3,9 @@ import {
   MatrixEventEvent,
   type Room,
   RoomEvent,
+  SyncState,
   ThreadEvent,
+  type SyncStateData,
   type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
@@ -413,7 +415,11 @@ export const exactThreadReceiptState = (
     else if (includeUnresolvedUnthreaded) advance(eventId, ts);
   }
   const roomId = room?.roomId ?? thread?.roomId;
-  const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
+  const find = threadTargetLookup(
+    thread,
+    (id) => confirmedReceiptTarget(findHeld(id)),
+    captured && roomId ? { roomId, events: knownEvents } : undefined
+  );
   const threaded =
     captured?.threaded ??
     (acknowledgedOnly
@@ -453,6 +459,58 @@ export const captureThreadReceipts = (
     includeUnresolvedUnthreaded: false,
   });
   return { ...captured, readPositions };
+};
+
+/** Reconcile cached receipt slots until the first live sync, not until the visit reads its tail. */
+export const onStartupThreadReceipts = (
+  room: Room,
+  userId: string,
+  threadId: string,
+  openedAt: number,
+  apply: (receipts: CapturedThreadReceipts) => void
+) => {
+  const mx = room.client;
+  const slots = new Map(namedEvents.get(room)?.seen);
+  let changed = false;
+  const onReceipt = (event: MatrixEvent, _room: Room, synthetic?: boolean) => {
+    if (synthetic) return;
+    for (const { eventId, type, data } of ownReceipts(event, userId)) {
+      const scope = data.thread_id ?? '';
+      const ts = data.ts;
+      if (scope !== '' && scope !== threadId) continue;
+      const key = seenReceiptKey(userId, type, scope);
+      if (typeof ts !== 'number' || !(ts > 0 && ts < openedAt) || ts < (slots.get(key)?.ts ?? 0))
+        continue;
+      slots.set(key, { eventId, ts, threadId: scope });
+      changed = true;
+    }
+  };
+  const receipts = (scope: string) =>
+    readTypes.flatMap((type) => {
+      const receipt = slots.get(seenReceiptKey(userId, type, scope));
+      return receipt ? [receipt] : [];
+    });
+  const stop = () => {
+    room.off(RoomEvent.Receipt, onReceipt);
+    mx.off(ClientEvent.Sync, onSync);
+  };
+  const onSync = (
+    state: SyncState | null,
+    _previous: SyncState | null,
+    data?: SyncStateData | null
+  ) => {
+    if ((state !== SyncState.Prepared && state !== SyncState.Syncing) || data?.fromCache) return;
+    stop();
+    if (changed)
+      apply({
+        unthreaded: receipts(''),
+        threaded: receipts(threadId).map(({ eventId }) => eventId),
+      });
+  };
+  room.on(RoomEvent.Receipt, onReceipt);
+  mx.on(ClientEvent.Sync, onSync);
+  onSync(mx.getSyncState(), null, mx.getSyncStateData());
+  return stop;
 };
 
 export type ThreadReceiptState = ReturnType<typeof exactThreadReceiptState>;

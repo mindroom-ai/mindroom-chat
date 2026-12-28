@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
-import { renderHook } from '@testing-library/react';
-import { createClient, MatrixEvent, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
+import { act, renderHook } from '@testing-library/react';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  RelationType,
+  Room,
+  RoomEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import { assert, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
@@ -151,17 +159,14 @@ it('includes the first row when it finishes last and is itself the unread badge 
 
 const visible = () => false;
 
-const fixture = () => {
+const fixture = (withThread = true) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
   const room = new Room(roomId, client, viewer);
   client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
   onTestFinished(keepUnthreadedReceiptEvents(client));
-  const thread = room.createThread(
-    rootId,
-    message(rootId, 1, { 'm.relates_to': undefined }),
-    [],
-    false
-  );
+  const thread = withThread
+    ? room.createThread(rootId, message(rootId, 1, { 'm.relates_to': undefined }), [], false)
+    : null;
   const read = (eventId: string, ts: number, threaded = true) =>
     room.addReceipt(
       new MatrixEvent({
@@ -183,13 +188,14 @@ const fixture = () => {
           viewKey: rootId,
           hasTail: true,
           ownEvents: rows,
+          replies: rows,
           hasOlder,
           revision,
           isHidden: visible,
         }),
       { initialProps: { rows, hasOlder, revision: '0' } }
     );
-  return { thread, read, render };
+  return { client, thread, read, render };
 };
 
 it.each(['threaded', 'unthreaded'] as const)(
@@ -206,11 +212,50 @@ it.each(['threaded', 'unthreaded'] as const)(
     read(latest.getId()!, 60, scope === 'threaded');
     rerender({ rows: [first, latest], hasOlder: true, revision: '1' });
     expect(result.current).toBeUndefined();
-    expect(thread.findEventById(cached.getId()!)).toBeUndefined();
+    expect(thread?.findEventById(cached.getId()!)).toBeUndefined();
     rerender({ rows: [cached, first, latest], hasOlder: false, revision: '2' });
     expect(result.current).toBe(first.getId());
   }
 );
+
+it('resolves a captured receipt on the finish bundled in a cache-only older reply', () => {
+  const { read, render } = fixture(false);
+  const cached = message('$cache-parent', 10);
+  const edit = finish('$cache-parent', 20);
+  cached.setUnsigned({ 'm.relations': { 'm.replace': edit.event } });
+  const first = message('$first-unread', 21);
+  const latest = message('$latest', 30);
+  read(edit.getId()!, 40);
+  const { result, rerender } = render([first, latest]);
+  expect(result.current).toBeUndefined();
+  read('$latest', 41);
+  rerender({ rows: [cached, first, latest], hasOlder: true, revision: '1' });
+  expect(result.current).toBe('$first-unread');
+});
+
+it('reconciles pre-entry receipts, not catch-up auto-read, on the first live sync', () => {
+  const { client, read, render } = fixture();
+  const state = vi.spyOn(client, 'getSyncState').mockReturnValue(SyncState.Prepared);
+  const data = vi.spyOn(client, 'getSyncStateData').mockReturnValue({ fromCache: true });
+  const now = vi.spyOn(Date, 'now').mockReturnValue(50);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const rows = [message('$saved', 10), message('$before-open', 20), message('$latest', 80)];
+  read('$saved', 15);
+  const { result } = render(rows, false);
+  expect(result.current).toBe('$before-open');
+
+  act(() => {
+    read('$before-open', 45);
+    now.mockReturnValue(60);
+    read('$latest', 59);
+    state.mockReturnValue(SyncState.Syncing);
+    data.mockReturnValue({ fromCache: false });
+    client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { fromCache: false });
+  });
+  expect(result.current).toBe('$latest');
+});
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
   const { read, render } = fixture();

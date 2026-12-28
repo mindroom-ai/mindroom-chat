@@ -8,6 +8,7 @@ import {
   captureThreadReceipts,
   exactThreadReceiptState,
   isAfterThreadReceipt,
+  onStartupThreadReceipts,
 } from '../matrix/receiptReadTs';
 import { useViewScopedState } from './roomTimelineViewScope';
 
@@ -22,22 +23,26 @@ export const useThreadUnreadDivider = (options: {
   hasTail: boolean;
   hasOlder: boolean;
   ownEvents: readonly MatrixEvent[];
+  replies: readonly MatrixEvent[];
   revision: string;
   isHidden: (event: MatrixEvent) => boolean;
 }) => {
   const { viewKey, room, threadId, thread, viewerId, hasTail, hasOlder } = options;
-  const { ownEvents, revision, isHidden } = options;
-  const [opening] = useViewScopedState(viewKey, () => {
+  const { ownEvents, replies, revision, isHidden } = options;
+  const [opening, setOpening] = useViewScopedState(viewKey, () => {
     if (!viewerId) return undefined;
+    const openedAt = Date.now();
     // Admit the known tail even if the homeserver's clock is ahead of the client.
     const throughTs = Math.max(
-      Date.now() - 1,
+      openedAt - 1,
       thread?.replyToEvent?.getTs() ?? 0,
       ownEvents.findLast(confirmed)?.getTs() ?? 0
     );
     const receipts = captureThreadReceipts(room, viewerId, threadId, thread, ownEvents);
     return {
       receipts,
+      openedAt,
+      cachedStartup: room.client?.getSyncStateData?.()?.fromCache === true,
       throughTs,
       room,
       viewerId,
@@ -54,7 +59,6 @@ export const useThreadUnreadDivider = (options: {
       knownEvents: ownEvents,
       captured: receipts,
     });
-    const replies = getThreadReplyEventsForRoot(ownEvents, threadId);
     const ts = boundary.readUpToTs ?? -Infinity;
     // A partial window can only place the divider if its contiguous tail reaches the receipt.
     const covered =
@@ -87,10 +91,29 @@ export const useThreadUnreadDivider = (options: {
       if (covered && !id && !isHidden(row) && isAfterThreadReceipt(boundary, row, finish)) id = key;
     }
     return { id, finishes };
-  }, [opening, thread, hasTail, hasOlder, ownEvents, revision, isHidden]);
+  }, [opening, thread, hasTail, hasOlder, ownEvents, replies, revision, isHidden]);
   useLayoutEffect(() => {
     // Keep opening finishes after the SDK replaces or evicts their edit, not the divider row ID.
     if (opening && evidence) opening.finishes = evidence.finishes;
   }, [opening, evidence]);
+  useLayoutEffect(() => {
+    if (!opening?.cachedStartup) return undefined;
+    return onStartupThreadReceipts(
+      opening.room,
+      opening.viewerId,
+      opening.threadId,
+      opening.openedAt,
+      (receipts) => {
+        const targets = new Set([
+          ...receipts.threaded,
+          ...receipts.unthreaded.map(({ eventId }) => eventId),
+        ]);
+        const readPositions = new Map(
+          [...opening.receipts.readPositions].filter(([id]) => targets.has(id))
+        );
+        setOpening({ ...opening, cachedStartup: false, receipts: { ...receipts, readPositions } });
+      }
+    );
+  }, [opening, setOpening]);
   return evidence?.id;
 };
