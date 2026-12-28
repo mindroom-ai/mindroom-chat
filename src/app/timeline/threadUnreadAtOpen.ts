@@ -10,7 +10,10 @@ import { useViewScopedState } from './roomTimelineViewScope';
 
 const confirmed = (event: MatrixEvent) => !event.status && isConfirmedMatrixEventId(event.getId());
 
-export const useThreadUnreadDivider = (options: {
+export type ThreadUnreadAtOpen = { candidateId: string | undefined; covered: boolean };
+
+/** One opening receipt boundary for both the divider and Jump, even as receipts advance. */
+export const useThreadUnreadAtOpen = (options: {
   viewKey: string;
   room: Room;
   threadId: string;
@@ -21,9 +24,9 @@ export const useThreadUnreadDivider = (options: {
   ownEvents: readonly MatrixEvent[];
   replies: readonly MatrixEvent[];
   revision: string;
-  isHidden: (event: MatrixEvent) => boolean;
+  isHidden: (event: MatrixEvent, id: string) => boolean;
   isClosedTurnRow?: (id: string) => boolean;
-}) => {
+}): ThreadUnreadAtOpen | undefined => {
   const { viewKey, room, threadId, thread, viewerId, hasTail, hasOlder } = options;
   const { ownEvents, replies, revision, isHidden, isClosedTurnRow } = options;
   const [opening, setOpening] = useViewScopedState(viewKey, () => {
@@ -53,42 +56,39 @@ export const useThreadUnreadDivider = (options: {
       knownEvents: ownEvents,
       captured: receipts,
     });
-    const ts = boundary.readUpToTs ?? -Infinity;
-    // A partial window can only place the divider if its contiguous tail reaches the receipt.
-    const covered =
+    const canResolve =
       hasTail &&
       replies.length > 0 &&
-      !receipts.threaded.some((id) => !boundary.readPositions.has(id)) &&
-      (!hasOlder || replies.some((row) => confirmed(row) && row.getTs() <= ts));
-    const finishes = new Map(opening.finishes);
-    let id: string | undefined;
+      receipts.threaded.every((id) => boundary.readPositions.has(id));
+    let covered = !hasOlder;
+    let candidateId: string | undefined;
     let foldedUnread = false;
-    // The SDK can hold finishing evidence even while the initial render holds its rows.
+    const finishes = new Map(opening.finishes);
+    // While the initial render holds the rows, the SDK may already have finishing evidence.
     const rows = replies.length
       ? replies
       : getThreadReplyEventsForRoot(thread?.events ?? [], threadId);
     for (const row of rows) {
-      const key = row.getId();
-      const atOpen = row.getTs() <= throughTs;
-      if (
-        !key ||
-        !confirmed(row) ||
-        (!atOpen && (id || !foldedUnread)) ||
-        row.getSender() === viewerId ||
-        !isUnreadWorthyReply(row, room)
-      )
-        continue;
+      const id = row.getId();
+      if (!id || !confirmed(row)) continue;
+      const ts = row.getTs();
+      // A partial window proves coverage once its contiguous tail reaches the receipt.
+      covered ||= ts <= (boundary.readUpToTs ?? -Infinity);
+      const atOpen = ts <= throughTs;
+      if (!atOpen && !foldedUnread) continue;
+      if (row.getSender() === viewerId || !isUnreadWorthyReply(row, room)) continue;
       const finish = atOpen
-        ? getFinishingEdit(row, thread ?? undefined, { throughTs, held: finishes.get(key) })
+        ? getFinishingEdit(row, thread ?? undefined, { throughTs, held: finishes.get(id) })
         : undefined;
-      if (finish) finishes.set(key, finish);
-      else finishes.delete(key);
-      if (!covered || id || isHidden(row) || !isAfterThreadReceipt(boundary, row, finish)) continue;
-      // Only a closed turn can hand an opening unread divider to a reply that arrived later.
-      if (isClosedTurnRow?.(key)) foldedUnread = true;
-      else id = key;
+      if (finish) finishes.set(id, finish);
+      else finishes.delete(id);
+      if (!canResolve || candidateId || isHidden(row, id)) continue;
+      if (!isAfterThreadReceipt(boundary, row, finish)) continue;
+      // Only a closed turn can hand opening unread off to a reply that arrived later.
+      if (isClosedTurnRow?.(id)) foldedUnread = true;
+      else candidateId = id;
     }
-    return { id, finishes };
+    return { candidateId, covered: canResolve && covered, finishes };
   }, [opening, thread, hasTail, hasOlder, ownEvents, replies, revision, isHidden, isClosedTurnRow]);
   useLayoutEffect(() => {
     // Keep opening finishes after the SDK replaces or evicts their edit, not the divider row ID.
@@ -108,5 +108,5 @@ export const useThreadUnreadDivider = (options: {
       });
     });
   }, [visit, setOpening]);
-  return evidence?.id;
+  return evidence;
 };

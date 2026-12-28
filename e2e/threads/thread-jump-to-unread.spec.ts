@@ -195,6 +195,7 @@ const jumpFromLatest = async (page: Page) => {
   await pill(page).click();
   await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
   expect(served.has(first), 'click back-paginates').toBe(true);
+  await expectDividerAt(page, first);
   await expect(pill(page)).toHaveCount(0);
   await expect(page).toHaveURL(url);
 };

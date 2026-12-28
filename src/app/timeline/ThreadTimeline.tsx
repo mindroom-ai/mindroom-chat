@@ -111,7 +111,7 @@ import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJo
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { UnreadActions } from './roomTimelineUnread';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
-import { useThreadUnreadDivider } from './threadUnreadDivider';
+import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
@@ -1147,8 +1147,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     (id: string) => closedBreakKeys.has(id) || turnFolds.view.hiddenIds.has(id),
     [closedBreakKeys, turnFolds.view.hiddenIds]
   );
-  const isOpeningRowHiddenApartFromTurn = useCallback(
-    (event: MatrixEvent, id = event.getId() ?? '') =>
+  const isHiddenOutsideTurn = useCallback(
+    (event: MatrixEvent, id: string) =>
       nonTurnHiddenIds.has(id) ||
       hiddenCanvasIds.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
@@ -1156,13 +1156,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  const isOpeningRowHidden = useCallback(
-    (event: MatrixEvent) =>
-      isClosedTurnRow(event.getId() ?? '') || isOpeningRowHiddenApartFromTurn(event),
-    [isClosedTurnRow, isOpeningRowHiddenApartFromTurn]
-  );
   const { history } = session.snapshot;
-  const threadUnreadId = useThreadUnreadDivider({
+  const unreadAtOpen = useThreadUnreadAtOpen({
     viewKey: findScopeKey,
     room,
     threadId,
@@ -1176,9 +1171,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ownEvents: ownThreadEvents,
     replies: ownReplies,
     revision: rowDataRevision,
-    isHidden: isOpeningRowHiddenApartFromTurn,
+    isHidden: isHiddenOutsideTurn,
     isClosedTurnRow,
   });
+  const threadUnreadId = unreadAtOpen?.covered ? unreadAtOpen.candidateId : undefined;
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
@@ -1427,7 +1423,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        isOpeningRowHidden
+        (event, id) => isClosedTurnRow(id) || isHiddenOutsideTurn(event, id)
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
@@ -1659,22 +1655,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const unreadJump = useThreadJumpToUnread({
     visit: `${visit}|${viewMode}`,
-    room,
     threadId,
-    thread: threadState.thread,
-    viewerId,
-    bare: visitOpensAtLatest && !forkAt,
-    ready: !hideOpeningThreadRows && threadTailLoaded,
-    findOpen: find.open,
-    replies: ownReplies,
-    revision: dataRevision + session.snapshot.timelineRevision,
-    isHidden: isOpeningRowHidden,
+    active:
+      visitOpensAtLatest && !forkAt && !hideOpeningThreadRows && threadTailLoaded && !find.open,
+    unread: unreadAtOpen,
     scrollElement,
     range: virtualizer.range,
-    indexOf: (id) => (threadEventIndexMap.get(id) ?? -1) + threadLeadingOffset,
-    hasOlder: showThreadLoadOlder,
-    loadOlder: threadPagination.paginateBackForFind,
-    targets: session.targets,
+    indexOf: (id) => (threadEventIndexMap.get(id) ?? -Infinity) + threadLeadingOffset,
+    loadOlder: showThreadLoadOlder ? threadPagination.paginateBackForFind : undefined,
+    queue: session.targets.queue,
   });
   useThreadAutoPaginateBack({
     scrollElement,

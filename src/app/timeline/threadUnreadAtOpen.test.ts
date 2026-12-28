@@ -10,10 +10,12 @@ import {
   SyncState,
 } from 'matrix-js-sdk';
 import { assert, expect, it, onTestFinished, vi } from 'vitest';
-import { getThreadReadState, getUnreadThreadReply } from '../event-store/threads/roomThreadList';
+import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
+import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
-import { findFirstThreadUnread, snapshotUnreadBoundary } from './threadJumpToUnread';
-import { useThreadUnreadDivider } from './threadUnreadDivider';
+import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { useThreadJumpToUnread } from './threadJumpToUnread';
+import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
 const roomId = '!garden:example.org';
 const viewer = '@reader:example.org';
@@ -47,117 +49,8 @@ const finish = (id: string, ts: number) =>
     },
   });
 
-it('admits main and unthreaded receipts but not an unresolved threaded target', async () => {
-  const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
-  const room = new Room(roomId, client, viewer);
-  client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
-  onTestFinished(keepUnthreadedReceiptEvents(client));
-  const root = message(rootId, 1, { 'm.relates_to': undefined });
-  const thread = room.createThread(rootId, root, [], false);
-  const foreign = message('$garden-shed', 21, { 'm.relates_to': undefined });
-  await room.addLiveEvents([foreign], { addToState: false });
-  const snapshot = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer);
-  const read = (id: string, ts: number, threadId?: string) =>
-    room.addReceipt(
-      new MatrixEvent({
-        type: 'm.receipt',
-        room_id: roomId,
-        content: { [id]: { 'm.read': { [viewer]: { ts, thread_id: threadId } } } },
-      })
-    );
-
-  read(foreign.getId()!, 40, 'main');
-  expect(snapshot()).toMatchObject({ readUpToTs: undefined });
-  read(foreign.getId()!, 50);
-  expect(snapshot()).toMatchObject({ readUpToTs: 21 });
-  read('$not-loaded', 60);
-  expect(snapshot()).toMatchObject({ readUpToTs: 60 });
-  read('$unproven-thread-position', 70, rootId);
-  expect(snapshot()).toBeUndefined();
-});
-
-it('finds the first eligible reply after the receipt snapshot', () => {
-  const room = new Room(
-    roomId,
-    createClient({ baseUrl: 'https://example.org', userId: viewer }),
-    viewer
-  );
-  const root = message(rootId, 1, { 'm.relates_to': undefined });
-  const thread = room.createThread(rootId, root, [], false);
-  const rows = [
-    root,
-    message('$own', 2, {}, viewer),
-    message('$title', 3, { msgtype: 'm.notice', 'io.mindroom.thread_summary': true }),
-    message('$edit', 4, { 'm.relates_to': { rel_type: RelationType.Replace, event_id: '$own' } }),
-    message('$hidden', 5),
-    message('$first', 6),
-    message('$latest', 7),
-  ];
-  vi.spyOn(thread, 'events', 'get').mockReturnValue(rows);
-  vi.spyOn(thread, 'findEventById').mockImplementation((id) =>
-    rows.find((event) => event.getId() === id)
-  );
-  const boundaryAtOpen = () => snapshotUnreadBoundary({ room, threadId: rootId, thread }, viewer);
-  const admittedBoundary = () => {
-    const boundary = boundaryAtOpen();
-    assert(boundary, 'expected an admitted receipt snapshot');
-    return boundary;
-  };
-  const find = (boundary = admittedBoundary(), loaded = rows) =>
-    findFirstThreadUnread(loaded, thread, viewer, boundary, (event) => event.getId() === '$hidden');
-  const read = (id: string, ts: number) =>
-    room.addReceipt(
-      new MatrixEvent({
-        type: 'm.receipt',
-        room_id: roomId,
-        content: { [id]: { 'm.read': { [viewer]: { ts, thread_id: rootId } } } },
-      })
-    );
-
-  expect(find()?.getId()).toBe('$first');
-  // Root receipts from this client are main-scoped, not threaded.
-  read(rootId, 8);
-  expect(boundaryAtOpen()).toBeUndefined();
-  read('$first', 9);
-  expect(find()?.getId()).toBe('$latest');
-  expect(
-    find({ readPositions: new Map([['$unloaded', 5]]), readUpToTs: 5 }, rows.slice(0, 5))
-  ).toBeUndefined();
-  rows.at(-2)!.makeReplaced(finish('$first', 11));
-  rows.at(-1)!.makeReplaced(finish('$latest', 10));
-  expect(find()?.getId()).toBe('$first');
-  const snapshot = admittedBoundary();
-  read('$latest', 12);
-  // Read through both finishes, still comparing the opening snapshot in row order.
-  const lastFinish = finish('$first', 11);
-  rows.push(lastFinish);
-  read(lastFinish.getId()!, 13);
-  expect(find()).toBeUndefined();
-  expect(find(snapshot)?.getId()).toBe('$first');
-});
-
-it('includes the first row when it finishes last and is itself the unread badge reply', () => {
-  const room = new Room(
-    roomId,
-    createClient({ baseUrl: 'https://example.org', userId: viewer }),
-    viewer
-  );
-  const root = message(rootId, 1, { 'm.relates_to': undefined });
-  const thread = room.createThread(rootId, root, [], false);
-  const early = message('$early', 2);
-  const later = message('$later', 3);
-  later.makeReplaced(finish('$later', 4));
-  early.makeReplaced(finish('$early', 5));
-  const rows = [root, early, later];
-  vi.spyOn(thread, 'events', 'get').mockReturnValue(rows);
-  const badge = getUnreadThreadReply(thread, viewer)!;
-  expect(badge).toBe(early);
-  expect(
-    findFirstThreadUnread(rows, thread, viewer, getThreadReadState(thread, viewer)!, () => false)
-  ).toBe(early);
-});
-
-const visible = () => false;
+const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
+type Rows = { rows: MatrixEvent[]; hasOlder: boolean; revision: string; hasTail?: boolean };
 
 const fixture = (withThread = true) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
@@ -167,36 +60,121 @@ const fixture = (withThread = true) => {
   const thread = withThread
     ? room.createThread(rootId, message(rootId, 1, { 'm.relates_to': undefined }), [], false)
     : null;
-  const read = (eventId: string, ts: number, threaded = true) =>
+  const read = (eventId: string, ts: number, scope: string | null = rootId) =>
     room.addReceipt(
       new MatrixEvent({
         type: 'm.receipt',
         room_id: roomId,
         content: {
-          [eventId]: { 'm.read': { [viewer]: { ts, thread_id: threaded ? rootId : undefined } } },
+          [eventId]: { 'm.read': { [viewer]: { ts, thread_id: scope ?? undefined } } },
         },
       })
     );
+  const useOpening = ({ rows, hasOlder, revision, hasTail = true }: Rows) =>
+    useThreadUnreadAtOpen({
+      room,
+      threadId: rootId,
+      thread,
+      viewerId: viewer,
+      viewKey: rootId,
+      hasTail,
+      ownEvents: rows,
+      replies: getThreadReplyEventsForRoot(rows, rootId),
+      hasOlder,
+      revision,
+      isHidden,
+    });
   const render = (rows: MatrixEvent[], hasOlder = true) =>
-    renderHook(
-      ({ rows, hasOlder, revision }) =>
-        useThreadUnreadDivider({
-          room,
-          threadId: rootId,
-          thread,
-          viewerId: viewer,
-          viewKey: rootId,
-          hasTail: true,
-          ownEvents: rows,
-          replies: rows.filter((row) => row.getId() !== rootId),
-          hasOlder,
-          revision,
-          isHidden: visible,
-        }),
-      { initialProps: { rows, hasOlder, revision: '0' } }
-    );
-  return { client, room, thread, read, render };
+    renderHook(useOpening, { initialProps: { rows, hasOlder, revision: '0' } });
+  return { client, room, thread, read, render, useOpening };
 };
+
+it('chooses the first eligible reply even when a different reply produces the badge', () => {
+  const { thread, read, render } = fixture();
+  const early = message('$early', 8);
+  const later = message('$later', 9);
+  early.makeReplaced(finish('$early', 11));
+  later.makeReplaced(finish('$later', 12));
+  const rows = [
+    message('$read', 2),
+    message('$own', 3, {}, viewer),
+    message('$title', 4, { msgtype: 'm.notice', 'io.mindroom.thread_summary': true }),
+    message('$edit', 5, { 'm.relates_to': { rel_type: RelationType.Replace, event_id: '$own' } }),
+    message('$hidden', 6),
+    early,
+    later,
+  ];
+  assert(thread);
+  vi.spyOn(thread, 'events', 'get').mockReturnValue(rows);
+  // A main-timeline receipt, even on a reply, does not read the thread.
+  read('$later', 15, 'main');
+  read('$read', 16);
+  expect(getUnreadThreadReply(thread, viewer)).toBe(later);
+  expect(render(rows).result.current).toMatchObject({ candidateId: '$early', covered: true });
+});
+
+it('sends Jump to the newly covered divider after a page, without rereading the thread at its tail', async () => {
+  const { read, useOpening } = fixture();
+  const readAtOpen = message('$read-at-open', 10);
+  const first = message('$first-unread', 20);
+  const latest = message('$latest', 40);
+  read('$read-at-open', 11, null);
+  const scrollElement = document.createElement('div');
+  document.body.append(scrollElement);
+  onTestFinished(() => scrollElement.remove());
+  Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
+  let pageLoaded!: (success: boolean) => void;
+  const page = new Promise<boolean>((resolve) => {
+    pageLoaded = resolve;
+  });
+  const loadOlder = () => page;
+  const queue = vi.fn<ThreadTargetCommands['queue']>();
+  const initialProps: Rows = { rows: [latest], hasOlder: true, revision: '0' };
+  const { result, rerender } = renderHook(
+    (props: Rows) => {
+      const unread = useOpening(props);
+      const jump = useThreadJumpToUnread({
+        visit: rootId,
+        threadId: rootId,
+        active: true,
+        unread,
+        scrollElement,
+        range: { startIndex: 10, endIndex: 15 },
+        indexOf: (id) => props.rows.findIndex((row) => row.getId() === id),
+        loadOlder,
+        queue,
+      });
+      return { unread, jump };
+    },
+    { initialProps }
+  );
+  expect(result.current.unread).toMatchObject({ candidateId: '$latest', covered: false });
+  expect(result.current.jump.shown).toBe(true);
+
+  // A positive gap suppresses even the provisional candidate. It does not dismiss the visit.
+  rerender({ ...initialProps, hasTail: false });
+  expect(result.current.unread?.candidateId).toBeUndefined();
+  expect(result.current.jump.shown).toBe(false);
+  rerender(initialProps);
+  expect(result.current.jump.shown).toBe(true);
+
+  const jumping = result.current.jump.jump();
+  read('$latest', 50, null);
+  const loaded = { rows: [readAtOpen, first, latest], hasOlder: true, revision: '2' };
+  rerender(loaded);
+  await act(async () => {
+    pageLoaded(true);
+    await jumping;
+  });
+  expect(result.current.unread).toMatchObject({ candidateId: '$first-unread', covered: true });
+  expect(queue).toHaveBeenCalledOnce();
+  expect(queue.mock.calls[0]?.[0].eventId).toBe(result.current.unread?.candidateId);
+  act(() => queue.mock.calls[0]?.[0].onScroll?.(true));
+  rerender({ ...loaded, rows: [] });
+  expect(result.current.unread?.candidateId).toBeUndefined();
+  rerender(loaded);
+  expect(result.current.jump.shown).toBe(false);
+});
 
 it.each(['threaded', 'unthreaded'] as const)(
   'resolves the opening %s receipt from cache-only history after it advances',
@@ -205,16 +183,16 @@ it.each(['threaded', 'unthreaded'] as const)(
     const cached = message('$read-at-open', 2);
     const first = message('$first-unread', 3);
     const latest = message('$latest', 4);
-    read(cached.getId()!, 50, scope === 'threaded');
+    read(cached.getId()!, 50, scope === 'threaded' ? rootId : null);
     const { result, rerender } = render([latest]);
-    expect(result.current).toBeUndefined();
+    expect(result.current?.candidateId).toBeUndefined();
 
-    read(latest.getId()!, 60, scope === 'threaded');
+    read(latest.getId()!, 60, scope === 'threaded' ? rootId : null);
     rerender({ rows: [first, latest], hasOlder: true, revision: '1' });
-    expect(result.current).toBeUndefined();
+    expect(result.current?.candidateId).toBeUndefined();
     expect(thread?.findEventById(cached.getId()!)).toBeUndefined();
     rerender({ rows: [cached, first, latest], hasOlder: false, revision: '2' });
-    expect(result.current).toBe(first.getId());
+    expect(result.current?.candidateId).toBe(first.getId());
   }
 );
 
@@ -227,10 +205,10 @@ it('resolves a captured receipt on the finish bundled in a cache-only older repl
   const latest = message('$latest', 30);
   read(edit.getId()!, 40);
   const { result, rerender } = render([first, latest]);
-  expect(result.current).toBeUndefined();
+  expect(result.current?.candidateId).toBeUndefined();
   read('$latest', 41);
   rerender({ rows: [cached, first, latest], hasOlder: true, revision: '1' });
-  expect(result.current).toBe('$first-unread');
+  expect(result.current?.candidateId).toBe('$first-unread');
 });
 
 it.each([
@@ -260,7 +238,7 @@ it.each([
     read('$saved', 15);
     const receiptListeners = room.listenerCount(RoomEvent.Receipt);
     const { result } = render(rows, false);
-    expect(result.current).toBe('$before-open');
+    expect(result.current?.candidateId).toBe('$before-open');
 
     act(() => {
       read('$before-open', 45);
@@ -271,14 +249,14 @@ it.each([
       data.mockReturnValue({ fromCache: false });
       client.emit(ClientEvent.Sync, live, entry, { fromCache: false });
     });
-    expect(result.current).toBe(firstUnread);
+    expect(result.current?.candidateId).toBe(firstUnread);
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(receiptListeners);
   }
 );
 
 it('uses the receipt-time fallback when an older room target is missing from the thread', () => {
   const { read, render } = fixture();
-  read('$older-room-event', 25, false);
+  read('$older-room-event', 25, null);
   read('$thread-read', 30);
   const { result } = render([
     message('$thread-read', 20),
@@ -286,7 +264,7 @@ it('uses the receipt-time fallback when an older room target is missing from the
     message('$first-unread', 31),
     message('$latest', 32),
   ]);
-  expect(result.current).toBe('$first-unread');
+  expect(result.current?.candidateId).toBe('$first-unread');
 });
 
 for (const alreadyRead of [true, false]) {
@@ -302,12 +280,12 @@ for (const alreadyRead of [true, false]) {
       now.mockRestore();
     });
     const { result, rerender } = render(rows, false);
-    expect(result.current).toBe(expected);
+    expect(result.current?.candidateId).toBe(expected);
 
     readReply.makeReplaced(finish(readReply.getId()!, 41));
     unreadReply.makeReplaced(finish(unreadReply.getId()!, 42));
     rerender({ rows: [...rows, message('$live-reply', 43)], hasOlder: false, revision: '1' });
-    expect(result.current).toBe(expected);
+    expect(result.current?.candidateId).toBe(expected);
   });
 }
 
@@ -328,7 +306,7 @@ it.each([false, true])(
     assert(thread?.rootEvent);
     vi.spyOn(thread, 'events', 'get').mockReturnValue([thread.rootEvent, ...rows]);
     const { result, rerender } = render(rootOnly ? [thread.rootEvent] : rows, false);
-    expect(result.current).toBe(rootOnly ? undefined : '$earlier');
+    expect(result.current?.candidateId).toBe(rootOnly ? undefined : '$earlier');
 
     const resume = message('$resume', 41, {
       'm.relates_to': { rel_type: RelationType.Replace, event_id: '$earlier' },
@@ -341,9 +319,9 @@ it.each([false, true])(
     earlier.makeReplaced(resume);
     expect(earlier.replacingEvent()).toBe(resume);
     rerender({ rows, hasOlder: false, revision: '1' });
-    expect(result.current).toBe('$earlier');
+    expect(result.current?.candidateId).toBe('$earlier');
     earlier.makeReplaced(finish('$earlier', 42));
     rerender({ rows, hasOlder: false, revision: '2' });
-    expect(result.current).toBe('$earlier');
+    expect(result.current?.candidateId).toBe('$earlier');
   }
 );
