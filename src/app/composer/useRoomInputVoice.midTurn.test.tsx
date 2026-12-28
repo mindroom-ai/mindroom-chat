@@ -162,7 +162,7 @@ const setup = (
         },
         sendVoiceItem,
       },
-      sessions: { hasActiveSendSession: () => false, startSendSession },
+      sessions: { hasActiveSendSession: () => false, reportSent: () => false, startSendSession },
       stagedList,
       hasVisibleFiles: () => false,
       deferredDraft: extra?.prepareAttachmentsForSend !== undefined,

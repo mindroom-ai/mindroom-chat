@@ -860,7 +860,6 @@ export function RoomInput({
     transport,
     sessions,
     takeRootModelDraft,
-    onRoomMessageSent,
     recover: voiceActive,
     acceptMicrophoneClick: swappableVoice
       ? (clicks) => acceptInlinePress('record', clicks)
