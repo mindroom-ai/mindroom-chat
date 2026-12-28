@@ -309,7 +309,8 @@ const sendThreadReceipt = async (
   setThreadReceiptFailed(mx, room, eventId, false);
   try {
     await sendOwnReceipt(
-      () => mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId }),
+      () =>
+        mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId }),
       reachesTail
     );
   } catch (error) {
