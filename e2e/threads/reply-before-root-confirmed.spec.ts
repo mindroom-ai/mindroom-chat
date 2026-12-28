@@ -7,6 +7,7 @@ import {
   type Request,
   type Route,
 } from '@playwright/test';
+import { attachFiles, openComposerMenu } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -173,6 +174,15 @@ const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+const themeShots = async (page: Page, name: string) => {
+  if (!SHOTS) return;
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
+    await shot(page, `${name}-${colorScheme}`);
+  }
+};
+
 /** Sends `root` from the room's composer and holds it: its thread opens on the local ID. */
 const startThread = async (page: Page, world: World, root: string): Promise<HeldSend> => {
   const held = await holdNextSend(page, world.roomId);
@@ -284,13 +294,7 @@ const check = async (page: Page, world: World, label: string) => {
     await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
     const rootIdC = threadIdOf(page);
     await page.waitForTimeout(QUIET_MS);
-    if (SHOTS) {
-      for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme });
-        await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
-        await shot(page, `${label}-edited-reply-${colorScheme}`);
-      }
-    }
+    await themeShots(page, `${label}-edited-reply`);
     const premature = sends.filter((body) => body === replyC || body === edited);
     expect.soft(premature, 'reply requests before a fresh Send').toEqual([]);
     expect.soft(await serverReplies(world, rootIdC)).toEqual([]);
@@ -304,6 +308,40 @@ const check = async (page: Page, world: World, label: string) => {
   } finally {
     heldC.release();
     await heldC.dispose();
+  }
+
+  // (d) A file-only reply still sends if confirmation resets empty caption formatting.
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible();
+  const heldD = await startThread(page, world, `Where is the ${label} agenda?`);
+  try {
+    const footer = page.locator('[data-footer-of="thread"]:not([inert] *)');
+    const file = `agenda-${label.replaceAll(' ', '-')}.txt`;
+    await attachFiles(page, footer, file);
+    await composer(page).click();
+    const formatting = footer.getByRole('button', { name: 'Formatting', exact: true });
+    if (await formatting.isVisible()) await formatting.click();
+    else {
+      const menu = await openComposerMenu(page, footer);
+      await menu.getByRole('menuitemcheckbox', { name: 'Formatting', exact: true }).click();
+    }
+    await footer.getByRole('button', { name: 'Heading 1', exact: true }).click();
+    await expect(composer(page).locator('h1')).toHaveCount(1);
+    await pressSend(page);
+    expect(sends).not.toContain(file);
+    heldD.release();
+    await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
+    const rootIdD = threadIdOf(page);
+    await expect(composer(page).locator('h1')).toHaveCount(0);
+    await expect
+      .configure({ soft: true, timeout: 12_000 })
+      .poll(async () => (await serverReplies(world, rootIdD)).map(({ body }) => body))
+      .toEqual([file]);
+    await themeShots(page, `${label}-file-only-reply`);
+    if (sends.includes(file)) await expectReplyAfterRoot(world, rootIdD, file);
+  } finally {
+    heldD.release();
+    await heldD.dispose();
   }
 };
 

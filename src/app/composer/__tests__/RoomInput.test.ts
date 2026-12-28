@@ -7832,6 +7832,40 @@ describe('RoomInput', () => {
     }
   );
 
+  it('sends an unchanged file when its empty heading is restored as a paragraph', async () => {
+    const { resetEditor, isEmptyEditor } =
+      await vi.importActual<typeof import('../../editor/utils')>('../../editor/utils');
+    editorMocks.resetEditor.mockImplementation(resetEditor);
+    const store = createStore();
+    const localId = `~${ROOM_ID}:txn-root`;
+    const root = pendingRoot(localId);
+    const editor = withInlineElements(createSlateEditor());
+    const { renderer } = await renderRoomInput(store, {
+      editor: editor as never,
+      threadId: localId,
+    });
+    const file = new File(['Agenda'], 'agenda.txt', { type: 'text/plain' });
+    await act(async () => {
+      editor.children = [{ type: 'heading', level: 1, children: [{ text: '' }] }];
+      editorOutputState.emptyEditor = isEmptyEditor(editor);
+      customEditorState.props!.onChange?.();
+      stageUploadItems(store, [createUploadItem(file)], [file]);
+    });
+    expect(editor.children[0]).toHaveProperty('type', 'heading');
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    expect(sentBodies()).toEqual([]);
+
+    root.confirm('$root');
+    await updateRoomInput(renderer, store, { editor: editor as never, threadId: '$root' });
+    expect(editor.children).toEqual([{ type: 'paragraph', children: [{ text: '' }] }]);
+    expect(sentBodies()).toEqual([file.name]);
+    expect(mxState.sendMessage.mock.calls[0]?.[1]).toHaveProperty(
+      ['m.relates_to', 'event_id'],
+      '$root'
+    );
+    await act(async () => renderer.unmount());
+  });
+
   it.each(['add', 'remove', 'replace', 'reorder', 'spoiler'] as const)(
     'requires another Send press when an attachment changes under a pending root (%s)',
     async (change) => {
