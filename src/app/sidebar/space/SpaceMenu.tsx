@@ -26,8 +26,9 @@ import { revealDirectionControls } from '../../ui/directional';
 import { Line } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
 import { useRoomOrders } from '../room-nav/roomOrder';
-import { RoomSortDisclosure } from '../room-nav/RoomSortMenuContent';
-import type { SpaceSortOptions } from './spaceSectionHelpers';
+import { RoomSortDisclosure, type RoomSortOptions } from '../room-nav/RoomSortMenuContent';
+
+export const SPACE_MENU_WIDTH = 300;
 
 type Disclosure = 'add' | 'open' | 'sort';
 
@@ -67,7 +68,7 @@ export function SpaceMenu({
   parentSpace,
 }: {
   space: Room;
-  sort: SpaceSortOptions;
+  sort: RoomSortOptions;
   dialogs: SpaceQuickDialogHandlers;
   onClose: () => void;
   parentSpace?: Room;

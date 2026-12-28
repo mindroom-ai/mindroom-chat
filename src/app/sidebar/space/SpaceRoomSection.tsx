@@ -92,15 +92,13 @@ export function useSpaceRoomSections(
   );
   const canEditSpace = useSpaceEditPermissions(trackedSpaceIds, joinedRoomSet);
 
-  // Mark as Read covers the rooms of the sub-spaces too; each section shows its space's own rooms
-  // with their chat sub-rooms.
-  const spaceRooms = useMemo(
-    () => getSpaceSearchRooms(client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents),
-    [client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents]
-  );
   const spaceRoomsByName = useMemo(
-    () => sortRoomIdsByName(client, spaceRooms),
-    [client, spaceRooms]
+    () =>
+      sortRoomIdsByName(
+        client,
+        getSpaceSearchRooms(client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents)
+      ),
+    [client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents]
   );
   const rawSections = useMemo(
     () =>
@@ -196,8 +194,8 @@ export function useSpaceRoomSections(
     spaceId,
     inheritFrom: rootInheritFrom,
     roomOrders,
-    getOrderedTop: () => rootSection?.orderedTop,
-    getSections: () => sectionsRef.current,
+    orderedTop: rootSection?.orderedTop,
+    sectionsRef,
   });
 
   return {

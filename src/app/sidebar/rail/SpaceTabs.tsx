@@ -52,7 +52,7 @@ import {
   type SidebarItem as SidebarEntry,
   usePinnedSidebarItems,
 } from '../../navigation/sidebarSpaces';
-import { SpaceMenu } from '../space/SpaceMenu';
+import { SPACE_MENU_WIDTH, SpaceMenu } from '../space/SpaceMenu';
 import { useSpaceRoomSections } from '../space/SpaceRoomSection';
 import * as css from './SpaceTabs.css';
 import { revealDirectionControls } from '../../ui/directional';
@@ -214,7 +214,7 @@ function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabPro
           {unreadBadge}
         </SidebarItem>
       </div>
-      <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={220}>
+      <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={SPACE_MENU_WIDTH}>
         <SpaceTabMenu space={space} dialogs={dialogs} onClose={closeMenu} />
       </SidebarContextMenu>
       {dialogs.dialog}

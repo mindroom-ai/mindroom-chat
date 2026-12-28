@@ -16,19 +16,20 @@ const SHORT_MODE_KEYS = {
   manual: 'featureUi.roomOrder.shortManual',
 } as const;
 
-export type RoomSortInheritOption = {
+type RoomSortInheritOption = {
   mode: RoomSortMode;
   overridden: boolean;
   onReset: () => void;
 };
 
-type RoomSortMenuContentProps = {
+export type RoomSortOptions = {
   mode: RoomSortMode;
   hasSavedOrder: boolean;
   onModeChange: (mode: RoomSortMode) => void;
-  onClose: () => void;
   inherit?: RoomSortInheritOption;
 };
+
+type RoomSortMenuContentProps = RoomSortOptions & { onClose: () => void };
 
 function RoomSortChoices({
   mode,

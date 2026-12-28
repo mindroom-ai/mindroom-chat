@@ -34,9 +34,9 @@ import {
   getCollapsedSectionUnread,
 } from '../../spaces/spaceRoomSections';
 import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
+import type { RoomSortOptions } from '../room-nav/RoomSortMenuContent';
 import { SectionMenuPopOut } from '../SectionMenuPopOut';
-import { SpaceMenu } from './SpaceMenu';
-import type { SpaceSortOptions } from './spaceSectionHelpers';
+import { SPACE_MENU_WIDTH, SpaceMenu } from './SpaceMenu';
 import * as css from './SpaceSectionHeader.css';
 
 const EMPTY_UNREAD_ATOM = atom((): CollapsedSectionUnread | undefined => undefined);
@@ -224,7 +224,7 @@ export type SpaceSectionHeaderProps = {
   selectedRoomId: string | undefined;
   onCategoryClick: MouseEventHandler<HTMLElement>;
   /** Per-section sort controls shown inside the space options menu. */
-  sort?: SpaceSortOptions;
+  sort?: RoomSortOptions;
   /** Use calm quiet dots for collapsed unread state (Home sidebar). */
   quietUnread?: boolean;
   /** Heading level (`aria-level`) for nested space trees (defaults to `3`). */
@@ -367,6 +367,7 @@ export function SpaceSectionHeader({
           anchor={menu.anchor}
           position={menu.position}
           align={menu.align}
+          width={menu.kind === 'space' ? SPACE_MENU_WIDTH : undefined}
           menuRole="menu"
           label={menu.kind === 'add' ? addLabel : optionsLabel}
           returnFocusTo={menu.opener}
@@ -376,10 +377,9 @@ export function SpaceSectionHeader({
             <MenuGroup>
               <SpaceAddMenuEntries
                 spaceId={space.roomId}
-                roomsOnly={isRoot}
                 onClose={closeMenu}
                 onAddRooms={dialogs.openAddRooms}
-                onAddSpaces={dialogs.openAddSpaces}
+                onAddSpaces={isRoot ? undefined : dialogs.openAddSpaces}
               />
             </MenuGroup>
           ) : (

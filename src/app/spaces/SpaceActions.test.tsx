@@ -23,27 +23,17 @@ const mocks = vi.hoisted(() => {
     openCreateSpace: vi.fn(),
     creators: new Set<string>(),
     powerLevels,
-    latestLeaveProps: undefined as { onLeft?: () => void; requestClose?: () => void } | undefined,
+    latestLeaveProps: undefined as { onLeft: () => void } | undefined,
     latestAddExistingProps: undefined as
       { kind: string; into: string; requestClose: () => void } | undefined,
-    latestInviteProps: undefined as { room: Room; requestClose: () => void } | undefined,
   };
 });
 
 const mockClient = {
   getUserId: () => '@alice:example.org',
-  getRoom: () => null,
 } as unknown as MatrixClient;
 
-const makeSpace = (roomId = '!space:example.org', name = 'Field Notes'): Room =>
-  ({
-    roomId,
-    name,
-    getCanonicalAlias: () => null,
-    currentState: { getStateEvents: () => [] },
-    getMembersWithMembership: () => [],
-    getLiveTimeline: () => ({ getState: () => null }),
-  }) as unknown as Room;
+const makeSpace = (roomId = '!space:example.org'): Room => ({ roomId }) as Room;
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mockClient }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => mocks.creators }));
@@ -71,13 +61,10 @@ vi.mock('./AddExistingModal', () => ({
   },
 }));
 vi.mock('../members/invite/InviteUserPrompt', () => ({
-  InviteUserPrompt: (props: { room: Room; requestClose: () => void }) => {
-    mocks.latestInviteProps = props;
-    return <div data-dialog={`invite:${props.room.roomId}`} />;
-  },
+  InviteUserPrompt: ({ room }: { room: Room }) => <div data-dialog={`invite:${room.roomId}`} />,
 }));
 vi.mock('../rooms/LeaveRoomPrompt', () => ({
-  LeaveRoomPrompt: (props: { roomId: string; onLeft: () => void; requestClose: () => void }) => {
+  LeaveRoomPrompt: (props: { roomId: string; onLeft: () => void }) => {
     mocks.latestLeaveProps = props;
     return <div data-dialog={`leave:${props.roomId}`} />;
   },
@@ -95,7 +82,6 @@ describe('SpaceActions', () => {
     mocks.powerLevels = { state_default: 50, invite: 50, users: { '@alice:example.org': 0 } };
     mocks.latestLeaveProps = undefined;
     mocks.latestAddExistingProps = undefined;
-    mocks.latestInviteProps = undefined;
   });
 
   const render = (element: React.ReactElement) => {
@@ -137,7 +123,7 @@ describe('SpaceActions', () => {
     expect(captured).toEqual({ canAdd: true, canInvite: true });
   });
 
-  it('renders 4 add entries normally and 2 entries when roomsOnly is true', () => {
+  it('includes sub-space entries only when the menu supports adding sub-spaces', () => {
     const onClose = vi.fn();
     const onAddRooms = vi.fn();
     const onAddSpaces = vi.fn();
@@ -176,15 +162,9 @@ describe('SpaceActions', () => {
     expect(onAddSpaces).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(4);
 
-    // roomsOnly omits both sub-space entries.
     act(() => renderer!.unmount());
     render(
-      <SpaceAddMenuEntries
-        spaceId="!root:example.org"
-        onClose={onClose}
-        onAddRooms={onAddRooms}
-        roomsOnly
-      />
+      <SpaceAddMenuEntries spaceId="!root:example.org" onClose={onClose} onAddRooms={onAddRooms} />
     );
     const roomOnlyButtons = renderer!.root.findAll((node) => node.type === 'button');
     expect(roomOnlyButtons.map((node) => node.props['data-menu-entry'])).toEqual([
@@ -194,7 +174,7 @@ describe('SpaceActions', () => {
   });
 
   it('opens and closes lazy dialogs cleanly and triggers onLeft when leaving', async () => {
-    const space = makeSpace('!field:example.org', 'Field Notes');
+    const space = makeSpace('!field:example.org');
     const onLeft = vi.fn();
     let api!: SpaceQuickDialogs;
 

@@ -52,10 +52,10 @@ import {
 } from '../../navigation/routeVisibility';
 import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
+import type { RoomSortOptions } from '../room-nav/RoomSortMenuContent';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, useSpaceRoomSections } from './SpaceRoomSection';
-import { SpaceMenu } from './SpaceMenu';
-import type { SpaceSortOptions } from './spaceSectionHelpers';
+import { SPACE_MENU_WIDTH, SpaceMenu } from './SpaceMenu';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { TopNavCategory } from '../home/HomeSections.css';
 import { AllThreadsIcon } from '../home/HomeSectionChrome';
@@ -133,7 +133,7 @@ type SpaceHeaderProps = {
   /** Joined parent spaces when viewing a sub-space standalone. */
   parents: Room[];
   /** Sort controls for this space. */
-  sort: SpaceSortOptions;
+  sort: RoomSortOptions;
 };
 
 /** A sub-space's way back to the room list of the space that holds it. */
@@ -201,7 +201,7 @@ function SpaceHeader({ parents, sort }: SpaceHeaderProps) {
           )}
           <NavOptionsMenu
             label={t('featureUi.spaceNav.options')}
-            width={220}
+            width={SPACE_MENU_WIDTH}
             menuRole="menu"
             buttonClassName={
               permissions.canAdd

@@ -122,9 +122,8 @@ export type SpaceAddMenuEntriesProps = {
   spaceId: string;
   onClose: () => void;
   onAddRooms: () => void;
+  /** Omit for rooms-only menus. */
   onAddSpaces?: () => void;
-  /** Render only the two room entries (used by the root Rooms section `+` button). */
-  roomsOnly?: boolean;
 };
 
 /** Menu entries for creating or adding existing rooms (and optionally sub-spaces) into a space. */
@@ -133,7 +132,6 @@ export function SpaceAddMenuEntries({
   onClose,
   onAddRooms,
   onAddSpaces,
-  roomsOnly = false,
 }: SpaceAddMenuEntriesProps) {
   const { t } = useTranslation();
   const openCreateRoom = useOpenCreateRoomModal();
@@ -157,7 +155,7 @@ export function SpaceAddMenuEntries({
           onAddRooms();
         }}
       />
-      {!roomsOnly && (
+      {onAddSpaces && (
         <>
           <MenuEntry
             label={t('featureUi.spaceNav.newSubspace')}
@@ -172,7 +170,7 @@ export function SpaceAddMenuEntries({
             icon={Icons.Space}
             onSelect={() => {
               onClose();
-              onAddSpaces?.();
+              onAddSpaces();
             }}
           />
         </>

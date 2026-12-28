@@ -505,6 +505,14 @@ describe('Space navigation', () => {
 
   const headerOptions = () => renderer!.root.findByProps({ 'data-nav-options': 'Space Options' });
 
+  const menuEntryLabels = (menu: ReactTestInstance) =>
+    menu
+      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
+      .map((node) => node.props['data-menu-entry'] as string);
+
+  const sortRadio = (options: ReactTestInstance, label: string) =>
+    options.find((node) => node.props.role === 'menuitemradio' && textOf(node).includes(label));
+
   const sortChoices = (options: ReactTestInstance) => {
     const sort = options.find(
       (node) => node.type === 'button' && textOf(node).trim().startsWith('Sort rooms')
@@ -796,9 +804,7 @@ describe('Space navigation', () => {
     ]);
 
     // Switch Space to A to Z: compost (invited) sorts before seedlings (joined), lists stay intact.
-    const aToZ = sortChoices(headerOptions()).find(
-      (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
-    );
+    const aToZ = sortRadio(sortChoices(headerOptions()), 'A to Z');
     await act(async () => {
       aToZ.props.onClick();
     });
@@ -819,9 +825,7 @@ describe('Space navigation', () => {
     ]);
 
     // Switching back to Custom order restores the preserved custom list without losing it.
-    const custom = sortChoices(headerOptions()).find(
-      (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
-    );
+    const custom = sortRadio(sortChoices(headerOptions()), 'Custom order');
     expect(textOf(custom)).toContain('Saved');
     await act(async () => {
       custom.props.onClick();
@@ -857,9 +861,7 @@ describe('Space navigation', () => {
     await act(async () => {
       showTimesRow.props.onClick();
     });
-    const recentItem = sortChoices(headerOptions()).find(
-      (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
-    );
+    const recentItem = sortRadio(sortChoices(headerOptions()), 'Recent activity');
     await act(async () => {
       recentItem.props.onClick();
     });
@@ -944,9 +946,7 @@ describe('Space navigation', () => {
     };
     const subMenu = () => renderer!.root.findByProps({ 'data-popout': true });
     openDesignOptions();
-    const matchSpaceRadio = sortChoices(subMenu()).find(
-      (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
-    );
+    const matchSpaceRadio = sortRadio(sortChoices(subMenu()), 'Match space (Recent)');
     expect(matchSpaceRadio.props['aria-checked']).toBe(true);
 
     // The override changes only Design Team's sort, not its activity times.
@@ -955,9 +955,7 @@ describe('Space navigation', () => {
         'aria-checked'
       ]
     ).toBe(true);
-    const subAToZ = subMenu().find(
-      (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
-    );
+    const subAToZ = sortRadio(subMenu(), 'A to Z');
     await act(async () => {
       subAToZ.props.onClick();
     });
@@ -980,9 +978,7 @@ describe('Space navigation', () => {
 
     // Reset Design Team back via "Match space (Recent)".
     openDesignOptions();
-    const resetMatch = sortChoices(subMenu()).find(
-      (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
-    );
+    const resetMatch = sortRadio(sortChoices(subMenu()), 'Match space (Recent)');
     expect(resetMatch.props['aria-checked']).toBe(false);
     await act(async () => {
       resetMatch.props.onClick();
@@ -1025,12 +1021,7 @@ describe('Space navigation', () => {
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
     const options = sortChoices(headerOptions());
-    expect(
-      options.find(
-        (node) =>
-          node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
-      ).props['aria-checked']
-    ).toBe(true);
+    expect(sortRadio(options, 'Match space (Recent)').props['aria-checked']).toBe(true);
     const showTimes = options.find((node) => node.props.role === 'menuitemcheckbox');
     expect(showTimes.props['aria-checked']).toBe(true);
   });
@@ -1373,12 +1364,8 @@ describe('Space navigation', () => {
     });
 
     // Space Options includes the folded Add entries and keeps the direct + shortcut.
-    const headerOptionsMenu = renderer!.root.find(
-      (node) => typeof node.type === 'string' && node.props['data-nav-options'] === 'Space Options'
-    );
-    const headerOptionsEntries = headerOptionsMenu
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
+    const headerOptionsMenu = headerOptions();
+    const headerOptionsEntries = menuEntryLabels(headerOptionsMenu);
     expect(headerOptionsEntries).not.toContain('New Room');
     expect(headerOptionsEntries).toContain('Space Settings');
     act(() => {
@@ -1403,9 +1390,7 @@ describe('Space navigation', () => {
     const headerAddMenu = renderer!.root.find(
       (node) => typeof node.type === 'string' && node.props['data-nav-options'] === 'Add to garden'
     );
-    const headerAddEntries = headerAddMenu
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
+    const headerAddEntries = menuEntryLabels(headerAddMenu);
     expect(headerAddEntries).toEqual([
       'New Room',
       'Add Existing Room',
@@ -1430,9 +1415,7 @@ describe('Space navigation', () => {
     const roomsPopout = renderer!.root.find(
       (node) => typeof node.type === 'string' && 'data-popout' in node.props
     );
-    const roomsAddEntries = roomsPopout
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
+    const roomsAddEntries = menuEntryLabels(roomsPopout);
     expect(roomsAddEntries).toEqual(['New Room', 'Add Existing Room']);
 
     // Sub-space + opens all 4 entries targeting that sub-space.
@@ -1446,9 +1429,7 @@ describe('Space navigation', () => {
       (node) => typeof node.type === 'string' && 'data-popout' in node.props
     );
     const designPopout = popouts[popouts.length - 1]!;
-    const designAddEntries = designPopout
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
+    const designAddEntries = menuEntryLabels(designPopout);
     expect(designAddEntries).toEqual([
       'New Room',
       'Add Existing Room',
@@ -1644,11 +1625,7 @@ describe('Space navigation', () => {
     const rootPopout = renderer!.root.find(
       (node) => typeof node.type === 'string' && 'data-popout' in node.props
     );
-    expect(
-      rootPopout
-        .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-        .map((node) => node.props['data-menu-entry'])
-    ).toEqual(['New Room', 'Add Existing Room']);
+    expect(menuEntryLabels(rootPopout)).toEqual(['New Room', 'Add Existing Room']);
   });
 
   it('keeps Home room routes and shows inheritance only in sub-space sections', () => {
@@ -1765,9 +1742,7 @@ describe('Space navigation', () => {
     const topRadios = sortChoices(topPopout)
       .findAll((node) => node.props.role === 'menuitemradio')
       .map((node) => textOf(node));
-    const topEntries = topPopout
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
+    const topEntries = menuEntryLabels(topPopout);
     expect(topRadios.some((label) => label.includes('Match space'))).toBe(false);
     expect(topEntries).toContain('Space overview');
     expect(topEntries).toContain('Pin to Sidebar');
@@ -1789,9 +1764,7 @@ describe('Space navigation', () => {
     const subRadios = sortChoices(subPopout)
       .findAll((node) => node.props.role === 'menuitemradio')
       .map((node) => textOf(node));
-    const subEntries = subPopout
-      .findAll((node) => node.type === 'button' && 'data-menu-entry' in node.props)
-      .map((node) => node.props['data-menu-entry']);
+    const subEntries = menuEntryLabels(subPopout);
     expect(subRadios.some((label) => label.includes('Match space'))).toBe(true);
     expect(subEntries).toContain('Space overview');
     expect(subEntries).toContain('Pin to Sidebar');

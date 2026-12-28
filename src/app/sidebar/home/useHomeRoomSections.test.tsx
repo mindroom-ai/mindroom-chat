@@ -26,7 +26,6 @@ import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/clo
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { HOME_ROOM_LIST, useRoomOrders } from '../room-nav/roomOrder';
 import { useSpaceRoomSections } from '../space/SpaceRoomSection';
-import type { RoomSortMode } from '../room-nav/roomOrder';
 import { useHomeRoomSections } from './useHomeRoomSections';
 
 const ME = '@alice:example.org';
@@ -340,20 +339,16 @@ describe('useHomeRoomSections', () => {
       return syncAccountData(type, content);
     });
 
-    let sort!: {
-      mode: RoomSortMode;
-      showTimes: boolean;
-      setMode: (mode: RoomSortMode) => void;
-      setShowTimes: (show: boolean) => void;
-    };
+    let homeOrder!: ReturnType<typeof useHomeRoomSections>['roomOrder'];
+    let spaceSort!: ReturnType<typeof useSpaceRoomSections>['sort'];
+    let spaceShowTimes: boolean;
     const Home = () => {
-      sort = useHomeRoomSections(undefined).roomOrder;
+      homeOrder = useHomeRoomSections(undefined).roomOrder;
       return null;
     };
     const Space = () => {
-      const { mode, onModeChange } = useSpaceRoomSections('!work', undefined).sort;
-      const { showTimes, setShowTimes } = useRoomOrders();
-      sort = { mode, showTimes, setMode: onModeChange, setShowTimes };
+      spaceSort = useSpaceRoomSections('!work', undefined).sort;
+      spaceShowTimes = useRoomOrders().showTimes;
       return null;
     };
     const sidebar = (focused: boolean) => (
@@ -368,16 +363,16 @@ describe('useHomeRoomSections', () => {
     act(() => {
       renderer = create(sidebar(false));
     });
-    expect(sort.showTimes).toBe(false);
-    act(() => sort.setShowTimes(true));
+    expect(homeOrder.showTimes).toBe(false);
+    act(() => homeOrder.setShowTimes(true));
     expect(setAccountData).toHaveBeenNthCalledWith(1, AccountDataEvent.MindroomRoomOrder, {
       showTimes: true,
     });
 
     act(() => renderer!.update(sidebar(true)));
-    expect(sort.showTimes).toBe(true);
-    act(() => sort.setMode('recent'));
-    expect(sort.mode).toBe('recent');
+    expect(spaceShowTimes).toBe(true);
+    act(() => spaceSort.onModeChange('recent'));
+    expect(spaceSort.mode).toBe('recent');
     expect(setAccountData).toHaveBeenCalledTimes(1);
 
     await act(async () => receiveEcho());
@@ -385,8 +380,8 @@ describe('useHomeRoomSections', () => {
       showTimes: true,
       modes: { '!work': 'recent' },
     });
-    expect(sort.showTimes).toBe(true);
-    expect(sort.mode).toBe('recent');
+    expect(spaceShowTimes).toBe(true);
+    expect(spaceSort.mode).toBe('recent');
   });
 
   it('moves rooms into, between, and out of spaces and appends in manual order', async () => {
