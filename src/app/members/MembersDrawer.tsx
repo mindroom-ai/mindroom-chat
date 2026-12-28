@@ -42,7 +42,6 @@ import {
   useFlattenPowerTagMembers,
   useGetMemberPowerTag,
 } from './useMemberPowerTag';
-import { useMembersDrawer } from './useMembersDrawer';
 import { useAgentRoles } from './useAgentRoles';
 import { useOpenUserRoomProfile } from '../navigation/useUserRoomProfileState';
 import { MembershipFilterMenu } from './MembershipFilterMenu';
@@ -92,6 +91,7 @@ type MembersDrawerMember = Pick<RoomMember, 'userId' | 'membership'> & Partial<R
 type MembersDrawerProps = {
   room: Room;
   members: MembersDrawerMember[];
+  onClose: () => void;
 };
 
 type FilterSelection = number | 'auto';
@@ -223,12 +223,11 @@ export function MemberRow({
  * Moderators who may approve (invite) or decline (kick) also get a Requests filter for `knock`
  * memberships; it opens there while requests wait, until the moderator picks a filter themselves.
  */
-export function MembersDrawer({ room, members }: MembersDrawerProps) {
+export function MembersDrawer({ room, members, onClose }: MembersDrawerProps) {
   const { t } = useTranslation();
   // As a floating card the panel takes the conversation card's surface.
   const variant = useFloatingCards() ? 'Surface' : 'Background';
   const myUserId = useMatrixClient().getSafeUserId();
-  const [, setDrawerOpen] = useMembersDrawer();
   const agentRoles = useAgentRoles(room);
   const levels = usePowerLevelsContext();
   const roomCreators = useRoomCreators(room);
@@ -420,7 +419,7 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
                   aria-label={t('featureUi.room.membersDrawer.close')}
                   onClick={(event: MouseEvent<HTMLButtonElement>) => {
                     markOverlayDismissed(event.currentTarget);
-                    setDrawerOpen(false);
+                    onClose();
                   }}
                 >
                   <Icon src={Icons.Cross} />

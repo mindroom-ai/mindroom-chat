@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon, Icons, Text } from 'folds';
 import {
@@ -55,7 +56,7 @@ import { getMemberAvatarMxc, getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   getPassiveMessageHtmlParser,
-  LINKIFY_OPTS,
+  PASSIVE_LINKIFY_OPTS,
 } from '../messages/html/react-custom-html-parser';
 import { getMessageLinkThreadTitle } from '../messages/html/MessageLinkPill';
 import { ManualExpansionStateContext } from '../messages/manualExpansionState';
@@ -368,7 +369,7 @@ export function ThreadPeek({
                   msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
                   getContent={(() => content) as <T>() => T}
                   htmlReactParserOptions={htmlReactParserOptions}
-                  linkifyOpts={LINKIFY_OPTS}
+                  linkifyOpts={PASSIVE_LINKIFY_OPTS}
                   passive
                   passiveApprovals={passiveApprovals && { ...passiveApprovals, now: approvalsNow }}
                 />
@@ -394,15 +395,7 @@ export function ThreadPeek({
           className={css.Open}
           href={openHref}
           onClick={(event) => {
-            if (
-              event.defaultPrevented ||
-              event.button !== 0 ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
+            if (event.defaultPrevented || !isPlainClick(event)) return;
             event.preventDefault();
             close();
             navigateRoomThread(roomId, threadId, linkedReplyId, { preserveOverviewOrigin: true });

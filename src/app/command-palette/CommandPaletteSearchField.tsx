@@ -1,5 +1,6 @@
 import classNames from 'classnames';
-import { useAtom } from 'jotai';
+import { useAtomValue } from 'jotai';
+import { useOpenDestination } from '../navigation/destinationContext';
 import { useTranslation } from 'react-i18next';
 import { Badge, Icon, Icons, Text } from 'folds';
 import { commandPaletteOpenAtom } from './commandPaletteState';
@@ -20,7 +21,8 @@ type CommandPaletteSearchFieldProps = {
  */
 export function CommandPaletteSearchField({ className }: CommandPaletteSearchFieldProps) {
   const { t } = useTranslation();
-  const [openTab, setOpenTab] = useAtom(commandPaletteOpenAtom);
+  const openTab = useAtomValue(commandPaletteOpenAtom);
+  const openDestination = useOpenDestination();
   return (
     // eslint-disable-next-line mindroom/no-raw-button -- The palette opener owns the search-field silhouette and clipped shortcut text.
     <button
@@ -29,7 +31,7 @@ export function CommandPaletteSearchField({ className }: CommandPaletteSearchFie
       aria-keyshortcuts={getCommandPaletteAriaKeyShortcuts()}
       aria-haspopup="dialog"
       aria-expanded={openTab !== undefined}
-      onClick={() => setOpenTab('all')}
+      onClick={() => openDestination({ destination: 'dialog/command-palette' })}
     >
       <Icon size="100" src={Icons.Search} />
       <Text as="span" size="T300" truncate className={css.SearchPlaceholder}>

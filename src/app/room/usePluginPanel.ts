@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useStore } from 'jotai';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { usePluginStorage } from '../plugins/pluginStorage';
-import { pendingPluginPanelAtom, type RoomSidePanel } from '../plugins/sidePanels';
+import type { RoomSidePanel } from '../plugins/sidePanels';
+import type { PanelMode } from '../ui/panels/roomPanels';
 
 /**
  * Where the panels that `remember` are kept, by room: beside the plugins' own storage of the
@@ -26,28 +28,29 @@ const parse = (stored: string | null): unknown => {
  * `remember`s stays open in its room for the signed-in account until it closes there: it opens again
  * when its room shows, unless another of the room's panels is open then (`othersOpen`), or the
  * members list beside the conversation (`members.beside`) and the panel has no `opensOverMembers`.
- * One that does opens again in the list's place and closes the list (`members.close`).
+ * One that does takes the list's place via the room's Members dismissal callback.
+ * Presentation mode leaves the remembered panel alone, including when dismissing the presentation.
  */
 export const usePluginPanel = (
   roomId: string,
   panels: readonly RoomSidePanel[],
   othersOpen: boolean,
-  members: { beside: boolean; close: () => void }
+  members: { beside: boolean; dismiss: () => void }
 ) => {
   const store = useStore();
   const remembered = usePluginStorage(REMEMBERED);
   const key = encodeURIComponent(roomId);
-  // A plugin's panel open in a room, what it was asked to show, and whether it opened again over
-  // the members list.
   const [open, setOpen] = useState<{
     roomId: string;
     id: string;
     request?: unknown;
     overMembers?: boolean;
+    presented?: boolean;
   }>();
   const [lookedUpIn, setLookedUpIn] = useState<string>();
   const enteringRoom = lookedUpIn !== roomId;
-  const pending = enteringRoom ? store.get(pendingPluginPanelAtom) : undefined;
+  const queued = enteringRoom ? store.get(pendingRoomDestinationAtom) : undefined;
+  const pending = queued && 'id' in queued ? queued : undefined;
   // Room applies explicit requests through normal panel arbitration. Do not mount an old
   // panel first, including one left in this hook's state from a previous visit.
   const willOpen = pending?.roomId === roomId && panels.some(({ id }) => id === pending.id);
@@ -72,23 +75,43 @@ export const usePluginPanel = (
   if (open && !activeOpen) {
     setOpen(undefined);
   }
-  // The list it opened again over closes once, after the render it shows in.
-  const closeMembers = useLatestRef(members.close);
+  const dismissMembers = useLatestRef(members.dismiss);
   useEffect(() => {
-    if (activeOpen?.overMembers) closeMembers.current();
-  }, [closeMembers, activeOpen]);
+    if (activeOpen?.overMembers) dismissMembers.current();
+  }, [activeOpen, dismissMembers]);
 
   const show = useCallback(
-    ({ id, remember }: RoomSidePanel, request?: unknown) => {
-      setOpen({ roomId, id, request });
-      if (remember) remembered.setItem(key, JSON.stringify({ id, request }));
+    ({ id, remember }: RoomSidePanel, request?: unknown, mode?: PanelMode) => {
+      if (mode === 'presentation') {
+        setOpen((current) =>
+          current?.roomId === roomId && current.id === id ? current : { roomId, id, presented: true }
+        );
+      } else {
+        setOpen({ roomId, id, request });
+        if (remember) remembered.setItem(key, JSON.stringify({ id, request }));
+      }
     },
     [key, remembered, roomId]
   );
-  const close = useCallback(() => {
-    setOpen(undefined);
-    remembered.removeItem(key);
-  }, [key, remembered]);
-
-  return { here: activeOpen?.roomId === roomId ? activeOpen : undefined, show, close };
+  const close = useCallback(
+    (id: string, mode?: PanelMode) => {
+      if (mode === 'presentation') {
+        setOpen((current) => (current?.roomId === roomId && current.id === id ? undefined : current));
+      } else {
+        setOpen(undefined);
+        remembered.removeItem(key);
+      }
+    },
+    [key, remembered, roomId]
+  );
+  const here = activeOpen?.roomId === roomId ? activeOpen : undefined;
+  const latestHere = useLatestRef(here);
+  // The exit slot keeps this callback after its panel is no longer the active instance.
+  const dismiss = useCallback(() => {
+    if (!here || latestHere.current !== here) return;
+    latestHere.current = undefined;
+    setOpen((current) => (current === here ? undefined : current));
+    if (!here.presented) remembered.removeItem(key);
+  }, [here, key, latestHere, remembered]);
+  return { here, show, close, dismiss };
 };

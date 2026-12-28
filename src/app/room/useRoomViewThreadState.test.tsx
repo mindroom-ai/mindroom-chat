@@ -345,12 +345,19 @@ describe('useRoomViewThreadState', () => {
     expect(bumpRecentThread).toHaveBeenCalledTimes(2);
   });
 
-  it('rekeys a permalink once its canonical root is known without bumping it', () => {
-    const { rerender } = mountThreadState({ threadId: '$reply' });
+  it('rekeys a destination permalink without bumping it or losing its temporary view', () => {
+    const { rerender } = mountThreadState({
+      threadId: '$reply',
+      locationState: historyStack.destinationVisitState('room', 'return', 'permalink-visit'),
+    });
     resolvedThreadRoot.current = '$root';
     rerender();
     expect(bumpRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', undefined, 'Root');
     expect(rekeyRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', '$root');
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM_ID, '$root', undefined, {
+      replace: true,
+      state: { destinationVisit: { kind: 'room', entry: 'return' }, phoneNavDrawerClosed: true },
+    });
   });
 
   it('remembers no thread another joined room holds', () => {
@@ -375,6 +382,28 @@ describe('useRoomViewThreadState', () => {
       { replace: true, preserveOverviewOrigin: true }
     );
     expect(current().threadNotFound).toBe(false);
+  });
+
+  it('keeps the temporary view on a destination redirected to the room that holds its thread', () => {
+    const other = roomHolding('!other:example.org', ['$elsewhere']);
+    joinedRooms.list = [room, other];
+    const { current } = mountThreadState({
+      threadId: '$elsewhere',
+      locationState: historyStack.destinationVisitState('room', 'cold'),
+    });
+
+    act(() => current().handleThreadLoadError('$elsewhere'));
+
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(
+      '!other:example.org',
+      '$elsewhere',
+      undefined,
+      {
+        replace: true,
+        preserveOverviewOrigin: true,
+        state: { destinationVisit: { kind: 'room', entry: 'cold' }, openedFromOutside: true },
+      }
+    );
   });
 
   it('shows a thread that no joined room holds and the cache holds nothing of as not found', async () => {
@@ -923,6 +952,72 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     const forwardOptions = vi.mocked(useEdgeSwipeForward).mock.lastCall?.[2];
     expect(forwardOptions?.priority).toBe(SWIPE_PRIORITY.PAGE);
     expect(typeof forwardOptions?.begin).toBe('function');
+  });
+
+  it('returns from a cross-room destination to the exact source entry by Back and by swipe', async () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const { stage } = mountPhoneStage('Destination thread');
+    const enterLiveRoomPeek = vi.fn();
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const sessionId = createSessionId('https://example.org', USER_ID);
+    vi.spyOn(historyStack, 'historyAt').mockReturnValue({
+      index: 1,
+      entries: [
+        {
+          key: 'source',
+          pathname: '/home/!source%3Aexample.org/',
+          search: '?threadId=%24draftThread',
+          hash: '#source',
+          sessionId,
+        },
+        {
+          key: 'memory-entry',
+          pathname: `/home/${encodeURIComponent(ROOM_ID)}/`,
+          search: '?threadId=%24thread',
+          hash: '',
+          sessionId,
+        },
+      ],
+    });
+    const { current } = mountThreadState({
+      threadId: '$thread',
+      enterLiveRoomPeek,
+      locationState: historyStack.destinationVisitState('room', 'return'),
+    });
+
+    act(() => current().handleExitThread());
+    expect(back).toHaveBeenCalledTimes(1);
+
+    const scene = vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2]?.begin?.({
+      axisSign: 1,
+      dirSign: 1,
+    });
+    expect(stage.querySelector('[data-swipe-backdrop]')).not.toBeNull();
+    await scene!.settle(true, 0, 260);
+    act(() => {
+      scene!.commit();
+      scene!.cleanup(true);
+    });
+    expect(back).toHaveBeenCalledTimes(2);
+    expect(enterLiveRoomPeek).not.toHaveBeenCalled();
+    expect(navigation.navigatePath).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the destination room when a restored link has no recorded source', () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    vi.spyOn(historyStack, 'historyAt').mockReturnValue(historyStack.emptyHistoryStack);
+    const { current } = mountThreadState({
+      threadId: '$thread',
+      locationState: historyStack.destinationVisitState('room', 'return'),
+    });
+
+    act(() => current().handleExitThread());
+    expect(back).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomFocusEvent).toHaveBeenCalledWith(ROOM_ID, '$thread', {
+      replace: true,
+    });
   });
 
   it('cancelled back and forward drags leave route navigation and lastExitedThreadAtom untouched', async () => {

@@ -1,3 +1,5 @@
+import { useOpenConnections } from '../destinations/useOpenConnections';
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Spinner, Text } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -12,11 +14,14 @@ import { lazyPart } from '../lib/lazyPart';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { isBundledApp } from '../lib/nativeShell';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { historyPageOf, previousHistoryOrigin, type HistoryPage } from '../routes/historyStack';
-import { settingsModalAtom } from '../navigation/settingsModal';
+import {
+  historyPageOf,
+  previousHistoryOrigin,
+  useDestinationReturnActive,
+  type HistoryPage,
+} from '../routes/historyStack';
 import { SettingsPages } from '../navigation/settingsPages';
 import {
-  getConnectionsPath,
   getConnectionsView,
   getHomePath,
   isConnectionsHandoff,
@@ -59,8 +64,10 @@ function SignedInConnections() {
   const { t } = useTranslation();
   const { search } = useLocation();
   const routerNavigate = useNavigate();
+  const returning = useDestinationReturnActive();
+  const openConnection = useOpenConnections();
   const theme = useTheme();
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const origins = useConnectionsServerOrigins();
   const bundled = isBundledApp();
   const { urls, pending, retry } = useConnectionsHandoffServers(!bundled);
@@ -81,17 +88,22 @@ function SignedInConnections() {
   const transport = useConnectionsTransport(origin);
   const view = getConnectionsView(search);
   const agentName = params.get('agent') || undefined;
+  // These workspace views call onBack instead of navigating inside Connections.
+  const workspaceReturnsToChat = view === 'overview' || (view === 'agents' && !agentName);
 
   const onBack = () => {
+    if (returning) {
+      void routerNavigate(-1);
+      return;
+    }
     const previous = previousHistoryOrigin(({ pathname }) => !isConnectionsPath(pathname));
     if (previous) void routerNavigate(-previous.steps);
     else void routerNavigate(getHomePath(), { replace: true });
   };
   const navigate: ConnectionsWorkspaceProps['navigate'] = (nextView, nextAgent) => {
     if (nextView === view && nextAgent === agentName) return;
-    const path = getConnectionsPath(nextView, { server: origin, agent: nextAgent });
     if (view === 'overview') {
-      void routerNavigate(path);
+      openConnection(nextView, { server: origin, agent: nextAgent });
       return;
     }
     const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
@@ -106,7 +118,7 @@ function SignedInConnections() {
     );
     const hasOverview = previous && sameWorkspace(historyPageOf(previous.path));
     if (nextView === 'overview' && hasOverview) void routerNavigate(-previous.steps);
-    else void routerNavigate(path, { replace: !hasOverview });
+    else openConnection(nextView, { server: origin, agent: nextAgent }, !hasOverview);
   };
   const serverPicker =
     choices.length > 1 || (!selected && choices.length !== 0) ? (
@@ -118,7 +130,7 @@ function SignedInConnections() {
           const next = choices.find((candidate) => candidate === event.currentTarget.value);
           if (next && next !== selected) {
             // A named agent is scoped to the old origin, so don't carry it to the new backend.
-            void routerNavigate(getConnectionsPath(view, { server: next }), { replace: true });
+            openConnection(view, { server: next }, true);
           }
         }}
       >
@@ -145,7 +157,12 @@ function SignedInConnections() {
 
   return (
     <Page>
-      <div className={css.HostSurface} data-theme={theme.kind}>
+      <div
+        className={css.HostSurface}
+        data-theme={theme.kind}
+        data-embedded-connections={transport ? '' : undefined}
+        data-page-back-owner={workspaceReturnsToChat ? '' : undefined}
+      >
         {transport ? (
           <ScopedConnections
             key={transport.scopeKey}
@@ -165,14 +182,7 @@ function SignedInConnections() {
               />
             )}
             {!pending && !retry && origins.length === 0 && (
-              <KitButton
-                onClick={() =>
-                  openSettings({
-                    initialPage: SettingsPages.MindroomPage,
-                    initialSetting: 'computerServerInUse',
-                  })
-                }
-              >
+              <KitButton onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}>
                 {t('commandPalette.actions.openSettings')}
               </KitButton>
             )}
@@ -234,7 +244,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   const locale = useAppLanguageCode();
   const mx = useMatrixClient();
   const openRecovery = useSetAtom(recoveryDialogAtom);
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const agentDevice = useMemo(
     () =>
       createAgentDeviceHost(
@@ -356,7 +366,7 @@ function HostStatus({
   const { t } = useTranslation();
   return (
     <div className={css.HostStatus}>
-      <KitButton fill="None" onClick={onBack}>
+      <KitButton fill="None" onClick={onBack} data-page-back-owner="">
         {t('mindroomUi.local-mindroom.connect.backToChat')}
       </KitButton>
       <SequenceCard

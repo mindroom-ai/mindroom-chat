@@ -4,7 +4,13 @@ import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { alignUiActionSync } from '../helpers/uiActionSync';
-import { createThreadFixture, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import {
+  createThreadFixture,
+  joinRoom,
+  matrixFetch,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -73,6 +79,18 @@ test('agent canvases run sandboxed, send only confirmed answers, and update in p
     invite: [agent.user_id],
   });
   await joinRoom(HOMESERVER, agent.access_token, fixture.roomId);
+  const membersHref = 'mindroom://ui/room/panel/members';
+  const membersLinkId = await sendRoomMessage(HOMESERVER, viewer.access_token, fixture.roomId, {
+    msgtype: 'm.text',
+    body: `[Show Members here](${membersHref})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${membersHref}">Show Members here</a>`,
+    ...threadRelation(fixture.rootId),
+  });
+  const membersLink = page
+    .locator(`[data-message-id="${membersLinkId}"]`)
+    .getByRole('link', { name: 'Show Members here', exact: true });
+  const members = page.getByTestId('resizable-members-panel');
   const originalTitle = 'Choose a plan with a long native panel title';
   const action = (html: string, title = originalTitle) => ({
     version: 1,
@@ -242,6 +260,12 @@ test('agent canvases run sandboxed, send only confirmed answers, and update in p
   await page.waitForTimeout(1_500);
   await expect(headline).toHaveText(/Send to .+: Pro plan/);
   await expect(panel.getByText('To change your answer, discard this one first.')).toBeVisible();
+  await expect(membersLink).toBeVisible();
+  await expect(members).toHaveCount(0);
+  await membersLink.click();
+  await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
+  await expect(headline).toHaveText(/Send to .+: Pro plan/);
+  await expect(members).toHaveCount(0);
   expect(
     (await viewerMessages()).some((event) => event.content['io.mindroom.canvas_response'])
   ).toBe(false);
@@ -272,6 +296,12 @@ test('agent canvases run sandboxed, send only confirmed answers, and update in p
   const receipt = page.locator(`[data-canvas-receipt="${canvasId}"]`);
   await expect(receipt).toContainText('Pro plan');
   await expect(page.getByText('Canvas response (', { exact: false })).toHaveCount(0);
+
+  await membersLink.click();
+  await expect(members).toBeVisible();
+  await members.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('header').getByRole('button', { name: 'Show Canvas', exact: true }).click();
+  await expect(panel).toBeVisible();
 
   // After an answer, the agent's next step replaces the page in place.
   await updateCanvas(canvasId, STEP_TWO, 'Seats');

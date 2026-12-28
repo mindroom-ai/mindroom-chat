@@ -1,3 +1,4 @@
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
@@ -97,7 +98,9 @@ const cardText = (room: Room, userId: string): string[] => {
       <ClientConfigProvider
         value={{ mindroom: { computers: { apiUrl: 'https://server.example' } } }}
       >
-        <UserRoomProfile room={room} userId={userId} onDone={() => undefined} />
+        <DestinationTestProvider navigate={navigate}>
+          <UserRoomProfile room={room} userId={userId} onDone={() => undefined} />
+        </DestinationTestProvider>
       </ClientConfigProvider>
     );
   });

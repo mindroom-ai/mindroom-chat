@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasListEntry } from '../../canvas/canvasIndexStore';
 import { conversationBehindPanelAtom } from '../../navigation/conversationCover';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { MindroomIcon } from '../../ui/branding/MindroomIcon';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -381,11 +382,15 @@ const renderHeader = async (
       React.createElement(
         Provider,
         { store },
-        React.createElement(RoomViewHeader, {
-          hasMindroomAgents: true,
-          joinRequestCount,
-          ...headerProps,
-        })
+        React.createElement(
+          DestinationTestProvider,
+          { navigate: navigateSpy },
+          React.createElement(RoomViewHeader, {
+            hasMindroomAgents: true,
+            joinRequestCount,
+            ...headerProps,
+          })
+        )
       )
     );
   });

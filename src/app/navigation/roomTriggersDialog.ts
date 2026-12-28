@@ -1,9 +1,15 @@
-import { atom } from 'jotai';
+import { useStore } from 'jotai';
+import { openRoomDestinationDialog } from './roomDestinationDialogs';
 
-type RoomTriggersDialogState = {
-  roomId: string;
-  triggerId?: string;
-  opener?: HTMLButtonElement;
-};
-
-export const roomTriggersDialogAtom = atom<RoomTriggersDialogState | undefined>(undefined);
+/** A historical notice can show the unavailable trigger in its own room. */
+export function useOpenRoomTriggers() {
+  const store = useStore();
+  return (roomId: string, opener?: HTMLButtonElement, triggerId?: string) => {
+    openRoomDestinationDialog(
+      store,
+      roomId,
+      { id: 'room/dialog/triggers', params: triggerId === undefined ? {} : { triggerId } },
+      opener
+    );
+  };
+}

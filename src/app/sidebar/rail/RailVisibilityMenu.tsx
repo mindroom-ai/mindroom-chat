@@ -1,10 +1,9 @@
-import { Fragment, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { useOpenSettings } from '../../navigation/useOpenSettings';
+import { Fragment, type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Icons, Text, color, config, type RectCords } from 'folds';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Line } from '../../ui/glass/GlassPrimitives';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
@@ -99,16 +98,14 @@ function PluginRailVisibilitySwitch({ tab }: { tab: RegisteredRailTab }) {
 function RailVisibilityMenuContent({
   target,
   onClose,
-  nextSettingsRequestId,
 }: {
   target: RailMenuTarget;
   onClose: () => void;
-  nextSettingsRequestId: () => string;
 }) {
   const { t } = useTranslation();
   const offered = useOfferedRailButtons();
   const pluginTabs = usePluginRailTabs(registeredPlugins, usePluginClientConfig());
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
 
   const buttons = RAIL_BUTTON_ORDER.filter(
@@ -117,10 +114,7 @@ function RailVisibilityMenuContent({
 
   const openSidebarSettings = () => {
     onClose();
-    setSettingsModal({
-      initialPage: SettingsPages.SidebarPage,
-      requestId: nextSettingsRequestId(),
-    });
+    openSettings({ initialPage: SettingsPages.SidebarPage });
   };
 
   return (
@@ -154,12 +148,7 @@ function RailVisibilityMenuContent({
  */
 export function RailVisibilityMenuProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<RailMenuState>();
-  const settingsRequestSeq = useRef(0);
   const close = useCallback(() => setMenu(undefined), []);
-  const nextSettingsRequestId = useCallback(() => {
-    settingsRequestSeq.current += 1;
-    return `sidebar-settings-${settingsRequestSeq.current}`;
-  }, []);
   const openMenu = useCallback((target: RailMenuTarget, anchor: RectCords, toggle = false) => {
     setMenu((current) => (toggle && current?.target === target ? undefined : { anchor, target }));
   }, []);
@@ -173,11 +162,7 @@ export function RailVisibilityMenuProvider({ children }: { children: ReactNode }
       {children}
       {menu && (
         <SidebarContextMenu anchor={menu.anchor} onClose={close} width={220}>
-          <RailVisibilityMenuContent
-            target={menu.target}
-            onClose={close}
-            nextSettingsRequestId={nextSettingsRequestId}
-          />
+          <RailVisibilityMenuContent target={menu.target} onClose={close} />
         </SidebarContextMenu>
       )}
     </RailVisibilityMenuContext>

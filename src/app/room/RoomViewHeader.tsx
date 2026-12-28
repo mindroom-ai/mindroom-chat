@@ -1,3 +1,10 @@
+import { getRoomSidePanelBinding } from '../plugins/sidePanels';
+import {
+  openRoomDestinationDialog,
+  roomDestinationDialogAtom,
+  roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
 import {
   Fragment,
   useCallback,
@@ -10,11 +17,11 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import { useAtomValue, useStore } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
-import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
+import { useAnchoredHeaderPopup, RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
@@ -53,7 +60,7 @@ import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverla
 import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
 import { MenuEntry } from '../ui/MenuEntry';
@@ -130,7 +137,7 @@ export type RoomViewHeaderProps = {
    */
   onPanelToggle?: (id: string) => void;
   /** The plugins' side panels, each toggled from the row or the room menu by its placement. */
-  pluginPanels?: readonly Pick<SidePanel, 'id' | 'label' | 'icon' | 'placement'>[];
+  pluginPanels?: readonly Pick<SidePanel, 'id' | 'label' | 'icon' | 'placement' | 'navigable'>[];
   /** The plugins' header actions, each in the row or the room menu by its placement. */
   pluginActions?: readonly PluginHeaderAction[];
   /**
@@ -287,27 +294,37 @@ export function RoomViewHeader({
   // waits.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const focusedAction = useRef<HTMLElement>(undefined);
-  const [schedules, setSchedules] = useState<{ roomId: string; opener?: HTMLButtonElement }>();
-  const schedulesOpen = !!hasMindroomAgents && schedules?.roomId === room.roomId;
+  const conversationThreadId = threadId ?? openThreadId;
+  const [schedules, setSchedules] = useAtom(roomSchedulesDialogAtom);
+  const scheduleHere =
+    schedules?.roomId === room.roomId && schedules.threadId === conversationThreadId;
+  const schedulesOpen = !passive && !!hasMindroomAgents && scheduleHere;
   const openSchedules = (opener?: HTMLButtonElement) =>
-    setSchedules({ roomId: room.roomId, opener });
+    openRoomDestinationDialog(
+      store,
+      room.roomId,
+      { id: 'room/dialog/schedules', params: {} },
+      opener,
+      conversationThreadId
+    );
   const pendingSchedules = usePendingRoomSchedules(room);
   const displayedScheduleCount = getRoomScheduleCount(
     pendingSchedules,
-    mobile ? openThreadId : undefined
+    mobile ? conversationThreadId : undefined
   );
   useEffect(() => {
-    if (!schedulesOpen && schedules) setSchedules(undefined);
-  }, [schedulesOpen, schedules]);
+    if (!passive && scheduleHere && !hasMindroomAgents)
+      setSchedules((current) => (current === schedules ? undefined : current));
+  }, [hasMindroomAgents, passive, scheduleHere, schedules, setSchedules]);
   const roomTriggers = useRoomTriggers(room);
   const { refetch: refetchRoomTriggers } = roomTriggers;
   const triggersDialog = useAtomValue(roomTriggersDialogAtom);
   const triggersOpen = !passive && triggersDialog?.roomId === room.roomId;
-  const openTriggers = (opener?: HTMLButtonElement) => {
-    store.set(roomTriggersDialogAtom, { roomId: room.roomId, opener });
-  };
+  const openRoomTriggers = useOpenRoomTriggers();
+  const openTriggers = (opener?: HTMLButtonElement) => openRoomTriggers(room.roomId, opener);
   const closeTriggers = (dismissed?: boolean) => {
-    store.set(roomTriggersDialogAtom, undefined);
+    if (store.get(roomTriggersDialogAtom) === triggersDialog)
+      store.set(roomTriggersDialogAtom, undefined);
     restoreOverlayFocus(triggersDialog?.opener, dismissed);
   };
   useEffect(() => {
@@ -321,6 +338,14 @@ export function RoomViewHeader({
       }
     };
   }, [passive, room.roomId, store]);
+  useLayoutEffect(() => {
+    if (passive) return undefined;
+    return () => {
+      const current = store.get(roomSchedulesDialogAtom);
+      if (current?.roomId === room.roomId && current.threadId === conversationThreadId)
+        store.set(roomSchedulesDialogAtom, undefined);
+    };
+  }, [conversationThreadId, passive, room.roomId, store]);
   // The dialogs open from an entry of the menu, which is gone once they close; lib/overlayFocus.ts
   // then gives focus back to the menu's button.
   const { dialog, showDialog } = useRoomActionDialog();
@@ -376,7 +401,7 @@ export function RoomViewHeader({
   // can still be hidden.
   const { total: keptSubagents, active: activeSubagents } = useRoomSubagentCounts(
     room.roomId,
-    subagentConversation(openThreadId, viewMode === 'classic')
+    subagentConversation(conversationThreadId, viewMode === 'classic')
   );
   const subagentsVisible = shownPanel === 'subagents';
   const subagentsLabel = subagentsVisible
@@ -413,7 +438,20 @@ export function RoomViewHeader({
   const canvasesHere = showCanvases && canvases ? canvases : [];
   const needsCanvasChooser = canvasesHere.length > 1;
   const menu = useHeaderPopup(restoreFocusAfterDismiss);
-  const pins = useHeaderPopup(restoreFocusAfterDismiss);
+  const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);
+  const pinsHere = !passive && roomDialog?.roomId === room.roomId ? roomDialog : undefined;
+  const closePins = useCallback(() => {
+    setRoomDialog((current) => (current === pinsHere ? undefined : current));
+  }, [pinsHere, setRoomDialog]);
+  const pinsOpener = pinsHere?.opener;
+  const pins = useAnchoredHeaderPopup(pinsOpener, closePins, restoreFocusAfterDismiss);
+  useEffect(() => {
+    if (passive) return undefined;
+    return () => {
+      if (store.get(roomDestinationDialogAtom)?.roomId === room.roomId)
+        store.set(roomDestinationDialogAtom, undefined);
+    };
+  }, [passive, room.roomId, store]);
   const canvasMenu = useHeaderPopup(restoreFocusAfterDismiss, needsCanvasChooser);
 
   const forgetActionFocus = ({ target, relatedTarget }: FocusEvent<HTMLElement>) => {
@@ -470,6 +508,7 @@ export function RoomViewHeader({
     // Classic is a stored choice or reached through Jump to Time.
     canSwitchView && {
       id: 'viewSwitch',
+      destination: { excluded: 'mutation' },
       label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
       icon: CompactViewIcon,
       placement: 'auto',
@@ -481,6 +520,7 @@ export function RoomViewHeader({
     canSwitchView &&
       storedViewMode !== undefined && {
         id: 'resetView',
+        destination: { excluded: 'mutation' },
         label: t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault'),
         icon: Icons.Reload,
         placement: 'menu',
@@ -492,6 +532,7 @@ export function RoomViewHeader({
       },
     hasFilterBar && {
       id: 'filterBar',
+      destination: { excluded: 'ephemeral' },
       label: hiddenFiltersActive
         ? t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')
         : t('mindroomUi.threads.roomThreadOverview.threadFilters'),
@@ -505,6 +546,7 @@ export function RoomViewHeader({
     },
     hasMindroomAgents && {
       id: 'schedules',
+      destination: { id: 'room/dialog/schedules' },
       placement: 'auto',
       phoneEligible: displayedScheduleCount > 0,
       row: (
@@ -523,6 +565,7 @@ export function RoomViewHeader({
     },
     triggerCount > 0 && {
       id: 'triggers',
+      destination: { id: 'room/dialog/triggers' },
       placement: 'auto',
       row: (
         <RoomHeaderCountButton
@@ -545,6 +588,7 @@ export function RoomViewHeader({
     showCanvases &&
       canvases.length > 0 && {
         id: 'canvas',
+        destination: { id: 'room/panel/canvas' },
         placement: 'auto',
         row: (
           <CanvasHeaderButton
@@ -573,6 +617,7 @@ export function RoomViewHeader({
       },
     canToggleComputer && {
       id: 'computer',
+      destination: { id: 'room/panel/computer' },
       label: computerOpen
         ? t('mindroomUi.threads.mindroomRoomViewHeader.hideComputer')
         : t('mindroomUi.threads.mindroomRoomViewHeader.showComputer'),
@@ -584,6 +629,7 @@ export function RoomViewHeader({
     },
     canGiveMacAccess && {
       id: 'macAccess',
+      destination: { id: 'dialog/desktop-access' },
       label: macAccessActive
         ? t('featureUi.desktopAccess.roomHeader.manageAccess')
         : t('featureUi.desktopAccess.roomHeader.giveAccess'),
@@ -597,6 +643,7 @@ export function RoomViewHeader({
     },
     (keptSubagents > 0 || subagentsVisible) && {
       id: 'subagents',
+      destination: { id: 'room/panel/subagents' },
       label:
         activeSubagents > 0
           ? t('mindroomUi.subagents.withCount', { label: subagentsLabel, count: activeSubagents })
@@ -613,6 +660,7 @@ export function RoomViewHeader({
     // Keep call controls in the same group across rotation and action overflow.
     {
       id: 'call',
+      destination: { excluded: 'mutation' },
       placement: 'row',
       row: (
         <Box
@@ -628,15 +676,18 @@ export function RoomViewHeader({
     },
     pinnedCount > 0 && {
       id: 'pins',
+      destination: { id: 'room/dialog/pins' },
       label: t('mindroomUi.threads.mindroomRoomViewHeader.pinnedMessages'),
       icon: Icons.Pin,
       placement: 'auto',
       popup: 'dialog',
-      expanded: openedFromRow(pins.opener),
-      run: pins.open,
+      expanded: openedFromRow(pinsOpener),
+      run: (opener) =>
+        openRoomDestinationDialog(store, room.roomId, { id: 'room/dialog/pins', params: {} }, opener),
     },
     {
       id: 'members',
+      destination: { id: 'room/panel/members' },
       label: membersEntryLabel,
       icon: Icons.User,
       placement: 'auto',
@@ -646,12 +697,13 @@ export function RoomViewHeader({
       run: toggleMembers,
     },
     ...pluginPanels.flatMap(
-      ({ id, label, icon = Icons.Bulb, placement = 'menu' }): RoomHeaderAction[] =>
+      ({ id, label, icon = Icons.Bulb, placement = 'menu', navigable }): RoomHeaderAction[] =>
         placement === 'none'
           ? []
           : [
               {
                 id: `panel:${id}`,
+                destination: getRoomSidePanelBinding({ id, placement, navigable }),
                 label,
                 icon,
                 placement,
@@ -663,6 +715,7 @@ export function RoomViewHeader({
     ),
     ...pluginActions.map(({ id, label, icon, placement, run }): RoomHeaderAction => ({
       id: `action:${id}`,
+      destination: { excluded: 'ephemeral' },
       label,
       icon,
       placement,
@@ -680,8 +733,9 @@ export function RoomViewHeader({
   const commands: RoomCommand[] = entries
     .filter(drawnByHeader)
     .filter((entry) => !entry.popup)
-    .map(({ id, label, icon, pressed, shortcut, run }) => ({
+    .map(({ id, destination, label, icon, pressed, shortcut, run }) => ({
       id,
+      destination,
       label,
       icon,
       pressed,
@@ -691,6 +745,7 @@ export function RoomViewHeader({
   if (hasMindroomAgents) {
     commands.push({
       id: 'toolCalls',
+      destination: { excluded: 'mutation' },
       label: t('mindroomUi.messages.showToolCalls'),
       icon: Icons.Terminal,
       pressed: showToolCalls,
@@ -700,6 +755,7 @@ export function RoomViewHeader({
   if (openPoll) {
     commands.push({
       id: 'createPoll',
+      destination: { excluded: 'mutation' },
       label: t('featureUi.polls.createTitle'),
       icon: Icons.UnorderList,
       keywords: splitLocalizedKeywords(t('featureUi.polls.commandKeywords')),
@@ -850,6 +906,9 @@ export function RoomViewHeader({
           </FocusTrap>
         }
       />
+      {pinsHere && !pinsHere.opener && (
+        <RoomPinMenu room={room} requestClose={closePins} modal />
+      )}
       <PopOut
         anchor={menu.anchor}
         position="Bottom"
@@ -861,6 +920,7 @@ export function RoomViewHeader({
               room={room}
               spaceId={space?.roomId}
               threadId={threadId}
+              opener={menu.opener}
               submenuSide="Left"
               close={menu.close}
               showDialog={showDialog}
@@ -886,9 +946,9 @@ export function RoomViewHeader({
           roomId={room.roomId}
           headerRef={headerRef}
           tasks={pendingSchedules}
-          openThreadId={openThreadId}
+          openThreadId={conversationThreadId}
           onClose={(dismissed) => {
-            setSchedules(undefined);
+            setSchedules((current) => (current === schedules ? undefined : current));
             restoreOverlayFocus(schedules?.opener, dismissed);
           }}
           onOpenThread={openScheduledThread}
@@ -899,7 +959,7 @@ export function RoomViewHeader({
         <RoomDialogOverlay headerRef={headerRef} onClose={closeTriggers}>
           <RoomTriggersDialog
             roomId={room.roomId}
-            openThreadId={openThreadId}
+            openThreadId={conversationThreadId}
             triggers={roomTriggers.triggers}
             loading={roomTriggers.loading}
             loadFailed={roomTriggers.loadFailed}

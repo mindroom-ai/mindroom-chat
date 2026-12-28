@@ -1,8 +1,8 @@
+import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Avatar, Text } from 'folds';
-import { useSetAtom } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../ui/sidebar/SidebarItem';
@@ -19,7 +19,6 @@ import {
   updateSessionProfile,
   type StoredSession,
 } from '../../matrix/session/sessions';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { authenticatedMediaRequestInit } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
@@ -131,7 +130,7 @@ export function SettingsTab({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   const activeSessionHook = useActiveSession();
   const sessions = useStoredSessions();
   const bridge = desktopBridge();

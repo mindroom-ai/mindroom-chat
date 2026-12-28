@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { UsageTab } from './UsageTab';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,9 +55,15 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: translateFromEn }) };
 });
 
-function LocationEcho() {
+function UsageTabWithDestinations() {
   const location = useLocation();
-  return <span data-location={location.pathname} />;
+  const navigate = useNavigate();
+  return (
+    <DestinationTestProvider navigate={(path) => void navigate(path)}>
+      <UsageTab />
+      <span data-location={location.pathname} />
+    </DestinationTestProvider>
+  );
 }
 
 let container: HTMLDivElement;
@@ -66,8 +73,7 @@ const render = (path = '/home/') => {
   act(() => {
     root.render(
       <MemoryRouter initialEntries={[path]}>
-        <UsageTab />
-        <LocationEcho />
+        <UsageTabWithDestinations />
       </MemoryRouter>
     );
   });

@@ -16,7 +16,7 @@ import type { PluginRailTabState } from '../../plugins/railTabs';
 import { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } from '../../preferences/accountSettings';
 import { SETTINGS } from '../../preferences/settingsRegistry';
 import { translateFromEn } from '../../../test/utils/i18n';
-import { revealSetting } from '../revealSetting';
+import { revealSetting } from '../../ui/settings/revealSetting';
 import { searchSettings } from '../settingsSearchIndex';
 import { AgentInterfaceSettings } from './AgentInterfaceSettings';
 

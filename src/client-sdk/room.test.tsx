@@ -50,7 +50,7 @@ import { popOutPx } from '../test/popOutPlacement';
 import { useBindMDirectAtom } from '../app/matrix/state/mDirectList';
 import { roomToParentsAtom, useBindRoomToParentsAtom } from '../app/matrix/state/roomToParents';
 import { UserRoomProfileRenderer } from '../app/members/profile/UserRoomProfileRenderer';
-import { pendingPluginPanelAtom } from '../app/plugins/sidePanels';
+import { pendingRoomDestinationAtom } from '../app/navigation/destinationContext';
 import {
   buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
@@ -224,7 +224,7 @@ describe('useRoomNavigate', () => {
     const sidePanel = { pluginId: 'example', panelId: 'notes', request: { note: 2 } };
     act(() => result.current.navigateRoom(ROOM, { sidePanel }));
     expect(result.current.location.pathname).toBe('/home/%23lobby%3Aexample.org');
-    expect(store.get(pendingPluginPanelAtom)).toEqual({
+    expect(store.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM,
       id: 'example/notes',
       request: { note: 2 },
@@ -235,17 +235,17 @@ describe('useRoomNavigate', () => {
       })
     );
     expect(result.current.location.search).toBe('?threadId=%24root%3Aexample.org');
-    expect(store.get(pendingPluginPanelAtom)).toEqual({
+    expect(store.get(pendingRoomDestinationAtom)).toEqual({
       roomId: ROOM,
       threadId: THREAD,
       id: 'example/notes',
       request: THREAD,
     });
     act(() => result.current.navigateRoom(ROOM, { sidePanel: { ...sidePanel, panelId: '' } }));
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
     act(() => result.current.navigateRoom(ROOM, { sidePanel }));
     act(() => result.current.navigateRoomThread(ROOM, THREAD));
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
   });
 
   it('opens a room, and a thread in it', () => {

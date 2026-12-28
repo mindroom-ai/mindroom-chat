@@ -25,22 +25,23 @@ export const PinnedEntry = style([
 
 /** The sender's avatar and name and the send time, as the button that opens the message. */
 export const PinnedJump = style({
-  // A plain row: no button chrome, the menu's text color and font.
-  all: 'unset',
-  cursor: 'pointer',
-  // Avatar, name and time side by side; the row takes the width the Unpin button leaves.
-  display: 'flex',
-  alignItems: 'center',
-  paddingInline: config.space.S100,
-  gap: config.space.S200,
   flexGrow: 1,
   minInlineSize: 0,
-  boxSizing: 'border-box',
-  borderRadius: config.radii.R300,
-  paddingBlock: config.space.S100,
   selectors: {
+    // Fit the sender and time beside Unpin, rather than taking a full fixed-height menu row.
+    '&&': {
+      width: 'auto',
+      height: 'auto',
+      gap: config.space.S200,
+      padding: config.space.S100,
+      borderRadius: config.radii.R300,
+      color: 'inherit',
+      textAlign: 'inherit',
+    },
+    // The entire pin entry owns the hover surface, not just its jump control.
+    '&&:is(:hover, :focus-visible, :active)': { backgroundColor: 'transparent' },
     // The keyboard ring, drawn inside so the scroll area does not clip it.
-    '&:focus-visible': {
+    '&&:focus-visible': {
       outline: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
       outlineOffset: `calc(-1 * ${config.borderWidth.B600})`,
     },

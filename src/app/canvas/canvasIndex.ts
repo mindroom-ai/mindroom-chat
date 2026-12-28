@@ -18,6 +18,7 @@ import { isTrustedMindroomAgent, subscribeAgentTrust } from '../matrix/protocol/
 import {
   CHAT_UI_ACTION_KEY,
   readCanvasEdit,
+  readCanvasNoticeRevision,
   readCanvasVersion,
   readChatUiAction,
   readReplyId,
@@ -197,7 +198,8 @@ const forgetDeleted = async (mx: MatrixClient, deletedId: string): Promise<void>
 export const watchCanvasIndex = <T>(
   read: () => Promise<T>,
   onValue: (value: T) => void,
-  trustClient?: MatrixClient
+  trustClient?: MatrixClient,
+  onError?: () => void
 ): (() => void) => {
   let alive = true;
   let timer: number | undefined;
@@ -206,7 +208,9 @@ export const watchCanvasIndex = <T>(
       (value) => {
         if (alive) onValue(value);
       },
-      () => undefined
+      () => {
+        if (alive) onError?.();
+      }
     );
   };
   load();
@@ -243,7 +247,7 @@ function useConversationIndex<T>(
   read: (sessionId: string, roomId: string, threadId: string | undefined) => Promise<T>,
   same: (held: T, read: T) => boolean,
   fallback: T
-): T {
+): T | undefined {
   const sessionId = canvasSessionId(mx);
   const key = conversationKey(sessionId, roomId, threadId);
   const [found, setFound] = useState<{ key: string; value: T }>();
@@ -252,11 +256,15 @@ function useConversationIndex<T>(
       watchCanvasIndex(
         () => read(sessionId, roomId, threadId),
         (value) =>
-          setFound((held) => (held?.key === key && same(held.value, value) ? held : { key, value }))
+          setFound((held) =>
+            held?.key === key && same(held.value, value) ? held : { key, value }
+          ),
+        undefined,
+        () => setFound((held) => (held?.key === key ? held : { key, value: fallback }))
       ),
-    [key, sessionId, roomId, threadId, read, same]
+    [key, sessionId, roomId, threadId, read, same, fallback]
   );
-  return found?.key === key ? found.value : fallback;
+  return found?.key === key ? found.value : undefined;
 }
 
 const readConversationCanvases = async (
@@ -284,7 +292,7 @@ export function useConversationCanvases(
   mx: MatrixClient,
   roomId: string,
   threadId: string | undefined
-): CanvasListEntry[] {
+): CanvasListEntry[] | undefined {
   const entries = useConversationIndex(
     mx,
     roomId,
@@ -296,7 +304,7 @@ export function useConversationCanvases(
   const trustVersion = useAgentTrustVersion(roomId);
   return useMemo(() => {
     void trustVersion;
-    return entries.length ? entries.filter((entry) => isTrustedCanvasEntry(mx, entry)) : entries;
+    return entries?.length ? entries.filter((entry) => isTrustedCanvasEntry(mx, entry)) : entries;
   }, [entries, mx, trustVersion]);
 }
 
@@ -311,7 +319,7 @@ export function useComputerShown(
   roomId: string,
   threadId: string | undefined
 ): boolean {
-  return useConversationIndex(mx, roomId, threadId, readComputerShown, sameBoolean, false);
+  return useConversationIndex(mx, roomId, threadId, readComputerShown, sameBoolean, false) ?? false;
 }
 
 // The last answer per session: a remounted sidebar starts from it instead of popping the button in.
@@ -432,22 +440,22 @@ export const loadCanvasEvent = async (
 };
 
 /**
- * Opens a listed canvas from the header. Its request may have to be fetched or be gone by now
+ * Resolves a canvas destination. Its request may have to be fetched or be gone by now
  * (deleted, and then nothing opens), so a user action made meanwhile wins over the late answer:
  * it is dropped when `context` changed (the caller puts the conversation and the side-panel state
  * in it: another canvas, the computer or Members opened, the canvas closed), when the room left,
- * and when a later choice superseded it. `activate` acts on what is shown now.
+ * and when a later choice superseded it. `finish` acts on what is shown now.
  */
-export function useOpenCanvasById(
+export function useOpenCanvasById<Request>(
   mx: MatrixClient,
   room: Room,
   context: string,
-  activate: (event: MatrixEvent) => void
-): (canvasId: string) => void {
-  const latestActivate = useRef(activate);
+  finish: (event: MatrixEvent | undefined, request: Request) => void
+): (canvasId: string, request: Request) => void {
+  const latestFinish = useRef(finish);
   useLayoutEffect(() => {
-    latestActivate.current = activate;
-  }, [activate]);
+    latestFinish.current = finish;
+  }, [finish]);
   const choice = useRef(0);
   // A layout effect, so the answer is dropped from the commit of the change on, not a task later.
   useLayoutEffect(
@@ -457,11 +465,23 @@ export function useOpenCanvasById(
     [mx, room, context]
   );
   return useCallback(
-    (canvasId: string) => {
+    (canvasId: string, request: Request) => {
       choice.current += 1;
       const mine = choice.current;
-      void loadCanvasEvent(mx, room, canvasId).then((event) => {
-        if (event && choice.current === mine) latestActivate.current(event);
+      void loadCanvasEvent(mx, room, canvasId).then(async (event) => {
+        if (choice.current !== mine) return;
+        const sender = event?.getSender();
+        const needsSender =
+          event?.getId() === canvasId &&
+          event.getRoomId() === room.roomId &&
+          sender &&
+          !room.getMember(sender) &&
+          !room.membersLoaded() &&
+          isTrustedMindroomAgent(sender, mx.getSafeUserId(), room) &&
+          readCanvasNoticeRevision(event, event.replacingEvent() ?? undefined);
+        const ready =
+          !needsSender || (await room.loadMembersIfNeeded().catch(() => undefined)) !== undefined;
+        if (choice.current === mine) latestFinish.current(ready ? event : undefined, request);
       });
     },
     [mx, room]

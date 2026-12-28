@@ -30,8 +30,7 @@ const mocks = vi.hoisted(() => ({
   navigateRoomThread: vi.fn(),
   setAccountData: vi.fn(),
   load: vi.fn(),
-  requestOpen: vi.fn(),
-  cancelOpen: vi.fn(),
+  openDestination: vi.fn(),
   rooms: new Map<string, { membership: string; name: string }>(),
   pinEvents: new WeakMap<object, MatrixEvent>(),
 }));
@@ -88,9 +87,8 @@ vi.mock('../../event-store/threads/recentThreadViewModel', () => ({
     summaryText: `Summary of ${threadId}`,
   }),
 }));
-vi.mock('../useCanvasOpenRequest', () => ({
-  requestCanvasOpen: mocks.requestOpen,
-  cancelCanvasOpen: mocks.cancelOpen,
+vi.mock('../../navigation/destinationContext', () => ({
+  useOpenDestination: () => mocks.openDestination,
 }));
 vi.mock('../../ui/page/Page', () => {
   const Wrapper = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
@@ -221,13 +219,9 @@ beforeEach(() => {
     ['!other:example.org', { membership: 'join', name: 'Trips' }],
     ['!left:example.org', { membership: 'leave', name: 'Old' }],
   ]);
-  [
-    mocks.navigateRoom,
-    mocks.navigateRoomThread,
-    mocks.load,
-    mocks.requestOpen,
-    mocks.cancelOpen,
-  ].forEach((mock) => mock.mockReset());
+  [mocks.navigateRoom, mocks.navigateRoomThread, mocks.load, mocks.openDestination].forEach(
+    (mock) => mock.mockReset()
+  );
   mocks.setAccountData.mockReset().mockResolvedValue({});
   mocks.load.mockResolvedValue(undefined);
 });
@@ -292,32 +286,36 @@ describe('Canvases', () => {
     await recordCanvas(SESSION, entry({}));
     await recordCanvas(SESSION, entry({ canvasId: '$main', title: 'Main', threadId: undefined }));
     await render();
-    // Coming back to the page abandons an open it asked for earlier.
-    expect(mocks.cancelOpen).toHaveBeenCalledTimes(1);
     const row = (title: string) =>
       [...container.querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes(title))!;
     act(() =>
       (row('Plans').querySelectorAll('td')[1]!.querySelector('button') as HTMLElement).click()
     );
-    expect(mocks.requestOpen).toHaveBeenCalledWith('!room:example.org', '$canvas');
-    expect(mocks.navigateRoomThread).toHaveBeenCalledWith('!room:example.org', '$thread');
+    expect(mocks.openDestination).toHaveBeenCalledWith({
+      destination: 'room/panel/canvas',
+      source: { roomId: '!room:example.org', threadId: '$thread' },
+      params: { eventId: '$canvas' },
+      fillCanvas: true,
+      returnToOrigin: true,
+    });
+    expect(mocks.navigateRoomThread).not.toHaveBeenCalled();
     act(() =>
       (row('Plans').querySelectorAll('td')[2]!.querySelector('button') as HTMLElement).click()
     );
-    expect(mocks.requestOpen).toHaveBeenCalledTimes(1);
-    expect(mocks.cancelOpen).toHaveBeenCalledTimes(2);
-    expect(mocks.navigateRoomThread).toHaveBeenCalledTimes(2);
+    expect(mocks.openDestination).toHaveBeenCalledTimes(1);
+    expect(mocks.navigateRoomThread).toHaveBeenCalledTimes(1);
     expect(mocks.navigateRoomThread).toHaveBeenLastCalledWith('!room:example.org', '$thread');
     act(() =>
       (row('Plans').querySelectorAll('td')[3]!.querySelector('button') as HTMLElement).click()
     );
-    expect(mocks.cancelOpen).toHaveBeenCalledTimes(3);
     expect(mocks.navigateRoom).toHaveBeenCalledWith('!room:example.org');
     act(() =>
       (row('Main').querySelectorAll('td')[1]!.querySelector('button') as HTMLElement).click()
     );
-    expect(mocks.requestOpen).toHaveBeenLastCalledWith('!room:example.org', '$main');
-    expect(mocks.navigateRoom).toHaveBeenCalledTimes(2);
+    expect(mocks.openDestination).toHaveBeenLastCalledWith(
+      expect.objectContaining({ params: { eventId: '$main' } })
+    );
+    expect(mocks.navigateRoom).toHaveBeenCalledTimes(1);
   });
 
   it('shows a pin change at once and writes it as room and event IDs, one after another', async () => {

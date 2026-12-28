@@ -1,3 +1,4 @@
+import { isInAppDestinationHref, isMindroomUiHref } from '../destinations/destinationUrl';
 import sanitizeHtml, { type IOptions, type Transformer } from 'sanitize-html';
 
 /** Escapes text for use as HTML content or a quoted attribute value. */
@@ -37,6 +38,7 @@ const MATRIX_COLOR_ATTRIBUTES = ['data-mx-bg-color', 'data-mx-color'];
 const PERMITTED_URL_SCHEMES = ['https', 'http', 'ftp', 'mailto', 'magnet'];
 // Schemes a deployment may never add: they run script, read local files or embed documents.
 const FORBIDDEN_URL_SCHEMES = new Set([
+  'mindroom', // Only the validated UI link subset is allowed, and only on anchors.
   'javascript',
   'vbscript',
   'data',
@@ -161,9 +163,27 @@ const footnoteIdOnly: Transformer = (tagName, attribs) => ({
   attribs: stripNonFootnoteId(attribs),
 });
 
-const linkInNewTab: Transformer = (tagName, attribs) => {
+const cleanAnchor = (attribs: Record<string, string>) => {
   const cleaned = stripNonFootnoteId(attribs);
-  if (isFootnoteHref(cleaned.href)) {
+  const href = cleaned.href ?? '';
+  // sanitize-html and browsers ignore whitespace in some scheme checks.
+  // eslint-disable-next-line no-control-regex
+  const compact = href.replace(/[\x00-\x20]/g, '');
+  if (/^mindroom:/i.test(compact) && !isMindroomUiHref(href)) {
+    const { href: _href, ...rest } = cleaned;
+    return rest;
+  }
+  return cleaned;
+};
+const composedAnchor: Transformer = (tagName, attribs) => ({
+  tagName,
+  attribs: cleanAnchor(attribs),
+});
+
+const linkInNewTab: Transformer = (tagName, attribs) => {
+  const cleaned = cleanAnchor(attribs);
+  const href = cleaned.href;
+  if (!href || isFootnoteHref(href) || isInAppDestinationHref(href)) {
     const { target: _target, rel: _rel, ...rest } = cleaned;
     return { tagName, attribs: rest };
   }
@@ -338,6 +358,7 @@ const buildOptions = ({
     BASE_ATTRIBUTES,
     customHtmlSanitizerPolicy.allowedAttributes
   );
+  const linkSchemes = allowedLinkSchemes(additionalAllowedUriSchemes);
   return {
     allowedTags: union(
       FORMATTING_TAGS,
@@ -350,8 +371,11 @@ const buildOptions = ({
     ),
     allowedStyles: mergeStyles(BASE_STYLES, policy?.allowedStyles),
     allowedClasses: mergeClasses(BASE_CLASSES, policy?.allowedClasses),
-    allowedSchemes: allowedLinkSchemes(additionalAllowedUriSchemes),
-    allowedSchemesByTag: { img: imageSource ? ['mxc', 'https'] : ['mxc'] },
+    allowedSchemes: linkSchemes,
+    allowedSchemesByTag: {
+      a: [...linkSchemes, 'mindroom'],
+      img: imageSource ? ['mxc', 'https'] : ['mxc'],
+    },
     allowedSchemesAppliedToAttributes: ['href', 'src', 'cite'],
     allowProtocolRelative: false,
     transformTags: mergeTransforms(
@@ -437,6 +461,6 @@ export const sanitizeComposedHtml = (html: string, linkSchemes?: readonly string
       span: [...BASE_ATTRIBUTES.span!, 'data-mx-maths'],
       div: ['data-mx-maths'],
     },
-    transformTags: { ...BASE_TRANSFORMS, a: footnoteIdOnly, font: 'font', span: 'span' },
+    transformTags: { ...BASE_TRANSFORMS, a: composedAnchor, font: 'font', span: 'span' },
   });
 };

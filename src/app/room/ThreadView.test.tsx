@@ -6,8 +6,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { getDefaultStore } from 'jotai';
-import { MemoryRouter } from 'react-router-dom';
+import { createStore, getDefaultStore, Provider } from 'jotai';
+import { Link, MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, type RoomMember } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
@@ -20,6 +20,7 @@ import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
 import {
+  appThreadDraftsAtom,
   composerReplyDraftAtom,
   composersHoldUnsavedWork,
   composerUploadItemsAtom,
@@ -36,6 +37,8 @@ import {
   useConversationHidden,
   type ConversationDraftView,
 } from '../navigation/conversationView';
+import { useDestinationNavigator } from '../navigation/destinationContext';
+import { RoutedDestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import { PanelFrameProvider } from '../ui/panels/panelFrameContext';
 import { ThreadView } from './ThreadView';
@@ -617,7 +620,7 @@ it('takes the focus to its reply box as it opens only when asked to', () => {
 });
 
 describe('a fork draft', () => {
-  it('keeps attachments in the fork draft they were attached to', async () => {
+  it('keeps view-local attachments at their fork point until the view unmounts', async () => {
     state.realComposer = true;
     vi.spyOn(mx, 'uploadContent').mockResolvedValue({ content_uri: 'mxc://example.org/notes' });
     onTestFinished(() => {
@@ -627,7 +630,7 @@ describe('a fork draft', () => {
       <MemoryRouter>
         <ClientConfigProvider value={{}}>
           <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: baseUrl } }}>
-            <ThreadView appOwned room={room} threadId={THREAD} forkAt={forkAt} />
+            <ThreadView room={room} threadId={THREAD} forkAt={forkAt} />
           </AutoDiscoveryInfoProvider>
         </ClientConfigProvider>
       </MemoryRouter>
@@ -671,6 +674,110 @@ describe('a fork draft', () => {
     await act(async () => unmount());
     expect(composersHoldUnsavedWork(store)).toBe(false);
   });
+
+  it.each(['same-room', 'cross-room'] as const)(
+    'restores staged files to an app-owned %s fork after visiting a page link',
+    async (scope) => {
+      state.realComposer = true;
+      const store = createStore();
+      const sourceRoom =
+        scope === 'cross-room' ? new Room('!alpha:example.org', mx, '@alice:example.org') : undefined;
+      vi.spyOn(mx, 'uploadContent').mockResolvedValue({ content_uri: 'mxc://example.org/notes' });
+      onTestFinished(() => {
+        for (const draft of store.get(appThreadDraftsAtom).values()) draft.dispose();
+        vi.restoreAllMocks();
+      });
+      function ForkPoint() {
+        const { point } = useParams();
+        const { openHref } = useDestinationNavigator();
+        return (
+          <>
+            <button type="button" onClick={() => openHref('mindroom://ui/page/usage')}>
+              Read Usage
+            </button>
+            <Link to="/fork/b">Other fork point</Link>
+            <ThreadView
+              appOwned
+              room={room}
+              sourceRoom={sourceRoom}
+              threadId={THREAD}
+              forkAt={`$${point}`}
+            />
+          </>
+        );
+      }
+      function HistoryBack() {
+        const navigate = useNavigate();
+        return <button type="button" onClick={() => void navigate(-1)}>Back</button>;
+      }
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/fork/a']}>
+            <RoutedDestinationTestProvider>
+              <ClientConfigProvider value={{}}>
+                <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: baseUrl } }}>
+                  <HistoryBack />
+                  <Routes>
+                    <Route path="/fork/:point" element={<ForkPoint />} />
+                    <Route path="/usage/" element={<p>Usage page</p>} />
+                  </Routes>
+                </AutoDiscoveryInfoProvider>
+              </ClientConfigProvider>
+            </RoutedDestinationTestProvider>
+          </MemoryRouter>
+        </Provider>
+      );
+      const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+      const attach = (name: string) =>
+        act(async () => {
+          fireEvent.drop(screen.getByTestId('timeline'), {
+            dataTransfer: { types: ['Files'], files: [new File(['Notes'], name)] },
+          });
+        });
+      await attach('notes.txt');
+      expect(screen.getByTitle('notes.txt')).toBeTruthy();
+
+      let finishPreparation!: () => void;
+      const prepared = new Promise<void>((resolve) => {
+        finishPreparation = resolve;
+      });
+      const original = uploadPreparation.createRoomUploadItems;
+      const prepare = vi
+        .spyOn(uploadPreparation, 'createRoomUploadItems')
+        .mockImplementationOnce(async (...args) => {
+          await prepared;
+          return original(...args);
+        });
+      await attach('late.txt');
+      expect(prepare).toHaveBeenCalledOnce();
+      click('Read Usage');
+      expect(screen.getByText('Usage page')).toBeTruthy();
+      await act(async () => finishPreparation());
+      expect.soft(composersHoldUnsavedWork(store)).toBe(true);
+      expect(store.get(appThreadDraftsAtom).size).toBe(1);
+
+      click('Back');
+      expect.soft(screen.queryByTitle('notes.txt')).not.toBeNull();
+      expect.soft(screen.queryByTitle('late.txt')).not.toBeNull();
+      fireEvent.click(screen.getByRole('link', { name: 'Other fork point' }));
+      expect(screen.queryByTitle('notes.txt')).toBeNull();
+      expect(screen.queryByTitle('late.txt')).toBeNull();
+      click('Back');
+      const cancel = { name: 'Cancel Upload' };
+      for (const remaining of [2, 1]) {
+        const buttons = screen.getAllByRole('button', cancel);
+        expect(buttons).toHaveLength(remaining);
+        await act(async () => fireEvent.click(buttons[0]!));
+        expect(screen.queryAllByRole('button', cancel)).toHaveLength(remaining - 1);
+      }
+      expect(screen.queryByTitle('notes.txt')).toBeNull();
+      expect(screen.queryByTitle('late.txt')).toBeNull();
+      click('Read Usage');
+      await act(async () => {});
+      expect(composersHoldUnsavedWork(store)).toBe(false);
+      expect(store.get(appThreadDraftsAtom).size).toBe(0);
+    }
+  );
 
   it('shows the thread up to the fork point, then a focused composer that starts a new thread there', () => {
     const focus = vi.spyOn(ReactEditor, 'focus');

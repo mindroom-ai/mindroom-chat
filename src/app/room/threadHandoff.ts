@@ -172,24 +172,27 @@ export const useAppThreadDraft = (
   room: Room,
   rootId: string,
   enabled: boolean,
-  restoreReadingPlace = false
+  { forkDraftId, restoreReadingPlace }: { forkDraftId?: string; restoreReadingPlace?: boolean } = {}
 ) => {
   const viewId = useId();
   const store = useStore();
-  const key = identity(room.roomId, rootId);
+  const draftId = forkDraftId ?? rootId;
+  const key = identity(room.roomId, draftId);
   const draft = useMemo(() => {
     if (!enabled) return undefined;
     const existing = store.get(appThreadDraftsAtom).get(key);
     return existing?.client === mx
       ? existing
-      : createDraft(mx, store, room, rootId, `${viewId}:${key}`);
-  }, [enabled, key, mx, room, rootId, store, viewId]);
-  const recalled = restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
+      : createDraft(mx, store, room, draftId, `${viewId}:${key}`);
+  }, [draftId, enabled, key, mx, room, store, viewId]);
+  const recalled = !forkDraftId && restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
   useLayoutEffect(() => draft?.mount(), [draft]);
   useLayoutEffect(() => {
     if (draft && recalled) recentReadings.get(mx)?.delete(key);
   }, [draft, key, mx, recalled]);
   if (!draft) return undefined;
+  // A fork's preview does not remember a place in either the parent or the new thread.
+  if (forkDraftId) return { view: draft.view, reading: undefined, getDraftKey: draft.getDraftKey };
   const reading: ThreadReadingMemory = readings.get(draft) ?? {
     place: recalled?.place,
     recalledTurnEventIds: recalled?.openTurnEventIds,

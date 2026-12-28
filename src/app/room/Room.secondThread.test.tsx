@@ -3,13 +3,15 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { type MutableRefObject, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getDefaultStore, useAtomValue } from 'jotai';
-import { ThreadEvent } from 'matrix-js-sdk';
+import { ThreadEvent, type MatrixClient, type Room as MatrixRoom } from 'matrix-js-sdk';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { useTypeToCompose } from '../composer/typeToCompose';
+import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
+import { phoneSheetSlotAtom } from '../navigation/phoneNavDrawer';
 import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
@@ -22,6 +24,7 @@ import {
   THREAD_DRAG_TYPE,
 } from '../navigation/secondThread';
 import { markMainTimelineAsRead, markThreadAsRead } from '../notifications/readReceipts';
+import { destinationVisitState } from '../routes/historyStack';
 import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
 import {
   overviewSecondThreadStorageKey,
@@ -32,8 +35,17 @@ import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
+import {
+  pendingRoomDestinationAtom,
+  useDestinationNavigator,
+} from '../navigation/destinationContext';
+import { resolveDestination } from '../destinations/destinationRegistry';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
+import { useAppThreadDraft } from './threadHandoff';
 
 // The second thread (B) beside the one the room page shows (A): a side panel of the room, which
 // the thread menu's Open in second column opens through the page's SecondThreadContext.
@@ -53,6 +65,7 @@ const { mx, room, state } = vi.hoisted(() => {
       inView: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
       readOnly: false,
+      trackSideDraft: false,
       reportUnavailable: undefined as (() => void) | undefined,
       second: undefined as SecondThreadControl | undefined,
       focusComposer: vi.fn(),
@@ -71,6 +84,7 @@ const { mx, room, state } = vi.hoisted(() => {
     },
     room: {
       roomId: '!r',
+      name: 'Room',
       getMyMembership: (): 'join' | 'leave' => 'join',
       isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
@@ -210,6 +224,7 @@ vi.mock('./ThreadView', () => ({
     return (
       <div data-thread-view={threadId} data-auto-focus={String(focusOnMount)}>
         {header}
+        {state.trackSideDraft && !loadingRoot && <SideDraftProbe threadId={threadId} />}
         {!loadingRoot && (
           <div
             ref={composer}
@@ -251,7 +266,14 @@ vi.mock('../timeline/RoomMessageAnnouncer', () => ({
 }));
 vi.mock('../threads/fork/ThreadForkDivider', () => ({ useThreadTitle: () => 'Paper notes' }));
 vi.mock('../members/MembersDrawer', () => ({
-  MembersDrawer: () => <aside>{state.inMembers}</aside>,
+  MembersDrawer: ({ onClose }: { onClose: () => void }) => (
+    <aside>
+      <button type="button" onClick={onClose}>
+        Close Members
+      </button>
+      {state.inMembers}
+    </aside>
+  ),
 }));
 vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
@@ -280,8 +302,11 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => activeClient,
   useOptionalMatrixClient: () => activeClient,
 }));
+vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set<string>() }));
+vi.mock('../event-store/threads/useThreadPinning', () => ({ usePinnedEventIds: () => [] }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
   usePowerLevels: () => ({}),
 }));
@@ -341,6 +366,32 @@ importBeforeTests(() => import('./Room'));
 
 const storageKey = secondThreadStorageKey('@alice:example.org');
 const panel = () => screen.queryByTestId('second-thread-panel');
+
+function SideDraftProbe({ threadId }: { threadId: string }) {
+  const draft = useAppThreadDraft(
+    activeClient as unknown as MatrixClient,
+    room as unknown as MatrixRoom,
+    threadId,
+    true
+  );
+  const reply = composerReplyDraftAtom(room.roomId, draft?.view ?? '');
+  const value = useAtomValue(reply);
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        getDefaultStore().set(reply, {
+          userId: mx.getUserId(),
+          eventId: '$reply',
+          body: 'Unsent side reply',
+        })
+      }
+    >
+      {value?.body ?? 'Stage side reply'}
+    </button>
+  );
+}
+
 const setMembersPreferences = (open: boolean) => {
   const store = getDefaultStore();
   store.set(settingsAtom, {
@@ -350,6 +401,17 @@ const setMembersPreferences = (open: boolean) => {
   });
 };
 
+function PanelDestinationLink({ panel }: { panel: string }) {
+  const { openHref } = useDestinationNavigator();
+  return (
+    <OpenDestinationLinkContext value={{ open: openHref }}>
+      <CheckedMessageLink href={`mindroom://ui/room/panel/${panel}`}>
+        Open side panel
+      </CheckedMessageLink>
+    </OpenDestinationLinkContext>
+  );
+}
+
 let rerenderRoom: (() => Promise<void>) | undefined;
 let size = ScreenSize.Desktop;
 const renderRoom = async (thread?: string, screenSize: ScreenSize = ScreenSize.Desktop) => {
@@ -358,7 +420,9 @@ const renderRoom = async (thread?: string, screenSize: ScreenSize = ScreenSize.D
   const { Room } = await import('./Room');
   const ui = () => (
     <ScreenSizeProvider value={size}>
-      <Room />
+      <DestinationTestProvider>
+        <Room />
+      </DestinationTestProvider>
     </ScreenSizeProvider>
   );
   const { rerender } = await act(async () => render(ui()));
@@ -406,12 +470,20 @@ afterEach(() => {
   cleanup();
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
+  store.set(pendingRoomDestinationAtom, undefined);
   store.set(phoneDrawerOpenAtom, {});
+  store.set(phoneSheetSlotAtom, null);
   store.set(conversationBehindPanelAtom, false);
   store.set(conversationUnderThreadAtom, false);
   store.set(conversationCoveredAtom, false);
   state.inView = undefined;
   state.inMembers = undefined;
+  if (state.trackSideDraft) {
+    for (const draft of store.get(appThreadDraftsAtom).values()) {
+      if (Object.is(draft.client, activeClient)) draft.dispose();
+    }
+    state.trackSideDraft = false;
+  }
   clearCallWindowStore('@alice:example.org');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -460,6 +532,158 @@ describe('the second thread beside the open one', () => {
     expect(panel()).toBeNull();
     expect(state.view?.shownPanel).toBe('members');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
+  });
+
+  it('dismisses linked Members without saving an opening', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom();
+    expect(state.view?.shownPanel).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('members');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+    expect(state.view?.shownPanel).toBeUndefined();
+
+    state.pathname = '/home/!r/$event';
+    await rerenderRoom?.();
+    state.pathname = '/home/!r';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBeUndefined();
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
+  });
+
+  it.each([
+    { width: 1200, overview: false, visible: 'second-thread-panel' },
+    { width: 680, overview: true, visible: 'second-thread-recovery' },
+  ])('linked Members covers the saved second thread at width $width', async (test) => {
+    const { width, overview, visible } = test;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const key = overview ? overviewSecondThreadStorageKey('@alice:example.org') : storageKey;
+    const saved = JSON.stringify(
+      overview ? { global: { roomId: '!other', rootId: '$b' } } : { '!r': '$b' }
+    );
+    if (overview) {
+      setMembersPreferences(true);
+      state.origin = withRoomThreadExitTargetState(undefined, {
+        roomId: '!r',
+        threadId: '$a',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
+    }
+    localStorage.setItem(key, saved);
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom('$a');
+    expect(screen.getByTestId(visible)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('members');
+    expect(screen.queryByTestId(visible)).toBeNull();
+    expect(localStorage.getItem(key)).toBe(saved);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(screen.getByTestId(visible)).toBeTruthy();
+    expect(localStorage.getItem(key)).toBe(saved);
+  });
+
+  it('opens linked Members on a phone before the responsive render catches up', async () => {
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom();
+    const store = getDefaultStore();
+    store.set(phoneSheetSlotAtom, document.body);
+
+    // The viewport has resized, but this click still sees the desktop Room render.
+    vi.spyOn(document.body, 'clientWidth', 'get').mockReturnValue(390);
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    size = ScreenSize.Mobile;
+    await rerenderRoom?.();
+
+    expect(screen.getByRole('dialog', { name: 'Members' })).toBeTruthy();
+    expect(store.get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
+  });
+
+  it('opens a new second thread over linked Members without closing saved Members', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    setMembersPreferences(true);
+    state.origin = withRoomThreadExitTargetState(undefined, {
+      roomId: '!r',
+      threadId: '$a',
+      exitPath: '/threads/',
+      returnToOrigin: true,
+    });
+    state.inView = <PanelDestinationLink panel="members" />;
+    await renderRoom('$a');
+    await openBeside('$b');
+    expect(state.view?.shownPanel).toBe('thread');
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('members');
+
+    await openBeside('$c');
+    expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close thread' }));
+    expect(state.view?.shownPanel).toBe('members');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+  });
+
+  it('leaves saved Members unchanged when a linked panel takes its place', async () => {
+    setMembersPreferences(true);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    state.inView = <PanelDestinationLink panel="plugin/test-board/threads" />;
+    await renderRoom();
+    expect(state.view?.shownPanel).toBe('members');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBeUndefined();
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+
+    state.pathname = '/home/!r/$event';
+    await rerenderRoom?.();
+    state.pathname = '/home/!r';
+    await rerenderRoom?.();
+    expect(state.view?.shownPanel).toBe('members');
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+  });
+
+  it('saves explicit Members header choices even beside a narrow room', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    await renderRoom();
+    await act(async () => state.view?.onPanelToggle?.('members'));
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
+    });
+    await act(async () => state.view?.onPanelToggle?.('members'));
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
   });
 
   it.each(['Close thread', 'Expand'])(
@@ -759,6 +983,55 @@ describe('the second thread beside the open one', () => {
     state.thread = '$b';
     await rerenderRoom?.();
     expect(panel()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+  });
+
+  it('restores the saved side thread and draft after Back from a destination visit', async () => {
+    state.trackSideDraft = true;
+    await renderRoom('$a');
+    await openBeside('$b');
+    fireEvent.click(screen.getByRole('button', { name: 'Stage side reply' }));
+    expect(screen.getByRole('button', { name: 'Unsent side reply' })).toBeTruthy();
+    const saved = localStorage.getItem(storageKey);
+    expect(saved).toBe('{"!r":"$b"}');
+
+    const store = getDefaultStore();
+    const request = {
+      destination: 'room/panel/members',
+      params: { room: room.roomId, thread: '$b' },
+    };
+    const destination = resolveDestination(request.destination, request.params);
+    if (!destination.ok) throw new Error(destination.code);
+    const visitId = 'visit-b';
+    const visit = destinationVisitState('room', 'in-place', visitId);
+    store.set(pendingRoomDestinationAtom, {
+      visitId,
+      roomId: room.roomId,
+      threadId: '$b',
+      request,
+      destination,
+    });
+    const goTo = async (thread: string, origin?: Record<string, unknown>) => {
+      state.thread = thread;
+      state.origin = origin;
+      state.pathname = `/home/!r/${thread}`;
+      await rerenderRoom?.();
+    };
+    await goTo('$b', visit);
+    expect(state.view?.shownPanel).toBe('members');
+    expect(panel()).toBeNull();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+
+    await goTo('$a');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Unsent side reply' })).toBeTruthy();
+    expect(localStorage.getItem(storageKey)).toBe(saved);
+
+    await goTo('$b', visit);
+    expect(state.view?.shownPanel).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    expect(localStorage.getItem(storageKey)).toBe(saved);
   });
 
   it('drops a saved side pick when history is forbidden and never composes into an unknown root', async () => {

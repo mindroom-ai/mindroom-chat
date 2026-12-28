@@ -53,6 +53,10 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useInert } from '../lib/hooks/useInert';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
+import {
+  ROOM_TIMELINE_BESIDE_THREAD,
+  UnsavedPanelContext,
+} from '../navigation/unsavedMessageAnswers';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
 import { type ThreadOverviewIdentity } from '../navigation/threadNavigation';
 import {
@@ -762,77 +766,85 @@ export function RoomView(props: RoomViewProps) {
     onThreadLoadError,
   };
 
+  const roomConversation = (
+    <ConversationLayout
+      room={room}
+      threadOverview={viewMode !== 'classic'}
+      areaRef={areaRef}
+      keyboardActive={keyboardActive}
+      // The plugins' slot shows under the header people see: the column's as it fills.
+      header={(headerRef) => (
+        <>
+          <RoomViewHeader
+            hasMindroomAgents={hasMindroomAgents}
+            openThreadId={peekingOnly ? undefined : openThreadId}
+            passive={peekingOnly}
+            threadFilterState={threadState.threadFilterState}
+            threadSections={threadState.threadSections}
+            openPoll={columnFills ? undefined : openPoll}
+            {...stableHeaderProps}
+            onDismissFilterBarReveal={
+              keyboardActive && revealedScope === scopeKey
+                ? () => setRevealedScope(undefined)
+                : undefined
+            }
+            viewOverride={
+              roomTimelineViewMode === viewMode
+                ? stableHeaderProps.viewOverride
+                : {
+                    ...stableHeaderProps.viewOverride,
+                    viewMode: roomTimelineViewMode,
+                    setViewMode: NOOP,
+                  }
+            }
+          />
+          {meetingCapture && !peekingOnly && !columnFills && !pendingFills && (
+            <MeetingCaptureStatus roomId={roomId} />
+          )}
+          {!peekingOnly && <PersonalStatusBar room={room} />}
+          {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
+        </>
+      )}
+      timeline={<RoomTimeline {...timelineProps} />}
+      focusConversation={focusConversation}
+      canCancelJobs={canCancelJobs}
+      notice={<ComposerNotice room={room} tombstone={tombstone} canMessage={canMessage} />}
+      composer={
+        composerShown && (
+          <RoomInput
+            room={room}
+            roomId={roomId}
+            threadingEnabled={viewMode !== 'classic'}
+            editor={editor}
+            fileDropContainerRef={areaRef}
+            onRoomMessageSent={onRoomMessageSent}
+            pendingThread={pendingThread}
+            compact={viewMode === 'compact'}
+            passive={peekingOnly}
+            onPollOpenerChange={offerRoomPoll ? publishPollOpener : undefined}
+          />
+        )
+      }
+      passive={peekingOnly}
+      bottomNotice={!hidden}
+      collapsed={pendingFills || (columnFills && liveLayer === null)}
+      keepComposerMounted={pendingFills}
+      keepAliveOnCollapse={
+        pendingFills || (phone && viewMode === 'compact' && !threadState.threadColumns)
+      }
+      conversationRef={conversationRef}
+    >
+      <ConversationCover key={roomId} room={room} conversationRef={conversationRef} />
+    </ConversationLayout>
+  );
+
   return (
     <Page ref={pageRef} style={renderColumn ? PAGE_ROW_STYLE : PAGE_STYLE}>
-      <ConversationLayout
-        room={room}
-        threadOverview={viewMode !== 'classic'}
-        areaRef={areaRef}
-        keyboardActive={keyboardActive}
-        // The plugins' slot shows under the header people see: the column's as it fills.
-        header={(headerRef) => (
-          <>
-            <RoomViewHeader
-              hasMindroomAgents={hasMindroomAgents}
-              openThreadId={peekingOnly ? undefined : openThreadId}
-              passive={peekingOnly}
-              threadFilterState={threadState.threadFilterState}
-              threadSections={threadState.threadSections}
-              openPoll={columnFills ? undefined : openPoll}
-              {...stableHeaderProps}
-              onDismissFilterBarReveal={
-                keyboardActive && revealedScope === scopeKey
-                  ? () => setRevealedScope(undefined)
-                  : undefined
-              }
-              viewOverride={
-                roomTimelineViewMode === viewMode
-                  ? stableHeaderProps.viewOverride
-                  : {
-                      ...stableHeaderProps.viewOverride,
-                      viewMode: roomTimelineViewMode,
-                      setViewMode: NOOP,
-                    }
-              }
-            />
-            {meetingCapture && !peekingOnly && !columnFills && !pendingFills && (
-              <MeetingCaptureStatus roomId={roomId} />
-            )}
-            {!peekingOnly && <PersonalStatusBar room={room} />}
-            {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
-          </>
-        )}
-        timeline={<RoomTimeline {...timelineProps} />}
-        focusConversation={focusConversation}
-        canCancelJobs={canCancelJobs}
-        notice={<ComposerNotice room={room} tombstone={tombstone} canMessage={canMessage} />}
-        composer={
-          composerShown && (
-            <RoomInput
-              room={room}
-              roomId={roomId}
-              threadingEnabled={viewMode !== 'classic'}
-              editor={editor}
-              fileDropContainerRef={areaRef}
-              onRoomMessageSent={onRoomMessageSent}
-              pendingThread={pendingThread}
-              compact={viewMode === 'compact'}
-              passive={peekingOnly}
-              onPollOpenerChange={offerRoomPoll ? publishPollOpener : undefined}
-            />
-          )
-        }
-        passive={peekingOnly}
-        bottomNotice={!hidden}
-        collapsed={pendingFills || (columnFills && liveLayer === null)}
-        keepComposerMounted={pendingFills}
-        keepAliveOnCollapse={
-          pendingFills || (phone && viewMode === 'compact' && !threadState.threadColumns)
-        }
-        conversationRef={conversationRef}
+      <UnsavedPanelContext
+        value={renderColumn && !columnFillsOrPeeks ? ROOM_TIMELINE_BESIDE_THREAD : undefined}
       >
-        <ConversationCover key={roomId} room={room} conversationRef={conversationRef} />
-      </ConversationLayout>
+        {roomConversation}
+      </UnsavedPanelContext>
       {renderColumn && (
         <ResizablePanel
           side="end"
@@ -883,7 +895,7 @@ export function RoomView(props: RoomViewProps) {
               <ForegroundThreadView
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
-                appOwned={!peekingForwardOnly && !isForkDraft}
+                appOwned={!peekingForwardOnly}
                 restoreReadingPlace={swipeReturn}
                 draftAppendRef={peekingForwardOnly || isForkDraft ? undefined : mainThreadDraftRef}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}

@@ -1,45 +1,12 @@
+import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { Icons } from 'folds';
 import { type TFunction } from 'i18next';
-import {
-  getDirectPath,
-  getHomePath,
-  getHomeSearchPath,
-  getActivityPath,
-  getAuditPath,
-  getSpaceLobbyPath,
-  getSpaceThreadsPath,
-  getThreadsPath,
-} from '../routes/pathUtils';
+import { getSpaceLobbyPath, getSpaceThreadsPath } from '../routes/pathUtils';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { MindroomIcon } from '../ui/branding/MindroomIcon';
 import { revealDirectionControls } from '../ui/directional';
 import { COMMAND_PALETTE_PAGE_ICONS } from './commandPalettePages';
 import type { CommandPaletteActionItem, Executable } from './commandPaletteTypes';
-
-export type CommandPaletteQuickActionId =
-  | 'open-settings'
-  | 'take-quick-tour'
-  | 'take-full-tour'
-  | 'go-home'
-  | 'go-direct'
-  | 'go-activity'
-  | 'go-agent-actions'
-  | 'go-saved'
-  | 'go-reminders'
-  | 'go-threads'
-  | 'create-room'
-  | 'create-space'
-  | 'mark-current-room-read'
-  | 'copy-current-room-link'
-  | 'open-current-room-settings'
-  | 'open-current-room-mindroom-settings'
-  | 'resolve-current-thread'
-  | 'unresolve-current-thread'
-  | 'toggle-theme'
-  | 'page-theme'
-  | 'page-message-layout'
-  | 'page-language'
-  | 'logout';
 
 export type CommandPaletteQuickActionContext = {
   currentRoomName?: string;
@@ -49,21 +16,37 @@ export type CommandPaletteQuickActionContext = {
   isCurrentThreadPinned?: boolean;
 };
 
-const buildPathWithSearch = (
-  path: string,
-  searchParams: Record<string, string | undefined>
-): string => {
-  const params = new URLSearchParams();
-
-  Object.entries(searchParams).forEach(([key, value]) => {
-    if (typeof value === 'string' && value.length > 0) {
-      params.set(key, value);
-    }
-  });
-
-  const search = params.toString();
-  return search.length > 0 ? `${path}?${search}` : path;
+type QuickAction = CommandPaletteActionItem & {
+  id: CommandPaletteQuickActionId;
+  destination: DestinationBinding;
 };
+const quickDestinations = {
+  'open-settings': { id: 'settings' },
+  'take-quick-tour': { id: 'dialog/tour', params: { level: 'quick' } },
+  'take-full-tour': { id: 'dialog/tour', params: { level: 'full' } },
+  'go-home': { id: 'page/home' },
+  'go-direct': { id: 'page/direct' },
+  'go-activity': { id: 'page/activity' },
+  'go-agent-actions': { id: 'page/audit' },
+  'go-saved': { id: 'page/activity', params: { tab: 'saved' } },
+  'go-reminders': { id: 'page/activity', params: { tab: 'reminders' } },
+  'go-threads': { id: 'page/threads' },
+  'create-space': { id: 'dialog/create-space' },
+  'create-room': { id: 'dialog/create-room' },
+  'open-current-room-settings': { id: 'room/settings' },
+  'open-current-room-mindroom-settings': { id: 'room/settings/mindroom' },
+  'mark-current-room-read': { excluded: 'mutation' },
+  'copy-current-room-link': { excluded: 'mutation' },
+  'resolve-current-thread': { excluded: 'mutation' },
+  'unresolve-current-thread': { excluded: 'mutation' },
+  'toggle-theme': { excluded: 'mutation' },
+  'page-theme': { excluded: 'mutation' },
+  'page-message-layout': { excluded: 'mutation' },
+  'page-language': { excluded: 'mutation' },
+  logout: { excluded: 'mutation' },
+} satisfies Record<string, DestinationBinding>;
+
+export type CommandPaletteQuickActionId = keyof typeof quickDestinations;
 
 const actionItem = (
   id: CommandPaletteQuickActionId,
@@ -73,8 +56,9 @@ const actionItem = (
     CommandPaletteActionItem,
     'description' | 'keywords' | 'icon' | 'shortcut' | 'page'
   >
-): CommandPaletteActionItem => ({
+): QuickAction => ({
   id,
+  destination: quickDestinations[id],
   kind: 'action',
   title,
   sortRank,
@@ -90,7 +74,7 @@ export const getCommandPaletteQuickActions = (
     isCurrentThreadPinned,
   }: CommandPaletteQuickActionContext,
   t: TFunction
-): CommandPaletteActionItem[] => {
+): QuickAction[] => {
   const roomLabel = currentRoomName ?? t('commandPalette.actions.currentRoomFallback');
   // The interface tour in both of its levels, found by the same words. It ranks below what people
   // do every day, so the actions the palette shows before anything is typed stay those.
@@ -99,7 +83,7 @@ export const getCommandPaletteQuickActions = (
     keywords: ['help', 'tutorial', 'guide', 'threads', 'onboarding'],
     icon: Icons.Info,
   };
-  const actions: CommandPaletteActionItem[] = [
+  const actions: QuickAction[] = [
     actionItem('open-settings', t('commandPalette.actions.openSettings'), 130, {
       description: t('commandPalette.actions.openSettingsDescription'),
       keywords: ['preferences'],
@@ -305,17 +289,3 @@ export const getCommandPaletteSpaceCommands = (
     onSelect: () => navigate(path(space.idOrAlias)),
   }));
 };
-
-/** The message search page for `term` across every room, with its filters and every result. */
-export const getCommandPaletteSearchPagePath = (term: string): string =>
-  buildPathWithSearch(getHomeSearchPath(), { term: term.trim(), global: 'true' });
-
-export const commandPaletteStaticActionPaths = {
-  goHome: getHomePath(),
-  goDirect: getDirectPath(),
-  goActivity: getActivityPath(),
-  goSaved: getActivityPath('saved'),
-  goReminders: getActivityPath('reminders'),
-  goAgentActions: getAuditPath(),
-  goThreads: getThreadsPath(),
-} as const;

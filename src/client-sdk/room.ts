@@ -33,7 +33,8 @@ import {
   useOpenUserRoomProfile,
   useUserRoomProfileState,
 } from '../app/navigation/useUserRoomProfileState';
-import { pendingPluginPanelAtom, PluginPanelControlsContext } from '../app/plugins/sidePanels';
+import { pendingRoomDestinationAtom } from '../app/navigation/destinationContext';
+import { PluginPanelControlsContext } from '../app/plugins/sidePanels';
 import { withSearchParam } from '../app/routes/pathUtils';
 import { createSubRoom as createAppSubRoom } from '../app/rooms/create/createSubRoom';
 import type { ThreadBoardProps } from '../app/threads/board/ThreadBoard';
@@ -110,7 +111,7 @@ export const useRoomNavigate = (): RoomNavigate => {
     ) => {
       const { pluginId, panelId, request } = sidePanel ?? {};
       store.set(
-        pendingPluginPanelAtom,
+        pendingRoomDestinationAtom,
         typeof pluginId === 'string' &&
           pluginId !== '' &&
           typeof panelId === 'string' &&

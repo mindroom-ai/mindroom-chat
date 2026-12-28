@@ -22,10 +22,13 @@ const makePanel = (id: string): RoomSidePanel => ({
 describe('usePluginPanel', () => {
   it('closes cleanly when the open panel disappears from enabled panels', () => {
     const panel = makePanel('example/panel');
-    const closeMembers = vi.fn();
+    const dismissMembers = vi.fn();
     const { result, rerender } = renderHook(
       ({ panels }: { panels: readonly RoomSidePanel[] }) =>
-        usePluginPanel('!room:example.org', panels, false, { beside: false, close: closeMembers }),
+        usePluginPanel('!room:example.org', panels, false, {
+          beside: false,
+          dismiss: dismissMembers,
+        }),
       { initialProps: { panels: [panel] as readonly RoomSidePanel[] } }
     );
 

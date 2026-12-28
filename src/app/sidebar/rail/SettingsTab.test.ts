@@ -1,3 +1,4 @@
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import React from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
@@ -261,7 +262,13 @@ const renderSettingsTab = (sessions: StoredSession[] = [activeSession, inactiveS
   const store = createStore();
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(React.createElement(Provider, { store }, React.createElement(SettingsTab)));
+    renderer = create(
+      React.createElement(
+        Provider,
+        { store },
+        React.createElement(DestinationTestProvider, null, React.createElement(SettingsTab))
+      )
+    );
   });
 
   return { renderer, store };
@@ -287,7 +294,11 @@ describe('SettingsTab', () => {
       findButtonByAriaLabel(renderer, 'Settings')!.props.onClick();
     });
 
-    expect(store.get(settingsModalAtom)).toEqual({});
+    expect(store.get(settingsModalAtom)).toEqual({
+      initialPage: undefined,
+      initialSetting: undefined,
+      requestId: expect.any(String),
+    });
     expect(
       renderer.root.findAll((node) => node.props['data-testid'] === 'account-switcher')
     ).toHaveLength(0);

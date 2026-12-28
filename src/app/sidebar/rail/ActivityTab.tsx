@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useState, type MouseEvent, type RefCallback } from 'react';
 import { Icon, Icons } from 'folds';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   SidebarAvatar,
@@ -10,7 +10,6 @@ import {
 } from '../../ui/sidebar/SidebarItem';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useActivitySelected } from '../../routes/useActivitySelected';
-import { getActivityPath } from '../../routes/pathUtils';
 import { useActivityBadge } from '../../activity/useActivityRows';
 import { ActivityPopover } from '../../activity/ActivityPopover';
 import { ActivityBadge } from '../../activity/ActivityBadge';
@@ -26,7 +25,7 @@ type ActivityTabProps = {
  * where the rail is in the drawer, it opens the page.
  */
 export function ActivityTab({ onSelect }: ActivityTabProps) {
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const { t } = useTranslation();
   const active = useActivitySelected();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -38,7 +37,7 @@ export function ActivityTab({ onSelect }: ActivityTabProps) {
     setAnchor(undefined);
     // The page's list is the navigation panel, so a hidden panel shows again.
     onSelect?.(false);
-    void navigate(getActivityPath());
+    openDestination({ destination: 'page/activity' });
   };
   const onClick = (event: MouseEvent<HTMLElement>) => {
     // While Activity shows, the bell toggles its list as the other section buttons do.

@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
+import { Icons } from 'folds';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getRoomCommands, useRoomCommands, type RoomCommand } from './roomCommands';
 
-const command = (id: string): RoomCommand => ({ id, label: id, icon: {} as never, run: () => {} });
+const command = (id: string): RoomCommand => ({
+  id,
+  destination: { excluded: 'ephemeral' },
+  label: id,
+  icon: Icons.Message,
+  run: () => {},
+});
 
 function Offer({ commands }: { commands: readonly RoomCommand[] }) {
   useRoomCommands(commands);

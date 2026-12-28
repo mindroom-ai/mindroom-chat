@@ -7,7 +7,7 @@ type KeyEventLike = Pick<
 
 const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
-const hasNoModifiers = (
+export const hasNoModifiers = (
   event: Pick<KeyEventLike, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>
 ): boolean => !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 

@@ -35,7 +35,7 @@ import {
 } from '../preferences/settingsRegistry';
 import { searchSettings, type SettingsSearchResult } from './settingsSearchIndex';
 import { SettingsTargetContext, type SettingsTarget } from '../preferences/settingsTarget';
-import { revealSetting } from './revealSetting';
+import { revealSetting } from '../ui/settings/revealSetting';
 import { SettingsSearch } from './SettingsSearch';
 import { useSettingsSearchValues } from './useSettingsSearchValues';
 import { PhoneSwipeBackStage } from '../navigation/PhoneSwipeBackStage';

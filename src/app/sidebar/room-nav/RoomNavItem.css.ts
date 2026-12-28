@@ -77,6 +77,12 @@ export const RoomDisclosure = style({
 globalStyle(`${RoomRow}:has(> ${RoomDisclosure}) > [data-shown]`, {
   insetInlineEnd: `calc(${disclosureWidth} + ${toRem(6)})`,
 });
+// Focusable in this very frame: reduced motion's near-zero transitions, which every element gets,
+// would otherwise start the button as still hidden.
+globalStyle(`${RoomRow} [data-restoring-room-options-focus]`, {
+  visibility: 'visible',
+  transition: 'none',
+});
 export const RoomContent = style({
   selectors: {
     [`${ListNavigation} &&`]: { paddingInline: roomRowSpacing, gap: roomRowSpacing },

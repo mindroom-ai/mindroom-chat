@@ -107,6 +107,19 @@ describe('raw Matrix references in prose', () => {
     );
   });
 
+  it('keeps an in-app destination link whole beside raw references', () => {
+    const destination = 'mindroom://ui/room/panel/members';
+    const { container, hrefs } = renderProse(
+      `Open ${destination} for ${TARGET}, then ${ROOT} (room ${TARGET}).`
+    );
+    expect(hrefs).toEqual([
+      destination,
+      getMatrixToRoom(TARGET),
+      getMatrixToRoomEvent(TARGET, ROOT),
+    ]);
+    expect(container.querySelector('a a')).toBeNull();
+  });
+
   it('links explicit pairs atomically, including historical events, without a source room', () => {
     const text = [ROOT, REPLY, MESSAGE, HISTORICAL]
       .map((id) => `${id} ( ROOM ${TARGET} )`)

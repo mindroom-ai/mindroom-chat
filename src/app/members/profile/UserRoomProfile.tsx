@@ -1,12 +1,11 @@
+import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { IconPlug } from '@tabler/icons-react';
-import { useOpenConnections } from '../../routes/useOpenConnections';
+import { useOpenConnections } from '../../destinations/useOpenConnections';
 import { useRoomAgentServers } from '../../computer/useAgentServers';
 import { KitButton } from '../../ui/kit/Button';
 import { CriticalSpinner } from '../../ui/kit/Button.css';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Avatar, Badge, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { Room } from 'matrix-js-sdk';
@@ -22,10 +21,9 @@ import { useGetMemberPowerTag } from '../useMemberPowerTag';
 import { useUserProfile } from '../useUserProfile';
 import { useAgentRoles } from '../useAgentRoles';
 import { useStateEvent } from '../../matrix/hooks/useStateEvent';
-import { getDirectCreatePath, withSearchParam } from '../../routes/pathUtils';
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
 import { AgentCallButton } from '../../calls/agent/AgentCallButton';
 import { nameInitials } from '../../lib/common';
@@ -192,9 +190,9 @@ export function ProfileCard({
 }: CardProps & ReturnType<typeof useProfileName>) {
   const { t } = useTranslation();
   const client = useMatrixClient();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const openRoomSettings = useOpenRoomSettings();
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const authenticatedMedia = useMediaAuthentication();
   const creators = useRoomCreators(room);
   const levels = usePowerLevels(room);
@@ -244,7 +242,7 @@ export function ProfileCard({
 
   const openDirectRoom = () => {
     onDone();
-    void navigate(withSearchParam(getDirectCreatePath(), { userId }));
+    openDestination({ destination: 'page/direct-create', directRecipient: userId });
   };
 
   const managePowers = () => {

@@ -5,7 +5,7 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import type { ComputerAgent } from './types';
 import { useComputerApiUrl } from './useComputerApiUrl';
-import { useBindsOpenIdTokens, type useRoomAgentServers } from './useAgentServers';
+import { useOpenIdBindingState, type useRoomAgentServers } from './useAgentServers';
 
 /** The computer agents of the room and the server each one runs on. */
 export const useRoomComputer = (
@@ -14,12 +14,11 @@ export const useRoomComputer = (
   myUserId: string,
   room?: Room
 ) => {
-  const bindsOpenIdTokens = useBindsOpenIdTokens();
-  const publishedComputer = bindsOpenIdTokens
-    ? roomServers.find((server) => server.computer && server.apiUrl)?.apiUrl
-    : undefined;
+  const binding = useOpenIdBindingState();
+  const publishedComputer = roomServers.find((server) => server.computer && server.apiUrl)?.apiUrl;
   const configuredApiUrl = useComputerApiUrl();
-  const apiUrl = useComputerApiUrl(publishedComputer);
+  const availableApiUrl = useComputerApiUrl(publishedComputer);
+  const apiUrl = binding === 'bound' ? availableApiUrl : configuredApiUrl;
 
   const trustVersion = useAgentTrustVersion(room?.roomId);
   const agents = useMemo<ComputerAgent[]>(() => {
@@ -45,5 +44,10 @@ export const useRoomComputer = (
     });
   }, [apiUrl, configuredApiUrl, members, myUserId, room, roomServers, trustVersion]);
 
-  return { agents, apiUrl: agents.length > 0 ? apiUrl : undefined };
+  return {
+    agents,
+    apiUrl: agents.length > 0 ? apiUrl : undefined,
+    canDiscoverAgents: !!apiUrl,
+    pending: binding === 'pending' && !configuredApiUrl && !!availableApiUrl,
+  };
 };

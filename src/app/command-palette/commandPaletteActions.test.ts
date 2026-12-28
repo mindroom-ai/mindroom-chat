@@ -3,11 +3,7 @@ import { Icons } from 'folds';
 import { MindroomIcon } from '../ui/branding/MindroomIcon';
 import { type TFunction } from 'i18next';
 import { translateFromEn } from '../../test/utils/i18n';
-import {
-  commandPaletteStaticActionPaths,
-  getCommandPaletteSearchPagePath,
-  getCommandPaletteQuickActions,
-} from './commandPaletteActions';
+import { getCommandPaletteQuickActions } from './commandPaletteActions';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 
 const t = translateFromEn as unknown as TFunction;
@@ -259,27 +255,5 @@ describe('getCommandPaletteQuickActions', () => {
       keywords: ['audit', 'log', 'history', 'tool calls', 'agent activity', 'external writes'],
     });
     expect(audit?.sortRank).toBeLessThan(activity?.sortRank ?? 0);
-  });
-});
-
-describe('getCommandPaletteSearchPagePath', () => {
-  it('opens the message search page for the trimmed text across every room', () => {
-    expect(getCommandPaletteSearchPagePath('  deploy checklist ')).toBe(
-      '/home/search/?term=deploy+checklist&global=true'
-    );
-  });
-});
-
-describe('commandPaletteStaticActionPaths', () => {
-  it('exposes the existing route helpers for the static navigation actions', () => {
-    expect(commandPaletteStaticActionPaths).toEqual({
-      goHome: '/home/',
-      goDirect: '/direct/',
-      goActivity: '/activity/',
-      goSaved: '/activity/?tab=saved',
-      goReminders: '/activity/?tab=reminders',
-      goAgentActions: '/audit/',
-      goThreads: '/threads/',
-    });
   });
 });

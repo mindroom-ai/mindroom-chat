@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import {
@@ -47,7 +46,7 @@ import {
 } from '../search/searchResultPreview';
 import { useMessageSearch } from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
-import { getCommandPaletteSearchPagePath } from './commandPaletteActions';
+import { useOpenDestination } from '../navigation/destinationContext';
 import type { CommandPaletteMessageItem } from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
 
@@ -146,7 +145,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   const userId = client.getUserId();
   const sessionId = useActiveSession()?.sessionId;
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const open = useOpenSearchResult();
   const roomIds = useAtomValue(allRoomsAtom);
   const threadIndex = useAtomValue(crossRoomThreadIndexAtom);
@@ -333,6 +332,10 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     status,
     items,
     encryptedRooms,
-    openSearchPage: (searchTerm) => void navigate(getCommandPaletteSearchPagePath(searchTerm)),
+    openSearchPage: (searchTerm) =>
+      openDestination({
+        destination: 'page/search',
+        searchEverywhere: searchTerm.trim(),
+      }),
   };
 };

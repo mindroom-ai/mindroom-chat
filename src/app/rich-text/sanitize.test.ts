@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeCustomHtml, customHtmlSanitizerPolicy } from './sanitize';
+import { sanitizeCustomHtml, sanitizeComposedHtml, customHtmlSanitizerPolicy } from './sanitize';
 
 describe('customHtmlSanitizerPolicy', () => {
   it('drops a disallowed iframe with its fallback markup', () => {
@@ -432,3 +432,16 @@ describe('customHtmlSanitizerPolicy', () => {
     });
   });
 });
+
+it.each([sanitizeCustomHtml, sanitizeComposedHtml])(
+  'keeps only the in-app authority on anchors',
+  (sanitize) => {
+    const href = 'mindroom://ui/settings/notifications?setting=notificationSound';
+    const html = sanitize(
+      `<a href="${href}" target="_blank">Settings</a><a href="mindroom://auth/login">SSO</a><img src="${href}">`
+    );
+    expect(html).toContain(`href="${href}"`);
+    expect(html).not.toMatch(/_blank|mindroom:\/\/auth|<img/);
+    expect(sanitize('<a href="m&#9;indroom://auth/login">SSO</a>')).not.toContain('href=');
+  }
+);

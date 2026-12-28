@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import contractFixture from './__fixtures__/providerUsageContract.json';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { RoutedDestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { ProviderUsageSnapshot } from './providerUsageProtocol';
 import { accountChartColor, formatWholePercent, singleAccountForModels } from './QuotaBar';
 import {
@@ -155,7 +156,9 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
       root.render(
         <MemoryRouter initialEntries={['/usage/']}>
           <LocationObserver />
-          <UsagePage />
+          <RoutedDestinationTestProvider>
+            <UsagePage />
+          </RoutedDestinationTestProvider>
         </MemoryRouter>
       )
     );

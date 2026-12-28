@@ -1,13 +1,17 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
-import { useAtomValue, useSetAtom } from 'jotai';
-import { UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
+import { matchPath, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
+import { bindRoomDestinationAlias } from '../navigation/destinationContext';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { rememberDirectoryViaServers } from '../matrix/directoryViaServers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { getActiveSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { resolveSessionRestorePath } from '../routes/sessionRouteRestore';
+import { readDestinationVisit } from '../routes/historyStack';
+import { UI_DESTINATION_PATH } from '../routes/paths';
 import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
 import { isBundledApp } from '../lib/nativeShell';
 import {
@@ -64,6 +68,7 @@ export function ClientLayout({
   ...frame
 }: ClientLayoutProps) {
   const mx = useMatrixClient();
+  const store = useStore();
   const activeSession = useActiveSession();
   const { hash, key, pathname, search, state } = useLocation();
   const navigate = useNavigate();
@@ -97,12 +102,24 @@ export function ClientLayout({
       return;
     }
     routeOpener = { key, sessionId };
+    if (readDestinationVisit(state) || matchPath(UI_DESTINATION_PATH, pathname)) return;
     // The Connections chooser belongs to this visit, but Back from the portal restores Chat.
     if (isConnectionsPath(pathname) && isConnectionsHandoff(pathname, search, isBundledApp()))
       return;
     const storedPathname = canonicalizeSessionPathname(mx, pathname);
     updateSessionLastPath(sessionId, `${storedPathname}${search}${hash}`);
-  }, [mx, sessionId, runtimePassThrough, restoringSession, pathname, search, hash, key, navigate]);
+  }, [
+    mx,
+    sessionId,
+    runtimePassThrough,
+    restoringSession,
+    pathname,
+    search,
+    hash,
+    key,
+    navigate,
+    state,
+  ]);
 
   useEffect(() => {
     if (!sessionId || !hasAlias) return undefined;
@@ -121,6 +138,13 @@ export function ClientLayout({
         );
         // The same visit under the room's own address: what the entry says of it stays.
         if (resolved !== pathname) {
+          const { roomIdOrAlias: segment } = ROUTE_PARAM_SEGMENT;
+          bindRoomDestinationAlias(
+            store,
+            state,
+            routeSegment(pathname, segment),
+            routeSegment(resolved, segment)
+          );
           void navigate(`${resolved}${search}${hash}`, { replace: true, state });
         }
       })
@@ -130,16 +154,17 @@ export function ClientLayout({
     return () => {
       cancelled = true;
     };
-  }, [mx, sessionId, hasAlias, pathname, search, hash, key, state, navigate, router]);
+  }, [mx, sessionId, hasAlias, pathname, search, hash, key, state, navigate, router, store]);
 
   // The outgoing route must not mount any of the next account's page or visit observers.
   if (restoringSession) return null;
   // Reserve a reading surface while the routed page cannot mount, without painting the gutters.
-  const page = waitingForAlias && sessionId ? (
-    <Box className={PageSurface} grow="Yes" aria-hidden />
-  ) : (
-    children
-  );
+  const page =
+    waitingForAlias && sessionId ? (
+      <Box className={PageSurface} grow="Yes" aria-hidden />
+    ) : (
+      children
+    );
 
   return (
     <Chrome>

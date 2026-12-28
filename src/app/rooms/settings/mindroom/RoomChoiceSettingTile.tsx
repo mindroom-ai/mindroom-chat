@@ -4,7 +4,7 @@ import type { Room } from 'matrix-js-sdk';
 import { useRoomThreadMode } from '../../../matrix/hooks/useRoomThreadMode';
 import { SettingTile } from '../../../ui/SettingTile';
 import { ChoiceButton } from '../../../ui/settings/ChoiceButton';
-import type { RoomChoiceSettingDefinition } from './roomSettingDefinitions';
+import type { RoomChoiceSettingDefinition } from '../../../preferences/roomSettingDefinitions';
 import * as css from './RoomTextSettingTile.css';
 import { useRoomSetting } from './useRoomSetting';
 

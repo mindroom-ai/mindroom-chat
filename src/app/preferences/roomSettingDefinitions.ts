@@ -123,3 +123,13 @@ export const ROOM_SETTING_SECTIONS: readonly RoomSettingSection[] = [
     ],
   },
 ];
+
+/** The pages of the room settings dialog. */
+export enum RoomSettingsPage {
+  GeneralPage = 'general',
+  MembersPage = 'members',
+  PermissionsPage = 'permissions',
+  MindroomPage = 'mindroom',
+  EmojisStickersPage = 'emojis-stickers',
+  DeveloperToolsPage = 'developer-tools',
+}

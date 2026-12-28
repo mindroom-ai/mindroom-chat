@@ -860,7 +860,6 @@ export function RoomInput({
     transport,
     sessions,
     takeRootModelDraft,
-    onRoomMessageSent,
     recover: voiceActive,
     acceptMicrophoneClick: swappableVoice
       ? (clicks) => acceptInlinePress('record', clicks)
@@ -891,7 +890,8 @@ export function RoomInput({
   useReportComposerWork(
     replyAtom,
     attachments.itemsAtom,
-    !!aiEdit.panel || dictation.voiceFallbackPending
+    !!aiEdit.panel || dictation.voiceFallbackPending,
+    !!forkFrom
   );
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies

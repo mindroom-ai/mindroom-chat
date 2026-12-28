@@ -1,12 +1,13 @@
+import { destinationPathSegments, parsePluginDestination } from '../destinations/destinationPath';
+import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { type ComponentType, createContext, useContext, useMemo } from 'react';
 import type { IconSrc } from 'folds';
-import { atom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ClientConfig } from '../config/useClientConfig';
 import { isRecord } from '../lib/isRecord';
 import { PLACEMENTS, type HeaderAction } from './headerActions';
 import { isPluginEnabled } from './pluginDeploymentConfig';
-import { pluginNamespace } from './pluginTranslations';
+import { pluginLabelResolver, pluginNamespace } from './pluginTranslations';
 import type { RegisteredPlugin } from './registry';
 
 /** The placements a plugin may give a side panel's toggle: a header action's, `row` and `none`. */
@@ -17,6 +18,8 @@ const PANEL_PLACEMENTS: readonly unknown[] = [...PLACEMENTS, 'row', 'none'];
  * and opening one closes the others (src/app/ui/panels/roomPanels.ts).
  */
 export type SidePanel = {
+  /** Opt in to destination links for panels with no header placement. */
+  navigable?: boolean;
   /** Names it among its plugin's panels. */
   id: string;
   /**
@@ -85,6 +88,7 @@ export const isSidePanel = (value: unknown): value is SidePanel =>
   isRecord(value) &&
   typeof value.id === 'string' &&
   value.id !== '' &&
+  (value.navigable === undefined || typeof value.navigable === 'boolean') &&
   typeof value.label === 'string' &&
   (typeof value.Component === 'function' || isRecord(value.Component)) &&
   (value.icon === undefined || typeof value.icon === 'function') &&
@@ -93,6 +97,19 @@ export const isSidePanel = (value: unknown): value is SidePanel =>
   (value.frame === undefined || value.frame === 'own') &&
   (value.title === undefined || value.title === 'own') &&
   (value.frameControls === undefined || value.frameControls === 'own');
+
+/** The same declaration drives the header toggle and admission of shared links. */
+export const getRoomSidePanelBinding = ({
+  id,
+  placement,
+  navigable,
+}: Pick<SidePanel, 'id' | 'placement' | 'navigable'>): DestinationBinding => {
+  if (!(navigable ?? placement !== 'none')) return { excluded: 'ephemeral' };
+  const parsed = parsePluginDestination(destinationPathSegments(`room/panel/plugin/${id}`));
+  return parsed?.kind === 'plugin_panel'
+    ? { id: `room/panel/plugin/${parsed.plugin.id}/${parsed.plugin.target}` }
+    : { excluded: 'ephemeral' };
+};
 
 /** A plugin's side panel in a room: `id` is `<plugin id>/<panel id>`, `tag` names its plugin. */
 export type RoomSidePanel = SidePanel & { tag: string };
@@ -116,34 +133,19 @@ export const usePluginSidePanels = (
   // A new `t` with each change of language and each plugin's strings that arrive.
   const { t, i18n } = useTranslation(enabled.map(({ id }) => pluginNamespace(id)) as never);
   return useMemo(() => {
-    // The app's typed keys and namespaces cover its own catalog only.
-    const translate = t as unknown as (key: string, options: never) => unknown;
     return enabled.flatMap(({ id, tag, sidePanels }) => {
-      // Only the plugin's own strings: a label's `:` names no other namespace, and a group of
-      // strings comes back as such.
-      const options = { ns: pluginNamespace(id), nsSeparator: false, returnObjects: true } as never;
+      const resolveText = pluginLabelResolver(id, i18n, t);
       return sidePanels.map((panel) => {
-        // Looked up first, as i18next would read a label that is no key as a template (`$t(…)`).
-        const text = i18n.exists(panel.label, options) && translate(panel.label, options);
         return {
           ...panel,
           id: `${id}/${panel.id}`,
           tag,
-          label: typeof text === 'string' ? text : panel.label,
+          label: resolveText(panel.label),
         };
       });
     });
   }, [enabled, i18n, t]);
 };
-
-/** A one-shot panel request handed from SDK navigation to the destination room. */
-export type PendingPluginPanel = {
-  roomId: string;
-  threadId?: string;
-  id: string;
-  request?: unknown;
-};
-export const pendingPluginPanelAtom = atom<PendingPluginPanel | undefined>(undefined);
 
 /** What the open room lets plugin code do with its plugins' panels, and the thread it shows. */
 export type PluginPanelControls = {

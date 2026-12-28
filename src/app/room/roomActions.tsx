@@ -1,8 +1,9 @@
+import { useOpenDestination } from '../navigation/destinationContext';
+import type { DestinationBinding } from '../destinations/destinationRegistry';
 import { lazy, useEffect, useId, type ComponentType } from 'react';
 import type { ParseKeys } from 'i18next';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { Box, Icon, Icons, Spinner, Text } from 'folds';
@@ -29,7 +30,7 @@ import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
-import { useOffersSubRooms, useParentRooms } from '../matrix/state/subRooms';
+import { useParentRooms } from '../matrix/state/subRooms';
 import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
 import { knownPreviewName } from '../rooms/roomPreviewName';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
@@ -47,30 +48,23 @@ import { copyToClipboard } from '../lib/dom';
 import { desktopBridge } from '../lib/nativeShell';
 import { matchesEnum } from '../lib/matchesEnum';
 import { revealDirectionControls } from '../ui/directional';
-import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../routes/pathUtils';
 import { removeSpaceChild } from '../spaces/lobby/spaceChildren';
 import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
 import { useMindroomDeploymentRoute } from '../computer/useMindroomDeploymentRoute';
 import { hasJoinedRoutingAgent } from '../computer/useRoomMindroomServer';
 import { TakeOffParentEntry } from './TakeOffParentEntry';
+import {
+  openRoomActionDestination,
+  ROOM_ACTION_DIALOGS,
+  type RoomActionDialogId,
+  useNewSubRoomAvailability,
+  useRoomInviteAllowed,
+} from './roomActionDialogs';
 import type { RoomActionDialog } from './useRoomActionDialog';
 
 // Each room row has a menu: its dialogs load the first time someone opens one.
-const InviteUserPrompt = lazy(() =>
-  import('../members/invite/InviteUserPrompt').then((module) => ({
-    default: module.InviteUserPrompt,
-  }))
-);
-const JumpToTime = lazy(() =>
-  import('../timeline/jump-to-time/JumpToTime').then((module) => ({ default: module.JumpToTime }))
-);
 const LeaveRoomPrompt = lazy(() =>
   import('../rooms/LeaveRoomPrompt').then((module) => ({ default: module.LeaveRoomPrompt }))
-);
-const CreateSubRoomDialog = lazy(() =>
-  import('../rooms/create/CreateSubRoomDialog').then((module) => ({
-    default: module.CreateSubRoomDialog,
-  }))
 );
 
 /** What every entry of a room menu gets: the room, where the menu opened, and its controls. */
@@ -80,8 +74,10 @@ export type RoomActionProps = {
   spaceId?: string;
   /** The immediate space listing this row in the sidebar; offers `Remove from <space>` when permitted. */
   removeFromSpaceId?: string;
-  /** The thread open in the room (the room header's menu), which Jump to Time stays in. */
+  /** The thread whose header owns this menu, so Jump to Time stays in that conversation. */
   threadId?: string;
+  /** The menu button, if the menu was opened from a button. */
+  opener?: HTMLButtonElement;
   /** The side an entry's own menu opens on (the notification modes), away from the screen edge. */
   submenuSide: 'Left' | 'Right';
   /** Closes the room menu. */
@@ -96,7 +92,11 @@ export type RoomActionProps = {
  * disabled, and says why (`MenuEntry`'s `disabledReason`), so every room's menu has the same
  * shape.
  */
-export type RoomAction = { id: string; Entry: ComponentType<RoomActionProps> };
+export type RoomAction = {
+  id: string;
+  Entry: ComponentType<RoomActionProps>;
+  destination: DestinationBinding;
+};
 
 /** One section of the room menu, with an optional overline heading. */
 export type RoomActionGroup = {
@@ -173,41 +173,43 @@ function ToolCallsEntry({ room }: RoomActionProps) {
   );
 }
 
-function InviteEntry({ room, close, showDialog }: RoomActionProps) {
+function openMenuDialog(
+  id: RoomActionDialogId,
+  { close, showDialog, room, spaceId, threadId, opener }: RoomActionProps
+) {
+  return (event: React.MouseEvent<HTMLButtonElement>) => {
+    const trigger = opener ?? event.currentTarget;
+    close();
+    openRoomActionDestination(id, { room, spaceId, threadId, opener: trigger }, showDialog);
+  };
+}
+
+function InviteEntry(props: RoomActionProps) {
+  const { room } = props;
   const { t } = useTranslation();
   const client = useMatrixClient();
-  const permissions = useRoomPermissions(useRoomCreators(room), usePowerLevels(room));
-  const allowed = permissions.action('invite', client.getSafeUserId());
+  const allowed = useRoomInviteAllowed(room, client.getSafeUserId(), usePowerLevels(room));
   return (
     <MenuEntry
       icon={Icons.UserPlus}
       label={t('mindroomUi.threads.mindroomRoomViewHeader.invite')}
       disabledReason={allowed ? undefined : t('featureUi.roomActions.noInvitePermission')}
-      onSelect={() => {
-        close();
-        showDialog((done) => <InviteUserPrompt room={room} requestClose={done} />);
-      }}
+      onSelect={openMenuDialog(ROOM_ACTION_DIALOGS.invite, props)}
     />
   );
 }
 
 /** Opens New Sub-room in a room that takes sub-rooms. */
-function NewSubRoomEntry({ room, spaceId, close, showDialog }: RoomActionProps) {
+function NewSubRoomEntry(props: RoomActionProps) {
   const { t } = useTranslation();
-  const refusal = useListRoomsRefusal(room);
-  const offered = useOffersSubRooms(room);
+  const { offered, refusal } = useNewSubRoomAvailability(props.room);
   if (!offered) return null;
   return (
     <MenuEntry
       icon={Icons.Plus}
       label={t('featureUi.subRooms.newSubRoom')}
       disabledReason={refusal}
-      onSelect={() => {
-        close();
-        showDialog((done) => (
-          <CreateSubRoomDialog parent={room} spaceId={spaceId} requestClose={done} />
-        ));
-      }}
+      onSelect={openMenuDialog(ROOM_ACTION_DIALOGS.newSubRoom, props)}
     />
   );
 }
@@ -433,15 +435,9 @@ function MindroomSettingsEntry({ room, close }: RoomActionProps) {
 /** Searches the room's messages; the server cannot read an encrypted room's. */
 function SearchEntry({ room, spaceId, close }: RoomActionProps) {
   const { t } = useTranslation();
+  const open = useOpenDestination();
   const client = useMatrixClient();
-  const navigate = useNavigate();
   const encrypted = useStateEvent(room, StateEvent.RoomEncryption) !== undefined;
-  const search = () => {
-    const searchPath = spaceId
-      ? getSpaceSearchPath(getCanonicalAliasOrRoomId(client, spaceId))
-      : getHomeSearchPath();
-    void navigate(withSearchParam(searchPath, { rooms: room.roomId }));
-  };
   return (
     <MenuEntry
       icon={Icons.Search}
@@ -449,22 +445,23 @@ function SearchEntry({ room, spaceId, close }: RoomActionProps) {
       disabledReason={encrypted ? t('featureUi.roomActions.searchEncrypted') : undefined}
       onSelect={() => {
         close();
-        search();
+        open({
+          destination: 'page/search',
+          params: { room: room.roomId },
+          searchSpaceId: spaceId ? getCanonicalAliasOrRoomId(client, spaceId) : undefined,
+        });
       }}
     />
   );
 }
 
-function JumpToTimeEntry({ room, threadId, close, showDialog }: RoomActionProps) {
+function JumpToTimeEntry(props: RoomActionProps) {
   const { t } = useTranslation();
   return (
     <MenuEntry
       icon={Icons.RecentClock}
       label={t('featureUi.room.jumpToTime.jumpToTime')}
-      onSelect={() => {
-        close();
-        showDialog((done) => <JumpToTime room={room} threadId={threadId} requestClose={done} />);
-      }}
+      onSelect={openMenuDialog(ROOM_ACTION_DIALOGS.jumpToTime, props)}
     />
   );
 }
@@ -501,37 +498,45 @@ export const ROOM_ACTIONS: readonly RoomActionGroup[] = [
   {
     id: 'reading',
     actions: [
-      { id: 'markRead', Entry: MarkReadEntry },
-      { id: 'search', Entry: SearchEntry },
-      { id: 'jumpToTime', Entry: JumpToTimeEntry },
+      { id: 'markRead', destination: { excluded: 'mutation' }, Entry: MarkReadEntry },
+      { id: 'search', destination: { id: 'page/search' }, Entry: SearchEntry },
+      { id: 'jumpToTime', destination: { id: ROOM_ACTION_DIALOGS.jumpToTime }, Entry: JumpToTimeEntry },
     ],
   },
   {
     id: 'room',
     labelKey: 'featureUi.roomActions.roomSection',
     actions: [
-      { id: 'invite', Entry: InviteEntry },
-      { id: 'newSubRoom', Entry: NewSubRoomEntry },
-      { id: 'copyLink', Entry: CopyLinkEntry },
-      { id: 'transcribeMeeting', Entry: TranscribeMeetingEntry },
-      { id: 'settings', Entry: SettingsEntry },
-      { id: 'mindroomSettings', Entry: MindroomSettingsEntry },
+      { id: 'invite', destination: { id: ROOM_ACTION_DIALOGS.invite }, Entry: InviteEntry },
+      { id: 'newSubRoom', destination: { id: ROOM_ACTION_DIALOGS.newSubRoom }, Entry: NewSubRoomEntry },
+      { id: 'copyLink', destination: { excluded: 'mutation' }, Entry: CopyLinkEntry },
+      {
+        id: 'transcribeMeeting',
+        destination: { excluded: 'sensitive' },
+        Entry: TranscribeMeetingEntry,
+      },
+      { id: 'settings', destination: { id: 'room/settings' }, Entry: SettingsEntry },
+      {
+        id: 'mindroomSettings',
+        destination: { id: 'room/settings/mindroom' },
+        Entry: MindroomSettingsEntry,
+      },
     ],
   },
   {
     id: 'preferences',
     labelKey: 'featureUi.roomActions.preferencesSection',
     actions: [
-      { id: 'notifications', Entry: NotificationsEntry },
-      { id: 'toolCalls', Entry: ToolCallsEntry },
+      { id: 'notifications', destination: { excluded: 'mutation' }, Entry: NotificationsEntry },
+      { id: 'toolCalls', destination: { excluded: 'mutation' }, Entry: ToolCallsEntry },
     ],
   },
   {
     id: 'exit',
     actions: [
-      { id: 'takeOff', Entry: TakeOffEntry },
-      { id: 'archive', Entry: ArchiveEntry },
-      { id: 'leave', Entry: LeaveEntry },
+      { id: 'takeOff', destination: { excluded: 'mutation' }, Entry: TakeOffEntry },
+      { id: 'archive', destination: { excluded: 'mutation' }, Entry: ArchiveEntry },
+      { id: 'leave', destination: { excluded: 'mutation' }, Entry: LeaveEntry },
     ],
   },
 ];

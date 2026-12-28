@@ -1,5 +1,5 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { Box, Text, config } from 'folds';
-import { useSetAtom } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../ui/kit/Button';
@@ -9,7 +9,6 @@ import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
-import { tourAtom } from '../navigation/tourState';
 import { EmptyState } from '../threads/overview/CompactRoomView.css';
 
 /**
@@ -20,7 +19,7 @@ import { EmptyState } from '../threads/overview/CompactRoomView.css';
  */
 export function CompactRoomWithoutThreads({ room }: { room: Room }) {
   const { t } = useTranslation();
-  const setTour = useSetAtom(tourAtom);
+  const openDestination = useOpenDestination();
   // The hint points at the composer, which a room that takes no messages from this person, or
   // none at all since it was upgraded, does not show (RoomView).
   const myUserId = useMatrixClient().getSafeUserId();
@@ -45,7 +44,9 @@ export function CompactRoomWithoutThreads({ room }: { room: Room }) {
             data-tour-entry="empty-room"
             tone="primary"
             fill="None"
-            onClick={() => setTour({ level: 'quick' })}
+            onClick={() =>
+              openDestination({ destination: 'dialog/tour', params: { level: 'quick' } })
+            }
           >
             <Text as="span" size="B300">
               {t('tour.entries.howThreadsWork')}

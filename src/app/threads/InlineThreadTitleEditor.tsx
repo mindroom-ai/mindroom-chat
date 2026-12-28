@@ -5,6 +5,7 @@ import type { Room } from 'matrix-js-sdk';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { describeError } from '../lib/describeError';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { ownDirectionLine } from '../ui/directional';
 import { TextField } from '../ui/kit/TextField';
 import { isComposingKey } from '../shortcuts/shortcuts';
@@ -43,6 +44,7 @@ export function useInlineThreadTitleEdit(roomId: string, rootId: string, visible
     setEdit(next);
   };
   const shown = visible && edit?.roomId === roomId && edit.rootId === rootId ? edit : undefined;
+  useReportUnsavedAnswer(!!shown);
   // Hiding the editor or opening another thread ends the edit.
   if (edit && !shown) update(undefined);
   return { shown, editRef, update };

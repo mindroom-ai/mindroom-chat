@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'events';
 import { Provider, createStore } from 'jotai';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
@@ -52,9 +53,14 @@ let store = createStore();
 let renderer: ReactTestRenderer | undefined;
 let currentPath = '/home/';
 
-function TrackLocation() {
+function NotificationsWithDestinations() {
   currentPath = useLocation().pathname;
-  return null;
+  const navigate = useNavigate();
+  return (
+    <DestinationTestProvider navigate={(path) => void navigate(path)}>
+      <InviteNotifications />
+    </DestinationTestProvider>
+  );
 }
 
 const render = () =>
@@ -66,8 +72,7 @@ const render = () =>
       <Provider store={store}>
         <MatrixClientProvider value={client}>
           <MemoryRouter initialEntries={['/home/']}>
-            <TrackLocation />
-            <InviteNotifications />
+            <NotificationsWithDestinations />
           </MemoryRouter>
         </MatrixClientProvider>
       </Provider>

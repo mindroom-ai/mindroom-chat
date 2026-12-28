@@ -7,14 +7,16 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
  */
 export type PanelLayout = 'beside' | 'filled' | 'folded';
 
+export type PanelMode = 'local' | 'presentation';
+
 /** One of a room's side panels, as the rule between them sees it. */
 export type RoomPanel = {
   /** Names the panel to the rule and to the place it shows in. */
   id: string;
   /** Whether its own state has it open; it shows unless an open panel listed before it does. */
   open: boolean;
-  /** Closes it in its own state. */
-  close: () => void;
+  /** Closes it, leaving preferences alone in presentation mode. */
+  close: (mode?: PanelMode) => void;
   /** The panels it stays open behind, hidden, when they open; any other panel closes it. */
   yieldsTo?: readonly string[];
   /**
@@ -34,15 +36,16 @@ type Layouts = Readonly<Record<string, Readonly<Record<string, PanelLayout>>>>;
 const opened = (layouts: Layouts, id: string): Layouts => ({ ...layouts, [id]: {} });
 
 /** Closes every panel but `id` that does not yield to it. */
-const makeRoomFor = (panels: readonly RoomPanel[], id: string) =>
+const makeRoomFor = (panels: readonly RoomPanel[], id: string, mode: PanelMode) =>
   panels.forEach((panel) => {
-    if (panel.id !== id && !panel.yieldsTo?.includes(id)) panel.close();
+    if (panel.id !== id && !panel.yieldsTo?.includes(id)) panel.close(mode);
   });
 
 /**
  * The rule of a room's side panels: one shows at a time, the first open one in the order of
  * `panels`. `request(id, show)` opens one: it closes every other panel that does not yield to it,
  * then calls `show`, which opens it in its own state.
+ * Presentation requests leave saved preferences alone.
  *
  * Each panel of each room (`room`) also has a layout, `layout` for the one shown. A panel opens
  * beside the conversation, by a request or from elsewhere, which forgets its layout in the other
@@ -61,9 +64,9 @@ export function useRoomPanels<Panel extends RoomPanel>(room: string, panels: rea
     [latest]
   );
   const request = useCallback(
-    (id: string, show: () => void) => {
+    (id: string, show: () => void, mode: PanelMode = 'local') => {
       const { room: here, panels: current } = latest.current;
-      makeRoomFor(current, id);
+      makeRoomFor(current, id, mode);
       const open = current.some((panel) => panel.id === id && panel.open);
       setLayouts((all) => (open && all[id]?.[here] === 'filled' ? all : opened(all, id)));
       show();
@@ -80,7 +83,7 @@ export function useRoomPanels<Panel extends RoomPanel>(room: string, panels: rea
     wasOpen.current[room] = open;
     panels.forEach((panel) => {
       if (panel.opensElsewhere && panel.open && !before.has(panel.id)) {
-        makeRoomFor(panels, panel.id);
+        makeRoomFor(panels, panel.id, 'local');
         setLayouts((all) => opened(all, panel.id));
       }
     });

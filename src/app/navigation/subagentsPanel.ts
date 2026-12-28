@@ -10,7 +10,7 @@ type Store = ReturnType<typeof useStore>;
  * shows (folded, it unfolds).
  */
 export const subagentsPanelAtom = atom<
-  { roomId: string; threadId?: string | null; run?: string } | undefined
+  { roomId: string; threadId?: string | null; run?: string; arbitrated?: true } | undefined
 >(undefined);
 
 /**
@@ -52,7 +52,10 @@ export const closeSubagentsPanel = (store: Store, roomId: string): void => {
 export const useSubagentsPanel = (roomId: string) => {
   const store = useStore();
   const open = useAtomValue(subagentsPanelAtom)?.roomId === roomId;
-  const show = useCallback(() => openSubagentsPanel(store, roomId), [roomId, store]);
+  const show = useCallback(
+    () => store.set(subagentsPanelAtom, { roomId, arbitrated: true }),
+    [roomId, store]
+  );
   const close = useCallback(() => closeSubagentsPanel(store, roomId), [roomId, store]);
   return { open, show, close };
 };

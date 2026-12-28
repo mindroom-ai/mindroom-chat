@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef } from 'react';
 import { atom, useAtom, useSetAtom } from 'jotai';
 import { NavigationType, useLocation, useNavigationType } from 'react-router-dom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { getScreenSize, ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import {
+  isPhoneMembersViewport,
   tooNarrowToRead,
   useMembersOverlay,
   useMembersStartClosed,
@@ -15,9 +16,6 @@ import {
 // On phones the members drawer covers the room, so it opens only when asked and is not saved;
 // this is that per-account, in-memory state.
 export const phoneDrawerOpenAtom = atom<Record<string, boolean>>({});
-
-const isPhoneViewport = (): boolean =>
-  typeof document !== 'undefined' && getScreenSize(document.body.clientWidth) === ScreenSize.Mobile;
 
 /**
  * Whether the room's members drawer is open, and a setter. Beside the room (tablet, desktop) it
@@ -38,7 +36,7 @@ export const useMembersDrawer = (): [boolean, (open: boolean) => void] => {
   const setOpen = useCallback(
     (open: boolean) => {
       // Decided when called: a callback from a wide layout can run after the window narrowed.
-      if (overlay || isPhoneViewport()) {
+      if (mobile || overlay || isPhoneMembersViewport()) {
         setPhoneOpen((current) => ({ ...current, [userId]: open }));
         return;
       }
@@ -46,7 +44,7 @@ export const useMembersDrawer = (): [boolean, (open: boolean) => void] => {
       if (!open || tooNarrowToRead(rowWidth())) setKeptNarrow(open);
       setPeopleDrawer(open);
     },
-    [overlay, rowWidth, setKeptNarrow, setPeopleDrawer, setPhoneOpen, userId]
+    [mobile, overlay, rowWidth, setKeptNarrow, setPeopleDrawer, setPhoneOpen, userId]
   );
 
   if (mobile || overlay) return [phoneOpen[userId] ?? false, setOpen];

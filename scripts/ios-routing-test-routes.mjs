@@ -19,6 +19,8 @@ export const ROUTE_PARAM_SAMPLES = {
   spaceIdOrAlias: ['!space:mindroom.chat', '#space:matrix.org'],
   eventId: ['$event:matrix.org'],
   page: ['general'],
+  family: ['settings'],
+  target: ['appearance'],
   pluginId: ['example'],
 };
 
@@ -30,10 +32,11 @@ export const routeExamples = (patterns, samples = ROUTE_PARAM_SAMPLES) => {
       const values = samples[name];
       return { name, values: optional ? [...values, null] : values };
     });
+    // The destination catch-all also needs a path longer than the ranked family and target routes.
     const fillings = params.reduce(
       (partial, { name, values }) =>
         partial.flatMap((filled) => values.map((value) => ({ ...filled, [name]: value }))),
-      [{}]
+      pattern === '/ui/*' ? [{ '*': 'room/panel/subagents' }] : [{}]
     );
     return fillings.map((filled) => generatePath(pattern, filled));
   });

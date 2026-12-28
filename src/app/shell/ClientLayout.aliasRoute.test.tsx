@@ -3,8 +3,9 @@
 import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore } from 'jotai';
+import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
 import { JoinRule, KnownMembership, type Room } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import {
   createBrowserRouter,
   MemoryRouter,
@@ -18,6 +19,8 @@ import {
   type Location,
 } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
@@ -25,13 +28,32 @@ import { useMentionClickHandler } from '../messages/useMentionClickHandler';
 import { RoomRoute } from '../room/RoomRoute';
 import { SpaceRouteProvider } from '../sidebar/space/Space';
 import { ClientLayout } from './ClientLayout';
-import { putSession } from '../matrix/session/sessions';
-import { isReturnToRoom, RETURN_TO_ROOM_STATE } from '../routes/historyStack';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import {
+  destinationNoticeAtom,
+  pendingRoomDestinationAtom,
+  useDestinationNavigator,
+} from '../navigation/destinationContext';
+import { runTopEdgeBackAction, SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
+import { roomSettingsAtom, RoomSettingsPage } from '../navigation/roomSettingsState';
+import { useCloseRoomSettings } from '../navigation/useRoomSettingsState';
+import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack';
+import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
+import { useRoom } from '../matrix/hooks/useRoom';
+import { parsePowerLevels } from '../matrix/protocol/powerLevels';
+import { useRoomDestinations } from '../room/useRoomDestinations';
+import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
+import { getActiveSession, putSession } from '../matrix/session/sessions';
+import {
+  HistoryStackProvider,
+  isReturnToRoom,
+  readDestinationVisit,
+  RETURN_TO_ROOM_STATE,
+} from '../routes/historyStack';
+import { getSpacePath } from '../routes/pathUtils';
 import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 
-// The notice places are tested in ui/noticeSlots.test.tsx.
-vi.mock('../ui/noticeSlots', () => ({ NoticeSlot: () => null }));
 vi.mock('../ui/page/Page', () => ({
   Page: ({ children }: { children?: React.ReactNode }) => children,
   PageHeader: ({ children }: { children?: React.ReactNode }) => children,
@@ -94,6 +116,8 @@ const makeClientStub = () => ({
   getRoomSummary: mockClientState.getRoomSummary,
   joinRoom: mockClientState.joinRoom,
   leave: mockClientState.leave,
+  getHomeserverUrl: () => 'https://matrix.example.org',
+  getAccessToken: () => null,
   getSafeUserId: () => '@alice:example.org',
   getSyncState: () => 'SYNCING',
   on: vi.fn(),
@@ -105,6 +129,7 @@ mockClientState.rooms = [defaultRoom];
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => clientStub,
+  useOptionalMatrixClient: () => clientStub,
 }));
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -341,9 +366,11 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     {
       roomPage = <div data-joined-room />,
       prepare,
+      destinations = false,
     }: {
       roomPage?: React.ReactElement;
       prepare?: (store: ReturnType<typeof createStore>) => void;
+      destinations?: boolean;
     } = {}
   ) => {
     const queryClient = new QueryClient({
@@ -352,28 +379,43 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     const store = createStore();
     prepare?.(store);
     let renderer!: ReactTestRenderer;
+    const unsavedAnswers = createUnsavedAnswers();
+    const DestinationScope = destinations
+      ? ({ children }: React.PropsWithChildren) => (
+          <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
+            <UnsavedAnswersContext value={unsavedAnswers}>{children}</UnsavedAnswersContext>
+          </DestinationNavigatorProvider>
+        )
+      : React.Fragment;
     await act(async () => {
       renderer = create(
         <QueryClientProvider client={queryClient}>
           <JotaiProvider store={store}>
             <ClientStartupProvider hasCompletedInitialSync>
               <MemoryRouter initialEntries={[initialEntry]}>
-                {beside}
-                <ClientLayout nav={null}>
-                  <Routes>
-                    <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
-                    <Route
-                      path={SPACE_PATH}
-                      element={
-                        <SpaceRouteProvider>
-                          <Outlet />
-                        </SpaceRouteProvider>
-                      }
-                    >
-                      <Route path={SPACE_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
-                    </Route>
-                  </Routes>
-                </ClientLayout>
+                <ClientConfigProvider value={{}}>
+                  <DestinationScope>
+                    {beside}
+                    <ClientLayout nav={null}>
+                      <Routes>
+                        <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
+                        <Route
+                          path={SPACE_PATH}
+                          element={
+                            <SpaceRouteProvider>
+                              <Outlet />
+                            </SpaceRouteProvider>
+                          }
+                        >
+                          <Route
+                            path={SPACE_ROOM_PATH}
+                            element={<RoomRoute>{roomPage}</RoomRoute>}
+                          />
+                        </Route>
+                      </Routes>
+                    </ClientLayout>
+                  </DestinationScope>
+                </ClientConfigProvider>
               </MemoryRouter>
             </ClientStartupProvider>
           </JotaiProvider>
@@ -390,6 +432,226 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     typeof node === 'string'
       ? node
       : ((node as { children?: unknown[] }).children ?? []).map(textOf).join('');
+
+  it.each(['known alias', 'directory alias', 'directory alias after departure'])(
+    'keeps a delayed destination on the same verified visit: %s',
+    async (scenario) => {
+      signIn();
+      const alias = scenario === 'known alias' ? '#room:example.org' : '#directory:example.org';
+      const threadId = '$network-root';
+      const origin = { roomId: '!origin:example.org', threadId: '$draft' };
+      const source = '/home/!room%3Aexample.org';
+      let navigate!: ReturnType<typeof useNavigate>;
+      let location!: Location;
+      let open!: ReturnType<typeof useDestinationNavigator>['open'];
+      let finishLookup: ((room: { room_id: string }) => void) | undefined;
+      const show = vi.fn();
+      let resolveThread!: () => void;
+      if (scenario !== 'known alias') {
+        // RoomRoute can ask the same directory while ClientLayout commits the replacement.
+        getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
+      }
+      const Probe = () => {
+        navigate = useNavigate();
+        location = useLocation();
+        ({ open } = useDestinationNavigator());
+        return null;
+      };
+      // Keep the real RoomRoute, navigator and handoff consumer. Only pin the root's readiness.
+      const stateEvent = { getStateEvents: () => null };
+      const room = {
+        ...defaultRoom,
+        client: clientStub,
+        name: 'Field notes',
+        getLiveTimeline: () => ({ getState: () => stateEvent }),
+        on: vi.fn(),
+        removeListener: vi.fn(),
+      } as unknown as Room;
+      mockClientState.rooms = [room];
+      const Hosted = () => {
+        const [routeReady, setRouteReady] = React.useState(false);
+        resolveThread = () => setRouteReady(true);
+        const { search, state } = useLocation();
+        const routedThreadId = new URLSearchParams(search).get('threadId') ?? undefined;
+        useRoomDestinations({
+          room: useRoom(),
+          threadId: routeReady ? routedThreadId : undefined,
+          routedThreadId,
+          routeReady: routeReady || !routedThreadId,
+          visitId: readDestinationVisit(state)?.visitId,
+          hasMindroomAgents: true,
+          classic: false,
+          powerLevels: parsePowerLevels({}),
+          panels: [
+            {
+              id: 'members',
+              open: false,
+              destination: { id: 'room/panel/members' },
+              show,
+            },
+          ],
+          request: (_id, showPanel) => showPanel(),
+          computer: { agents: [], open: false, controlling: false, toggle: vi.fn(), show: vi.fn() },
+          canvas: { enabled: false, inCall: false, loadContext: '', show: vi.fn() },
+        });
+        return null;
+      };
+      const { renderer, queryClient, store } = await renderWithRoomRoute(source, <Probe />, {
+        destinations: true,
+        roomPage: <Hosted />,
+      });
+      await act(async () =>
+        open({
+          destination: 'room/panel/members',
+          params: { room: alias, thread: threadId },
+          source: origin,
+        })
+      );
+      if (scenario !== 'known alias') {
+        expect(getRoomIdForAlias).toHaveBeenCalledWith(alias);
+        expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: alias });
+      }
+      if (scenario === 'directory alias after departure') {
+        await act(async () => void navigate(-1));
+        expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      }
+      await act(async () => finishLookup?.({ room_id: room.roomId }));
+      if (scenario === 'directory alias after departure') {
+        expect(location.pathname).toBe(source);
+        getRoomIdForAlias.mockResolvedValue({ room_id: room.roomId });
+        await act(async () => void navigate(1));
+      } else {
+        expect(location.pathname).toBe(source);
+        expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
+          roomId: room.roomId,
+          request: { source: origin },
+        });
+      }
+      expect(location.search).toBe(`?threadId=${encodeURIComponent(threadId)}`);
+      expect(readDestinationVisit(location.state)).toMatchObject({ kind: 'room' });
+      expect(show).not.toHaveBeenCalled();
+      await act(async () => resolveThread());
+      if (scenario === 'directory alias after departure') expect(show).not.toHaveBeenCalled();
+      else expect(show).toHaveBeenCalledExactlyOnceWith('presentation');
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      act(() => renderer.unmount());
+      queryClient.clear();
+    }
+  );
+
+  it.each(['known', 'directory', 'departed', 'MindRoom'] as const)(
+    'uses the same joined space settings owner through aliases: %s',
+    async (scenario) => {
+      signIn();
+      const alias = '#space:example.org';
+      const spaceId = '!space:example.org';
+      const threadId = '$draft';
+      const source = '/home/!room%3Aexample.org?threadId=%24draft#here';
+      const draft: Descendant[] = [
+        { type: 'paragraph', children: [{ text: 'Before opening settings' }] },
+      ];
+      const space = {
+        ...defaultRoom,
+        roomId: spaceId,
+        getCanonicalAlias: () => (scenario === 'known' ? alias : null),
+        isSpaceRoom: () => true,
+      } as unknown as Room;
+      mockClientState.rooms = [defaultRoom, space];
+      let navigate!: ReturnType<typeof useNavigate>;
+      let location!: Location;
+      let close!: ReturnType<typeof useCloseRoomSettings>;
+      let open!: ReturnType<typeof useDestinationNavigator>['open'];
+      let finishLookup!: (result: { room_id: string }) => void;
+      getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
+      const DraftedRoom = () => {
+        const key = getRoomInputDraftKey(
+          clientStub.getSafeUserId(),
+          useRoom().roomId,
+          new URLSearchParams(useLocation().search).get('threadId') ?? undefined
+        );
+        const threadDraft = useAtomValue(roomIdToMsgDraftAtomFamily(key));
+        return <div data-drafted-room>{JSON.stringify(threadDraft)}</div>;
+      };
+      const Probe = () => {
+        useDestinationReturnBack();
+        navigate = useNavigate();
+        location = useLocation();
+        close = useCloseRoomSettings();
+        ({ open } = useDestinationNavigator());
+        return null;
+      };
+      const { renderer, queryClient, store } = await renderWithRoomRoute(
+        source,
+        <ScreenSizeProvider value={ScreenSize.Mobile}>
+          <HistoryStackProvider sessionId={getActiveSession()?.sessionId}>
+            <Probe />
+          </HistoryStackProvider>
+        </ScreenSizeProvider>,
+        {
+          destinations: true,
+          roomPage: <DraftedRoom />,
+          prepare: (draftStore) =>
+            draftStore.set(
+              roomIdToMsgDraftAtomFamily(
+                getRoomInputDraftKey(clientStub.getSafeUserId(), defaultRoom.roomId, threadId)
+              ),
+              draft
+            ),
+        }
+      );
+      const origin = location;
+      await act(async () =>
+        open({
+          destination:
+            scenario === 'MindRoom' ? 'room/settings/mindroom' : 'room/settings/developer-tools',
+          params: { room: alias },
+          source: { roomId: defaultRoom.roomId, threadId },
+          returnToOrigin: true,
+        })
+      );
+      if (scenario !== 'known') {
+        expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: alias });
+        expect(store.get(roomSettingsAtom)).toBeUndefined();
+        if (scenario === 'departed') await act(async () => void navigate(-1));
+        await act(async () => finishLookup({ room_id: spaceId }));
+        if (scenario === 'departed') await act(async () => void navigate(1));
+      }
+      if (scenario === 'departed' || scenario === 'MindRoom') {
+        expect(store.get(roomSettingsAtom)).toBeUndefined();
+        expect(store.get(destinationNoticeAtom)).toBe(
+          scenario === 'MindRoom' ? 'roomUnavailable' : undefined
+        );
+      } else {
+        expect(store.get(roomSettingsAtom)).toMatchObject({
+          roomId: spaceId,
+          page: RoomSettingsPage.DeveloperToolsPage,
+          request: 1,
+        });
+        expect(store.get(destinationNoticeAtom)).toBeUndefined();
+      }
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      try {
+        if (scenario === 'directory') {
+          const space = getSpacePath(spaceId);
+          expect(location.pathname).toBe(space);
+          await act(async () => close());
+          await act(async () => void runTopEdgeBackAction(SWIPE_PRIORITY.PAGE - 1));
+          expect(location).toEqual(origin);
+          expect(renderer.root.findByProps({ 'data-drafted-room': true }).children).toEqual([
+            JSON.stringify(draft),
+          ]);
+          await act(async () => void navigate(1));
+          expect(location.pathname).toBe(space);
+          expect(store.get(roomSettingsAtom)).toBeUndefined();
+        } else if (scenario === 'known') {
+          expect(location).toEqual(origin);
+        }
+      } finally {
+        act(() => renderer.unmount());
+        queryClient.clear();
+      }
+    }
+  );
 
   it('passes directory servers to getRoomSummary and joinRoom for an unjoined remote alias', async () => {
     signIn();

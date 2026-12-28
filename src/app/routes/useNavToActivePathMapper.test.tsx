@@ -7,6 +7,7 @@ import { getOutsideNeedsYouPath } from './pathSearchParam';
 import { getSpaceRoomPath, getSpaceThreadsPath } from './pathUtils';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { useNavToActivePathMapper } from './useNavToActivePathMapper';
+import { destinationVisitState } from './historyStack';
 
 let navigate: ReturnType<typeof useNavigate>;
 const saved = new Map<string, string>();
@@ -34,6 +35,32 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('remembered navigation content', () => {
+  it('keeps the ordinary Home path when presenting a thread', () => {
+    const userId = '@alice:example.org';
+    const room = '/home/!room%3Aexample.org';
+    const search = '?threadId=%24thread';
+    const savedPath = () => getStoredNavToActivePath(userId).get('home');
+    const atom = makeNavToActivePathAtom(userId);
+    let renderer: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        <MemoryRouter initialEntries={[room]}>
+          <NavToActivePathProvider value={atom}>
+            <Mapper navId="home" preserveMobileContent />
+          </NavToActivePathProvider>
+        </MemoryRouter>
+      );
+    });
+    expect(savedPath()).toEqual({ pathname: room, search: '', hash: '' });
+    act(
+      () => void navigate(`${room}${search}`, { state: destinationVisitState('room', 'in-place') })
+    );
+    expect(savedPath()).toEqual({ pathname: room, search: '', hash: '' });
+    act(() => void navigate(`${room}${search}`));
+    expect(savedPath()).toEqual({ pathname: room, search, hash: '' });
+    act(() => renderer.unmount());
+  });
+
   it.each([
     ['home', true],
     ['direct', true],

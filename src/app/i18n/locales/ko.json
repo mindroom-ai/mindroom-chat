@@ -2910,8 +2910,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "컴퓨터 보기",
-      "openMembers": "멤버 열기",
       "openCanvas": "패널 열기",
       "canvasDisabled": "이 앱에서는 대화형 패널이 꺼져 있습니다.",
       "canvasDuringCall": "대화형 패널을 열려면 통화를 종료하세요.",

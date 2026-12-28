@@ -11,7 +11,8 @@ import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../account/LogoutDialog';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { CommandPalette } from './CommandPalette';
 import { useCommandPaletteSource } from './commandPaletteItems';
-import { commandPaletteOpenAtom } from './commandPaletteState';
+import { useOpenDestination } from '../navigation/destinationContext';
+import { commandPaletteOpenAtom, commandPaletteInitialQueryAtom } from './commandPaletteState';
 import type { CommandPaletteTab } from './commandPaletteTypes';
 import { useCommandPaletteHotkey } from './useCommandPaletteHotkey';
 import { useCommandPaletteMessages } from './useCommandPaletteMessages';
@@ -60,11 +61,18 @@ const desktopFrameStyle = {
 type PaletteDialogProps = {
   mobile: boolean;
   initialTab: CommandPaletteTab;
+  initialQuery: string;
   requestClose: () => void;
   onLogout: () => void;
 };
 
-function PaletteDialog({ mobile, initialTab, requestClose, onLogout }: PaletteDialogProps) {
+function PaletteDialog({
+  mobile,
+  initialTab,
+  initialQuery,
+  requestClose,
+  onLogout,
+}: PaletteDialogProps) {
   const { t } = useTranslation();
   const source = useCommandPaletteSource({ onLogout });
   usePreventScroll();
@@ -98,6 +106,7 @@ function PaletteDialog({ mobile, initialTab, requestClose, onLogout }: PaletteDi
             useRecallNotice={useRecallNotice}
             usePeople={useCommandPalettePeople}
             initialTab={initialTab}
+            initialQuery={initialQuery}
             mobileSheet={mobile}
           />
         </Modal>
@@ -113,12 +122,20 @@ function PaletteDialog({ mobile, initialTab, requestClose, onLogout }: PaletteDi
  */
 export function CommandPaletteRenderer() {
   const [openTab, setOpenTab] = useAtom(commandPaletteOpenAtom);
+  const [initialQuery, setInitialQuery] = useAtom(commandPaletteInitialQueryAtom);
+  const openDestination = useOpenDestination();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
-  const close = useCallback(() => setOpenTab(undefined), [setOpenTab]);
+  const close = useCallback(() => {
+    setInitialQuery('');
+    setOpenTab(undefined);
+  }, [setOpenTab, setInitialQuery]);
   const setOpen = useCallback(
-    (nextOpen: boolean) => setOpenTab(nextOpen ? 'all' : undefined),
-    [setOpenTab]
+    (nextOpen: boolean) => {
+      if (nextOpen) openDestination({ destination: 'dialog/command-palette' });
+      else close();
+    },
+    [close, openDestination]
   );
   const closeLogout = useCallback(() => setLogoutOpen(false), []);
 
@@ -128,8 +145,10 @@ export function CommandPaletteRenderer() {
     <>
       {openTab !== undefined && (
         <PaletteDialog
+          key={JSON.stringify([openTab, initialQuery])}
           mobile={mobile}
           initialTab={openTab}
+          initialQuery={initialQuery}
           requestClose={close}
           onLogout={() => setLogoutOpen(true)}
         />

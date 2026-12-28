@@ -182,7 +182,14 @@ vi.mock('react-router-dom', async (importOriginal) => {
       </a>
     ),
     useNavigate: () => focusRoute.navigate,
-    useLocation: () => ({ ...focusRoute, hash: '' }),
+    useLocation: (): ReturnType<typeof router.useLocation> => ({
+      pathname: focusRoute.pathname,
+      search: focusRoute.search,
+      hash: '',
+      state: null,
+      key: 'default',
+    }),
+    useNavigationType: () => router.NavigationType.Push,
     useMatch: (pattern: string) => router.matchPath(pattern, focusRoute.pathname),
     useSearchParams: () => [new URLSearchParams(focusRoute.search)],
   };

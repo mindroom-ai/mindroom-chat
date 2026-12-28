@@ -1,3 +1,4 @@
+import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { autoDiscovery, type AutoDiscoveryInfo } from '../matrix/cs-api';
@@ -38,6 +39,7 @@ import { SkipToContent } from './SkipToContent';
 import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
 import { desktopBridge } from '../lib/nativeShell';
 import { lazyPart } from '../lib/lazyPart';
+import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
 
 const PersonalStatusHost = lazyPart(() => import('../account/status/PersonalStatusHost'));
 const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));
@@ -72,45 +74,50 @@ const useSessionDiscoveryInfo = (mx: MatrixClient): AutoDiscoveryInfo => {
 export function ClientShell({ children }: { children: ReactNode }) {
   const notificationPreferences = useRoomsNotificationPreferences();
   const discoveryInfo = useSessionDiscoveryInfo(useMatrixClient());
+  const [unsavedAnswers] = useState(createUnsavedAnswers);
 
   return (
     <AutoDiscoveryInfoProvider value={discoveryInfo}>
       <ClientInitStorageAtom>
         <RoomsNotificationPreferencesProvider value={notificationPreferences}>
-          <ClientNonUIFeatures />
-          {desktopBridge()?.meetingCapture && (
+          <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
+            <ClientNonUIFeatures />
+            {desktopBridge()?.meetingCapture && (
+              <Suspense fallback={null}>
+                <MeetingCaptureOwner />
+              </Suspense>
+            )}
             <Suspense fallback={null}>
-              <MeetingCaptureOwner />
+              <PersonalStatusHost />
             </Suspense>
-          )}
-          <Suspense fallback={null}>
-            <PersonalStatusHost />
-          </Suspense>
-          <PluginAccountSlot reportFailure={reportBoundaryError} />
-          <SkipToContent />
-          <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
-          <SettingsModalRenderer />
-          <DesktopAccessModalRenderer />
-          <IncomingPairInviteModal />
-          <RoomSettingsRenderer />
-          <CreateRoomModalRenderer />
-          <CreateSpaceModalRenderer />
-          <CommandPaletteRenderer />
-          <ShortcutRoot />
-          <UserRoomProfileRenderer />
-          <IncomingVerificationRequests />
-          <RecoveryDialogRenderer />
-          <EncryptionRecoveryPrompt />
-          <TourOffer />
-          <ContextualTipNotice />
-          <ModeratorGrantErrorNotice />
-          <ForgetRoomNotice />
-          <DictationSendErrorNotice />
-          <ThreadIgnoreUndoNotice />
-          <ThreadResolveUndoNotice />
-          <MacAppOffer />
-          <TourRenderer />
-          <CallFeatures />
+            <PluginAccountSlot reportFailure={reportBoundaryError} />
+            <SkipToContent />
+            <UnsavedAnswersContext value={unsavedAnswers}>
+              <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
+            </UnsavedAnswersContext>
+            <SettingsModalRenderer />
+            <DesktopAccessModalRenderer />
+            <IncomingPairInviteModal />
+            <RoomSettingsRenderer />
+            <CreateRoomModalRenderer />
+            <CreateSpaceModalRenderer />
+            <CommandPaletteRenderer />
+            <ShortcutRoot />
+            <UserRoomProfileRenderer />
+            <IncomingVerificationRequests />
+            <RecoveryDialogRenderer />
+            <EncryptionRecoveryPrompt />
+            <TourOffer />
+            <ContextualTipNotice />
+            <ModeratorGrantErrorNotice />
+            <ForgetRoomNotice />
+            <DictationSendErrorNotice />
+            <ThreadIgnoreUndoNotice />
+            <ThreadResolveUndoNotice />
+            <MacAppOffer />
+            <TourRenderer />
+            <CallFeatures />
+          </DestinationNavigatorProvider>
         </RoomsNotificationPreferencesProvider>
       </ClientInitStorageAtom>
     </AutoDiscoveryInfoProvider>

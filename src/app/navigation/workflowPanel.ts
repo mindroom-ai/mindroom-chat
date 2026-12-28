@@ -2,7 +2,12 @@ import { useCallback } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
 
 type Store = ReturnType<typeof useStore>;
-export type WorkflowRunPanelState = { roomId: string; run: string; threadId?: string | null };
+export type WorkflowRunPanelState = {
+  roomId: string;
+  run: string;
+  threadId?: string | null;
+  arbitrated?: true;
+};
 
 /** Open workflow graph panel; every opening sets a new object so room subscriptions fire. */
 export const workflowRunPanelAtom = atom<WorkflowRunPanelState | undefined>(undefined);
@@ -11,9 +16,15 @@ export const openWorkflowRunPanel = (
   store: Store,
   roomId: string,
   run: string,
-  threadId?: string | null
+  threadId?: string | null,
+  arbitration?: 'already-arbitrated'
 ): void =>
-  store.set(workflowRunPanelAtom, { roomId, run, ...(threadId === undefined ? {} : { threadId }) });
+  store.set(workflowRunPanelAtom, {
+    roomId,
+    run,
+    ...(threadId === undefined ? {} : { threadId }),
+    ...(arbitration === 'already-arbitrated' && { arbitrated: true as const }),
+  });
 
 export const closeWorkflowRunPanel = (store: Store, roomId: string): void => {
   if (store.get(workflowRunPanelAtom)?.roomId === roomId)

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -9,7 +10,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { userRoomProfileAtom } from '../navigation/userRoomProfile';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { TriggerWakeMarker } from './TriggerWakeMarker';
 
@@ -282,21 +283,23 @@ describe('TriggerWakeMarker', () => {
 
     render(
       <JotaiProvider store={store}>
-        <MatrixClientProvider value={client}>
-          <MemoryRouter initialEntries={['/home']}>
-            <LocationProbe />
-            <TriggerWakeMarker
-              roomId={ROOM_ID}
-              wake={reactiveWake({
-                prompt:
-                  'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs). ' +
+        <DestinationTestProvider>
+          <MatrixClientProvider value={client}>
+            <MemoryRouter initialEntries={['/home']}>
+              <LocationProbe />
+              <TriggerWakeMarker
+                roomId={ROOM_ID}
+                wake={reactiveWake({
+                  prompt:
+                    'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs). ' +
+                    rawBody,
                   rawBody,
-                rawBody,
-                eventJson: JSON.stringify({ reference: pair }),
-              })}
-            />
-          </MemoryRouter>
-        </MatrixClientProvider>
+                  eventJson: JSON.stringify({ reference: pair }),
+                })}
+              />
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
 
@@ -352,9 +355,11 @@ describe('TriggerWakeMarker', () => {
     const store = createStore();
     render(
       <JotaiProvider store={store}>
-        <RoomProvider value={{ roomId: '!ops:example.org' } as Room}>
-          <TriggerWakeMarker roomId="!ops:example.org" wake={reactiveWake()} />
-        </RoomProvider>
+        <DestinationTestProvider>
+          <RoomProvider value={{ roomId: '!ops:example.org' } as Room}>
+            <TriggerWakeMarker roomId="!ops:example.org" wake={reactiveWake()} />
+          </RoomProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
 

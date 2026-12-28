@@ -1,4 +1,4 @@
-import type { TOptions } from 'i18next';
+import type { i18n as I18n, TOptions } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { LocaleTree } from '../i18n/englishResources';
 import i18n, { registerNamespace, type NamespaceLoader } from '../i18n/i18n';
@@ -23,6 +23,17 @@ export type PluginT = (
 
 /** The i18n namespace of a plugin's strings. */
 export const pluginNamespace = (pluginId: string): string => `plugin.${pluginId}`;
+
+/** A plugin label is literal unless it names a string in the plugin's own namespace. */
+export function pluginLabelResolver(pluginId: string, instance: I18n, t: unknown) {
+  const translate = t as (key: string, options: never) => unknown;
+  const options = { ns: pluginNamespace(pluginId), nsSeparator: false, returnObjects: true } as never;
+  return (key: string): string => {
+    // Look up the key first, so a literal label is never evaluated as an i18next template.
+    const text = instance.exists(key, options) && translate(key, options);
+    return typeof text === 'string' ? text : key;
+  };
+}
 
 /** Registers a plugin's strings as the namespace `plugin.<id>`; none without an `en` record. */
 export const registerPluginTranslations = (pluginId: string, translations: unknown): void => {

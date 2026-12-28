@@ -18,7 +18,7 @@ import { threadForkContent } from '../../event-store/threads/threadFork';
 import { isRecord } from '../../lib/isRecord';
 import { markClientClosed, markClientDeactivated } from '../../matrix/client/closeClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
-import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../../routes/nativeAppOrigin';
 import { deferred } from '../open/test-utils/deferred';
 import { observeNewForkLinks } from './observeNewForkLinks';
 import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
