@@ -311,11 +311,13 @@ export const forgetRedactedThreadSummaries = (
 type UseThreadSummaryStateOptions = {
   roomId: string;
   sessionId?: string;
+  loadFromCache?: boolean;
 };
 
 export const useThreadSummaryStateMap = ({
   roomId,
   sessionId,
+  loadFromCache = true,
 }: UseThreadSummaryStateOptions): Map<string, ThreadSummaryInfo> => {
   const subscribe = useCallback(
     (listener: ThreadSummaryListener) => subscribeToThreadSummaryState(sessionId, roomId, listener),
@@ -329,9 +331,9 @@ export const useThreadSummaryStateMap = ({
   const summaryMap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   useEffect(() => {
-    if (!sessionId) return;
-    ensureThreadSummaryStateLoaded(sessionId, roomId).catch(() => {});
-  }, [roomId, sessionId]);
+    if (sessionId && loadFromCache)
+      ensureThreadSummaryStateLoaded(sessionId, roomId).catch(() => {});
+  }, [roomId, sessionId, loadFromCache]);
 
   return summaryMap;
 };

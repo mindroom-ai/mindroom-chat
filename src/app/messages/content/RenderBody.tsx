@@ -13,7 +13,10 @@ import { cloneDomNodes, getReplySlot } from '../agent-run/replyDomNodes';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { InlineMediaContext, type InlineMediaContextValue } from '../html/InlineImage';
-import { renderTextWithLatex } from '../html/react-custom-html-parser';
+import {
+  renderTextWithLatex,
+  type MessageHtmlParserOptions,
+} from '../html/react-custom-html-parser';
 import {
   HtmlReactParserOptionsSource,
   resolveHtmlReactParserOptions,
@@ -188,14 +191,24 @@ export const RenderBody = memo(function RenderBody({
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;
+    const options: MessageHtmlParserOptions = resolveHtmlReactParserOptions(htmlReactParserOptions);
     return renderTextWithLatex(body, {
       linkify: true,
       linkifyOpts,
+      matrixReferences: options.matrixReferences,
       highlightRegex,
       roomMention: highlightRoomMention,
       noninteractive,
     });
-  }, [body, customContent, highlightRegex, linkifyOpts, highlightRoomMention, noninteractive]);
+  }, [
+    body,
+    customContent,
+    highlightRegex,
+    linkifyOpts,
+    htmlReactParserOptions,
+    highlightRoomMention,
+    noninteractive,
+  ]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;

@@ -119,7 +119,7 @@ export function useFindViewport({
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['data-expanded', 'style'],
+      attributeFilter: ['data-expanded', 'data-find-source', 'style'],
     });
     invalidateRanges.current = invalidate;
     schedule();
