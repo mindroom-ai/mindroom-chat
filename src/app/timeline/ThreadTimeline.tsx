@@ -1156,10 +1156,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     room,
     threadId,
     thread: threadState.thread,
-    viewerId,
-    enabled: !forkAt && !isLocalEchoEventId(threadId),
+    viewerId: forkAt || isLocalEchoEventId(threadId) ? undefined : viewerId,
     hasTail:
-      timelineAtLiveEnd &&
+      threadTailLoaded &&
+      !threadState.canPaginateThreadFront &&
       (!history.cacheCoverage?.hasSyncGap || history.backwardBoundaryConfirmed),
     hasOlder: showThreadLoadOlder || (history.loadError && !history.backwardBoundaryConfirmed),
     ownEvents: ownThreadEvents,
@@ -1208,7 +1208,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       heldFraming,
       hiddenCanvasIds,
       threadLoadOlderAt,
-      threadUnreadId,
       getRowContent,
       displayOnlyEvent,
       forkPrefixEventIds,
@@ -1235,6 +1234,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
+      threadUnreadId,
       continuesAfterMetadata,
       turnFolds: turnFolds.view,
       silentRuns,

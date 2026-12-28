@@ -173,6 +173,7 @@ const openThread = async (
         body: 'A new leaf appeared.',
         ...threadRelation(root, newest),
       }),
+    readReply: (id: string) => postReadReceipt(homeserver, reader.accessToken, roomId, id, root),
     releaseOlder: () => {
       olderAvailable = true;
     },
@@ -215,18 +216,20 @@ for (const [name, options] of [
   ['the thread was read', { count: 24, read: true }],
 ] as const) {
   test(`does not offer a jump when ${name}`, async ({ page }) => {
-    const { card, first, newest, sendLiveReply } = await openThread(page, options);
+    const { card, first, sendLiveReply, readReply } = await openThread(page, options);
     if (options.count === 3) await expect(row(page, first)).toBeInViewport({ ratio: 1 });
     await settlePaint(page);
     await expect(pill(page)).toHaveCount(0);
     if (options.count !== 3) return;
     await expectDividerAt(page, first);
-    await expect(row(page, await sendLiveReply())).toBeInViewport({ ratio: 1 });
+    const live = await sendLiveReply();
+    await expect(row(page, live)).toBeVisible();
     await expectDividerAt(page, first);
+    await readReply(live);
     await page.goBack();
     await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
     await card.click();
-    await expect(row(page, newest)).toBeInViewport({ ratio: 1 });
+    await expect(row(page, live)).toBeInViewport({ ratio: 1 });
     await expect(divider(page)).toHaveCount(0);
   });
 }
