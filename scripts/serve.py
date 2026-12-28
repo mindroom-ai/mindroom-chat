@@ -4,6 +4,7 @@ import http.server
 import os
 import socketserver
 import sys
+from http import HTTPStatus
 from urllib.parse import urlsplit, urlunsplit
 
 from frame_headers import with_framing_headers
@@ -53,6 +54,12 @@ INDEX_HTML = (
 class SPAHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
+
+    def log_request(self, code="-", size="-"):
+        if isinstance(code, HTTPStatus):
+            code = code.value
+        # Do not log sign-in tokens or other query parameters.
+        self.log_message('"%s" %s %s', self.requestline.partition("?")[0], code, size)
 
     def _resolve_path(self):
         parsed = urlsplit(self.path)
