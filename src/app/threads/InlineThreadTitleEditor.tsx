@@ -27,6 +27,7 @@ export type ThreadTitleEditStart = {
 type TitleEdit = {
   roomId: string;
   rootId: string;
+  initialTitle: string;
   draft: string;
   saving: boolean;
   /** Set once a too long title was sent, so its length shows. */
@@ -104,7 +105,14 @@ export function InlineThreadTitleEditor({
         {children({
           hint: t('thread.renameHint'),
           onDoubleClick: () =>
-            update({ roomId: room.roomId, rootId, draft: text, saving: false, tooLong: false }),
+            update({
+              roomId: room.roomId,
+              rootId,
+              initialTitle: normalizeSummaryText(text),
+              draft: text,
+              saving: false,
+              tooLong: false,
+            }),
         })}
       </>
     );
@@ -114,7 +122,7 @@ export function InlineThreadTitleEditor({
     const current = editRef.current;
     if (!current || current.saving) return;
     const title = normalizeSummaryText(current.draft);
-    if (!title || title === normalizeSummaryText(text)) {
+    if (!title || title === current.initialTitle || title === normalizeSummaryText(text)) {
       update(undefined);
       return;
     }

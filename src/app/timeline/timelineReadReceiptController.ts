@@ -23,7 +23,7 @@ import {
   markThreadAsRead,
 } from '../notifications/readReceipts';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
-import { getEventTimeline } from '../event-store/timeline/timelinePagination';
+import { getEventTimeline, getRoomUnreadInfo } from '../event-store/timeline/timelinePagination';
 import { getFirstLinkedTimeline } from '../event-store/timeline/linkedTimelines';
 import {
   getEventElementById,
@@ -344,6 +344,11 @@ export const useTimelineReadReceiptController = (
         !markerReachesLiveTimeline(room, readUptoEventId ?? marker.readUptoEventId)
       )
         return;
+      // The divider stays after reading. Only jump if it still marks the unread boundary.
+      if (getRoomUnreadInfo(room)?.readUptoEventId !== marker.readUptoEventId) {
+        readRoomOnNextFrame(context, readUptoEventId, stillReading);
+        return;
+      }
       // Read the main timeline at the live edge, before the jump moves the newest rows out of view.
       void markMainTimelineAsRead(mx, room.roomId, hideActivity);
       void context.handleOpenEvent(marker.readUptoEventId, false, (accepted) => {
