@@ -19,6 +19,7 @@ const event = ({
   wireContent?: Record<string, unknown>;
 }) =>
   ({
+    getType: () => 'm.room.message',
     getContent: () => content,
     isRedacted: () => false,
     getSender: () => sender,
@@ -96,6 +97,45 @@ describe('buildRoomTimelineReplyDraft', () => {
     ).toMatchObject({
       body: 'Interactive panel: Pick a time. Open it in MindRoom Chat to respond.',
       previewText: 'Pick a time',
+    });
+  });
+
+  it('previews a marked approval by status and tool, but keeps the full quote', () => {
+    const body = 'Approval required for check_status. React with ✅ to approve.';
+    const formattedBody =
+      '<p>Approval required for <code>check_status</code>. React with ✅ to approve.</p>';
+    const content = {
+      msgtype: 'm.notice',
+      'io.mindroom.tool_approval': true,
+      approval_id: 'status-check',
+      tool_name: 'check_status',
+      agent_name: 'helper',
+      arguments: {},
+      status: 'pending',
+      requested_at: '2026-09-12T12:00:00Z',
+      expires_at: '2026-09-12T12:30:00Z',
+      body,
+      formatted_body: formattedBody,
+    };
+    const room = roomWithEvent(event({ content }));
+    const draft = () => buildRoomTimelineReplyDraft(room, '$card', false)?.draft;
+    expect(draft()).toMatchObject({
+      body,
+      formattedBody,
+      previewText: '🔒 Approval required: check_status',
+    });
+
+    const approved = {
+      ...content,
+      status: 'approved',
+      body: 'Approved.',
+      formatted_body: '<p>Approved.</p>',
+    };
+    vi.mocked(getEditedEvent).mockReturnValue(event({ content: { 'm.new_content': approved } }));
+    expect(draft()).toMatchObject({
+      body: approved.body,
+      formattedBody: approved.formatted_body,
+      previewText: 'Approved: check_status',
     });
   });
 

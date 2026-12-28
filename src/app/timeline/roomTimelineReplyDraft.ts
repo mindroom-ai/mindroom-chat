@@ -3,6 +3,8 @@ import type { IEventRelation, Room } from 'matrix-js-sdk';
 import { getQuotedContent } from '../matrix/quotedContent';
 import type { IReplyDraft } from '../composer/roomInputDrafts';
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
+import { isToolApprovalEvent } from '../matrix/protocol/toolApproval';
+import { getThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { isPollStartEventType, parsePollStartContent } from '../event-store/polls/pollProtocol';
 
 /** The composer's reply draft for a timeline message, and the thread that reply belongs to. */
@@ -47,8 +49,10 @@ export const buildRoomTimelineReplyDraft = (
     formattedBody: content.formatted_body,
     relation,
   };
-  // A canvas notice's body is the fallback for other clients; the reply bar names the canvas.
-  const canvasTitle = readCanvasNoticeTitle(content);
-  if (canvasTitle) draft.previewText = canvasTitle;
+  // Keep the full quote but show approvals and canvases by their short previews in the bar.
+  const previewText = isToolApprovalEvent(message)
+    ? getThreadMessagePreviewText(content)
+    : readCanvasNoticeTitle(content);
+  if (previewText) draft.previewText = previewText;
   return { draft, threadRootId };
 };

@@ -120,16 +120,12 @@ function PinnedContent({
     );
   }
   if (isToolApprovalEvent(shown)) {
-    return (
-      <>
-        {renderPinnedToolApprovalEvent(shown, {
-          ...options,
-          displayName,
-          eventId,
-          editedEvent: edit,
-        })}
-      </>
-    );
+    return renderPinnedToolApprovalEvent(shown, {
+      ...options,
+      displayName,
+      eventId,
+      editedEvent: edit,
+    });
   }
 
   return (

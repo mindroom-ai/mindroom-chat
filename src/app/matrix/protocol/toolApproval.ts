@@ -59,14 +59,11 @@ export const isToolApprovalContent = (
 };
 
 /** Read decrypted content, but classify the original rather than an applied edit of it. */
-export const isToolApprovalEvent = (event: MatrixEvent): boolean => {
-  const type = event.getType();
-  return (
-    type === MINDROOM_TOOL_APPROVAL_EVENT ||
-    (type === 'm.room.message' &&
-      isToolApprovalContent(type, event.getOriginalContent?.() ?? event.getContent?.() ?? {}))
+export const isToolApprovalEvent = (event: MatrixEvent): boolean =>
+  isToolApprovalContent(
+    event.getType(),
+    event.getOriginalContent?.() ?? event.getContent?.() ?? {}
   );
-};
 
 export type ToolApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
 export type ToolApprovalDuration = 300 | 600 | 1800;

@@ -118,7 +118,6 @@ public struct ThreadSnapshot: Equatable, Sendable {
         }
         messages.sort { $0.timestamp < $1.timestamp }
         let latestEdits = shownEdits(of: [root] + messages, among: edits)
-        let cardEdits = edits.filter(ApprovalCard.isApprovalEvent)
         let edit = { (event: JSON) in latestEdits[event.eventId ?? ""] }
         // An edit replaces the whole content, what kind of message it is included (one that names no kind keeps it).
         let isAudio = { (event: JSON) in
@@ -235,7 +234,7 @@ public struct ThreadSnapshot: Equatable, Sendable {
         }
         let reply = conversation.last { ($0["sender"] as? String) != ownUserId && isPreviewMessage($0) }.map(message)
         let cards = conversation.compactMap { ApprovalCard.parse($0, viewer: ownUserId, trust: trust) }
-            .map { $0.applying(edits: cardEdits, now: .distantPast) }
+            .map { $0.applying(edits: edits, now: .distantPast) }
         // As the web client: only the newest agent reply asks (not an internal relay of a message), until
         // the person writes or reacts, for 7 days, and only when it answers this person.
         var openQuestion: Question?

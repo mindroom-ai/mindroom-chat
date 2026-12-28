@@ -76,7 +76,7 @@ export const enqueueThreadApprovalBackfill = (
               return false;
             return (
               (isToolApprovalEvent(event) && (!origin || event.getType() === origin.getType())) ||
-              (!onePage && isUndecryptedApprovalCandidate(event))
+              isUndecryptedApprovalCandidate(event)
             );
           });
           collected.push(...relevant);
