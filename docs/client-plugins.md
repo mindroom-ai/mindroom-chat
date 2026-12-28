@@ -560,7 +560,7 @@ Destination links cannot pass plugin request data.
 ### The frame
 
 Like the computer, a canvas and the call, it has the room's frame (`src/app/ui/panels/PanelFrame.tsx`, drawn by `ResizablePanel`), with no code of its own: beside the conversation or across the room, Fill and Fold sit at the end of the panel's header beside Close; folded, a 40 px tab with its `label` stays at the room's edge beside the conversation at full width until the tab brings it back.
-While the room's page is mounted, each conversation keeps its side panel's layout while the panel stays open.
+The layout stays with the open conversation panel for the session.
 A panel opens beside the conversation, and asking for it again while it fills the room leaves it filled.
 A new canvas opens beside the conversation, or fills the room when opened from the Canvases page.
 Filling the room, or covering the conversation on a phone, a panel keeps the conversation under it as it was (its draft, a voice message being recorded, the reader's place), out of reach and out of sight as under a conversation cover (below): it takes no focus, sends no read receipt or typing notice, a message that arrives notifies as for a room not on screen, the composer's popovers (emoji board, autocomplete, model picker, menu) close, and neither an edge swipe nor the room's shortcuts for Members and resolving the thread act on it.
@@ -607,8 +607,7 @@ A local close or opening a panel that does not remember clears the saved choice,
 For a remembered panel, `open(request)` serializes the request synchronously and throws to the caller before changing the panel if the request cannot be serialized.
 The app stores at most the 200 most recent entries for each account as JSON pairs of conversation keys and `{ id, request }`, under `mindroom.plugin:<encoded user ID>/:side-panel/conversations` (`src/app/navigation/rememberedPanels.ts`).
 A key is the room ID, a newline, and the thread ID or an empty string for the room timeline.
-An unresolved thread uses the routed ID until the root is known, then moves any saved choice under that ID over the root’s own choice unless only the root has an in-memory record, including a closed panel, in which case the routed choice is dropped.
-Each conversation reads its saved choice as it shows or resolves, not on ordinary rerenders, and uses it only when neither ID has an in-memory record, preferring the routed ID over the root ID.
+See [conversation panel precedence](architecture.md#conversation-panels) for how the app resolves a routed ID to a thread root and when it reads the saved choice.
 Old room-only keys are not read, and the list is deleted with the account's plugin storage.
 Pass only data JSON can hold and only what the panel needs to open again, never secrets or message text.
 

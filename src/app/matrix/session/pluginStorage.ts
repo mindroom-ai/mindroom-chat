@@ -9,7 +9,7 @@ import {
 import { useMatrixClient } from '../hooks/useMatrixClient';
 import { listSessions, readSnapshot } from './sessions';
 
-/** Strings a plugin keeps by key for the signed-in account, in this browser's localStorage. */
+/** Strings a plugin keeps by key for an account, in this browser's localStorage. */
 export type PluginStorage = {
   getItem: (key: string) => string | null;
   /**
@@ -33,10 +33,6 @@ const deleteKeys = (doomed: (key: string) => boolean): void => {
     .forEach((key) => removeStorageItemSafe(storage, key));
 };
 
-/**
- * The storage of plugin `pluginId` for the signed-in account. The app deletes it with the rest of
- * the account's local data ({@link deletePluginStorageOfAccount}).
- */
 export const pluginStorageFor = (userId: string, pluginId: string): PluginStorage => {
   const prefix = `${accountPrefix(userId)}${pluginId}/`;
   return {
@@ -49,6 +45,10 @@ export const pluginStorageFor = (userId: string, pluginId: string): PluginStorag
   };
 };
 
+/**
+ * The storage of plugin `pluginId` for the signed-in account. The app deletes it with the rest of
+ * the account's local data ({@link deletePluginStorageOfAccount}).
+ */
 export const usePluginStorage = (pluginId: string): PluginStorage => {
   const userId = useMatrixClient().getSafeUserId();
   return useMemo(() => pluginStorageFor(userId, pluginId), [pluginId, userId]);

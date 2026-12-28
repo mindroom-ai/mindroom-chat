@@ -17,10 +17,10 @@
 // Its leaf-icon toggle shows in the desktop header row when space permits, otherwise in More.
 // The panel also shows the greeting a card asked it to show: in a room, each greeting has
 // "Show in panel", and "Close panel" while the panel shows. A greeting that begins a thread opens
-// the panel beside that thread as the thread shows. The panel stays open in its room across reloads
+// the panel beside that thread as it shows. The panel stays open in its conversation across reloads
 // (`remember`), so a card hands it only the greeting's event ID, and it reads the greeting itself.
-// Its name is a key of its strings ("Beispielbereich" in German). It may take the members list's
-// place (`opensOverMembers`): as it opens again in its room, and beside a thread.
+// Its name is a key of its strings ("Beispielbereich" in German). When opening via `openBesideThread`,
+// `opensOverMembers` lets it take the members list's place.
 // A second side panel, "Example card", toggled from the room menu, draws its own frame: a plain
 // card, 320 px wide beside the conversation and as wide as the room when it fills it or on a phone,
 // with "Fill example card" ("Shrink example card" while it fills the room) and "Hide example card",

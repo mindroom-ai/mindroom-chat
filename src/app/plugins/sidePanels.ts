@@ -14,8 +14,8 @@ import type { RegisteredPlugin } from './registry';
 const PANEL_PLACEMENTS: readonly unknown[] = [...PLACEMENTS, 'row', 'none'];
 
 /**
- * A panel a plugin adds beside a room. It is one of the room's side panels: one shows at a time,
- * and opening one closes the others (src/app/ui/panels/roomPanels.ts).
+ * A panel a plugin adds beside a conversation. It belongs to that thread or room timeline and
+ * follows the room's rule for which side panel shows (src/app/ui/panels/roomPanels.ts).
  */
 export type SidePanel = {
   /** Opt in to destination links for panels with no header placement. */

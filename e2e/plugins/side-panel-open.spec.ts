@@ -25,19 +25,19 @@ import {
 import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 import { showRoom } from '../helpers/sidePanels';
 import { serveBuild } from '../helpers/staticBuildServer';
+import { threadCard } from '../helpers/threadCardMenu';
 
 // A production build with the example client plugin (src/app/plugins/__fixtures__/example-plugin),
 // served as a deployment serves it, against the disposable homeserver. Each greeting card of the
 // plugin opens the plugin's side panel from the plugin's code with the greeting's event ID as its
 // request, and the panel reads the greeting and shows it; a second card's request replaces the
 // first. Folded to its tab, the panel unfolds from its toggle in the room header with its request.
-// The panel remembers it is open: a reload and a switch to another room and back keep it open in
-// its room, with its request, which the browser keeps without the greeting's text, and only there.
-// Another account in the same browser never sees it, and signing out deletes it. It may take the
-// members list's place (`opensOverMembers`): back in its room after the members opened elsewhere, it
-// opens again ahead of Members on desktop and on a phone. Its name
-// is a key of the plugin's strings, "Beispielbereich" in German: the toggle, the panel and its Close
-// follow the language picked in Settings, wide and on a phone, without a reload.
+// The panel remembers which conversation opened it and its request, without the greeting's text.
+// It returns there after a reload or navigation, but not in another thread or the room timeline.
+// Another account in the same browser never sees it, and signing out deletes it. Returning panels
+// show ahead of Members without closing them; `opensOverMembers` only affects `openBesideThread`.
+// Its name is a key of the plugin's strings, "Beispielbereich" in German: the toggle, the panel and
+// its Close follow the language picked in Settings, wide and on a phone, without a reload.
 // Set PLUGIN_SHOTS=<directory> to save screenshots.
 const PLUGIN = resolve('src/app/plugins/__fixtures__/example-plugin');
 const PASSWORD = 'plugin-panel-password';
@@ -259,11 +259,11 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     await expect(page.getByRole('link', { name: ROOM })).toHaveAccessibleName(`${ROOM} 1`);
     await showRoom(page, ROOM);
     await expect(panel(page)).toHaveCount(0);
-    await page.locator(`[data-thread-root-id="${plainRoot}"]`).first().click();
+    await threadCard(page, plainRoot).first().click();
     await expect(page).toHaveURL(new RegExp(encodeURIComponent(plainRoot)));
     await expect(panel(page)).toHaveCount(0);
     await showRoom(page, ROOM);
-    await page.locator(`[data-thread-root-id="${firstRoot}"]`).first().click();
+    await threadCard(page, firstRoot).first().click();
     await expect(panel(page)).toContainText('Greeting: Good evening');
     await shot(page, 'back-in-its-room');
     // Closed there, it stays closed after a reload.
@@ -322,7 +322,7 @@ test('a link in the panel opens the same request in the linked thread, without m
     await expect(panel(page)).toContainText(`Greeting: ${text}`);
     await showRoom(page, ROOM);
     await expect(panel(page)).toHaveCount(0);
-    await page.locator(`[data-thread-root-id="${firstRoot}"]`).first().click();
+    await threadCard(page, firstRoot).first().click();
     await expect(panel(page)).toContainText(`Greeting: ${text}`);
   }));
 
