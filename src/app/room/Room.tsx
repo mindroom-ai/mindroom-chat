@@ -243,7 +243,7 @@ type PanelEntry = RoomPanel & {
   /** Draws its frame itself (a plugin's `frame: 'own'`): it has its layout on phones too. */
   ownFrame?: boolean;
   render: () => ReactNode;
-  /** Opens it in its own state, for the header's toggle; panels opened otherwise have none. */
+  /** Opens it by the room's panel rule, for the header toggle or a destination. */
   show?: (mode?: PanelMode) => void;
   /** Dismisses the visible panel when that differs from local arbitration. */
   dismiss?: () => void;
@@ -687,7 +687,7 @@ function RoomContent() {
       destination: { id: 'room/panel/subagents' },
       open: subagents.open,
       close: subagents.close,
-      // A sub-agent job writes the same store directly and arbitrates through the listener below.
+      // The atom subscription below handles every opening.
       show: subagents.show,
       label: t('mindroomUi.subagents.title'),
       covers: mobile,
@@ -794,9 +794,10 @@ function RoomContent() {
       open: pluginPanel?.id === panel.id,
       close: (mode) => closePluginPanel(panel.id, mode),
       dismiss: dismissPluginPanel,
-      // Arbitration closes the other plugin entries through the same hook before showing this one.
-      show: (mode) =>
-        showPluginPanel(panel, pluginPanel?.id === panel.id ? pluginPanel.request : undefined, mode),
+      show: (mode) => {
+        const panelRequest = pluginPanel?.id === panel.id ? pluginPanel.request : undefined;
+        request(panel.id, () => showPluginPanel(panel, panelRequest, mode), mode);
+      },
       label: panel.label,
       covers: mobile,
       ownFrame: panel.frame === 'own',
@@ -835,7 +836,7 @@ function RoomContent() {
       destination: { id: 'room/panel/members' },
       open: membersShown,
       close: (mode) => setMembers(false, mode),
-      show: (mode) => setMembers(true, mode),
+      show: (mode) => request('members', () => setMembers(true, mode), mode),
       yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
       covers: false,
       render: () => (
@@ -932,8 +933,7 @@ function RoomContent() {
       : undefined;
   const secondSurface = shown?.id === 'thread';
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
-  // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
-  // buttons do, even if the panel is already open but folded.
+  // The return shortcut also unfolds a call that is already open.
   useEffect(() => {
     const takeRequest = () => {
       if (store.get(callPanelRequestAtom)?.roomId !== roomId) return;
@@ -952,9 +952,10 @@ function RoomContent() {
       }),
     [request, roomId, store]
   );
-  // A sub-agent job of another conversation (the room's jobs bar lists every thread's) shows that
-  // conversation, so the panel lists its run.
-  const subagentsShown = useLatestRef({ threadId, classic: viewMode === 'classic' });
+  // Every opening of these two panels, by a button, a link or a job, sets its atom and is handled
+  // here, so this subscribes before useRoomDestinations opens a waiting destination. A job of another
+  // conversation (the room's jobs bar lists every thread's) shows that one, so the panel lists its run.
+  const shownConversation = useLatestRef({ threadId, classic: viewMode === 'classic' });
   useEffect(() => {
     const bind = (
       panelAtom: typeof subagentsPanelAtom | typeof workflowRunPanelAtom,
@@ -962,10 +963,10 @@ function RoomContent() {
     ) =>
       store.sub(panelAtom, () => {
         const opened = store.get(panelAtom);
-        if (opened?.roomId !== roomId || opened.arbitrated) return;
-        request(panelId, () => undefined);
-        const shown = subagentsShown.current;
-        const target = conversationToShow(opened.threadId, shown.threadId, shown.classic);
+        if (opened?.roomId !== roomId) return;
+        request(panelId, () => undefined, opened.mode);
+        const { threadId, classic } = shownConversation.current;
+        const target = conversationToShow(opened.threadId, threadId, classic);
         if (target === null) navigateRoom(roomId);
         else if (target !== undefined) navigateRoomThread(roomId, target);
       });
@@ -975,7 +976,7 @@ function RoomContent() {
       unsubSub();
       unsubWf();
     };
-  }, [navigateRoom, navigateRoomThread, request, roomId, store, subagentsShown]);
+  }, [navigateRoom, navigateRoomThread, request, roomId, shownConversation, store]);
   const folded = layout === 'folded';
   // What a plugin's code may do with its panels here (useRoomSidePanel). It may call long after it
   // got these, once a save ends, say: they act on the room and the panel shown then, and not at all
@@ -1178,14 +1179,11 @@ function RoomContent() {
     if (computer.open) toggleComputer();
     else request('computer', toggleComputer);
   }, [computer.open, request, toggleComputer]);
-  /**
-   * The header's toggle of a panel it opens by itself, the members or a plugin's: folded, the
-   * panel unfolds as its tab unfolds it, with what it shows.
-   */
+  // The header toggle unfolds a folded panel without changing what it shows.
   const onPanelToggle = (id: string) => {
     const panel = panels.find((candidate) => candidate.id === id);
     if (!panel?.show) return;
-    if (shown?.id !== id) request(id, panel.show);
+    if (shown?.id !== id) panel.show();
     else if (folded) setLayout(id, 'beside');
     else (panel.dismiss ?? panel.close)();
   };

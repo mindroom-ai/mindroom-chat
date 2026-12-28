@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
+import type { PanelMode } from '../ui/panels/roomPanels';
 
 type Store = ReturnType<typeof useStore>;
 
@@ -10,7 +11,7 @@ type Store = ReturnType<typeof useStore>;
  * shows (folded, it unfolds).
  */
 export const subagentsPanelAtom = atom<
-  { roomId: string; threadId?: string | null; run?: string; arbitrated?: true } | undefined
+  { roomId: string; threadId?: string | null; run?: string; mode?: PanelMode } | undefined
 >(undefined);
 
 /**
@@ -23,12 +24,14 @@ export const openSubagentsPanel = (
   store: Store,
   roomId: string,
   threadId?: string | null,
-  run?: string
+  run?: string,
+  mode?: PanelMode
 ): void =>
   store.set(subagentsPanelAtom, {
     roomId,
     ...(threadId === undefined ? {} : { threadId }),
     ...(run === undefined ? {} : { run }),
+    ...(mode === undefined ? {} : { mode }),
   });
 
 /**
@@ -53,7 +56,7 @@ export const useSubagentsPanel = (roomId: string) => {
   const store = useStore();
   const open = useAtomValue(subagentsPanelAtom)?.roomId === roomId;
   const show = useCallback(
-    () => store.set(subagentsPanelAtom, { roomId, arbitrated: true }),
+    (mode?: PanelMode) => openSubagentsPanel(store, roomId, undefined, undefined, mode),
     [roomId, store]
   );
   const close = useCallback(() => closeSubagentsPanel(store, roomId), [roomId, store]);
