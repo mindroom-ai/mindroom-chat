@@ -1052,7 +1052,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
   useThreadReadingPlace(threadReadingMemory, scrollElement, restoring, atLiveEndRef);
   const itemCount = threadEvents.length + threadLeadingOffset;
-  const threadHiddenIds = useMemo(() => {
+  const [threadHiddenIds, nonTurnHiddenIds] = useMemo(() => {
     const extra = [
       voiceTranscripts.hiddenEventIds,
       attachmentSends.hiddenEventIds,
@@ -1066,17 +1066,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       pluginHiddenThreadIds,
       workflowRunShelves.hiddenEventIds,
       groupedTailIds ?? EMPTY_IDS,
-      turnFolds.view.hiddenIds,
     ];
-    if (secretRequestTimeline.hiddenEventIds.size === 0 && extra.every((s) => s.size === 0)) {
-      return approvalTimeline.hiddenEventIds;
+    let ids = approvalTimeline.hiddenEventIds;
+    if (secretRequestTimeline.hiddenEventIds.size || extra.some((set) => set.size)) {
+      const combined = new Set(ids);
+      secretRequestTimeline.hiddenEventIds.forEach((id) => {
+        if (!turnFolds.view.breaks.has(id)) combined.add(id);
+      });
+      extra.forEach((set) => set.forEach((id) => combined.add(id)));
+      ids = combined;
     }
-    const ids = new Set(approvalTimeline.hiddenEventIds);
-    secretRequestTimeline.hiddenEventIds.forEach((id) => {
-      if (!turnFolds.view.breaks.has(id)) ids.add(id);
-    });
-    extra.forEach((set) => set.forEach((id) => ids.add(id)));
-    return ids;
+    const folded = turnFolds.view.hiddenIds;
+    return [folded.size ? new Set([...ids, ...folded]) : ids, ids] as const;
   }, [
     approvalTimeline.hiddenEventIds,
     secretRequestTimeline.hiddenEventIds,
@@ -1142,14 +1143,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [threadHiddenIds, hiddenCanvasIds]
   );
 
-  const isOpeningRowHidden = useCallback(
+  const isClosedTurnRow = useCallback(
+    (id: string) => closedBreakKeys.has(id) || turnFolds.view.hiddenIds.has(id),
+    [closedBreakKeys, turnFolds.view.hiddenIds]
+  );
+  const isOpeningRowHiddenApartFromTurn = useCallback(
     (event: MatrixEvent, id = event.getId() ?? '') =>
-      rowHiddenIds.has(id) ||
-      closedBreakKeys.has(id) ||
+      nonTurnHiddenIds.has(id) ||
+      hiddenCanvasIds.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
       isHiddenBeforeTurnFolds(event) ||
       isTurnQuietMarker(event),
-    [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+    [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+  );
+  const isOpeningRowHidden = useCallback(
+    (event: MatrixEvent) =>
+      isClosedTurnRow(event.getId() ?? '') || isOpeningRowHiddenApartFromTurn(event),
+    [isClosedTurnRow, isOpeningRowHiddenApartFromTurn]
   );
   const { history } = session.snapshot;
   const threadUnreadId = useThreadUnreadDivider({
@@ -1166,7 +1176,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ownEvents: ownThreadEvents,
     replies: ownReplies,
     revision: rowDataRevision,
-    isHidden: isOpeningRowHidden,
+    isHidden: isOpeningRowHiddenApartFromTurn,
+    isClosedTurnRow,
   });
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
