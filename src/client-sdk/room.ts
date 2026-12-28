@@ -22,6 +22,8 @@ import {
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../app/event-store/threads/threadTags';
 import { nextThreadQuietTs } from '../app/event-store/threads/threadWorkflow';
+import { ScreenSize, useScreenSizeContext } from '../app/lib/hooks/useScreenSize';
+import { closeConversationPanel, conversationKey } from '../app/navigation/conversationPanels';
 import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { getStateEvent } from '../app/matrix/room';
 import { useActiveSession } from '../app/matrix/session/useSessionStore';
@@ -62,7 +64,10 @@ export type RoomNavigateOptions = {
   eventId?: string;
   /** Replaces the current history entry instead of adding one, so Back skips the page it leaves. */
   replace?: boolean;
-  /** Opens an enabled plugin's side panel in the destination room, with an optional request. */
+  /**
+   * Opens an enabled plugin's side panel in the destination room, with an optional request.
+   * Without a side panel request, navigation on phones closes the destination conversation's panel so the conversation is visible.
+   */
   sidePanel?: { pluginId: string; panelId: string; request?: unknown };
 };
 
@@ -103,6 +108,8 @@ const appArguments = (options: RoomNavigateOptions | undefined) => {
 export const useRoomNavigate = (): RoomNavigate => {
   const { navigateRoom, navigateRoomThread } = useAppRoomNavigate();
   const store = useStore();
+  const client = useOptionalMatrixClient();
+  const userId = useScreenSizeContext() === ScreenSize.Mobile ? client?.getUserId() : undefined;
   return useMemo(() => {
     const requestPanel = (
       roomId: string,
@@ -110,15 +117,16 @@ export const useRoomNavigate = (): RoomNavigate => {
       threadId: string | null
     ) => {
       const { pluginId, panelId, request } = sidePanel ?? {};
-      store.set(
-        pendingRoomDestinationAtom,
+      const panel =
         typeof pluginId === 'string' &&
-          pluginId !== '' &&
-          typeof panelId === 'string' &&
-          panelId !== ''
+        pluginId !== '' &&
+        typeof panelId === 'string' &&
+        panelId !== ''
           ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
-          : undefined
-      );
+          : undefined;
+      if (!panel && userId)
+        closeConversationPanel(store, userId, conversationKey(roomId, threadId));
+      store.set(pendingRoomDestinationAtom, panel);
     };
     return {
       navigateRoom: (roomId: string, options?: RoomNavigateOptions) => {
@@ -130,7 +138,7 @@ export const useRoomNavigate = (): RoomNavigate => {
         navigateRoomThread(roomId, threadId, ...appArguments(options));
       },
     };
-  }, [navigateRoom, navigateRoomThread, store]);
+  }, [navigateRoom, navigateRoomThread, store, userId]);
 };
 
 /**

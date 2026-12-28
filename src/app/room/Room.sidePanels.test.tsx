@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useContext, useEffect, useLayoutEffect, useState } from 'react';
+import * as router from 'react-router-dom';
+import * as roomNavigation from '../navigation/useRoomNavigate';
 import { createStore, getDefaultStore, Provider, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { destinationVisitState } from '../routes/historyStack';
@@ -126,6 +128,7 @@ const { mx, room, state } = vi.hoisted(() => {
       viewRenders: 0,
       // What the conversation shows besides the mock's own element, such as a plugin's cards.
       inView: undefined as React.ReactNode,
+      inBoard: undefined as React.ReactNode,
       userId: '@alice:example.org',
       /** How many times the conversation mounted. */
       mounts: 0,
@@ -184,7 +187,8 @@ const { mx, room, state } = vi.hoisted(() => {
 });
 
 // The route names no event.
-vi.mock('../navigation/useRoomRouteParams', () => ({
+vi.mock('../navigation/useRoomRouteParams', async (original) => ({
+  ...(await original<typeof import('../navigation/useRoomRouteParams')>()),
   useRoomRouteParams: () => ({}),
 }));
 
@@ -420,6 +424,7 @@ vi.mock('../plugins/pluginEntries', () => ({
               return (
                 <>
                   <p>Board of {roomId}</p>
+                  {state.inBoard}
                   {request !== undefined && <p>Board request {JSON.stringify(request)}</p>}
                 </>
               );
@@ -627,6 +632,7 @@ describe('the side panels of a room', () => {
     store.set(destinationNoticeAtom, undefined);
     state.view = undefined;
     state.inView = undefined;
+    state.inBoard = undefined;
     state.userId = '@alice:example.org';
     localStorage.clear();
     state.mounts = 0;
@@ -1471,6 +1477,70 @@ describe('the side panels of a room', () => {
     expect(screen.getByText('Board request "second"')).toBeTruthy();
     await showRoom(room.roomId, '$thread');
     expect(screen.getByText('Board request "first"')).toBeTruthy();
+  });
+
+  it('uncovers a linked thread on a phone and restores the previous panel on Back', async () => {
+    const actualRouter = await vi.importActual<typeof router>('react-router-dom');
+    const actualNavigation = await vi.importActual<typeof roomNavigation>(
+      '../navigation/useRoomNavigate'
+    );
+    vi.spyOn(router, 'useLocation').mockImplementation(actualRouter.useLocation);
+    vi.spyOn(router, 'useSearchParams').mockImplementation(actualRouter.useSearchParams);
+    vi.spyOn(router, 'useNavigationType').mockImplementation(actualRouter.useNavigationType);
+    vi.spyOn(roomNavigation, 'useRoomNavigate').mockImplementation(
+      actualNavigation.useRoomNavigate
+    );
+
+    function LinkedThread() {
+      const { navigateRoomThread } = useSdkRoomNavigate();
+      const [query] = router.useSearchParams();
+      const target = query.get('threadId') === '$thread' ? '$other' : '$thread';
+      return (
+        <button type="button" onClick={() => navigateRoomThread(room.roomId, target)}>
+          Open linked thread
+        </button>
+      );
+    }
+    function RouteControls() {
+      const navigate = router.useNavigate();
+      const [query] = router.useSearchParams();
+      return (
+        <button type="button" onClick={() => void navigate(-1)}>
+          Back from {query.get('threadId')}
+        </button>
+      );
+    }
+
+    signIn();
+    state.inBoard = <LinkedThread />;
+    const { Room } = await import('./Room');
+    await act(async () =>
+      render(
+        <router.MemoryRouter
+          initialEntries={[`/home/${encodeURIComponent(room.roomId)}?threadId=$thread`]}
+        >
+          <ScreenSizeProvider value={ScreenSize.Mobile}>
+            <DestinationTestProvider>
+              <RouteControls />
+              <Room />
+            </DestinationTestProvider>
+          </ScreenSizeProvider>
+        </router.MemoryRouter>
+      )
+    );
+    await act(async () => state.view?.onPanelToggle?.('notes/board'));
+    expect(board()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open linked thread' }));
+    expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
+    expect(board()).toBeNull();
+    await act(async () => state.view?.onPanelToggle?.('notes/board'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open linked thread' }));
+    expect(screen.getByRole('button', { name: 'Back from $thread' })).toBeTruthy();
+    expect(board()).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back from $thread' }));
+    expect(screen.getByRole('button', { name: 'Back from $other' })).toBeTruthy();
+    expect(board()).not.toBeNull();
   });
 
   it('remembers an SDK linked-thread opening, but not a UI destination presentation', async () => {

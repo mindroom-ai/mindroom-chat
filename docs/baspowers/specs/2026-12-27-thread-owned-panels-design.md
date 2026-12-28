@@ -48,6 +48,8 @@ Swapping the two thread columns clears the incoming thread's panel and its saved
 Keep on side clears only the panel and saved choice of the conversation the exit returns to, whether it is the timeline or the source of a shared link.
 An exit to an overview or another page without a room leaves conversation panels alone.
 Ordinary navigation still lets a returning panel show ahead of the second column without clearing the second thread.
+On phones, SDK navigation without a side panel request closes the destination conversation's panel, so the panel does not cover the requested conversation.
+Browser Back and Forward still restore panels in the conversations that own them.
 
 ### Openings that name another conversation
 
