@@ -1,4 +1,4 @@
-import { ClientEvent, MatrixEvent, Method, Room } from 'matrix-js-sdk';
+import { ClientEvent, HTTPError, MatrixEvent, Method, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { markClientDeactivated, onClientDeactivate } from './client/closeClient';
 import { roomBoundRoster } from './protocol/roomAgentTrust';
@@ -135,39 +135,42 @@ it('charges every hello recipient against the background account budget', async 
   );
 });
 
-it('reaches the last background device in the first batch despite a slow fallback lookup', async () => {
-  vi.useFakeTimers();
-  const steward = 'STEWARD';
-  const devices = [deviceId, ...Array.from({ length: 9 }, (_, i) => `OTHER${i}`), steward];
-  const t = setup(agent, true, devices);
-  const crypto = t.mx.getCrypto()!;
-  const lookup = crypto.getUserDeviceInfo.bind(crypto);
-  vi.spyOn(crypto, 'getUserDeviceInfo')
-    .mockImplementationOnce(lookup) // Initial discovery.
-    .mockImplementationOnce(lookup) // First send to the preferred device.
-    .mockImplementationOnce(async (...args) => {
-      // This used to leave time for both independent preferred retries to spend the budget.
-      await new Promise((resolve) => setTimeout(resolve, 3_100));
+it.each([false, true])(
+  'reaches the last background device despite a slow fallback lookup (preferred 502: %s)',
+  async (fails) => {
+    vi.useFakeTimers();
+    const steward = 'STEWARD';
+    const devices = [deviceId, ...Array.from({ length: 9 }, (_, i) => `OTHER${i}`), steward];
+    const t = setup(agent, true, devices);
+    if (fails) t.send.mockRejectedValueOnce(new HTTPError('Bad Gateway', 502));
+    const start = Date.now();
+    const crypto = t.mx.getCrypto()!;
+    const lookup = crypto.getUserDeviceInfo.bind(crypto);
+    vi.spyOn(crypto, 'getUserDeviceInfo').mockImplementation(async (...args) => {
+      // Delay the fallback lookup, not an intervening preferred-device delivery retry.
+      if (Date.now() - start === 2_000) await new Promise((resolve) => setTimeout(resolve, 3_100));
       return lookup(...args);
     });
-  t.onHello.mockImplementation((request, recipients) => {
-    if (recipients.includes(steward)) {
-      t.emit(
-        HTTP_HELLO_RESPONSE_TYPE,
-        { ...P2_RESPONSE, request_id: request.request_id },
-        agent,
-        steward
-      );
-    }
-  });
-  t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
-  const result = Promise.allSettled([t.carrier.send(getPath, { background: true })]);
-  await vi.advanceTimersByTimeAsync(5_100);
-  expect(t.onHello.mock.lastCall?.[1]).toEqual(devices);
-  expect(t.helloRecipientCounts).toEqual([1, 11]);
-  expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
-  expect(t.onHttp).toHaveBeenCalledWith(expect.anything(), steward);
-});
+    t.onHello.mockImplementation((request, recipients) => {
+      if (recipients.includes(steward)) {
+        t.emit(
+          HTTP_HELLO_RESPONSE_TYPE,
+          { ...P2_RESPONSE, request_id: request.request_id },
+          agent,
+          steward
+        );
+      }
+    });
+    t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
+    const result = Promise.allSettled([t.carrier.send(getPath, { background: true })]);
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(t.onHello.mock.lastCall?.[1]).toEqual(devices);
+    expect(t.helloRecipientCounts).toEqual(fails ? [11] : [1, 11]);
+    expect(t.send).toHaveBeenCalledTimes(2);
+    expect(await result).toMatchObject([{ status: 'fulfilled', value: { status: 200 } }]);
+    expect(t.onHttp).toHaveBeenCalledWith(expect.anything(), steward);
+  }
+);
 
 it('keeps the original retry timing for a single background device', async () => {
   vi.useFakeTimers();

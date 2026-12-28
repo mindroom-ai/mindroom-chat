@@ -227,8 +227,8 @@ export const discoverHttpPeer = async (
         peers,
         request,
         signal,
-        () => once || signal.aborted,
-        undefined,
+        () => signal.aborted,
+        once ? AbortSignal.abort() : undefined,
         undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
