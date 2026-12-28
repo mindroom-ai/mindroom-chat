@@ -54,7 +54,7 @@ function useFixtureTabs(mx: MatrixClient, room: Room) {
     return () => mx.reEmitter.stopReEmitting(room, events);
   }, [mx, room]);
   useBindConversationPanels(mx);
-  const [panel, update] = useConversationPanel(conversationKey(room.roomId));
+  const [panel, update] = useConversationPanel(mx.getSafeUserId(), conversationKey(room.roomId));
   return useAttachmentTabs(room, panel, update);
 }
 

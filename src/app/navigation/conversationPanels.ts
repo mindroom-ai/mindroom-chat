@@ -36,34 +36,35 @@ export const conversationKey = (roomId: string, threadId?: string | null) =>
   `${roomId}\n${threadId ?? ''}`;
 export const conversationRoomId = (key: string) => key.slice(0, key.indexOf('\n'));
 
-export function useConversationPanel(key: string, routed = key) {
+export function useConversationPanel(userId: string, key: string, routed = key) {
   const store = useStore();
   const panel = useAtomValue(
     useMemo(() => selectAtom(conversationPanelsAtom, (all) => at(all, key, routed)), [key, routed])
   );
   const update = useCallback<UpdateConversationPanel>(
     (next) => {
+      moveConversationPanel(store, userId, routed, key);
       store.set(conversationPanelsAtom, (all) => {
-        const current = at(all, key, routed);
+        const current = all[key];
         const value = typeof next === 'function' ? next(current) : next;
         return value === undefined || value === current ? all : { ...all, [key]: value };
       });
     },
-    [key, routed, store]
+    [key, routed, store, userId]
   );
   return [panel, update] as const;
 }
 
 const at = (all: ReturnType<typeof conversationPanelsAtom.read>, key: string, routed: string) =>
-  all[key] === undefined ? all[routed] : all[key];
+  all[routed] === undefined ? all[key] : all[routed];
 
 export function moveConversationPanel(store: Store, userId: string, from: string, to: string) {
   if (from === to) return;
-  moveRememberedPanel(userId, from, to, store.get(conversationPanelsAtom)[to] !== undefined);
+  moveRememberedPanel(userId, from, to);
   store.set(conversationPanelsAtom, (all) => {
     if (all[from] === undefined) return all;
     const { [from]: panel, ...rest } = all;
-    return { ...rest, [to]: rest[to] === undefined ? panel : rest[to] };
+    return { ...rest, [to]: panel };
   });
 }
 

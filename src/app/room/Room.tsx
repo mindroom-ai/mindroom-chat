@@ -461,7 +461,7 @@ function RoomContent() {
   const store = useStore();
   const routedConversation = conversationKey(roomId, routedThreadId);
   const conversation = conversationKey(roomId, threadId);
-  const [panel, updatePanel] = useConversationPanel(conversation, routedConversation);
+  const [panel, updatePanel] = useConversationPanel(ownUserId, conversation, routedConversation);
   const alive = useAlive();
   const owner = useLatestRef(panePaused ? undefined : conversation);
   const { isHere, beside } = useMemo(
@@ -557,7 +557,11 @@ function RoomContent() {
   const ownedPanel = panel ?? pluginPanel;
   const ownedLayout = ownedPanel?.layout ?? 'beside';
   const closePluginPanel = () =>
-    updatePanel((active) => (active === undefined || active === pluginPanel ? null : active));
+    updatePanel((active) =>
+      active === undefined || (active?.kind === 'plugin' && active.id === pluginPanel?.id)
+        ? null
+        : active
+    );
   const dismissPluginPanel = () => {
     if (!isHere() || !pluginPanel || now.current.pluginPanel !== pluginPanel) return;
     if (!pluginPanel.presented) savePanelChoice();
@@ -921,11 +925,8 @@ function RoomContent() {
         )),
     },
   ];
-  const savePanelChoice = useCallback(
-    (choice?: { id: string; request?: unknown }) =>
-      saveRememberedPanel(ownUserId, conversation, routedConversation, choice),
-    [conversation, ownUserId, routedConversation]
-  );
+  const savePanelChoice = (choice?: { id: string; request?: unknown }) =>
+    saveRememberedPanel(ownUserId, conversation, routedConversation, choice);
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels, {
     save: (id, payload) =>
       savePanelChoice(

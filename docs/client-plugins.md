@@ -607,7 +607,8 @@ A local close or opening a panel that does not remember clears the saved choice,
 For a remembered panel, `open(request)` serializes the request synchronously and throws to the caller before changing the panel if the request cannot be serialized.
 The app stores at most the 200 most recent entries for each account as JSON pairs of conversation keys and `{ id, request }`, under `mindroom.plugin:<encoded user ID>/:side-panel/conversations` (`src/app/navigation/rememberedPanels.ts`).
 A key is the room ID, a newline, and the thread ID or an empty string for the room timeline.
-An unresolved thread uses the routed ID until the root is known, then moves its saved choice without replacing the root's own choice.
+An unresolved thread uses the routed ID until the root is known, then moves any saved choice under that ID over the root’s own choice.
+Each conversation reads its newest matching saved choice as it shows or resolves, so another tab’s later writes do not change the panel on ordinary rerenders.
 Old room-only keys are not read, and the list is deleted with the account's plugin storage.
 Pass only data JSON can hold and only what the panel needs to open again, never secrets or message text.
 

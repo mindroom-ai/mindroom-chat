@@ -473,6 +473,35 @@ describe('WorkflowRunStore', () => {
     expect(store.getView(ROOM, cPinned.run)).toBeUndefined();
   });
 
+  it('keeps the next workflow card above 24 pinned graphs and caps the unpinned graphs at 24', () => {
+    vi.useFakeTimers();
+    const store = new WorkflowRunStore();
+    const card = parseWorkflowRunCard({
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...firstFrame.meta,
+        run: RUN,
+        status: 'completed',
+        ended_at: 1795389811,
+        graph: firstFrame.snapshot,
+      },
+    })!;
+    const publish = (count: number, start: number) =>
+      Array.from({ length: count }, (_, i) => {
+        const run = `wf-${(start + i).toString(16).padStart(32, '0')}`;
+        store.showCard(ROOM, AGENT, { ...card, run }, start + i);
+        return run;
+      });
+    const pinned = publish(24, 1);
+    store.setPanelRuns(new Set(pinned.map((run) => runKey(ROOM, run))));
+    const next = publish(1, 25)[0]!;
+    expect(store.getView(ROOM, next)?.graph, 'the 25th panel can open its graph').toBeDefined();
+
+    const unpinned = [next, ...publish(24, 26)];
+    expect(store.getView(ROOM, next)).toBeUndefined();
+    expect(unpinned.filter((run) => store.getView(ROOM, run)?.graph)).toHaveLength(24);
+    expect(pinned.filter((run) => store.getView(ROOM, run)?.graph)).toHaveLength(24);
+  });
+
   it('merges messages_append across live deltas, deduplicating by seq and bounding at 50', () => {
     const store = new WorkflowRunStore();
     const initial = Array.from({ length: 48 }, (_, i) => ({

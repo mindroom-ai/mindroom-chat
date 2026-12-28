@@ -24,7 +24,7 @@ describe('usePluginPanel', () => {
     const store = createStore();
     const { result, rerender } = renderHook(
       ({ panels }: { panels: readonly RoomSidePanel[] }) => {
-        const [open] = useConversationPanel(key);
+        const [open] = useConversationPanel('@alice:example.org', key);
         return usePluginPanel('@alice:example.org', key, key, open, panels);
       },
       {

@@ -305,9 +305,8 @@ export class WorkflowRunStore {
   }
 
   private evictCards(): void {
-    for (const key of this.cardOrder) {
-      if (this.cardOrder.size <= MAX_CACHED_CARDS) break;
-      if (this.panelRuns.has(key)) continue;
+    const unpinned = [...this.cardOrder].filter((key) => !this.panelRuns.has(key));
+    for (const key of unpinned.slice(0, -MAX_CACHED_CARDS)) {
       const sep = key.indexOf('\0');
       if (sep > 0) this.dropCard(key.slice(0, sep), key.slice(sep + 1));
     }

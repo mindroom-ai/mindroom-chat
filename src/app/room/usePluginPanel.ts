@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ConversationPanel } from '../navigation/conversationPanels';
-import { readRememberedPanel, rememberedPanelSnapshot } from '../navigation/rememberedPanels';
+import { readRememberedPanel } from '../navigation/rememberedPanels';
 import type { RoomSidePanel } from '../plugins/sidePanels';
 
 export const usePluginPanel = (
@@ -9,14 +9,14 @@ export const usePluginPanel = (
   routed: string,
   panel: ConversationPanel | null | undefined,
   panels: readonly RoomSidePanel[]
-) => {
-  const snapshot = panel === undefined ? rememberedPanelSnapshot(userId) : null;
-  return useMemo<Extract<ConversationPanel, { kind: 'plugin' }> | undefined>(() => {
-    if (panel?.kind === 'plugin')
-      return panels.some(({ id }) => id === panel.id) ? panel : undefined;
-    const saved = readRememberedPanel(snapshot, conversation, routed);
-    if (saved && panels.some(({ id, remember }) => id === saved.id && remember))
-      return { ...saved, kind: 'plugin' };
-    return undefined;
-  }, [conversation, panel, panels, routed, snapshot]);
+): Extract<ConversationPanel, { kind: 'plugin' }> | undefined => {
+  const saved = useMemo(() => {
+    const choice = readRememberedPanel(userId, conversation, routed);
+    return choice && { ...choice, kind: 'plugin' as const };
+  }, [userId, conversation, routed]);
+  const candidate = panel === undefined ? saved : panel;
+  return candidate?.kind === 'plugin' &&
+    panels.some(({ id, remember }) => id === candidate.id && (panel !== undefined || remember))
+    ? candidate
+    : undefined;
 };

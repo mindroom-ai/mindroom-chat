@@ -333,13 +333,24 @@ const { neverLoads } = vi.hoisted(() => ({ neverLoads: new Promise<never>(() => 
  * What the sketch below last saw of its frame, and, while `fillFromEffect`, how often its effect
  * filled the room (20 at most).
  */
-const sketchSeen = { frame: undefined as PanelFrame | undefined, fillFromEffect: false, fills: 0 };
+const sketchSeen = {
+  frame: undefined as PanelFrame | undefined,
+  fillFromEffect: false,
+  fillOnThread: '',
+  fills: 0,
+};
 
 /** A plugin's panel that draws its own frame: a card with its own Fill and Hide. */
 function Sketch({ roomId }: { roomId: string }) {
   // As the client SDK gives it.
   const frame = usePanelFrame();
   sketchSeen.frame = frame;
+  const thread = useContext(PluginPanelControlsContext)?.thread;
+  useLayoutEffect(() => {
+    if (thread !== sketchSeen.fillOnThread || !frame) return;
+    sketchSeen.fillOnThread = '';
+    frame.setLayout('filled');
+  }, [frame, thread]);
   // A plugin may set its layout from an effect that depends on its frame.
   useEffect(() => {
     if (!sketchSeen.fillFromEffect || sketchSeen.fills >= 20) return;
@@ -620,6 +631,7 @@ describe('the side panels of a room', () => {
     navigateRoomThread.mockClear();
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
+    sketchSeen.fillOnThread = '';
     sketchSeen.fills = 0;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1362,6 +1374,33 @@ describe('the side panels of a room', () => {
       deviceId: 'ROOMTEST',
       accessToken: 'room-test',
     });
+
+  it.each(['opens', 'closes', 'replaces'] as const)(
+    'leaves the first tab alone on rerender when the second tab %s its remembered panel',
+    async (action) => {
+      signIn();
+      withCards();
+      const original = 'Board request "original"';
+      const changed = 'Board request "other tab"';
+      if (action !== 'opens')
+        localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'original'));
+      const firstTab = await renderRoom();
+      await renderRoom(ScreenSize.Desktop, createStore());
+      const requests = () =>
+        screen.queryAllByText(/^Board request /).map((node) => node.textContent);
+      expect(requests()).toEqual(action === 'opens' ? [] : [original, original]);
+
+      await act(async () => {
+        if (action === 'closes') controls.board?.close();
+        else controls.board?.open('other tab');
+      });
+      const expected =
+        action === 'opens' ? [changed] : action === 'closes' ? [original] : [original, changed];
+      expect(requests()).toEqual(expected);
+      await firstTab(room.roomId);
+      expect(requests()).toEqual(expected);
+    }
+  );
 
   it('ignores a plugin close saved by a conversation that no longer shows', async () => {
     signIn();
@@ -2429,6 +2468,61 @@ describe('the side panels of a room', () => {
     expect(board()).toBeNull();
   });
 
+  const resolveReply = () => {
+    state.loadedEvents.set(
+      '$reply',
+      new MatrixEvent({
+        event_id: '$reply',
+        room_id: room.roomId,
+        type: 'm.room.message',
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+      })
+    );
+  };
+
+  it('keeps a reply’s local panel choice instead of the root’s saved choice after reload', async () => {
+    signIn();
+    withCards();
+    localStorage.setItem(rememberedPanelKey, savedPanel('notes/board', 'root choice'));
+    state.threadId = '$reply';
+    const showRoom = await renderRoom();
+    await act(async () => controls.board?.open('reply choice'));
+
+    resolveReply();
+    await showRoom(room.roomId, '$reply');
+    expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
+
+    reload();
+    state.threadId = '$thread';
+    await renderRoom();
+    expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      savedPanel('notes/board', 'reply choice')
+    );
+  });
+
+  it('saves the panel at the root even when its layout effect fills it on resolution', async () => {
+    signIn();
+    state.inView = <Card panel="sketch" />;
+    sketchSeen.fillOnThread = '$thread';
+    state.threadId = '$reply';
+    const showRoom = await renderRoom();
+    await act(async () => controls.sketch?.open('reply choice'));
+    expect(screen.getByTestId('sketch').textContent).toContain('beside');
+
+    resolveReply();
+    await showRoom(room.roomId, '$reply');
+    expect(screen.getByTestId('sketch').textContent).toContain('filled');
+    expect(localStorage.getItem(rememberedPanelKey)).toBe(
+      savedPanel('notes/sketch', 'reply choice')
+    );
+
+    reload();
+    state.threadId = '$thread';
+    await renderRoom();
+    expect(screen.getByTestId('sketch')).toBeTruthy();
+  });
+
   it('keeps the filled panel on the first commit when an unresolved reply resolves to its root', async () => {
     const commits: (string | undefined)[] = [];
     function AfterResolution() {
@@ -2451,15 +2545,7 @@ describe('the side panels of a room', () => {
     await act(async () => controls.board?.open('reply choice'));
     fireEvent.click(screen.getByRole('button', { name: 'Fill the room with Board' }));
 
-    state.loadedEvents.set(
-      '$reply',
-      new MatrixEvent({
-        event_id: '$reply',
-        room_id: room.roomId,
-        type: 'm.room.message',
-        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
-      })
-    );
+    resolveReply();
     await showRoom(room.roomId, '$reply');
     expect(commits).toEqual(['notes/board']);
     expect(screen.getByText('Board request "reply choice"')).toBeTruthy();
@@ -2834,6 +2920,20 @@ describe('the side panels of a room', () => {
       expect(hidden()).toBe(phone);
     }
   );
+
+  it('closes a plugin after a layout change in the same tick', async () => {
+    signIn();
+    state.inView = <Card panel="sketch" />;
+    await renderRoom();
+    await act(async () => controls.sketch?.open('kept'));
+    expect(sketch()).not.toBeNull();
+    await act(async () => {
+      sketchSeen.frame?.setLayout('filled');
+      controls.sketch?.close();
+    });
+    expect(sketch()).toBeNull();
+    expect(localStorage.getItem(rememberedPanelKey)).toBeNull();
+  });
 
   it('keeps the frame a panel gets while its layout stays, so an effect that sets it settles', async () => {
     sketchSeen.fillFromEffect = true;

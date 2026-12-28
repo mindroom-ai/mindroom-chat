@@ -269,11 +269,14 @@ The URL names the main conversation.
 `useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
 Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
 
-Plugin, workflow, attachment and canvas panels share an account-scoped record in `src/app/navigation/conversationPanels.ts`, keyed by room ID and canonical thread root or timeline.
+Plugin, workflow, attachment and canvas panels share an account-scoped record in `src/app/navigation/conversationPanels.ts`, keyed by room ID and thread root or timeline.
+Until the root is known, the routed address holds the record, and on resolution it replaces the root’s record if there is one.
 Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
 Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
 The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs from every conversation, and evicts room records on loss of membership.
 Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.
+A saved entry under the routed address replaces the root’s saved entry when the address resolves.
+A room reads the newest matching saved choice as the conversation shows or resolves, not on ordinary rerenders.
 
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.

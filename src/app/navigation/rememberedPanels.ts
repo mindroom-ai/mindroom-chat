@@ -26,12 +26,8 @@ const write = (storage: PluginStorage, entries: Entry[]) => {
   else storage.removeItem(KEY);
 };
 
-export const rememberedPanelSnapshot = (userId: string) => storageFor(userId).getItem(KEY);
-
-export function readRememberedPanel(saved: string | null, key: string, routed: string) {
-  const entries = read(saved);
-  return (entries.find(([id]) => id === key) ?? entries.find(([id]) => id === routed))?.[1];
-}
+export const readRememberedPanel = (userId: string, key: string, routed: string) =>
+  read(storageFor(userId).getItem(KEY)).find(([id]) => id === key || id === routed)?.[1];
 
 /** A local panel choice replaces both names of this conversation, even before a pending move. */
 export function saveRememberedPanel(userId: string, key: string, routed: string, choice?: Choice) {
@@ -42,15 +38,14 @@ export function saveRememberedPanel(userId: string, key: string, routed: string,
   if (choice || next.length !== entries.length) write(storage, next);
 }
 
-export function moveRememberedPanel(userId: string, from: string, to: string, occupied: boolean) {
+export function moveRememberedPanel(userId: string, from: string, to: string) {
   const storage = storageFor(userId);
   const entries = read(storage.getItem(KEY));
   if (!entries.some(([key]) => key === from)) return;
-  const keepTarget = occupied || entries.some(([key]) => key === to);
   write(
     storage,
-    entries.flatMap((entry): Entry[] =>
-      entry[0] !== from ? [entry] : keepTarget ? [] : [[to, entry[1]]]
+    entries.flatMap(([key, choice]): Entry[] =>
+      key === to ? [] : [[key === from ? to : key, choice]]
     )
   );
 }

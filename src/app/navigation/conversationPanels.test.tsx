@@ -19,7 +19,7 @@ import {
   useBindConversationPanels,
   useConversationPanel,
 } from './conversationPanels';
-import { rememberedPanelSnapshot, saveRememberedPanel } from './rememberedPanels';
+import { readRememberedPanel, saveRememberedPanel } from './rememberedPanels';
 
 const client = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
 const room = new Room('!room:example.org', client, client.getSafeUserId());
@@ -41,7 +41,7 @@ function setup() {
   const hook = renderHook(
     ({ key }) => {
       useBindConversationPanels(client);
-      return useConversationPanel(key);
+      return useConversationPanel(userId, key);
     },
     { wrapper, initialProps: { key: a } }
   );
@@ -105,7 +105,7 @@ it('evicts redacted originals and revisions in hidden conversations, and clears 
   unmount();
 });
 
-it('moves the panel, layout and saved choice on local echo confirmation without replacing a closed target', () => {
+it('moves the panel, layout and saved choice on local echo confirmation even over a closed target', () => {
   signIn();
   const { result, store, unmount } = setup();
   const layoutPanel = { ...panel, layout: 'folded' } as const;
@@ -116,22 +116,27 @@ it('moves the panel, layout and saved choice on local echo confirmation without 
     client.emit(RoomEvent.LocalEchoUpdated, new MatrixEvent({ event_id: '$b' }), room, '$a');
   });
   expect(store.get(conversationPanelsAtom)).toEqual({ [b]: layoutPanel });
-  expect(rememberedPanelSnapshot(userId)).toBe(JSON.stringify([[b, choice]]));
+  expect(readRememberedPanel(userId, b, b)).toEqual(choice);
+  expect(readRememberedPanel(userId, a, a)).toBeUndefined();
   act(() => {
     result.current[1](null);
     moveConversationPanel(store, userId, b, a);
   });
-  expect(store.get(conversationPanelsAtom)).toEqual({ [a]: null });
-  expect(rememberedPanelSnapshot(userId)).toBeNull();
+  expect(store.get(conversationPanelsAtom)).toEqual({ [a]: layoutPanel });
+  expect(readRememberedPanel(userId, a, a)).toEqual(choice);
+  expect(readRememberedPanel(userId, b, b)).toBeUndefined();
   unmount();
 });
 
-it('keeps the root’s own saved choice over one written at a routed address', () => {
+it('replaces the root’s saved choice with the routed choice', () => {
   signIn();
   const store = createStore();
   const root = { id: panel.id, request: 'at the root' };
   saveRememberedPanel(userId, b, b, root);
-  saveRememberedPanel(userId, a, a, { id: panel.id, request: 'at the reply' });
+  const routed = { id: panel.id, request: 'at the reply' };
+  saveRememberedPanel(userId, a, a, routed);
+  expect(readRememberedPanel(userId, b, a)).toEqual(routed);
   moveConversationPanel(store, userId, a, b);
-  expect(rememberedPanelSnapshot(userId)).toBe(JSON.stringify([[b, root]]));
+  expect(readRememberedPanel(userId, b, b)).toEqual(routed);
+  expect(readRememberedPanel(userId, a, a)).toBeUndefined();
 });

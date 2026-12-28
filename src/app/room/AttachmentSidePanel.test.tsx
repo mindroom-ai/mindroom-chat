@@ -39,7 +39,10 @@ const text = file('text', 'fixture.txt');
 const csv = file('csv', 'fixture.csv');
 
 function Panel({ folded = false }: { folded?: boolean }) {
-  const [panel, update] = useConversationPanel(conversationKey(room.roomId));
+  const [panel, update] = useConversationPanel(
+    client.getSafeUserId(),
+    conversationKey(room.roomId)
+  );
   const tabs = useAttachmentTabs(room, panel, update);
   return (
     <MatrixClientProvider value={client}>
