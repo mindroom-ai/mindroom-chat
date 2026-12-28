@@ -7919,7 +7919,9 @@ describe('RoomInput', () => {
       const root = pendingRoot(localId);
       const editor = createEditor();
       const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
-      onTestFinished(() => act(() => renderer.unmount()));
+      onTestFinished(async () => {
+        await act(() => renderer.unmount());
+      });
       const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
       const text = 'Invented review notes for a sample project.\n'.repeat(4_000);
       const paste = (content: string) =>
