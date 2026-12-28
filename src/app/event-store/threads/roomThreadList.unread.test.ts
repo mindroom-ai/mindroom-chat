@@ -1,4 +1,5 @@
 import { createClient, MatrixEvent, ReceiptType, Room, type IEvent } from 'matrix-js-sdk';
+import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getThreadUnread, getUnreadThreadReply } from './roomThreadList';
@@ -153,4 +154,43 @@ it('uses a fresh finish for an SDK reply, but not after a newer revision resumes
 
   held.makeReplaced(new MatrixEvent(streamEdit('$resumed', 270, 'streaming')));
   expect(getThreadUnread(thread, reader)).toBe(false);
+});
+
+it('marks a receipted reply unread when room history brings its finishing edit', async () => {
+  const { room, thread, cardUnread, fetchFn } = fixture();
+  const root = thread.rootEvent!;
+  const wire = thread.serverThreadSummary;
+  await room.addLiveEvents([root], { addToState: false });
+  readReply(room);
+  expect(cardUnread()).toBe(false);
+
+  const timeline = room.getLiveTimeline();
+  timeline.setPaginationToken('before-root', Direction.Backward);
+  const pageWithEdit = (edit: IEvent) => {
+    const edited = { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } };
+    fetchFn.mockResolvedValueOnce(
+      Response.json({
+        chunk: [
+          {
+            ...root.event,
+            unsigned: {
+              'm.relations': { 'm.thread': { ...bundle, 'io.mindroom.latest_reply': edited } },
+            },
+          },
+        ],
+        end: edit.event_id,
+      })
+    );
+    return room.client.paginateEventTimeline(timeline, { backwards: true });
+  };
+  await pageWithEdit(streamEdit('$finish', 250, 'completed'));
+  expect(thread.serverThreadSummary).toBe(wire);
+  expect(thread.initialEventsFetched).toBe(false);
+  expect(thread.findEventById(reply.event_id)).toBeUndefined();
+  expect(cardUnread()).toBe(true);
+
+  // The list catches up to the finish before room history brings the resume.
+  room.processListedThreadRoots([root], true, [root.event]);
+  await pageWithEdit(streamEdit('$resumed', 270, 'streaming'));
+  expect(cardUnread()).toBe(false);
 });
