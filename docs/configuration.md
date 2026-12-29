@@ -353,7 +353,8 @@ Icons require **Url Preview** and automatic media loading, and never load in enc
 Only visible links eligible for previews can get an icon; spoilers, app and Matrix links, and links with credentials, custom ports or private-looking hosts are excluded.
 For an icon the app sends only `https://<hostname>/favicon.ico` to the signed-in homeserver, never the original link or a request to an external icon service.
 The homeserver can see the requested hostname and the linked website sees the homeserver's request, not the reader's device.
-The app accepts only direct previews of images up to 256 KiB, a generous allowance for multi-resolution icons, and loads them as authenticated Matrix media without following redirects at either step.
+The app accepts only direct ICO and PNG previews up to 256 KiB, and PNG dimensions must not exceed 256 × 256 pixels.
+It loads the original authenticated Matrix media without following redirects at either step.
 
 ### MindRoom features
 

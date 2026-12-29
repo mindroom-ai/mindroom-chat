@@ -32,9 +32,21 @@ const roomId = '!room:example.org';
 const iconPreview = 'https://github.com/favicon.ico';
 const previewEndpoint = `${homeserver}/_matrix/client/v1/media/preview_url`;
 const downloadEndpoint = `${homeserver}/_matrix/client/v1/media/download/example.org/site-icon?allow_redirect=false`;
-const icon = { 'og:image': 'mxc://example.org/site-icon', 'matrix:image:size': 4 };
+// This suite mocks the browser decoder; the E2E fixture uses complete images.
+const icoBytes = new Uint8Array(22);
+icoBytes.set([0, 0, 1, 0, 1, 0]);
+const icon = { 'og:image': 'mxc://example.org/site-icon', 'matrix:image:size': icoBytes.length };
 const href = 'https://GitHub.com./private-path?token=opaque#section';
-const icoBytes = new Uint8Array([0, 0, 1, 0]);
+
+const pngHeader = (width: number, height: number) => {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const header = new DataView(bytes.buffer);
+  header.setUint32(16, width);
+  header.setUint32(20, height);
+  return bytes;
+};
+
 const fetch = vi.fn<typeof globalThis.fetch>();
 const createObjectURL = vi.fn<typeof URL.createObjectURL>();
 const revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
@@ -182,7 +194,10 @@ it('coalesces pending and resolved lookups for visible links with the same canon
       referrerPolicy: 'no-referrer',
     });
   }
-  expect(createObjectURL.mock.calls[0]?.[0]).toMatchObject({ size: 4, type: 'image/x-icon' });
+  expect(createObjectURL.mock.calls[0]?.[0]).toMatchObject({
+    size: icoBytes.length,
+    type: 'image/x-icon',
+  });
   expect(container.querySelector('a img')?.getAttribute('alt')).toBe('');
 });
 
@@ -296,6 +311,26 @@ it.each([
 });
 
 it.each([
+  ['valid PNG', 'image/png', pngHeader(256, 16), true],
+  ['oversized PNG width', 'image/png', pngHeader(257, 16), false],
+  ['oversized PNG height', 'image/png', pngHeader(16, 257), false],
+  ['mislabeled ICO', 'image/x-icon', pngHeader(16, 16), false],
+  ['mislabeled PNG', 'image/png', new Uint8Array(33), false],
+  ['other raster format', 'image/gif', pngHeader(16, 16), false],
+] as const)('checks %s before asking the browser to decode', async (_label, type, bytes, show) => {
+  respondWith(
+    { ...icon, 'matrix:image:size': bytes.length },
+    () => new Response(bytes, { headers: { 'content-type': type } })
+  );
+  const { container } = render(message(client()));
+  intersects(screen.getByRole('link'));
+  await act(async () => {});
+  expect(downloadCalls()).toHaveLength(1);
+  expect(decode).toHaveBeenCalledTimes(show ? 1 : 0);
+  expect(Boolean(container.querySelector('a img'))).toBe(show);
+});
+
+it.each([
   'no token',
   'preview redirect',
   'media redirect',
@@ -311,7 +346,10 @@ it.each([
   if (problem === 'overflow')
     respondWith(
       icon,
-      () => new Response(new Uint8Array(5), { headers: { 'content-type': 'image/x-icon' } })
+      () =>
+        new Response(new Uint8Array(icoBytes.length + 1), {
+          headers: { 'content-type': 'image/x-icon' },
+        })
     );
   if (problem === 'unsafe MIME')
     respondWith(icon, () => new Response('<x/>', { headers: { 'content-type': 'image/svg+xml' } }));

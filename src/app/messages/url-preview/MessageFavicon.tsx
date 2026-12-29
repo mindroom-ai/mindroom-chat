@@ -6,14 +6,37 @@ import { authenticatedMediaRequestInit, mxcUrlToHttp } from '../../matrix/mediaU
 import { createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { observeElementVisibility } from '../../lib/hooks/usePauseWhenHidden';
-import { getBlobSafeMimeType, getMimeTypeBase } from '../../lib/mimeTypes';
+import { getMimeTypeBase } from '../../lib/mimeTypes';
 import { isRecord } from '../../lib/isRecord';
 import { readBounded } from '../../lib/readBounded';
 import { TimelineRowsPositioning } from './TimelineRowsPositioning';
 import { fetchPreviewIcon } from './urlPreviewCache';
+import * as css from './MessageFavicon.css';
 
 const MAX_ICON_BYTES = 256 * 1024;
 const MAX_METADATA_BYTES = 16 * 1024;
+
+function hasIconHeader(bytes: Uint8Array, type: string): boolean {
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (type === 'image/x-icon') {
+    // ICO directory sizes are one byte each (zero means 256). Leave decoding to the browser.
+    return (
+      bytes.length >= 22 && header.getUint32(0) === 0x00000100 && header.getUint16(4, true) > 0
+    );
+  }
+  if (
+    bytes.length < 33 ||
+    header.getUint32(0) !== 0x89504e47 ||
+    header.getUint32(4) !== 0x0d0a1a0a ||
+    header.getUint32(8) !== 13 ||
+    header.getUint32(12) !== 0x49484452 // IHDR
+  ) {
+    return false;
+  }
+  const width = header.getUint32(16);
+  const height = header.getUint32(20);
+  return width > 0 && width <= 256 && height > 0 && height <= 256;
+}
 
 async function fetchIconResponse(mx: MatrixClient, url: URL, signal: AbortSignal) {
   const init = authenticatedMediaRequestInit(mx, url.href);
@@ -62,16 +85,13 @@ async function loadIcon(mx: MatrixClient, iconUrl: string) {
   const response = await fetchIconResponse(mx, target, signal);
   if (!response) return undefined;
   const mime = getMimeTypeBase(response.headers.get('content-type') ?? '');
-  const type =
-    mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon'
-      ? 'image/x-icon'
-      : getBlobSafeMimeType(mime);
-  if (!type.startsWith('image/')) {
+  const type = mime === 'image/vnd.microsoft.icon' ? 'image/x-icon' : mime;
+  if (type !== 'image/x-icon' && type !== 'image/png') {
     void response.body?.cancel().catch(() => undefined);
     return undefined;
   }
   const bytes = await readBounded(response.body, size, signal);
-  return bytes.length ? new Blob([bytes], { type }) : undefined;
+  return hasIconHeader(bytes, type) ? new Blob([bytes], { type }) : undefined;
 }
 
 function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
@@ -124,27 +144,17 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
     <>
       <span ref={marker} hidden />
       {image?.mx === mx && image.url === url && (
-        <img
-          src={image.src}
-          alt=""
-          aria-hidden="true"
-          width={16}
-          height={16}
-          draggable={false}
-          style={{
-            display: 'inline-block',
-            width: '1em',
-            height: '1em',
-            objectFit: 'contain',
-            verticalAlign: '-0.125em',
-            marginInlineEnd: '0.25em',
-            backgroundColor: '#fff',
-            borderRadius: '0.15em',
-            padding: '1px',
-            boxSizing: 'border-box',
-          }}
-          onError={() => setImage(undefined)}
-        />
+        <span aria-hidden="true" className={css.Adornment}>
+          <img
+            src={image.src}
+            alt=""
+            width={16}
+            height={16}
+            draggable={false}
+            className={css.Icon}
+            onError={() => setImage(undefined)}
+          />
+        </span>
       )}
     </>
   );

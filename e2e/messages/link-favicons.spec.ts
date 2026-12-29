@@ -11,7 +11,7 @@ async function expectIconToScaleWithLink(link: Locator) {
   const fontSize = await link.evaluate((anchor) => parseFloat(getComputedStyle(anchor).fontSize));
   await expect(icon).toHaveCSS('width', `${fontSize}px`);
   await expect(icon).toHaveCSS('height', `${fontSize}px`);
-  await expect(icon).toHaveCSS('margin-inline-end', `${fontSize / 4}px`);
+  await expect(icon.locator('..')).toHaveCSS('padding-inline-start', `${fontSize * 1.25}px`);
   return fontSize;
 }
 
@@ -43,7 +43,34 @@ test('inline icons preserve text, resize with messages, and recover after edits'
     });
     const threadSize = await expectIconToScaleWithLink(threadLink);
     expect(threadSize).toBeLessThan(roomSize);
-    await expect(threadLink.locator('img')).toHaveCSS('margin-left', `${threadSize / 4}px`);
+    await expect(threadLink.locator('img')).toHaveCSS('right', '0px');
+    await expect
+      .poll(() =>
+        room.evaluate((section) => {
+          const link = section.querySelector('a[href="https://github.com/example/chat/"]');
+          const icon = link?.querySelector('img');
+          const labelNode = link?.lastChild;
+          if (!icon || !labelNode) return false;
+          const label = document.createRange();
+          label.selectNodeContents(labelNode);
+          // Exercise widths that would leave room for the icon on one line but not its label.
+          const style = (section as HTMLElement).style;
+          const previous = style.inlineSize;
+          try {
+            for (let width = 220; width <= 360; width += 5) {
+              style.inlineSize = `${width}px`;
+              const firstLine = label.getClientRects()[0];
+              const { top, height } = icon.getBoundingClientRect();
+              const center = top + height / 2;
+              if (!firstLine || center < firstLine.top || center > firstLine.bottom) return false;
+            }
+            return true;
+          } finally {
+            style.inlineSize = previous;
+          }
+        })
+      )
+      .toBe(true);
     await expect(plainLink).toHaveAttribute('target', '_blank');
     await expect(room.getByRole('link', { name: 'the docs' }).locator('strong')).toHaveText(
       'the docs'
