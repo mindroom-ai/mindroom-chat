@@ -10,12 +10,14 @@ import {
   makeRoom,
   makeThread,
   makeTimeline,
+  pluginRowHiddenMock,
   roomIntroType,
   roomTimelineVirtualizerState,
   scrollType,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import { THREAD_REVEAL_AFTER_MS } from '../useThreadOpeningReveal';
 
 const pinRows = vi.hoisted(() => ({ leading: false }));
 
@@ -103,6 +105,47 @@ describe('RoomTimeline layout', () => {
       }
     }
   );
+
+  it('does not choose End from a hidden-only tail before the complete thread is revealed', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const root = makeEvent('$root', { isThreadRoot: true });
+    const reply = (id: string, ts: number) =>
+      makeEvent(id, {
+        ts,
+        threadRootId: '$root',
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+      });
+    const hidden = reply('$hidden', 2);
+    const latest = reply('$latest', 3);
+    pluginRowHiddenMock.test = (event) => event.eventId === '$hidden';
+    threadRenderStateMock.threadEvents = [hidden];
+    const room = makeRoom({ liveEvents: [root, hidden, latest] });
+    const timeline = React.createElement(Harness, { room, threadId: '$root' });
+    let renderer: ReturnType<typeof create> | undefined;
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        renderer = create(timeline);
+        await flushAsyncWork(1);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
+      const rows = renderer!.root.findByProps({ 'data-timeline-rows': '' });
+      expect(rows.props.style.visibility).toBeUndefined();
+
+      threadRenderStateMock.threadEvents = [root, hidden, latest];
+      await act(async () => {
+        renderer!.update(React.cloneElement(timeline));
+        await flushAsyncWork(1);
+      });
+      expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('Start');
+    } finally {
+      act(() => renderer?.unmount());
+      vi.useRealTimers();
+    }
+  });
 
   it.each([
     { threadId: '$root', seeded: true },

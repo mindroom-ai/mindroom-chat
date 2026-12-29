@@ -451,17 +451,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
   const openingAlignment = useRef<{ visit: string; startAligned?: boolean }>(undefined);
-  const committedAlignment =
-    openingAlignment.current?.visit === visit ? openingAlignment.current.startAligned : undefined;
-  const startAligned =
-    committedAlignment ??
-    !(
-      opensAtLatest &&
-      ownReplies.length > 0 &&
-      !threadState.canPaginateThreadFront &&
-      (!ownThreadEvents.some((event) => event.getId() === threadId) ||
-        (showThreadLoadOlder && !matchesServerThreadSummary(threadState.thread, ownThreadEvents)))
-    );
   const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
     const trace = isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
@@ -1190,6 +1179,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  const isOpeningReplyHidden = useCallback(
+    (event: MatrixEvent, id: string) => isClosedTurnRow(id) || isHiddenOutsideTurn(event, id),
+    [isClosedTurnRow, isHiddenOutsideTurn]
+  );
+  const committedAlignment =
+    openingAlignment.current?.visit === visit ? openingAlignment.current.startAligned : undefined;
+  const hasOpeningReply =
+    committedAlignment === undefined &&
+    opensAtLatest &&
+    ownReplies.some((event) => !isOpeningReplyHidden(event, event.getId() ?? ''));
+  const startAligned =
+    committedAlignment ??
+    !(
+      hasOpeningReply &&
+      !threadState.canPaginateThreadFront &&
+      (!ownThreadEvents.some((event) => event.getId() === threadId) ||
+        (showThreadLoadOlder && !matchesServerThreadSummary(threadState.thread, ownThreadEvents)))
+    );
   const unreadAtOpen = useMemo(
     () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, isClosedTurnRow),
     [openingUnread, isHiddenOutsideTurn, isClosedTurnRow]
@@ -1432,14 +1439,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const commitOpeningAlignment = useCallback(() => {
     // Keep the revealed reply layout even after the gap fills or unread placement disarms follow.
     const alignment = openingAlignment.current;
-    if (
-      alignment?.visit === visit &&
-      alignment.startAligned === undefined &&
-      opensAtLatest &&
-      ownReplies.length > 0
-    )
+    if (alignment?.visit === visit && alignment.startAligned === undefined && hasOpeningReply)
       alignment.startAligned = startAligned;
-  }, [opensAtLatest, ownReplies.length, startAligned, visit]);
+  }, [hasOpeningReply, startAligned, visit]);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1454,7 +1456,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        (event, id) => isClosedTurnRow(id) || isHiddenOutsideTurn(event, id)
+        isOpeningReplyHidden
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
