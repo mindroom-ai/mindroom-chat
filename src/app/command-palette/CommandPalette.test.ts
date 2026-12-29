@@ -941,6 +941,36 @@ describe('CommandPalette', () => {
     }
   );
 
+  it('keeps the pinned full search action in view when the first matches arrive above it', async () => {
+    const first = downloadedHit(1);
+    let items: (typeof first)[] = [];
+    const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
+    const scrollIntoView = vi.fn();
+    setMessages({ status: 'done' });
+    const view = renderPalette(props, {
+      createNodeMock: ({ props: nodeProps }) =>
+        (nodeProps as { 'data-kind'?: string })['data-kind'] === 'search-page'
+          ? { scrollIntoView }
+          : null,
+    });
+    await type(view, 'walrus');
+    expect(optionIds(view)).toEqual(['search-page']);
+    await press(view, 'ArrowDown');
+    scrollIntoView.mockClear();
+
+    const second = downloadedHit(2);
+    items = [first, second];
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([first.id, second.id, 'search-page']);
+    expect(selectedId(view)).toBe('search-page');
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+
+    items = [first];
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([first.id, 'search-page']);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])(
     'gives Related Enter unless See all results was chosen (%s)',
     async (chosen) => {

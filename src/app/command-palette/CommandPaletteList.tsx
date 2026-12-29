@@ -416,9 +416,12 @@ export function CommandPaletteList({
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
+  const firstItem = sections.find(({ items }) => items.length > 0)?.items[0];
+  const selectedSearchPageFirst =
+    firstItem?.kind === 'search-page' && firstItem.id === selectedItemId;
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [selectedItemId]);
+  }, [selectedItemId, selectedSearchPageFirst]);
   useEffect(() => {
     if (mouse.current) mouse.current.id = undefined;
   }, [listed]);
