@@ -1,17 +1,11 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
 import { recallTextTier, type RecallQuery } from '../search/recallIndex';
-import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
-import {
-  getAllThreadsRevision,
-  isAllThreadsEventRemoved,
-  subscribeAllThreadsInvalidation,
-} from '../event-store/cache/eventRepository';
 import type { TFunction } from 'i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
@@ -33,8 +27,10 @@ import {
 import { findFirstHighlight } from '../search/highlightRegex';
 import {
   fetchSearchHitThread,
+  getSearchHitSummary,
   getSearchResultOpenTarget,
   hasBundledThread,
+  isSearchHitRemoved,
   resolveSearchThreadSummary,
   resolveSyncSearchHitThread,
   type SearchResultOpenTarget,
@@ -44,7 +40,7 @@ import {
   getSearchResultRevision,
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
-import { useMessageSearch } from '../search/useMessageSearch';
+import { useMessageSearch, useSearchRemovalRevision } from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { useOpenDestination } from '../navigation/destinationContext';
 import type { CommandPaletteMessageItem } from './commandPaletteTypes';
@@ -189,7 +185,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
             seen.set(editKey, fetchIdx);
           }
         }
-        const { content, edit } = getSearchResultRevision(event);
+        const { content } = getSearchResultRevision(event);
         let cached: { title?: string; tier: number; snippet: string } | undefined;
         const preview = (title?: string) => {
           if (cached && cached.title === title) return cached;
@@ -212,8 +208,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           sync,
           fetchIdx,
           editedAway,
-          content,
-          edit,
           preview,
         };
       });
@@ -232,13 +226,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     combine: collectQueryData,
   });
 
-  useSyncExternalStore(
-    useCallback(
-      (notify) => (sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {}),
-      [sessionId]
-    ),
-    () => sessionId && getAllThreadsRevision(sessionId, pageRoomIds)
-  );
+  useSearchRemovalRevision(sessionId, pageRoomIds);
   const items = (() => {
     const highlights = page?.highlights ?? [];
     const rootHits = new Map<string, IEventWithRoomId>();
@@ -256,8 +244,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       target,
       sync,
       fetchIdx,
-      content,
-      edit,
       editedAway,
       preview,
     } of syncHits) {
@@ -265,17 +251,14 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
       const rootId = sync.threadRootId ?? placement?.threadRootId;
       const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
+      const { mainEventId: id } = target;
+      const openTarget: SearchResultOpenTarget = rootId
+        ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
+        : target;
       const authorize = () =>
         recallRoomVisible(client, room) &&
         !client.isUserIgnored(event.sender) &&
-        !event.unsigned?.redacted_because &&
-        !edit?.unsigned?.redacted_because &&
-        ![event.event_id, target.mainEventId, edit?.event_id, isTitle ? rootId : undefined].some(
-          (id) =>
-            id &&
-            (isKnownRedactedEventId(room, id) ||
-              (sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)))
-        );
+        !isSearchHitRemoved(room, sessionId, event, openTarget);
       if ((editedAway && !isTitle) || !authorize()) continue;
       const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
       const entry = key ? threadIndex.entries.get(key) : undefined;
@@ -283,17 +266,15 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         rootId && key
           ? resolveSearchThreadSummary(
               room,
+              roomId,
               rootHits.get(key),
               rootId,
               summaries,
-              entry?.threadRecord.presentation.summaryInfo,
-              isTitle ? event : undefined
+              sessionId,
+              isTitle ? getSearchHitSummary(event, id) : undefined,
+              entry?.threadRecord.presentation.summaryInfo
             )?.summaryText
           : '';
-      const { mainEventId: id } = target;
-      const openTarget: SearchResultOpenTarget = rootId
-        ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
-        : target;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)

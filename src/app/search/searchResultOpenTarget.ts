@@ -1,15 +1,17 @@
 import { IEventWithRoomId, MatrixClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import { isAllThreadsEventRemoved } from '../event-store/cache/eventRepository';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadSummaryInfo } from '../event-store/threads/threadPresentation';
 import { storeThreadSummaryInState } from '../event-store/threads/threadSummaryState';
 import { isRecord } from '../lib/isRecord';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
   isThreadSummaryContent,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
-import { getSearchResultEffectiveContent } from './searchResultPreview';
+import { getSearchResultRevision } from './searchResultPreview';
 
 const LEGACY_THREAD_REL = 'org.matrix.msc3440.thread';
 
@@ -113,33 +115,76 @@ export const fetchSearchHitThread = async (
   return res;
 };
 
+const isSearchEventRemoved = (
+  room: MaybeRoom,
+  sessionId: string | undefined,
+  roomId: string,
+  id?: string
+) =>
+  !!id &&
+  ((!!room && isKnownRedactedEventId(room, id)) ||
+    (!!sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)));
+
+export const isSearchHitRemoved = (
+  room: MaybeRoom,
+  sessionId: string | undefined,
+  event: IEventWithRoomId,
+  target: SearchResultOpenTarget
+): boolean => {
+  const { edit } = getSearchResultRevision(event);
+  return (
+    !!event.unsigned?.redacted_because ||
+    !!edit?.unsigned?.redacted_because ||
+    [
+      event.event_id,
+      target.mainEventId,
+      edit?.event_id,
+      target.threadTitle ? target.threadRootId : undefined,
+    ].some((id) => isSearchEventRemoved(room, sessionId, event.room_id, id))
+  );
+};
+
+export const getSearchHitSummary = (event: IEventWithRoomId, mainEventId = event.event_id) => {
+  const { content, edit } = getSearchResultRevision(event);
+  const replacement = mainEventId !== event.event_id ? event : edit;
+  return getThreadSummaryEventInfo({
+    getContent: () => content,
+    getId: () => mainEventId,
+    getTs: () => event.origin_server_ts,
+    replacingEvent: () =>
+      replacement
+        ? {
+            getId: () => replacement.event_id,
+            getTs: () => replacement.origin_server_ts,
+          }
+        : null,
+  });
+};
+
 export const resolveSearchThreadSummary = (
   room: MaybeRoom,
+  roomId: string,
   rootHitEvent: IEventWithRoomId | undefined,
   rootId: string,
   summaries: ReadonlyMap<string, ThreadSummaryInfo> | undefined,
-  extraSummaryInfo?: ThreadSummaryInfo,
-  titleHitEvent?: IEventWithRoomId
+  sessionId: string | undefined,
+  ...searchInfos: (ThreadSummaryInfo | undefined)[]
 ): ThreadSummaryInfo | undefined => {
+  const removed = (id?: string) => isSearchEventRemoved(room, sessionId, roomId, id);
+  if (removed(rootId)) return undefined;
   const thread = room?.getThread?.(rootId);
   const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
   const hitRoot =
-    rootHitEvent?.event_id === rootId && hasBundledThread(rootHitEvent.unsigned)
+    rootHitEvent?.event_id === rootId && !rootHitEvent.unsigned?.redacted_because
       ? new MatrixEvent(rootHitEvent)
       : undefined;
   return pickLatestThreadSummaryInfo(
-    titleHitEvent && !titleHitEvent.unsigned?.redacted_because
-      ? getThreadSummaryEventInfo(
-          new MatrixEvent({
-            ...titleHitEvent,
-            content: getSearchResultEffectiveContent(titleHitEvent),
-          })
-        )
-      : undefined,
-    extraSummaryInfo,
-    summaries?.get(rootId),
-    resolveThreadSummaryInfo({ thread }),
-    getBundledTitle(room, localRoot),
-    getBundledTitle(room, hitRoot)
+    ...[
+      ...searchInfos,
+      summaries?.get(rootId),
+      resolveThreadSummaryInfo({ thread }),
+      getBundledTitle(room, localRoot),
+      getBundledTitle(room, hitRoot),
+    ].filter((info) => !removed(info?.eventId) && !removed(info?.replacingEventId))
   );
 };

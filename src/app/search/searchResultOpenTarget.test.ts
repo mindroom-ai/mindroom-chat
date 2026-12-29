@@ -187,13 +187,16 @@ describe('search hit thread resolution', () => {
     const cache = new Map([[ROOT, { summaryText: 'Older cache', eventTs: 2000 }]]);
     const loc = (ts: number, s: string) =>
       mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', s, ts))) });
-    expect(resolveSearchThreadSummary(loc(1000, 'Old'), hit, ROOT, cache)?.summaryText).toBe(
-      'Newer hit'
-    );
-    expect(resolveSearchThreadSummary(loc(9000, 'New'), hit, ROOT, cache)?.summaryText).toBe('New');
+    expect(
+      resolveSearchThreadSummary(loc(1000, 'Old'), ROOM, hit, ROOT, cache, undefined)?.summaryText
+    ).toBe('Newer hit');
+    expect(
+      resolveSearchThreadSummary(loc(9000, 'New'), ROOM, hit, ROOT, cache, undefined)?.summaryText
+    ).toBe('New');
     const idx = { summaryText: 'Index latest', eventTs: 20_000 };
-    expect(resolveSearchThreadSummary(loc(9000, 'New'), hit, ROOT, cache, idx)?.summaryText).toBe(
-      'Index latest'
-    );
+    expect(
+      resolveSearchThreadSummary(loc(9000, 'New'), ROOM, hit, ROOT, cache, undefined, idx)
+        ?.summaryText
+    ).toBe('Index latest');
   });
 });

@@ -5,6 +5,11 @@ import { createClient, Room, type ISearchResponse, type ISearchResult } from 'ma
 import { createRef } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import {
+  captureCacheStoreWriteLease,
+  recordAllThreadsRemovals,
+} from '../event-store/cache/eventRepository';
+import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { MessageSearch } from './MessageSearch';
@@ -25,6 +30,11 @@ vi.mock('@tanstack/react-virtual', async (original) => ({
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
   Spinner: () => <span role="progressbar" />,
+}));
+
+vi.mock('../matrix/session/useSessionStore', async (original) => ({
+  ...(await original<typeof import('../matrix/session/useSessionStore')>()),
+  useActiveSession: () => ({ sessionId: 'message-search-test' }),
 }));
 
 const USER = '@alice:example.org';
@@ -50,11 +60,13 @@ const mount = () => {
   const view = () => (
     <MemoryRouter initialEntries={['/home/search']}>
       <QueryClientProvider client={query}>
-        <MatrixClientProvider value={mx}>
-          <div ref={scrollRef}>
-            <MessageSearch defaultRooms={roomIds} scopeName="Home" scrollRef={scrollRef} />
-          </div>
-        </MatrixClientProvider>
+        <ClientConfigProvider value={{}}>
+          <MatrixClientProvider value={mx}>
+            <div ref={scrollRef}>
+              <MessageSearch defaultRooms={roomIds} scopeName="Home" scrollRef={scrollRef} />
+            </div>
+          </MatrixClientProvider>
+        </ClientConfigProvider>
       </QueryClientProvider>
     </MemoryRouter>
   );
@@ -62,9 +74,9 @@ const mount = () => {
   return { container, roomIds, scroll: scrollRef.current!, search, redraw: () => rerender(view()) };
 };
 
-const submitOrbit = () => {
+const submit = (term = 'orbit') => {
   const input = screen.getByRole('searchbox', { name: 'Search Messages' });
-  fireEvent.change(input, { target: { value: 'orbit' } });
+  fireEvent.change(input, { target: { value: term } });
   fireEvent.submit(input.closest('form')!);
 };
 
@@ -83,7 +95,7 @@ it('shows loading only for a submitted term, then shows an empty result', async 
   expect(screen.queryByRole('progressbar')).toBeNull();
   expect(search).not.toHaveBeenCalled();
 
-  submitOrbit();
+  submit();
   expect(screen.getByRole('progressbar')).toBeTruthy();
   expect(screen.queryByText(/No results found/)).toBeNull();
 
@@ -124,7 +136,7 @@ it('keeps 24 fallback rows including headers after a page error and replaces the
     );
   const fallback = ['Kitchen', ...ids.slice(0, 12), 'Launch', ...ids.slice(12, 22)];
 
-  submitOrbit();
+  submit();
   await screen.findByRole('heading', { name: 'Launch' });
   expect(rows()).toEqual(fallback);
 
@@ -145,3 +157,68 @@ it('keeps 24 fallback rows including headers after a page error and replaces the
   redraw();
   expect(rows()).toEqual(['Kitchen', ids[0]]);
 });
+
+it.each(['notice', 'edit', 'root', 'fallback'] as const)(
+  'withdraws a detached title after cache removal of its %s',
+  async (kind) => {
+    const { roomIds, search } = mount();
+    const roomId = roomIds[0]!;
+    const rootId = `$root-${kind}`;
+    const title = (id: string, body: string, ts: number): ISearchResult => ({
+      rank: ts,
+      context: { events_before: [], events_after: [], profile_info: {} },
+      result: {
+        event_id: id,
+        room_id: roomId,
+        sender: USER,
+        origin_server_ts: ts,
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.notice',
+          body,
+          'io.mindroom.thread_summary': { version: 1, summary: body },
+          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+        },
+      },
+    });
+    const old = title(`$old-${kind}`, 'Orbit plan', 1);
+    const last = title(`$notice-${kind}`, 'Orbit checklist', 2);
+    const editId = `$edit-${kind}`;
+    if (kind === 'edit') {
+      last.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            event_id: editId,
+            sender: USER,
+            origin_server_ts: 3,
+            content: { 'm.new_content': title(editId, 'Orbit updated', 3).result.content },
+          },
+        },
+      };
+    }
+    if (kind === 'fallback') {
+      // The text still matches, but a summary with unsupported metadata cannot be selected.
+      last.result.content['io.mindroom.thread_summary'] = {
+        version: 1,
+        generated_at: '+010000-01-01',
+      };
+    }
+    const freshText = kind === 'edit' ? 'updated' : 'checklist';
+    search.mockResolvedValueOnce(response(kind === 'fallback' ? [last] : [last, old]));
+    submit();
+    expect(await screen.findByText(freshText, { exact: false })).toBeTruthy();
+
+    const removed = kind === 'root' ? rootId : kind === 'edit' ? editId : last.result.event_id;
+    act(() =>
+      recordAllThreadsRemovals(
+        captureCacheStoreWriteLease('message-search-test', roomId),
+        new Set([removed])
+      )
+    );
+    expect(screen.queryByText(freshText, { exact: false })).toBeNull();
+    if (kind === 'root' || kind === 'fallback')
+      expect(screen.getByText(/No results found/)).toBeTruthy();
+    else expect(screen.getByText('plan', { exact: false })).toBeTruthy();
+    expect(search).toHaveBeenCalledTimes(1);
+  }
+);

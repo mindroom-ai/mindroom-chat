@@ -471,6 +471,7 @@ describe('collapseThreadTitleHits', () => {
                         summaryText: 'Blue spark',
                         eventTs: kind === 'edited' ? 3 : 1,
                         eventId: '$notice',
+                        ...(kind === 'edited' && { replacingEventId: '$edit' }),
                       },
                     },
                   ],
@@ -480,6 +481,60 @@ describe('collapseThreadTitleHits', () => {
       });
     }
   );
+
+  it.each([false, true])(
+    'uses newer evidence without moving a ranked row (next page: %s)',
+    (later) => {
+      const room = '!a:example.org';
+      const old = title('$old', '$root', room, 'Blue spark draft');
+      old.rank = 9;
+      const newer = title('$new', '$root', room, 'Blue spark approved');
+      newer.event.origin_server_ts = 2;
+      const reply = message('$reply', room, { body: 'Blue spark reply', ...inThread('$root') });
+      const first = { ...page(later ? [old, reply] : [old, reply, newer]), nextToken: 'more' };
+      const pages = later ? [first, { ...page([newer]), hidden: 1 }] : [first];
+      const query = parseRecallQuery('"blue spark"');
+      const shown = collapseThreadTitleHits(pages, query, new Map());
+      expect(shown[0]).toEqual({
+        ...first,
+        groups: [
+          {
+            roomId: room,
+            items: [
+              {
+                ...old,
+                threadSummary: { summaryText: 'Blue spark approved', eventTs: 2, eventId: '$new' },
+              },
+              reply,
+            ],
+          },
+        ],
+        hidden: later ? 0 : 1,
+      });
+      if (later) expect(shown[1]).toEqual({ ...pages[1], groups: [], hidden: 2 });
+
+      const oldQuery = parseRecallQuery('"spark draft"');
+      expect(collapseThreadTitleHits(pages, oldQuery, new Map())[0]?.groups).toEqual([]);
+    }
+  );
+
+  it('keeps the ranked title hit edited away when its newer title matches, but not a message', () => {
+    const room = '!a:example.org';
+    const old = { ...title('$old', '$root', room, 'Blue amber'), editedAway: true };
+    const msg = { ...message('$msg', room, { body: 'Blue spark' }), editedAway: true };
+    const titles = new Map([
+      [room, new Map([['$root', { summaryText: 'Blue spark', eventTs: 2 }]])],
+    ]);
+    const [shown] = collapseThreadTitleHits(
+      [page([old, msg])],
+      parseRecallQuery('"blue spark"'),
+      titles
+    );
+    expect(shown?.groups[0]?.items).toEqual([
+      { ...old, threadSummary: titles.get(room)?.get('$root') },
+    ]);
+    expect(shown?.hidden).toBe(1);
+  });
 
   it('falls back to hit text when there is no thread summary', () => {
     const input = page([message('$said', '!a:example.org', inThread('$root'))]);
@@ -505,6 +560,6 @@ describe('collapseThreadTitleHits', () => {
       );
     expect(shown('"roadmap sketch"')).toEqual([]);
     expect(shown('"launch plan"')).toEqual(['$old']);
-    expect(shown('"roadmap sketch"', new Map())).toEqual(['$old']);
+    expect(shown('"roadmap sketch"', new Map())).toEqual([]);
   });
 });
