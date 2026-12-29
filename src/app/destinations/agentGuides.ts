@@ -589,6 +589,15 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['locale', 'international', 'localized'],
       link('settings/language', t('settings.general.language.appLanguage'), { setting: 'language' })
     ),
+    guide(
+      'glass-blur',
+      'How do I adjust the blur in menus and other glass surfaces?',
+      `Go to ${t('settings.title')} → ${t('settings.general.appearance.sectionTitle')} → ${t('featureUi.settings.sections.display')} and drag the “${t('featureUi.settings.appearance.glassBlur')}” slider toward a lower percentage for less blur or a higher one for more. The change takes effect immediately on this device. Use 0% for no blur, 100% for the default, or 200% for the most blur. Choose “${t('featureUi.settings.appearance.resetGlassBlur')}” to return to 100%.`,
+      ['frosted glass', 'backdrop', 'menus', 'translucency'],
+      link('settings/appearance', t('featureUi.settings.appearance.glassBlur'), {
+        setting: 'glassBlur',
+      })
+    ),
   ];
 }
 

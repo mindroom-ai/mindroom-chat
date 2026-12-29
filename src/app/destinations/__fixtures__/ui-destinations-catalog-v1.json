@@ -7538,6 +7538,26 @@
       "question": "How do I give an agent access to my Mac?"
     },
     {
+      "answer": "Go to Settings → Appearance → Display and drag the “Glass blur” slider toward a lower percentage for less blur or a higher one for more. The change takes effect immediately on this device. Use 0% for no blur, 100% for the default, or 200% for the most blur. Choose “Reset” to return to 100%.",
+      "id": "glass-blur",
+      "keywords": [
+        "frosted glass",
+        "backdrop",
+        "menus",
+        "translucency"
+      ],
+      "links": [
+        {
+          "destination": "settings/appearance",
+          "params": {
+            "setting": "glassBlur"
+          },
+          "title": "Glass blur"
+        }
+      ],
+      "question": "How do I adjust the blur in menus and other glass surfaces?"
+    },
+    {
       "answer": "Choose “Not for me” in “Thread options” (⋯ or ⋮) to hide the thread from your lists until you are mentioned or reply to it. To bring it back, use “Undo” while the notice is still up. Otherwise, open “All threads” in Home, or use Compact view in the room (with the filter icon in its header or room menu (“More Options”, ⋮) if the filter bar is hidden). Then go to “Filters” → “Visibility” and set “Ignored” to “Show”. On the thread’s card, choose “Thread options” (⋯ or ⋮) → “Stop ignoring”.",
       "id": "ignore-thread",
       "keywords": [
