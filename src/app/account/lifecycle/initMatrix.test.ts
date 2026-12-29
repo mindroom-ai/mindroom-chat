@@ -52,6 +52,7 @@ import {
   getLegacyThreadSummaryCacheDbName as getThreadSummaryCacheDbName,
 } from '../../event-store/cache/db';
 import { getCanvasStateDbName } from '../../messages/canvas/canvasStateStore';
+import { getCanvasIndexDbName } from '../../canvas/canvasIndexStore';
 import { clearIOSPushState } from '../../notifications/push/iosPush';
 import { clearRecentThreadsStore } from '../../event-store/threads/recentThreads';
 import { clearRecentThreadViewModelSharedState } from '../../event-store/threads/recentThreadViewModel';
@@ -1930,9 +1931,16 @@ describe('logoutClient', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("deletes the account's saved canvas state, event cache and native state when the client has no device ID", async () => {
+  it('removes a session without a device ID even when canvas deletes are blocked or fail', async () => {
     const { storage: localStorageMock } = createStorageMock();
-    const deleteDatabase = createDeleteDatabaseMock();
+    const sessionId = createSessionId('https://example.com', '@alice:example.com');
+    const canvasState = getCanvasStateDbName(sessionId);
+    const canvasIndex = getCanvasIndexDbName(sessionId);
+    const deleteDatabase = createDeleteDatabaseMock({
+      blockedNames: new Set([canvasState]),
+      errorNames: new Map([[canvasIndex, new Error('canvas delete failed')]]),
+    });
+    const clearStores = vi.fn().mockResolvedValue(undefined);
     const reload = vi.fn();
     Object.defineProperty(globalThis, 'localStorage', {
       value: localStorageMock,
@@ -1954,15 +1962,16 @@ describe('logoutClient', () => {
     });
 
     await removeCurrentClientSessionAndReload({
-      clearStores: vi.fn().mockResolvedValue(undefined),
+      clearStores,
       getDeviceId: vi.fn().mockReturnValue(undefined),
       getHomeserverUrl: vi.fn().mockReturnValue('https://example.com'),
       getSafeUserId: vi.fn().mockReturnValue('@alice:example.com'),
       stopClient: vi.fn(),
     } as never);
 
-    const sessionId = createSessionId('https://example.com', '@alice:example.com');
-    expect(deleteDatabase).toHaveBeenCalledWith(getCanvasStateDbName(sessionId));
+    expect(clearStores).toHaveBeenCalledExactlyOnceWith();
+    expect(deleteDatabase).toHaveBeenCalledWith(canvasState);
+    expect(deleteDatabase).toHaveBeenCalledWith(canvasIndex);
     expect(vi.mocked(deleteCacheStoreDb)).toHaveBeenCalledWith(sessionId);
     expect(vi.mocked(clearIOSPushState)).toHaveBeenCalledWith(sessionId);
     expect(reload).toHaveBeenCalledTimes(1);

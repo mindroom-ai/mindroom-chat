@@ -54,9 +54,15 @@ import {
 } from './browserStorageCleanup';
 import { leavePage } from '../../../boot/inviteFragment';
 
+type SessionIdentity = Pick<SessionCleanupContext, 'sessionId' | 'baseUrl' | 'userId'>;
+
+type SessionRemoval =
+  | { session: SessionCleanupContext; mx?: MatrixClient; failOnStoreError?: false }
+  | { session: SessionIdentity; mx: MatrixClient; failOnStoreError: true };
+
 const getMatrixClientSessionIdentity = (
   mx: Pick<MatrixClient, 'getHomeserverUrl' | 'getSafeUserId'>
-): Pick<SessionCleanupContext, 'sessionId' | 'baseUrl' | 'userId'> => {
+): SessionIdentity => {
   const baseUrl = mx.getHomeserverUrl();
   const userId = mx.getSafeUserId();
   return {
@@ -106,8 +112,8 @@ const stopClientRuntime = (mx: MatrixClient): void => {
 };
 
 const clearSessionScopedUiState = async (
-  session: Pick<SessionCleanupContext, 'sessionId' | 'baseUrl' | 'userId'>,
-  clearUserScopedState = true
+  session: SessionIdentity,
+  clearUserScopedState: boolean
 ): Promise<void> => {
   const { sessionId, baseUrl, userId } = session;
   removeCachedSpecVersions(baseUrl, userId);
@@ -156,9 +162,8 @@ const clearSessionScopedNativeState = (sessionId: string): Promise<void> =>
 
 const clearMatrixClientStores = async (
   mx: MatrixClient,
-  candidate?: SessionCleanupContext
+  session?: SessionCleanupContext
 ): Promise<void> => {
-  const session = getMatrixClientSessionCleanupContext(mx, candidate);
   const additionalRustStoreNames = session
     ? (await getAllSessionRustCryptoDbNames(session)).filter(
         (name) => !getSessionRustCryptoStoreNames(session).includes(name)
@@ -174,34 +179,16 @@ const clearMatrixClientStores = async (
   ]);
 };
 
-const deleteSessionLocalData = async (
-  session: SessionCleanupContext,
-  mx?: MatrixClient,
-  clearUserScopedState = true
-): Promise<void> => {
-  const clearUi = clearSessionScopedUiState(session, clearUserScopedState);
-
-  const indexedDbStoreNames = getSessionIndexedDbStoreName(session);
-  const rustCryptoStoreNames = mx ? [] : await getAllSessionRustCryptoDbNames(session);
-
-  // Teardown is best effort across independent stores. A blocked cache DB
-  // must not prevent crypto, sync, native, and credential cleanup from
-  // running; reloading will also release this tab's remaining DB handles.
-  await Promise.allSettled([
-    clearUi,
-    mx ? clearMatrixClientStores(mx, session) : deleteNamedDatabase(indexedDbStoreNames.sync),
-    mx ? Promise.resolve() : deleteNamedDatabase(indexedDbStoreNames.crypto),
-    mx ? Promise.resolve() : deleteNamedDatabases(rustCryptoStoreNames),
-    deleteSessionCaches(session.sessionId),
-    // Saved canvas state is the user's data rather than a cache, so only account removal deletes it.
-    deleteNamedDatabase(getCanvasStateDbName(session.sessionId)),
-    deleteNamedDatabase(getCanvasIndexDbName(session.sessionId)),
-    clearUserScopedState ? forgetAccountInPlugins(session.userId) : undefined,
-  ]);
-  // Awaited: the reload that follows a sign-out must not cut off the native removal.
-  await clearSessionScopedNativeState(session.sessionId);
-  // Last, so an avatar that finished loading meanwhile cannot keep the cache.
-  await clearFetchedAvatars(session.userId);
+const clearMatrixStores = (target: SessionRemoval): Promise<void>[] => {
+  if (target.failOnStoreError) return [clearMatrixClientStores(target.mx)];
+  const { session, mx } = target;
+  if (mx) return [clearMatrixClientStores(mx, session)];
+  const { sync, crypto } = getSessionIndexedDbStoreName(session);
+  return [
+    deleteNamedDatabase(sync),
+    deleteNamedDatabase(crypto),
+    getAllSessionRustCryptoDbNames(session).then(deleteNamedDatabases),
+  ];
 };
 
 const removeSignedOutSession = async (sessionId: string) => {
@@ -215,21 +202,37 @@ const removeSignedOutSession = async (sessionId: string) => {
   );
 };
 
-// Removes the session from the registry then runs local-data teardown,
-// wrapped in the legacy-storage finalizer the SDK expects after any
-// credential-store mutation. Deriving `clearUserScopedState` from the
-// post-removal registry keeps shared-MXID sessions (e.g. same account on a
-// different base URL) from losing per-user UI state.
-const removeSessionRecordAndLocalData = async (
-  session: SessionCleanupContext,
-  mx?: MatrixClient
-): Promise<void> => {
-  const nextStore = await removeSignedOutSession(session.sessionId);
-  await deleteSessionLocalData(
-    session,
-    mx,
-    !nextStore.sessions.some((storedSession) => storedSession.userId === session.userId)
-  );
+const removeSessionRecordAndLocalData = async (target: SessionRemoval): Promise<void> => {
+  const { session, failOnStoreError } = target;
+  const { sessionId, userId } = session;
+  // Another login of the same MXID still needs the shared UI and plugin data.
+  const remaining = await removeSignedOutSession(sessionId);
+  const clearUserScopedState = !remaining.sessions.some((stored) => stored.userId === userId);
+  const clearUi = () => clearSessionScopedUiState(session, clearUserScopedState);
+
+  try {
+    const tasks = [
+      failOnStoreError ? undefined : clearUi(),
+      ...clearMatrixStores(target),
+      deleteSessionCaches(sessionId),
+      // Saved canvas state is user data, so only account removal deletes it.
+      deleteNamedDatabase(getCanvasStateDbName(sessionId)).catch(() => undefined),
+      deleteNamedDatabase(getCanvasIndexDbName(sessionId)).catch(() => undefined),
+      clearUserScopedState ? forgetAccountInPlugins(userId) : undefined,
+    ];
+
+    if (failOnStoreError) {
+      // Without a device, skip UI cleanup and let the caller surface a store failure.
+      await Promise.all(tasks);
+      await clearUi();
+    } else {
+      await Promise.allSettled(tasks);
+    }
+  } finally {
+    // Await native removal before reload, and evict avatars after the other cleanup.
+    await clearSessionScopedNativeState(sessionId);
+    await clearFetchedAvatars(userId);
+  }
 };
 
 export const removeSessionAndReload = async (
@@ -245,7 +248,7 @@ export const removeSessionAndReload = async (
   // Keep a recoverable account until its registry update succeeds. Orphaned
   // cache data is safe to clean up later; deleting crypto for an account that
   // remains selectable is not.
-  await removeSessionRecordAndLocalData(session);
+  await removeSessionRecordAndLocalData({ session });
   reloadAppAt(nextHref);
 };
 
@@ -273,33 +276,15 @@ export const removeCurrentClientSessionAndReload = async (
   }
 
   if (session) {
-    await removeSessionRecordAndLocalData(session, mx);
-    reloadAppAt(nextHref);
-    return;
+    await removeSessionRecordAndLocalData({ session, mx });
+  } else {
+    // No live device ID and no matching candidate: use the live identity and unprefixed stores.
+    await removeSessionRecordAndLocalData({
+      session: getMatrixClientSessionIdentity(mx),
+      mx,
+      failOnStoreError: true,
+    });
   }
-
-  // Fallback when the client has no deviceId and no candidate matches: the
-  // identity derived from the live client names the session, which is all the
-  // cache, canvas and native teardown needs.
-  const identity = getMatrixClientSessionIdentity(mx);
-  const nextStore = await removeSignedOutSession(identity.sessionId);
-  const clearUserScopedState = !nextStore.sessions.some(
-    (storedSession) => storedSession.userId === identity.userId
-  );
-  try {
-    await Promise.all([
-      clearMatrixClientStores(mx),
-      deleteSessionCaches(identity.sessionId),
-      deleteNamedDatabase(getCanvasStateDbName(identity.sessionId)).catch(() => undefined),
-      deleteNamedDatabase(getCanvasIndexDbName(identity.sessionId)).catch(() => undefined),
-      clearUserScopedState ? forgetAccountInPlugins(identity.userId) : undefined,
-    ]);
-  } finally {
-    // The account has left the registry, also when a store could not be cleared.
-    await clearSessionScopedNativeState(identity.sessionId);
-    await clearFetchedAvatars(identity.userId);
-  }
-  await clearSessionScopedUiState(identity, clearUserScopedState);
   reloadAppAt(nextHref);
 };
 
@@ -310,7 +295,7 @@ export const removeStoredSession = async (session: StoredSession): Promise<void>
     return;
   }
 
-  await removeSessionRecordAndLocalData(session);
+  await removeSessionRecordAndLocalData({ session });
 };
 
 export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> => {
@@ -376,8 +361,7 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
 
   // The avatars the iOS app keeps for notifications; the next avatar sync fills them again.
   await waitForNativeClear(clearNativeNotificationAvatarCache);
-  // The kept avatars are homeserver thumbnails, outside the app scope cleared above; last, as in
-  // deleteSessionLocalData.
+  // Kept avatars are homeserver thumbnails, outside the app scope cleared above.
   await clearFetchedAvatars();
 
   window.location.replace(getCacheBustedAppReloadTarget(appBasePath));

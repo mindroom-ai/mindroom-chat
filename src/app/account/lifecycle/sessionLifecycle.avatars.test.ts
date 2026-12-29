@@ -9,9 +9,7 @@ import {
   removeStoredSession,
 } from './sessionLifecycle';
 
-// What happened, in order: the avatars dropped (`avatars <user>`, `avatars all` for every
-// account's, recorded once the kept ones are deleted; `notification avatars` for the ones the
-// iOS app keeps) and the reload.
+// Completed cleanup steps and the reload, in order.
 const steps = vi.hoisted(() => [] as string[]);
 const defaultClearAvatarCache = vi.hoisted(() => async () => {
   steps.push('notification avatars');
@@ -23,6 +21,20 @@ const native = vi.hoisted(() => ({
 vi.mock('../../native/nativeNotifications', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../native/nativeNotifications')>()),
   clearNativeNotificationAvatarCache: () => native.clearAvatarCache(),
+}));
+vi.mock('../../composer/capture/captureJournal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../composer/capture/captureJournal')>()),
+  clearCaptureJournal: async (owner: string) => {
+    await Promise.resolve();
+    steps.push(`journal ${owner}`);
+  },
+}));
+vi.mock('../../notifications/push/iosPush', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../notifications/push/iosPush')>()),
+  clearIOSPushState: async () => {
+    await Promise.resolve();
+    steps.push('native');
+  },
 }));
 vi.mock('../../avatars/avatarMedia', () => ({
   // Finishes a little later, as deleting the kept avatars' cache would.
@@ -62,6 +74,13 @@ const clientOf = (userId: string, deviceId: string | null) =>
     clearStores: () => Promise.resolve(),
   }) as unknown as MatrixClient;
 
+const accountCleanupSteps = ({ userId, sessionId }: ReturnType<typeof signIn>) => [
+  `journal ${userId}`,
+  `journal ${sessionId}`,
+  'native',
+  `avatars ${userId}`,
+];
+
 afterEach(() => {
   localStorage.clear();
   steps.length = 0;
@@ -74,25 +93,35 @@ describe('removing an account deletes the avatars before the page reloads', () =
 
     await removeCurrentClientSessionAndReload(clientOf(ALICE, alice.deviceId), alice);
 
-    expect(steps).toEqual([`avatars ${ALICE}`, 'reload']);
+    expect(steps).toEqual([...accountCleanupSteps(alice), 'reload']);
   });
 
   it('of a client without its device', async () => {
-    signIn(ALICE);
+    const alice = signIn(ALICE);
 
     await removeCurrentClientSessionAndReload(clientOf(ALICE, null));
 
-    expect(steps).toEqual([`avatars ${ALICE}`, 'reload']);
+    expect(steps).toEqual([...accountCleanupSteps(alice), 'reload']);
   });
 
-  it('of a client without its device whose stores could not be cleared', async () => {
+  it('settles a rejected SDK clear and reloads when the device is known', async () => {
+    const alice = signIn(ALICE);
+    const client = clientOf(ALICE, alice.deviceId);
+    client.clearStores = () => Promise.reject(new Error('store failure'));
+
+    await removeCurrentClientSessionAndReload(client);
+
+    expect(steps).toEqual([...accountCleanupSteps(alice), 'reload']);
+  });
+
+  it('finalizes a rejected SDK clear without clearing UI or reloading when the device is unknown', async () => {
     signIn(ALICE);
     const client = clientOf(ALICE, null);
-    client.clearStores = () => Promise.reject(new Error('blocked'));
+    client.clearStores = () => Promise.reject(new Error('store failure'));
 
-    await expect(removeCurrentClientSessionAndReload(client)).rejects.toThrow('blocked');
+    await expect(removeCurrentClientSessionAndReload(client)).rejects.toThrow('store failure');
 
-    expect(steps).toEqual([`avatars ${ALICE}`]);
+    expect(steps).toEqual(['native', `avatars ${ALICE}`]);
   });
 
   it('without a client, as Cancel on the connecting screen does', async () => {
@@ -100,7 +129,7 @@ describe('removing an account deletes the avatars before the page reloads', () =
 
     await removeSessionAndReload(alice);
 
-    expect(steps).toEqual([`avatars ${ALICE}`, 'reload']);
+    expect(steps).toEqual([...accountCleanupSteps(alice), 'reload']);
   });
 
   it('of an inactive account, without a reload', async () => {
@@ -109,7 +138,7 @@ describe('removing an account deletes the avatars before the page reloads', () =
 
     await removeStoredSession(bob);
 
-    expect(steps).toEqual([`avatars ${BOB}`]);
+    expect(steps).toEqual(accountCleanupSteps(bob));
   });
 });
 
