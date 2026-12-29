@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -260,33 +261,49 @@ class SuiteTests(PluginDirTestCase):
             self.runs(E2E_PLUGIN_DIRS=f"{plugin}:\n{other}"),
         )
 
-    @unittest.skipUnless(shutil.which("flock") and Path("/dev/full").is_char_device(), "needs flock and /dev/full")
+    @unittest.skipUnless(shutil.which("flock"), "needs flock")
     def test_resume_preserves_completed_results_on_manifest_write_failure(self) -> None:
-        self.runs("e2e/a.spec.ts")
-        run, = self.snapshots.glob("suite-*")
-        manifest, report = run / "manifest.tsv", run / "json/a.spec.ts.json"
-        report.write_bytes(report.read_bytes() + b"\n")  # A retry would overwrite these bytes.
-        original_manifest_inode = manifest.stat().st_ino
-        before = manifest.read_bytes(), report.read_bytes()
-        self.log.unlink()
-        # Only the classifier sees /dev/full; the suite still writes to a regular temporary file.
+        limit = 5  # Stop within the spec name so a truncated manifest would make resume retry it.
         node = self.tmp / "bin/node"
-        node.write_text(f'''#!/bin/sh
-if [ "$2" = --completed-manifest ]; then
-    exec "{shutil.which('node')}" "$@" >/dev/full
-fi
-exec "{shutil.which('node')}" "$@"
+        node.write_text(f'''#!/usr/bin/env python3
+import os, resource, signal, stat, sys
+args = [{shutil.which('node')!r}, *sys.argv[1:]]
+if args[2:3] == ["--completed-manifest"]:
+    if os.environ["MANIFEST_WRITE_ERROR"] == "ENOSPC":
+        with open("/dev/full", "wb") as full:
+            os.dup2(full.fileno(), 1)
+    else:
+        # Cap only the classifier child, writing to the suite's own temporary regular file.
+        assert stat.S_ISREG(os.fstat(1).st_mode)
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, ({limit}, {limit}))
+os.execv(args[0], args)
 ''')
         node.chmod(0o755)
-        result = subprocess.run(
-            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run)],
-            env={**self.env, "SLOT_LOG": str(self.log)}, capture_output=True, text=True, timeout=15,
-        )
-        self.assertEqual((manifest.read_bytes(), report.read_bytes()), before, result.stderr)
-        self.assertEqual(manifest.stat().st_ino, original_manifest_inode)
-        self.assertFalse(self.log.exists(), result.stderr)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("ENOSPC", result.stderr)
+        for fault in ("ENOSPC", "EFBIG"):
+            with self.subTest(fault=fault):
+                if fault == "ENOSPC" and not Path("/dev/full").is_char_device():
+                    self.skipTest("needs /dev/full")
+                previous_runs = set(self.snapshots.glob("suite-*"))
+                self.runs("e2e/a.spec.ts")
+                run, = set(self.snapshots.glob("suite-*")) - previous_runs
+                manifest, report = run / "manifest.tsv", run / "json/a.spec.ts.json"
+                report.write_bytes(report.read_bytes() + b"\n")  # A retry would overwrite these bytes.
+                original_manifest_inode = manifest.stat().st_ino
+                before = manifest.read_bytes(), report.read_bytes()
+                self.log.unlink()
+                result = subprocess.run(
+                    ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run)],
+                    env={**self.env, "SLOT_LOG": str(self.log), "MANIFEST_WRITE_ERROR": fault},
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual((manifest.read_bytes(), report.read_bytes()), before, result.stderr)
+                self.assertEqual(manifest.stat().st_ino, original_manifest_inode)
+                self.assertFalse(self.log.exists(), result.stderr)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(fault, result.stderr)
+                if fault == "EFBIG" and sys.platform == "linux":
+                    self.assertEqual((run / "manifest.kept").read_bytes(), before[0][:limit])
 
     def test_without_plugin_directories_the_specs_are_given_as_named(self) -> None:
         runs = self.runs("e2e/a.spec.ts", "./e2e/a.spec.ts")

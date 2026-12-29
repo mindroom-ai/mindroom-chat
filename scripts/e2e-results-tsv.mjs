@@ -18,7 +18,7 @@
 // the run lacks something the test needs (see `lacksService`): a service such as the call service
 // or a deployment, a fixture, an account or a setting. Other skips (another browser's test, a
 // measurement that cannot work in a theme) stay in `skipped`.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 /**
  * @typedef {{ message?: string; location?: { file: string; line: number } }} ReportError
@@ -217,7 +217,8 @@ if (args[0] === '--manifest' || completedOnly) {
     return !retryable;
   });
   if (completedOnly) {
-    process.stdout.write(completed.map((line) => `${line}\n`).join(''));
+    // A regular file can accept a short write; resume must write every byte or fail.
+    writeFileSync(1, Buffer.from(completed.map((line) => `${line}\n`).join('')));
   }
 } else {
   args.forEach((reportPath) => {
