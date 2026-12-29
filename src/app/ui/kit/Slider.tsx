@@ -26,6 +26,12 @@ export function Slider({
   ...props
 }: SliderProps) {
   const fraction = (point: number) => Math.min(1, Math.max(0, (point - min) / (max - min || 1)));
+  const inputStyle = {
+    ...style,
+    [css.progressProperty]: fraction(value),
+    // An absent detent lies outside the track.
+    [css.detentProperty]: detent === undefined ? -1 : fraction(detent),
+  };
   return (
     // eslint-disable-next-line no-restricted-syntax -- Keep the native range's keyboard, pointer and form behavior.
     <input
@@ -35,12 +41,7 @@ export function Slider({
       min={min}
       max={max}
       value={value}
-      style={{
-        ...style,
-        [css.progressProperty]: fraction(value),
-        // An absent detent lies outside the track.
-        [css.detentProperty]: detent === undefined ? -1 : fraction(detent),
-      }}
+      style={inputStyle}
       onChange={(event) => onValueChange(event.currentTarget.valueAsNumber)}
     />
   );
