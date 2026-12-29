@@ -688,6 +688,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['space hierarchy', 'nest subspace', 'put', 'move', 'remove']
     ),
     guide(
+      'reorder-subspaces',
+      'rooms-and-spaces',
+      'How do I reorder subspaces in a Space sidebar?',
+      `Drag a subspace by its name or avatar onto another section under the same parent. On touch, hold the name and then move your finger. With the name focused, use ${keys('moveRoomUp')} or ${keys('moveRoomDown')}. This changes only your order in the focused Space sidebar; it does not move anything to a different space.`,
+      ['subspace order', 'reorder sidebar', 'sort subspaces']
+    ),
+    guide(
       'thread-beside',
       'threads',
       'How do I open a thread beside another thread?',

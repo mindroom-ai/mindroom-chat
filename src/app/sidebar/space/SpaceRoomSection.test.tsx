@@ -218,3 +218,53 @@ describe('useSpaceRoomSections inherited Custom snapshot', () => {
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
   });
 });
+
+describe('focused Space subspace order', () => {
+  it('orders the attached tree and room shortcuts without changing shared subspace ownership', async () => {
+    const { result, setAccountData } = renderSections(
+      {
+        '!root': { name: 'Root', space: true },
+        '!a': { name: 'A', space: true },
+        '!z': { name: 'Z', space: true },
+        '!childA': { name: 'Child A', space: true },
+        '!childZ': { name: 'Child Z', space: true },
+        '!first': { name: 'First' },
+        '!sharedBranch': { name: 'Shared Branch', space: true },
+        '!shared': { name: 'Shared' },
+        '!one': { name: 'One' },
+        '!two': { name: 'Two' },
+      },
+      {
+        '!a': ['!root'],
+        '!z': ['!root'],
+        '!childA': ['!z'],
+        '!childZ': ['!z'],
+        '!first': ['!root'],
+        '!sharedBranch': ['!a', '!z'],
+        '!shared': ['!sharedBranch'],
+        '!one': ['!childA'],
+        '!two': ['!childZ'],
+      },
+      {
+        lists: {
+          'subspaces:!root': ['!z', '!hidden', '!a'],
+          'subspaces:!z': ['!childZ', '!childA'],
+        },
+        modes: { '!root': 'recent' },
+      }
+    );
+    const top = () => result.latest.sectionTree.map((node) => node.section.spaceId);
+    expect(top()).toEqual(['!root', '!z', '!a']);
+    expect(result.latest.shortcutRoomIds).toEqual(['!first', '!two', '!one', '!shared']);
+    expect(result.latest.sectionTree[2]?.children.map((node) => node.section.spaceId)).toEqual([
+      '!sharedBranch',
+    ]);
+
+    await act(async () => result.latest.onReorderSubspaces('subspaces:!root', ['!a', '!z']));
+    expect(top()).toEqual(['!root', '!a', '!z']);
+    expect(setAccountData).toHaveBeenCalledExactlyOnceWith('io.mindroom.room_order', {
+      lists: { 'subspaces:!root': ['!a', '!hidden', '!z'], 'subspaces:!z': ['!childZ', '!childA'] },
+      modes: { '!root': 'recent' },
+    });
+  });
+});
