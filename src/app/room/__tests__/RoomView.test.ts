@@ -1596,7 +1596,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
     }
   );
 
-  it('does not offer Keep when Back returns to Needs you outside', async () => {
+  it('can Keep when Back returns to Needs you outside', async () => {
     const room = makeRoom(nextRoomId('outside-room'));
     const exitPath = '/!space:example.org/threads?needsYouOutside=1';
     historyStub.state = {
@@ -1609,17 +1609,16 @@ describe('RoomView', { timeout: 30_000 }, () => {
       }),
     };
     const { RoomView } = await import('../RoomView');
-    const onKeepThread = vi.fn();
+    const onKeepThread = vi.fn((exit: () => void) => exit());
     await act(async () => {
       create(
         React.createElement(RoomView, { room: room as never, threadId: '$thread', onKeepThread })
       );
     });
-    expect(threadContextBannerState.props?.onKeepOnSide).toBeUndefined();
-    expect(threadContextBannerState.props?.onExitThread).toBeTypeOf('function');
-    await act(async () => threadContextBannerState.props?.onExitThread?.());
+    expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
+    await act(async () => threadContextBannerState.props?.onKeepOnSide?.());
     expect(navigatePathMock).toHaveBeenCalledWith(exitPath, { replace: true });
-    expect(onKeepThread).not.toHaveBeenCalled();
+    expect(onKeepThread).toHaveBeenCalledOnce();
   });
 
   describe('with the pages the app has shown', () => {
@@ -1884,8 +1883,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
       for (const [scope] of seen.mock.calls) {
         expect(scope).toEqual(inheritsSide ? { kind: 'space', spaceId } : undefined);
       }
-      if (outside) expect(threadContextBannerState.props?.onKeepOnSide).toBeUndefined();
-      else expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
+      expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
       promote?.();
       expect(navigateRoomThreadDirect).toHaveBeenCalledExactlyOnceWith(
         room.roomId,

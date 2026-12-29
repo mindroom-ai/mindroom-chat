@@ -89,11 +89,11 @@ export const changePackImage = (
   const body = changes.body.trim();
   if (body) changed.body = body;
   if (changes.usage) changed.usage = optionToUsage(changes.usage);
-  const next: PackImages = {};
-  Object.entries(images).forEach(([shortcode, image]) => {
-    if (shortcode === from) next[changes.shortcode] = changed;
-    else next[shortcode] = image;
-  });
+  const next = Object.fromEntries(
+    Object.entries(images).map((entry): [string, PackImage] =>
+      entry[0] === from ? [changes.shortcode, changed] : entry
+    )
+  );
   return { ...pack, images: next };
 };
 

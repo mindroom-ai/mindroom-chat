@@ -1,11 +1,14 @@
 import { getClientConfig } from '../../config/useClientConfig';
-import { isInAppDestinationHref, type DestinationAddressing } from '../../destinations/destinationUrl';
+import {
+  isInAppDestinationHref,
+  type DestinationAddressing,
+} from '../../destinations/destinationUrl';
 import { getOriginBaseUrl } from '../../routes/pathUtils';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { findLinks } from '../../rich-text/linkifyMindroomUrls';
 import { parseHttpUrl } from '../../lib/httpUrl';
 import { isExplicitWebUrl } from '../../lib/regex';
-import { testMatrixTo } from '../../matrix/matrix-to';
+import { isMatrixToHostname, testMatrixTo } from '../../matrix/matrix-to';
 import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../../matrix/room';
@@ -155,11 +158,7 @@ const isMatrixLink = (url: string): boolean => {
   } catch {
     return false;
   }
-  return (
-    hostname === 'matrix.to' ||
-    hostname === 'www.matrix.to' ||
-    testMatrixTo(url, { allowExtraParams: true })
-  );
+  return isMatrixToHostname(hostname) || testMatrixTo(url, { allowExtraParams: true });
 };
 
 /** Preview candidates, once each in body order. Like rendered links, `www.` links default to HTTPS. */
@@ -204,7 +203,11 @@ export const getMessageBodyUrls = (
 ): string[] => {
   if (typeof content.body !== 'string') return [];
   const formattedBody = getFormattedMessageBody(content);
-  return getBodyUrls(formattedBody ? '' : trimReplyFromBody(content.body), formattedBody, addressing);
+  return getBodyUrls(
+    formattedBody ? '' : trimReplyFromBody(content.body),
+    formattedBody,
+    addressing
+  );
 };
 
 /** URLs in ordinary text messages, excluding special cards that replace the text renderer. */

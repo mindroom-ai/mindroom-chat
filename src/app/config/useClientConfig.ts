@@ -249,10 +249,7 @@ export type ClientConfig = {
   messageRendering?: {
     /** URI schemes, besides the web and Matrix ones, that links in messages may use. */
     additionalAllowedUriSchemes?: string[];
-    /**
-     * Site icons beside links in unencrypted rooms, from icons.duckduckgo.com, which then sees
-     * each linked host and the viewer's address. Off unless true.
-     */
+    /** Site icons from the homeserver in unencrypted rooms. Enabled unless false. */
     linkFavicons?: boolean;
   };
 

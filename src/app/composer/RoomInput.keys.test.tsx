@@ -23,7 +23,12 @@ import type { TUploadContent } from '../matrix/matrix';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
-import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
+import {
+  MODEL_CONFIRMATION_TIMEOUT,
+  MODEL_DISCOVERY_TIMEOUT,
+  MODEL_RESPONSE,
+  MODEL_RESULT,
+} from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import {
   isUploadItemReady,
@@ -594,7 +599,7 @@ const setupModelChange = async (...otherThreads: string[]) => {
   }));
   const controller = getModelController(mx);
   for (const thread of [modelThread, ...otherThreads]) controller.subscribe(room, thread, () => {});
-  await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+  await vi.advanceTimersByTimeAsync(MODEL_DISCOVERY_TIMEOUT);
   expect(controller.getSnapshot(room, modelThread).canMutate).toBe(true);
   const ack = (changes: object = {}, threadId = modelThread): void => {
     mx.emit(
@@ -680,8 +685,11 @@ describe('sending after a thread model pick', () => {
     expect(state.resetEditor).toHaveBeenCalledTimes(1);
     if (delay === 'preflight') await finishPreflight();
     await act(async () => {
+      // The acknowledgement arrives 14 seconds after the pick, including preflight.
+      if (delay === 'ack') await vi.advanceTimersByTimeAsync(10_000);
       ack({ command_event_id: '$another-command' });
     });
+    expect(pendingRows()).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
     await act(async () => {
       ack();
@@ -889,7 +897,7 @@ describe('sending after a thread model pick', () => {
       leaveComposer();
       await act(async () => {
         if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
-        else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        else await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
         ack();
       });
       expect(send).toHaveBeenCalledTimes(1);
@@ -1013,7 +1021,7 @@ describe('sending after a thread model pick', () => {
       await act(async () => {
         if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
         else if (failure === 'disposal') disposeModelController(state.client!);
-        else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        else await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
       });
       expect(send).toHaveBeenCalledTimes(1);
       expect(Editor.string(editor, [])).toBe(modelFollowUp);
@@ -1290,7 +1298,7 @@ describe('sending after a thread model pick', () => {
       } else if (outcome === 'rejection') {
         ack({ status: 'rejected', override: undefined });
       } else {
-        await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
       }
     });
     expect(send).toHaveBeenCalledTimes(1);
