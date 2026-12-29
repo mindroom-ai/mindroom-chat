@@ -844,6 +844,56 @@ it.each(['room', 'personal'])(
   }
 );
 
+it.each([
+  ['room', 'PUT'],
+  ['personal', 'PUT'],
+  ['room', 'GET'],
+  ['personal', 'GET'],
+] as const)(
+  'keeps a %s Apply %s error through sync Retry for an earlier write',
+  async (kind, failure) => {
+    const { client, send, sync, write, expectWrite } = openPack(kind, added);
+    const first = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
+    const draft = { ...first, images: { ...first.images, dog: { ...dog, body: 'Draft label' } } };
+    editBody('First label');
+    await apply();
+    expectWrite(first);
+    const read =
+      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+    if (failure === 'GET') read.mockRejectedValueOnce(new Error('Validation failed'));
+    else {
+      read.mockResolvedValueOnce(first);
+      write.mockRejectedValueOnce(new Error('Write failed'));
+    }
+    editBody('Draft label', 'dog');
+    await apply();
+    const attempts = failure === 'GET' ? 1 : 2;
+    expect(write).toHaveBeenCalledTimes(attempts);
+    expect(screen.getByRole('alert').textContent).toContain('Failed to apply changes');
+
+    const check = deferred<PackContent>();
+    read.mockReturnValueOnce(check.promise);
+    await act(async () => click('Retry'));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
+    await act(async () => check.fail(new Error('Confirmation failed')));
+    const retryError = screen.queryByRole('alert')?.textContent;
+    await act(async () => sync(first, '$saved'));
+    expect(screen.getByText('Draft label')).toBeTruthy();
+    expect(write).toHaveBeenCalledTimes(attempts);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByRole('alert')?.textContent).toContain('Failed to apply changes');
+    expect(retryError).toContain('Failed to apply changes');
+
+    send.mockResolvedValueOnce({ event_id: '$second' });
+    await apply();
+    expect(write).toHaveBeenCalledTimes(attempts + 1);
+    expectWrite(draft);
+    await act(async () => sync(draft, '$second'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  }
+);
+
 it.each(['Remove', 'Reset'])('honors avatar %s while an upload is pending', async (action) => {
   const original = { ...base, pack: { ...base.pack, avatar_url: 'mxc://example.org/original' } };
   const { client, expectWrite } = openPack('personal', original);

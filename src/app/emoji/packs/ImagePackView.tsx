@@ -141,17 +141,21 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     if (active.current?.kind === 'avatar') release();
     setError((previous) => (previous === 'avatar' ? undefined : previous));
   };
-  const run = async (kind: Operation, work: (isCurrent: () => boolean) => Promise<void>) => {
+  const run = async (
+    kind: Operation,
+    work: (isCurrent: () => boolean) => Promise<void>,
+    { updateError = true } = {}
+  ) => {
     if (active.current || isClientDeactivated(client)) return;
     const token = { kind };
     active.current = token;
     refresh();
     const current = () => active.current === token && alive() && !isClientDeactivated(client);
-    setError(undefined);
+    if (updateError) setError(undefined);
     try {
       await work(current);
     } catch {
-      if (current()) setError(kind);
+      if (updateError && current()) setError(kind);
     } finally {
       if (active.current === token) release();
     }
@@ -336,7 +340,9 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
                       <KitButton
                         type="button"
                         disabled={busy || !!operation}
-                        onClick={() => void run('apply', submission.confirm)}
+                        onClick={() =>
+                          void run('apply', submission.confirm, { updateError: false })
+                        }
                       >
                         <Text as="span" size="B300">
                           {t('sharedUi.partUnavailable.retry')}
