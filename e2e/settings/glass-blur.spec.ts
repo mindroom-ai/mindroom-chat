@@ -160,3 +160,31 @@ test('active Liquid Glass repaints at zero blur without a new filter, and honors
     .toBe('none');
   await expect(slider).toHaveValue('200');
 });
+
+test.describe('Glass blur on a narrow touch phone', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 320, height: 844 } });
+
+  test('keeps the slider usable at 150% Page Zoom with a longer Reset label', async ({ page }) => {
+    await signIn(page, false);
+    await page.goto('/settings/appearance');
+    await page.locator('[data-setting-id="pageZoom"]').getByRole('button').tap();
+    await page.getByRole('menuitemradio', { name: '150%', exact: true }).tap();
+    await page.evaluate(() => localStorage.setItem('i18nextLng', 'de'));
+    await page.reload();
+    await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+
+    const row = page.locator('[data-setting-id="glassBlur"]');
+    const slider = row.getByRole('slider', { name: 'Glasunschärfe', exact: true });
+    await slider.scrollIntoViewIfNeeded();
+    const { width, height } = (await slider.boundingBox())!;
+    expect(width).toBeGreaterThanOrEqual(64);
+    expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+
+    await slider.tap({ position: { x: 2, y: height / 2 } });
+    await expect(slider).toHaveValue('0');
+    await slider.tap({ position: { x: width - 2, y: height / 2 } });
+    await expect(slider).toHaveValue('200');
+    await row.getByRole('button', { name: 'Zurücksetzen', exact: true }).tap();
+    await expect(slider).toHaveValue('100');
+  });
+});

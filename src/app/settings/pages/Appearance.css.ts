@@ -39,17 +39,30 @@ globalStyle(`${AppearanceChoice} > ${ButtonFace}`, {
 });
 
 export const BlurControls = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) 6ch auto',
+  display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
-  gap: config.space.S200,
+  justifyContent: 'flex-end',
+  gap: `${config.space.S100} ${config.space.S200}`,
   inlineSize: toRem(288),
   maxInlineSize: '100%',
 });
 
+// Keep the readout with the slider and wrap Reset before the track gets too short.
+export const BlurTrack = style({
+  display: 'flex',
+  flex: `1 1 min(${toRem(128)}, 100%)`,
+  minInlineSize: 0,
+  alignItems: 'center',
+  gap: config.space.S200,
+});
+
 export const BlurPercentage = style({
+  flex: '0 0 6ch',
   fontSize: toRem(13),
   fontVariantNumeric: 'tabular-nums',
   textAlign: 'end',
   whiteSpace: 'nowrap',
 });
+
+export const BlurReset = style({ maxInlineSize: '100%' });

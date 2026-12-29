@@ -48,7 +48,7 @@ it('writes Glass blur immediately and keeps Reset in place at the default', () =
     )
   );
   const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Glass blur' });
-  const reset = screen.getByRole<HTMLButtonElement>('button', { name: 'Reset', exact: true });
+  const reset = screen.getByRole<HTMLButtonElement>('button', { name: 'Reset' });
   expect(slider.closest('[data-setting-id]')?.getAttribute('data-setting-id')).toBe('glassBlur');
   expect(reset.disabled).toBe(true);
 

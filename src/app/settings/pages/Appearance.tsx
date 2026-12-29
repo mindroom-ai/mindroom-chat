@@ -30,7 +30,13 @@ import { ChoiceButton, type Choice } from '../../ui/settings/ChoiceButton';
 import { SettingScopeLabel } from '../../ui/settings/SettingScopeLabel';
 import { toSupportedLanguageCode } from '../../i18n/i18nLanguages';
 import type { ConversationAppearance } from '../../lib/conversationAppearance';
-import { AppearanceChoice, BlurControls, BlurPercentage } from './Appearance.css';
+import {
+  AppearanceChoice,
+  BlurControls,
+  BlurPercentage,
+  BlurReset,
+  BlurTrack,
+} from './Appearance.css';
 
 export const LAYOUT_CHOICES = [
   [MessageLayout.Modern, 'options.messageLayout.modern'],
@@ -242,21 +248,24 @@ function GlassBlurTile() {
       title={label}
       after={
         <div className={BlurControls}>
-          <Slider
-            ref={slider}
-            min={GLASS_BLUR_MIN}
-            max={GLASS_BLUR_MAX}
-            step={GLASS_BLUR_STEP}
-            detent={GLASS_BLUR_DEFAULT}
-            value={glassBlur}
-            onValueChange={setGlassBlur}
-            aria-label={label}
-            aria-valuetext={percent}
-          />
-          <bdi className={BlurPercentage} aria-hidden="true">
-            {percent}
-          </bdi>
+          <div className={BlurTrack}>
+            <Slider
+              ref={slider}
+              min={GLASS_BLUR_MIN}
+              max={GLASS_BLUR_MAX}
+              step={GLASS_BLUR_STEP}
+              detent={GLASS_BLUR_DEFAULT}
+              value={glassBlur}
+              onValueChange={setGlassBlur}
+              aria-label={label}
+              aria-valuetext={percent}
+            />
+            <bdi className={BlurPercentage} aria-hidden="true">
+              {percent}
+            </bdi>
+          </div>
           <KitButton
+            className={BlurReset}
             size="sm"
             fill="None"
             disabled={glassBlur === GLASS_BLUR_DEFAULT}
