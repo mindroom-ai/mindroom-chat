@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useContext } from 'react';
+import { ReactNode, useCallback } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import {
   HTTPError,
@@ -13,14 +13,15 @@ import { useRoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { AsyncState, AsyncStatus } from '../lib/hooks/useAsyncCallback';
 import { type LocalRoomSummary, useLocalRoomSummary } from './useLocalRoomSummary';
 import { isRoomAlias } from '../matrix/matrix';
-import { aliasRoomId, RoomRouteVisitContext } from '../navigation/roomAliasVisit';
+import type { RouteAlias } from '../navigation/roomAliasVisit';
 import { getDirectoryViaServers } from '../matrix/directoryViaServers';
 
-export type RoomSummaryState = AsyncState<RoomSummary> | { status: 'paused' };
+export type RoomSummaryState =
+  (AsyncState<RoomSummary> & { fresh?: boolean }) | { status: 'paused' };
 
 type RoomSummaryLoaderProps = {
   roomIdOrAlias: string;
-  aliasVisit?: string;
+  routeAlias?: RouteAlias;
   /** A completed Join has opened this ID; wait for the room rather than rediscovering access. */
   waitingForJoinedSync?: boolean;
   /** Servers to ask over federation; an alias brings its own when this is empty. */
@@ -95,18 +96,16 @@ const fetchRoomSummary = async (
  */
 export function RoomSummaryLoader({
   roomIdOrAlias,
-  aliasVisit,
+  routeAlias,
   waitingForJoinedSync = false,
   viaServers,
   children,
 }: RoomSummaryLoaderProps) {
   const mx = useMatrixClient();
   const alias = isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined;
-  const visit = useContext(RoomRouteVisitContext);
-  const owned = alias && aliasVisit ? visit?.aliases.get(alias) : undefined;
-  const fallback = useRoomAliasDirectory(owned ? undefined : alias, aliasVisit);
-  const directory = owned ? owned.directory : fallback;
-  const roomId = alias ? aliasRoomId(owned ?? { directory }) : roomIdOrAlias;
+  const fallback = useRoomAliasDirectory(routeAlias ? undefined : alias);
+  const directory = routeAlias ? routeAlias.directory : fallback;
+  const roomId = alias ? (routeAlias?.roomId ?? directory?.data?.answer?.room_id) : roomIdOrAlias;
   const given = viaServers && viaServers.length > 0 ? viaServers : undefined;
   const servers =
     given ?? (alias ? directory?.data?.answer?.servers : getDirectoryViaServers(mx, roomIdOrAlias));
@@ -129,12 +128,16 @@ export function RoomSummaryLoader({
   let state: RoomSummaryState;
   if (waitingForJoinedSync) {
     state = { status: AsyncStatus.Loading };
-  } else if (directory?.data && 'error' in directory.data) {
+  } else if (!roomId && directory?.data && 'error' in directory.data) {
     state = { status: AsyncStatus.Error, error: directory.data.error };
   } else if (summaryQuery.isError) {
     state = { status: AsyncStatus.Error, error: summaryQuery.error };
   } else if (summaryQuery.isSuccess) {
-    state = { status: AsyncStatus.Success, data: summaryQuery.data };
+    state = {
+      status: AsyncStatus.Success,
+      data: summaryQuery.data,
+      fresh: summaryQuery.isFetchedAfterMount,
+    };
   } else if (directory?.isPaused || summaryQuery.isPaused) {
     state = { status: 'paused' };
   } else {

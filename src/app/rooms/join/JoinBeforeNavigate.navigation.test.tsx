@@ -66,6 +66,10 @@ vi.mock('../../sidebar/room-nav/RoomNavItem', () => ({}));
 vi.mock('../../sidebar/threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({}));
 
+vi.mock('../../matrix/session/useSessionStore', () => ({
+  useActiveSession: () => ({ sessionId: 'preview-session' }),
+}));
+
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));
@@ -94,8 +98,9 @@ const directoryServers = ['directory.example', 'backup.example'];
 const makeQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 async function waitForButton(view: ReactTestRenderer, label: string) {
-  await act(async () => {
-    await vi.waitFor(() => expect(findButton(view, label)).toBeDefined());
+  await vi.waitFor(async () => {
+    await act(async () => undefined);
+    expect(findButton(view, label)).toBeDefined();
   });
   return findButton(view, label);
 }
@@ -323,17 +328,25 @@ it.each([
         expect(findButton(view, 'Decline')?.props.disabled).toBe(false);
       }
       const join = await waitForButton(view, 'Join');
+      const canonicalBeforeJoin = pathname === aliasEvent && !retry;
+      const httpPath = canonicalBeforeJoin ? homeEvent : landing;
+      const finalPath =
+        pathname === aliasEvent && !space
+          ? homeEvent
+          : label === 'Space threads retry'
+            ? spaceThreads
+            : landing;
       const beforeJoin = router.state.location;
       expect(beforeJoin).toMatchObject({
         ...entry,
-        pathname: label === 'bare event' ? landing : pathname,
+        pathname: canonicalBeforeJoin || label === 'bare event' ? homeEvent : pathname,
       });
       expect(join?.props.disabled).toBe(false);
       const activate = join?.props.onClick;
       await act(async () => activate());
       const handoff = router.state.location;
-      expect(handoff).toMatchObject({ ...entry, pathname: landing });
-      if (beforeJoin.pathname !== landing) expect(router.state.historyAction).toBe('REPLACE');
+      expect(handoff).toMatchObject({ ...entry, pathname: httpPath });
+      if (beforeJoin.pathname !== httpPath) expect(router.state.historyAction).toBe('REPLACE');
       expect(findButton(view, 'Join')).toBeUndefined();
       expect(findButton(view, 'Back')).toBeDefined();
       expect(view.root.findAll((node) => node.children.includes('Joining'))).toHaveLength(1);
@@ -365,18 +378,10 @@ it.each([
       });
       expect(view.root.findByType('output').props['data-landed']).toMatchObject({
         ...entry,
-        pathname: landing,
+        pathname: finalPath,
       });
-      expect(router.state.location).toBe(handoff);
-      expect(router.state.historyAction).toBe(
-        pathname === canonical ||
-          pathname === canonicalAliasEvent ||
-          label === 'bare event' ||
-          label === 'bare alias event retry' ||
-          label === 'Home space alias retry'
-          ? 'REPLACE'
-          : 'POP'
-      );
+      if (finalPath === httpPath) expect(router.state.location).toBe(handoff);
+      expect(router.state.historyAction).toBe(finalPath === pathname ? 'POP' : 'REPLACE');
       expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
       expect(joinRoom).toHaveBeenCalledOnce();
       expect(knockRoom).not.toHaveBeenCalled();

@@ -24,20 +24,15 @@ export const roomAliasDirectoryQuery = (mx: MatrixClient, visit: string, alias: 
   staleTime: Infinity,
 });
 
-/** A route shares its visit; a standalone preview gets a new lookup each time it mounts. */
-export const useRoomAliasDirectory = (
-  alias: string | undefined,
-  visit?: string,
-  enabled = true
-) => {
+/** A standalone preview gets a new lookup each time it mounts. */
+export const useRoomAliasDirectory = (alias: string | undefined) => {
   const mx = useMatrixClient();
   const preview = useId();
-  return useQuery({
-    ...(alias
-      ? roomAliasDirectoryQuery(mx, visit ?? preview, alias)
-      : { queryKey: directoryKey(visit ?? preview, undefined), queryFn: skipToken }),
-    enabled: enabled && !!alias,
-  });
+  return useQuery(
+    alias
+      ? roomAliasDirectoryQuery(mx, preview, alias)
+      : { queryKey: directoryKey(preview, undefined), queryFn: skipToken }
+  );
 };
 
 export type RoomAliasDirectory = Pick<

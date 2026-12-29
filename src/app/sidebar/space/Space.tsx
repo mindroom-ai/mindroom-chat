@@ -76,8 +76,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const [searchParams] = useSearchParams();
   const { pathname, search, hash, state } = useLocation();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
-  const { roomId, serverRoomId, isResolvingAlias, aliasPaused } =
-    useResolvedRoomIdOrAlias(spaceIdOrAlias);
+  const { roomId, serverRoomId, aliasPaused } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
@@ -86,9 +85,6 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
 
   // The root would restore the last route, which can be this same invalid address.
   if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;
-
-  // An alias the client does not know yet resolves through the server first.
-  if (isResolvingAlias) return <RouteResolving />;
 
   if (
     (eventId && (!isRoomAlias(spaceIdOrAlias) || joined)) ||
@@ -105,7 +101,6 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   if (
     shouldDeferRoomRouteFallback({
       hasCompletedInitialSync: hasCompletedInitialSync || aliasPaused,
-      isResolvingAlias,
       room,
       routedRoomIds: joinedRoomIds,
     })

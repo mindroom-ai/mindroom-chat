@@ -70,8 +70,7 @@ export function RoomRoute({
   const { roomIdOrAlias = '', eventId } = useRoomRouteParams();
   const [searchParams] = useSearchParams();
   const { viaServers, threadId } = getRoomSearchParams(searchParams);
-  const { roomId, serverRoomId, isResolvingAlias, aliasPaused } =
-    useResolvedRoomIdOrAlias(roomIdOrAlias);
+  const { roomId, serverRoomId, aliasPaused } = useResolvedRoomIdOrAlias(roomIdOrAlias);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
@@ -80,7 +79,6 @@ export function RoomRoute({
   const space = joined?.isSpaceRoom() ?? false;
   const resolving = shouldDeferRoomRouteFallback({
     hasCompletedInitialSync: hasCompletedInitialSync || aliasPaused,
-    isResolvingAlias,
     room,
     routedRoomIds: joinedRoomIds,
   });

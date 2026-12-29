@@ -14,13 +14,12 @@ import {
 import { useQueries } from '@tanstack/react-query';
 import { roomAliasDirectoryQuery } from '../matrix/hooks/useRoomAliasDirectory';
 import {
-  aliasRoomId,
+  resolveJoinedAlias,
   RoomRouteVisitContext,
   roomAliasVisit,
   type RouteAlias,
 } from '../navigation/roomAliasVisit';
 import { isClientDeactivated } from '../matrix/client/closeClient';
-import { resolveJoinedAlias } from '../navigation/useResolvedRoomIdOrAlias';
 import { canRenderRoutedRoom } from '../navigation/routeVisibility';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { bindRoomDestinationAlias } from '../navigation/destinationContext';
@@ -121,26 +120,40 @@ export function ClientLayout({
   const results = useQueries({
     queries: lookups.map(({ alias }) => roomAliasDirectoryQuery(mx, scope, alias)),
     combine: (queries) =>
-      queries.map(({ data, isPaused, refetch }) => ({ data, isPaused, refetch })),
+      queries.map(({ data, isPaused, isFetching, refetch }) => ({
+        data,
+        isPaused,
+        isFetching,
+        refetch,
+      })),
   });
   const failed =
     visit.failed || results.some(({ data, isPaused }) => isPaused || (data && 'error' in data));
   if (current !== visit || failed !== visit.failed) setVisit({ ...visit, failed });
 
+  let lookup = 0;
   const aliases = new Map<string, RouteAlias>(
-    visit.addresses.map(({ alias, localId }) => [alias, { localId }])
+    visit.addresses.map(({ alias, localId }) => {
+      const directory = localId ? undefined : results[lookup++];
+      // An unresolved visit may acquire a joined room; an active Retry still owns the answer.
+      const roomId =
+        localId ??
+        directory?.data?.answer?.room_id ??
+        (directory?.data && 'error' in directory.data && !directory.isFetching
+          ? resolveJoinedAlias(mx, alias)
+          : undefined);
+      return [alias, { roomId, directory }];
+    })
   );
-  lookups.forEach(({ alias }, index) => aliases.set(alias, { directory: results[index] }));
   const pending = results.some(({ data, isPaused }) => !data && !isPaused);
-  // Retrying a failed alias keeps that address until the preview actually joins its room.
+  // Retrying a failed alias keeps that address until sync can show its room.
   const replaceAlias =
     aliases.size > 0 &&
-    results.every(({ data }) => {
-      const id = data?.answer?.room_id;
-      return id && (!failed || canRenderRoutedRoom(mx.getRoom(id), routedRoomIds));
-    });
+    [...aliases.values()].every(
+      ({ roomId }) => roomId && (!failed || canRenderRoutedRoom(mx.getRoom(roomId), routedRoomIds))
+    );
   const canonical = replaceAlias
-    ? canonicalizeSessionPathname(pathname, (alias) => aliasRoomId(aliases.get(alias)))
+    ? canonicalizeSessionPathname(pathname, (alias) => aliases.get(alias)?.roomId)
     : undefined;
   // A local joined alias does not need to unmount the page through replacement.
   const waitingForAlias = pending || (lookups.length > 0 && !failed && replaceAlias);

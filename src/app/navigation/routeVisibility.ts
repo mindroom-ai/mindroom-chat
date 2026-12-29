@@ -13,13 +13,10 @@ export const canRenderRoutedRoom = (
 
 export const shouldDeferRoomRouteFallback = ({
   hasCompletedInitialSync,
-  isResolvingAlias,
   room,
   routedRoomIds,
 }: {
   hasCompletedInitialSync: boolean;
-  isResolvingAlias: boolean;
   room: RoutedRoom | null | undefined;
   routedRoomIds: string[];
-}): boolean =>
-  isResolvingAlias || (!hasCompletedInitialSync && !canRenderRoutedRoom(room, routedRoomIds));
+}): boolean => !hasCompletedInitialSync && !canRenderRoutedRoom(room, routedRoomIds);

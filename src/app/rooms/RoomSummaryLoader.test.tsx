@@ -352,7 +352,7 @@ describe('RoomSummaryLoader', () => {
     it("asks the MSC's route when the stable one the homeserver advertises is missing", async () => {
       const { observed, asked, vias } = await summaryFrom({ [MSC3266]: json(summary) }, true);
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
       expect(asked).toEqual([STABLE, MSC3266]);
       expect(vias).toEqual([via, via]);
     });
@@ -367,7 +367,7 @@ describe('RoomSummaryLoader', () => {
         true
       );
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
       expect(asked).toEqual([STABLE, MSC3266]);
       expect(vias).toEqual([via, via]);
     });
@@ -388,7 +388,7 @@ describe('RoomSummaryLoader', () => {
     it('asks the route of the first MSC3266 servers last', async () => {
       const { observed, asked, vias } = await summaryFrom({ [OLDEST]: json(summary) }, true);
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
       expect(asked).toEqual([STABLE, MSC3266, OLDEST]);
       expect(vias).toEqual([via, via, via]);
     });
@@ -396,7 +396,7 @@ describe('RoomSummaryLoader', () => {
     it("does not ask the MSC's route again when the SDK asked it", async () => {
       const { observed, asked, vias } = await summaryFrom({ [OLDEST]: json(summary) }, false);
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
       expect(asked).toEqual([MSC3266, OLDEST]);
       expect(vias).toEqual([via, via]);
     });

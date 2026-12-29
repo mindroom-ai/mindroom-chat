@@ -13,7 +13,6 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LeaveRoomPrompt } from './LeaveRoomPrompt';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from './ForgetRoomNotice';
 import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
@@ -26,6 +25,7 @@ import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { useRoom } from '../matrix/hooks/useRoom';
 import { pendingRoomExitAtom } from '../navigation/useRoomExit';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
+import { RoomRouteVisitContext, type RouteAlias } from '../navigation/roomAliasVisit';
 import { RoomRoute } from '../room/RoomRoute';
 import { SpaceRouteProvider } from '../sidebar/space/Space';
 import { makeNavToActivePathAtom } from '../routes/navToActivePath';
@@ -64,7 +64,6 @@ const makeClient = () => {
     },
     getRoom: (roomId: string): ReturnType<typeof getRoom> | null => getRoom(roomId),
     getRooms: vi.fn(() => [getRoom('!r:test')]),
-    getRoomIdForAlias: vi.fn(),
     events,
     on: events.on.bind(events),
     removeListener: events.removeListener.bind(events),
@@ -307,9 +306,14 @@ describe('LeaveRoomPrompt', () => {
     const remembered = makeNavToActivePathAtom('@directory:test');
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [child, other, SPACE] });
-    client.getRoomIdForAlias.mockImplementation(async (address: string) => ({
-      room_id: address === spaceAlias ? SPACE : child,
-    }));
+    const answer = (roomId: string): RouteAlias => ({
+      roomId,
+      directory: {
+        data: { answer: { room_id: roomId, servers: [] } },
+        isPaused: false,
+        refetch: vi.fn(),
+      },
+    });
     leave.mockResolvedValue({});
 
     function LeaveFrom({ roomId, label }: { roomId: string; label: string }) {
@@ -366,10 +370,19 @@ describe('LeaveRoomPrompt', () => {
       ],
       { initialEntries: [path] }
     );
-    const queryClient = new QueryClient();
     await act(async () =>
       root.render(
-        <QueryClientProvider client={queryClient}>
+        <RoomRouteVisitContext
+          value={{
+            aliases: new Map([
+              [alias, answer(child)],
+              [spaceAlias, answer(SPACE)],
+            ]),
+            settlingAlias: false,
+            joined: vi.fn(),
+            cancelJoin: vi.fn(),
+          }}
+        >
           <Provider store={store}>
             <ClientStartupProvider hasCompletedInitialSync>
               <ScreenSizeProvider value={ScreenSize.Mobile}>
@@ -379,7 +392,7 @@ describe('LeaveRoomPrompt', () => {
               </ScreenSizeProvider>
             </ClientStartupProvider>
           </Provider>
-        </QueryClientProvider>
+        </RoomRouteVisitContext>
       )
     );
     expect(await screen.findByText(`Viewing ${child}`, { exact: false })).toBeTruthy();
@@ -396,9 +409,6 @@ describe('LeaveRoomPrompt', () => {
     expect(router.state.historyAction).toBe('REPLACE');
     expect(store.get(remembered).has(navId)).toBe(false);
     expect(leave.mock.calls).toEqual([[other], [child]]);
-    expect(client.getRoomIdForAlias.mock.calls).toEqual(
-      inSpace ? [[spaceAlias], [alias]] : [[alias]]
-    );
   });
 
   it("ends this device's call in the room before leaving it, so its membership is withdrawn", async () => {

@@ -12,6 +12,7 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH } from '../routes/paths';
 import { getDirectRoomPath, getHomeRoomPath } from '../routes/pathUtils';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
+import { RoomRouteVisitContext, type RouteAlias } from '../navigation/roomAliasVisit';
 import { RoomRoute } from './RoomRoute';
 
 vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
@@ -36,11 +37,10 @@ const makeRoom = (canonicalAlias?: string, membership = (): string => KnownMembe
     isSpaceRoom: () => false,
   }) as unknown as Room;
 
-const makeClient = (rooms: Room[], getRoomIdForAlias = vi.fn()): MatrixClient =>
+const makeClient = (rooms: Room[]): MatrixClient =>
   ({
     getRoom: (roomId: string) => rooms.find((room) => room.roomId === roomId) ?? null,
     getRooms: () => rooms,
-    getRoomIdForAlias,
   }) as unknown as MatrixClient;
 
 function ShownRoom() {
@@ -61,37 +61,51 @@ const routeTree = (
   path: string,
   synced: boolean,
   store: ReturnType<typeof createStore>,
-  queryClient: QueryClient
+  queryClient: QueryClient,
+  routeAlias?: RouteAlias
 ) => (
   <QueryClientProvider client={queryClient}>
     <JotaiProvider store={store}>
       <MatrixClientProvider value={mx}>
         <ClientStartupProvider hasCompletedInitialSync={synced}>
-          <MemoryRouter initialEntries={[path]}>
-            <Routes>
-              <Route
-                path={HOME_ROOM_PATH}
-                element={
-                  <>
-                    <RoomLinkLanding />
-                    <RoomRoute>
+          <RoomRouteVisitContext
+            value={
+              routeAlias
+                ? {
+                    aliases: new Map([[ALIAS, routeAlias]]),
+                    settlingAlias: false,
+                    joined: vi.fn(),
+                    cancelJoin: vi.fn(),
+                  }
+                : null
+            }
+          >
+            <MemoryRouter initialEntries={[path]}>
+              <Routes>
+                <Route
+                  path={HOME_ROOM_PATH}
+                  element={
+                    <>
+                      <RoomLinkLanding />
+                      <RoomRoute>
+                        <ShownRoom />
+                      </RoomRoute>
+                    </>
+                  }
+                />
+                <Route path={DIRECT_ROOM_PATH} element={<RoomLinkLanding />} />
+                <Route
+                  path={ROOM_LINK_PATH}
+                  element={
+                    <RoomRoute redirectToCanonical>
                       <ShownRoom />
                     </RoomRoute>
-                  </>
-                }
-              />
-              <Route path={DIRECT_ROOM_PATH} element={<RoomLinkLanding />} />
-              <Route
-                path={ROOM_LINK_PATH}
-                element={
-                  <RoomRoute redirectToCanonical>
-                    <ShownRoom />
-                  </RoomRoute>
-                }
-              />
-              <Route path={SPACE_PATH} element={<SpaceLanding />} />
-            </Routes>
-          </MemoryRouter>
+                  }
+                />
+                <Route path={SPACE_PATH} element={<SpaceLanding />} />
+              </Routes>
+            </MemoryRouter>
+          </RoomRouteVisitContext>
         </ClientStartupProvider>
       </MatrixClientProvider>
     </JotaiProvider>
@@ -101,11 +115,16 @@ const routeTree = (
 const renderRoute = (
   mx: MatrixClient,
   path: string,
-  { synced = true, store = createStore(), queryClient = new QueryClient() } = {}
+  {
+    synced = true,
+    store = createStore(),
+    queryClient = new QueryClient(),
+    routeAlias = undefined as RouteAlias | undefined,
+  } = {}
 ): ReactTestRenderer => {
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(routeTree(mx, path, synced, store, queryClient));
+    renderer = create(routeTree(mx, path, synced, store, queryClient, routeAlias));
   });
   return renderer;
 };
@@ -132,44 +151,32 @@ describe('RoomRoute', () => {
     ).toMatch(new RegExp(`^/${encodeURIComponent(ROOM_ID)}/?$`));
   });
 
-  it('opens a joined room from its known canonical alias', () => {
-    const renderer = renderRoute(
-      makeClient([makeRoom(ALIAS)]),
-      `/home/${encodeURIComponent(ALIAS)}/`
-    );
-    expect(shownRoom(renderer)).toBe(ROOM_ID);
-  });
-
-  it('waits for the server to resolve an unknown alias, then opens the joined room', async () => {
-    let resolveAlias!: (value: { room_id: string }) => void;
-    const getRoomIdForAlias = vi.fn(
-      () =>
-        new Promise<{ room_id: string }>((resolve) => {
-          resolveAlias = resolve;
-        })
-    );
-    const store = createStore();
-    const pending = { roomId: ROOM_ID, id: 'notes/panel' };
-    store.set(pendingRoomDestinationAtom, pending);
-    const renderer = renderRoute(
-      makeClient([makeRoom()], getRoomIdForAlias),
-      `/home/${encodeURIComponent(ALIAS)}/`,
-      { store }
-    );
-    expect(getRoomIdForAlias).toHaveBeenCalledWith(ALIAS);
-    expect(shownRoom(renderer)).toBeUndefined();
-    expect(
-      renderer.root.findAll((node) => node.props['data-join-before-navigate'] !== undefined)
-    ).toHaveLength(0);
-
-    await act(async () => {
-      resolveAlias({ room_id: ROOM_ID });
-      await vi.waitFor(() => expect(shownRoom(renderer)).toBe(ROOM_ID));
-    });
-    expect(shownRoom(renderer)).toBe(ROOM_ID);
-    // The destination Room (stubbed here) would take it; alias resolution must not drop it.
-    expect(store.get(pendingRoomDestinationAtom)).toBe(pending);
-  });
+  it.each(['joined cache', 'directory'] as const)(
+    'opens the joined room from the shell’s %s answer',
+    (source) => {
+      const store = createStore();
+      const pending = { roomId: ROOM_ID, id: 'notes/panel' };
+      store.set(pendingRoomDestinationAtom, pending);
+      const directory =
+        source === 'directory'
+          ? {
+              data: { answer: { room_id: ROOM_ID, servers: [] } },
+              isPaused: false,
+              refetch: vi.fn(),
+            }
+          : undefined;
+      const renderer = renderRoute(
+        makeClient([makeRoom()]),
+        `/home/${encodeURIComponent(ALIAS)}/`,
+        {
+          store,
+          routeAlias: { roomId: ROOM_ID, directory },
+        }
+      );
+      expect(shownRoom(renderer)).toBe(ROOM_ID);
+      expect(store.get(pendingRoomDestinationAtom)).toBe(pending);
+    }
+  );
 
   it('offers to join a room the user is not in', () => {
     const renderer = renderRoute(

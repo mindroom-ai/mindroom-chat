@@ -494,7 +494,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const show = vi.fn();
       let resolveThread!: () => void;
       if (scenario !== 'known alias') {
-        // RoomRoute can ask the same directory while ClientLayout commits the replacement.
+        // The shell holds the outlet until this visit's directory answer arrives.
         getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
       }
       const Probe = () => {
@@ -774,6 +774,112 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     act(() => renderer.unmount());
     queryClient.clear();
   });
+
+  it('offers a fresh re-invitation before sync with cached Leave, without destructive actions', async () => {
+    signIn();
+    const { roomId } = defaultRoom;
+    mockClientState.rooms = [
+      { ...defaultRoom, getMyMembership: () => KnownMembership.Leave },
+    ] as Room[];
+    mockClientState.getRoomSummary.mockResolvedValue({
+      room_id: roomId,
+      name: 'Return to Harbor',
+      join_rule: JoinRule.Invite,
+      membership: KnownMembership.Invite,
+    });
+    mockClientState.joinRoom.mockResolvedValue({ roomId });
+    const { renderer, queryClient } = await renderWithRoomRoute(getHomeRoomPath(roomId));
+    const button = (label: string) =>
+      renderer.root.findAllByType('button').find((node) => textOf(node) === label);
+    expect(button('Join')?.props.disabled).toBe(false);
+    expect(button('Decline')).toBeUndefined();
+    expect(button('Forget Room')).toBeUndefined();
+    await act(async () => (button('Join')?.props.onClick as () => void)());
+    expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, {
+      viaServers: undefined,
+    });
+    act(() => renderer.unmount());
+    queryClient.clear();
+  });
+
+  it.each(['failed', 'retried'] as const)(
+    'rechecks joined aliases after a %s directory lookup without overriding an answer',
+    async (scenario) => {
+      signIn();
+      const alias = '#harbor:example.org';
+      const local = '!local:example.org';
+      const remote = '!remote:example.org';
+      const path = (id: string) => getHomeRoomPath(id, '$reply%2Fx').replace(/\/$/, '');
+      const suffix = '?threadId=%24root&focusEvent=1#here';
+      let membership = KnownMembership.Invite;
+      mockClientState.rooms = [
+        {
+          ...defaultRoom,
+          roomId: '!decoy:example.org',
+          getCanonicalAlias: () => alias,
+          getMyMembership: () => KnownMembership.Invite,
+        },
+        {
+          ...defaultRoom,
+          roomId: local,
+          getCanonicalAlias: () => alias,
+          getMyMembership: () => membership,
+        },
+      ] as Room[];
+      let answerRetry!: (value: { room_id: string; servers: string[] }) => void;
+      getRoomIdForAlias
+        .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              answerRetry = resolve;
+            })
+        );
+      mockClientState.getRoomSummary.mockResolvedValue({
+        room_id: remote,
+        name: 'Remote Harbor',
+        join_rule: JoinRule.Public,
+      });
+      let location!: Location;
+      function Probe() {
+        location = useLocation();
+        return null;
+      }
+      function Landing() {
+        return <div data-open={useRoom().roomId} />;
+      }
+      const { renderer, queryClient, store } = await renderWithRoomRoute(
+        `${path(alias)}${suffix}`,
+        <Probe />,
+        { roomPage: <Landing /> }
+      );
+      const retry = await waitForButton(renderer, 'Retry room info');
+      if (scenario === 'retried') {
+        await act(async () => (retry.props.onClick as () => void)());
+      }
+      await act(async () => {
+        membership = KnownMembership.Join;
+        store.set(allRoomsAtom, { type: 'PUT', roomId: local });
+      });
+      if (scenario === 'failed') {
+        expect(location.pathname).toBe(path(local));
+        expect(renderer.root.findByProps({ 'data-open': local })).toBeDefined();
+        expect(getRoomIdForAlias).toHaveBeenCalledOnce();
+      } else {
+        expect(location.pathname).toBe(path(alias));
+        await act(async () => answerRetry({ room_id: remote, servers: [] }));
+        await waitForButton(renderer, 'Join');
+        expect(location.pathname).toBe(path(alias));
+        expect(renderer.root.findAllByProps({ 'data-open': local })).toHaveLength(0);
+        expect(getRoomIdForAlias).toHaveBeenCalledTimes(2);
+        expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(remote, []);
+      }
+      expect(`${location.search}${location.hash}`).toBe(suffix);
+      expect(mockClientState.joinRoom).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+      queryClient.clear();
+    }
+  );
 
   it.each(['room event', 'space threads'] as const)(
     'selects the directory-only %s after Retry and joined sync',

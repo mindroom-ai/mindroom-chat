@@ -339,6 +339,49 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     }
   );
 
+  it.each(['leave', 'knock'])(
+    'keeps acceptance pending while a stale %s summary arrives',
+    async (membership) => {
+      let finish!: () => void;
+      const joinRoom = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const client = { ...roomClient, joinRoom } as unknown as MatrixClient;
+      const tree = () => (
+        <MatrixClientProvider value={client}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias={invitedRoom.roomId} />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+      summaryLoaderMock.state = { status: AsyncStatus.Loading };
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(tree());
+      });
+      const button = (label: string) =>
+        renderer.root.findAllByType('button').find((node) => textOf(node) === label);
+      act(() => {
+        (button('Join')?.props.onClick as () => void)();
+      });
+      expect(joinRoom).toHaveBeenCalledOnce();
+      summaryLoaderMock.state = {
+        status: AsyncStatus.Success,
+        data: { room_id: invitedRoom.roomId, join_rule: JoinRule.Knock, membership },
+      };
+      await act(async () => renderer.update(tree()));
+      expect(button('Join')?.props.disabled).toBe(true);
+      expect(button('Decline')?.props.disabled).toBe(true);
+      await act(async () => finish());
+      expect(hasText(renderer, 'Joining')).toBe(true);
+      expect(joinRoom).toHaveBeenCalledOnce();
+      act(() => renderer.unmount());
+    }
+  );
+
   it.each(['leave', 'knock', 'ban'])(
     'reconciles a synced invite with a cached %s summary at mount',
     (membership) => {

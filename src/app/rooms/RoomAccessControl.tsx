@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -68,6 +69,8 @@ type RoomAccessOptions = {
   joinRule?: RoomAccessJoinRule;
   /** The user's membership a room summary reported. */
   membership?: string;
+  /** The summary was fetched during this preview, not read from query cache. */
+  freshMembership?: boolean;
   viaServers?: string[];
   /** A room exit is in progress; do not allow access actions to race it. */
   disabled?: boolean;
@@ -104,6 +107,7 @@ export function useRoomAccess({
   roomId,
   joinRule,
   membership: summaryMembership,
+  freshMembership,
   viaServers,
   disabled,
   onJoin,
@@ -129,8 +133,23 @@ export function useRoomAccess({
     setAttemptState(next);
   }, []);
 
+  const synced = observed ?? room?.getMyMembership();
+  // A verified cached invite overrides an older leave/knock answer, never a ban or join.
+  // Conversely a summary alone cannot show an invite as pending after sync reports departure.
+  const useSynced =
+    synced === Membership.Ban ||
+    (synced === Membership.Invite &&
+      (!summaryMembership ||
+        matchesEnum(summaryMembership, Membership.Leave) ||
+        matchesEnum(summaryMembership, Membership.Knock))) ||
+    (!freshMembership &&
+      matchesEnum(summaryMembership, Membership.Invite) &&
+      synced === Membership.Leave);
+  const membership = observed ?? (useSynced ? synced : (summaryMembership ?? synced));
+  const confirmedMembership = membership === synced ? synced : undefined;
+
   const settleMembership = useCallback(
-    (next: string) => {
+    (next: string, fromSync = false) => {
       const current = attemptRef.current;
       if (matchesEnum(next, Membership.Knock) && current?.kind === 'knock') {
         setAttempt({ ...current, status: 'succeeded' });
@@ -138,33 +157,28 @@ export function useRoomAccess({
         setAttempt(undefined);
       }
       if (!matchesEnum(next, Membership.Leave)) setDialogOpen(false);
+      if (
+        matchesEnum(next, Membership.Ban) ||
+        (fromSync && (matchesEnum(next, Membership.Leave) || matchesEnum(next, Membership.Knock)))
+      )
+        interrupted.current?.();
     },
-    [setAttempt]
+    [interrupted, setAttempt]
   );
 
-  const summaryRef = useRef(summaryMembership);
-  useEffect(() => {
-    if (summaryRef.current === summaryMembership) return;
-    summaryRef.current = summaryMembership;
-    if (!observed && summaryMembership) {
-      settleMembership(summaryMembership);
-      if (matchesEnum(summaryMembership, Membership.Ban)) interrupted.current?.();
-    }
-  }, [interrupted, observed, settleMembership, summaryMembership]);
+  const lastMembership = useRef(membership);
+  useLayoutEffect(() => {
+    if (lastMembership.current === membership) return;
+    lastMembership.current = membership;
+    if (!observed && membership) settleMembership(membership);
+  }, [membership, observed, settleMembership]);
 
   useEffect(() => {
     if (!targetRoomId) return undefined;
     const isTarget = (roomId: string | undefined) => roomId === targetRoomId;
     const signal = (membership: string) => {
       setObserved(membership);
-      settleMembership(membership);
-      if (
-        matchesEnum(membership, Membership.Leave) ||
-        matchesEnum(membership, Membership.Knock) ||
-        matchesEnum(membership, Membership.Ban)
-      ) {
-        interrupted.current?.();
-      }
+      settleMembership(membership, true);
     };
     // Both our own member state event and the membership event report a change in the target.
     const onMemberState = (event: MatrixEvent) => {
@@ -195,20 +209,8 @@ export function useRoomAccess({
       mx.removeListener(RoomStateEvent.Events, onMemberState);
       mx.removeListener(RoomEvent.MyMembership, onMyMembership);
     };
-  }, [interrupted, mx, settleMembership, targetRoomId]);
+  }, [mx, settleMembership, targetRoomId]);
 
-  const synced = observed ?? room?.getMyMembership();
-  // A verified cached invite overrides an older leave/knock answer, never a ban or join.
-  // Conversely a summary alone cannot show an invite as pending after sync reports departure.
-  const useSynced =
-    synced === Membership.Ban ||
-    (synced === Membership.Invite &&
-      (!summaryMembership ||
-        matchesEnum(summaryMembership, Membership.Leave) ||
-        matchesEnum(summaryMembership, Membership.Knock))) ||
-    (matchesEnum(summaryMembership, Membership.Invite) && synced === Membership.Leave);
-  const membership = observed ?? (useSynced ? synced : (summaryMembership ?? synced));
-  const confirmedMembership = membership === synced ? synced : undefined;
   const rule = joinRule ?? room?.getJoinRule?.();
   const joinable = !!rule && JOINABLE_RULES.has(rule);
   const knockable = !!rule && KNOCKABLE_RULES.has(rule);

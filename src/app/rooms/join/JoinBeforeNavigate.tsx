@@ -533,6 +533,7 @@ function JoinPage({
     roomId,
     joinRule: summary && (summary.join_rule ?? JoinRule.Public),
     membership: summary?.membership,
+    freshMembership: state.status === AsyncStatus.Success && state.fresh,
     viaServers,
     disabled: busy || pendingExit || awaitingSync,
     onJoin:
@@ -555,7 +556,7 @@ function JoinPage({
     pendingExit || !!(access?.loading || access?.succeeded)
   );
   const exiting = pendingExit && (!pending.preview || !room);
-  const invited = membership === Membership.Invite ? room : null;
+  const invited = confirmedMembership === Membership.Invite ? room : null;
   const unavailable = failed && !invited && !exiting;
   const headerTarget =
     previewAlias(roomIdOrAlias) ??
@@ -655,13 +656,15 @@ function JoinPage({
 export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
   const { roomIdOrAlias, viaServers } = props;
   const aliasVisit = roomAliasVisit(useLocation(), useMatrixClient());
-  const waitingRoomId = useContext(RoomRouteVisitContext)?.pendingJoin;
+  const visit = useContext(RoomRouteVisitContext);
+  const waitingRoomId = visit?.pendingJoin;
   const awaitingSync = waitingRoomId !== undefined && waitingRoomId === roomIdOrAlias;
 
   return (
     <RoomSummaryLoader
+      key={aliasVisit}
       roomIdOrAlias={roomIdOrAlias}
-      aliasVisit={aliasVisit}
+      routeAlias={visit?.aliases.get(roomIdOrAlias)}
       waitingForJoinedSync={awaitingSync}
       viaServers={viaServers}
     >

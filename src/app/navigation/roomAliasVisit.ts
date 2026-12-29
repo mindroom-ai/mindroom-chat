@@ -4,6 +4,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { RoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
+import { isJoinedRoom } from './routeVisibility';
 
 export const resolveKnownRoomId = (
   mx: MatrixClient,
@@ -26,10 +27,17 @@ export function roomAliasVisit(location: Location, client: MatrixClient): string
   return visit;
 }
 
-export type RouteAlias = { localId?: string; directory?: RoomAliasDirectory };
+/** Only synced, joined rooms can stand in for a missing directory answer. */
+export const resolveJoinedAlias = (mx: MatrixClient, alias: string) =>
+  mx
+    .getRooms()
+    .find(
+      (room) =>
+        isJoinedRoom(room) &&
+        (room.getCanonicalAlias?.() === alias || room.getAltAliases?.()?.includes(alias))
+    )?.roomId;
 
-export const aliasRoomId = (alias?: RouteAlias) =>
-  alias?.localId ?? alias?.directory?.data?.answer?.room_id;
+export type RouteAlias = { roomId?: string; directory?: RoomAliasDirectory };
 
 /** Room access and alias answers that belong to the signed-in route, not to the account. */
 export const RoomRouteVisitContext = createContext<{
@@ -45,5 +53,5 @@ export const useSelectedRoomId = (address: string | undefined) => {
   const mx = useMatrixClient();
   const visit = useContext(RoomRouteVisitContext);
   if (!address || !isRoomAlias(address)) return address;
-  return visit ? aliasRoomId(visit.aliases.get(address)) : resolveKnownRoomId(mx, address);
+  return visit ? visit.aliases.get(address)?.roomId : resolveKnownRoomId(mx, address);
 };
