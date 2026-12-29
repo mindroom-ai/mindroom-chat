@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import {
   createClient,
   Direction,
@@ -8,13 +10,20 @@ import {
   type MatrixClient,
   type Thread,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
+  clearAttachmentRepositoryMemory,
   downloadCachedAttachment,
   hydrateCachedLongText,
 } from '../../event-store/cache/attachmentRepository';
 import {
+  createLegacyMediaClient,
+  persistAttachmentEvents,
+} from '../../event-store/cache/__tests__/attachmentFixtures';
+import { resetCacheStoreForTesting } from '../../event-store/cache/db';
+import {
   clearLongTextHydrationCache,
+  getCachedLongTextContent,
   hydrateLongTextSource,
   type LongTextSource,
 } from '../../matrix/protocol/longText';
@@ -251,6 +260,71 @@ describe('createThreadFirstPaintGate', () => {
     expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])('cancels a streaming tail on close (shared: %s)', async (shared) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    onTestFinished(() => {
+      clearAttachmentRepositoryMemory();
+      resetCacheStoreForTesting();
+      vi.unstubAllGlobals();
+    });
+    const repository = await vi.importActual<
+      typeof import('../../event-store/cache/attachmentRepository')
+    >('../../event-store/cache/attachmentRepository');
+    const hydrate = vi
+      .mocked(hydrateCachedLongText)
+      .mockImplementationOnce(repository.hydrateCachedLongText);
+    const mx = createLegacyMediaClient({
+      baseUrl: 'https://example.org',
+      userId: '@test:example.org',
+    });
+    const rows = [reply(1, true)];
+    await persistAttachmentEvents(mx, rows);
+    const tail = getTailLongTextSources(rows, undefined)[0]!;
+    const streaming = deferred<AbortSignal>();
+    const finish = deferred<void>();
+    const chunks = ['{"body":', '"Full reply"}'];
+    const encode = new TextEncoder();
+    const fetchMock = vi.fn(async (_url: string, { signal }: { signal: AbortSignal }) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(stream) {
+          signal.addEventListener('abort', () => stream.error(signal.reason), { once: true });
+          stream.enqueue(encode.encode(chunks[0]));
+        },
+        async pull(stream) {
+          streaming.resolve(signal);
+          await finish.promise;
+          if (signal.aborted) return;
+          stream.enqueue(encode.encode(chunks[1]));
+          stream.close();
+        },
+      });
+      return new Response(stream);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onRelease = vi.fn();
+    const gate = createThreadFirstPaintGate({ held: true, mx, readTail: () => [tail], onRelease });
+    gate.ready();
+    const transportSignal = await streaming.promise;
+    // An independent reader can use the bytes without claiming the event's offline body.
+    const reader = shared
+      ? repository.downloadCachedAttachment(mx, { mxcUri: tail.mxcUri })
+      : undefined;
+    gate.cancel();
+    finish.resolve();
+    if (reader) await expect(reader.then((blob) => blob.text())).resolves.toBe(chunks.join(''));
+    await hydrate.mock.results[0]!.value;
+    vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onRelease).not.toHaveBeenCalled();
+    expect({
+      aborted: transportSignal.aborted,
+      parsed: getCachedLongTextContent(tail, mx),
+      saved: await repository.getCachedAttachmentCacheMetadata(mx, tail.mxcUri),
+    }).toEqual({ aborted: !shared, parsed: undefined, saved: undefined });
+  });
+
   it('releases at the cap from the open while a sidecar hangs, and never once cancelled or not held', () => {
     vi.useFakeTimers();
     vi.mocked(hydrateCachedLongText).mockReturnValue(new Promise(() => undefined));
@@ -261,6 +335,10 @@ describe('createThreadFirstPaintGate', () => {
     gate.ready();
     vi.advanceTimersByTime(100);
     expect(held).toHaveBeenCalledTimes(1);
+    const signal = vi.mocked(hydrateCachedLongText).mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    gate.cancel();
+    expect(signal?.aborted).toBe(true);
 
     const cancelled = vi.fn();
     createThreadFirstPaintGate({ ...options, held: true, onRelease: cancelled }).cancel();
