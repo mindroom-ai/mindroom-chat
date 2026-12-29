@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import json
 import os
 import pty
 import re
@@ -46,12 +47,19 @@ esac
         self.slots, self.events, self.ready, self.release = (self.tmp / name for name in ("slots", "events", "ready", "ready.finish"))
         self.slots.mkdir(mode=0o700)
         self.env.update(EVENTS=str(self.events), READY=str(self.ready), RTC_STATE=str(self.tmp / "rtc"),
+                        PROJECTS_LOG=str(self.tmp / "projects"),
                         E2E_AGENT_STACK_ROOT=str(self.tmp / "agents"), PUSH_GATE_ROOT=str(self.tmp / "gate"),
                         PUSH_GATE_KEY_FILE=str(self.tmp / "no-key-file"), NPM_CONFIG_CACHE=str(self.tmp / "npm"),
                         NPM_CONFIG_OFFLINE="true", NPM_CONFIG_USERCONFIG=str(self.tmp / "npmrc"))
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
 case "$1" in
     inspect) [ "${LIVEKIT:-}" = 1 ]; exit ;;
+    ps)
+        test "$*" = "ps --all --filter label=com.docker.compose.project=$COMPOSE_PROJECT_NAME --format state={{.State}}" || exit 99
+        printf '%s\\n' "$COMPOSE_PROJECT_NAME" >> "$PROJECTS_LOG"
+        [ "${PROJECT_STATE:-}" != error ] || exit 1
+        [ -z "${PROJECT_STATE:-}" ] || printf 'state=%s\\n' "$PROJECT_STATE"
+        ;;
     compose) for arg; do case "$arg" in up|down) echo "matrix-$arg:$COMPOSE_PROJECT_NAME" >> "$EVENTS";; esac; done ;;
     *) exit 99 ;;
 esac
@@ -139,6 +147,46 @@ time.sleep(12)
         self.done(self.start(SLOT, "1", "true", BUSY_PORT="28101"))  # Non-fresh reuse still works.
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_fresh_refuses_active_compose_project_even_when_default_ports_are_free(self) -> None:
+        for state in ("running", "created", "paused", "restarting", "exited\nstate=running", "unknown", "error"):
+            with self.subTest(state=state):
+                out = self.done(self.start(SLOT, "0", "--fresh", "false", PROJECT_STATE=state), 2)
+                self.assertIn("Compose project mindroom-client-e2e", out)
+                self.assertEqual(self.journal(), [])
+                self.assertEqual(list(self.slots.iterdir()), [])
+        self.done(self.start(SLOT, "1", "--fresh", "true", PROJECT_STATE="exited"))
+        self.assertEqual((self.tmp / "projects").read_text().splitlines(),
+                         ["mindroom-client-e2e"] * 7 + ["mindroom-client-e2e-1"] * 2)
+
+    def test_gate_uses_its_own_orchestrators_for_older_checkout(self) -> None:
+        # These stand in for old helpers without the build or preflight subcommands.
+        target = self.repo / "older"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(target)], check=True, timeout=10)
+        for script in (SLOT, SUITE):
+            (target / script).write_text('echo "incompatible target helper" >&2; exit 92\n')
+        git = ["git", "-C", str(target), "-c", "user.name=fixture", "-c", "user.email=fixture@example.org"]
+        subprocess.run([*git, "commit", "-aqm", "Old helpers", "--no-gpg-sign"], check=True, timeout=10)
+        # Real npm must find the spec executable through the target checkout, not our own.
+        (target / "node_modules").mkdir()
+        (self.repo / "node_modules/.bin").rename(target / "node_modules/.bin")
+        run = self.start(GATE, str(target), "--base", "HEAD^", "--slot", "1")
+        self.started(run)
+        run.send_signal(signal.SIGTERM)
+        self.done(run, 130)
+        target_sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, timeout=10).strip()
+        self.assertTrue((self.snapshots / "builds" / target_sha / ".complete").is_file())
+        self.assertIn("playwright-reaped", self.journal())
+        self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_operator_up_is_discoverable_while_reserved(self) -> None:
+        claim = self.reserve()
+        # The external live wrapper still checks for this literal condition before calling up.
+        self.assertTrue('"$1" = up' in (self.repo / SLOT).read_text(), "live.py cannot discover operator up")
+        for action in ("up", "down"):
+            self.done(self.start(SLOT, "1", action, PROJECT_STATE="error"))
+            self.assertTrue(claim.exists())
+        self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down", "rtc-down"])
 
     def test_fresh_refuses_existing_rtc(self) -> None:
         rtc = Path(self.env["RTC_STATE"])
@@ -260,18 +308,28 @@ time.sleep(12)
         with (root / "slot-1.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.done(self.start(*runner, **env), 2)
-        with subprocess.Popen(["sleep", "12"], start_new_session=True) as backend:
+        with subprocess.Popen(["python3", "-c", "import time; time.sleep(20)", str(state.parent)],
+                              start_new_session=True) as owned, subprocess.Popen(["sleep", "20"]) as unrelated:
             try:
-                for contents in ("{", f'{{"ready":false,"pids":{{"backend":{backend.pid}}}}}',
-                                 f'{{"ready":true,"pids":{{"backend":{backend.pid}}}}}'):
+                for pids in ({"backend": owned.pid}, {"backend": unrelated.pid, "stub": owned.pid},
+                             {"backend": unrelated.pid, "runner": owned.pid}):
+                    state.write_text(json.dumps({"ready": True, "pids": pids}))
+                    self.done(self.start(*runner, **env), 2)
+                    self.assertTrue(state.exists())
+                    self.assertIsNone(owned.poll())
+                    self.assertEqual(self.journal(), [])
+                for contents in ("{", json.dumps({"ready": False, "pids": {"stub": unrelated.pid}}),
+                                 json.dumps({"ready": True, "pids": {"backend": "invalid"}})):
                     state.write_text(contents)
                     self.done(self.start(*runner, **env), 2)
                     self.assertEqual(state.read_text(), contents)
-                    self.assertIsNone(backend.poll())
                     self.assertEqual(self.journal(), [])
+                state.write_text(json.dumps({"ready": True, "pids": {"backend": unrelated.pid}}))
+                self.done(self.start(*runner, **env))
+                self.assertIsNone(unrelated.poll())
             finally:
-                backend.terminate()
-        self.done(self.start(*runner, **env))  # Completed state with dead PIDs is reusable.
+                owned.terminate()
+                unrelated.terminate()
         self.assertFalse(state.exists())
         self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down"])
         self.assertEqual(list(self.slots.iterdir()), [])

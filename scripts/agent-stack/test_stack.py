@@ -1212,6 +1212,14 @@ class AliveTests(unittest.TestCase):
         ):
             self.assertFalse(stack.alive(4242, "/slot-7"))
 
+    def test_failed_process_inspection_does_not_prove_vacancy(self) -> None:
+        with (mock.patch.object(Path, "read_bytes", side_effect=FileNotFoundError),
+              mock.patch.object(stack.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout="")),
+              mock.patch.object(stack.os, "kill", return_value=None) as probe):
+            self.assertIsNone(stack.process_matches(4242, "/slot-7"))
+            probe.side_effect = ProcessLookupError
+            self.assertIs(stack.process_matches(4242, "/slot-7"), False)
+
     def test_a_spawned_process_handle_is_polled_without_reading_proc(self) -> None:
         with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
             try:

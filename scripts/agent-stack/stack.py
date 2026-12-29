@@ -520,23 +520,30 @@ def check_plugin_dirs(venv_bin: Path, directories: list[Path]) -> list[dict]:
 # Processes
 
 
+def process_matches(pid: int, marker: str) -> bool | None:
+    """Match a process by its slot path, or return None when inspection is inconclusive."""
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except FileNotFoundError:
+        try:
+            ps = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                text=True, timeout=3)
+            cmdline = ps.stdout if ps.returncode == 0 else ""
+            if not cmdline.strip():
+                os.kill(pid, 0)  # A failed ps is evidence of absence only when the PID is gone.
+        except ProcessLookupError:
+            return False
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            return None
+    except OSError:
+        return None
+    return bool(re.search(rf"(?<!\S){re.escape(marker)}(?=/|\s|$)", cmdline)) if cmdline.strip() else None
+
+
 def alive(pid: int | None, marker: str, *, process: subprocess.Popen[bytes] | None = None) -> bool:
     if process is not None:
         return process.poll() is None
-    if not pid:
-        return False
-    try:
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-    except OSError:
-        # No /proc (macOS), or the process is gone: ps prints nothing for a PID that is not there.
-        try:
-            cmdline = subprocess.run(
-                ["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False
-            ).stdout
-        except OSError:
-            # No ps either (a Linux host whose process is gone): nothing says it runs.
-            return False
-    return marker in cmdline
+    return bool(pid and process_matches(pid, marker))
 
 
 def stop_process(pid: int | None, marker: str, *, process: subprocess.Popen[bytes] | None = None) -> None:
@@ -1102,17 +1109,14 @@ def vacant(slot_dir: Path, slot: int) -> bool:
         return True
     state = read_state(slot_dir)
     pids = state.get("pids") if isinstance(state, dict) else None
-    if not isinstance(pids, dict) or "backend" not in pids or state.get("ready") is not True:
+    if not isinstance(pids, dict) or state.get("ready") is not True or "backend" not in pids:
         return False
     for pid in pids.values():
-        if type(pid) is not int or not 0 < pid <= 2**31 - 1:
+        if type(pid) is not int or not 0 < pid <= 2**31 - 1 or process_matches(pid, str(slot_dir)) is not False:
             return False
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            continue
-        return False
-    return not state.get("computers") or not subprocess.check_output(
+    if not state.get("computers"):
+        return True
+    return state.get("slot") == slot and not subprocess.check_output(
         ["docker", "ps", "--all", "--quiet", "--filter", f"label={SLOT_LABEL}={slot}"], text=True, timeout=5,
     ).strip()
 

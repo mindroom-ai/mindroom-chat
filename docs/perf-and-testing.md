@@ -210,7 +210,8 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 - **Slot ownership:** Command runs and throwaway live deployments (`live.py` in `mindroom-ai/dev`) claim `/tmp/mindroom-slots/<n>.live.json` exclusively, independently of the snapshot root.
   `E2E_LIVE_SLOTS_DIR` overrides that directory for isolated tests; relative paths are relative to the checkout.
   Suite preflight checks the claim and app and homeserver ports without acquiring the slot; each fresh runner claims and checks again before startup.
-  Fresh runs also check the agent stack under its slot lock before resetting Matrix, using the same stack root as the test and its cleanup.
+  Before resetting Matrix, fresh runs also check the exact Compose project label, even for containers on nondefault ports, and refuse any state other than absent or exited.
+  Fresh runs check the agent stack under its slot lock using the same root as the test and its cleanup.
   A relative `E2E_AGENT_STACK_ROOT` resolves from the checkout, not the snapshot.
   `--rtc` refuses an existing call service rather than adopting and stopping it.
   On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
@@ -255,7 +256,8 @@ just agent-stack <slot> status | usage | down
 scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
 ```
 
-Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a single slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24):
+Runs checks against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24).
+The gate uses sibling orchestration helpers, while `<checkout>` supplies Git objects and installed dependencies.
 
 - `build`: `e2e-slot.sh build <rev>` caches the production preview and fixture pages without claiming or starting a slot, then the gate checks them with `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.

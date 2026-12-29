@@ -56,7 +56,9 @@ set -euo pipefail
 main() {
   slot="${1:?slot number}"
   shift
-  cd "$(dirname "$0")/.."
+  helpers="$(cd "$(dirname "$0")" && pwd)"
+  cd "${E2E_CHECKOUT:-$helpers/..}"
+  unset E2E_CHECKOUT
   repo="$PWD"
   trap interrupt_slot INT TERM
   if [ "$slot" = build ]; then
@@ -98,7 +100,7 @@ main() {
   live_dir="${E2E_LIVE_SLOTS_DIR:-/tmp/mindroom-slots}"
   [[ "$live_dir" = /* ]] || live_dir="$repo/$live_dir"
   live="$live_dir/$slot.live.json"
-  agent_stack() { python3 "$repo/scripts/agent-stack/stack.py" "$slot" "$@"; }
+  agent_stack() { python3 "$helpers/agent-stack/stack.py" "$slot" "$@"; }
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
@@ -108,11 +110,16 @@ main() {
       status=0
       compose down --volumes --remove-orphans || status=1
       agent_stack down || status=1
-      bash "$repo/scripts/e2e-rtc.sh" "$slot" down || status=1
+      bash "$helpers/e2e-rtc.sh" "$slot" down || status=1
       exit "$status"
       ;;
-    up) compose --progress quiet down --volumes --remove-orphans; compose --progress quiet up -d --wait; exit ;;
   esac
+  # The external live.py uses this conditional to detect support for operator up.
+  if [ "$1" = up ]; then
+    compose --progress quiet down --volumes --remove-orphans
+    compose --progress quiet up -d --wait
+    exit
+  fi
 
   refuse_reserved
   setup_snapshots
@@ -144,7 +151,7 @@ main() {
   if [ "$rtc" = 1 ]; then
     rtc_vars="$(bash "$rtc_script" "$slot" env)"
     eval "$rtc_vars"
-    bash "$repo/scripts/e2e-rtc.sh" "$slot" preflight
+    bash "$helpers/e2e-rtc.sh" "$slot" preflight
     require_slot
     rtc_started=1
     run_child bash "$rtc_script" "$slot" up
@@ -173,7 +180,8 @@ main() {
 setup_snapshots() {
   # Not under $TMPDIR: nix develop gives each shell its own.
   snapshots="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}"
-  . "$repo/scripts/private-dir.sh"
+  [[ "$snapshots" = /* ]] || snapshots="$repo/$snapshots"
+  . "$helpers/private-dir.sh"
   private_dir "$snapshots"
 }
 
@@ -251,7 +259,17 @@ for port in map(int, sys.argv[2:]):
 PYTHON
 }
 
-fresh_preflight() { require_slot; check_ports; agent_stack preflight; require_slot; }
+fresh_preflight() {
+  local states
+  require_slot
+  check_ports
+  states=$(docker ps --all --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format 'state={{.State}}') ||
+    fail "cannot inspect Compose project $COMPOSE_PROJECT_NAME"
+  [[ -z "$states" || "$states" =~ ^state=exited($'\n'state=exited)*$ ]] ||
+    fail "Compose project $COMPOSE_PROJECT_NAME is active or unknown; stop it or pick another slot"
+  agent_stack preflight
+  require_slot
+}
 
 owns_slot() { [[ -n "${claim:-}" && ! -L "$live" && "$claim" -ef "$live" ]]; }
 

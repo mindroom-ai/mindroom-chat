@@ -58,6 +58,7 @@ SMOKE_SPECS=(
 main() {
   local args=("$@") script
   script="$(readlink -f "${BASH_SOURCE[0]}")"
+  helpers="$(dirname "$script")"
   [ $# -gt 0 ] || {
     sed -n '3,4p' "$script" >&2
     exit 2
@@ -93,7 +94,8 @@ main() {
   [ -d "$modules" ] || die "$checkout has no node_modules"
 
   local root="${PUSH_GATE_ROOT:-/tmp/mindroom-client-push-gate}"
-  . "$(dirname "$script")/private-dir.sh"
+  [[ "$root" = /* ]] || root="$PWD/$root"
+  . "$helpers/private-dir.sh"
   private_dir "$root"
   # Logs of gates nobody looked at for two days go.
   find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} +
@@ -183,7 +185,7 @@ run_check() {
 
 check_build() {
   local rc=0
-  bash "$checkout/scripts/e2e-slot.sh" build "$sha" \
+  E2E_CHECKOUT="$checkout" bash "$helpers/e2e-slot.sh" build "$sha" \
     >"$logs/build.log" 2>&1 || rc=$?
   if [ "$rc" != 0 ]; then
     echo "exit $rc"
@@ -191,6 +193,7 @@ check_build() {
   fi
   # What a first visit downloads before the app runs must stay within the commit's own budget.
   local build="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}/builds/$sha" sizes
+  [[ "$build" = /* ]] || build="$checkout/$build"
   node "$tree/scripts/perf/bundle-report.mjs" "$build" --budget "$tree/scripts/perf/bundle-budget.json" \
     >"$logs/bundle.log" 2>&1 || rc=$?
   sizes="$(grep -E '^(ok  |FAIL) initial JS' "$logs/bundle.log" | sed -E 's/^(ok  |FAIL) //')"
@@ -334,7 +337,7 @@ check_e2e() {
   # The suite handles TERM and gives its own workers a usable SIGINT.
   local cancelled=0
   trap 'cancelled=1' INT TERM
-  bash "$checkout/scripts/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
+  E2E_CHECKOUT="$checkout" bash "$helpers/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
     "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 &
   e2e_pid=$!
   trap interrupted INT TERM

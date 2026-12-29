@@ -27,8 +27,8 @@ set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # run is in progress (a shared checkout) cannot change what that run executes next.
 main() {
-  cd "$(dirname "$0")/.."
-  repo="$PWD"
+  helpers="$(cd "$(dirname "$0")" && pwd)"
+  cd "${E2E_CHECKOUT:-$helpers/..}"
 
   rev=HEAD
   slot_list=25-30
@@ -71,12 +71,12 @@ main() {
     fi
   done
   for slot in "${slots[@]}"; do
-    bash "$repo/scripts/e2e-slot.sh" "$slot" preflight
+    bash "$helpers/e2e-slot.sh" "$slot" preflight
   done
 
   # The same default as scripts/e2e-slot.sh, whatever $TMPDIR says.
   snapshots="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}"
-  . "$repo/scripts/private-dir.sh"
+  . "$helpers/private-dir.sh"
   private_dir "$snapshots"
   if [ -n "$resume" ]; then
     [ -f "$resume/manifest.tsv" ] || {
@@ -195,7 +195,7 @@ main() {
       # Keep SIGINT available to Playwright even though cancellation reaches the runner as TERM.
       set -m
       PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
-        bash "$repo/scripts/e2e-slot.sh" "$slot" "${options[@]}" \
+        bash "$helpers/e2e-slot.sh" "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
         "${playwright_options[@]}" </dev/null >"$run/logs/$key.log" 2>&1 &
       set +m
@@ -212,7 +212,7 @@ main() {
   set +m
   wait
 
-  node "$repo/scripts/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
+  node "$helpers/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
   if [ -n "$out" ]; then cp "$run/results.tsv" "$out"; fi
   awk -F'\t' 'NR > 1 { p += $2; f += $3; s += $4; k += $6; n += $10; if ($3 > 0) files++
       if ($10 > 0) lacking = lacking " " $1 }
