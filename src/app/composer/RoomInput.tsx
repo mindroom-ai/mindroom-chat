@@ -151,7 +151,11 @@ import { useRoomInputDictation } from './dictation/useRoomInputDictation';
 import { handoffComposerDictationSend } from './dictation/dictationSendHandoff';
 import { useVoiceComposer } from './voiceHoldShortcut';
 import { isComposerExpanded, useComposerFocus } from './composerExpansion';
-import { type HeldSend, useUnconfirmedRootSends } from './useUnconfirmedRootSends';
+import {
+  type HeldMessageIntent,
+  type HeldSend,
+  useUnconfirmedRootSends,
+} from './useUnconfirmedRootSends';
 import { type ThreadForkRef, threadForkDraftId } from '../event-store/threads/threadFork';
 import { useThreadStreamingState } from '../event-store/threads/useThreadStreamingState';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
@@ -162,7 +166,20 @@ import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend'
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
-type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
+type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string; intent?: HeldMessageIntent };
+
+// Draft migration restores an empty formatted line as an empty paragraph.
+const heldDocument = (children: Descendant[]): string =>
+  isEmptyEditor({ children }) ? '' : JSON.stringify(children);
+
+// Paste identity and order are in the document; restoring its text files may reorder the board.
+const heldAttachments = (items: TUploadItem[]) =>
+  items.flatMap(({ originalFile, metadata }) =>
+    metadata.mindroomPasteAttachment
+      ? []
+      : [{ source: originalFile, metadata: JSON.stringify(metadata) }]
+  );
+
 type ComposerProblem = CommandProblem & { kind?: 'model-send-blocked' };
 
 const CreatePollDialog = React.lazy(async () => ({
@@ -966,7 +983,7 @@ export function RoomInput({
   // A normal Send may wait for paste files before it reads the live editor.
   const awaitingSendPastes = useRef(new Set<{ draft: string }>());
   const submit = useCallback(
-    async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
+    async (explicitMode: MidTurnMode | undefined, options?: SubmitOptions) => {
       if (passive) return;
       const captured = captureRecovery();
       const { owner, sameAccount, mayRecover } = captured;
@@ -976,10 +993,33 @@ export function RoomInput({
       if (attachments.isPreparingNow() || attachments.captionOnAnotherBoardNow()) return;
       const mode = explicitMode ?? midTurnSend;
       const sendAnyway = options?.sendAnyway;
-      // A held confirmation applies only to the draft the person approved, never to new text.
-      const approvedDraftChanged = () =>
-        sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway;
-      if (approvedDraftChanged()) return;
+      const getDraftAttachments = () => attachments.access.snapshot().staged;
+      const attachmentIntent = () => heldAttachments(getDraftAttachments());
+      const replayIntent = options?.intent;
+      const intent =
+        replayIntent ??
+        (!voiceOnly && isLocalEchoEventId(threadId)
+          ? { document: heldDocument(editor.children), attachments: attachmentIntent() }
+          : undefined);
+      const draftChanged = () => {
+        if (sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway) return true;
+        if (!intent) return false;
+        if (heldDocument(editor.children) !== intent.document) return true;
+        const current = attachmentIntent();
+        return (
+          current.length !== intent.attachments.length ||
+          current.some(
+            ({ source, metadata }, index) =>
+              source !== intent.attachments[index]?.source ||
+              metadata !== intent.attachments[index]?.metadata
+          )
+        );
+      };
+      const holdMessage = () =>
+        intent !== undefined &&
+        holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway, intent });
+      // A replay is not a press on the replacement draft, including any acting command.
+      if ((replayIntent || sendAnyway !== undefined) && draftChanged()) return;
       const liveDictation = voiceOnly ? 'idle' : dictation.getLiveStatus();
       if (sendAnyway !== undefined && liveDictation !== 'idle') return;
       if (liveDictation === 'blocked') return;
@@ -992,12 +1032,11 @@ export function RoomInput({
       if (
         modelChange &&
         voiceActive &&
-        !waited &&
+        !replayIntent &&
         (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')
       )
         return refuseModelSend();
-      const getDraftAttachments = () => attachments.access.snapshot().staged;
-      if (!waited && liveDictation === 'sendable') {
+      if (!replayIntent && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
         if (modelChange && getDraftAttachments().length > 0) return refuseModelSend();
         const settled = settlePastes();
@@ -1092,7 +1131,7 @@ export function RoomInput({
         }
         const acting = readActingCommand(editor.children, commands);
         if (acting) {
-          if (acting.inThread && holdForRoot({ kind: 'message' })) return;
+          if (acting.inThread && holdMessage()) return;
           await runActingCommand(acting);
           return;
         }
@@ -1110,9 +1149,9 @@ export function RoomInput({
       };
       // A Send takes the recording at the press (useRoomInputVoice's `sendAtPress`), before
       // anything here waits: what follows is only for a Send without a voice message. One that
-      // `waited` for its root and goes out now is no press, and takes no recording made since.
+      // replays now is no press, and takes no recording made since.
       const voiceSend =
-        voiceActive && !waited && !modelChange
+        voiceActive && !replayIntent && !modelChange
           ? voice.sendAtPress(takeText, settled !== true, explicitMode)
           : undefined;
       if (voiceSend) {
@@ -1125,8 +1164,13 @@ export function RoomInput({
         return;
       }
       if (voiceOnly) return;
+      if (settled !== true && modelChange) return refuseModelSend();
+      // Hold before awaiting so paste restoration cannot reorder explicit presses.
+      if (holdMessage()) {
+        if (settled !== true) void settled.catch(() => undefined);
+        return;
+      }
       if (settled !== true) {
-        if (modelChange) return refuseModelSend();
         const wait = { draft: textKey };
         awaitingSendPastes.current.add(wait);
         try {
@@ -1136,7 +1180,7 @@ export function RoomInput({
         }
       }
       if (
-        approvedDraftChanged() ||
+        draftChanged() ||
         !sameAccount() ||
         !mountedRef.current ||
         liveDraftKey.current !== textKey ||
@@ -1145,7 +1189,6 @@ export function RoomInput({
         (ask && !ask.canSend())
       )
         return;
-      if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = modelChange ? buildTextContent(mode) : takeText();
       const items = getDraftAttachments();
       if (deferredDraft && !textContent && items.length === 0) return;
@@ -1392,13 +1435,13 @@ export function RoomInput({
 
   // Every send path goes through here: failures are logged once, and the promise still
   // rejects for a caller that awaits it. Without a mode picked from the Send button's menu, the
-  // message takes the one the Chats settings name. `waited`: held for its thread's root till now.
+  // message takes the one the Chats settings name.
   const askBlocked = !!ask && !ask.canSend();
   const handleSend = useCallback(
-    (explicitMode?: MidTurnMode, waited = false, options?: SubmitOptions) => {
+    (explicitMode?: MidTurnMode, options?: SubmitOptions) => {
       if (ask && !ask.canSend()) return Promise.resolve();
       clearAiEdit();
-      const sending = submit(explicitMode, waited, options);
+      const sending = submit(explicitMode, options);
       sending.catch((error: unknown) => {
         // eslint-disable-next-line no-console
         console.warn('[room-input] could not send the message', error);
@@ -1560,7 +1603,7 @@ export function RoomInput({
   rootConfirmedRef.current = (sends) =>
     sends.forEach((send) => {
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
-      else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
+      else void handleSend(send.mode, { sendAnyway: send.sendAnyway, intent: send.intent });
     });
   const placeAboveComposer = (anchor: RectCords, clearance: number): RectCords => {
     const composer = rootRef.current;
@@ -1589,7 +1632,7 @@ export function RoomInput({
   const toggleFormatting = () => setFormattingOpen((open) => !open);
   const hasVoice = voiceActive && voice.hasVoice;
   const recorder = voiceActive
-    ? voice.renderRecorder(() => void handleSend(undefined, false, { voiceOnly: true }))
+    ? voice.renderRecorder(() => void handleSend(undefined, { voiceOnly: true }))
     : null;
   const focus = useComposerFocus(phone);
   const { setRoot } = focus;
@@ -1813,7 +1856,7 @@ export function RoomInput({
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;
-                void handleSend(commandProblem.explicitMode, false, {
+                void handleSend(commandProblem.explicitMode, {
                   sendAnyway: JSON.stringify(editor.children),
                 });
               }}

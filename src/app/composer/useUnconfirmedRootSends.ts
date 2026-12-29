@@ -6,9 +6,14 @@ import { isFailedLocalEchoEvent } from '../matrix/protocol/pendingLocalEcho';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { moveMessageDraft } from './roomInputDrafts';
 
+export type HeldMessageIntent = {
+  document: string;
+  attachments: { source: File; metadata: string }[];
+};
+
 /** A send the composer holds while its thread's root waits for the server. */
 export type HeldSend =
-  | { kind: 'message'; mode?: MidTurnMode; sendAnyway?: string }
+  | { kind: 'message'; mode?: MidTurnMode; sendAnyway?: string; intent: HeldMessageIntent }
   | { kind: 'sticker'; mxc: string; label: string };
 
 type Held = { root: MatrixEvent; localId: string; sends: HeldSend[] };
@@ -74,7 +79,7 @@ export const useUnconfirmedRootSends = ({
       if (!root || isDeadRoot(root)) return true;
       setHeld((current) => {
         const sends = current?.localId === threadId ? current.sends : [];
-        // A fresh Send replaces the earlier mode and any approval tied to the old draft.
+        // A fresh Send replaces the earlier draft, mode and approval.
         const replace = send.kind === 'message' && sends.some((item) => item.kind === 'message');
         return {
           root,

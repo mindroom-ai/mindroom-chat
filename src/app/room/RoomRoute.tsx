@@ -93,7 +93,7 @@ export function RoomRoute({
     const pending = store.get(pendingRoomDestinationAtom);
     if (
       !pending ||
-      ('destination' in pending &&
+      (pending.visitId !== undefined &&
         (action === NavigationType.Pop || pending.visitId !== readDestinationVisit(state)?.visitId))
     )
       return;
@@ -112,9 +112,9 @@ export function RoomRoute({
           if (denial) store.set(destinationNoticeAtom, denial);
           else openRoomSettingsDestination(store, joined.roomId, pending.destination);
         } else store.set(destinationNoticeAtom, 'roomUnavailable');
-      }
+      } else if (pending.visitId) store.set(destinationNoticeAtom, 'roomUnavailable');
     } else if (
-      'destination' in pending &&
+      pending.visitId !== undefined &&
       pending.roomId !== roomId &&
       pending.roomId !== roomIdOrAlias
     ) {

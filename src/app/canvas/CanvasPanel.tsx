@@ -2,6 +2,7 @@ import { type CSSProperties, useState } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { CanvasIcon } from '../ui/CanvasIcon';
 import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
@@ -112,7 +113,7 @@ export function CanvasPanel({
     <aside className={css.Panel} aria-label={t('mindroomUi.canvas.panelLabel')}>
       <div className={css.Header}>
         <Box className={css.TitleGroup} alignItems="Center" gap="200">
-          <Icon size="300" src={Icons.Category} />
+          <Icon size="300" src={CanvasIcon} />
           <div className={css.Title}>
             <Text size="H4" truncate {...ownDirectionLine}>
               {displayed.title}

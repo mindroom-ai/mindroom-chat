@@ -28,10 +28,11 @@ import {
   ModelCatalogResponse,
   ModelInheritedEntry,
   ModelSelectionResult,
+  MODEL_CONFIRMATION_TIMEOUT,
+  MODEL_DISCOVERY_TIMEOUT,
   MODEL_RESPONSE,
   MODEL_RESULT,
   MODEL_SELECTION,
-  MODEL_TIMEOUT,
   parseModelCatalogResponse,
   parseModelSelectionResult,
   ReasoningLevel,
@@ -653,7 +654,7 @@ export class ModelController {
       hydrating: !room.membersLoaded(),
       replies: new Map(),
       abort: new AbortController(),
-      timer: setTimeout(() => this.finishQuery(query), MODEL_TIMEOUT),
+      timer: setTimeout(() => this.finishQuery(query), MODEL_DISCOVERY_TIMEOUT),
     };
     scope.query = query;
     this.queries.set(query.id, query);
@@ -1104,7 +1105,7 @@ export class ModelController {
           command.outcome === 'applied' && scope.mutation === mutation && this.active(),
       },
       settleConfirmation,
-      timer: setTimeout(() => this.uncertain(command), MODEL_TIMEOUT),
+      timer: setTimeout(() => this.uncertain(command), MODEL_CONFIRMATION_TIMEOUT),
     };
     scope.command = command;
     this.publish(scope, { pending: true, loading: false, error: undefined });
