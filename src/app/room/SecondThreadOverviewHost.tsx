@@ -7,15 +7,11 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PanelRow } from '../members/PanelRow';
 import { KeptOverviewLinksContext, SecondThreadContext } from '../navigation/secondThread';
-import {
-  threadOverviewIdentity,
-  type ThreadOverviewIdentity,
-} from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { secondThreadWidthStorageKey } from '../preferences/accountStorageKeys';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import { joinPathComponent } from '../routes/pathUtils';
+import { isThreadOverviewPage } from '../routes/historyStack';
 import { usePanelSlot } from '../ui/panels/panelPresence';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { canReturnSecondThreadFocus, SecondThreadPanel } from './SecondThreadPanel';
@@ -29,24 +25,17 @@ import {
   useSecondThreadControl,
 } from './useSecondThread';
 
-function OverviewContent({
-  scope,
-  children,
-}: {
-  scope: ThreadOverviewIdentity;
-  children: ReactNode;
-}) {
+function OverviewContent({ children }: { children: ReactNode }) {
   const mx = useMatrixClient();
   const store = useStore();
   const location = useLocation();
   const { navigateRoomThread } = useRoomNavigate();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const paused = usePanePaused();
-  const active = !paused && !!threadOverviewIdentity(mx, joinPathComponent(location));
+  const active = !paused && isThreadOverviewPage(location);
   const enabled = active && !phone;
   const second = useSecondThread({
     mx,
-    scope,
     locationKey: location.key,
     enabled,
     retainDrafts: active,
@@ -126,13 +115,10 @@ function OverviewContent({
 }
 
 /** The desktop second column stays inside either overview, not around the navigation. */
-export function SecondThreadOverviewHost(props: {
-  scope: ThreadOverviewIdentity;
-  children: ReactNode;
-}) {
+export function SecondThreadOverviewHost({ children }: { children: ReactNode }) {
   return (
     <PanelRow>
-      <OverviewContent {...props} />
+      <OverviewContent>{children}</OverviewContent>
     </PanelRow>
   );
 }

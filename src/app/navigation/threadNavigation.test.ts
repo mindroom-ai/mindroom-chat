@@ -31,8 +31,6 @@ it('saves the exit, sidebar intent and list visit without copying unrelated hist
   const state = recordPreviousThread(
     {
       mx,
-      roomToParents: new Map(),
-      directRooms: new Set(),
       location: {
         pathname: exit.exitPath,
         search: '?threadId=%24thread',
@@ -260,8 +258,6 @@ describe('navigateToRoomThread', () => {
     const overviewRoute = {
       location,
       mx,
-      roomToParents: new Map(),
-      directRooms: new Set<string>(),
     };
     const scheduled: (() => void)[] = [];
     let historyState: { key: string; usr?: unknown } = { key: location.key, usr: location.state };

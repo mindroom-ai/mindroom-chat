@@ -28,10 +28,7 @@ import {
 import { markMainTimelineAsRead, markThreadAsRead } from '../notifications/readReceipts';
 import { destinationVisitState } from '../routes/historyStack';
 import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
-import {
-  overviewSecondThreadStorageKey,
-  secondThreadStorageKey,
-} from '../preferences/accountStorageKeys';
+import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import { settingsAtom } from '../preferences/settings';
 import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
@@ -122,8 +119,8 @@ vi.mock('react-router-dom', async (original) => ({
   useNavigationType: () => 'POP',
   useLocation: () => ({
     key: state.pathname,
-    pathname: state.pathname,
-    search: state.thread ? `?threadId=${state.thread}` : '',
+    pathname: state.pathname.split('?')[0],
+    search: state.thread ? `?threadId=${state.thread}` : (state.pathname.match(/\?.*$/)?.[0] ?? ''),
     state: state.origin,
   }),
   useParams: () => ({}),
@@ -369,6 +366,7 @@ vi.mock('../notifications/readReceipts', async (original) => ({
 importBeforeTests(() => import('./Room'));
 
 const storageKey = secondThreadStorageKey('@alice:example.org');
+const storedPick = (rootId: string, roomId = room.roomId) => ({ roomId, rootId });
 const panel = () => screen.queryByTestId('second-thread-panel');
 
 function SideDraftProbe({ threadId }: { threadId: string }) {
@@ -495,6 +493,39 @@ afterEach(() => {
 });
 
 describe('the second thread beside the open one', () => {
+  it.each(['/threads/', '/!workshop:example.org/threads/?needsYouOutside=1'])(
+    'carries a room pick into %s and does not restore it after closing there',
+    async (overview) => {
+      const { Room } = await import('./Room');
+      const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+      state.thread = '$a';
+      const ui = () => (
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          {state.pathname === overview ? (
+            <SecondThreadOverviewHost>All Threads</SecondThreadOverviewHost>
+          ) : (
+            <Room />
+          )}
+        </ScreenSizeProvider>
+      );
+      const { rerender } = await act(async () => render(ui()));
+      await openBeside('$b');
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+
+      state.pathname = overview;
+      state.thread = undefined;
+      await act(async () => rerender(ui()));
+      expect(screen.getByText('All Threads')).toBeTruthy();
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+      await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
+
+      state.pathname = '/home/!r';
+      state.thread = '$a';
+      await act(async () => rerender(ui()));
+      expect(panel()).toBeNull();
+    }
+  );
+
   it('Open in second column shows the thread in a second column', async () => {
     setMembersPreferences(true);
     await renderRoom('$a');
@@ -502,10 +533,10 @@ describe('the second thread beside the open one', () => {
     const view = panel()?.querySelector('[data-thread-view]');
     expect(view?.getAttribute('data-thread-view')).toBe('$b');
     expect(screen.getByTestId('room-view').getAttribute('data-route-thread')).toBe('$a');
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual(storedPick('$b'));
     expect(getDefaultStore().get(settingsAtom)).toMatchObject({
-      isPeopleDrawer: false,
-      membersBesideNarrowRoom: false,
+      isPeopleDrawer: true,
+      membersBesideNarrowRoom: true,
     });
   });
 
@@ -604,19 +635,22 @@ describe('the second thread beside the open one', () => {
     ]);
   });
 
-  it('leaves another room’s panel alone when keeping a thread its shared link opened', async () => {
-    const elsewhere = conversationKey('!elsewhere:example.org', '$a');
+  it('clears only the incoming cross-room conversation panel on Keep', async () => {
+    const elsewhere = conversationKey(otherRoom.roomId, '$a');
+    const unrelated = conversationKey(otherRoom.roomId, '$c');
     const theirs = { kind: 'plugin', id: 'test-board/threads' } as const;
-    getDefaultStore().set(conversationPanelsAtom, { [elsewhere]: theirs });
+    getDefaultStore().set(conversationPanelsAtom, { [elsewhere]: theirs, [unrelated]: theirs });
     await renderRoom();
     state.thread = '$b';
     await rerenderRoom?.();
     const exit = vi.fn();
     await act(async () =>
-      state.view?.onKeepThread?.(exit, { roomId: '!elsewhere:example.org', threadId: '$a' })
+      state.view?.onKeepThread?.(exit, { roomId: otherRoom.roomId, threadId: '$a' })
     );
     expect(exit).toHaveBeenCalledOnce();
-    expect(getDefaultStore().get(conversationPanelsAtom)[elsewhere]).toBe(theirs);
+    expect(getDefaultStore().get(conversationPanelsAtom)[elsewhere]).toBeNull();
+    expect(getDefaultStore().get(conversationPanelsAtom)[unrelated]).toBe(theirs);
+    expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$b')));
   });
 
   it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
@@ -651,6 +685,28 @@ describe('the second thread beside the open one', () => {
     expect(localStorage.getItem(remembered)).toBeNull();
   });
 
+  it('prefers a restored pick to a remembered plugin default, but allows opening the plugin', async () => {
+    putSession({
+      baseUrl: 'https://example.org',
+      userId: mx.getUserId(),
+      deviceId: 'ROOMTEST',
+      accessToken: 'room-test',
+    });
+    await renderRoom('$a');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    cleanup();
+    getDefaultStore().set(conversationPanelsAtom, {});
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
+    activeClient = makeClient();
+    await renderRoom('$a');
+    expect(state.view?.shownPanel).toBe('thread');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+  });
+
   it('keeps a returning conversation panel ahead of the second column on ordinary navigation', async () => {
     await renderRoom('$c');
     await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
@@ -668,34 +724,18 @@ describe('the second thread beside the open one', () => {
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
 
-  it('shows the inherited pick over default Members without widening room-card actions', async () => {
+  it('shows the cross-room pick over default Members without widening room-card actions', async () => {
     setMembersPreferences(true);
-    localStorage.setItem(storageKey, JSON.stringify({ '!r': '$c' }));
-    localStorage.setItem(
-      overviewSecondThreadStorageKey('@alice:example.org'),
-      JSON.stringify({
-        global: { roomId: '!other', rootId: '$b' },
-      })
-    );
-    state.origin = withRoomThreadExitTargetState(undefined, {
-      roomId: '!r',
-      threadId: '$a',
-      exitPath: '/threads/',
-      returnToOrigin: true,
-    });
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b', otherRoom.roomId)));
     await renderRoom('$a');
-    expect(panel()?.querySelector('[data-thread-view]')?.getAttribute('data-thread-view')).toBe(
-      '$b'
-    );
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
     expect(state.view?.shownPanel).toBe('thread');
-    expect(state.second?.offers('!other', '$c')).toBe(false);
-    const control = state.second;
-    await rerenderRoom?.();
-    expect(state.second).toBe(control);
-    await act(async () => state.view?.onPanelToggle?.('members'));
-    expect(panel()).toBeNull();
+    expect(state.second?.offers(otherRoom.roomId, '$c')).toBe(false);
+    await openBeside('$c');
+    expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+    await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
     expect(state.view?.shownPanel).toBe('members');
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
+    expect(localStorage.getItem(storageKey)).toBeNull();
   });
 
   it('dismisses linked Members without saving an opening', async () => {
@@ -730,10 +770,8 @@ describe('the second thread beside the open one', () => {
   ])('linked Members covers the saved second thread at width $width', async (test) => {
     const { width, overview, visible } = test;
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
-    const key = overview ? overviewSecondThreadStorageKey('@alice:example.org') : storageKey;
-    const saved = JSON.stringify(
-      overview ? { global: { roomId: '!other', rootId: '$b' } } : { '!r': '$b' }
-    );
+    const key = storageKey;
+    const saved = JSON.stringify(storedPick('$b', overview ? otherRoom.roomId : room.roomId));
     if (overview) {
       setMembersPreferences(true);
       state.origin = withRoomThreadExitTargetState(undefined, {
@@ -871,7 +909,7 @@ describe('the second thread beside the open one', () => {
       const ui = () => (
         <ScreenSizeProvider value={ScreenSize.Desktop}>
           {state.pathname === '/threads/' ? (
-            <SecondThreadOverviewHost scope={{ kind: 'all' }}>All Threads</SecondThreadOverviewHost>
+            <SecondThreadOverviewHost>All Threads</SecondThreadOverviewHost>
           ) : (
             <Room />
           )}
@@ -919,8 +957,8 @@ describe('the second thread beside the open one', () => {
       exitPath: '/threads/',
       returnToOrigin: true,
     });
-    const key = overviewSecondThreadStorageKey('@alice:example.org');
-    const selection = { global: { roomId: otherRoom.roomId, rootId: '$b' } };
+    const key = storageKey;
+    const selection = storedPick('$b', otherRoom.roomId);
     localStorage.setItem(key, JSON.stringify(selection));
     await renderRoom('$a');
     expect(state.view?.onSwapThreads).toBeTypeOf('function');
@@ -1131,23 +1169,29 @@ describe('the second thread beside the open one', () => {
     expect(state.canvasContext).not.toBe(withB);
   });
 
-  it('opening the members list closes and forgets B', async () => {
+  it('explicit Members covers B and closing Members reveals it again', async () => {
     await renderRoom('$a');
     await openBeside('$b');
     expect(panel()).not.toBeNull();
     await act(async () => state.view?.onPanelToggle?.('members'));
+    expect(state.view?.shownPanel).toBe('members');
     expect(panel()).toBeNull();
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+    expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$b')));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
 
-  it('B that becomes the page thread closes', async () => {
+  it('suppresses the duplicate while B is the page thread and reveals it on leaving', async () => {
     await renderRoom('$a');
     await openBeside('$b');
     expect(panel()).not.toBeNull();
     state.thread = '$b';
     await rerenderRoom?.();
     expect(panel()).toBeNull();
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+    expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$b')));
+    state.thread = '$a';
+    await rerenderRoom?.();
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
 
   it('restores the saved side thread and draft after Back from a destination visit', async () => {
@@ -1157,7 +1201,7 @@ describe('the second thread beside the open one', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stage side reply' }));
     expect(screen.getByRole('button', { name: 'Unsent side reply' })).toBeTruthy();
     const saved = localStorage.getItem(storageKey);
-    expect(saved).toBe('{"!r":"$b"}');
+    expect(saved).toBe(JSON.stringify(storedPick('$b')));
 
     const store = getDefaultStore();
     const request = {
@@ -1200,7 +1244,7 @@ describe('the second thread beside the open one', () => {
 
   it('drops a saved side pick when history is forbidden and never composes into an unknown root', async () => {
     const rootId = '$forbidden';
-    localStorage.setItem(storageKey, JSON.stringify({ [room.roomId]: rootId }));
+    localStorage.setItem(storageKey, JSON.stringify(storedPick(rootId)));
     await renderRoom('$a');
     expect(panel()).not.toBeNull();
     expect(screen.queryByTestId('b-composer')).toBeNull();
@@ -1209,7 +1253,7 @@ describe('the second thread beside the open one', () => {
     expect(state.reportUnavailable).toBeTypeOf('function');
     await act(async () => state.reportUnavailable?.());
     expect(panel()).toBeNull();
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+    expect(localStorage.getItem(storageKey)).toBeNull();
   });
 
   it('Close removes B and forgets it', async () => {
@@ -1217,7 +1261,7 @@ describe('the second thread beside the open one', () => {
     await openBeside('$b');
     await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
     expect(panel()).toBeNull();
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+    expect(localStorage.getItem(storageKey)).toBeNull();
   });
 
   it.each([true, false])(
@@ -1312,15 +1356,12 @@ describe('the second thread beside the open one', () => {
       vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
       state.pathname = '/threads/';
       state.thread = undefined;
-      localStorage.setItem(
-        overviewSecondThreadStorageKey('@alice:example.org'),
-        JSON.stringify({ global: { roomId: room.roomId, rootId: '$b' } })
-      );
+      localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
       const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
       await act(async () =>
         render(
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <SecondThreadOverviewHost scope={{ kind: 'all' }}>
+            <SecondThreadOverviewHost>
               <button type="button">Overview card</button>
             </SecondThreadOverviewHost>
           </ScreenSizeProvider>
@@ -1344,15 +1385,12 @@ describe('the second thread beside the open one', () => {
     try {
       state.pathname = '/threads/';
       state.thread = undefined;
-      localStorage.setItem(
-        overviewSecondThreadStorageKey('@alice:example.org'),
-        JSON.stringify({ global: { roomId: '!r', rootId: '$b' } })
-      );
+      localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
       const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
       await act(async () =>
         render(
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <SecondThreadOverviewHost scope={{ kind: 'all' }}>
+            <SecondThreadOverviewHost>
               <button type="button">Overview card</button>
             </SecondThreadOverviewHost>
           </ScreenSizeProvider>
@@ -1437,7 +1475,7 @@ describe('the second thread beside the open one', () => {
   });
 
   it('phone: no context and no panel', async () => {
-    localStorage.setItem(storageKey, JSON.stringify({ '!r': '$b' }));
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
     await renderRoom('$a', ScreenSize.Mobile);
     expect(state.second).toBeUndefined();
     expect(panel()).toBeNull();
@@ -1448,7 +1486,7 @@ describe('the second thread beside the open one', () => {
   });
 
   it('a remembered B shows again with its room', async () => {
-    localStorage.setItem(storageKey, JSON.stringify({ '!r': '$b' }));
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
     await renderRoom('$a');
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
@@ -1519,7 +1557,8 @@ describe('the second thread beside the open one', () => {
     expect(document.activeElement).toBe(screen.getByTestId('a-composer'));
 
     await act(async () => store.set(callPanelRoomAtom, undefined));
-    await openBeside('$b');
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByTestId('a-composer'));
     const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
     elsewhere.focus();
     await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
@@ -1527,7 +1566,7 @@ describe('the second thread beside the open one', () => {
   });
 
   it('a restored B that never had the focus leaves it on the page when a call replaces it', async () => {
-    localStorage.setItem(storageKey, JSON.stringify({ '!r': '$b' }));
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
     await renderRoom('$a');
     expect(panel()).not.toBeNull();
     expect(document.activeElement).toBe(document.body);
@@ -1555,7 +1594,7 @@ describe('the second thread beside the open one', () => {
   });
 
   it('only an explicit Open in second column takes the focus, not a restored B', async () => {
-    localStorage.setItem(storageKey, JSON.stringify({ '!r': '$b' }));
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
     await renderRoom('$a');
     expect(panel()?.querySelector('[data-thread-view="$b"]')?.getAttribute('data-auto-focus')).toBe(
       'false'

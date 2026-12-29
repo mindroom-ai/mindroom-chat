@@ -1596,7 +1596,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
     }
   );
 
-  it('does not offer Keep when Back returns to Needs you outside', async () => {
+  it('offers Keep and returns to Needs you outside', async () => {
     const room = makeRoom(nextRoomId('outside-room'));
     const exitPath = '/!space:example.org/threads?needsYouOutside=1';
     historyStub.state = {
@@ -1609,17 +1609,16 @@ describe('RoomView', { timeout: 30_000 }, () => {
       }),
     };
     const { RoomView } = await import('../RoomView');
-    const onKeepThread = vi.fn();
+    const onKeepThread = vi.fn((exit: () => void) => exit());
     await act(async () => {
       create(
         React.createElement(RoomView, { room: room as never, threadId: '$thread', onKeepThread })
       );
     });
-    expect(threadContextBannerState.props?.onKeepOnSide).toBeUndefined();
-    expect(threadContextBannerState.props?.onExitThread).toBeTypeOf('function');
-    await act(async () => threadContextBannerState.props?.onExitThread?.());
+    expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
+    await act(async () => threadContextBannerState.props?.onKeepOnSide?.());
     expect(navigatePathMock).toHaveBeenCalledWith(exitPath, { replace: true });
-    expect(onKeepThread).not.toHaveBeenCalled();
+    expect(onKeepThread).toHaveBeenCalledOnce();
   });
 
   describe('with the pages the app has shown', () => {
@@ -1797,31 +1796,17 @@ describe('RoomView', { timeout: 30_000 }, () => {
       });
       navigationRoom.current = room as unknown as Room;
       const { useMatrixClient } = await import('../../matrix/hooks/useMatrixClient');
-      const { roomToParentsAtom } = await import('../../matrix/state/roomToParents');
-      const { useSecondThreadOrigin } = await import('../useSecondThread');
       const { navigateToRoomThread } = await import('../../navigation/threadNavigation');
       const { useLocation } = await import('react-router-dom');
       const { RoomView } = await import('../RoomView');
-      const spaceId = '!space:example.org';
       const outside = label === 'in Needs you outside';
-      const inheritsSide = !outside && steps !== undefined;
-      const store = createStore();
-      store.set(roomToParentsAtom, {
-        type: 'PUT',
-        parent: spaceId,
-        children: [room.roomId],
-        chatRoom: false,
-      });
-      const seen = vi.fn();
       const onKeepThread = vi.fn();
       const navigateRoomThreadDirect = vi.fn();
       let promote: (() => void) | undefined;
       function Reply() {
         const location = useLocation();
         const mx = useMatrixClient();
-        const scope = useSecondThreadOrigin(mx, room.roomId);
         if (!location.pathname.endsWith('%24reply')) return null;
-        seen(scope);
         promote = () =>
           navigateToRoomThread({
             roomId: room.roomId,
@@ -1830,8 +1815,6 @@ describe('RoomView', { timeout: 30_000 }, () => {
             overviewRoute: {
               mx,
               location,
-              roomToParents: store.get(roomToParentsAtom),
-              directRooms: new Set(),
             },
             navigateRoomThreadDirect,
             getSessionId: () => undefined,
@@ -1841,7 +1824,6 @@ describe('RoomView', { timeout: 30_000 }, () => {
           room: room as unknown as Room,
           threadId: '$thread',
           onKeepThread,
-          keepThreadOverview: scope,
         });
       }
       const spaceThreadsPath = `/%21space%3Aexample.org/threads/?filter=open${outside ? '&needsYouOutside=1' : ''}`;
@@ -1877,21 +1859,16 @@ describe('RoomView', { timeout: 30_000 }, () => {
             : []),
           `${roomPath}%24reply?threadId=%24thread`,
         ],
-        React.createElement(Provider, { store }, React.createElement(Reply))
+        React.createElement(Reply)
       );
 
-      expect(seen.mock.calls).not.toHaveLength(0);
-      for (const [scope] of seen.mock.calls) {
-        expect(scope).toEqual(inheritsSide ? { kind: 'space', spaceId } : undefined);
-      }
-      if (outside) expect(threadContextBannerState.props?.onKeepOnSide).toBeUndefined();
-      else expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
+      expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
       promote?.();
       expect(navigateRoomThreadDirect).toHaveBeenCalledExactlyOnceWith(
         room.roomId,
         '$kept',
         undefined,
-        !inheritsSide
+        steps === undefined
           ? { replace: true }
           : expect.objectContaining({
               replace: true,

@@ -1,5 +1,5 @@
 import type { Location, NavigateOptions, NavigationType, Path } from 'react-router-dom';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
 import { isDesktopApp } from '../lib/nativeShell';
@@ -7,8 +7,6 @@ import { onNextFrame } from '../lib/nextPaint';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getActiveSession } from '../matrix/session/sessions';
-import { isInSpace } from '../matrix/state/spaceAncestors';
-import type { RoomToParents } from '../matrix/types/room';
 import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import {
   getLocationRoomThreadExitTarget,
@@ -32,15 +30,12 @@ import {
   findHistoryOrigin,
   historyAt,
   historyPageOf,
-  isAllThreadsPage,
   isReturnToRoom,
-  isSpaceThreadsPage,
   isThreadOverviewPage,
   returnToRoomState,
   showsRoom,
   type HistoryPage,
 } from '../routes/historyStack';
-import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isJoinedRoom } from './routeVisibility';
 import { threadListOrderAt, withThreadListOrder, type ThreadListOrder } from './threadListOrder';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
@@ -70,62 +65,20 @@ export const useDesktopThreadHistory = (): boolean => {
 
 type OverviewRoute = {
   mx: MatrixClient;
-  roomToParents: RoomToParents;
-  directRooms: ReadonlySet<string>;
   location: Location;
   currentThreadId?: string;
   nativePhone?: boolean;
 };
 
-export type ThreadOverviewIdentity = { kind: 'all' } | { kind: 'space'; spaceId: string };
-
-/** The same overview regardless of its filters, search, or the alias used for a Space. */
-export const threadOverviewIdentity = (
-  mx: MatrixClient,
-  path: string
-): ThreadOverviewIdentity | undefined => {
-  const page = historyPageOf(path);
-  if (isAllThreadsPage(page)) return { kind: 'all' };
-  if (
-    !isSpaceThreadsPage(page) ||
-    getSpaceThreadsSearchParams(new URLSearchParams(page.search)).needsYouOutside
-  )
-    return undefined;
-  const spaceId = resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[1] ?? ''));
-  return spaceId ? { kind: 'space', spaceId } : undefined;
-};
-
-export const isRoomInOverviewIdentity = (
-  room: Room,
-  overview: ThreadOverviewIdentity | undefined,
-  parents: RoomToParents,
-  direct: ReadonlySet<string>
-) =>
-  !room.isSpaceRoom() &&
-  (overview?.kind === 'all' ||
-    (overview?.kind === 'space' &&
-      !direct.has(room.roomId) &&
-      isInSpace(parents, room.roomId, overview.spaceId)));
-
-export const isRoomInThreadOverview = (
-  { mx, roomToParents, directRooms }: Pick<OverviewRoute, 'mx' | 'roomToParents' | 'directRooms'>,
-  roomId: string,
-  overview: ThreadOverviewIdentity | undefined
-) => {
+export const canOpenOverviewThread = (mx: MatrixClient, roomId: string): boolean => {
   const room = mx.getRoom(roomId);
-  return (
-    !!room &&
-    isJoinedRoom(room) &&
-    isRoomInOverviewIdentity(room, overview, roomToParents, directRooms)
-  );
+  return !!room && isJoinedRoom(room) && !room.isSpaceRoom();
 };
 
-export const currentThreadOverviewPath = (route: OverviewRoute, roomId: string) => {
-  const path = joinPathComponent(route.location);
-  return isRoomInThreadOverview(route, roomId, threadOverviewIdentity(route.mx, path))
-    ? path
+export const currentThreadOverviewPath = ({ mx, location }: OverviewRoute, roomId: string) =>
+  isThreadOverviewPage(location) && canOpenOverviewThread(mx, roomId)
+    ? joinPathComponent(location)
     : undefined;
-};
 
 const roomOnPage = (mx: MatrixClient, page: HistoryPage) =>
   resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[2] ?? ''));
@@ -135,7 +88,7 @@ const threadOnPage = (page: HistoryPage) => new URLSearchParams(page.search).get
 const sameSession = (target: { sessionId?: string }, sessionId?: string) =>
   target.sessionId === undefined || target.sessionId === sessionId;
 
-/** A recorded exit may lead to an overview that cannot host a kept thread. */
+/** A recorded thread visit can return to the overview that opened it. */
 export const resolveRecordedOverviewOrigin = (
   { mx, location, currentThreadId }: Pick<OverviewRoute, 'mx' | 'location' | 'currentThreadId'>,
   sessionId: string | undefined,
@@ -222,13 +175,13 @@ export const resolveOverviewOrigin = (
   const recorded = !pending ? resolveRecordedOverviewOrigin(route, sessionId, action) : undefined;
   const target = pending ?? recorded?.target;
   if (!target || (pending && pending.roomId !== roomId)) return undefined;
-  const overview = threadOverviewIdentity(route.mx, target.exitPath);
   if (
-    !isRoomInThreadOverview(route, target.roomId, overview) ||
-    (target.roomId !== roomId && !isRoomInThreadOverview(route, roomId, overview))
+    !isThreadOverviewPage(historyPageOf(target.exitPath)) ||
+    !canOpenOverviewThread(route.mx, target.roomId) ||
+    (target.roomId !== roomId && !canOpenOverviewThread(route.mx, roomId))
   )
     return undefined;
-  return { overview, target: { ...target, returnToOrigin: true } };
+  return { ...target, returnToOrigin: true };
 };
 
 const matchingThreadExit = (route: OverviewRoute, roomId: string, sessionId?: string) => {
@@ -305,7 +258,7 @@ export const resolvePreviousThread = (
 };
 
 const resolveSameRoomOrigin = (route: OverviewRoute, roomId: string, sessionId?: string) => {
-  // An overview can be a Back destination even when it cannot host a kept thread.
+  // The same-room exit also works before the client has loaded the room.
   const overview = resolveRecordedOverviewOrigin(route, sessionId)?.target;
   if (overview?.roomId === roomId) return overview;
   const { mx, location } = route;
@@ -366,7 +319,7 @@ export const navigateToRoomThread = ({
     preserveOverviewOrigin && overviewRoute
       ? resolveOverviewOrigin(overviewRoute, roomId, getSessionId(), {
           replace: routerOpts?.replace,
-        })?.target
+        })
       : undefined;
   // A step keeps the recorded list origin, even if the Space's live room scope has changed.
   const listSource =
@@ -392,8 +345,8 @@ export const navigateToRoomThread = ({
     (!desktopThreadHistory ||
       ('threadId' in inherited && inherited.roomId === roomId && inherited.threadId === threadId));
   const push = !routerOpts?.replace && !replaceInherited;
-  // An addressed reply in the same thread keeps its Back destination, even if that overview
-  // cannot host a kept thread. Preserve the caller's push/replace choice for these ordinary jumps.
+  // An addressed reply in the same thread keeps its Back destination and the caller’s
+  // push/replace choice.
   const replyOrigin =
     !inherited &&
     eventId &&

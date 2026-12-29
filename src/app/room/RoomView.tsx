@@ -58,7 +58,6 @@ import {
   UnsavedPanelContext,
 } from '../navigation/unsavedMessageAnswers';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
-import { type ThreadOverviewIdentity } from '../navigation/threadNavigation';
 import {
   CONVERSATION_MIN_WIDTH,
   ResizablePanel,
@@ -131,7 +130,6 @@ export type RoomViewProps = Omit<
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void, destination: ViewedPlace) => void;
   hasKeptThread?: boolean;
-  keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
   onSwapThreads?: () => void;
 };
@@ -163,7 +161,6 @@ export function RoomView(props: RoomViewProps) {
     onThreadLoadError,
     onKeepThread,
     hasKeptThread,
-    keepThreadOverview,
     allowKeepDrag,
     onSwapThreads,
     ...headerProps
@@ -328,7 +325,7 @@ export function RoomView(props: RoomViewProps) {
     forkAt,
     eventId,
     hasMindroomAgents,
-    preserveOverviewOnOpen: !phone && !!keepThreadOverview,
+    preserveOverviewOnOpen: !phone,
     viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
     enterLiveRoomPeek,
@@ -635,9 +632,7 @@ export function RoomView(props: RoomViewProps) {
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { threadFilterState } = threadState;
   const canMoveThread = !phone && !peekingForwardOnly && !panePaused && !behindPanel;
-  // An explicit exit can still lead to an overview that does not support kept threads.
-  const canKeep =
-    canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
+  const canKeep = canMoveThread && !!onKeepThread;
   const currentKeep = useLatestRef(
     canKeep ? () => onKeepThread(exitThreadColumn, threadState.getKeepDestination()) : undefined
   );

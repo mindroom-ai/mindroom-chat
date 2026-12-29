@@ -1,5 +1,4 @@
 import { Activity, useMemo, useState } from 'react';
-import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Outlet, useLocation, useMatch, type Location } from 'react-router-dom';
 import { PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
@@ -8,14 +7,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSpace } from '../matrix/hooks/useSpace';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { mDirectAtom } from '../matrix/state/mDirectList';
-import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import type { RoomToParents } from '../matrix/types/room';
-import {
-  getResolvingOverviewOrigin,
-  isRoomInThreadOverview,
-  threadOverviewIdentity,
-} from '../navigation/threadNavigation';
+import { canOpenOverviewThread, getResolvingOverviewOrigin } from '../navigation/threadNavigation';
 import { canPlayLiveSlide } from '../navigation/phonePageSlide';
 import { useLiveUnderLayerStage } from '../navigation/useLiveUnderLayerStage';
 import * as css from '../navigation/liveUnderLayerStage.css';
@@ -46,8 +38,6 @@ const isThreadReturningToSpaceThreads = (
   location: Location,
   space: Room,
   mx: MatrixClient,
-  roomToParents: RoomToParents,
-  directRooms: ReadonlySet<string>,
   sessionId: string | undefined
 ): boolean => {
   const search = new URLSearchParams(location.search);
@@ -68,12 +58,8 @@ const isThreadReturningToSpaceThreads = (
   const pending = getResolvingOverviewOrigin(mx, location, sessionId);
   return (
     !!pending &&
-    isThisSpaceThreadsPath(pending.exitPath, spaceAddresses) &&
-    isRoomInThreadOverview(
-      { mx, roomToParents, directRooms },
-      pending.roomId,
-      threadOverviewIdentity(mx, pending.exitPath)
-    )
+    canOpenOverviewThread(mx, pending.roomId) &&
+    isThisSpaceThreadsPath(pending.exitPath, spaceAddresses)
   );
 };
 
@@ -88,17 +74,13 @@ export function SpaceSectionPage() {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const space = useSpace();
   const mx = useMatrixClient();
-  const roomToParents = useAtomValue(roomToParentsAtom);
-  const directRooms = useAtomValue(mDirectAtom);
   const sessionId = useActiveSession()?.sessionId;
   const location = useLocation();
   const isOnSpaceThreads = useMatch(SPACE_THREADS_PATH) !== null;
   const isOnSpaceRoom = useMatch(SPACE_ROOM_PATH) !== null;
   const isThreadReturningToThisSpace = useMemo(
-    () =>
-      isOnSpaceRoom &&
-      isThreadReturningToSpaceThreads(location, space, mx, roomToParents, directRooms, sessionId),
-    [directRooms, isOnSpaceRoom, location, mx, roomToParents, sessionId, space]
+    () => isOnSpaceRoom && isThreadReturningToSpaceThreads(location, space, mx, sessionId),
+    [isOnSpaceRoom, location, mx, sessionId, space]
   );
 
   // Never eagerly mount SpaceThreadsPage on a cold reload directly inside a thread.
@@ -178,7 +160,7 @@ export function SpaceSectionPage() {
               <PassivePeekContext.Provider value={stage.parked}>
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
-                    <SecondThreadOverviewHost scope={{ kind: 'space', spaceId: space.roomId }}>
+                    <SecondThreadOverviewHost>
                       <SpaceThreadsPage />
                     </SecondThreadOverviewHost>
                   </Activity>

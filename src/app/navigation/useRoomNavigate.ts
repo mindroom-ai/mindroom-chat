@@ -156,13 +156,11 @@ export const useRoomNavigate = ({
   const overviewRoute = useCallback(
     () => ({
       mx: client,
-      roomToParents,
-      directRooms: directChats,
       location: locationRef.current,
       currentThreadId,
       nativePhone,
     }),
-    [client, currentThreadId, directChats, locationRef, nativePhone, roomToParents]
+    [client, currentThreadId, locationRef, nativePhone]
   );
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
@@ -280,7 +278,7 @@ export const useRoomNavigate = ({
       const activeSessionId = getActiveSession()?.sessionId;
       if (route.nativePhone && !routerOpts.replace)
         routerOpts.state = recordPreviousThread(route, activeSessionId, routerOpts.state);
-      const inherited = resolveOverviewOrigin(route, roomId, activeSessionId)?.target;
+      const inherited = resolveOverviewOrigin(route, roomId, activeSessionId);
       const overviewPath =
         !inherited && keptOverviewLinks && !routerOpts.replace
           ? currentThreadOverviewPath(route, roomId)

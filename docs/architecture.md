@@ -268,8 +268,11 @@ Outside `src/` and `e2e/`:
 Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-environment jsdom`.
 
 The URL names the main conversation.
-`useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
-Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
+`useSecondThread` keeps one account-local side selection across desktop rooms and thread lists, including All Threads and Space Threads.
+Only its source room and confirmed root persist across reload, and old scoped selections are ignored.
+Opening the pinned thread as the main conversation hides the duplicate without forgetting it.
+Rooms arbitrate the column with their other panels, which can temporarily hide but not forget the pin.
+The overview pages compose the same panel and drop target inside their own row.
 
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
@@ -290,7 +293,7 @@ Plugin, workflow, attachment and canvas panels share an account-scoped record in
 Until the root is known, the routed address holds the record, and on resolution it replaces the root’s record if there is one.
 Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
 Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
-Keep on side closes the timeline’s panel when returning there, and Swap closes the incoming main thread’s panel, so the requested second column can show.
+Keep on side and Swap close only the incoming conversation’s panel, so the requested second column can show.
 The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs and canvases from every conversation, and evicts room records on loss of membership.
 Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.
 A saved entry under the routed address replaces the root’s saved entry on resolution, unless only the root has an in-memory record (including `null`), in which case the routed entry is dropped.

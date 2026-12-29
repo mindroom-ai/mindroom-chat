@@ -183,7 +183,6 @@ import {
   useOpenThreadBesideShortcut,
   useSecondThread,
   useSecondThreadControl,
-  useSecondThreadOrigin,
 } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
@@ -438,14 +437,11 @@ function RoomContent() {
     if (canGiveMacAccess) setDesktopAccessModal({ roomId });
   }, [canGiveMacAccess, roomId, setDesktopAccessModal]);
 
-  const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
   const second = useSecondThread({
     mx: client,
-    scope: overviewOrigin ?? { kind: 'room', roomId },
     main,
-    preserveMainPick: entryRoomDestination,
     locationKey: entryKey,
     enabled: !mobile && !panePaused,
     retainDrafts: !panePaused,
@@ -525,32 +521,32 @@ function RoomContent() {
   const pluginActions = usePluginHeaderActions(registeredPlugins, pluginClientConfig);
   const closeCall = () => setCallOpen(false);
   const membersOverPage = useMembersOverlay() || mobile;
-  const [membersOverride, setMembersOverride] = useViewScopedState<boolean | undefined>(
+  const [membersOverride, setMembersOverride] = useViewScopedState<PanelMode | false | undefined>(
     `${routedConversation}\n${visitId ?? entryKey}`,
     () => undefined
   );
   // Incoming opens and evictions only affect this visit. An overlay always uses the shared
   // drawer state, so navigation, Skip to Content and dictation can still dismiss it.
   const setMembers = (open: boolean, mode?: PanelMode) => {
-    if (mode === 'presentation') {
-      if (!membersOverPage && !isPhoneMembersViewport()) {
-        setMembersOverride(open);
-        return;
-      }
-    } else setMembersOverride(undefined);
+    if (!membersOverPage && !isPhoneMembersViewport()) {
+      setMembersOverride(open ? (mode ?? 'local') : mode === 'presentation' ? false : undefined);
+      if (mode === 'presentation') return;
+    }
     setMembersOpen(open);
   };
   const dismissMembers = () =>
-    setMembers(false, membersOverride === true && !membersOverPage ? 'presentation' : 'local');
-  // Inherited picks take precedence only over saved Members, not a requested presentation.
+    setMembers(false, membersOverride === 'presentation' ? 'presentation' : 'local');
+  // A saved drawer yields to the pin, but an explicit opening can cover it for this visit.
   const membersShown = membersOverPage
     ? membersOpen
-    : (membersOverride ?? (membersOpen && !(overviewOrigin && kept)));
+    : membersOverride !== undefined
+      ? !!membersOverride
+      : membersOpen && !kept;
   const savedPluginPanel = useMemo<ConversationPanel | undefined>(() => {
     const choice = readRememberedPanel(ownUserId, conversation, routedConversation);
     return choice && { ...choice, kind: 'plugin' };
   }, [ownUserId, conversation, routedConversation]);
-  const pluginChoice = panel === undefined ? savedPluginPanel : panel;
+  const pluginChoice = panel === undefined && !kept ? savedPluginPanel : panel;
   const pluginPanel =
     pluginChoice?.kind === 'plugin' &&
     pluginPanels.some(
@@ -873,7 +869,7 @@ function RoomContent() {
       open: membersShown,
       close: (mode) => setMembers(false, mode),
       show: (mode) => request('members', () => setMembers(true, mode), mode),
-      yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
+      yieldsTo: ['call', 'transcript', 'thread'],
       covers: false,
       render: () => (
         <ResizableMembersPanel onClose={dismissMembers}>
@@ -887,10 +883,8 @@ function RoomContent() {
       id: 'thread',
       destination: { excluded: 'ephemeral' },
       open: !!kept,
-      // Other panels show ahead of the second thread without closing its saved pick.
-      close: (mode) => {
-        if (mode !== 'presentation') closeSecond();
-      },
+      // Arbitration may hide the pin, but only its own Close can dismiss it.
+      close: () => undefined,
       covers: false,
       render: () =>
         kept &&
@@ -904,7 +898,7 @@ function RoomContent() {
                 <SecondThreadPanel
                   room={secondRoom}
                   threadId={kept.rootId}
-                  showRoomName={!!overviewOrigin || kept.roomId !== roomId}
+                  showRoomName={kept.roomId !== roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
                   autoFocus={second.focus}
@@ -966,10 +960,8 @@ function RoomContent() {
       payload
     );
   const clearMembersForSecond = useLatestRef(() => {
-    // In an overview, the Members entry yields to the thread without saving a close.
-    if (!overviewOrigin) return;
     if (membersOverPage && membersOpen) setMembersOpen(false);
-    else if (membersOverride === true) setMembersOverride(undefined);
+    else if (membersOverride) setMembersOverride(undefined);
   });
   const requestSecond = useCallback(
     (id: string, show: () => void) =>
@@ -996,14 +988,17 @@ function RoomContent() {
   const navigateKept = () => promoteKept();
   const swapThreads = liveMain && kept ? () => promoteKept(liveMain) : undefined;
   const keepMain: RoomViewProps['onKeepThread'] =
-    liveMain && !kept
+    liveMain && !second.selected
       ? (exit, target) => {
           if (!second.canMove(liveMain)) return;
-          request('thread', () => {
+          requestSecond('thread', () => {
             if (!second.move(liveMain)) return;
-            // Another room's second column cannot show this thread, so its panel stays.
-            if (target.roomId === roomId)
-              closeConversationPanel(store, ownUserId, conversationKey(roomId, target.threadId));
+            if (target.roomId)
+              closeConversationPanel(
+                store,
+                ownUserId,
+                conversationKey(target.roomId, target.threadId)
+              );
             exit();
           });
         }
@@ -1723,7 +1718,6 @@ function RoomContent() {
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
                     hasKeptThread={!!kept}
-                    keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
                     onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
                     {...headerPanels}
