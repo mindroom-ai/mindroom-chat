@@ -69,19 +69,38 @@ final class WatchSyncTests: XCTestCase {
     }
 
     @MainActor
+    func testAutomaticReconnectRecoversQueuesWithoutRestart() async {
+        let service = Service()
+        let sync = service.makeSync()
+        await sync.setForeground(true)
+        service.queuesEnabled = false
+        await sync.syncDidRun()
+        XCTAssertTrue(service.queuesEnabled)
+        await sync.setForeground(false)
+        XCTAssertEqual(service.events, ["start", "queues", "queues", "stop", "paused"])
+    }
+
+    @MainActor
     func testCancellationReleasesDemandEvenBeforeTheBodyExits() async {
-        let body = Gate(), stop = Gate()
+        let body = Gate(), otherBody = Gate(), stop = Gate()
         let service = Service(stop: stop)
         let sync = service.makeSync()
         let consumer = Task { await sync.withTemporarySync { await body.hold() } }
         await body.entered()
+        let other = Task { await sync.withTemporarySync { await otherBody.hold() } }
+        await otherBody.entered()
         consumer.cancel()
+        await sync.syncDidRun()
+        let running = ["start", "queues", "queues", "queues"]
+        XCTAssertEqual(service.events, running)
+        otherBody.open()
         await stop.entered()
-        XCTAssertEqual(service.events, ["start", "queues", "stop"])
+        XCTAssertEqual(service.events, running + ["stop"])
         stop.open()
+        await other.value
         body.open()
         await consumer.value
-        XCTAssertEqual(service.events, ["start", "queues", "stop", "paused"])
+        XCTAssertEqual(service.events, running + ["stop", "paused"])
     }
 
     @MainActor

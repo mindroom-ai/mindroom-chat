@@ -31,6 +31,7 @@ final class MatrixSession: ObservableObject {
     private var credential: Session?
     private var handles: [TaskHandle] = []
     private var sync: WatchSync?
+    private var pairingSync: Task<Void, Never>?
     private var callIsActive = false
     private var callObserver: AnyCancellable?
     private var callRevalidation: (id: UUID, task: Task<Void, Never>)?
@@ -134,7 +135,14 @@ final class MatrixSession: ObservableObject {
                 ServerConfigStore.clear(userId: result.userId)
             }
             // The iPhone verifies the device by the key the watch names here, not by what the server lists.
-            if let deviceKey = await client?.encryption().ed25519Key() {
+            if let client, let deviceKey = await client.encryption().ed25519Key() {
+                // Sync must upload the key even if the wrist is down. Match verifyWatch's 30-second budget.
+                let deadline = ContinuousClock.now + .seconds(30)
+                pairingSync = Task { [weak self] in
+                    await self?.withTemporarySync(for: client) {
+                        try? await Task.sleep(until: deadline, clock: .continuous)
+                    }
+                }
                 log.notice("reporting the device with key \(deviceKey, privacy: .public)")
                 onSignedIn?(result.userId, result.deviceId, deviceKey)
             } else {
@@ -213,6 +221,7 @@ final class MatrixSession: ObservableObject {
         sync = nil
         syncState = .idle
         state = endState
+        finishPairingSync()
         AgentCallController.shared.stop()
         await endingSync?.shutdown()
         async let revoke: Void = endingAPI.revoke()
@@ -255,10 +264,16 @@ final class MatrixSession: ObservableObject {
         do {
             let secrets = try SecretsBundleWithUserId.fromJson(userId: userId, json: bundle)
             try await client.encryption().importSecretsBundle(secretsBundle: secrets)
+            finishPairingSync()
             log.notice("imported the secrets bundle")
         } catch {
             log.error("secrets import failed: \(String(describing: type(of: error)), privacy: .public)")
         }
+    }
+
+    private func finishPairingSync() {
+        pairingSync?.cancel()
+        pairingSync = nil
     }
 
     func withTemporarySync(for client: Client, _ work: @MainActor () async -> Void) async {
