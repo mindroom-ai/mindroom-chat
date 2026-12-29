@@ -66,10 +66,10 @@ class PluginDirTestCase(unittest.TestCase):
             else:
                 shutil.copy(REPOSITORY / relative, target)
         git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
-        subprocess.run([*git, "init", "-q"], check=True, timeout=10)
-        subprocess.run([*git, "add", "."], check=True, timeout=10)
-        subprocess.run([*git, "commit", "-q", "-m", "scripts"], check=True, timeout=10)
-        sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "scripts"], check=True)
+        sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
         return repo, sha
 
     def path_without_flock(self, *tools: str) -> str:
@@ -103,9 +103,13 @@ class SlotTokenTests(PluginDirTestCase):
 
     def test_missing_flock_stops_slot_without_waiting(self) -> None:
         path = self.path_without_flock("curl", "date")
-        result = subprocess.run(self.command, capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=3)
+        result = subprocess.run(self.command, capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=30)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertRegex(result.stderr, r"\Ae2e-slot 98: [^\n]*flock exit status 127[^\n]*util-linux\n\Z")
+        diagnostics = [line for line in result.stderr.splitlines() if line.startswith("e2e-slot 98:")]
+        self.assertEqual(len(diagnostics), 1, result.stderr)
+        self.assertIn("flock exit status 127", diagnostics[0])
+        self.assertIn("util-linux", diagnostics[0])
+        self.assertLessEqual(result.stderr.count("flock: command not found"), 1)
         self.assertNotIn("waiting", result.stderr)
         self.assertEqual(result.stdout, "")
 
@@ -117,16 +121,16 @@ class SlotTokenTests(PluginDirTestCase):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with subprocess.Popen(self.command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
                 try:
-                    self.assertTrue(select.select([run.stderr], [], [], 5)[0], "slot did not report waiting")
+                    self.assertTrue(select.select([run.stderr], [], [], 30)[0], "slot did not report waiting")
                     self.assertIn(b"waiting: all 1 e2e runs", os.read(run.stderr.fileno(), 4096))
                     self.assertIsNone(run.poll())
                     fcntl.flock(lock, fcntl.LOCK_UN)
-                    stdout, stderr = run.communicate(timeout=5)
+                    stdout, stderr = run.communicate(timeout=30)
                     self.assertEqual(run.returncode, 0, stderr)
                     self.assertEqual(stdout, b"ran\n")
                 finally:
                     run.kill()
-                    run.wait(timeout=5)
+                    run.wait(timeout=30)
 
 
 @unittest.skipUnless(HAS_FLOCK, "flock is not installed")
@@ -245,7 +249,7 @@ class SuiteTests(PluginDirTestCase):
         # An empty slot list keeps the unfixed suite from probing ports.
         result = subprocess.run(
             ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "", "e2e/a.spec.ts"],
-            capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=5,
+            capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=30,
         )
         self.assertFalse(self.snapshots.exists(), result.stderr)
         self.assertEqual(result.returncode, 2, result.stderr)

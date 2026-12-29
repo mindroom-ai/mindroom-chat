@@ -287,9 +287,10 @@ without_token() {
 }
 
 # Only status 1 means the token is held by another run.
+# Other failures end the run because retrying would never succeed.
 lock_token() {
   local status=0
-  flock "$@" "$token_fd" 2>/dev/null || status=$?
+  flock "$@" "$token_fd" || status=$?
   if [ "$status" -gt 1 ]; then
     echo "e2e-slot $slot: could not lock a run token (flock exit status $status); slot runs need flock, part of util-linux" >&2
     exit 2
