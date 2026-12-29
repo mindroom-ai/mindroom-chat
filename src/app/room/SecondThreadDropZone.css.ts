@@ -1,5 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { scaledBackdropBlur } from '../ui/styles/glassBlur';
 
 const fadeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 
@@ -34,7 +35,7 @@ export const DropArea = style({
   border: `${config.borderWidth.B600} dashed color-mix(in srgb, ${color.Primary.Main} 55%, transparent)`,
   backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 55%, transparent)`,
   color: color.Primary.OnContainer,
-  backdropFilter: 'blur(2px)',
+  ...scaledBackdropBlur('2px'),
   textAlign: 'center',
   pointerEvents: 'none',
   transition: 'background-color 150ms ease-out, border-color 150ms ease-out',

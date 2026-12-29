@@ -1994,6 +1994,7 @@
             "applyThemeToConversations",
             "conversationAppearance",
             "pageZoom",
+            "glassBlur",
             "messageLayout",
             "messageSpacing",
             "enterForNewline",
@@ -2648,6 +2649,7 @@
             "applyThemeToConversations",
             "conversationAppearance",
             "pageZoom",
+            "glassBlur",
             "messageLayout",
             "messageSpacing"
           ],
@@ -2796,6 +2798,51 @@
       "target_destination": "settings/appearance",
       "title": "Dark Theme:",
       "url": "mindroom://ui/settings/appearance?setting=darkTheme"
+    },
+    {
+      "aliases": [],
+      "auto_openable": true,
+      "availability": {
+        "platforms": [
+          "web",
+          "desktop",
+          "ios",
+          "android"
+        ],
+        "requires": []
+      },
+      "description": "",
+      "fixed_params": {
+        "setting": "glassBlur"
+      },
+      "id": "settings/appearance?setting=glassBlur",
+      "keywords": [
+        "appearance",
+        "backdrop",
+        "blur",
+        "dialogs",
+        "frosted",
+        "glass",
+        "menus",
+        "settings",
+        "translucency",
+        "transparency"
+      ],
+      "kind": "setting",
+      "params": [
+        {
+          "description": "Focus a specific setting.",
+          "enum": [
+            "glassBlur"
+          ],
+          "name": "setting",
+          "required": false
+        }
+      ],
+      "scope": "global",
+      "target_destination": "settings/appearance",
+      "title": "Glass blur",
+      "url": "mindroom://ui/settings/appearance?setting=glassBlur"
     },
     {
       "aliases": [],

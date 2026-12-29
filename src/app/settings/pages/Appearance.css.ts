@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { color, toRem } from 'folds';
+import { color, config, toRem } from 'folds';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import { corner } from '../../ui/styles/corners';
 import { glassSurface } from '../../ui/styles/Glass.css';
@@ -36,4 +36,20 @@ export const AppearanceChoice = style([
 ]);
 globalStyle(`${AppearanceChoice} > ${ButtonFace}`, {
   '@media': { '(pointer: coarse)': { inlineSize: '100%', justifyContent: 'space-between' } },
+});
+
+export const BlurControls = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) 6ch auto',
+  alignItems: 'center',
+  gap: config.space.S200,
+  inlineSize: toRem(288),
+  maxInlineSize: '100%',
+});
+
+export const BlurPercentage = style({
+  fontSize: toRem(13),
+  fontVariantNumeric: 'tabular-nums',
+  textAlign: 'end',
+  whiteSpace: 'nowrap',
 });
