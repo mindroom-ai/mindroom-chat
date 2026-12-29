@@ -77,11 +77,8 @@ export const hasThreadActivity = (
     !event.isRedacted() &&
     !isThreadLinkMarker(event) &&
     !isSilentScheduledEvent(event, room);
-  const uncoveredSyncedFinish = (
-    parent: Partial<IEvent>,
-    copies: readonly (MatrixEvent | null | undefined)[]
-  ) => {
-    const finish = getSyncedWireFinish(room, parent, copies);
+  const uncoveredSyncedFinish = (parent: Partial<IEvent>) => {
+    const finish = getSyncedWireFinish(room, parent);
     const id = finish?.getId();
     return (
       !!finish &&
@@ -97,7 +94,7 @@ export const hasThreadActivity = (
       if (follows(event.event)) return true;
       const finish = getFinishingEdit(event, thread);
       if (finish && confirmed(finish) && follows(finish.event, event.getId())) return true;
-      return uncoveredSyncedFinish(event.event, [event]);
+      return uncoveredSyncedFinish(event.event);
     }
     return (
       event.threadRootId === thread.id &&
@@ -151,7 +148,7 @@ export const hasThreadActivity = (
       )
     )
       return false;
-    if (follows(raw) || (allowSyncedFinish && uncoveredSyncedFinish(raw, copies))) return true;
+    if (follows(raw) || (allowSyncedFinish && uncoveredSyncedFinish(raw))) return true;
     const edit = getSameSenderBundledEdit(raw);
     if (!edit || !isOpaque(edit, 'm.replace', id) || !follows(edit, id)) return false;
     const copy =

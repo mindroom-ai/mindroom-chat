@@ -272,9 +272,10 @@ describe('ClientRoot when an account cannot start', () => {
 
       if (screen === 'connection error') {
         await act(async () => probe.reject(new Error('Offline')));
+        expect(startClient).toHaveBeenCalledOnce();
         await clickButton('Clear Cache and Reload');
         await clickButton('Clearing...');
-        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith();
+        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(mx);
         await clickButton('Continue');
       } else {
         await startSplashCleanup();
@@ -309,6 +310,20 @@ describe('ClientRoot when an account cannot start', () => {
       expect(actionsDisabled()).toEqual([false, false, false]);
     }
   );
+
+  it('clears the cache from ConnectionError before the client opens', async () => {
+    const opening = deferred<ReturnType<typeof createClient>>();
+    vi.mocked(initClient).mockReturnValueOnce(opening.promise);
+    vi.mocked(specVersions).mockRejectedValueOnce(new Error('Offline'));
+    vi.mocked(clearAllCacheAndReload).mockResolvedValueOnce(undefined);
+    await mount();
+
+    await clickButton('Clear Cache and Reload');
+
+    expect(startClient).not.toHaveBeenCalled();
+    expect(clearAllCacheAndReload).toHaveBeenCalledOnce();
+    expect(vi.mocked(clearAllCacheAndReload).mock.calls[0]?.[0]).toBeUndefined();
+  });
 
   it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {
     const showPage = hidePage();

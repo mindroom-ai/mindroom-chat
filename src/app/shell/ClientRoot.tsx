@@ -156,7 +156,6 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
       }),
     logout: mx && (() => run('logout', () => logoutClient(mx))),
     clearCache: () => run('clear-cache', () => clearAllCacheAndReload(mx)),
-    clearConnectionCache: () => run('clear-cache', clearAllCacheAndReload),
     removeAccount: () => run('remove-account', () => removeSessionAndReload(session, mx)),
     signInAgain: (loginHref: string) =>
       run('sign-in-again', () => logoutSessionWithoutStores(session, loginHref)),
@@ -676,7 +675,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
         cacheRecovery={{
           busy: recovery.busy,
           clearing: recovery.clearing,
-          clearCache: recovery.clearConnectionCache,
+          clearCache: recovery.clearCache,
         }}
       >
         {mx && shellEngine && shellReady ? (

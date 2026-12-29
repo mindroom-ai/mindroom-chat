@@ -665,7 +665,7 @@ describe('useBindRoomToUnreadAtom', () => {
     ['opaque retained finish behind approval', '$approval', 5],
     ['opaque parent retained finish behind approval', '$approval', 5],
     ['redacted opaque retained finish behind approval', '$approval', 3],
-    ['resumed opaque retained finish behind approval', '$approval', 3],
+    ['resumed opaque retained finish behind approval', '$approval', 5],
     ['wrong-room opaque retained finish behind approval', '$approval', 3],
     ['redacted retained finish behind approval', '$approval', 3],
     ['missing thread', '$shown', 5],

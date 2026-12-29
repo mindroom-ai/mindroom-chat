@@ -233,35 +233,27 @@ export const getFinishingEdit = (
   }, undefined);
 };
 
-/** A separately synced wire finish for a validated parent, even if it has no mapped copy. */
+/**
+ * Unread evidence from sync, not the reply's displayed revision.
+ * A later checkpoint can replace the text without retracting the server notification.
+ */
 export const getSyncedWireFinish = (
   room: Room,
-  { event_id: id, sender }: Partial<Pick<IEvent, 'event_id' | 'sender'>>,
-  copies: readonly (MatrixEvent | null | undefined)[]
+  { event_id: id, sender }: Partial<Pick<IEvent, 'event_id' | 'sender'>>
 ): MatrixEvent | undefined => {
   if (!id || room.client !== client) return undefined;
-  const valid = (edit: MatrixEvent) =>
-    (!edit.status || edit.status === EventStatus.SENT) &&
-    edit.getRoomId() === room.roomId &&
-    edit.getSender() === sender &&
-    replacementTarget(edit) === id &&
-    !isRedactedBundledEdit(edit);
   const finish = finishingEdits.get(id);
   if (
-    !finish?.isEncrypted() ||
-    !valid(finish) ||
-    readOwnReplyPhase(finish.getWireContent()) !== 'ended'
+    finish?.isEncrypted() &&
+    (!finish.status || finish.status === EventStatus.SENT) &&
+    finish.getRoomId() === room.roomId &&
+    finish.getSender() === sender &&
+    replacementTarget(finish) === id &&
+    !isRedactedBundledEdit(finish) &&
+    readOwnReplyPhase(finish.getWireContent()) === 'ended'
   )
-    return undefined;
-
-  // A newer lifecycle revision supersedes the finish; an ordinary correction does not.
-  const applied = copies.map((copy) => (copy?.getId() === id ? copy.replacingEvent() : undefined));
-  for (const edit of [getSyncedEdit(id, room.client), ...applied]) {
-    if (!edit || !valid(edit) || !isEventOrderedAfter(edit, finish)) continue;
-    const phase = readOwnReplyPhase(isReadable(edit) ? edit.getContent() : edit.getWireContent());
-    if (phase === 'live' || phase === 'paused' || isFinishingEdit(edit)) return undefined;
-  }
-  return finish;
+    return finish;
+  return undefined;
 };
 
 /** Phase of the latest known revision, falling back to any shown or remembered finish. */
