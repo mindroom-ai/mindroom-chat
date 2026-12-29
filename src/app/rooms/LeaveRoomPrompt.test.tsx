@@ -13,6 +13,7 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LeaveRoomPrompt } from './LeaveRoomPrompt';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from './ForgetRoomNotice';
 import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
@@ -365,20 +366,23 @@ describe('LeaveRoomPrompt', () => {
       ],
       { initialEntries: [path] }
     );
+    const queryClient = new QueryClient();
     await act(async () =>
       root.render(
-        <Provider store={store}>
-          <ClientStartupProvider hasCompletedInitialSync>
-            <ScreenSizeProvider value={ScreenSize.Mobile}>
-              <NavToActivePathProvider value={remembered}>
-                <RouterProvider router={router} />
-              </NavToActivePathProvider>
-            </ScreenSizeProvider>
-          </ClientStartupProvider>
-        </Provider>
+        <QueryClientProvider client={queryClient}>
+          <Provider store={store}>
+            <ClientStartupProvider hasCompletedInitialSync>
+              <ScreenSizeProvider value={ScreenSize.Mobile}>
+                <NavToActivePathProvider value={remembered}>
+                  <RouterProvider router={router} />
+                </NavToActivePathProvider>
+              </ScreenSizeProvider>
+            </ClientStartupProvider>
+          </Provider>
+        </QueryClientProvider>
       )
     );
-    expect(screen.getByText(`Viewing ${child}`, { exact: false })).toBeTruthy();
+    expect(await screen.findByText(`Viewing ${child}`, { exact: false })).toBeTruthy();
     expect(router.state.location.pathname).toBe(path);
     expect(store.get(remembered).get(navId)?.pathname).toBe(path);
     fireEvent.click(screen.getByRole('button', { name: 'Other row' }));

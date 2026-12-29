@@ -1,17 +1,21 @@
 import React from 'react';
 import { EventEmitter } from 'node:events';
 import { MemoryRouter } from 'react-router-dom';
-import { JoinRule, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
+import { JoinRule, RoomEvent, type MatrixClient, type RoomSummary } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
+import type { RoomSummaryState } from '../RoomSummaryLoader';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
+type MockSummaryState =
+  | Exclude<RoomSummaryState, { status: AsyncStatus.Success }>
+  | { status: AsyncStatus.Success; data: Partial<RoomSummary> & Pick<RoomSummary, 'room_id'> };
+
 const summaryLoaderMock = vi.hoisted(() => ({
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
-  state: undefined as unknown,
+  state: undefined as MockSummaryState | undefined,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   props: undefined as unknown,
   retry: vi.fn(),
@@ -66,7 +70,12 @@ vi.mock('../RoomSummaryLoader', () => ({
     children,
     ...props
   }: {
-    children: (state: unknown, retry: () => void, viaServers?: string[]) => React.ReactNode;
+    children: (
+      state: MockSummaryState | undefined,
+      retry: () => void,
+      viaServers?: string[],
+      directoryId?: string
+    ) => React.ReactNode;
     roomIdOrAlias: string;
     viaServers?: string[];
   }) => {
@@ -74,7 +83,10 @@ vi.mock('../RoomSummaryLoader', () => ({
     return children(
       summaryLoaderMock.state,
       summaryLoaderMock.retry,
-      summaryLoaderMock.resolvedViaServers
+      summaryLoaderMock.resolvedViaServers,
+      summaryLoaderMock.state?.status === AsyncStatus.Success
+        ? summaryLoaderMock.state.data.room_id
+        : undefined
     );
   },
 }));

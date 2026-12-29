@@ -145,7 +145,6 @@ export function RoomRoute({
       <JoinBeforeNavigate
         key={roomIdOrAlias}
         roomIdOrAlias={roomIdOrAlias}
-        resolvedRoomId={serverRoomId}
         viaServers={viaServers}
       />
     );

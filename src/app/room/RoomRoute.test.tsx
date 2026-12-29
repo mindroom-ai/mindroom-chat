@@ -1,5 +1,6 @@
 import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -59,49 +60,52 @@ const routeTree = (
   mx: MatrixClient,
   path: string,
   synced: boolean,
-  store: ReturnType<typeof createStore>
+  store: ReturnType<typeof createStore>,
+  queryClient: QueryClient
 ) => (
-  <JotaiProvider store={store}>
-    <MatrixClientProvider value={mx}>
-      <ClientStartupProvider hasCompletedInitialSync={synced}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route
-              path={HOME_ROOM_PATH}
-              element={
-                <>
-                  <RoomLinkLanding />
-                  <RoomRoute>
+  <QueryClientProvider client={queryClient}>
+    <JotaiProvider store={store}>
+      <MatrixClientProvider value={mx}>
+        <ClientStartupProvider hasCompletedInitialSync={synced}>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route
+                path={HOME_ROOM_PATH}
+                element={
+                  <>
+                    <RoomLinkLanding />
+                    <RoomRoute>
+                      <ShownRoom />
+                    </RoomRoute>
+                  </>
+                }
+              />
+              <Route path={DIRECT_ROOM_PATH} element={<RoomLinkLanding />} />
+              <Route
+                path={ROOM_LINK_PATH}
+                element={
+                  <RoomRoute redirectToCanonical>
                     <ShownRoom />
                   </RoomRoute>
-                </>
-              }
-            />
-            <Route path={DIRECT_ROOM_PATH} element={<RoomLinkLanding />} />
-            <Route
-              path={ROOM_LINK_PATH}
-              element={
-                <RoomRoute redirectToCanonical>
-                  <ShownRoom />
-                </RoomRoute>
-              }
-            />
-            <Route path={SPACE_PATH} element={<SpaceLanding />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientStartupProvider>
-    </MatrixClientProvider>
-  </JotaiProvider>
+                }
+              />
+              <Route path={SPACE_PATH} element={<SpaceLanding />} />
+            </Routes>
+          </MemoryRouter>
+        </ClientStartupProvider>
+      </MatrixClientProvider>
+    </JotaiProvider>
+  </QueryClientProvider>
 );
 
 const renderRoute = (
   mx: MatrixClient,
   path: string,
-  { synced = true, store = createStore() } = {}
+  { synced = true, store = createStore(), queryClient = new QueryClient() } = {}
 ): ReactTestRenderer => {
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(routeTree(mx, path, synced, store));
+    renderer = create(routeTree(mx, path, synced, store, queryClient));
   });
   return renderer;
 };
@@ -160,6 +164,7 @@ describe('RoomRoute', () => {
 
     await act(async () => {
       resolveAlias({ room_id: ROOM_ID });
+      await vi.waitFor(() => expect(shownRoom(renderer)).toBe(ROOM_ID));
     });
     expect(shownRoom(renderer)).toBe(ROOM_ID);
     // The destination Room (stubbed here) would take it; alias resolution must not drop it.
@@ -255,10 +260,11 @@ describe('/room links', () => {
     const mx = makeClient(rooms);
     const store = createStore();
     const path = `/room/${ROOM_ID}`;
-    const renderer = renderRoute(mx, path, { synced: false, store });
+    const queryClient = new QueryClient();
+    const renderer = renderRoute(mx, path, { synced: false, store, queryClient });
     expect(joinOffers(renderer)).toEqual([]);
 
-    act(() => renderer.update(routeTree(mx, path, true, store)));
+    act(() => renderer.update(routeTree(mx, path, true, store, queryClient)));
     expect(joinOffers(renderer)).toEqual([ROOM_ID]);
 
     act(() => {

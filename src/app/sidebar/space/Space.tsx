@@ -112,7 +112,6 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       <JoinBeforeNavigate
         key={spaceIdOrAlias}
         roomIdOrAlias={spaceIdOrAlias}
-        resolvedRoomId={serverRoomId}
         viaServers={viaServers}
       />
     );

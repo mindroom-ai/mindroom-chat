@@ -1,4 +1,5 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -60,31 +61,34 @@ const renderRoute = (
   path: string,
   { synced = true, store = createStore() } = {}
 ): ReactTestRenderer => {
+  const queryClient = new QueryClient();
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
-      <JotaiProvider store={store}>
-        <MatrixClientProvider value={mx}>
-          <ClientStartupProvider hasCompletedInitialSync={synced}>
-            <MemoryRouter initialEntries={[path]}>
-              <Routes>
-                <Route path={HOME_PATH} element={<Landed />} />
-                <Route path={HOME_ROOM_PATH} element={<Landed />} />
-                <Route
-                  path={SPACE_PATH}
-                  element={
-                    <SpaceRouteProvider>
-                      <ShownSpace />
-                    </SpaceRouteProvider>
-                  }
-                >
-                  <Route path={SPACE_ROOM_PATH} element={null} />
-                </Route>
-              </Routes>
-            </MemoryRouter>
-          </ClientStartupProvider>
-        </MatrixClientProvider>
-      </JotaiProvider>
+      <QueryClientProvider client={queryClient}>
+        <JotaiProvider store={store}>
+          <MatrixClientProvider value={mx}>
+            <ClientStartupProvider hasCompletedInitialSync={synced}>
+              <MemoryRouter initialEntries={[path]}>
+                <Routes>
+                  <Route path={HOME_PATH} element={<Landed />} />
+                  <Route path={HOME_ROOM_PATH} element={<Landed />} />
+                  <Route
+                    path={SPACE_PATH}
+                    element={
+                      <SpaceRouteProvider>
+                        <ShownSpace />
+                      </SpaceRouteProvider>
+                    }
+                  >
+                    <Route path={SPACE_ROOM_PATH} element={null} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </ClientStartupProvider>
+          </MatrixClientProvider>
+        </JotaiProvider>
+      </QueryClientProvider>
     );
   });
   return renderer;
@@ -126,6 +130,7 @@ describe('SpaceRouteProvider', () => {
 
     await act(async () => {
       resolveAlias({ room_id: SPACE_ID });
+      await vi.waitFor(() => expect(shownSpace(renderer)).toBe(SPACE_ID));
     });
     expect(shownSpace(renderer)).toBe(SPACE_ID);
   });

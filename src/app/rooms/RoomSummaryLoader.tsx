@@ -1,5 +1,5 @@
 import { ReactNode, useCallback } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import {
   HTTPError,
   MatrixError,
@@ -9,6 +9,7 @@ import {
   type RoomSummary,
 } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useRoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { AsyncState, AsyncStatus } from '../lib/hooks/useAsyncCallback';
 import { type LocalRoomSummary, useLocalRoomSummary } from './useLocalRoomSummary';
 import { isRoomAlias } from '../matrix/matrix';
@@ -29,10 +30,6 @@ type RoomSummaryLoaderProps = {
     roomId?: string
   ) => ReactNode;
 };
-
-const aliasQueryKey = (alias: string | undefined) => ['room-alias', alias] as const;
-
-const resolveAlias = (mx: MatrixClient, alias: string) => () => mx.getRoomIdForAlias(alias);
 
 const MSC3266_PREFIX = '/_matrix/client/unstable/im.nheko.summary';
 
@@ -94,52 +91,31 @@ const fetchRoomSummary = async (
  */
 export function RoomSummaryLoader({ roomIdOrAlias, viaServers, children }: RoomSummaryLoaderProps) {
   const mx = useMatrixClient();
-  const queryClient = useQueryClient();
   const alias = isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined;
-
-  // Reads the alias resolution the summary request stores; it never fetches on its own.
-  const { data: resolvedAlias } = useQuery({
-    queryKey: aliasQueryKey(alias),
-    queryFn: resolveAlias(mx, alias ?? ''),
-    enabled: false,
-    staleTime: Infinity,
-  });
-
-  // The caller's servers, else for a room ID the ones the directory gave when an alias resolved
-  // to it. An alias brings its own with the summary request.
+  const directory = useRoomAliasDirectory(alias);
+  const roomId = alias ? directory.data?.answer?.room_id : roomIdOrAlias;
   const given = viaServers && viaServers.length > 0 ? viaServers : undefined;
-  const known = given ?? (alias ? undefined : getDirectoryViaServers(mx, roomIdOrAlias));
+  const servers =
+    given ?? (alias ? directory.data?.answer?.servers : getDirectoryViaServers(mx, roomIdOrAlias));
 
   const summaryQuery = useQuery({
-    queryKey: ['room-summary', roomIdOrAlias, known],
+    queryKey: ['room-summary', roomId, servers],
     // A failed summary is a result the card shows (with its own retry), not a request to repeat.
     retry: false,
-    queryFn: async () => {
-      let roomId = roomIdOrAlias;
-      let servers = known;
-      if (alias) {
-        const resolved = await queryClient.fetchQuery({
-          queryKey: aliasQueryKey(alias),
-          queryFn: resolveAlias(mx, alias),
-          staleTime: Infinity,
-        });
-        roomId = resolved.room_id;
-        servers ??= resolved.servers;
-      }
-      return fetchRoomSummary(mx, roomId, servers);
-    },
+    queryFn: roomId ? () => fetchRoomSummary(mx, roomId, servers) : skipToken,
   });
 
-  const roomId = alias ? resolvedAlias?.room_id : roomIdOrAlias;
-  const servers = known ?? resolvedAlias?.servers;
-
-  const { refetch } = summaryQuery;
+  const { refetch: refetchDirectory } = directory;
+  const { refetch: refetchSummary } = summaryQuery;
   const retry = useCallback(() => {
-    void refetch();
-  }, [refetch]);
+    if (alias && !roomId) void refetchDirectory({ cancelRefetch: false });
+    else void refetchSummary();
+  }, [alias, roomId, refetchDirectory, refetchSummary]);
 
   let state: RoomSummaryState;
-  if (summaryQuery.isError) {
+  if (directory.data && 'error' in directory.data) {
+    state = { status: AsyncStatus.Error, error: directory.data.error };
+  } else if (summaryQuery.isError) {
     state = { status: AsyncStatus.Error, error: summaryQuery.error };
   } else if (summaryQuery.isSuccess) {
     state = { status: AsyncStatus.Success, data: summaryQuery.data };

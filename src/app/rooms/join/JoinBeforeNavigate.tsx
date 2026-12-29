@@ -44,8 +44,6 @@ import { revealDirectionControls } from '../../ui/directional';
 
 type JoinBeforeNavigateProps = {
   roomIdOrAlias: string;
-  /** A room ID already resolved by the route on the server, not a cached alias claim. */
-  resolvedRoomId?: string;
   viaServers?: string[];
 };
 
@@ -632,16 +630,14 @@ function JoinPage({ state, retry, roomId, summary, roomIdOrAlias, viaServers }: 
  * server's summary arrives.
  */
 export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
-  const { roomIdOrAlias, resolvedRoomId, viaServers } = props;
+  const { roomIdOrAlias, viaServers } = props;
 
   return (
     <RoomSummaryLoader roomIdOrAlias={roomIdOrAlias} viaServers={viaServers}>
       {(state, retry, resolvedViaServers, directoryId) => {
         const summary =
           state.status === AsyncStatus.Success ? (state.data as SummaryData) : undefined;
-        const roomId =
-          (isRoomId(roomIdOrAlias) ? roomIdOrAlias : (directoryId ?? resolvedRoomId)) ??
-          summary?.room_id;
+        const roomId = isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId;
         return (
           <JoinPage
             key={roomId}
