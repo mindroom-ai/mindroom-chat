@@ -18,7 +18,8 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { closeClient, onClientClose } from './closeClient';
 import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
@@ -34,7 +35,7 @@ import {
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
 import * as recoveryModule from './threadMentionRecovery';
-import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
+import { getRetainedThreadSummaryReply, keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
@@ -990,6 +991,101 @@ describe('unread counts of an encrypted room', () => {
     await f.deliver([], [readMain('$msg-25', 200)]);
     expect(f.totalCount()).toBe(0);
   });
+
+  it.each([
+    { order: 'reply then finish' },
+    { order: 'finish then reply', finishFirst: true },
+    { order: 'reply then decrypted finish', decryptFinish: true },
+    { order: 'newer decrypted resume', resume: true },
+  ])(
+    'checks separately synced activity for a listing-only parent ($order)',
+    async ({ finishFirst, decryptFinish, resume }) => {
+      const f = await fixture(true);
+      const support = Thread.hasServerSideSupport;
+      Thread.hasServerSideSupport = FeatureSupport.Stable;
+      onTestFinished(() => {
+        Thread.hasServerSideSupport = support;
+      });
+      onTestFinished(keepUnopenedThreadEditsShown(f.mx));
+      const root = encrypted(ROOT, ME, 2);
+      const parent = encrypted('$listed-pending', AGENT, 20, inThread);
+      parent.content['io.mindroom.stream_status'] = 'pending';
+      const reply = encrypted('$shown-ordinary', AGENT, 30, inThread);
+      const replacesParent = { rel_type: 'm.replace', event_id: parent.event_id };
+      const finish = encrypted('$listed-finish', AGENT, 40, replacesParent);
+      finish.content['io.mindroom.stream_status'] = 'completed';
+      const listed = {
+        ...root,
+        unsigned: { 'm.relations': { 'm.thread': { count: 2, latest_event: parent } } },
+      };
+      await f.deliver([root]);
+      const room = f.room();
+      room.processListedThreadRoots([f.mx.getEventMapper()(listed)], true, [listed]);
+      const thread = room.getThread(ROOT)!;
+      await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(parent.event_id));
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe(parent.event_id);
+      f.serverHolds([parent]);
+      const fetchParent = vi.spyOn(f.mx, 'fetchRoomEvent');
+      onTestFinished(() => fetchParent.mockRestore());
+      for (const event of finishFirst ? [finish, reply] : [reply, finish]) {
+        await f.deliver([event], [], { state: false, counts: { room: 0, threads: { [ROOT]: 2 } } });
+        if (event === reply) {
+          await f.decrypt(f.find(reply.event_id), regularReply);
+          await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(reply.event_id));
+          expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe(reply.event_id);
+        }
+      }
+      if (!finishFirst) expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
+      expect(thread.serverThreadSummary?.latest_event?.event_id).toBe(parent.event_id);
+      expect(thread.findEventById(parent.event_id)).toBeUndefined();
+      expect(thread.findEventById(finish.event_id)).toBeUndefined();
+      expect(thread.replayEvents).toContain(f.find(finish.event_id));
+      expect(getFinishingEdit(new MatrixEvent(parent))).toBe(f.find(finish.event_id));
+      if (decryptFinish) {
+        await f.decrypt(f.find(finish.event_id), finishedContent(parent.event_id));
+        expect(f.find(finish.event_id).getClearContent()).not.toBeNull();
+        expect(thread.findEventById(finish.event_id)).toBeUndefined();
+      }
+      if (resume) {
+        const resumed = encrypted('$listed-resume', AGENT, 50, replacesParent);
+        await f.deliver([resumed], [], {
+          state: false,
+          counts: { room: 0, threads: { [ROOT]: 2 } },
+        });
+        await f.decrypt(f.find(resumed.event_id), {
+          ...editContent('streaming'),
+          'm.relates_to': replacesParent,
+        });
+        expect(thread.findEventById(resumed.event_id)).toBeUndefined();
+      }
+      thread.liveTimeline.setPaginationToken(null, Direction.Backward);
+      room.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+      const post = deferred<Response>();
+      f.receipt.mockReturnValue(post.promise);
+      const send = vi.spyOn(f.mx.http, 'authedRequest');
+      const read = markShownThreadRepliesAsRead(f.mx, ROOM, [f.find(reply.event_id)], false);
+      try {
+        await vi.waitFor(() =>
+          expect(send).toHaveBeenCalledWith(
+            'POST',
+            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/${encodeURIComponent(reply.event_id)}`,
+            undefined,
+            { thread_id: ROOT }
+          )
+        );
+        await settle();
+        expect(f.threadCount()).toBe(resume ? 0 : 2);
+      } finally {
+        post.resolve(json({}));
+        await read;
+        send.mockRestore();
+      }
+      expect(f.receipt).toHaveBeenCalledOnce();
+      await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 1 } } });
+      expect(f.threadCount()).toBe(resume ? 0 : 1);
+    }
+  );
 
   it.each([
     { kind: 'later reply', partial: true },

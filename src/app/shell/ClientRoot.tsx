@@ -179,30 +179,28 @@ function StartupRecoveryMenu({ recovery }: RecoveryProps) {
 
   const hideMenu = () => setMenuAnchor(undefined);
   const { busy } = recovery;
+  const anchor = busy ? undefined : menuAnchor;
+  const select = (action: () => void) => () => {
+    hideMenu();
+    action();
+  };
 
   const recoveryItems = (
     <Menu>
       <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
         {recovery.logout && (
-          <MenuItem size="300" radii="300" disabled={busy} onClick={recovery.logout}>
+          <MenuItem size="300" radii="300" onClick={select(recovery.logout)}>
             <Text size="T300">{t('sharedUi.clientRoot.logout')}</Text>
           </MenuItem>
         )}
-        <MenuItem
-          size="300"
-          radii="300"
-          disabled={busy}
-          after={recovery.clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
-          onClick={recovery.clearCache}
-        >
+        <MenuItem size="300" radii="300" onClick={select(recovery.clearCache)}>
           <Text size="T300">{recovery.clearCacheLabel}</Text>
         </MenuItem>
         <MenuItem
           size="300"
           radii="300"
           variant="Critical"
-          disabled={busy}
-          onClick={recovery.removeAccount}
+          onClick={select(recovery.removeAccount)}
         >
           <Text size="T300">{t('sharedUi.clientRoot.removeAccount')}</Text>
         </MenuItem>
@@ -225,18 +223,19 @@ function StartupRecoveryMenu({ recovery }: RecoveryProps) {
         insetBlockStart: `calc(${config.space.S400} + var(--app-inset-top, env(safe-area-inset-top, 0px)))`,
       }}
     >
-      <PopOut anchor={menuAnchor} align="End" position="Bottom" offset={4} content={recoveryMenu}>
+      <PopOut anchor={anchor} align="End" position="Bottom" offset={4} content={recoveryMenu}>
         <IconButton
           aria-label={t('sharedUi.clientRoot.startupRecoveryOptions')}
           aria-haspopup="menu"
-          aria-expanded={menuAnchor !== undefined}
+          aria-expanded={anchor !== undefined}
+          disabled={busy}
           variant="Secondary"
           fill="None"
           size="300"
           radii="300"
-          onClick={(event: React.MouseEvent<HTMLButtonElement>) =>
-            setMenuAnchor(event.currentTarget.getBoundingClientRect())
-          }
+          onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+            if (!busy) setMenuAnchor(event.currentTarget.getBoundingClientRect());
+          }}
         >
           <Icon src={Icons.VerticalDots} size="200" />
         </IconButton>

@@ -245,7 +245,7 @@ describe('ClientRoot when an account cannot start', () => {
     async (screen) => {
       const mx = createClient({ baseUrl: SESSION.baseUrl });
       const startup = deferred<void>();
-      const cleanup = deferred<void>();
+      let cleanup = deferred<void>();
       vi.mocked(initClient).mockResolvedValueOnce(mx);
       vi.mocked(startClient).mockReturnValueOnce(startup.promise);
       vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
@@ -253,23 +253,45 @@ describe('ClientRoot when an account cannot start', () => {
       if (screen === 'connection error') vi.mocked(specVersions).mockReturnValueOnce(probe.promise);
       await mount();
 
-      if (screen === 'connection error') {
-        await act(async () => probe.reject(new Error('Offline')));
-        await clickButton('Clear Cache and Reload');
-        await clickButton('Clearing...');
-        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith();
-      } else {
-        const menu = renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
-        await act(async () =>
-          menu.props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
+      const menuButton = () =>
+        renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
+      // A native button uses the same click handler for pointer and Enter/Space activation.
+      const activateMenu = async () =>
+        act(async () =>
+          menuButton().props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
         );
+      const startSplashCleanup = async () => {
+        await activateMenu();
+        expect(menuButton().props['aria-expanded']).toBe(true);
         const clearCache = renderer!.root
           .findAllByType('div')
           .find((item) => item.props.onClick && textOf(item) === 'Clear Cache and Reload');
         if (!clearCache) throw new Error('Clear Cache and Reload was not shown');
         await act(async () => clearCache.props.onClick());
-        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(mx);
+      };
+
+      if (screen === 'connection error') {
+        await act(async () => probe.reject(new Error('Offline')));
+        await clickButton('Clear Cache and Reload');
+        await clickButton('Clearing...');
+        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith();
+        await clickButton('Continue');
+      } else {
+        await startSplashCleanup();
+        expect(menuButton().props['aria-expanded']).toBe(false);
+        await act(async () => cleanup.reject(new Error('First cleanup failed')));
+        expect(menuButton().props.disabled).toBe(false);
+        expect(menuButton().props['aria-expanded']).toBe(false);
+        cleanup = deferred<void>();
+        vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
+        await startSplashCleanup();
+        expect(clearAllCacheAndReload).toHaveBeenNthCalledWith(1, mx);
+        expect(clearAllCacheAndReload).toHaveBeenNthCalledWith(2, mx);
       }
+      expect(menuButton().props.disabled).toBe(true);
+      // Even a direct activation cannot mount a menu with no tabbable actions.
+      await activateMenu();
+      expect(menuButton().props['aria-expanded']).toBe(false);
 
       await act(async () =>
         startup.reject(new TypeError('Failed to fetch dynamically imported module'))

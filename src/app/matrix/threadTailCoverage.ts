@@ -77,15 +77,18 @@ export const hasThreadActivity = (
     !event.isRedacted() &&
     !isThreadLinkMarker(event) &&
     !isSilentScheduledEvent(event, room);
-  const syncedFinishCovers = (parent: MatrixEvent) => {
-    const finish = getSyncedWireFinish(room, parent);
+  const uncoveredSyncedFinish = (
+    parent: Partial<IEvent>,
+    copies: readonly (MatrixEvent | null | undefined)[]
+  ) => {
+    const finish = getSyncedWireFinish(room, parent, copies);
     const id = finish?.getId();
     return (
       !!finish &&
       !!id &&
       !isKnownRedactedEventId(room, id) &&
       confirmed(finish) &&
-      follows(finish.event, parent.getId())
+      follows(finish.event, parent.event_id)
     );
   };
   const placedActivity = (event: MatrixEvent) => {
@@ -94,7 +97,7 @@ export const hasThreadActivity = (
       if (follows(event.event)) return true;
       const finish = getFinishingEdit(event, thread);
       if (finish && confirmed(finish) && follows(finish.event, event.getId())) return true;
-      return syncedFinishCovers(event);
+      return uncoveredSyncedFinish(event.event, [event]);
     }
     return (
       event.threadRootId === thread.id &&
@@ -135,7 +138,7 @@ export const hasThreadActivity = (
     copy.getSender() === raw.sender &&
     copy.getTs() === raw.origin_server_ts &&
     isOpaque(copy.event, relation, parent);
-  const opaqueTail = (raw: Partial<IEvent> | undefined, sdkReply?: MatrixEvent) => {
+  const opaqueTail = (raw: Partial<IEvent> | undefined, allowSyncedFinish = false) => {
     if (!raw || !isOpaque(raw, 'm.thread', thread.id)) return false;
     const id = raw.event_id;
     const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
@@ -148,7 +151,7 @@ export const hasThreadActivity = (
       )
     )
       return false;
-    if (follows(raw) || (sdkReply && syncedFinishCovers(sdkReply))) return true;
+    if (follows(raw) || (allowSyncedFinish && uncoveredSyncedFinish(raw, copies))) return true;
     const edit = getSameSenderBundledEdit(raw);
     if (!edit || !isOpaque(edit, 'm.replace', id) || !follows(edit, id)) return false;
     const copy =
@@ -168,13 +171,13 @@ export const hasThreadActivity = (
   const summaryActivity = (reply: MatrixEvent | null | undefined) =>
     !!reply &&
     (isUndecrypted(reply)
-      ? reply.getRoomId() === room.roomId && confirmed(reply) && opaqueTail(reply.event, reply)
+      ? reply.getRoomId() === room.roomId && confirmed(reply) && opaqueTail(reply.event, true)
       : placedActivity(reply));
   // Only a standard listing or an SDK-accepted reply can vouch for an opaque tail. A raw
   // merged unsigned entry or extension alone cannot do so.
   const rootLatest = isRecord(root) && isRecord(root.latest_event) ? root.latest_event : undefined;
   if (
-    opaqueTail(listing?.latest_event) ||
+    opaqueTail(listing?.latest_event, true) ||
     (summary &&
       rootLatest &&
       agrees(summary, rootLatest, 'm.thread', thread.id) &&

@@ -3,6 +3,7 @@ import {
   EventStatus,
   MatrixEventEvent,
   RelationType,
+  type IEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -232,14 +233,17 @@ export const getFinishingEdit = (
   }, undefined);
 };
 
-/** A separately synced wire finish can affect counts before or after it decrypts. */
-export const getSyncedWireFinish = (room: Room, reply: MatrixEvent): MatrixEvent | undefined => {
-  const id = reply.getId();
+/** A separately synced wire finish for a validated parent, even if it has no mapped copy. */
+export const getSyncedWireFinish = (
+  room: Room,
+  { event_id: id, sender }: Partial<Pick<IEvent, 'event_id' | 'sender'>>,
+  copies: readonly (MatrixEvent | null | undefined)[]
+): MatrixEvent | undefined => {
   if (!id || room.client !== client) return undefined;
   const valid = (edit: MatrixEvent) =>
     (!edit.status || edit.status === EventStatus.SENT) &&
     edit.getRoomId() === room.roomId &&
-    edit.getSender() === reply.getSender() &&
+    edit.getSender() === sender &&
     replacementTarget(edit) === id &&
     !isRedactedBundledEdit(edit);
   const finish = finishingEdits.get(id);
@@ -251,7 +255,8 @@ export const getSyncedWireFinish = (room: Room, reply: MatrixEvent): MatrixEvent
     return undefined;
 
   // A newer lifecycle revision supersedes the finish; an ordinary correction does not.
-  for (const edit of [getSyncedEdit(id, room.client), reply.replacingEvent()]) {
+  const applied = copies.map((copy) => (copy?.getId() === id ? copy.replacingEvent() : undefined));
+  for (const edit of [getSyncedEdit(id, room.client), ...applied]) {
     if (!edit || !valid(edit) || !isEventOrderedAfter(edit, finish)) continue;
     const phase = readOwnReplyPhase(isReadable(edit) ? edit.getContent() : edit.getWireContent());
     if (phase === 'live' || phase === 'paused' || isFinishingEdit(edit)) return undefined;
