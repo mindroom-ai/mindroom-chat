@@ -170,7 +170,7 @@ test.describe('Glass blur on a narrow touch phone', () => {
     await page.locator('[data-setting-id="pageZoom"]').getByRole('button').tap();
     await page.getByRole('menuitemradio', { name: '150%', exact: true }).tap();
     await page.evaluate(() => localStorage.setItem('i18nextLng', 'de'));
-    await page.reload();
+    await page.goto('/settings/appearance');
     await expect(page.locator('html')).toHaveCSS('font-size', '24px');
 
     const row = page.locator('[data-setting-id="glassBlur"]');
