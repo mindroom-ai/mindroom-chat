@@ -71,12 +71,7 @@ main() {
     fi
   done
   for slot in "${slots[@]}"; do
-    for port in $((4300 + slot)) $((28100 + slot)); do
-      if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-        echo "e2e-suite: port $port of slot $slot is in use; stop it or pick other slots" >&2
-        exit 2
-      fi
-    done
+    bash "$repo/scripts/e2e-slot.sh" "$slot" preflight
   done
 
   # The same default as scripts/e2e-slot.sh, whatever $TMPDIR says.
@@ -166,6 +161,7 @@ main() {
 
   work() {
     local slot="$1" line server spec key started status load
+    trap stop_jobs INT TERM
     while line="$(next_spec)" && [ -n "$line" ]; do
       server="${line%%$'\t'*}"
       spec="${line#*$'\t'}"
@@ -196,18 +192,26 @@ main() {
           ;;
       esac
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
+      # Do not let Bash give the background runner an ignored SIGINT.
+      set -m
       PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
         bash "$repo/scripts/e2e-slot.sh" "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
-        "${playwright_options[@]}" >"$run/logs/$key.log" 2>&1 || status=$?
+        "${playwright_options[@]}" >"$run/logs/$key.log" 2>&1 &
+      set +m
+      wait "$!" || status=$?
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
     done
   }
 
+  # Job control prevents descendants from inheriting an ignored SIGINT.
+  trap stop_jobs INT TERM
   for slot in "${slots[@]}"; do
+    set -m
     work "$slot" &
+    set +m
   done
   wait
 
@@ -219,6 +223,15 @@ main() {
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
       printf "\n" }' "$run/results.tsv" >&2
   echo "e2e-suite: results in $run/results.tsv" >&2
+}
+
+# The suite signals its workers; a worker only signals its active slot runner, then exits.
+stop_jobs() {
+  trap '' INT TERM
+  local pid
+  for pid in $(jobs -p); do kill -TERM "$pid" 2>/dev/null || true; done
+  wait || true
+  exit 130
 }
 
 # One line, read whole before main runs, so nothing after it is read from a file edited meanwhile.

@@ -1,14 +1,18 @@
-"""Tests of plugin directories in scripts/e2e-slot.sh --preview runs and in scripts/e2e-suite.sh: each runs from a
-throwaway repository that holds the scripts, with stand-ins for Docker, curl and the build."""
+"""Exercise E2E plugin snapshots and slot ownership in throwaway repositories without Docker."""
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import signal
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from typing import Literal, overload
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -25,6 +29,7 @@ printf '%s\\n' "${MINDROOM_CLIENT_PLUGINS:-}" > "$out/plugins"
 
 # Stands in for e2e-slot.sh in the suite's repository: logs its arguments.
 FAKE_SLOT = """#!/bin/sh
+[ "$2" != preflight ] || exit 0
 printf '%s\\n' "$*" >> "$SLOT_LOG"
 """
 
@@ -50,6 +55,7 @@ class PluginDirTestCase(unittest.TestCase):
             },
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "E2E_SNAPSHOT_ROOT": str(self.snapshots),
+            "E2E_LIVE_SLOTS_DIR": str(self.tmp / "slots"),
             "E2E_MAX_CONCURRENT": "0",
         }
 
@@ -243,6 +249,190 @@ class SuiteTests(PluginDirTestCase):
     def test_without_plugin_directories_the_specs_are_given_as_named(self) -> None:
         runs = self.runs("e2e/a.spec.ts", "./e2e/a.spec.ts")
         self.assertEqual(runs, [("./e2e/a.spec.ts", True), ("e2e/a.spec.ts", True)])
+
+
+class SlotOwnershipTests(PluginDirTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        gate = (REPOSITORY / "scripts/push-gate.sh").read_text()
+        self.repo, self.sha = self.repository({
+            **dict.fromkeys(("scripts/e2e-slot.sh", "scripts/e2e-suite.sh", "scripts/push-gate.sh",
+                             "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs"), ""),
+            **dict.fromkeys(re.findall(r"^  (e2e/\S+\.spec\.ts) +#", gate, re.M), "// scripts/e2e-rtc.sh\n"),
+            "e2e/docker-compose.yaml": "services: {}\n",
+            "scripts/perf/bundle-report.mjs": "console.log('ok  initial JS');\n",
+            "scripts/with-fhs-bin.sh": 'exec "$@"\n',
+            "scripts/agent-stack/stack.py": (
+                'import os, sys\nwith open(os.environ["SERVICE_LOG"], "a") as log:\n'
+                '    print("agent", *sys.argv[1:], file=log)\n'
+            ),
+            "scripts/e2e-rtc.sh": (
+                '[ "$2" = env ] || echo "rtc $*" >> "$SERVICE_LOG"\n'
+            ),
+        })
+        (self.repo / "node_modules").mkdir()
+        self.events = self.tmp / "events"
+        self.ready = self.tmp / "ready"
+        self.stopped = self.tmp / "stopped"
+        self.slots = Path(self.env["E2E_LIVE_SLOTS_DIR"])
+        self.slots.mkdir(mode=0o700)
+        command = self.tmp / "command.py"
+        command.write_text("""import os, signal, subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, '-c', 'import signal; signal.pause()'])
+def stop(*_):
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        return
+    Path(os.environ['STOPPED']).touch()
+    sys.exit(143)
+signal.signal(signal.SIGINT, stop)
+signal.signal(signal.SIGTERM, stop)
+Path(os.environ['READY']).touch()
+try:
+    for _ in range(750):
+        if Path(os.environ['READY'] + '.finish').exists():
+            break
+        time.sleep(0.02)
+finally:
+    if child.poll() is None:
+        child.terminate()
+    child.wait()
+""")
+        self.env.update(SERVICE_LOG=str(self.events), READY=str(self.ready), STOPPED=str(self.stopped),
+                        COMMAND=str(command), PUSH_GATE_ROOT=str(self.tmp / "gate"),
+                        PUSH_GATE_KEY_FILE=str(self.tmp / "no-key-file"))
+        (self.tmp / "bin/docker").write_text("""#!/bin/sh
+for arg; do
+    case "$arg" in up|down) echo "docker $COMPOSE_PROJECT_NAME $arg" >> "$SERVICE_LOG"; break ;; esac
+done
+""")
+        (self.tmp / "bin/npx").write_text("""#!/bin/sh
+case "$*" in
+    'playwright test '* | 'vite build '*)
+        [ "${BLOCK:-}" != "$1" ] || exec python3 "$COMMAND" ;;
+esac
+[ "$1" = vite ] || exit 0
+""" + FAKE_NPX.partition("\n")[2])
+
+    @overload
+    def run_tool(self, name: str, *args: str, wait: Literal[True] = True, **env: str) -> tuple[int, str]: ...
+
+    @overload
+    def run_tool(self, name: str, *args: str, wait: Literal[False], **env: str) -> subprocess.Popen[str]: ...
+
+    def run_tool(self, name: str, *args: str, wait: bool = True, **env: str) -> tuple[int, str] | subprocess.Popen[str]:
+        process = subprocess.Popen(
+            ["bash", f"scripts/{name}.sh", *args], cwd=self.repo,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True, env={**self.env, **env},
+        )
+        self.addCleanup(self.stop_process, process)
+        return self.finish(process) if wait else process
+
+    @staticmethod
+    def stop_process(process: subprocess.Popen[str]) -> None:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+        process.communicate(timeout=20)
+
+    def finish(self, process: subprocess.Popen[str], sig: signal.Signals | None = None) -> tuple[int, str]:
+        if sig is not None:
+            process.send_signal(sig)
+        output, _ = process.communicate(timeout=20)
+        return process.returncode, output
+
+    def await_ready(self, process: subprocess.Popen[str]) -> None:
+        for _ in range(500):
+            if self.ready.exists():
+                return
+            if process.poll() is not None:
+                self.fail(self.finish(process))
+            time.sleep(0.02)
+        self.fail("stand-in command did not start")
+
+    def test_interrupted_gate_build_does_not_reset_or_stop_either_slot(self) -> None:
+        live = self.slots / "2.live.json"
+        live.write_text('{"status":"ready"}')
+        gate = self.run_tool("push-gate", ".", "--base", "HEAD", "--slot", "1-2", wait=False, BLOCK="vite")
+        self.await_ready(gate)
+        status, output = self.finish(gate, signal.SIGINT)
+        self.assertEqual(status, 130, output)
+        self.assertFalse(self.events.exists(), self.events.read_text() if self.events.exists() else "")
+        self.assertTrue(live.exists())
+        self.assertFalse((self.snapshots / "slot-1").exists())
+
+    def test_a_busy_port_blocks_fresh_startup_in_gate_and_runner(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 28101))
+            listener.listen()
+            status, output = self.run_tool("push-gate", ".", "--base", "HEAD", "--slot", "1")
+            self.assertNotEqual(status, 0, output)
+            log, = Path(self.env["PUSH_GATE_ROOT"]).glob("*/logs/e2e.log")
+            self.assertIn("port 28101", log.read_text())
+            self.assertTrue((self.snapshots / "builds" / self.sha / ".complete").is_file())
+            self.assertFalse((self.snapshots / "slot-1").exists())
+            self.assertEqual(self.run_tool("e2e-slot", "1", "--fresh", "true")[0], 2)
+            self.assertFalse(self.events.exists())
+            self.assertEqual(self.run_tool("e2e-slot", "1", "true")[0], 0)
+            self.assertFalse(self.events.exists())
+
+    def test_suite_checks_slot_zeros_actual_ports(self) -> None:
+        for port in (4200, 28008):
+            with self.subTest(port=port), socket.socket() as listener:
+                listener.bind(("127.0.0.1", port))
+                listener.listen()
+                status, output = self.run_tool("e2e-suite", "--slots", "0", "e2e/shell/smoke.live.spec.ts")
+                self.assertEqual(status, 2, output)
+                self.assertIn(f"port {port}", output)
+                self.assertFalse(self.events.exists())
+
+    def test_reassigned_slot_is_not_stopped_by_old_run(self) -> None:
+        run = self.run_tool("e2e-slot", "1", "--fresh", "python3", self.env["COMMAND"], wait=False)
+        self.await_ready(run)
+        claim = self.slots / "1.live.json"
+        with self.assertRaises(FileExistsError), claim.open("x"):
+            pass
+        other = str(self.tmp / "other")
+        for tool, args in (("e2e-slot", ("1", "--fresh", "true")),
+                           ("e2e-suite", ("--slots", "1", "e2e/shell/smoke.live.spec.ts"))):
+            status, output = self.run_tool(tool, *args, E2E_SNAPSHOT_ROOT=other)
+            self.assertEqual(status, 2, output)
+            self.assertIn("claims the slot", output)
+        claim.unlink()
+        claim.write_text('{"status":"ready"}')
+        self.ready.with_suffix(".finish").touch()
+        status, output = self.finish(run)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.events.read_text().splitlines(), ["docker mindroom-client-e2e-1 down"])
+        self.assertEqual(claim.read_text(), '{"status":"ready"}')
+
+    def test_gate_waits_for_its_interrupted_runner_without_stopping_other_slots(self) -> None:
+        live = self.slots / "2.live.json"
+        live.write_text('{"status":"ready"}')
+        gate = self.run_tool("push-gate", ".", "--base", "HEAD", "--slot", "1", wait=False, BLOCK="playwright")
+        self.await_ready(gate)
+        status, output = self.finish(gate, signal.SIGTERM)
+        self.assertEqual(status, 130, output)
+        self.assertTrue(self.stopped.exists(), "the interrupted command did not reap its child")
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "rtc 1 up", "docker mindroom-client-e2e-1 down", "docker mindroom-client-e2e-1 up",
+            "rtc 1 down", "docker mindroom-client-e2e-1 down", "agent 1 down",
+        ])
+        self.assertEqual(list(self.slots.iterdir()), [live])
+
+    def test_explicit_live_up_and_down_work_with_reservation_in_place(self) -> None:
+        live = self.slots / "1.live.json"
+        live.write_text('{"status":"ready"}')
+        for action in ("up", "down"):
+            status, output = self.run_tool("e2e-slot", "1", action)
+            self.assertEqual(status, 0, output)
+            self.assertTrue(live.exists())
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "docker mindroom-client-e2e-1 down", "docker mindroom-client-e2e-1 up",
+            "docker mindroom-client-e2e-1 down", "agent 1 down", "rtc 1 down",
+        ])
 
 
 if __name__ == "__main__":

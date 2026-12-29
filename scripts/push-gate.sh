@@ -12,7 +12,7 @@
 # Every check reads the commit, never the working tree: the code checks run in an archive copy of it
 # that links the checkout's node_modules and has the commit's index, and the smoke specs in e2e-slot
 # snapshots of it.
-#   build     the production build (`e2e-slot.sh <slot> --preview --snapshot=<rev>`, kept per commit),
+#   build     the production build (`e2e-slot.sh build <rev>`, kept per commit),
 #             and what a first visit downloads before the app runs, against the commit's
 #             scripts/perf/bundle-budget.json (scripts/perf/bundle-report.mjs)
 #   tsc       tsc --noEmit -p config/tsconfig.app.json
@@ -119,8 +119,7 @@ main() {
   commits="$(git -C "$checkout" rev-list --count "$base_sha..$sha")"
   echo "push-gate: ${sha:0:12}, $commits commits after ${base_sha:0:12}; logs in $logs" >&2
 
-  # Every check runs in the background, the e2e run too: `wait` returns on a signal, so an
-  # interrupted gate stops its checks at once.
+  # The checks run asynchronously so a signal can interrupt the gate while it waits.
   run_check build check_build &
   local build_pid=$!
   run_check vitest check_vitest &
@@ -131,7 +130,7 @@ main() {
   run_check keys check_keys &
   wait "$build_pid" "$vitest_pid"
   if [ "$(cut -f 1 "$results/build")" = PASS ]; then
-    run_check e2e check_e2e &
+    run_check e2e check_e2e
   else
     printf 'FAIL\t0\tnot run: the build failed\n' >"$results/e2e"
   fi
@@ -156,14 +155,16 @@ die() {
 }
 
 interrupted() {
-  local pid part n
-  for pid in $(jobs -p); do kill_tree "$pid"; done
-  # Every slot of the list (46, 46,47 or 46-48), whose homeserver a spec may have left running.
-  for part in ${slot//,/ }; do
-    for n in $(seq "${part%-*}" "${part#*-}"); do
-      bash "$checkout/scripts/e2e-slot.sh" "$n" down >/dev/null 2>&1 || true
-    done
+  trap '' INT TERM
+  local pid
+  for pid in $(jobs -p); do
+    if [ "$pid" = "${e2e_pid:-}" ]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    else
+      kill_tree "$pid"
+    fi
   done
+  wait || true
   exit 130
 }
 
@@ -179,16 +180,15 @@ kill_tree() {
 # it took and the last line the check printed, tab-separated.
 run_check() {
   local name="$1" check="$2" started=$SECONDS detail rc=0 verdict=PASS
-  detail="$("$check" 2>>"$logs/$name.log")" || rc=$?
+  "$check" >"$logs/$name.detail" 2>>"$logs/$name.log" || rc=$?
+  detail="$(cat "$logs/$name.detail")"
   [ "$rc" = 0 ] || verdict=FAIL
   printf '%s\t%s\t%s\n' "$verdict" "$((SECONDS - started))" "${detail##*$'\n'}" >"$results/$name"
 }
 
 check_build() {
   local rc=0
-  # `true` as the command: the run builds the commit (once per commit, for every slot) and starts
-  # nothing else. The first slot of a list does it.
-  bash "$checkout/scripts/e2e-slot.sh" "${slot%%[,-]*}" --preview --snapshot="$sha" true \
+  bash "$checkout/scripts/e2e-slot.sh" build "$sha" \
     >"$logs/build.log" 2>&1 || rc=$?
   if [ "$rc" != 0 ]; then
     echo "exit $rc"
@@ -336,8 +336,18 @@ check_e2e() {
     return 1
   fi
   # e2e-suite.sh writes one row per spec and exits 0 whatever the specs did, so the rows decide.
+  # Start the suite with SIGINT available to its descendants and forward signals after launch.
+  local cancelled=0
+  trap 'cancelled=1' INT TERM
+  set -m
   bash "$checkout/scripts/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
-    "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 || rc=$?
+    "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 &
+  e2e_pid=$!
+  set +m
+  trap interrupted INT TERM
+  if [ "$cancelled" = 1 ]; then interrupted; fi
+  wait "$e2e_pid" || rc=$?
+  e2e_pid=
   [ -s "$work/e2e.tsv" ] || {
     echo "no results, exit $rc"
     return 1

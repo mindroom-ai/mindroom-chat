@@ -1033,6 +1033,7 @@ class SlotTeardownTests(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
                 "E2E_SNAPSHOT_ROOT": str(tmp / "e2e"),
+                "E2E_LIVE_SLOTS_DIR": str(tmp / "slots"),
                 "E2E_AGENT_STACK_ROOT": str(tmp / "agents"),
                 "E2E_MAX_CONCURRENT": "0",
             }
