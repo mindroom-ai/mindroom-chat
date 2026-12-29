@@ -27,7 +27,8 @@ import {
 import { findFirstHighlight } from '../search/highlightRegex';
 import {
   getSearchResultOpenTarget,
-  searchOriginals,
+  searchSources,
+  type SearchOriginals,
   searchEditOriginalRefs,
   withSearchOriginal,
   type SearchHitOriginal,
@@ -165,18 +166,24 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   else if (search.isError) status = 'error';
 
   const page = status === 'done' ? search.data?.pages[0] : undefined;
-  const pageRoomIds = useMemo(() => [...new Set(page?.groups.map((g) => g.roomId))], [page]);
+  const pageRoomIds = useMemo(
+    () => [...new Set(page?.items.map(({ event }) => event.room_id))],
+    [page]
+  );
   useLoadedRoomMembers(client, pageRoomIds);
   const summaryMaps = useThreadSummaryStateMaps(sessionId, pageRoomIds);
 
   useSearchRemovalRevision(sessionId, pageRoomIds);
-  const groups = (page?.groups ?? []).flatMap((group) => {
-    const room = client.getRoom(group.roomId);
-    if (!room || !roomIds.includes(group.roomId) || !recallRoomVisible(client, room)) return [];
-    return [
-      { ...group, items: group.items.filter(({ event }) => !ignored.includes(event.sender)) },
-    ];
-  });
+  const source =
+    page?.items.filter(({ event }) => {
+      const room = client.getRoom(event.room_id);
+      return (
+        room &&
+        roomIds.includes(event.room_id) &&
+        recallRoomVisible(client, room) &&
+        !ignored.includes(event.sender)
+      );
+    }) ?? [];
   const place = (event: IEventWithRoomId, room: Room | null, original?: SearchHitOriginal) => {
     const target = getSearchResultOpenTarget(event);
     const { room_id: roomId } = event;
@@ -192,20 +199,19 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       ? { threadRootId: root, threadTitle: true as const, needsFetch: true as const }
       : { threadRootId: root };
   };
-  const source = groups.flatMap(({ items }) => items);
-  const originalFor = searchOriginals(source);
+  const { original } = searchSources(source);
   const refs = searchEditOriginalRefs(
     source,
     (event, id) =>
-      originalFor(event.room_id, id) === undefined &&
+      original(event.room_id, id) === undefined &&
       !!place(event, client.getRoom(event.room_id)).needsFetch
   );
   const { originals, readOriginal } = useSearchOriginalQueries(refs, true);
   const entryFor = (roomId: string, rootId: string) =>
     threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
-  const project = (evidence: ReadonlyMap<string, SearchHitOriginal> = originals) =>
+  const project = (evidence: SearchOriginals = originals) =>
     projectSearchPages(
-      page ? [{ ...page, groups }] : [],
+      page ? [{ ...page, items: source }] : [],
       query,
       (id) => client.getRoom(id),
       sessionId,
@@ -221,18 +227,15 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     () => ({ client, sessionId, enabled, term, strict: query.strict }),
     [client, sessionId, enabled, term, query.strict]
   );
-  const select = useSearchSelection(
-    visit,
-    (roomId, eventId, mainId, original) =>
-      project(withSearchOriginal(originals, roomId, mainId, original)).matches[0]?.find(
-        ({ hit }) =>
-          hit.event.room_id === roomId &&
-          hit.event.event_id === eventId &&
-          hit.room &&
-          recallRoomVisible(client, hit.room) &&
-          !client.isUserIgnored(hit.event.sender)
-      )?.hit.target
-  );
+  const select = useSearchSelection(visit, (roomId, eventId, mainId, original) => {
+    const hit = project(withSearchOriginal(originals, roomId, mainId, original)).openHit(
+      roomId,
+      eventId
+    );
+    if (hit?.room && recallRoomVisible(client, hit.room) && !client.isUserIgnored(hit.event.sender))
+      return hit.target;
+    return undefined;
+  });
 
   const { items, titles } = (() => {
     const highlights = page?.highlights ?? [];

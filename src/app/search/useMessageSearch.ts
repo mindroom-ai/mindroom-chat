@@ -14,7 +14,6 @@ import {
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
 } from '../event-store/cache/eventRepository';
-import type { ThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -26,7 +25,9 @@ import {
   type SearchHitOriginal,
   type SearchHitThread,
   resolveSyncSearchHitThread,
-  searchOriginals,
+  searchSources,
+  type SearchOriginals,
+  searchNoticeRevisions,
   searchThreadKey,
   searchThreadTitles,
   type SearchResultOpenTarget,
@@ -43,6 +44,7 @@ export type ResultItem = {
   rank: number;
   threadSummary?: ThreadSummaryInfo;
   target?: SearchResultOpenTarget;
+  effective?: PlacedHit['effective'];
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -59,7 +61,7 @@ type MessageSearchParams = {
 
 export type MessageSearchPage = {
   highlights: string[];
-  groups: ResultGroup[];
+  items: ResultItem[];
   /** The server's total of hits for the search, when it gives one. */
   count?: number;
   /** Hits of this page left out: older versions of a message, texts edited away, retitles, approval cards. */
@@ -127,54 +129,11 @@ export const projectMessageSearchPage = (
   );
   return {
     highlights: roomEvents.highlights ?? [],
-    groups: groupByRoom(
-      shown.map((hit) => ({
-        rank: hit.rank,
-        event: hit.result,
-        context: hit.context,
-      }))
-    ),
+    items: shown.map(({ rank, result: event, context }) => ({ rank, event, context })),
     count: roomEvents.count,
     hidden: results.length - shown.length,
     nextToken: roomEvents.next_batch,
   };
-};
-
-/**
- * One title per thread over all pages: each retitle is a notice of its own, so a word in every
- * title listed the thread once per title. The first stays where the server ranked it; the rest
- * count as hidden. What people and agents wrote stays one hit per message. Quotes have to be in
- * the resolved title, which is the one shown. A later page can carry a newer title than the
- * hit that supplies its ranked position.
- */
-export const collapseThreadTitleHits = (
-  pages: readonly MessageSearchPage[],
-  query: RecallQuery,
-  titles: ThreadSummaryStateMaps,
-  getRoom: (roomId: string) => Room | null = () => null,
-  sessionId?: string,
-  cachedOriginals?: ReadonlyMap<string, SearchHitOriginal>
-): MessageSearchPage[] => {
-  const { matches } = projectSearchPages(pages, query, getRoom, sessionId, {
-    originals: cachedOriginals,
-    localTitle: (roomId, rootId) => (sessionId ? undefined : titles.get(roomId)?.get(rootId)),
-  });
-  return pages.map((page, index) => {
-    const kept = (matches[index] ?? []).map(
-      ({ hit: { item, event, target }, title }): ResultItem => ({
-        ...item,
-        event,
-        target,
-        threadSummary: title,
-      })
-    );
-    return {
-      ...page,
-      groups: groupByRoom(kept),
-      hidden:
-        page.hidden + page.groups.reduce((n, group) => n + group.items.length, 0) - kept.length,
-    };
-  });
 };
 
 type PlacedHit = NonNullable<ReturnType<typeof projectSearchHit>>;
@@ -191,7 +150,7 @@ export const projectSearchPages = (
     localTitle,
     place,
   }: {
-    originals?: ReadonlyMap<string, SearchHitOriginal>;
+    originals?: SearchOriginals;
     surface?: 'page' | 'palette';
     localTitle: (roomId: string, rootId: string) => ThreadSummaryInfo | undefined;
     place?: (
@@ -201,50 +160,83 @@ export const projectSearchPages = (
     ) => Partial<SearchHitThread>;
   }
 ) => {
-  const items = raw.map(({ groups }) => groups.flatMap((group) => group.items));
-  const originalFor = searchOriginals(items.flat(), originals);
-  const pages = items.map((page) =>
-    page.flatMap((item) => {
+  const sources = searchSources(
+    raw.flatMap(({ items }) => items),
+    originals
+  );
+  const noticeFor = searchNoticeRevisions(sources, sessionId);
+  const pages = raw.map(({ items }) =>
+    items.flatMap((item) => {
       const { event } = item;
       const room = getRoom(event.room_id);
       const target = getSearchResultOpenTarget(event);
-      const original = originalFor(event.room_id, target.mainEventId);
+      const original = sources.original(event.room_id, target.mainEventId);
       const placement = place
         ? place(event, room, original)
         : resolveSyncSearchHitThread(event, target, room, false, original);
-      const hit = projectSearchHit(event, room, sessionId, placement, original);
+      const hit = projectSearchHit(event, room, sessionId, placement, original, noticeFor);
       return hit ? [{ ...hit, room, item }] : [];
     })
   );
   const hits = pages.flat();
   const getSummary = searchThreadTitles(hits, sessionId, getRoom, localTitle);
+  const eligible = new Map<string, (typeof hits)[number]>();
   const listed = new Set<string>();
-  const matches = pages.map((hits) =>
-    deduplicateSearchHits(
-      hits,
-      (hit) => hit.event,
-      (hit) => !!hit.target.threadTitle
-    ).flatMap((hit) => {
-      const { event, target } = hit;
-      const root = target.threadTitle ? target.threadRootId : undefined;
-      const key = root && searchThreadKey(event.room_id, root);
-      if (key && listed.has(key)) return [];
-      const notice = root && getSummary(event.room_id, root, target.mainEventId);
-      if (notice && notice.replacingEventId && !notice.summaryText) return [];
-      const title = root ? getSummary(event.room_id, root) : undefined;
+  const matches = pages.map((page) => {
+    const ranked = new Set(
+      deduplicateSearchHits(
+        page,
+        (hit) => hit.event,
+        ({ target }) => !!target.threadTitle
+      )
+    );
+    return page.flatMap((hit) => {
+      if (!ranked.has(hit) && !hit.effective) return [];
+      const {
+        event: { room_id: roomId, event_id: id },
+        target,
+      } = hit;
+      const root = target.threadTitle && target.threadRootId;
+      const title = root ? getSummary(roomId, root) : undefined;
       const tier = searchHitTier(query, hit, title, surface);
       if (tier === undefined) return [];
+      eligible.set(searchThreadKey(roomId, id), hit);
+      if (!ranked.has(hit)) return [];
+      const key = root && searchThreadKey(roomId, root);
+      if (key && listed.has(key)) return [];
       if (key) listed.add(key);
       return [{ hit, title, tier }];
-    })
-  );
-  return { hits, matches, getSummary };
+    });
+  });
+  const shown = raw.map(({ items, ...page }, index) => {
+    const kept = (matches[index] ?? []).map(
+      ({ hit: { item, event, target, effective }, title }): ResultItem => ({
+        ...item,
+        event,
+        target,
+        effective,
+        threadSummary: title,
+      })
+    );
+    return {
+      ...page,
+      groups: groupByRoom(kept),
+      hidden: page.hidden + items.length - kept.length,
+    };
+  });
+  return {
+    hits,
+    matches,
+    pages: shown,
+    getSummary,
+    openHit: (roomId: string, eventId: string) => eligible.get(searchThreadKey(roomId, eventId)),
+  };
 };
 
 /** Undefined hides the hit; zero is still a valid unquoted server result. */
 const searchHitTier = (
   query: RecallQuery,
-  { event, target, content, original, summary, stripped }: PlacedHit,
+  { event, target, content, original, revised, hitEditId, stripped }: PlacedHit,
   title: ThreadSummaryInfo | undefined,
   surface: 'page' | 'palette'
 ) => {
@@ -257,15 +249,14 @@ const searchHitTier = (
   const sameNoticeEdit = title?.eventId === target.mainEventId && title.replacingEventId;
   const revisedNotice =
     sameNoticeEdit &&
-    (title.replacingEventId !== summary?.replacingEventId ||
-      matches(bodyOf(original && original.content)));
+    (title.replacingEventId !== hitEditId || matches(bodyOf(original && original.content)));
   // Ordinary servers may find stems. Only re-match when there is contrary revision evidence.
   const editedAway =
     !editTarget(event) &&
     getSameSenderBundledEdit(event) &&
     matches(bodyOf(event.content)) &&
     !matches(body);
-  if (!(stripped || revisedNotice || editedAway)) return tier;
+  if (!(stripped || revised || revisedNotice || editedAway)) return tier;
   if (surface === 'palette' && target.threadTitle) return tier || undefined;
   return matches(latest ?? body) ? tier : undefined;
 };

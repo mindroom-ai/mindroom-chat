@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { parseRecallQuery } from './recallIndex';
 import {
-  collapseThreadTitleHits,
+  projectSearchPages,
   deduplicateSearchHits,
   projectMessageSearchPage,
   type MessageSearchPage,
@@ -18,6 +18,15 @@ type SearchResultOptions = {
   content?: Record<string, unknown>;
   sender?: string;
 };
+
+const collapseThreadTitleHits = (
+  pages: readonly MessageSearchPage[],
+  query: ReturnType<typeof parseRecallQuery>,
+  titles: import('../event-store/threads/threadSummaryState').ThreadSummaryStateMaps
+) =>
+  projectSearchPages(pages, query, () => null, undefined, {
+    localTitle: (roomId, rootId) => titles.get(roomId)?.get(rootId),
+  }).pages;
 
 const makeSearchResult = ({
   eventId,
@@ -389,13 +398,7 @@ describe('collapseThreadTitleHits', () => {
   };
   const page = (items: ResultItem[]): MessageSearchPage => ({
     highlights: ['roadmap'],
-    // As the server's order groups them: a new group whenever the room changes.
-    groups: items.reduce<MessageSearchPage['groups']>((groups, item) => {
-      const last = groups.at(-1);
-      if (last?.roomId === item.event.room_id) last.items.push(item);
-      else groups.push({ roomId: item.event.room_id, items: [item] });
-      return groups;
-    }, []),
+    items,
     hidden: 0,
   });
   const collapse = (...pages: MessageSearchPage[]) =>

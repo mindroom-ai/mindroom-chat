@@ -90,7 +90,14 @@ export const getSearchResultBodySnippet = (
   return `${prefix}${body.slice(from, to).trim()}${suffix}`;
 };
 
-export const getSearchResultRevision = (event: IEventWithRoomId) => {
+const sanitizeSearchContent = (
+  { sender, room_id: roomId }: Pick<IEventWithRoomId, 'sender' | 'room_id'>,
+  content: IEventWithRoomId['content']
+) => sanitizeContentForSender(content, sender, isTrustedAgentSender(sender, roomId));
+
+export const getSearchResultRevision = (
+  event: Pick<IEventWithRoomId, 'content' | 'sender' | 'room_id' | 'unsigned'>
+) => {
   const inline = event.content?.['m.new_content'];
   const replace = event.content?.['m.relates_to']?.rel_type === RelationType.Replace;
   const edit = replace && isRecord(inline) ? undefined : getSameSenderBundledEdit(event);
@@ -103,17 +110,15 @@ export const getSearchResultRevision = (event: IEventWithRoomId) => {
       ? inline
       : event.content;
   return {
-    content: sanitizeContentForSender(
-      raw,
-      event.sender,
-      isTrustedAgentSender(event.sender, event.room_id)
-    ),
+    content: sanitizeSearchContent(event, raw),
     edit: isRecord(bundled) ? edit : undefined,
   };
 };
 
-export const getSearchResultEffectiveContent = (event: IEventWithRoomId) =>
-  getSearchResultRevision(event).content;
+export const getSearchResultEffectiveContent = (
+  event: IEventWithRoomId,
+  content?: IEventWithRoomId['content']
+) => (content ? sanitizeSearchContent(event, content) : getSearchResultRevision(event).content);
 
 export const isSearchResultEdited = (event: IEventWithRoomId): boolean =>
   event.content?.['m.relates_to']?.rel_type === RelationType.Replace ||

@@ -357,6 +357,7 @@ it.each([
   'loaded edit',
   'removed',
   'eligible',
+  'eligible after title collapse',
   'unavailable',
   'changed query',
   'unmounted',
@@ -376,7 +377,11 @@ it.each([
   });
   const lookup = deferred<typeof original.result>();
   fetchRoomEvent.mockReturnValue(lookup.promise);
-  const other = hit('$other-open', roomId, 'Blue spark ordinary', 1);
+  const collapsed = outcome === 'eligible after title collapse';
+  const other = collapsed
+    ? hit('$earlier-title', roomId, 'Blue spark older', 1, original.result.content)
+    : hit('$other-open', roomId, 'Blue spark ordinary', 1);
+  if (collapsed) other.result.content.body = 'Blue spark older';
   const next =
     outcome === 'new edit' || outcome.startsWith('page ') ? deferred<ISearchResponse>() : undefined;
   const commitNewPage = async () => {
@@ -386,7 +391,7 @@ it.each([
     await act(async () => next?.resolve(response([newer, committed])));
     await screen.findByText('Blue spark on page two');
   };
-  search.mockResolvedValueOnce(response([edit, other], next && 'next'));
+  search.mockResolvedValueOnce(response(collapsed ? [other, edit] : [edit, other], next && 'next'));
   if (next) {
     search.mockReturnValueOnce(next.promise);
     Object.defineProperties(scroll, {
@@ -395,7 +400,8 @@ it.each([
     });
   }
   submit('"blue spark"');
-  const [open] = await screen.findAllByRole('button', { name: 'Open' });
+  const rows = await screen.findAllByRole('button', { name: 'Open' });
+  const open = rows[collapsed ? 1 : 0];
   expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
   expect(fetchRoomEvent).not.toHaveBeenCalled();
   if (next) {
@@ -457,7 +463,7 @@ it.each([
     if (outcome === 'unavailable') lookup.reject(new Error('Event unavailable'));
     else lookup.resolve(original.result);
   });
-  if (outcome === 'eligible' || outcome === 'page after lookup')
+  if (collapsed || outcome === 'eligible' || outcome === 'page after lookup')
     expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
       roomId,
       rootId,
@@ -610,3 +616,42 @@ it('does not resurrect a server title whose live edit removed the marker', async
   submit('"blue spark"');
   expect(await screen.findByText(/No results found/)).toBeTruthy();
 });
+
+it.each(['live', 'bundled'] as const)(
+  'opens a %s title-to-text edit as an ordinary reply',
+  async (source) => {
+    const { rooms, search } = mount();
+    const room = rooms[0]!;
+    const root = '$text-reply-root';
+    const original = hit('$text-reply', room.roomId, 'Blue spark before', 1, {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: root },
+    }).result;
+    const edit = hit('$text-reply-edit', room.roomId, '* Blue spark after', 2, {
+      'm.new_content': { msgtype: 'm.text', body: 'Blue spark after' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+    });
+    if (source === 'live') {
+      const live = new MatrixEvent(original);
+      live.makeReplaced(new MatrixEvent(edit.result));
+      vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+        id === live.getId() ? live : undefined
+      );
+    } else {
+      original.unsigned = { 'm.relations': { 'm.replace': edit.result } };
+    }
+    search.mockResolvedValueOnce(response([{ ...edit, result: original }]));
+    submit('"blue spark"');
+    const open = await screen.findByRole('button', { name: 'Open' });
+    expect(open.closest('article')?.textContent).toContain('Blue spark after');
+    expect(screen.queryByRole('group', { name: 'AI thread summary' })).toBeNull();
+    fireEvent.click(open);
+    expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
+      room.roomId,
+      root,
+      original.event_id,
+      expect.anything()
+    );
+  }
+);

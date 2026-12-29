@@ -34,15 +34,11 @@ import { areMessageSearchRoomsEqual, normalizeMessageSearchRooms } from './messa
 import { SearchResultItem } from './SearchResultItem';
 import { SearchRoomPicker } from './MessageSearchFilters';
 import { parseRecallQuery } from './recallIndex';
-import {
-  collapseThreadTitleHits,
-  useMessageSearch,
-  useSearchRemovalRevision,
-} from './useMessageSearch';
+import { projectSearchPages, useMessageSearch, useSearchRemovalRevision } from './useMessageSearch';
 import { useOpenSearchResult, useSearchSelection } from './useOpenSearchResult';
 import { useSearchOriginalQueries } from './useSearchOriginalQueries';
 import {
-  type SearchHitOriginal,
+  type SearchOriginals,
   searchEditOriginalRefs,
   withSearchOriginal,
 } from './searchResultOpenTarget';
@@ -134,35 +130,34 @@ export function MessageSearch({
   const search = useMessageSearch({ term, rooms, order });
   const found = search.data?.pages;
   const roomIds = useMemo(
-    () => [...new Set(found?.flatMap(({ groups }) => groups.map(({ roomId }) => roomId)))],
+    () => [...new Set(found?.flatMap(({ items }) => items.map(({ event }) => event.room_id)))],
     [found]
   );
   const sessionId = useActiveSession()?.sessionId;
   const titles = useThreadSummaryStateMaps(sessionId, roomIds);
   const removalRevision = useSearchRemovalRevision(sessionId, roomIds);
   const editRefs = useMemo(
-    () =>
-      searchEditOriginalRefs(
-        (found ?? []).flatMap(({ groups }) => groups.flatMap(({ items }) => items))
-      ),
+    () => searchEditOriginalRefs(found?.flatMap(({ items }) => items) ?? []),
     [found]
   );
   const { originals, readOriginal } = useSearchOriginalQueries(editRefs, false);
   const project = useCallback(
-    (evidence: ReadonlyMap<string, SearchHitOriginal> = originals) =>
-      collapseThreadTitleHits(
+    (evidence: SearchOriginals = originals) =>
+      projectSearchPages(
         found ?? [],
         parseRecallQuery(term),
-        titles,
         (id) => client.getRoom(id),
         sessionId,
-        evidence
+        {
+          originals: evidence,
+          localTitle: (roomId, rootId) => (sessionId ? undefined : titles.get(roomId)?.get(rootId)),
+        }
       ),
     [client, found, term, titles, sessionId, originals]
   );
   const pages = useMemo(() => {
     void removalRevision;
-    return project();
+    return project().pages;
   }, [project, removalRevision]);
   const roomScope = rooms?.join('\u0000');
   const visit = useMemo(
@@ -172,11 +167,8 @@ export function MessageSearch({
   const select = useSearchSelection(
     visit,
     (roomId, eventId, mainId, original) =>
-      project(withSearchOriginal(originals, roomId, mainId, original))
-        .flatMap(({ groups }) => groups)
-        .filter((group) => group.roomId === roomId)
-        .flatMap(({ items }) => items)
-        .find(({ event }) => event.event_id === eventId)?.target
+      project(withSearchOriginal(originals, roomId, mainId, original)).openHit(roomId, eventId)
+        ?.target
   );
   // Every loaded page contributes its room groups and the terms the server matched.
   const { groups, rows, highlights, highlightRegex, shownCount, hiddenCount } = useMemo(() => {

@@ -2603,6 +2603,28 @@ it('keeps a fresher downloaded title and its verified open when server search is
   expect(title.openRecall).toHaveBeenCalledOnce();
 });
 
+it('keeps an equally current verified title when only the ordinary root matched the server', async () => {
+  const title = historyTitle(1, 'Blue spark');
+  const titleInfo = { eventId: '$title', eventTs: 3, summaryText: title.summaryText };
+  const props = {
+    initialTab: 'messages' as const,
+    useRecall: () => ({ items: [{ ...title, titleInfo }] }),
+  };
+  const view = renderPalette(props);
+  await type(view, '"blue spark"');
+  expect(optionIds(view)).toContain(title.id);
+  setMessages({
+    status: 'done',
+    items: [{ ...messageHit(1), snippet: 'Blue spark release checklist' }],
+    titles: new Map([[title.id, { ...titleInfo }]]),
+  });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toContain(title.id);
+  await chooseHistoryRow(view, title.id, 'arrow');
+  await press(view, 'Enter');
+  expect(title.openRecall).toHaveBeenCalledOnce();
+});
+
 it('keeps the indexed label, rank and verified open together in Related', async () => {
   const title = historyTitle(1, 'River sampling');
   const recallRank = { key: title.id, start: 0, tier: 0, ts: 1, score: 0.81 };

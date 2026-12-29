@@ -433,8 +433,8 @@ export function CommandPalette({
       if (listed.has(row.id)) return false;
       if (row.kind !== 'thread' || row.related || !row.titleInfo) return true;
       const server = messages.titles?.get(row.id);
-      // A server result can replace the whole row, never just the verified label.
-      return !server || pickLatestThreadSummaryInfo(server, row.titleInfo) !== server;
+      // Equal evidence does not displace a verified row; an ordinary root can carry the title.
+      return !server || pickLatestThreadSummaryInfo(row.titleInfo, server) !== server;
     });
     if (tab === 'threads') {
       const rows = hold('threads', extra, 20);

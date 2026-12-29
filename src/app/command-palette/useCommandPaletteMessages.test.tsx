@@ -785,6 +785,43 @@ it('shares a pending original lookup when the cold edit is selected', async () =
   expect(client.fetchRoomEvent).toHaveBeenCalledOnce();
 });
 
+it('selects a verified cold edit after it collapses into an earlier title result', async () => {
+  const original = { ...titleHit('$unknown-title', 'Old plan').result, origin_server_ts: 1 };
+  const edit = hitOf('$new-edit', '* Blue spark approved', {
+    'm.new_content': titleContent('Blue spark approved'),
+    'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+  });
+  let finish!: (raw: typeof original) => void;
+  client.fetchRoomEvent.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  const { result } = await searchHits(
+    responseOf(titleHit('$first-title', 'Blue spark draft'), edit),
+    undefined,
+    '"blue spark"'
+  );
+  await waitFor(() => expect(result.current.items).toHaveLength(2));
+  openResult.mockImplementationOnce(async (roomId, target, { readOriginal, resolveTarget }) => {
+    const found = await readOriginal(roomId, target.mainEventId);
+    return resolveTarget(found);
+  });
+  const opened = result.current.items[1]?.openRecall?.();
+  expect(client.fetchRoomEvent).toHaveBeenCalledOnce();
+  // The fetched original also carries its bundled replacement, as real /event responses do.
+  await act(async () =>
+    finish({ ...original, unsigned: { 'm.relations': { 'm.replace': edit.result } } })
+  );
+  expect(await opened).toEqual({
+    mainEventId: original.event_id,
+    threadRootId: '$root',
+    threadTitle: true,
+  });
+  await waitFor(() => expect(result.current.items).toHaveLength(1));
+  expect(result.current.items[0]?.id).toBe(recallTargetKey('title', ROOM, '$root'));
+});
+
 it('starts opening a server hit without waiting for the event fetch', async () => {
   openResult.mockReturnValueOnce(new Promise<boolean>(() => {}));
   const { result } = await searchHits(responseWith('$slow', 'Walrus reply'));

@@ -47,19 +47,18 @@ export const useOpenSearchResult = () => {
     ) => {
       if (options?.authorize && !options.authorize()) return false;
       const { mainEventId: id } = target;
-      const needsLookup = !options?.knownTarget && !target.threadRootId;
-      const original = needsLookup
-        ? ((await (
-            options?.readOriginal?.(roomId, id) ?? loadSearchHitOriginal(client, roomId, id)
-          ).catch(() => undefined)) ?? undefined)
-        : undefined;
-      if (original === false || (needsLookup && options?.authorize && !options.authorize()))
-        return false;
-      const resolved = options?.resolveTarget
-        ? options.resolveTarget(original)
-        : needsLookup
-          ? { ...target, ...resolveSearchOriginalThread(client.getRoom(roomId), id, original) }
-          : target;
+      let original: SearchHitOriginal | undefined;
+      if (!options?.knownTarget && !target.threadRootId) {
+        const read =
+          options?.readOriginal?.(roomId, id) ?? loadSearchHitOriginal(client, roomId, id);
+        original = (await read.catch(() => undefined)) ?? undefined;
+        if (original === false || (options?.authorize && !options.authorize())) return false;
+        target = {
+          ...target,
+          ...resolveSearchOriginalThread(client.getRoom(roomId), id, original),
+        };
+      }
+      const resolved = options?.resolveTarget ? options.resolveTarget(original) : target;
       if (!resolved) return false;
       if (resolved.threadRootId) {
         navigateRoomThread(

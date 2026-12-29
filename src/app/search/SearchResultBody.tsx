@@ -124,8 +124,8 @@ export function SearchResultBody({
   const trustVersion = useAgentTrustVersion(room.roomId);
   const content = useMemo(() => {
     void trustVersion;
-    return getSearchResultEffectiveContent(event);
-  }, [event, trustVersion]);
+    return getSearchResultEffectiveContent(event, item.effective);
+  }, [event, item.effective, trustVersion]);
   const preview = useMemo(
     () => getSearchResultPreviewText(event, highlights, t, content),
     [event, highlights, t, content]
@@ -169,7 +169,7 @@ export function SearchResultBody({
     isThreadSummaryContent(content)
   )
     return <MarkedText text={preview} highlightRegex={highlightRegex} />;
-  const edited = isSearchResultEdited(event);
+  const edited = !!item.effective || isSearchResultEdited(event);
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
   if (shouldUseLightweightSearchResultBody(content) && !readCallTranscript(content)) {
