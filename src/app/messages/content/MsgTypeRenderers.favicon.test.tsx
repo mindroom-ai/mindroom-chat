@@ -175,10 +175,10 @@ it('coalesces pending and resolved lookups for visible links with the same canon
   expect(screen.getByRole('link', { name: href }).getAttribute('href')).toBe(href);
   expect(previewCalls()).toHaveLength(0);
   for (const link of screen.getAllByRole('link')) intersects(link);
-  await waitFor(() =>
-    expect(container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-1')
-  );
-  expect(second.container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-2');
+  await waitFor(() => {
+    expect(container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-1');
+    expect(second.container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-2');
+  });
   const third = render(
     message(mx, { formatted_body: '<a href="https://github.com/guide">Guide</a>' })
   );
