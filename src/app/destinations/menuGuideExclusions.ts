@@ -1,19 +1,17 @@
 /** Menu labels that do not need guide text, including forwarding and runtime labels. */
 export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
-  '/ban': 'Moderator shorthand for a room membership action.',
-  '/ignore': 'Account moderation shorthand; unrelated to hiding a thread.',
+  '/ban': 'Shorthand for Ban on the room profile card.',
+  '/ignore': 'Shorthand for Block User on the room profile card.',
   '/invite': 'Shorthand for the room invite flow already documented.',
   '/join': 'Shorthand for the room address flow already documented.',
-  '/kick': 'Moderator shorthand for removing a room member.',
+  '/kick': 'Shorthand for Kick on the room profile card.',
   '/leave': 'Shorthand for the documented Leave room action.',
   '/me': 'Composer autocomplete explains this emote format.',
   '/notice': 'Composer autocomplete explains this notice format.',
   '/plain': 'Composer autocomplete explains this unformatted send.',
   '/startdm': 'Shorthand for the direct-message flow already documented.',
-  '/unban': 'Moderator shorthand for reversing a ban.',
-  '/unignore': 'Account moderation shorthand for reversing an ignore.',
-  'accountsRail.addAccount': 'Direct account-menu entry for adding a sign-in.',
-  'accountsRail.manageAccounts': 'Direct account-menu entry for managing signed-in accounts.',
+  '/unban': 'Shorthand for Unban on the room profile card.',
+  '/unignore': 'Shorthand for Unblock User on the room profile card.',
   'bug-reports/MessageBugReportItem.tsx: phaseKeys[phase]':
     'The bug report guide covers report and download; other branches show progress or failure.',
   'composer.attachAppLogs': 'Developer-only attachment for diagnostics.',
@@ -25,22 +23,14 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
   'composer/ComposerMenuButton.tsx: label': 'Radio row forwards a picker option from its caller.',
   'composer/ComposerSendButton.tsx: choice.label':
     'Shared MID_TURN_CHOICES labels are covered by the stop-or-steer guide.',
-  'featureUi.lobby.hierarchyItemMenu.leave': 'Same membership flow as Leave room.',
-  'featureUi.lobby.hierarchyItemMenu.setSuggested':
-    'Space administrator flag on an individual child.',
   'featureUi.lobby.hierarchyItemMenu.settings':
     'Opens the same settings as the child room or space.',
-  'featureUi.lobby.hierarchyItemMenu.unsetSuggested': 'Reverses the suggested flag.',
-  'featureUi.lobby.lobbyHeader.leaveSpace':
-    'Space overview entry for the ordinary leave confirmation.',
   'featureUi.lobby.lobbyHeader.spaceSettings': 'Direct link to settings for the current space.',
   'featureUi.macApp.menu': 'Opens Mac app controls, not a task itself.',
   'featureUi.room.pendingJoinRequests.accessibleLabel':
     'Adds a pending-request count to the member button.',
-  'featureUi.roomOrder.showActivityTimes': 'Simple display toggle for timestamps in the room list.',
   'featureUi.subRooms.takeOff':
-    'Names the parent at runtime; space-contents explains unlinking without leaving.',
-  'home.recent.allThreads': 'Phone menu link to the space’s All Threads page.',
+    'Interpolates the parent name; the space-contents guide describes the removal entry and confirmation.',
   'messages/MessageInspectionActions.tsx: label':
     'MenuDialogItem forwards labels from the two inspected call sites.',
   'messages/agent-run/SteeredSeam.tsx: choice.label':
@@ -72,7 +62,6 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
   'roomTriggers.openActiveLabel': 'Counted form of the trigger label in the room-triggers guide.',
   'roomTriggers.openOffLabel': 'Counted form of the trigger label when all triggers are off.',
   'sharedUi.imageViewer.fit': 'Resets image zoom to fit the window.',
-  'sharedUi.space.leaveSpace': 'Sidebar entry for the same space leave confirmation.',
   'sharedUi.space.overview': 'Direct link back to the space overview.',
   'shell/HomeAsk.tsx: face.label': 'Picker option reflects a person, agent, or conversation.',
   'sidebar/home/HiddenRailPages.tsx: <MenuEntry {...props} />':
@@ -91,6 +80,23 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
   'threads/ThreadActionsMenuContent.tsx: item.label': 'Forwards the checked thread action objects.',
   'threads/all/ComposerDestinationBar.tsx: item.badgeLabel':
     'Room or thread name supplied at runtime.',
+  'featureUi.personalStatus.ends': 'Shows the saved status end time; it is not a separate action.',
+  'mindroomUi.messages.mindroomRoomPinMenu.jumpToMessageFrom':
+    'Accessible name with the sender for opening a pinned message.',
+  'mindroomUi.models.modelPicker.levelIsDefault':
+    'Accessible text marking the default effort level.',
+  'mindroomUi.models.modelPicker.effortFor':
+    'Model-specific accessible name for the documented Effort control.',
+  'sharedUi.clientRoot.logout': 'Recovery-only sign-out row shown when startup fails.',
+  'sharedUi.clientRoot.removeAccount':
+    'Recovery-only local account removal shown when startup fails.',
+  'recentThreads.openedAt': 'Accessible timestamp for when a recent room or thread was opened.',
+  'featureUi.roomOrder.matchSpace': 'Includes the parent’s current sort order in the reset choice.',
+  'sidebar/room-nav/RoomSortMenuContent.tsx: item.labelKey':
+    'Reads the three SORT_MODES labels listed in sort-room-list.',
+  'spaces/SpaceOpeningPageMenu.tsx: LABELS[page]':
+    'Reads the three opening-page choices listed in sort-room-list.',
+  'sharedUi.kit.clear': 'Clears the selection in a shared picker, with no feature-specific action.',
   'threads/fork/ThreadForksChip.tsx: useThreadTitle(room, fork.threadId, undefined, undefined)':
     'Fork link is labeled with its runtime thread title.',
 };

@@ -5,7 +5,8 @@ import { agentGuides } from './agentGuides';
 import { NO_MENU_GUIDE } from './menuGuideExclusions';
 
 const root = new URL('../', import.meta.url);
-const menus = /^(MenuEntry|MenuSwitchEntry|MenuDialogItem|ComposerRadioMenuEntry)$/;
+const menus =
+  /^(MenuEntry|MenuSwitchEntry|MenuDialogItem|ComposerRadioMenuEntry|MenuRadioItem|CollapsibleMenuChoices)$/;
 const producers =
   /^(room\/(roomActions|roomHeaderActions|RoomActionsMenu|RoomViewHeader)|threads\/(ThreadActionsMenu(Content)?|ThreadBannerChrome|overview\/CompactThreadActionsMenu)|spaces\/lobby\/(HierarchyItemMenu|LobbyHeader))\.tsx$/;
 const show = (node?: ts.Node) => node?.getText() ?? '';
@@ -27,12 +28,20 @@ it('requires a guide or a reason for every menu label and built-in slash command
     const commands = path === 'composer/commands/useCommands.ts';
     const objects = producers.test(path);
     const text = readFileSync(new URL(path, root), 'utf8');
-    if (!commands && !objects && !/MenuEntry|MenuSwitchEntry|MenuDialogItem/.test(text)) continue;
+    if (
+      !commands &&
+      !objects &&
+      !/MenuEntry|MenuSwitchEntry|MenuDialogItem|MenuRadioItem|CollapsibleMenuChoices|MenuItem/.test(
+        text
+      )
+    )
+      continue;
     const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
     const check = (expr: ts.Node, key?: string) => {
       const id = key ?? `${path}: ${show(expr)}`;
       seen.add(id);
-      if (!covered.has(id) && !NO_MENU_GUIDE[id]?.trim()) missing.add(key ? `${path}: ${key}` : id);
+      if (!covered.has(id) && !NO_MENU_GUIDE[id]?.trim())
+        missing.add(key ? `No guide for ${path}: ${key}` : `Could not read label ${id}`);
     };
     const locals = new Map<string, ts.Node[]>();
     const labels: ts.Node[] = [];
@@ -49,6 +58,21 @@ it('requires a guide or a reason for every menu label and built-in slash command
           (p) => ts.isJsxAttribute(p) && show(p.name) === 'label'
         );
         labels.push(label && ts.isJsxAttribute(label) ? (label.initializer ?? label) : node);
+      }
+      const row = ts.isJsxElement(node) ? node.openingElement : node;
+      if (
+        ts.isJsxOpeningLikeElement(row) &&
+        show(row.tagName) === 'MenuItem' &&
+        !ts.isJsxOpeningElement(node)
+      ) {
+        const calls = (child: ts.Node) => {
+          if (ts.isCallExpression(child) && show(child.expression) === 't') {
+            const key = literal(child.arguments[0]);
+            if (key !== undefined) check(child, key);
+          }
+          ts.forEachChild(child, calls);
+        };
+        calls(node);
       }
       if ((objects || commands) && ts.isObjectLiteralExpression(node)) {
         const field = (re: RegExp) =>
@@ -69,6 +93,7 @@ it('requires a guide or a reason for every menu label and built-in slash command
     // Only local aliases and conditionals are resolved; other syntax needs an explicit reason.
     const resolve = (node: ts.Node, translated = false, depth = 0): void => {
       if (ts.isJsxExpression(node) && node.expression) resolve(node.expression);
+      else if (ts.isParenthesizedExpression(node)) resolve(node.expression, translated, depth);
       else if (ts.isConditionalExpression(node))
         for (const branch of [node.whenTrue, node.whenFalse]) resolve(branch, translated, depth);
       else if (ts.isCallExpression(node) && show(node.expression) === 't' && node.arguments[0])

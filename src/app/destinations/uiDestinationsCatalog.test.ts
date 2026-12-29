@@ -149,6 +149,13 @@ it('uses only translations still referenced by the app', { timeout: 16_000 }, ()
     // The tour, shortcut and thread-state registries build these keys.
     if (/^(tour\.steps|shortcuts|thread\.status)\./.test(key)) continue;
     // Some components keep a prefix in a variable: `${KEY}.leave`.
+    // BlockControl chooses the suffix inside the template instead of appending a literal suffix.
+    if (/^sharedUi\.userChips\.(blockUser|unblockUser)$/.test(key)) {
+      expect(used('sharedUi.userChips') && used(key.slice('sharedUi.userChips.'.length)), key).toBe(
+        true
+      );
+      continue;
+    }
     const segments = key.split('.');
     const prefixed = segments.some((_, i) => i > 1 && used(segments.slice(0, i).join('.')));
     expect(
