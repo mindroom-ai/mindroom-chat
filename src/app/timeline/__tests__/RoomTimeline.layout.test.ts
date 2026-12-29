@@ -1,4 +1,5 @@
 import React from 'react';
+import { Direction } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +8,7 @@ import {
   flushAsyncWork,
   makeEvent,
   makeRoom,
+  makeThread,
   makeTimeline,
   roomIntroType,
   roomTimelineVirtualizerState,
@@ -66,6 +68,41 @@ describe('RoomTimeline layout', () => {
 
     expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('Start');
   });
+
+  it.each(['matching summary', 'missing replies'] as const)(
+    'aligns a short thread with a backward cursor and %s',
+    async (coverage) => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const root = makeEvent('$root', { isThreadRoot: true });
+      const latest = makeEvent('$latest', {
+        ts: 2,
+        threadRootId: '$root',
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+      });
+      const matching = coverage === 'matching summary';
+      const thread = Object.assign(makeThread('$root', root, [root, latest]), {
+        initialEventsFetched: true,
+        serverThreadSummary: { count: matching ? 1 : 2, latest_event: latest.event },
+      });
+      const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+      live.setPaginationToken('older', Direction.Backward);
+      const room = makeRoom({ liveEvents: [root], threads: [thread] });
+      threadRenderStateMock.threadEvents = [root, latest];
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        await act(async () => {
+          renderer = create(React.createElement(Harness, { room, threadId: '$root' }));
+          await flushAsyncWork(1);
+        });
+        expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe(
+          matching ? 'Start' : 'End'
+        );
+      } finally {
+        act(() => renderer?.unmount());
+      }
+    }
+  );
 
   it.each([
     { threadId: '$root', seeded: true },

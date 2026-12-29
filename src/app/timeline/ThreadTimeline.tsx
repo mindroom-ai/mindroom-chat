@@ -459,8 +459,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       opensAtLatest &&
       ownReplies.length > 0 &&
       !threadState.canPaginateThreadFront &&
-      showThreadLoadOlder &&
-      !matchesServerThreadSummary(threadState.thread, ownThreadEvents)
+      (!ownThreadEvents.some((event) => event.getId() === threadId) ||
+        (showThreadLoadOlder && !matchesServerThreadSummary(threadState.thread, ownThreadEvents)))
     );
   const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
     const trace = isDeepTraceRecording()
@@ -1429,6 +1429,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (renderedRows) renderTrace?.('render', null, { eventCount: renderedRows });
   }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
+  const commitOpeningAlignment = useCallback(() => {
+    // Keep the revealed reply layout even after the gap fills or unread placement disarms follow.
+    const alignment = openingAlignment.current;
+    if (
+      alignment?.visit === visit &&
+      alignment.startAligned === undefined &&
+      opensAtLatest &&
+      ownReplies.length > 0
+    )
+      alignment.startAligned = startAligned;
+  }, [opensAtLatest, ownReplies.length, startAligned, visit]);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1448,6 +1459,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
       if (row.getBoundingClientRect().top >= top - TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX) return;
+      commitOpeningAlignment();
       bottomFollow.disarm();
       holdFinishUntilLatest.current.value = scrollToElement(row, {
         align: 'start',
@@ -1462,18 +1474,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     trace: openingTrace,
   });
   useLayoutEffect(() => {
-    // An empty or hidden opening is not the layout the reader sees. Keep the first revealed
-    // reply layout even after the evidence of an older gap disappears.
-    const alignment = openingAlignment.current;
-    if (
-      alignment?.visit === visit &&
-      alignment.startAligned === undefined &&
-      opensAtLatest &&
-      !hideOpeningThreadRows &&
-      ownReplies.length > 0
-    )
-      alignment.startAligned = startAligned;
-  }, [hideOpeningThreadRows, opensAtLatest, ownReplies.length, startAligned, visit]);
+    if (!hideOpeningThreadRows) commitOpeningAlignment();
+  }, [commitOpeningAlignment, hideOpeningThreadRows]);
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';

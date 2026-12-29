@@ -250,7 +250,7 @@ for (const { mode, missed } of [
   { mode: 'still fits', missed: 2 },
   { mode: 'overflows', missed: 12 },
 ]) {
-  test(`short Latest stays in place as history ${mode}`, async ({ page }) => {
+  test(`short Latest stays in place as history ${mode} @webkit`, async ({ page }) => {
     if (mode === 'still fits') await page.setViewportSize({ width: 390, height: 944 });
     const frames = await openAcrossGap(page, true, 2, missed);
     const first = frames[0]!;
