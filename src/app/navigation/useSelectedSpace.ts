@@ -1,6 +1,6 @@
 import { useLocation } from 'react-router-dom';
-import { getCanonicalAliasRoomId, isRoomAlias, isRoomId } from '../matrix/matrix';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { isRoomId } from '../matrix/matrix';
+import { useSelectedRoomId } from './useResolvedRoomIdOrAlias';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /**
@@ -10,9 +10,7 @@ import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
  * reads a literal `%2F` in an ID as `/`.
  */
 export const useSelectedSpace = (): string | undefined => {
-  const mx = useMatrixClient();
-  const spaceIdOrAlias = routeSegment(useLocation().pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias);
-  if (!spaceIdOrAlias) return undefined;
-  if (isRoomAlias(spaceIdOrAlias)) return getCanonicalAliasRoomId(mx, spaceIdOrAlias);
-  return isRoomId(spaceIdOrAlias) ? spaceIdOrAlias : undefined;
+  const address = routeSegment(useLocation().pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias);
+  const roomId = useSelectedRoomId(address);
+  return isRoomId(roomId) ? roomId : undefined;
 };

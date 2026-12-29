@@ -1,28 +1,17 @@
-import {
-  Fragment,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import {
-  matchPath,
-  NavigationType,
-  UNSAFE_DataRouterContext,
-  useLocation,
-  useNavigate,
-  useNavigationType,
-  type Location,
-} from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { matchPath, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
+import { useQueries } from '@tanstack/react-query';
 import { roomAliasDirectoryQuery } from '../matrix/hooks/useRoomAliasDirectory';
-import { RoomAliasVisitContext, roomAliasVisit } from '../navigation/useResolvedRoomIdOrAlias';
-import { isJoinedRoom } from '../navigation/routeVisibility';
+import {
+  RoomAliasVisitContext,
+  resolveJoinedAlias,
+  roomAliasVisit,
+} from '../navigation/useResolvedRoomIdOrAlias';
+import { canRenderRoutedRoom } from '../navigation/routeVisibility';
+import { allRoomsAtom } from '../matrix/state/roomList';
 import { bindRoomDestinationAlias } from '../navigation/destinationContext';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -34,11 +23,7 @@ import { readDestinationVisit } from '../routes/historyStack';
 import { UI_DESTINATION_PATH } from '../routes/paths';
 import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
 import { isBundledApp } from '../lib/nativeShell';
-import {
-  canonicalizeSessionPathname,
-  pathnameContainsAliasRoute,
-  resolveCanonicalizedRoute,
-} from '../navigation/clientRouteRestore';
+import { canonicalizeSessionPathname, routeAliases } from '../navigation/clientRouteRestore';
 import { RUNTIME_NAVIGATION_PATHS } from '../../boot/serviceWorkerNavigation';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useInert } from '../lib/hooks/useInert';
@@ -58,14 +43,6 @@ type ClientFrameProps = {
   className?: string;
   // Optional so `createElement(ClientLayout, { nav }, page)` can pass the page positionally.
   children?: ReactNode;
-};
-
-type AliasVisit = {
-  location: Location;
-  scope: string;
-  needsDirectory: boolean;
-  /** The path the shell resolved, including a replacement it has not committed yet. */
-  resolved?: string;
 };
 
 type ClientLayoutProps = ClientFrameProps & {
@@ -100,8 +77,7 @@ export function ClientLayout({
   const activeSession = useActiveSession();
   const location = useLocation();
   const { hash, key, pathname, search, state } = location;
-  const action = useNavigationType();
-  const queryClient = useQueryClient();
+  const routedRoomIds = useAtomValue(allRoomsAtom);
   const navigate = useNavigate();
   // The router's own location, which leads the one rendered while an update waits.
   const router = useContext(UNSAFE_DataRouterContext)?.router;
@@ -114,30 +90,57 @@ export function ClientLayout({
     !!routeOpener &&
     routeOpener.key === key &&
     routeOpener.sessionId !== sessionId;
-  const hasAlias = !restoringSession && pathnameContainsAliasRoute(pathname);
-  const acceptAlias = useCallback((roomId: string) => isJoinedRoom(mx.getRoom(roomId)), [mx]);
-  const localPathname = canonicalizeSessionPathname(mx, pathname, acceptAlias);
-  const startVisit = (): AliasVisit => ({
-    location,
-    scope: roomAliasVisit(location),
-    needsDirectory: hasAlias && pathnameContainsAliasRoute(localPathname),
+  const startVisit = () => {
+    const local = new Map<string, string>();
+    const directory: string[] = [];
+    for (const alias of sessionId && !restoringSession ? routeAliases(pathname) : []) {
+      const roomId = resolveJoinedAlias(mx, alias);
+      if (roomId) local.set(alias, roomId);
+      else directory.push(alias);
+    }
+    return {
+      location,
+      mx,
+      sessionId,
+      scope: roomAliasVisit(location, mx),
+      local,
+      directory,
+      failed: false,
+    };
+  };
+  const [current, setVisit] = useState(startVisit);
+  const visit =
+    current.location === location && current.mx === mx && current.sessionId === sessionId
+      ? current
+      : startVisit();
+  const { scope, local, directory } = visit;
+  const answers = useQueries({
+    queries: directory.map((alias) => roomAliasDirectoryQuery(mx, scope, alias)),
+    combine: (results) => results.map(({ data }) => data),
   });
-  const [visit, setVisit] = useState(startVisit);
-  if (visit.location !== location) {
-    // Only the shell's own replacement shares this answer; a POP to an older key does not.
-    const carriesAnswer =
-      visit.resolved !== undefined &&
-      action === NavigationType.Replace &&
-      visit.resolved !== visit.location.pathname &&
-      visit.resolved === pathname &&
-      visit.location.search === search &&
-      visit.location.hash === hash &&
-      visit.location.state === state;
-    setVisit(carriesAnswer ? { ...visit, location, needsDirectory: false } : startVisit());
-  }
-  // Known joined aliases keep the room mounted through replacement (and keep composer focus).
-  // Once a visit needs the directory, late synced claims must not reveal a room while it waits.
-  const waitingForAlias = visit.needsDirectory && visit.resolved !== pathname;
+  const failed = visit.failed || answers.some((result) => result && 'error' in result);
+  const resolution = useMemo(() => {
+    const resolved = new Map<string, string | undefined>(local);
+    directory.forEach((alias, index) => resolved.set(alias, answers[index]?.answer?.room_id));
+    return { scope, local, resolved };
+  }, [answers, directory, local, scope]);
+  const { resolved } = resolution;
+
+  if (current !== visit || failed !== visit.failed) setVisit({ ...visit, failed });
+
+  const canonicalPathname = canonicalizeSessionPathname(pathname, (alias) => resolved.get(alias));
+  const pending = answers.some((answer) => !answer);
+  // A failed address can be retried without replacing the unjoined preview's history entry.
+  // Back to that alias is a new visit, not an instruction to reopen the old directory result.
+  const replaceAlias =
+    canonicalPathname !== pathname &&
+    resolved.size > 0 &&
+    directory.every((alias) => {
+      const roomId = resolved.get(alias);
+      return roomId && (!failed || canRenderRoutedRoom(mx.getRoom(roomId), routedRoomIds));
+    });
+  // The known joined fast path stays mounted (including the composer) through replacement.
+  const waitingForAlias = pending || (directory.length > 0 && !failed && replaceAlias);
 
   useEffect(() => {
     if (!sessionId || runtimePassThrough) return;
@@ -152,9 +155,9 @@ export function ClientLayout({
     // The Connections chooser belongs to this visit, but Back from the portal restores Chat.
     if (isConnectionsPath(pathname) && isConnectionsHandoff(pathname, search, isBundledApp()))
       return;
-    updateSessionLastPath(sessionId, `${localPathname}${search}${hash}`);
+    updateSessionLastPath(sessionId, `${canonicalPathname}${search}${hash}`);
   }, [
-    localPathname,
+    canonicalPathname,
     sessionId,
     runtimePassThrough,
     restoringSession,
@@ -167,44 +170,37 @@ export function ClientLayout({
   ]);
 
   useEffect(() => {
-    if (!sessionId || !hasAlias || visit.resolved !== undefined) return undefined;
+    if (!answers.length || (router && router.state.location.key !== key)) return;
+    // A late answer from an abandoned visit must not overwrite the active room's servers.
+    answers.forEach((result) => {
+      if (result?.answer) {
+        rememberDirectoryViaServers(mx, result.answer.room_id, result.answer.servers);
+      }
+    });
+  }, [answers, key, mx, router]);
+
+  useEffect(() => {
+    if (!replaceAlias) return undefined;
     let cancelled = false;
-    const lookup = (alias: string) =>
-      queryClient.fetchQuery(roomAliasDirectoryQuery(mx, visit.scope, alias));
-    resolveCanonicalizedRoute(mx, pathname, lookup, acceptAlias)
-      .then(({ pathname: resolved, directoryVia }) => {
-        if (cancelled) return;
-        // A navigation since, which the page may not show yet, keeps its own address: a link's
-        // redirect into its thread, or a step back to the entry the page load started on.
-        if (router && router.state.location.key !== key) return;
-        // Commit directory hints only once this visit is confirmed current, so an abandoned
-        // alias lookup resolving late cannot overwrite the active room's routing servers.
-        directoryVia.forEach(({ roomId, servers }) =>
-          rememberDirectoryViaServers(mx, roomId, servers)
-        );
-        setVisit({ ...visit, resolved });
-        // The same visit under the room's own address: what the entry says of it stays.
-        if (resolved !== pathname) {
-          const { roomIdOrAlias: segment } = ROUTE_PARAM_SEGMENT;
-          bindRoomDestinationAlias(
-            store,
-            state,
-            routeSegment(pathname, segment),
-            routeSegment(resolved, segment)
-          );
-          void navigate(`${resolved}${search}${hash}`, { replace: true, state });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setVisit({ ...visit, resolved: pathname });
-      });
+    // The room can take a known alias straight into its thread, or a joined Space into its lobby.
+    // Give that navigation priority even if the router's rendered location has not updated yet.
+    queueMicrotask(() => {
+      if (cancelled || (router && router.state.location.key !== key)) return;
+      const { roomIdOrAlias: segment } = ROUTE_PARAM_SEGMENT;
+      bindRoomDestinationAlias(
+        store,
+        state,
+        routeSegment(pathname, segment),
+        routeSegment(canonicalPathname, segment)
+      );
+      void navigate(`${canonicalPathname}${search}${hash}`, { replace: true, state });
+    });
     return () => {
       cancelled = true;
     };
   }, [
-    mx,
-    sessionId,
-    hasAlias,
+    canonicalPathname,
+    replaceAlias,
     pathname,
     search,
     hash,
@@ -213,9 +209,6 @@ export function ClientLayout({
     navigate,
     router,
     store,
-    queryClient,
-    acceptAlias,
-    visit,
   ]);
 
   // The outgoing route must not mount any of the next account's page or visit observers.
@@ -229,13 +222,13 @@ export function ClientLayout({
     );
 
   return (
-    <Chrome>
-      <ClientFrame {...frame}>
-        <RoomAliasVisitContext.Provider value={visit.scope}>
+    <RoomAliasVisitContext value={resolution}>
+      <Chrome>
+        <ClientFrame {...frame}>
           {renderPage ? renderPage(page, { waitingForAlias }) : page}
-        </RoomAliasVisitContext.Provider>
-      </ClientFrame>
-    </Chrome>
+        </ClientFrame>
+      </Chrome>
+    </RoomAliasVisitContext>
   );
 }
 

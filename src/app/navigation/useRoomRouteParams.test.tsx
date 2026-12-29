@@ -228,6 +228,6 @@ describe('the room, space and event a route names', () => {
   ])('reads %s as the room page does when it restores or notifies', (path) => {
     const page = open(path);
     expect(getViewedPlace(client, { pathname: path, search: '' }).roomId).toBe(page.roomIdOrAlias);
-    expect(open(canonicalizeSessionPathname(client, path))).toEqual(page);
+    expect(open(canonicalizeSessionPathname(path, () => undefined))).toEqual(page);
   });
 });

@@ -1,14 +1,9 @@
 import { useRoomRouteParams } from './useRoomRouteParams';
-import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useSelectedRoomId } from './useResolvedRoomIdOrAlias';
 
 /**
- * The ID of the room the route opens (`:roomIdOrAlias`), with a known alias resolved to its
+ * The ID of the room the route opens (`:roomIdOrAlias`), with a verified alias resolved to its
  * room. Undefined on routes without a room or for an alias no joined room claims.
  */
-export const useSelectedRoom = (): string | undefined => {
-  const mx = useMatrixClient();
-  const { roomIdOrAlias } = useRoomRouteParams();
-  if (!roomIdOrAlias) return undefined;
-  return isRoomAlias(roomIdOrAlias) ? getCanonicalAliasRoomId(mx, roomIdOrAlias) : roomIdOrAlias;
-};
+export const useSelectedRoom = (): string | undefined =>
+  useSelectedRoomId(useRoomRouteParams().roomIdOrAlias);

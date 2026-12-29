@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -34,7 +34,10 @@ import { getHomePath } from '../../routes/pathUtils';
 import { previousHistoryOrigin, showsRoom } from '../../routes/historyStack';
 import { sectionPathOf, useForgetRoom, usePendingRoomExit } from '../../navigation/useRoomExit';
 import { routeSegment } from '../../navigation/useRoomRouteParams';
-import { useRoomAliasVisit } from '../../navigation/useResolvedRoomIdOrAlias';
+import {
+  RoomAliasVisitContext,
+  useRoomAliasVisit,
+} from '../../navigation/useResolvedRoomIdOrAlias';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -633,17 +636,18 @@ function JoinPage({ state, retry, roomId, summary, roomIdOrAlias, viaServers }: 
 export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
   const { roomIdOrAlias, viaServers } = props;
   const aliasVisit = useRoomAliasVisit();
+  const localId = useContext(RoomAliasVisitContext)?.local.get(roomIdOrAlias);
 
   return (
     <RoomSummaryLoader
-      roomIdOrAlias={roomIdOrAlias}
+      roomIdOrAlias={localId ?? roomIdOrAlias}
       aliasVisit={aliasVisit}
       viaServers={viaServers}
     >
       {(state, retry, resolvedViaServers, directoryId) => {
         const summary =
           state.status === AsyncStatus.Success ? (state.data as SummaryData) : undefined;
-        const roomId = isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId;
+        const roomId = localId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId);
         return (
           <JoinPage
             key={roomId}

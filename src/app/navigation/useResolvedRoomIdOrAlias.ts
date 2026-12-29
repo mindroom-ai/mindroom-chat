@@ -15,36 +15,64 @@ export const resolveKnownRoomId = (
 };
 
 // React Router presents a new location object even when Back revisits the same history key.
-const visits = new WeakMap<Location, string>();
+type Client = ReturnType<typeof useMatrixClient>;
+const visits = new WeakMap<Location, { client: Client; scope: string }>();
 let nextVisit = 0;
 
-export function roomAliasVisit(location: Location): string {
+export function roomAliasVisit(location: Location, client: Client): string {
   const existing = visits.get(location);
-  if (existing) return existing;
+  if (existing?.client === client) return existing.scope;
   const visit = `route-${++nextVisit}`;
-  visits.set(location, visit);
+  visits.set(location, { client, scope: visit });
   return visit;
 }
 
-/** The shell carries the visit through its own alias-to-ID replacement. */
-export const RoomAliasVisitContext = createContext<string | undefined>(undefined);
+/** The signed-in shell owns one alias answer per address for the current visit. */
+export const RoomAliasVisitContext = createContext<{
+  scope: string;
+  local: ReadonlyMap<string, string>;
+  resolved: ReadonlyMap<string, string | undefined>;
+} | null>(null);
 
 export const useRoomAliasVisit = () => {
+  const mx = useMatrixClient();
   const location = useLocation();
-  return useContext(RoomAliasVisitContext) ?? roomAliasVisit(location);
+  return useContext(RoomAliasVisitContext)?.scope ?? roomAliasVisit(location, mx);
+};
+
+/** Synced aliases can skip the directory only for rooms the account has joined. */
+export const resolveJoinedAlias = (mx: ReturnType<typeof useMatrixClient>, alias: string) => {
+  const roomId = getCanonicalAliasRoomId(mx, alias);
+  return roomId && isJoinedRoom(mx.getRoom(roomId)) ? roomId : undefined;
+};
+
+/** Relay the shell's answer for selection without observing or refetching any query. */
+export const useSelectedRoomId = (address: string | undefined) => {
+  const mx = useMatrixClient();
+  const visit = useContext(RoomAliasVisitContext);
+  if (!address || !isRoomAlias(address)) return address;
+  return visit ? visit.resolved.get(address) : resolveKnownRoomId(mx, address);
 };
 
 export const useResolvedRoomIdOrAlias = (roomIdOrAlias: string | undefined) => {
   const mx = useMatrixClient();
   const alias = isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined;
-  const local = resolveKnownRoomId(mx, roomIdOrAlias);
-  const knownRoomId = !alias || (local && isJoinedRoom(mx.getRoom(local))) ? local : undefined;
-  const directory = useRoomAliasDirectory(alias, useRoomAliasVisit(), !knownRoomId);
+  const visit = useContext(RoomAliasVisitContext);
+  // Outside the signed-in shell, a standalone route and its preview share the same lookup.
+  const standaloneAlias = visit ? undefined : alias;
+  const local = standaloneAlias ? resolveJoinedAlias(mx, standaloneAlias) : undefined;
+  const directory = useRoomAliasDirectory(standaloneAlias, useRoomAliasVisit(), !local);
+  if (visit && alias) {
+    return {
+      roomId: visit.resolved.get(alias),
+      serverRoomId: visit.local.has(alias) ? undefined : visit.resolved.get(alias),
+      isResolvingAlias: false,
+    };
+  }
   const serverRoomId = directory.data?.answer?.room_id;
-
   return {
-    roomId: directory.data || directory.isFetching ? serverRoomId : knownRoomId,
+    roomId: alias ? (directory.data || directory.isFetching ? serverRoomId : local) : roomIdOrAlias,
     serverRoomId,
-    isResolvingAlias: !!alias && directory.isPending && (!knownRoomId || directory.isFetching),
+    isResolvingAlias: !!alias && directory.isPending && (!local || directory.isFetching),
   };
 };

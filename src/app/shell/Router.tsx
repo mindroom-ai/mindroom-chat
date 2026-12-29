@@ -16,8 +16,9 @@ import {
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
 import { HistoryStackProvider } from '../routes/historyStack';
-import { decodeRouteParam, getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
+import { getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
 import { AUTH_PAGE_PATHS, AUTH_ROUTE_ID } from '../routes/brandedRoutes';
+import { useSpace } from '../matrix/hooks/useSpace';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   resolveProtectedRouteRedirect,
@@ -186,22 +187,12 @@ function RootRedirect() {
   );
 }
 
-/**
- * A space's own address on a desktop: its lobby, at the address the app's links to it use. Not the
- * relative `lobby`, which React Router 7 resolves from the address as typed, encoding the `%` of
- * an escaped `/` in the space's ID again. The ID comes from the address's own segment, decoded
- * once: the route's parameter has its escaped `/` decoded already, so a `%2F` in the ID itself
- * would be lost.
- */
+/** Use the joined Space, not the alias or escaped ID the address was originally entered with. */
 function SpaceLobbyRedirect() {
-  const { pathname, search, hash, state } = useLocation();
-  const [, segment = ''] = pathname.split('/');
+  const { search, hash, state } = useLocation();
+  const { roomId } = useSpace();
   return (
-    <Navigate
-      to={{ pathname: getSpaceLobbyPath(decodeRouteParam(segment)), search, hash }}
-      state={state}
-      replace
-    />
+    <Navigate to={{ pathname: getSpaceLobbyPath(roomId), search, hash }} state={state} replace />
   );
 }
 
