@@ -79,7 +79,13 @@ main() {
   . "$helpers/private-dir.sh"
   private_dir "$snapshots"
   if [ -n "$resume" ]; then
-    [ -f "$resume/manifest.tsv" ] || {
+    run="$resume"
+    [ -d "$run" ] || {
+      echo "e2e-suite: $resume is not a suite run directory" >&2
+      exit 2
+    }
+    lock_run
+    [ -f "$run/manifest.tsv" ] || {
       echo "e2e-suite: $resume is not a suite run directory" >&2
       exit 2
     }
@@ -121,12 +127,12 @@ main() {
       if [ -z "$resume" ] || ! [ "$old" -ef "$resume" ]; then rm -rf "$old/output" "$old/json"; fi
     done
   if [ -n "$resume" ]; then
-    run="$resume"
     node "$helpers/e2e-results-tsv.mjs" --completed-manifest "$run/manifest.tsv" >"$run/manifest.kept"
     mv "$run/manifest.kept" "$run/manifest.tsv"
     mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -vxF -f <(cut -f 1 "$run/manifest.tsv") || true)
   else
     run="$(mktemp -d "$snapshots/suite-${sha:0:12}-$(date +%Y%m%dT%H%M%S).XXXXXXXX")"
+    lock_run
     mkdir "$run/logs" "$run/json" "$run/output"
     : >"$run/manifest.tsv"
     printf '%s\n' "${specs[@]}" >"$run/specs.txt"
@@ -196,7 +202,7 @@ main() {
       PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
         bash "$helpers/e2e-slot.sh" "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
-        "${playwright_options[@]}" </dev/null >"$run/logs/$key.log" 2>&1 &
+        "${playwright_options[@]}" 7>&- </dev/null >"$run/logs/$key.log" 2>&1 &
       set +m
       wait "$!" || status=$?
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$report" "$run/logs/$key.log" "$server" \
@@ -219,6 +225,12 @@ main() {
     END { printf "e2e-suite: %d passed, %d failed in %d spec files, %d flaky, %d skipped", p, f, files, k, s
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
       printf "\n"; exit (f > 0) }' "$run/results.tsv" >&2
+}
+
+lock_run() {
+  # Keep the queue, reports and manifest private to one suite through runner teardown.
+  exec 7<>"$run/run.lock"
+  flock -n 7 || { echo "e2e-suite: run directory is locked ($run)" >&2; exit 2; }
 }
 
 # The suite signals its workers; a worker only signals its active slot runner, then exits.

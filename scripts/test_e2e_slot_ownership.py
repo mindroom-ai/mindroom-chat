@@ -25,9 +25,10 @@ GATE = "scripts/push-gate.sh"
 MATRIX = "scripts/perf/real-work/matrix.sh"
 WAIT_FOR_RELEASE = 'while [ ! -f "$READY.finish" ]; do sleep .02; done'
 requires_flock = unittest.skipUnless(shutil.which("flock"), "flock is not installed")
-AGENT_HELPER = """import { fileURLToPath } from 'node:url';
+LEGACY_AGENT_HELPER = """import { fileURLToPath } from 'node:url';
 export const STACK_SCRIPT = fileURLToPath(new URL('../../scripts/agent-stack/stack.py', import.meta.url));
 """
+AGENT_HELPER = LEGACY_AGENT_HELPER.replace("= fileURLToPath", "= process.env.E2E_SLOT_AGENT_STACK ?? fileURLToPath")
 
 
 def free_loopback_port() -> str:
@@ -62,6 +63,8 @@ esac
             "scripts/agent-stack/stack.py": '''import os, shutil, sys
 from pathlib import Path
 if __name__ == "__main__" and sys.argv[2] == "down":
+    if os.environ.get("E2E_SLOT_TEARDOWN_AGENT") == "1":
+        sys.exit(0)
     print("agent-down", file=open(os.environ["EVENTS"], "a"))
     if os.environ.get("MATRIX_STOP_FAIL"):
         sys.exit(7)
@@ -318,13 +321,70 @@ fi
     def test_ordinary_snapshot_preserves_the_agent_stack_module(self) -> None:
         self.done(self.start(SLOT, "1", "--snapshot", "python3", "-B", "-c",
                              "import sys; sys.path.insert(0, 'scripts/agent-stack'); import stack"))
-        stack = "scripts/agent-stack/stack.py"
-        self.assertEqual((self.snapshots / "slot-1" / stack).read_bytes(), (self.repo / stack).read_bytes())
+        for path in ("scripts/agent-stack/stack.py", "e2e/helpers/agentStack.ts"):
+            self.assertEqual((self.snapshots / "slot-1" / path).read_bytes(), (self.repo / path).read_bytes())
+
+    @requires_flock
+    def test_resume_cannot_unlink_a_report_while_its_suite_is_tearing_down(self) -> None:
+        npx, docker = (self.tmp / "bin" / name for name in ("npx", "docker"))
+        npx.write_text('''#!/bin/sh
+if [ "$1" = playwright ]; then
+    [ "${HOLD_TEARDOWN:-}" = 1 ] || exit 7
+    printf '%s\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+    touch "$READY.report"
+    exit 0
+fi
+''' + FAKE_NPX.split("\n", 1)[1])
+        docker.write_text(docker.read_text().replace("    compose) for arg;", f'''    compose)
+        case "$*" in *' down --volumes '*)
+            if [ "${{HOLD_TEARDOWN:-}}" = 1 ] && [ -e "$READY.report" ]; then
+                touch "$READY"
+                {WAIT_FOR_RELEASE}
+            fi ;;
+        esac
+        for arg;'''))
+        owner = self.start(SUITE, "--slots", "1", "e2e/shell/smoke.live.spec.ts", HOLD_TEARDOWN="1")
+        try:
+            self.started(owner)
+            run, = self.snapshots.glob("suite-*")
+            report, = (run / "json").glob("*.json")
+            self.assertEqual((run / "manifest.tsv").read_text(), "")
+            before = report.read_bytes()
+            resumed = self.start(SUITE, "--resume", str(run), "--slots", "2")
+            out, _ = resumed.communicate(timeout=20)
+            self.assertTrue(report.exists(), f"overlapping resume erased the report: {out}")
+            self.assertEqual((resumed.returncode, report.read_bytes()), (2, before), out)
+            self.assertIn("run directory is locked", out)
+        finally:
+            self.release.touch()
+        self.done(owner)
+        self.done(self.start(SUITE, "--resume", str(run), "--slots", "2"))
+
+    def test_standalone_perf_owns_its_specialized_stack_teardown(self) -> None:
+        source = (REPOSITORY / "e2e/perf/real-work.live.spec.ts").read_text()
+        hook = re.search(r"(?ms)^  test\.afterAll\((\(\) => \{.*?^  \})\);", source)
+        self.assertIsNotNone(hook)
+        result = subprocess.run(["node", "-e", f"const afterAll = {hook[1]};" + '''
+const assert = require('node:assert/strict');
+const stack = { slot: 3 }, AGENTS = 2, directory = '', STACK_SCRIPT = 'stack.py';
+const calls = [];
+const spawnSync = (command, args) => calls.push([command, ...args]);
+process.env.E2E_SLOT_TEARDOWN_AGENT = '1';
+afterAll();
+assert.deepEqual(calls, []);
+delete process.env.E2E_SLOT_TEARDOWN_AGENT;
+afterAll();
+assert.deepEqual(calls, [['python3', 'stack.py', '3', 'down']]);
+'''], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_checkout_runner_passes_its_claim_to_agent_commands(self) -> None:
-        self.done(self.start(SLOT, "1", "bash", "-ec",
-                             'test "$E2E_SLOT_CLAIM" -ef "$E2E_LIVE_SLOTS_DIR/1.live.json"',
-                             E2E_SLOT_CLAIM="not-the-current-claim"))
+        command = 'test "$E2E_SLOT_CLAIM" -ef "$E2E_LIVE_SLOTS_DIR/1.live.json"'
+        for fresh in ((), ("--fresh",)):
+            expected = "1" if fresh else ""
+            self.done(self.start(SLOT, "1", *fresh, "bash", "-ec",
+                                 f'{command}; test "${{E2E_SLOT_TEARDOWN_AGENT:-}}" = "{expected}"',
+                                 E2E_SLOT_CLAIM="not-the-current-claim", E2E_SLOT_TEARDOWN_AGENT="1"))
 
     def test_fresh_refuses_existing_rtc(self) -> None:
         rtc = Path(self.env["RTC_STATE"])
@@ -336,6 +396,39 @@ fi
                                                       LIVEKIT=livekit), 2))
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_rtc_revalidates_the_claim_after_blocking_docker_calls(self) -> None:
+        rtc = "scripts/e2e-rtc.sh"
+        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
+            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
+        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        (self.tmp / "bin/docker").write_text(f'''#!/bin/sh
+if [ "$1" = "$BLOCK" ]; then touch "$READY"; {WAIT_FOR_RELEASE}; fi
+case "$1" in ps) ;; run) echo kit-start >> "$EVENTS" ;; *) exit 99 ;; esac
+''')
+        node = self.tmp / "bin/node"
+        node.write_text('#!/bin/sh\necho auth-start >> "$EVENTS"\n')
+        node.chmod(0o755)
+        claim, live = self.slots / ".e2e-1.fixture", self.slots / "1.live.json"
+        claim.touch()
+        for block in ("ps", "run"):
+            with self.subTest(block=block):
+                for path in (live, self.ready, self.release, self.events):
+                    path.unlink(missing_ok=True)
+                shutil.rmtree(self.env["RTC_STATE"], ignore_errors=True)
+                os.link(claim, live)
+                proc = self.start(rtc, "1", "create", claim.name, E2E_SLOT_CLAIM=str(claim),
+                                  BLOCK=block, FIXTURE_AUTH_PORT=free_loopback_port())
+                try:
+                    self.started(proc)
+                    live.unlink()
+                    live.write_text("replacement")
+                finally:
+                    self.release.touch()
+                self.assertIn("lost the slot claim", self.done(proc, 2))
+                self.assertEqual(live.read_text(), "replacement")
+                self.assertEqual(self.journal(), ["kit-start"] if block == "run" else [])
 
     def test_rtc_explicit_up_reuses_components_but_auto_run_never_adopts_them(self) -> None:
         rtc = "scripts/e2e-rtc.sh"
@@ -665,7 +758,7 @@ fi
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
         for relative, content in {
             "e2e/perf/real-work.live.spec.ts": "pinned benchmark, including an old afterAll\n",
-            "e2e/helpers/agentStack.ts": AGENT_HELPER,
+            "e2e/helpers/agentStack.ts": LEGACY_AGENT_HELPER,
             "scripts/agent-stack/stub_model.py": "pinned workload model\n",
             "scripts/matrix_http.py": "# fixture\n",
         }.items():

@@ -16,7 +16,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errors, type Browser, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { composer, expect, openLobby, test, type AgentStack } from '../helpers/agentStack';
+import {
+  composer,
+  expect,
+  openLobby,
+  STACK_SCRIPT,
+  test,
+  type AgentStack,
+} from '../helpers/agentStack';
 import {
   installProbe,
   startProbe,
@@ -1024,6 +1031,9 @@ test.describe('PERF: real work under the backend load', () => {
 
   test.afterAll(() => {
     if (directory) rmSync(directory, { recursive: true, force: true });
+    if (stack && AGENTS > 1 && process.env.E2E_SLOT_TEARDOWN_AGENT !== '1') {
+      spawnSync('python3', [STACK_SCRIPT, String(stack.slot), 'down'], { timeout: 120_000 });
+    }
   });
 
   const open = async (page: Page, running: AgentStack): Promise<void> => {

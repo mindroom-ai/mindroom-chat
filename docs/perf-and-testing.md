@@ -124,8 +124,8 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
   The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
-  The slot runner redirects the standard agent helper's stack entry point in disposable snapshots without rewriting the archived Python module, so a historical multi-agent `afterAll` cannot stop the stack itself.
-  A fixture can only start or restart the backend while its slot claim still matches.
+  The standard agent helper uses the slot runner's guarded stack entry point in disposable snapshots; older helpers gain this override without changing the archived Python module.
+  A fresh runner owns stack teardown, while a standalone multi-agent benchmark still stops its own stack.
   If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
   Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
   Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic agent-stack teardown; a standalone run leaves its stack for the operator.
@@ -227,6 +227,7 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
   If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
   Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
+  Managed cleanup removes only worker containers labelled for the recorded backend start; have an operator inspect and stop any older stack with unscoped workers before reuse.
   If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
   For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log (via `/proc` on Linux or `lsof` on macOS); if the match cannot be verified, identify and stop only the slot's authorization process manually before retrying the reported RTC cleanup.
 
@@ -242,6 +243,7 @@ just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts>.<id> --slots 2
 - `scripts/e2e-results-tsv.mjs` (`--manifest <manifest.tsv>` or `<report.json>...`) emits columns: `spec`, `passed`, `failed`, `skipped`, `first error`, `flaky`, `seconds`, `server`, `load`, `skipped (no service)`. Skips caused by a missing service, fixture, account, or setting are broken out into `skipped (no service)` rather than `skipped`.
 - The suite exits nonzero when the TSV contains failures, including a nonzero slot runner status even when Playwright wrote a passing report.
 - After recovering any retained slot, `--resume` retries specs with missing or invalid reports or runner-only failures, and keeps completed test failures.
+- Only one suite may write a run directory at a time, including during teardown.
 
 ### Homeserver and RTC helpers
 

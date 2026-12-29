@@ -131,6 +131,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from e2e_slot_claim import owns_slot
 from matrix_http import http_json, register
 
 HERE = Path(__file__).resolve().parent
@@ -186,6 +187,7 @@ DOCKER_EXTRA = "docker"
 WORKER_DOCKERFILE = "local/instances/deploy/Dockerfile.mindroom"
 # Each worker container of slot N carries this label with the value N.
 SLOT_LABEL = "mindroom-client-e2e.slot"
+STACK_LABEL = "mindroom-client-e2e.stack"
 # The parts of a plugin directory that this script reads ($E2E_PLUGIN_DIRS, see the docstring).
 PLUGIN_MANIFEST = "mindroom.plugin.json"
 PLUGIN_SCENARIOS = "e2e/stub-scenarios.json"
@@ -652,7 +654,9 @@ def provider_keys() -> dict[str, str]:
     return {name: os.environ[name] for name in PROVIDER_KEYS if os.environ.get(name)}
 
 
-def option_env(slot: int, client_sessions: bool, image: str | None, *, connections: bool = False) -> list[str]:
+def option_env(
+    slot: int, client_sessions: bool, image: str | None, *, connections: bool = False, worker_scope: str | None = None,
+) -> list[str]:
     """The .env lines of --client-sessions and the features that use its public origin."""
     if not client_sessions:
         return []
@@ -669,13 +673,16 @@ def option_env(slot: int, client_sessions: bool, image: str | None, *, connectio
             "MINDROOM_MCP_GATEWAY_ENABLED=true",
         ]
     if image:
+        labels = {SLOT_LABEL: str(slot)}
+        if worker_scope:
+            labels[STACK_LABEL] = worker_scope
         lines += [
             "MINDROOM_WORKER_BACKEND=docker",
             f"MINDROOM_DOCKER_WORKER_IMAGE={image}",
             "MINDROOM_DOCKER_WORKER_SECURITY_POLICY=computer",
             "MINDROOM_WORKER_COMPUTER_ENABLED=true",
             f"MINDROOM_DOCKER_WORKER_NAME_PREFIX=mindroom-client-e2e-slot-{slot}",
-            f"MINDROOM_DOCKER_WORKER_LABELS_JSON={json.dumps({SLOT_LABEL: str(slot)}, separators=(',', ':'))}",
+            f"MINDROOM_DOCKER_WORKER_LABELS_JSON={json.dumps(labels, separators=(',', ':'))}",
             # A worker's first start on a busy machine can take longer than MindRoom's default of 60 s.
             "MINDROOM_DOCKER_WORKER_READY_TIMEOUT_SECONDS=300",
             # MindRoom derives each worker's token from it.
@@ -1220,12 +1227,16 @@ def running(state: dict | None, slot_dir: Path) -> bool:
     return alive(pids.get("backend"), *markers) and stub_ok and runner_ok
 
 
-def remove_workers(slot: int) -> None:
+def remove_workers(slot: int, scope: str | None) -> None:
     """Removes the slot's worker containers, which a backend that was killed or crashed leaves behind. A failure stops
     before the slot's state is deleted, so the next `down` tries again."""
-    found = subprocess.run(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"label={SLOT_LABEL}={slot}"], capture_output=True, text=True
-    )
+    if not scope and os.environ.get("E2E_SLOT_CLAIM"):
+        raise StackError(f"slot {slot} has legacy workers; verify ownership and use operator down", 2)
+    label = f"{STACK_LABEL}={scope}" if scope else f"{SLOT_LABEL}={slot}"
+    require_slot_claim(slot)
+    found = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"],
+                           capture_output=True, text=True)
+    require_slot_claim(slot)
     ids = found.stdout.split()
     removed = (subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True)
                if found.returncode == 0 and ids else found)
@@ -1234,6 +1245,7 @@ def remove_workers(slot: int) -> None:
 
 
 def stop(slot_dir: Path) -> None:
+    slot = int(slot_dir.name.removeprefix("slot-"))
     state = read_state(slot_dir)
     if state is None and slot_dir.exists() and any(slot_dir.iterdir()):
         raise StackError(f"cannot read {slot_dir}/state.json; leaving slot state in place")
@@ -1242,12 +1254,13 @@ def stop(slot_dir: Path) -> None:
     if state:
         markers = slot_markers(slot_dir, state)
         for name in ("backend", "stub", "runner"):
+            require_slot_claim(slot)
             stop_process((state.get("pids") or {}).get(name), *markers)
     if state and state.get("computers"):
-        slot = int(slot_dir.name.removeprefix("slot-"))
         if state.get("slot") != slot:
             raise StackError(f"cannot verify worker ownership for {slot_dir}")
-        remove_workers(slot)
+        remove_workers(slot, state.get("workerScope"))
+    require_slot_claim(slot)
     save_usage(slot_dir)
     with contextlib.suppress(FileNotFoundError):
         shutil.rmtree(slot_dir)
@@ -1480,18 +1493,8 @@ def backend_bin(checkout: Path, sha: str, args: argparse.Namespace) -> Path:
 
 def require_slot_claim(slot: int) -> None:
     """The E2E runner shares its hard-link claim; a direct operator command has none."""
-    if not (claim_path := os.environ.get("E2E_SLOT_CLAIM")):
-        return
-    claim = Path(claim_path)
-    if claim.is_absolute() and claim.name.startswith(f".e2e-{slot}."):
-        live = claim.with_name(f"{slot}.live.json")
-        try:
-            left, right = claim.lstat(), live.lstat()
-            if stat.S_ISREG(left.st_mode) and stat.S_ISREG(right.st_mode) and os.path.samestat(left, right):
-                return
-        except OSError:
-            pass
-    raise StackError(f"lost the slot claim ({claim})", 2)
+    if (claim := os.environ.get("E2E_SLOT_CLAIM")) and not owns_slot(slot, claim):
+        raise StackError(f"lost the slot claim ({claim})", 2)
 
 
 def up(slot: int, args: argparse.Namespace) -> dict:
@@ -1616,6 +1619,7 @@ def start(
     (slot_dir / "stub").mkdir()
     stub_url = f"http://127.0.0.1:{port['stub']}/v1"
     config_path = slot_dir / "config.yaml"
+    worker_scope = f"{slot}-{secrets.token_hex(16)}" if computers else None
     reasoning_levels = args.model == "stub" and commit_mentions(checkout, sha, *REASONING_LEVELS)
     dictation = bool(transcription) and commit_mentions(checkout, sha, *VOICE_DICTATION)
     temporary_secrets = args.model == "stub" and commit_mentions(checkout, sha, *TEMPORARY_SECRETS)
@@ -1661,9 +1665,8 @@ def start(
                 *([] if keys else ["OPENAI_API_KEY=stub-key-no-model-is-called"]),
                 f"MINDROOM_API_KEY={secrets.token_hex(16)}",
                 "MINDROOM_AUTO_BUILD_FRONTEND=0",
-                *option_env(
-                    slot, args.client_sessions, computers["image"] if computers else None, connections=args.connections,
-                ),
+                *option_env(slot, args.client_sessions, computers["image"] if computers else None,
+                            connections=args.connections, worker_scope=worker_scope),
                 *(runner_env(slot, runner_token) if runner_token else []),
                 # Under the default domain, localhost: browsers send every *.localhost host to this machine.
                 *([f"MINDROOM_PLUGIN_ORIGIN_PORT={origin_port}"] if origin_port else []),
@@ -1696,6 +1699,7 @@ def start(
         "clientSessions": args.client_sessions,
         "connections": args.connections,
         "computers": computers,
+        **({"workerScope": worker_scope} if worker_scope else {}),
         "terminals": args.terminals,
         "extraAgents": args.agents,
         # The config's timeout_days, exactly: approvalExpirySeconds below is rounded.
@@ -2035,6 +2039,9 @@ def main() -> int:
     if args.connections and args.model != "stub":
         parser.error("--connections requires --model stub")
     args.client_sessions = args.client_sessions or args.computers or args.terminals or args.connections
+    if (args.command == "down" and os.environ.get("E2E_SLOT_CLAIM")
+            and os.environ.get("E2E_SLOT_TEARDOWN_AGENT") == "1"):
+        return 0  # Historical snapshots can still ask for down; the fresh runner owns it.
     # A slot holds the stack's tokens and keys, so what this script and the stack's processes write is the owner's only.
     os.umask(0o077)
     signal.signal(signal.SIGTERM, exit_on_sigterm)

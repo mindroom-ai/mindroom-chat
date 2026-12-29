@@ -35,20 +35,28 @@ key=devkey
 secret=mindroom-client-e2e-livekit-secret-0123456789
 
 fail() { echo "e2e-rtc $slot: $*" >&2; exit 1; }
+require_claim() {
+  [ -n "$owner" ] || return 0  # Standalone operator actions have no owner argument.
+  local claim="${E2E_SLOT_CLAIM:-}"
+  if [[ "${claim##*/}" != "$owner" ]] || ! python3 -B "$helpers/e2e_slot_claim.py" "$slot" "$claim"; then
+    echo "e2e-rtc $slot: lost the slot claim ($claim)" >&2
+    exit 2
+  fi
+}
 owner_label="mindroom-client-e2e.rtc-owner=$owner"
 livekit_id() { docker ps --all --quiet --filter "name=^/$container\$" "$@"; }
 
 authorization() {
   if [[ -e "$state" || -L "$state" ]]; then private_dir "$state"; fi
-  PYTHONPATH="$helpers/agent-stack" python3 -B - "$state" "$auth_port" "$1" "$2" <<'PY'
+  PYTHONPATH="$helpers/agent-stack" python3 -B - "$state" "$auth_port" "$1" "$2" "$slot" <<'PY'
 import errno
 import socket
 import sys
 from pathlib import Path
 
-from stack import StackError, process_matches, stop_process
+from stack import StackError, process_matches, require_slot_claim, stop_process
 
-state, port, action, owner = sys.argv[1:]
+state, port, action, owner, slot = sys.argv[1:]
 pid_file = Path(state) / "auth.pid"
 marker = f"--e2e-rtc-auth={state}"
 try:
@@ -70,6 +78,8 @@ try:
             if action != "down":
                 print(pid)
                 sys.exit(0)
+            if owner:
+                require_slot_claim(int(slot))
             stop_process(pid, marker, group=False, stdout=stdout)
     with socket.socket() as probe:
         probe.settimeout(0.5)
@@ -95,16 +105,18 @@ case "$action" in
     fi
     [ "$action" != preflight ] || exit 0
     if [ -z "$id" ]; then
+      require_claim
       docker run -d --rm --name "$container" ${owner:+--label "$owner_label"} --network host livekit/livekit-server:latest \
         --bind 127.0.0.1 --port "$livekit_port" --node-ip 127.0.0.1 \
         --rtc.tcp_port "$tcp_port" --rtc.udp_port.start "$udp_port" --rtc.udp_port.end "$udp_port" \
         --keys "$key: $secret" >/dev/null || fail "could not start LiveKit container $container"
     fi
     if [ -z "$pid" ]; then
-      private_dir "$state"
       # Do not adopt an authorization process that appeared while Docker was starting.
       pid=$(authorization probe '') || exit 1
       [ -z "$pid" ] || fail 'authorization started concurrently'
+      require_claim
+      private_dir "$state"
       # Publish ownership before spawn; an empty PID is intentionally not proof of absence.
       printf '%s\n' "$owner" >"$state/auth.owner"
       : >"$state/auth.pid"
@@ -127,6 +139,7 @@ case "$action" in
     ;;
   down)
     id=$(livekit_id ${owner:+--filter "label=$owner_label"}) || fail "cannot inspect LiveKit container $container"
+    require_claim
     if [ -n "$id" ] && ! docker rm -f "$id" >/dev/null; then
       id=$(livekit_id ${owner:+--filter "label=$owner_label"}) || fail "cannot confirm that LiveKit stopped ($container)"
       [ -z "$id" ] || fail "could not stop LiveKit container $container"
@@ -136,7 +149,9 @@ case "$action" in
       private_dir "$state"
       [[ ! -L "$state/auth.owner" && -f "$state/auth.owner" && $(cat "$state/auth.owner") = "$owner" ]] || exit 0
     fi
+    require_claim
     authorization down "$owner"
+    require_claim
     rm -rf "$state"
     ;;
   *)

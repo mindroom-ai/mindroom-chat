@@ -94,9 +94,9 @@ export type MatrixEvent = {
   content: Record<string, unknown>;
 };
 
-export const STACK_SCRIPT = fileURLToPath(
-  new URL('../../scripts/agent-stack/stack.py', import.meta.url)
-);
+export const STACK_SCRIPT =
+  process.env.E2E_SLOT_AGENT_STACK ??
+  fileURLToPath(new URL('../../scripts/agent-stack/stack.py', import.meta.url));
 const EXIT_NO_CHECKOUT = 3;
 const EXIT_NO_HOMESERVER = 4;
 const EXIT_NO_KEYS = 5;

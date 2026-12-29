@@ -74,7 +74,7 @@ exec "{shutil.which('python3')}" "$@"
     def repository(self, files: dict[str, str]) -> tuple[Path, str]:
         """A Git repository with these scripts of this one (or the text given) and other files, and its commit."""
         repo = self.tmp / "app"
-        for relative, text in files.items():
+        for relative, text in {"scripts/e2e_slot_claim.py": "", **files}.items():
             target = repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             if text:

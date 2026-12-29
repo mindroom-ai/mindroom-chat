@@ -105,12 +105,11 @@ main() {
   agent_root="${E2E_AGENT_STACK_ROOT:-/tmp/mindroom-client-agents}"
   [[ "$agent_root" = /* ]] || agent_root="$repo/$agent_root"
   export E2E_AGENT_STACK_ROOT="$agent_root"
-  agent_stack() { python3 "$helpers/agent-stack/stack.py" "$slot" "$@"; }
   rtc_service() { E2E_CHECKOUT="$PWD" bash "$helpers/e2e-rtc.sh" "$slot" "$@"; }
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
-  unset E2E_SLOT_CLAIM
+  unset E2E_SLOT_CLAIM E2E_SLOT_AGENT_STACK E2E_SLOT_TEARDOWN_AGENT
   case "$1" in
     preflight) refuse_reserved; check_ports; exit ;;
     down)
@@ -137,7 +136,7 @@ main() {
     claim=
     fail "cannot claim $live"
   fi
-  export E2E_SLOT_CLAIM="$claim"
+  export E2E_SLOT_CLAIM="$claim" E2E_SLOT_AGENT_STACK="$helpers/agent-stack/stack.py"
   if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then fresh_preflight; fi
 
   if [ -n "$snapshot_rev" ]; then
@@ -163,6 +162,7 @@ main() {
   if [ "$fresh" = 1 ]; then
     fresh_preflight
     cleanup_matrix=1
+    export E2E_SLOT_TEARDOWN_AGENT=1
     run_child compose --progress quiet down --volumes --remove-orphans
   fi
   # With --rtc, `up` also recreates a running homeserver that does not announce the call service yet.
@@ -224,37 +224,29 @@ guard_agent_fixture() {
       [[ ! -L "$path" ]] || exit 2
     done
     [[ -f "$stack" && -f "$helper" && -f scripts/agent-stack/stub_model.py ]] || exit 2
-    # Redirect only the standard fixture entry; leave the archived Python module importable.
+    # Only older helpers need the environment override; never rewrite the archived Python module.
     require_slot
     python3 - "$helper" <<'PY' || exit 2
 from pathlib import Path
 import re
 import sys
 helper = Path(sys.argv[1])
-entry = (rb"(?m)^((?:export )?const STACK_SCRIPT\s*=\s*fileURLToPath\(\s*new URL\(\s*['\"]"
-         rb"\.\./\.\./scripts/agent-stack/)stack\.py(['\"],\s*import\.meta\.url\s*\)\s*\))")
-source, count = re.subn(entry, rb"\1.slot-fixture.py\2", helper.read_bytes())
-if count != 1:
+entry = (rb"(?m)^(?:export )?const STACK_SCRIPT\s*=\s*(?P<override>process\.env\.E2E_SLOT_AGENT_STACK\s*\?\?\s*)?"
+         rb"(?=fileURLToPath\(\s*new URL\(\s*['\"]\.\./\.\./scripts/agent-stack/stack\.py['\"],\s*import\.meta\.url\s*\)\s*\))")
+source = helper.read_bytes()
+matches = list(re.finditer(entry, source))
+if len(matches) != 1:
     sys.exit(2)
+match, = matches
+if match["override"]:
+    sys.exit(0)
+pos = match.end()
 helper.unlink()
 with helper.open("xb") as output:
-    output.write(source)
-PY
-    set -o noclobber
-    [[ ! -L scripts/agent-stack/.slot-fixture.py ]] || exit 2
-    cat >scripts/agent-stack/.slot-fixture.py <<'PY' || exit 2
-import os
-import sys
-slot, action = sys.argv[1:3]
-if slot != os.environ["E2E_SLOT_NUMBER"] or action not in ("up", "down", "status", "usage"):
-    sys.exit("agent fixture: expected an agent command for this snapshot's slot")
-if action != "down":
-    if not os.environ.get("E2E_SLOT_CLAIM"):
-        sys.exit("agent fixture: missing slot claim")
-    os.execv(sys.executable, [sys.executable, os.environ["E2E_SLOT_AGENT_STACK"], *sys.argv[1:]])
+    output.write(source[:pos] + b"process.env.E2E_SLOT_AGENT_STACK ?? " + source[pos:])
 PY
   ) || fail "incompatible agent fixture in $sha; use a revision with the standard agentStack helper"
-  export E2E_SLOT_NUMBER="$slot" E2E_SLOT_AGENT_STACK="$helpers/agent-stack/stack.py" E2E_AGENT_STACK_CHECKOUT="$tree"
+  export E2E_AGENT_STACK_CHECKOUT="$tree"
 }
 
 build_preview() {
@@ -315,34 +307,42 @@ fresh_preflight() {
     fail "cannot inspect Compose project $COMPOSE_PROJECT_NAME"
   [[ -z "$states" || "$states" =~ ^state=exited($'\n'state=exited)*$ ]] ||
     fail "Compose project $COMPOSE_PROJECT_NAME is active or unknown; stop it or pick another slot"
-  agent_stack preflight
+  python3 "$helpers/agent-stack/stack.py" "$slot" preflight
   require_slot
 }
 
-owns_slot() { [[ -n "${claim:-}" && ! -L "$claim" && ! -L "$live" && "$claim" -ef "$live" ]]; }
+owns_slot() { python3 -B "$helpers/e2e_slot_claim.py" "$slot" "${claim:-}"; }
 
 require_slot() { owns_slot || fail "lost the slot claim ($live)"; }
 
 stop_slot() {
   local mode=$1 failed=0
-  stop_owned() {
-    [[ "$mode" = operator ]] || owns_slot || return 1
-    without_token "$@"
+  local -a matrix=("E2E_MATRIX_PORT=$E2E_MATRIX_PORT" "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME"
+    docker compose -f "$compose_file")
+  step() {
+    if [[ "$mode" = recovery ]]; then
+      printf '  '; printf '%q ' "$@"; printf '\n'
+    elif [[ "$mode" = operator ]] || owns_slot; then
+      without_token "$@" || failed=1
+    else
+      failed=1
+    fi
   }
   # A refused or interrupted create must not stop RTC outside this claim.
   if [[ "$cleanup_rtc" = 1 ]]; then
-    stop_owned rtc_service down "${claim##*/}" || failed=1
+    step env "E2E_CHECKOUT=$PWD" "E2E_SLOT_CLAIM=$claim" bash "$helpers/e2e-rtc.sh" "$slot" down "${claim##*/}"
   fi
   if [[ "$mode" = operator || "$cleanup_matrix" = 1 ]]; then
     if [[ "$mode" != operator && "$fresh" = 0 ]]; then
       # The homeserver outlives the run: it stops naming the call service that is gone.
-      E2E_LIVEKIT_SERVICE_URL='' stop_owned compose --progress quiet up -d --wait || failed=1
+      step env E2E_LIVEKIT_SERVICE_URL= "${matrix[@]}" --progress quiet up -d --wait
     else
-      stop_owned compose down --volumes --remove-orphans || failed=1
-      stop_owned agent_stack down || failed=1
+      step env "${matrix[@]}" down --volumes --remove-orphans
+      step env E2E_SLOT_TEARDOWN_AGENT= "E2E_SLOT_CLAIM=${claim:-}" "E2E_AGENT_STACK_ROOT=$agent_root" \
+        python3 "$helpers/agent-stack/stack.py" "$slot" down
     fi
   fi
-  if [[ "$mode" = operator ]]; then stop_owned rtc_service down || failed=1; fi
+  if [[ "$mode" = operator ]]; then step rtc_service down; fi
   [ "$failed" = 0 ]
 }
 
@@ -358,19 +358,7 @@ cleanup_slot() {
     echo "e2e-slot $slot: teardown failed; slot is still reserved ($live); agent root: $agent_root" >&2
     echo 'Wait for the old runner and its commands to exit; verify ownership of any surviving services. Keep the claim in place during recovery.' >&2
     printf 'Before each command, confirm %q and %q are still non-symlinks to the same inode.\n' "$live" "$claim" >&2
-    if [[ "$cleanup_rtc" = 1 ]]; then
-      printf '  bash %q %q down %q\n' "$helpers/e2e-rtc.sh" "$slot" "${claim##*/}" >&2
-    fi
-    if [[ "$cleanup_matrix" = 1 ]]; then
-      if [[ "$fresh" = 1 ]]; then
-        printf '  E2E_MATRIX_PORT=%q COMPOSE_PROJECT_NAME=%q docker compose -f %q down --volumes --remove-orphans\n' \
-          "$E2E_MATRIX_PORT" "$COMPOSE_PROJECT_NAME" "$compose_file" >&2
-        printf '  E2E_AGENT_STACK_ROOT=%q python3 %q %q down\n' "$agent_root" "$helpers/agent-stack/stack.py" "$slot" >&2
-      else
-        printf "  E2E_LIVEKIT_SERVICE_URL='' E2E_MATRIX_PORT=%q COMPOSE_PROJECT_NAME=%q docker compose -f %q up -d --wait\n" \
-          "$E2E_MATRIX_PORT" "$COMPOSE_PROJECT_NAME" "$compose_file" >&2
-      fi
-    fi
+    stop_slot recovery >&2
     printf 'Only after confirming cleanup, and only if these are still the same inode, unlink %q and %q.\n' "$live" "$claim" >&2
   else
     unlink "$claim"

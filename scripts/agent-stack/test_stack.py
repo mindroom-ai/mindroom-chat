@@ -421,6 +421,7 @@ class CommandLineTests(unittest.TestCase):
         environment = {
             "E2E_AGENT_STACK_ROOT": directory.name,
             "E2E_SLOT_CLAIM": "",
+            "E2E_SLOT_TEARDOWN_AGENT": "",
             "E2E_AGENT_MODEL": "",
             "E2E_AGENT_TRANSCRIPTION": "",
             "E2E_AGENT_CLIENT_SESSIONS": "",
@@ -1033,6 +1034,8 @@ class CommandLineTests(unittest.TestCase):
         build.assert_called_once_with(Path("/mindroom"), "a" * 40, tag)
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], tag)
         self.assertEqual(state["computers"], {"image": tag, "tools": ["browser_mcp"]})
+        self.assertEqual(json.loads(env["MINDROOM_DOCKER_WORKER_LABELS_JSON"])['mindroom-client-e2e.stack'],
+                         state["workerScope"])
         env, state, build = self.started_with_computers("--computer-image", "worker:given")
         build.assert_not_called()
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], "worker:given")
@@ -1063,6 +1066,49 @@ class CommandLineTests(unittest.TestCase):
             ["ps --all --quiet --filter label=mindroom-client-e2e.slot=7", "rm --force c1 c2"],
         )
         self.assertFalse(self.slot_dir.exists())
+
+    def test_managed_down_rechecks_claim_after_listing_its_workers(self) -> None:
+        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
+        claim.touch()
+        os.link(claim, live)
+        self.slot_dir.mkdir()
+        path = self.slot_dir / "state.json"
+        path.write_text(json.dumps({"slot": 7, "workerScope": "tdeadbeef", "computers": {"image": "worker:given"}}))
+
+        def docker(command, **_kwargs):
+            if command[1] == "ps":
+                live.unlink()
+                live.write_text("replacement")
+                return subprocess.CompletedProcess(command, 0, "old-id\n", "")
+            self.fail(f"old runner issued worker removal after reassignment: {command}")
+
+        with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}), mock.patch.object(
+            subprocess, "run", side_effect=docker,
+        ) as run:
+            self.assertEqual(self.main("7", "down"), 2, self.stderr.getvalue())
+        run.assert_called_once_with(
+            ["docker", "ps", "--all", "--quiet", "--filter", "label=mindroom-client-e2e.stack=tdeadbeef"],
+            capture_output=True, text=True,
+        )
+        self.assertTrue(path.is_file())
+        self.assertEqual(live.read_text(), "replacement")
+
+        live.unlink()
+        os.link(claim, live)
+        calls = self.fake_docker()
+        with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}):
+            self.assertEqual(self.main("7", "down"), 0)
+        self.assertEqual(calls.read_text().splitlines(), [
+            "ps --all --quiet --filter label=mindroom-client-e2e.stack=tdeadbeef", "rm --force c1 c2",
+        ])
+
+    def test_fresh_runner_owns_down_even_when_a_historical_spec_requests_it(self) -> None:
+        with mock.patch.dict(os.environ, {"E2E_SLOT_TEARDOWN_AGENT": "1"}), mock.patch.object(stack, "stop") as stop:
+            with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(self.root / ".e2e-7.stale")}):
+                self.assertEqual(self.main("7", "down"), 0)
+                stop.assert_not_called()
+            self.assertEqual(self.main("7", "down"), 0)
+            stop.assert_called_once_with(self.slot_dir)
 
     def test_a_failed_removal_keeps_the_slot_so_down_can_try_again(self) -> None:
         self.fake_docker("Cannot connect to the Docker daemon")
