@@ -77,7 +77,11 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
     ]);
   }
   let sequence = 0;
-  const sync = (content: PackContent, event_id = `$remote${++sequence}`) => {
+  const sync = (
+    content: PackContent,
+    event_id = `$remote${++sequence}`,
+    stateKey = address?.stateKey
+  ) => {
     const event = new MatrixEvent({
       content,
       ...(address
@@ -85,7 +89,7 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
             event_id,
             type: StateEvent.PoniesRoomEmotes,
             room_id: address.roomId,
-            state_key: address.stateKey,
+            state_key: stateKey,
           }
         : { type: AccountDataEvent.PoniesUserEmotes }),
     });
@@ -595,14 +599,7 @@ it.each(['unchanged', 'changed'])(
   async (outcome) => {
     const { client, room, send, showRoomPacks, showChats, sync } = openPack('room', added);
     const second = { ...base, pack: { display_name: 'Second pack' } };
-    room!.currentState.setStateEvents([
-      new MatrixEvent({
-        type: StateEvent.PoniesRoomEmotes,
-        room_id: room!.roomId,
-        state_key: '2',
-        content: second,
-      }),
-    ]);
+    act(() => sync(second, '$second', '2'));
     const checked = deferred<PackContent>();
     vi.mocked(client.getStateEvent).mockImplementation(async (_room, _type, key) =>
       key === '2' ? second : checked.promise
@@ -660,6 +657,83 @@ it('keeps Cancel available but disables a marked Delete after permission drops',
   expect(send).not.toHaveBeenCalled();
   click('Cancel');
   expect(screen.getByRole('button', { name: 'View' })).toBeTruthy();
+});
+
+it('does not transfer a failed delete mark to a replacement at the first pack key', async () => {
+  const { client, room, send, showRoomPacks, sync } = openPack('room', added, '');
+  const replacement = { ...base, pack: { display_name: 'Replacement' } };
+  vi.mocked(client.getStateEvent).mockResolvedValueOnce(replacement);
+  showRoomPacks();
+  click('Delete Animals');
+  await act(async () => click('Delete'));
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
+  act(() => sync(replacement, '$replacement'));
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'View' })).toBeTruthy();
+  act(() => sync(added, '$remote1'));
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  act(() => sync(replacement, '$replacement'));
+  click('Delete Replacement');
+  await act(async () => click('Delete'));
+  expect(send).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '');
+});
+
+it('keeps only unchanged selections after a partial delete and same-key replacement', async () => {
+  const { client, room, send, showRoomPacks, sync } = openPack('room', added, '');
+  const second = { ...base, pack: { display_name: 'Second' } };
+  const third = { ...base, pack: { display_name: 'Third' } };
+  const replacement = { ...base, pack: { display_name: 'Replacement' } };
+  act(() => {
+    sync(second, '$second', '2');
+    sync(third, '$third', '3');
+  });
+  const get = vi.mocked(client.getStateEvent);
+  const read = get.getMockImplementation()!;
+  get.mockImplementation(async (roomId, type, key) => {
+    if (key === '3') throw new Error('Offline');
+    return key === '' ? replacement : read(roomId, type, key);
+  });
+  showRoomPacks();
+  ['Animals', 'Second', 'Third'].forEach((name) => click(`Delete ${name}`));
+  await act(async () => click('Delete'));
+  expect(send).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '2');
+  act(() => {
+    sync({}, '$deleted', '2');
+    sync(replacement, '$replacement');
+  });
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Delete Replacement' })).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
+  get.mockImplementation(read);
+  await act(async () => click('Delete'));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenLastCalledWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '3');
+});
+
+it('recognizes an identical-content replacement while Delete validation is held', async () => {
+  const { client, send, showRoomPacks, sync } = openPack('room', added, '');
+  const checked = deferred<PackContent>();
+  vi.mocked(client.getStateEvent).mockReturnValueOnce(checked.promise);
+  showRoomPacks();
+  click('Delete Animals');
+  await act(async () => click('Delete'));
+  act(() => sync(added, '$replacement'));
+  await act(async () => checked.finish(added));
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Delete Animals' })).toBeTruthy();
+});
+
+it('does not mark room packs without a known event version', () => {
+  const { showRoomPacks, sync } = openPack('room', undefined, '');
+  act(() => {
+    sync(added, '');
+    sync({ ...base, pack: { display_name: 'Second' } }, '', '2');
+  });
+  showRoomPacks();
+  expect(screen.getAllByRole('button', { name: 'View' })).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: /^Delete / })).toBeNull();
 });
 
 it('does not offer a no-op Reset when only an accepted write is waiting', async () => {
@@ -1167,23 +1241,31 @@ it('releases the avatar token and reports a failed upload without losing the nam
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('shows an avatar upload failure beside a conflicting metadata form', async () => {
-  const { client, sync } = openPack('personal', base);
-  vi.spyOn(dom, 'selectFile').mockResolvedValue(birdFile());
-  const media = mockMedia(client);
-  click('Edit');
-  formField('Name', 'Draft name');
-  await act(async () => click('Upload'));
-  act(() => sync({ ...base, pack: { display_name: 'Remote name' } }));
-  await act(async () => media.fail(new Error('upload rejected')));
-  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
-    expect.stringContaining('Cancel this edit'),
-    "Couldn't upload the images. Try again.",
-  ]);
-  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
-  click('Cancel');
-  expect(screen.queryByRole('alert')).toBeNull();
-});
+it.each(['Upload', 'Select'])(
+  'shows a %s failure beside a conflicting metadata form',
+  async (action) => {
+    const { client, sync } = openPack('personal', base);
+    vi.spyOn(dom, 'selectFile').mockResolvedValue(action === 'Select' ? [birdFile()] : birdFile());
+    const media = mockMedia(client);
+    click('Edit');
+    formField('Name', 'Draft name');
+    const rename = () => sync({ ...base, pack: { display_name: 'Remote name' } });
+    if (action === 'Select') act(rename);
+    await act(async () => click(action));
+    if (action === 'Upload') act(rename);
+    expect(client.uploadContent).toHaveBeenCalledOnce();
+    await act(async () => media.fail(new Error('upload rejected')));
+    expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+      expect.stringContaining('Cancel this edit'),
+      "Couldn't upload the images. Try again.",
+    ]);
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
+    click('Cancel');
+    if (action === 'Select')
+      expect(screen.getByRole('alert').textContent).toBe("Couldn't upload the images. Try again.");
+    else expect(screen.queryByRole('alert')).toBeNull();
+  }
+);
 
 it.each([
   ['personal', 'picker'],

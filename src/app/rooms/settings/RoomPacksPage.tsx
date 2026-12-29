@@ -249,18 +249,19 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
   const live = useMemo(() => packs.filter((pack) => !pack.deleted), [packs]);
   const liveKeys = useMemo(() => live.map((pack) => pack.address?.stateKey ?? ''), [live]);
   const title = t('featureUi.roomSettings.navigation.emojisStickers');
-  // Marks of packs that are gone (deleted elsewhere) no longer count.
-  const markedPacks = live.filter((pack) => pack.address && marked.has(pack.address.stateKey));
+  // A mark names a state event, not whichever pack next occupies its key.
+  const markedPacks = live.filter((pack) => pack.id && marked.has(pack.id));
+  if (markedPacks.length < marked.size) setMarked(new Set(markedPacks.map((pack) => pack.id)));
 
   if (viewing) {
     return <ImagePackView address={viewing} requestClose={() => setViewing(undefined)} />;
   }
 
-  const toggleMark = (stateKey: string) =>
+  const toggleMark = (id: string) =>
     setMarked((previous) => {
       const next = new Set(previous);
-      if (next.has(stateKey)) next.delete(stateKey);
-      else next.add(stateKey);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
 
@@ -269,16 +270,22 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
     setDeleting(true);
     setDeleteFailed(false);
     Promise.all(
-      markedPacks.map((pack) =>
-        getPackSubmission(client, pack.address).submit((fresh) =>
-          arePlainValuesEqual(fresh, pack.content) ? {} : undefined
-        )
-      )
+      markedPacks.map(({ address, id, content }) => {
+        const submission = getPackSubmission(client, address);
+        const selected = () => submission.event()?.getId() === id;
+        return (
+          selected() &&
+          submission.submit((fresh) =>
+            selected() && arePlainValuesEqual(fresh, content) ? {} : undefined
+          )
+        );
+      })
     )
       .then(
         (applied) => {
           if (!alive()) return;
-          if (applied.every(Boolean)) setMarked(new Set());
+          if (applied.every(Boolean))
+            setMarked((previous) => new Set([...previous].filter((id) => !marked.has(id))));
           else setDeleteFailed(true);
         },
         () => alive() && setDeleteFailed(true)
@@ -321,10 +328,10 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
                   <PackTile
                     key={stateKey}
                     pack={pack}
-                    canEdit={canEdit}
-                    marked={marked.has(stateKey)}
+                    canEdit={canEdit && !!pack.id}
+                    marked={marked.has(pack.id)}
                     onView={() => setViewing({ roomId: room.roomId, stateKey })}
-                    onToggleMark={() => toggleMark(stateKey)}
+                    onToggleMark={() => toggleMark(pack.id)}
                   />
                 );
               })

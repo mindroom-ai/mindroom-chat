@@ -373,7 +373,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
                 {t('featureUi.commonSettings.emojisStickers.roomPacks.noPacks')}
               </Text>
             )}
-            {error && (!conflict || error === 'avatar') && (
+            {error && (!conflict || error !== 'apply') && (
               <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
                 {packText(
                   error === 'apply' ? 'failedToApplyChangesPleaseTryAgain' : 'uploadFailed'
