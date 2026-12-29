@@ -1189,14 +1189,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     committedAlignment === undefined &&
     opensAtLatest &&
     ownReplies.some((event) => !isOpeningReplyHidden(event, event.getId() ?? ''));
-  const startAligned =
-    committedAlignment ??
-    !(
-      hasOpeningReply &&
-      !threadState.canPaginateThreadFront &&
-      (!ownThreadEvents.some((event) => event.getId() === threadId) ||
-        (showThreadLoadOlder && !matchesServerThreadSummary(threadState.thread, ownThreadEvents)))
-    );
+  const endAlignOpeningTail =
+    hasOpeningReply &&
+    !threadState.canPaginateThreadFront &&
+    ((showThreadLoadOlder && !matchesServerThreadSummary(threadState.thread, ownThreadEvents)) ||
+      // A terminal replies page does not rule out a root still arriving from the cache.
+      ((!history.backwardBoundaryConfirmed || !session.snapshot.open.initialCacheHydrated) &&
+        !ownThreadEvents.some((event) => event.getId() === threadId)));
+  const startAligned = committedAlignment ?? !endAlignOpeningTail;
   const unreadAtOpen = useMemo(
     () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, isClosedTurnRow),
     [openingUnread, isHiddenOutsideTurn, isClosedTurnRow]
