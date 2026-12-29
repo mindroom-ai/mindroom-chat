@@ -832,6 +832,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("MindRoom exited while starting (exit 7)", self.stderr.getvalue())
         self.assertEqual(len(spawned), 1)
         self.assertEqual(spawned[0].returncode, 7)
+        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
 
     def test_a_new_slot_without_keys_and_its_files_are_the_owners_only(self) -> None:
         with self.starting():
@@ -874,6 +875,7 @@ class CommandLineTests(unittest.TestCase):
                 self.assertNotEqual(state.get("startup"), "launching")
                 with mock.patch.object(stack, "stop_process") as stop:
                     if after_stub:
+                        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
                         self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
                         self.assertIn(mock.call(123, str(self.slot_dir)), stop.call_args_list)
                         self.assertFalse(self.slot_dir.exists())
@@ -1340,6 +1342,25 @@ class AliveTests(unittest.TestCase):
             mock.patch.object(stack.subprocess, "run", side_effect=FileNotFoundError("ps")),
         ):
             self.assertFalse(stack.alive(4242, "/slot-7"))
+
+    def test_legacy_rtc_stdout_on_darwin_requires_the_same_owner_device_and_inode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "auth.log"
+            log.touch()
+            info = log.stat()
+            ps = subprocess.CompletedProcess([], 0, stdout="node e2e/rtc/authorization-service.mjs\n")
+            for changes in ({}, {"uid": info.st_uid + 1}, {"dev": info.st_dev + 1}, {"ino": info.st_ino + 1}):
+                fields = {"uid": info.st_uid, "dev": info.st_dev, "ino": info.st_ino} | changes
+                output = "p4242\0u{uid}\0\nf1\0tREG\0D{dev:#x}\0i{ino}\0\n".format(**fields).encode()
+                lsof = subprocess.CompletedProcess([], 0, stdout=output)
+                with (
+                    self.subTest(changes=changes),
+                    mock.patch.object(sys, "platform", "darwin"),
+                    mock.patch.object(Path, "read_bytes", side_effect=FileNotFoundError),
+                    mock.patch.object(stack.subprocess, "run", side_effect=[ps, lsof]),
+                ):
+                    self.assertIs(stack.process_matches(4242, "e2e/rtc/authorization-service.mjs", stdout=log),
+                                  None if changes else True)
 
     def test_failed_process_inspection_does_not_prove_vacancy(self) -> None:
         with (mock.patch.object(Path, "read_bytes", side_effect=FileNotFoundError),

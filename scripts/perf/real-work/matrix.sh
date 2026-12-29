@@ -129,29 +129,13 @@ collect() {
     done
   done
 }
-benchmark() {
-  local slot=$1 helpers=$2 stack=scripts/agent-stack/stack.py
-  if ! grep -Fq "../../scripts/agent-stack/stack.py" e2e/helpers/agentStack.ts || ! physical_dir "$PWD/scripts/agent-stack" ||
-     [[ ! -f "$stack" || -L "$stack" || ! -f scripts/agent-stack/stub_model.py || ! -f e2e/perf/real-work.live.spec.ts ]]; then
-    echo "matrix: incompatible real-work fixture in $MINDROOM_BUILD_VERSION; use a revision with the real-work spec and standard agentStack helper" >&2
-    return 2
-  fi
-  # Historical multi-agent afterAll calls this path with down. Only e2e-slot may tear down.
-  cat >"$stack" <<PY || return 2
-import os, sys
-if sys.argv[1:3] == ["$slot", "down"]:
-    sys.exit(0)
-if sys.argv[1:3] != ["$slot", "up"]:
-    sys.exit("matrix: expected the benchmark to start its own agent stack")
-os.environ["E2E_AGENT_STACK_CHECKOUT"] = os.getcwd()
-os.execv(sys.executable, [sys.executable, os.environ.pop("MATRIX_AGENT_GUARD"), *sys.argv[1:]])
-PY
-  MATRIX_AGENT_GUARD="$helpers/agent-stack/stack.py" npx playwright test e2e/perf/real-work.live.spec.ts
-}
-export -f benchmark physical_dir
+if ! git cat-file -e "$commit:e2e/perf/real-work.live.spec.ts"; then
+  echo "matrix: $commit has no real-work spec" >&2
+  exit 2
+fi
 rc=0
 E2E_CHECKOUT="$PWD" bash "$helpers/e2e-slot.sh" "$slot" --snapshot="$commit" --preview \
-  bash -c '\''benchmark "$@"'\'' benchmark "$slot" "$helpers" || rc=$?
+  npx playwright test e2e/perf/real-work.live.spec.ts || rc=$?
 collect "$tree/$dest" "$dest" "*.json" "*.jsonl" "*.cpuprofile"
 if [ -d "$dest" ]; then collect "$E2E_SNAPSHOT_ROOT/builds/$commit/assets" "$dest/served-build/assets" "*.js"; fi
 if [ "$rc" = 0 ]; then

@@ -124,7 +124,7 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
   The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
-  The matrix only adapts the standard agent helper's stack entry point in the private test snapshot, so a historical multi-agent `afterAll` cannot stop the stack itself.
+  The slot runner adapts the standard agent helper's stack entry point in the disposable real-work snapshot, including suite runs, so a historical multi-agent `afterAll` cannot stop the stack itself.
   If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
   Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
   Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic agent-stack teardown; a standalone run leaves its stack for the operator.
@@ -227,7 +227,7 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
   Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
   If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
-  For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log; where process descriptors cannot be inspected, stop the verified service manually and retry `down`.
+  For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log (via `/proc` on Linux or `lsof` on macOS); if the match cannot be verified, identify and stop only the slot's authorization process manually before retrying the reported RTC cleanup.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 

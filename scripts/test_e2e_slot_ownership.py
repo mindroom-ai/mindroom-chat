@@ -12,6 +12,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -39,7 +40,8 @@ class SlotOwnershipTests(PluginDirTestCase):
         gate = (REPOSITORY / GATE).read_text()
         self.repo, self.sha = self.repository({
             **dict.fromkeys((SLOT, SUITE, GATE, MATRIX, "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs",
-                             "scripts/matrix_http.py", "e2e/perf/real-work.live.spec.ts", "e2e/helpers/agentStack.ts"), ""),
+                             "scripts/matrix_http.py", "e2e/perf/real-work.live.spec.ts"), ""),
+            "e2e/helpers/agentStack.ts": "new URL('../../scripts/agent-stack/stack.py', import.meta.url)\n",
             "scripts/agent-stack/stub_model.py": "# fixture\n",
             **dict.fromkeys(re.findall(r"^  (e2e/\S+\.spec\.ts) +#", gate, re.M), "// scripts/e2e-rtc.sh\n"),
             "scripts/e2e-rtc.sh": f'''#!/bin/bash
@@ -224,20 +226,30 @@ time.sleep(12)
         self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down", "rtc-down"])
 
     def test_owned_stop_failure_retains_claim_and_blocks_the_next_run(self) -> None:
-        for service in ("compose", "agent", "rtc"):
+        for service, rtc in (("compose", False), ("agent", True), ("rtc", True)):
             with self.subTest(service=service):
                 self.ready.unlink(missing_ok=True)
-                out = self.done(self.start(SLOT, "1", "--fresh", "--rtc", "bash", "-c", 'touch "$READY"',
+                flags = ("--fresh", "--rtc") if rtc else ("--fresh",)
+                out = self.done(self.start(SLOT, "1", *flags, "bash", "-c", 'touch "$READY"',
                                            STOP_FAIL=service, MATRIX_STOP_FAIL="1" if service == "agent" else ""), 1)
                 claim = self.slots / "1.live.json"
                 private, = self.slots.glob(".e2e-1.*")
                 self.assertTrue(claim.samefile(private))
                 self.assertIn(self.env["E2E_AGENT_STACK_ROOT"], out)
                 self.assertIn("still reserved", out)
+                self.assertNotIn("e2e-slot.sh 1 down", out)
+                self.assertIn("down --volumes --remove-orphans", out)
+                self.assertIn("stack.py 1 down", out)
+                if rtc:
+                    self.assertIn(f"e2e-rtc.sh 1 down {private.name}", out)
+                else:
+                    self.assertNotIn("e2e-rtc.sh", out)
                 before = self.journal()
                 self.done(self.start(SLOT, "1", "--fresh", "true"), 2)
                 self.assertEqual(self.journal(), before)
-                self.done(self.start(SLOT, "1", "down"))
+                commands = [line.strip() for line in out.splitlines() if line.startswith("  ")]
+                self.done(self.start("-c", "set -e\n" + "\n".join(commands)))
+                self.assertEqual(self.journal()[len(before):], (["rtc-down"] if rtc else []) + ["matrix-down", "agent-down"])
                 self.assertTrue(claim.samefile(private))
                 claim.unlink()
                 private.unlink()
@@ -409,7 +421,9 @@ esac
                     self.assertTrue(log.stat().st_size)
                     (state / "auth.pid").write_text(str(process.pid))
                     self.env["FIXTURE_AUTH_PORT"] = log.read_text().strip()
-                    verified = owned and Path("/proc/self/fd").is_dir()
+                    verified = owned and (Path("/proc/self/fd").is_dir() or (
+                        sys.platform == "darwin" and Path("/usr/sbin/lsof").is_file()
+                    ))
                     self.done(self.start("scripts/e2e-rtc.sh", "1", "down"), int(not verified))
                     if verified:
                         self.assertEqual(process.wait(timeout=3), -signal.SIGTERM)
@@ -670,11 +684,20 @@ test "$MINDROOM_BUILD_VERSION" = "$PINNED"
 grep -q 'pinned workload model' scripts/agent-stack/stub_model.py
 if [ "$1" = playwright ]; then
     grep -q 'pinned benchmark' "$3"
-    python3 scripts/agent-stack/stack.py 1 up --agents 2
-    python3 scripts/agent-stack/stack.py 1 down
+    if [ "${REASSIGN:-}" = 1 ]; then
+        live="$E2E_LIVE_SLOTS_DIR/1.live.json"
+        unlink "$live"
+        printf replacement > "$live"
+    else
+        python3 scripts/agent-stack/stack.py 1 up --agents 2
+    fi
+    python3 scripts/agent-stack/stack.py 1 down || echo historical-afterAll-failed >> "$EVENTS"
     printf 'benchmark-ended\\n' >> "$EVENTS"
     mkdir -p test-results/perf/real-work
     printf '{}' >test-results/perf/real-work/score.json
+    if [ -n "${PLAYWRIGHT_JSON_OUTPUT_FILE:-}" ]; then
+        printf '%s\\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+    fi
     exit 0
 fi
 ''' + FAKE_NPX.split("\n", 1)[1])
@@ -684,6 +707,29 @@ fi
         self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "benchmark-ended", "matrix-down", "agent-down"])
         self.assertTrue((out / "dev-1/score.json").is_file())
         self.assertEqual(list(self.slots.iterdir()), [])
+
+        (self.repo / "node_modules/pinned-deps").touch()
+        self.done(self.start(SUITE, "--rev", pinned, "--slots", "1", "e2e/perf/real-work.live.spec.ts",
+                             PINNED=pinned, REASSIGN="1"), 1)
+        self.assertEqual(self.journal()[5:], ["matrix-down", "matrix-up", "benchmark-ended"])
+        replacement = self.slots / "1.live.json"
+        self.assertEqual(replacement.read_text(), "replacement")
+        self.assertEqual(agent.read_text(), guarded[1])
+        replacement.unlink()
+
+        original = self.tmp / "shared-stack.py"
+        original.write_text("never write through a snapshot symlink\n")
+        agent.unlink()
+        agent.symlink_to(original)
+        subprocess.run([*git, "commit", "-qam", "unsupported symlinked lifecycle"], cwd=self.repo, check=True, timeout=10)
+        agent.unlink()
+        agent.write_text(guarded[1])
+        events = self.journal()
+        out = self.done(self.start(SLOT, "1", "--snapshot", "false"), 2)
+        self.assertIn("incompatible real-work fixture", out)
+        self.assertEqual(self.journal(), events)
+        self.assertEqual(original.read_text(), "never write through a snapshot symlink\n")
+        self.assertFalse(list(self.slots.iterdir()))
 
     def test_backend_vacancy_is_checked_by_stack_owner(self) -> None:
         for script in ("agent-stack/stack.py", "matrix_http.py"):

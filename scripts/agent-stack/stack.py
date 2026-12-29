@@ -520,6 +520,20 @@ def check_plugin_dirs(venv_bin: Path, directories: list[Path]) -> list[dict]:
 # Processes
 
 
+def darwin_stdout_matches(pid: int, log: os.stat_result) -> bool:
+    result = subprocess.run(
+        ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-d", "1", "-F0pufDti"],
+        capture_output=True, timeout=3,
+    )
+    # Accept only a single process and its regular fd 1, with the kernel's device and inode.
+    match = re.fullmatch(rb"p(\d+)\0u(\d+)\0\nf1\0tREG\0D0x([0-9a-fA-F]+)\0i(\d+)\0\n", result.stdout)
+    if result.returncode or not match:
+        return False
+    return (int(match[1]), int(match[2]), int(match[3], 16), int(match[4])) == (
+        pid, log.st_uid, log.st_dev, log.st_ino,
+    )
+
+
 def process_matches(
     pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None, stdout: Path | None = None,
 ) -> bool | None:
@@ -555,15 +569,15 @@ def process_matches(
         # Legacy RTC has no slot argument. Match its owner's actual redirected log, not its name.
         try:
             log_info = stdout.lstat()
-            if (
-                proc.stat().st_uid != os.geteuid()
-                or log_info.st_uid != os.geteuid()
-                or not stat.S_ISREG(log_info.st_mode)
-                or not os.path.samestat(log_info, (proc / "fd/1").stat())
-            ):
+            if log_info.st_uid != os.geteuid() or not stat.S_ISREG(log_info.st_mode):
                 return None
-        except OSError:
-            return None  # No /proc (macOS), or identity cannot be checked now.
+            same_log = darwin_stdout_matches(pid, log_info) if sys.platform == "darwin" else (
+                proc.stat().st_uid == log_info.st_uid and os.path.samestat(log_info, (proc / "fd/1").stat())
+            )
+            if not same_log:
+                return None
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return None  # Identity cannot be checked now.
     return True
 
 
@@ -1180,7 +1194,10 @@ def vacant(slot_dir: Path, slot: int) -> bool:
     if state == PREPARING:
         return True
     pids = state.get("pids") if isinstance(state, dict) else None
-    if not isinstance(pids, dict) or state.get("ready") is not True or "backend" not in pids:
+    if not isinstance(pids, dict) or not pids:
+        return False
+    startup = state.get("startup")
+    if startup != "stopped" and (startup is not None or state.get("ready") is not True or "backend" not in pids):
         return False
     markers = slot_markers(slot_dir, state)
     if any(process_matches(pid, *markers) is not False for pid in pids.values()):
@@ -1526,6 +1543,12 @@ def up(slot: int, args: argparse.Namespace) -> dict:
         # Whatever this start launched stops; its logs stay in the slot directory until the next start.
         for process in processes.values():
             stop_process(process.pid, process=process)
+        if processes:
+            with contextlib.suppress(OSError, UnicodeError):
+                state = read_state(slot_dir)
+                recorded = {name: process.pid for name, process in processes.items()}
+                if isinstance(state, dict) and state.get("startup") is None and state.get("pids") == recorded:
+                    (slot_dir / "state.json").write_text(json.dumps({**state, "startup": "stopped"}, indent=1))
         raise
 
 

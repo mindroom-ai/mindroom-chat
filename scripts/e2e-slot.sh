@@ -193,6 +193,9 @@ snapshot() {
   mkdir -p "$tree"
   git archive "$sha" | tar -x -C "$tree"
   ln -s "$repo/node_modules" "$tree/node_modules"
+  if [[ "$slot" != build && ( -e "$tree/e2e/perf/real-work.live.spec.ts" || -L "$tree/e2e/perf/real-work.live.spec.ts" ) ]]; then
+    guard_real_work
+  fi
   # The copy has no .git, so give the build the version the checkout would report.
   export MINDROOM_BUILD_VERSION="$sha"
   [ "$2" = 1 ] || return 0
@@ -209,6 +212,32 @@ snapshot() {
   if [ "$slot" != build ]; then
     export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
   fi
+}
+
+guard_real_work() {
+  local stack=scripts/agent-stack/stack.py spec=e2e/perf/real-work.live.spec.ts helper=e2e/helpers/agentStack.ts
+  require_slot
+  (
+    [[ ! -L "$tree" ]] && cd "$tree" && [[ ! . -ef "$repo" ]] || exit 2
+    for path in scripts scripts/agent-stack "$stack" scripts/agent-stack/stub_model.py e2e e2e/perf "$spec" e2e/helpers "$helper"; do
+      [[ ! -L "$path" ]] || exit 2
+    done
+    [[ -f "$stack" && -f "$spec" && -f "$helper" && -f scripts/agent-stack/stub_model.py ]] || exit 2
+    grep -Fq '../../scripts/agent-stack/stack.py' "$helper" || exit 2
+    # Historical multi-agent afterAll calls this entry point directly. Only the slot owner may stop it.
+    require_slot
+    unlink "$stack" || exit 2
+    set -o noclobber
+    cat >"$stack" <<'PY' || exit 2
+import os, sys
+slot, action = sys.argv[1:3]
+if slot != os.environ["E2E_SLOT_NUMBER"] or action not in ("up", "down", "status", "usage"):
+    sys.exit("real-work: expected an agent command for this snapshot's slot")
+if action != "down":
+    os.execv(sys.executable, [sys.executable, os.environ["E2E_SLOT_AGENT_STACK"], *sys.argv[1:]])
+PY
+  ) || fail "incompatible real-work fixture in $sha; use a revision with the standard agentStack helper"
+  export E2E_SLOT_NUMBER="$slot" E2E_SLOT_AGENT_STACK="$helpers/agent-stack/stack.py" E2E_AGENT_STACK_CHECKOUT="$tree"
 }
 
 build_preview() {
@@ -311,12 +340,16 @@ cleanup_slot() {
   if owns_slot; then
     echo "e2e-slot $slot: teardown failed; slot is still reserved ($live); agent root: $agent_root" >&2
     echo 'Wait for the old runner and its commands to exit; verify ownership of any surviving services. Keep the claim in place during recovery.' >&2
-    if [[ "$fresh" = 1 && "$cleanup_matrix" = 1 ]]; then
-      printf '  E2E_AGENT_STACK_ROOT=%q E2E_CHECKOUT=%q bash %q %q down\n' \
-        "$agent_root" "$PWD" "$helpers/e2e-slot.sh" "$slot" >&2
-    elif [[ "$cleanup_rtc" = 1 ]]; then
+    printf 'Before each command, confirm %q and %q are still non-symlinks to the same inode.\n' "$live" "$claim" >&2
+    if [[ "$cleanup_rtc" = 1 ]]; then
       printf '  bash %q %q down %q\n' "$helpers/e2e-rtc.sh" "$slot" "${claim##*/}" >&2
-      if [[ "$cleanup_matrix" = 1 ]]; then
+    fi
+    if [[ "$cleanup_matrix" = 1 ]]; then
+      if [[ "$fresh" = 1 ]]; then
+        printf '  E2E_MATRIX_PORT=%q COMPOSE_PROJECT_NAME=%q docker compose -f %q down --volumes --remove-orphans\n' \
+          "$E2E_MATRIX_PORT" "$COMPOSE_PROJECT_NAME" "$compose_file" >&2
+        printf '  E2E_AGENT_STACK_ROOT=%q python3 %q %q down\n' "$agent_root" "$helpers/agent-stack/stack.py" "$slot" >&2
+      else
         printf "  E2E_LIVEKIT_SERVICE_URL='' E2E_MATRIX_PORT=%q COMPOSE_PROJECT_NAME=%q docker compose -f %q up -d --wait\n" \
           "$E2E_MATRIX_PORT" "$COMPOSE_PROJECT_NAME" "$compose_file" >&2
       fi
