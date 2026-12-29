@@ -541,7 +541,7 @@ describe('the call view title bar', () => {
   it('docks from the window and takes the person to the call room', () => {
     roomCall([me, person('@ana:panel.test')]);
     store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
-    renderPanel({ frame: frame() });
+    renderPanel({ frame: frame(), route: roomRoute('!other:panel.test') });
     expect(button('Float')).toBeNull();
 
     // Its icon points to the side, which mirrors in right-to-left languages.
@@ -598,8 +598,12 @@ describe('the call view title bar', () => {
     expect(navigation.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$plan');
   });
 
-  it('keeps the floating call accessible while a side reply edit blocks docking here', () => {
-    roomCall([me, person('@ana:panel.test')]);
+  it.each([
+    ['a room call', undefined],
+    ['an agent call from another thread', '$plan'],
+  ] as const)('keeps %s floating during a side reply edit', (_call, threadId) => {
+    if (threadId) agentCall({ roomId: room.roomId, threadId });
+    else roomCall([me, person('@ana:panel.test')]);
     store.set(callPanelRoomAtom, room.roomId);
     store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
     renderPanel({ frame: frame(), route: roomRoute(room.roomId, '$other') });
@@ -610,12 +614,17 @@ describe('the call view title bar', () => {
     expect(store.get(callPanelRoomAtom)).toBe(room.roomId);
     expect(store.get(focusHandOffAtom)).toBeUndefined();
     expect(navigation.navigateRoom).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
 
     store.set(unsavedAnswers, []);
     expect(settings().mode).toBe('floating');
+    expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
     press('Dock to the side');
     expect(settings().mode).toBe('docked');
     expect(navigation.navigateRoom).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomThread.mock.calls).toEqual(
+      threadId ? [[room.roomId, threadId]] : []
+    );
     expect(store.get(destinationNoticeAtom)).toBeUndefined();
   });
 

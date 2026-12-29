@@ -93,14 +93,13 @@ function DockButton({ home }: { home: CallOrigin }) {
   const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const dock = () => {
     const here = getViewedPlace(mx, location);
-    const alreadyHere =
-      here.roomId === home.roomId && (!home.threadId || here.threadId === home.threadId);
-    if (alreadyHere && !allowKeptThreadReplacement()) return;
+    const sameRoom = here.roomId === home.roomId;
+    if (sameRoom && !allowKeptThreadReplacement()) return;
     setFocusHandOff({ to: 'panel', roomId: home.roomId, from: document.activeElement });
     setMode('docked');
     // The docked panel shows in the room whose call view is open.
     setPanelRoom(home.roomId);
-    if (alreadyHere) return;
+    if (sameRoom && (!home.threadId || here.threadId === home.threadId)) return;
     if (home.threadId) navigateRoomThread(home.roomId, home.threadId);
     else navigateRoom(home.roomId);
   };
