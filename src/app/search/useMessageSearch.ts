@@ -7,14 +7,20 @@ import {
   type ISearchResponse,
   type ISearchResult,
   RelationType,
+  type Room,
   SearchOrderBy,
 } from 'matrix-js-sdk';
 import type { ThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
-import { getSearchResultOpenTarget } from './searchResultOpenTarget';
+import {
+  getSearchResultOpenTarget,
+  hasBundledThread,
+  resolveSearchThreadSummary,
+} from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { recallTextTier, type RecallQuery } from './recallIndex';
 import { trimReplyFromBody } from '../matrix/room';
@@ -27,6 +33,7 @@ export type ResultItem = {
   /** The server's relevance score for this hit. */
   rank: number;
   editedAway?: boolean;
+  threadSummary?: ThreadSummaryInfo;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -160,30 +167,53 @@ export const projectMessageSearchPage = (
  * One title per thread over all pages: each retitle is a notice of its own, so a word in every
  * title listed the thread once per title. The first stays where the server ranked it; the rest
  * count as hidden. What people and agents wrote stays one hit per message. Quotes have to be in
- * the title the thread has now (`titles`), which is the one shown.
+ * the resolved title, which is the one shown.
  */
 export const collapseThreadTitleHits = (
   pages: readonly MessageSearchPage[],
   query: RecallQuery,
-  titles: ThreadSummaryStateMaps
+  titles: ThreadSummaryStateMaps,
+  getRoom?: (roomId: string) => Room | null
 ): MessageSearchPage[] => {
   const listed = new Set<string>();
-  const keep = ({ event, editedAway }: ResultItem) => {
-    if (editedAway) return false;
-    const { threadTitle, threadRootId = '' } = getSearchResultOpenTarget(event);
-    const current = threadTitle && titles.get(event.room_id)?.get(threadRootId)?.summaryText;
-    if (query.strict && !recallTextTier(query, current || searchHitText(event))) return false;
-    const key = `${event.room_id}\u0000${threadRootId}`;
-    if (!threadTitle) return true;
-    const first = !listed.has(key);
-    listed.add(key);
-    return first;
-  };
+  const keyOf = (roomId: string, eventId: string) => `${roomId}\u0000${eventId}`;
   return pages.map((page) => {
     const items = page.groups.flatMap((group) => group.items);
-    const kept = items.filter(keep);
+    const rootHits = new Map<string, IEventWithRoomId>();
+    for (const { event } of items) {
+      if (hasBundledThread(event.unsigned))
+        rootHits.set(keyOf(event.room_id, event.event_id), event);
+    }
+    let changed = false;
+    const kept: ResultItem[] = [];
+    for (const item of items) {
+      const { event, editedAway } = item;
+      if (editedAway) continue;
+      const { room_id: roomId } = event;
+      const { threadTitle, threadRootId: rootId } = getSearchResultOpenTarget(event);
+      const key = threadTitle && rootId ? keyOf(roomId, rootId) : undefined;
+      if (key && listed.has(key)) continue;
+      const summary =
+        key && rootId
+          ? resolveSearchThreadSummary(
+              getRoom?.(roomId),
+              rootHits.get(key),
+              rootId,
+              titles.get(roomId),
+              undefined,
+              event
+            )
+          : undefined;
+      if (query.strict && !recallTextTier(query, summary?.summaryText || searchHitText(event)))
+        continue;
+      if (key) listed.add(key);
+      if (summary) changed = true;
+      kept.push(summary ? { ...item, threadSummary: summary } : item);
+    }
     const dropped = items.length - kept.length;
-    return dropped ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped } : page;
+    return changed || dropped
+      ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped }
+      : page;
   });
 };
 

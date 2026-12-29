@@ -7,7 +7,7 @@ import {
 import {
   fetchSearchHitThread,
   getSearchResultOpenTarget,
-  resolveSearchThreadTitle,
+  resolveSearchThreadSummary,
   resolveSyncSearchHitThread,
 } from './searchResultOpenTarget';
 
@@ -182,14 +182,18 @@ describe('search hit thread resolution', () => {
     await expect(run('$err')).rejects.toThrow('503');
   });
 
-  it('resolveSearchThreadTitle compares index, cache, localRoot, and hit bundles chronologically', () => {
+  it('resolveSearchThreadSummary compares index, cache, localRoot, and hit bundles chronologically', () => {
     const hit = ev(ROOT, {}, bundled('$s2', 'Newer hit', 5000));
     const cache = new Map([[ROOT, { summaryText: 'Older cache', eventTs: 2000 }]]);
     const loc = (ts: number, s: string) =>
       mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', s, ts))) });
-    expect(resolveSearchThreadTitle(loc(1000, 'Old'), hit, ROOT, cache)).toBe('Newer hit');
-    expect(resolveSearchThreadTitle(loc(9000, 'New'), hit, ROOT, cache)).toBe('New');
+    expect(resolveSearchThreadSummary(loc(1000, 'Old'), hit, ROOT, cache)?.summaryText).toBe(
+      'Newer hit'
+    );
+    expect(resolveSearchThreadSummary(loc(9000, 'New'), hit, ROOT, cache)?.summaryText).toBe('New');
     const idx = { summaryText: 'Index latest', eventTs: 20_000 };
-    expect(resolveSearchThreadTitle(loc(9000, 'New'), hit, ROOT, cache, idx)).toBe('Index latest');
+    expect(resolveSearchThreadSummary(loc(9000, 'New'), hit, ROOT, cache, idx)?.summaryText).toBe(
+      'Index latest'
+    );
   });
 });

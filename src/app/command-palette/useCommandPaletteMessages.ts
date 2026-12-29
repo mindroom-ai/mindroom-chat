@@ -35,7 +35,7 @@ import {
   fetchSearchHitThread,
   getSearchResultOpenTarget,
   hasBundledThread,
-  resolveSearchThreadTitle,
+  resolveSearchThreadSummary,
   resolveSyncSearchHitThread,
   type SearchResultOpenTarget,
 } from '../search/searchResultOpenTarget';
@@ -281,14 +281,14 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const entry = key ? threadIndex.entries.get(key) : undefined;
       const title =
         rootId && key
-          ? resolveSearchThreadTitle(
+          ? resolveSearchThreadSummary(
               room,
               rootHits.get(key),
               rootId,
               summaries,
               entry?.threadRecord.presentation.summaryInfo,
-              isTitle ? { ...event, content } : undefined
-            )
+              isTitle ? event : undefined
+            )?.summaryText
           : '';
       const { mainEventId: id } = target;
       const openTarget: SearchResultOpenTarget = rootId

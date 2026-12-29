@@ -9,6 +9,7 @@ import {
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
+import { getSearchResultEffectiveContent } from './searchResultPreview';
 
 const LEGACY_THREAD_REL = 'org.matrix.msc3440.thread';
 
@@ -112,14 +113,14 @@ export const fetchSearchHitThread = async (
   return res;
 };
 
-export const resolveSearchThreadTitle = (
+export const resolveSearchThreadSummary = (
   room: MaybeRoom,
   rootHitEvent: IEventWithRoomId | undefined,
   rootId: string,
-  summaries: ReadonlyMap<string, ThreadSummaryInfo>,
+  summaries: ReadonlyMap<string, ThreadSummaryInfo> | undefined,
   extraSummaryInfo?: ThreadSummaryInfo,
   titleHitEvent?: IEventWithRoomId
-): string | undefined => {
+): ThreadSummaryInfo | undefined => {
   const thread = room?.getThread?.(rootId);
   const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
   const hitRoot =
@@ -127,11 +128,18 @@ export const resolveSearchThreadTitle = (
       ? new MatrixEvent(rootHitEvent)
       : undefined;
   return pickLatestThreadSummaryInfo(
-    titleHitEvent ? getThreadSummaryEventInfo(new MatrixEvent(titleHitEvent)) : undefined,
+    titleHitEvent && !titleHitEvent.unsigned?.redacted_because
+      ? getThreadSummaryEventInfo(
+          new MatrixEvent({
+            ...titleHitEvent,
+            content: getSearchResultEffectiveContent(titleHitEvent),
+          })
+        )
+      : undefined,
     extraSummaryInfo,
-    summaries.get(rootId),
+    summaries?.get(rootId),
     resolveThreadSummaryInfo({ thread }),
     getBundledTitle(room, localRoot),
     getBundledTitle(room, hitRoot)
-  )?.summaryText;
+  );
 };

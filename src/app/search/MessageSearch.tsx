@@ -129,8 +129,11 @@ export function MessageSearch({
   );
   const titles = useThreadSummaryStateMaps(useActiveSession()?.sessionId, roomIds);
   const pages = useMemo(
-    () => collapseThreadTitleHits(found ?? [], parseRecallQuery(term), titles),
-    [found, term, titles]
+    () =>
+      collapseThreadTitleHits(found ?? [], parseRecallQuery(term), titles, (id) =>
+        client.getRoom(id)
+      ),
+    [client, found, term, titles]
   );
   // Every loaded page contributes its room groups and the terms the server matched.
   const { groups, rows, highlights, highlightRegex, shownCount, hiddenCount } = useMemo(() => {
