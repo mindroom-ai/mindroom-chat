@@ -43,7 +43,7 @@ import {
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isJoinedRoom } from './routeVisibility';
 import { threadListOrderAt, withThreadListOrder, type ThreadListOrder } from './threadListOrder';
-import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
+import { resolveKnownRoomId } from './roomAliasVisit';
 
 export type NavigateRoomThreadDirect = (
   roomId: string,

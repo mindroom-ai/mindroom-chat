@@ -107,12 +107,12 @@ export function useRoomAccess({
   const targetRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
   const room = targetRoomId ? mx.getRoom(targetRoomId) : null;
   const cachedMembership = room?.getMyMembership();
-  // Keep a cached invite already shown during discovery, but do not pin a cached leave over a
-  // server summary. Once sync reports a membership, the summary is only descriptive.
-  const [live, setLive] = useState<{ membership?: string }>(() => ({
+  // A verified target's synced invite outranks a stale leave or knock summary, not a ban.
+  // Once mounted, new self-membership from sync outranks every summary.
+  const [live, setLive] = useState<{ membership?: string; observed?: boolean }>(() => ({
     membership:
       cachedMembership === Membership.Ban ||
-      (summaryMembership === undefined && cachedMembership === Membership.Invite)
+      (cachedMembership === Membership.Invite && summaryMembership !== Membership.Ban)
         ? cachedMembership
         : undefined,
   }));
@@ -152,17 +152,19 @@ export function useRoomAccess({
     [setAttempt]
   );
 
+  const syncedMembership =
+    live.observed || summaryMembership !== Membership.Ban ? live.membership : undefined;
   const summaryRef = useRef(summaryMembership);
   useEffect(() => {
     if (summaryRef.current === summaryMembership) return;
     summaryRef.current = summaryMembership;
-    if (!live.membership && summaryMembership) settleMembership(summaryMembership);
-  }, [live.membership, settleMembership, summaryMembership]);
+    if (!syncedMembership && summaryMembership) settleMembership(summaryMembership);
+  }, [settleMembership, summaryMembership, syncedMembership]);
 
   useEffect(() => {
     const isTarget = (roomId: string | undefined) => !!targetRoomId && roomId === targetRoomId;
     const signal = (membership: string) => {
-      setLive({ membership });
+      setLive({ membership, observed: true });
       settleMembership(membership);
     };
     // Both our own member state event and the membership event report a change in the target.
@@ -181,7 +183,9 @@ export function useRoomAccess({
       // The SDK can announce membership before it stores the room. Re-read the room without
       // replacing an observed membership with the cached copy.
       if (isTarget(stored.roomId)) {
-        setLive((current) => ({ membership: current.membership ?? stored.getMyMembership() }));
+        setLive((current) =>
+          current.membership ? current : { membership: stored.getMyMembership() }
+        );
       }
     };
     const onDelete = (deletedId: string) => {
@@ -200,7 +204,7 @@ export function useRoomAccess({
     };
   }, [mx, room, settleMembership, targetRoomId]);
 
-  const membership = live.membership ?? summaryMembership ?? cachedMembership;
+  const membership = syncedMembership ?? summaryMembership ?? cachedMembership;
   const rule = joinRule ?? room?.getJoinRule?.();
   const joinable = !!rule && JOINABLE_RULES.has(rule);
   const knockable = !!rule && KNOCKABLE_RULES.has(rule);
@@ -303,7 +307,13 @@ export function useRoomAccess({
         fallbackErrorMessage={t('sharedUi.roomAccessControl.failedToSendRequest')}
       />
     );
-  return { room, membership, access, requestDialog };
+  return {
+    room,
+    membership,
+    access,
+    requestDialog,
+    observedMembership: live.observed ? live.membership : undefined,
+  };
 }
 
 type RoomAccessRequestDialogProps = {

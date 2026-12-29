@@ -1,5 +1,5 @@
 import { useRoomRouteParams } from './useRoomRouteParams';
-import { useSelectedRoomId } from './useResolvedRoomIdOrAlias';
+import { useSelectedRoomId } from './roomAliasVisit';
 
 /**
  * The ID of the room the route opens (`:roomIdOrAlias`), with a verified alias resolved to its

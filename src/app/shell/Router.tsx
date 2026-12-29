@@ -10,15 +10,13 @@ import {
   matchPath,
   matchRoutes,
   useBlocker,
-  useLocation,
   useRouteError,
 } from 'react-router-dom';
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
 import { HistoryStackProvider } from '../routes/historyStack';
-import { getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
+import { getAppRouterAddressing } from '../routes/pathUtils';
 import { AUTH_PAGE_PATHS, AUTH_ROUTE_ID } from '../routes/brandedRoutes';
-import { useSpace } from '../matrix/hooks/useSpace';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   resolveProtectedRouteRedirect,
@@ -114,6 +112,7 @@ const RoomRoute = fromPages((pages) => pages.RoomRoute);
 const Home = fromPages((pages) => pages.Home);
 const Direct = fromPages((pages) => pages.Direct);
 const DirectCreate = fromPages((pages) => pages.DirectCreate);
+const SpaceLobbyRedirect = fromPages((pages) => pages.SpaceLobbyRedirect);
 const SpaceRouteProvider = fromPages((pages) => pages.SpaceRouteProvider);
 const Lobby = fromPages((pages) => pages.Lobby);
 const SpaceThreadsPage = fromPages((pages) => pages.SpaceThreadsPage);
@@ -184,15 +183,6 @@ function RootRedirect() {
       {session ? <MindRoomSplashScreen /> : <ParticleBackgroundSurface position="fixed" />}
       {navigate}
     </>
-  );
-}
-
-/** Use the joined Space, not the alias or escaped ID the address was originally entered with. */
-function SpaceLobbyRedirect() {
-  const { search, hash, state } = useLocation();
-  const { roomId } = useSpace();
-  return (
-    <Navigate to={{ pathname: getSpaceLobbyPath(roomId), search, hash }} state={state} replace />
   );
 }
 

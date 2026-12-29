@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { Outlet, RouterProvider, useLocation } from 'react-router-dom';
@@ -25,8 +25,13 @@ vi.mock('./ClientRoot', () => ({
   ClientRoot: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 vi.mock('../room/Room', () => ({ Room: () => null }));
-vi.mock('./clientPages', () => ({
-  SignedInChrome: () => <Outlet />,
+vi.mock('./clientPages', async () => ({
+  SpaceLobbyRedirect: (await import('./SpaceLobbyRedirect')).SpaceLobbyRedirect,
+  SignedInChrome: () => (
+    <Suspense fallback={null}>
+      <Outlet />
+    </Suspense>
+  ),
   SpaceRouteProvider: ({ children }: { children: ReactNode }) => {
     const incoming = decodeURIComponent(useLocation().pathname.split('/')[1] ?? '');
     const roomId = incoming.startsWith('#') ? '!sales%2F:example.org' : incoming;

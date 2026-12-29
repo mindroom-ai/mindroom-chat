@@ -51,11 +51,7 @@ export function LobbyAccessButton({
       roomId={roomId}
       roomName={roomName}
       joinRule={access.joinRule}
-      membership={
-        knock || membership !== Membership.Knock
-          ? (membership as Membership | undefined)
-          : undefined
-      }
+      membership={knock || membership !== Membership.Knock ? membership : undefined}
       viaServers={viaServers}
     >
       {(control) => {

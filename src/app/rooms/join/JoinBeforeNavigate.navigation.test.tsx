@@ -6,17 +6,19 @@ import {
   JoinRule,
   RoomEvent,
   RoomType,
+  SyncState,
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeNavToActivePathAtom } from '../../routes/navToActivePath';
 import {
+  DIRECT_ROOM_PATH,
   HOME_ROOM_PATH,
   ROOM_LINK_PATH,
   SPACE_PATH,
@@ -35,6 +37,7 @@ import { pendingRoomExitAtom } from '../../navigation/useRoomExit';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from '../ForgetRoomNotice';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { ClientStartupProvider } from '../../matrix/ClientStartupContext';
 import { RoomRoute } from '../../room/RoomRoute';
 import { SpaceRouteProvider } from '../../sidebar/space/Space';
@@ -102,6 +105,19 @@ it.each([
   { label: 'stale cached alias', pathname: aliasEvent, landing: aliasEvent, cached: true },
   { label: 'Space threads', pathname: spaceThreads, landing: spaceThreads },
   { label: 'canonical event', pathname: canonical, landing: homeEvent },
+  {
+    label: 'Direct event',
+    pathname: canonical,
+    landing: getDirectRoomPath(joinedId, eventId),
+    direct: true,
+  },
+  {
+    label: 'offline alias',
+    pathname: canonicalAliasEvent,
+    landing: homeEvent,
+    retry: true,
+    offline: true,
+  },
   { label: 'bare event', pathname: getSpaceRoomPath(joinedId, eventId), landing: homeEvent },
   {
     label: 'bare alias event retry',
@@ -140,6 +156,8 @@ it.each([
     label,
     retry,
     invite,
+    direct,
+    offline,
     space = label === 'Space threads',
     cached,
   }) => {
@@ -148,6 +166,7 @@ it.each([
     const events = new EventEmitter();
     const joinRoom = vi.fn(async () => ({}));
     const knockRoom = vi.fn();
+    if (direct) store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([joinedId]) });
     let membership = 'leave';
     const room = {
       roomId: joinedId,
@@ -203,7 +222,7 @@ it.each([
     const router = createMemoryRouter(
       [
         {
-          path: HOME_ROOM_PATH,
+          path: direct ? DIRECT_ROOM_PATH : HOME_ROOM_PATH,
           element: (
             <RoomRoute>
               <Landing />
@@ -234,90 +253,114 @@ it.each([
       { initialEntries: [entry] }
     );
     let view!: ReactTestRenderer;
-    await act(async () => {
-      view = create(
-        <QueryClientProvider client={queryClient}>
-          <Provider store={store}>
-            <MatrixClientProvider value={client}>
-              <ClientStartupProvider hasCompletedInitialSync>
-                <RouterProvider router={router} />
-              </ClientStartupProvider>
-            </MatrixClientProvider>
-          </Provider>
-        </QueryClientProvider>
-      );
-    });
-    if (retry) {
-      const button = await waitForButton(view, 'Retry room info');
-      expect(getRoomSummary).not.toHaveBeenCalled();
-      await act(async () => {
-        directoryAvailable = true;
-        button?.props.onClick();
-      });
-      // Holding Retry at the directory keeps the existing preview on screen.
-      expect(findButton(view, 'Retry room info')).toBe(button);
-      expect(getRoomSummary).not.toHaveBeenCalled();
-      await act(async () => finishDirectory());
-    }
-    if (invite) {
-      await waitForButton(view, 'Request to join');
-      await act(async () => {
-        membership = 'invite';
-        events.emit(ClientEvent.Room, room);
-      });
-      expect(findButton(view, 'Request to join')).toBeUndefined();
-      expect(findButton(view, 'Decline')?.props.disabled).toBe(false);
-    }
-    const join = await waitForButton(view, 'Join');
-    const beforeJoin = router.state.location;
-    expect(beforeJoin).toMatchObject({
-      ...entry,
-      pathname: label === 'bare event' ? landing : pathname,
-    });
-    expect(join?.props.disabled).toBe(false);
-    await act(async () => {
-      join?.props.onClick();
-    });
-    expect(router.state.location).toEqual(beforeJoin);
-    expect(findButton(view, 'Join')?.props.disabled).toBe(true);
-    if (invite) expect(findButton(view, 'Decline')?.props.disabled).toBe(true);
-    await act(async () => {
-      join?.props.onClick();
-    });
-    const servers = viaSearch ? ['relay.example', 'backup.example'] : directoryServers;
-    const aliasRoute =
-      pathname === aliasEvent ||
-      pathname === canonicalAliasEvent ||
-      (retry && space) ||
-      label === 'bare alias event retry';
-    expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
-    expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(joinedId, servers);
-    expect(joinRoom).toHaveBeenCalledExactlyOnceWith(joinedId, { viaServers: servers });
-    expect(knockRoom).not.toHaveBeenCalled();
-    expect(view.root.findAllByType('output')).toHaveLength(0);
-    await act(async () => {
-      membership = 'join';
-      events.emit(RoomEvent.MyMembership, room, 'join');
-      store.set(allRoomsAtom, { type: 'PUT', roomId: joinedId });
-    });
-    expect(view.root.findByType('output').props['data-landed']).toMatchObject({
-      ...entry,
-      pathname: landing,
-    });
-    expect(router.state.historyAction).toBe(
-      pathname === canonical ||
-        pathname === canonicalAliasEvent ||
-        label === 'bare event' ||
-        label === 'bare alias event retry' ||
-        label === 'Home space alias retry'
-        ? 'REPLACE'
-        : 'POP'
+    if (offline) onlineManager.setOnline(false);
+    let synced = !offline;
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <Provider store={store}>
+          <MatrixClientProvider value={client}>
+            <ClientStartupProvider hasCompletedInitialSync={synced}>
+              <RouterProvider router={router} />
+            </ClientStartupProvider>
+          </MatrixClientProvider>
+        </Provider>
+      </QueryClientProvider>
     );
-    expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
-    expect(joinRoom).toHaveBeenCalledOnce();
-    expect(knockRoom).not.toHaveBeenCalled();
-    act(() => view.unmount());
-    queryClient.clear();
+    try {
+      await act(async () => {
+        view = create(tree());
+      });
+      if (retry) {
+        const button = await waitForButton(view, 'Retry room info');
+        expect(getRoomSummary).not.toHaveBeenCalled();
+        if (offline) {
+          expect(getRoomIdForAlias).not.toHaveBeenCalled();
+          await act(async () => {
+            button?.props.onClick();
+            directoryAvailable = true;
+            onlineManager.setOnline(true);
+            finishDirectory();
+            synced = true;
+            events.emit(ClientEvent.Sync, SyncState.Prepared);
+            view.update(tree());
+          });
+          await waitForButton(view, 'Join');
+          expect(getRoomSummary).toHaveBeenCalledOnce();
+          expect(getRoomIdForAlias).toHaveBeenCalledOnce();
+          expect(joinRoom).not.toHaveBeenCalled();
+          return;
+        }
+        await act(async () => {
+          directoryAvailable = true;
+          button?.props.onClick();
+        });
+        // Holding Retry at the directory keeps the existing preview on screen.
+        expect(findButton(view, 'Retry room info')).toBe(button);
+        expect(getRoomSummary).not.toHaveBeenCalled();
+        await act(async () => finishDirectory());
+      }
+      if (invite) {
+        await waitForButton(view, 'Request to join');
+        await act(async () => {
+          membership = 'invite';
+          events.emit(ClientEvent.Room, room);
+        });
+        expect(findButton(view, 'Request to join')).toBeUndefined();
+        expect(findButton(view, 'Decline')?.props.disabled).toBe(false);
+      }
+      const join = await waitForButton(view, 'Join');
+      const beforeJoin = router.state.location;
+      expect(beforeJoin).toMatchObject({
+        ...entry,
+        pathname: label === 'bare event' ? landing : pathname,
+      });
+      expect(join?.props.disabled).toBe(false);
+      const activate = join?.props.onClick;
+      await act(async () => activate());
+      const handoff = router.state.location;
+      expect(handoff).toMatchObject({ ...entry, pathname: landing });
+      if (beforeJoin.pathname !== landing) expect(router.state.historyAction).toBe('REPLACE');
+      expect(findButton(view, 'Join')).toBeUndefined();
+      expect(view.root.findAll((node) => node.children.includes('Joining'))).toHaveLength(1);
+      await act(async () => activate());
+      const servers = viaSearch ? ['relay.example', 'backup.example'] : directoryServers;
+      const aliasRoute =
+        pathname === aliasEvent ||
+        pathname === canonicalAliasEvent ||
+        (retry && space) ||
+        label === 'bare alias event retry';
+      expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
+      expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(joinedId, servers);
+      expect(joinRoom).toHaveBeenCalledExactlyOnceWith(joinedId, { viaServers: servers });
+      expect(knockRoom).not.toHaveBeenCalled();
+      expect(view.root.findAllByType('output')).toHaveLength(0);
+      await act(async () => {
+        membership = 'join';
+        events.emit(RoomEvent.MyMembership, room, 'join');
+        store.set(allRoomsAtom, { type: 'PUT', roomId: joinedId });
+      });
+      expect(view.root.findByType('output').props['data-landed']).toMatchObject({
+        ...entry,
+        pathname: landing,
+      });
+      expect(router.state.location).toBe(handoff);
+      expect(router.state.historyAction).toBe(
+        pathname === canonical ||
+          pathname === canonicalAliasEvent ||
+          label === 'bare event' ||
+          label === 'bare alias event retry' ||
+          label === 'Home space alias retry'
+          ? 'REPLACE'
+          : 'POP'
+      );
+      expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
+      expect(joinRoom).toHaveBeenCalledOnce();
+      expect(knockRoom).not.toHaveBeenCalled();
+    } finally {
+      act(() => view.unmount());
+      queryClient.clear();
+      onlineManager.setOnline(true);
+    }
   }
 );
 

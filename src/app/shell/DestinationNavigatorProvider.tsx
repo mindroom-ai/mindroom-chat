@@ -19,7 +19,7 @@ import { useActiveSession } from '../matrix/session/useSessionStore';
 import { usePluginClientConfig, isPluginEnabled } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
 import { getPluginPageDestination, pluginRoutePath } from '../plugins/pluginPages';
-import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
+import { resolveKnownRoomId } from '../navigation/roomAliasVisit';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { isJoinedRoom } from '../navigation/routeVisibility';

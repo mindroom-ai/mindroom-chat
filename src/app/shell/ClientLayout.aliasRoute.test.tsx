@@ -419,8 +419,15 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
               <MemoryRouter initialEntries={[initialEntry]}>
                 <ClientConfigProvider value={{}}>
                   <DestinationScope>
-                    {beside}
-                    <ClientLayout nav={rail}>
+                    <ClientLayout
+                      nav={rail}
+                      wrap={(frame) => (
+                        <>
+                          {beside}
+                          {frame}
+                        </>
+                      )}
+                    >
                       <Routes>
                         <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
                         <Route
@@ -1047,7 +1054,24 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         if (address === alias && !available) throw new HTTPError('Directory unavailable', 503);
         return directory[address];
       });
-      const { renderer, queryClient } = await renderWithRoomRoute(NESTED_ALIAS_ROUTE);
+      function SpaceProbe({ place }: { place: 'global' | 'rail' }) {
+        return (
+          <output
+            data-place={place}
+            data-space={useSelectedSpace()}
+            data-path={useLocation().pathname}
+          />
+        );
+      }
+      const { renderer, queryClient } = await renderWithRoomRoute(
+        NESTED_ALIAS_ROUTE,
+        <SpaceProbe place="global" />,
+        { rail: <SpaceProbe place="rail" /> }
+      );
+      expect(renderer.root.findAllByType('output').map(({ props }) => props)).toEqual([
+        { 'data-place': 'global', 'data-space': SPACE_ID, 'data-path': NESTED_ALIAS_ROUTE },
+        { 'data-place': 'rail', 'data-space': SPACE_ID, 'data-path': NESTED_ALIAS_ROUTE },
+      ]);
       const retry = await waitForButton(renderer, 'Retry room info');
       expect(getRoomIdForAlias.mock.calls).toEqual([['#space:one.example'], [alias]]);
       expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();

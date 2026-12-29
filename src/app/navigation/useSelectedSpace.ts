@@ -1,6 +1,6 @@
 import { useLocation } from 'react-router-dom';
 import { isRoomId } from '../matrix/matrix';
-import { useSelectedRoomId } from './useResolvedRoomIdOrAlias';
+import { useSelectedRoomId } from './roomAliasVisit';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /**

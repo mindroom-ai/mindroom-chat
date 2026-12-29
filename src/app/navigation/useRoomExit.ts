@@ -22,7 +22,7 @@ import {
 import { getSpacePath, getSpaceRoomPath } from '../routes/pathUtils';
 import { useOptionalNavToActivePathAtom } from '../routes/useNavToActivePath';
 import { canRenderRoutedRoom, isJoinedRoom } from './routeVisibility';
-import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
+import { resolveKnownRoomId } from './roomAliasVisit';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /** The list for a room's section, or the path to a room within that same section. */

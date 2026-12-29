@@ -20,6 +20,8 @@ export type RoomSummaryState = AsyncState<RoomSummary, unknown>;
 type RoomSummaryLoaderProps = {
   roomIdOrAlias: string;
   aliasVisit?: string;
+  /** A completed Join has opened this ID; wait for the room rather than rediscovering access. */
+  waitingForJoinedSync?: boolean;
   /** Servers to ask over federation; an alias brings its own when this is empty. */
   viaServers?: string[];
   children: (
@@ -93,6 +95,7 @@ const fetchRoomSummary = async (
 export function RoomSummaryLoader({
   roomIdOrAlias,
   aliasVisit,
+  waitingForJoinedSync = false,
   viaServers,
   children,
 }: RoomSummaryLoaderProps) {
@@ -108,7 +111,8 @@ export function RoomSummaryLoader({
     queryKey: ['room-summary', roomId, servers],
     // A failed summary is a result the card shows (with its own retry), not a request to repeat.
     retry: false,
-    queryFn: roomId ? () => fetchRoomSummary(mx, roomId, servers) : skipToken,
+    queryFn:
+      roomId && !waitingForJoinedSync ? () => fetchRoomSummary(mx, roomId, servers) : skipToken,
   });
 
   const { refetch: refetchDirectory } = directory;
@@ -119,12 +123,16 @@ export function RoomSummaryLoader({
   }, [alias, roomId, refetchDirectory, refetchSummary]);
 
   let state: RoomSummaryState;
-  if (directory.data && 'error' in directory.data) {
+  if (waitingForJoinedSync) {
+    state = { status: AsyncStatus.Loading };
+  } else if (directory.data && 'error' in directory.data) {
     state = { status: AsyncStatus.Error, error: directory.data.error };
   } else if (summaryQuery.isError) {
     state = { status: AsyncStatus.Error, error: summaryQuery.error };
   } else if (summaryQuery.isSuccess) {
     state = { status: AsyncStatus.Success, data: summaryQuery.data };
+  } else if (directory.isPaused || summaryQuery.isPaused) {
+    state = { status: AsyncStatus.Error, error: undefined };
   } else {
     state = { status: AsyncStatus.Loading };
   }

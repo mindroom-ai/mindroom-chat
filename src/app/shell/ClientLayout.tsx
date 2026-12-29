@@ -5,11 +5,8 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { matchPath, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
 import { roomAliasDirectoryQuery } from '../matrix/hooks/useRoomAliasDirectory';
-import {
-  RoomAliasVisitContext,
-  resolveJoinedAlias,
-  roomAliasVisit,
-} from '../navigation/useResolvedRoomIdOrAlias';
+import { RoomAliasVisitContext, roomAliasVisit } from '../navigation/roomAliasVisit';
+import { resolveJoinedAlias } from '../navigation/useResolvedRoomIdOrAlias';
 import { canRenderRoutedRoom } from '../navigation/routeVisibility';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { bindRoomDestinationAlias } from '../navigation/destinationContext';
@@ -48,6 +45,8 @@ type ClientFrameProps = {
 type ClientLayoutProps = ClientFrameProps & {
   /** Route-scoped chrome outside the frame's phone and desktop wrappers. */
   Chrome?: ComponentType<PropsWithChildren>;
+  /** Keep the account shell inside the visit, including consumers outside the frame. */
+  wrap?: (frame: ReactNode) => ReactNode;
   /** The wrapper stays mounted while an unresolved alias holds back the routed page. */
   renderPage?: (page: ReactNode, state: { waitingForAlias: boolean }) => ReactNode;
 };
@@ -69,6 +68,7 @@ const isRuntimePassThroughPath = (pathname: string): boolean =>
 export function ClientLayout({
   children,
   renderPage,
+  wrap = (content) => content,
   Chrome = Fragment,
   ...frame
 }: ClientLayoutProps) {
@@ -114,22 +114,28 @@ export function ClientLayout({
       ? current
       : startVisit();
   const { scope, local, directory } = visit;
-  const answers = useQueries({
+  const results = useQueries({
     queries: directory.map((alias) => roomAliasDirectoryQuery(mx, scope, alias)),
-    combine: (results) => results.map(({ data }) => data),
+    combine: (queries) => queries.map(({ data, isPaused }) => ({ data, isPaused })),
   });
-  const failed = visit.failed || answers.some((result) => result && 'error' in result);
+  const failed =
+    visit.failed || results.some(({ data, isPaused }) => isPaused || (data && 'error' in data));
   const resolution = useMemo(() => {
     const resolved = new Map<string, string | undefined>(local);
-    directory.forEach((alias, index) => resolved.set(alias, answers[index]?.answer?.room_id));
-    return { scope, local, resolved };
-  }, [answers, directory, local, scope]);
+    const paused = new Set<string>();
+    directory.forEach((alias, index) => {
+      const result = results[index];
+      resolved.set(alias, result?.data?.answer?.room_id);
+      if (result?.isPaused && !result.data) paused.add(alias);
+    });
+    return { scope, local, resolved, paused };
+  }, [results, directory, local, scope]);
   const { resolved } = resolution;
 
   if (current !== visit || failed !== visit.failed) setVisit({ ...visit, failed });
 
   const canonicalPathname = canonicalizeSessionPathname(pathname, (alias) => resolved.get(alias));
-  const pending = answers.some((answer) => !answer);
+  const pending = results.some(({ data, isPaused }) => !data && !isPaused);
   // A failed address can be retried without replacing the unjoined preview's history entry.
   // Back to that alias is a new visit, not an instruction to reopen the old directory result.
   const replaceAlias =
@@ -170,14 +176,14 @@ export function ClientLayout({
   ]);
 
   useEffect(() => {
-    if (!answers.length || (router && router.state.location.key !== key)) return;
+    if (!results.length || (router && router.state.location.key !== key)) return;
     // A late answer from an abandoned visit must not overwrite the active room's servers.
-    answers.forEach((result) => {
+    results.forEach(({ data: result }) => {
       if (result?.answer) {
         rememberDirectoryViaServers(mx, result.answer.room_id, result.answer.servers);
       }
     });
-  }, [answers, key, mx, router]);
+  }, [results, key, mx, router]);
 
   useEffect(() => {
     if (!replaceAlias) return undefined;
@@ -223,11 +229,13 @@ export function ClientLayout({
 
   return (
     <RoomAliasVisitContext value={resolution}>
-      <Chrome>
-        <ClientFrame {...frame}>
-          {renderPage ? renderPage(page, { waitingForAlias }) : page}
-        </ClientFrame>
-      </Chrome>
+      {wrap(
+        <Chrome>
+          <ClientFrame {...frame}>
+            {renderPage ? renderPage(page, { waitingForAlias }) : page}
+          </ClientFrame>
+        </Chrome>
+      )}
     </RoomAliasVisitContext>
   );
 }

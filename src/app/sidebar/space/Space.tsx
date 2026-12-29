@@ -13,7 +13,7 @@ import { JoinBeforeNavigate } from '../../rooms/join/JoinBeforeNavigate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAlias';
 import { useRoomExitTarget } from '../../navigation/useRoomExit';
-import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
+import { routeSegment, useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { SpaceProvider, useSpace } from '../../matrix/hooks/useSpace';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
@@ -74,9 +74,10 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [searchParams] = useSearchParams();
-  const { search, hash, state } = useLocation();
+  const { pathname, search, hash, state } = useLocation();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
-  const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
+  const { roomId, serverRoomId, isResolvingAlias, aliasPaused } =
+    useResolvedRoomIdOrAlias(spaceIdOrAlias);
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
@@ -103,7 +104,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   // Before the first sync a space missing from the cache may still turn out to be joined.
   if (
     shouldDeferRoomRouteFallback({
-      hasCompletedInitialSync,
+      hasCompletedInitialSync: hasCompletedInitialSync || aliasPaused,
       isResolvingAlias,
       room,
       routedRoomIds: joinedRoomIds,
@@ -117,6 +118,11 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
         key={spaceIdOrAlias}
         roomIdOrAlias={spaceIdOrAlias}
         viaServers={viaServers}
+        joinedPath={(id, isSpace) =>
+          !isSpace && (eventId || !routeSegment(pathname, 2))
+            ? (directs.has(id) ? getDirectRoomPath : getHomeRoomPath)(id, eventId)
+            : undefined
+        }
       />
     );
   }

@@ -7,7 +7,7 @@ import { getResolvedRecentThreadRootId } from '../event-store/threads/recentThre
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { isJoinedRoom } from '../navigation/routeVisibility';
-import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
+import { resolveKnownRoomId } from '../navigation/roomAliasVisit';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';

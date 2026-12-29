@@ -159,7 +159,7 @@ describe('JoinBeforeNavigate room access', () => {
       1
     );
     expect(renderer.root.findAll((node) => node.children.includes('Join'))).toHaveLength(0);
-    expect(summaryLoaderMock.props).toEqual({
+    expect(summaryLoaderMock.props).toMatchObject({
       roomIdOrAlias: '#private:example.org',
       aliasVisit: expect.any(String),
       viaServers: undefined,
@@ -383,7 +383,8 @@ describe('JoinBeforeNavigate room access', () => {
 
     expect(mx.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers });
     expect(mx.knockRoom).not.toHaveBeenCalled();
-    expect(button('Join')?.props.disabled).toBe(true);
+    expect(button('Join')).toBeUndefined();
+    expect(withLabel('Joining')).toHaveLength(1);
     act(() => renderer.unmount());
   });
 });

@@ -34,7 +34,7 @@ import {
 } from './threadNavigation';
 import { getRouterHistoryIndex, withPendingThreadOriginState } from '../routes/roomNavigateState';
 import { fetchRoomEventThreadTarget, getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
-import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
+import { resolveKnownRoomId } from './roomAliasVisit';
 import { useRoomRouteParams } from './useRoomRouteParams';
 import { isJoinedRoom } from './routeVisibility';
 import { currentHistoryLocation } from '../routes/historyStack';

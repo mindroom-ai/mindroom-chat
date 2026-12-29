@@ -12,7 +12,7 @@ import {
   removeStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import type { RoomDefaultViewMode } from '../matrix/protocol/roomDefaultViewMode';
-import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
+import { resolveKnownRoomId } from './roomAliasVisit';
 
 const ROOM_VIEW_MODE = 'roomViewMode';
 

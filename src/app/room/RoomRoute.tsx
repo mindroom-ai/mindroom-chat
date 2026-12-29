@@ -23,7 +23,10 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { JoinBeforeNavigate } from '../rooms/join/JoinBeforeNavigate';
 import { getRoomSearchParams } from '../routes/pathSearchParam';
 import { getSpacePath } from '../routes/pathUtils';
-import { CanonicalRoomLinkRedirect } from '../navigation/CanonicalRoomLinkRedirect';
+import {
+  CanonicalRoomLinkRedirect,
+  canonicalRoomLinkPath,
+} from '../navigation/CanonicalRoomLinkRedirect';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import {
@@ -67,7 +70,8 @@ export function RoomRoute({
   const { roomIdOrAlias = '', eventId } = useRoomRouteParams();
   const [searchParams] = useSearchParams();
   const { viaServers, threadId } = getRoomSearchParams(searchParams);
-  const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(roomIdOrAlias);
+  const { roomId, serverRoomId, isResolvingAlias, aliasPaused } =
+    useResolvedRoomIdOrAlias(roomIdOrAlias);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
@@ -75,7 +79,7 @@ export function RoomRoute({
   const joined = room && canRenderRoutedRoom(room, joinedRoomIds) ? room : undefined;
   const space = joined?.isSpaceRoom() ?? false;
   const resolving = shouldDeferRoomRouteFallback({
-    hasCompletedInitialSync,
+    hasCompletedInitialSync: hasCompletedInitialSync || aliasPaused,
     isResolvingAlias,
     room,
     routedRoomIds: joinedRoomIds,
@@ -146,6 +150,11 @@ export function RoomRoute({
         key={roomIdOrAlias}
         roomIdOrAlias={roomIdOrAlias}
         viaServers={viaServers}
+        joinedPath={(id, isSpace) =>
+          redirectToCanonical || isSpace
+            ? canonicalRoomLinkPath(id, eventId, isSpace, directs.has(id))
+            : undefined
+        }
       />
     );
   }

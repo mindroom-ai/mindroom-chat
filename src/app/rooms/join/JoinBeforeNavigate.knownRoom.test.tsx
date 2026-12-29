@@ -323,12 +323,36 @@ describe('JoinBeforeNavigate names the room it knows', () => {
         });
         expect(mx.joinRoom).toHaveBeenCalledTimes(2);
         expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
-        expect(button('Decline')?.props.disabled).toBe(true);
+        expect(button('Decline')).toBeUndefined();
+        expect(hasText(renderer, 'Joining')).toBe(true);
       } else {
         expect(hasText(renderer, 'Join')).toBe(false);
         expect(mx.joinRoom).not.toHaveBeenCalled();
       }
       expect(mx.knockRoom).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+    }
+  );
+
+  it.each(['leave', 'knock', 'ban'])(
+    'reconciles a synced invite with a cached %s summary at mount',
+    (membership) => {
+      summaryLoaderMock.state = {
+        status: AsyncStatus.Success,
+        data: {
+          room_id: invitedRoom.roomId,
+          name: 'Cached summary',
+          join_rule: JoinRule.Knock,
+          membership,
+        },
+      };
+      const renderer = renderPage(invitedRoom.roomId, roomClient);
+      expect(hasText(renderer, 'Cached summary')).toBe(true);
+      expect(hasText(renderer, 'Join')).toBe(membership !== 'ban');
+      expect(hasText(renderer, 'Decline')).toBe(membership !== 'ban');
+      expect(hasText(renderer, 'You are banned from this room.')).toBe(membership === 'ban');
+      expect(hasText(renderer, 'Request to join')).toBe(false);
+      expect(hasText(renderer, 'Request sent')).toBe(false);
       act(() => renderer.unmount());
     }
   );
