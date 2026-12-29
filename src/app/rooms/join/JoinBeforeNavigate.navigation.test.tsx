@@ -1,35 +1,45 @@
 import React from 'react';
 import { EventEmitter } from 'node:events';
-import { ClientEvent, JoinRule, RoomType, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  JoinRule,
+  RoomEvent,
+  RoomType,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import {
-  createMemoryRouter,
-  MemoryRouter,
-  RouterProvider,
-  Route,
-  Routes,
-  useLocation,
-  useNavigationType,
-} from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
+import { expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import { makeNavToActivePathAtom } from '../../routes/navToActivePath';
-import { HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
-import { getDirectRoomPath, getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
+import {
+  HOME_ROOM_PATH,
+  ROOM_LINK_PATH,
+  SPACE_PATH,
+  SPACE_ROOM_PATH,
+  SPACE_THREADS_PATH,
+} from '../../routes/paths';
+import {
+  getDirectRoomPath,
+  getHomeRoomPath,
+  getSpaceRoomPath,
+  getSpaceThreadsPath,
+} from '../../routes/pathUtils';
 import { NavToActivePathProvider } from '../../routes/useNavToActivePath';
 import { pendingRoomExitAtom } from '../../navigation/useRoomExit';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from '../ForgetRoomNotice';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
+import { allRoomsAtom } from '../../matrix/state/roomList';
+import { ClientStartupProvider } from '../../matrix/ClientStartupContext';
+import { RoomRoute } from '../../room/RoomRoute';
+import { SpaceRouteProvider } from '../../sidebar/space/Space';
 
 const mocks = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   summary: undefined as unknown,
-  joined: true,
-  navigateRoom: vi.fn(),
-  navigateRoomThreadDirect: vi.fn(),
-  navigateSpace: vi.fn(),
 }));
 
 vi.mock('../../ui/page/Page', () => ({
@@ -55,42 +65,16 @@ vi.mock('../RoomSummaryLoader', () => ({
   }) => children({ status: AsyncStatus.Success, data: mocks.summary }, vi.fn()),
 }));
 
-// Set the access result so these tests can focus on what happens to the route.
-vi.mock('../RoomAccessControl', () => ({
-  RoomAccessControl: ({
-    children,
-    fallback,
-  }: {
-    children: (access: {
-      kind: 'join';
-      activate: () => void;
-      loading: boolean;
-      requested: boolean;
-      succeeded: boolean;
-    }) => React.ReactNode;
-    fallback: React.ReactNode;
-  }) =>
-    mocks.joined
-      ? children({
-          kind: 'join',
-          activate: vi.fn(),
-          loading: false,
-          requested: false,
-          succeeded: true,
-        })
-      : fallback,
-}));
+vi.mock('../../ui/page/PageScroll', () => ({}));
+vi.mock('../../ui/nav/NavItem', () => ({}));
+vi.mock('../../ui/nav/NavCategoryHeader', () => ({}));
+vi.mock('../../sidebar/room-nav/RoomNavCategoryButton', () => ({}));
+vi.mock('../../sidebar/room-nav/RoomNavItem', () => ({}));
+vi.mock('../../sidebar/threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
+vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({}));
 
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
-}));
-
-vi.mock('../../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({
-    navigateRoom: mocks.navigateRoom,
-    navigateRoomThreadDirect: mocks.navigateRoomThreadDirect,
-    navigateSpace: mocks.navigateSpace,
-  }),
 }));
 
 const mx = {
@@ -99,102 +83,144 @@ const mx = {
   removeListener: () => undefined,
 } as unknown as MatrixClient;
 
-const renderJoined = (props: React.ComponentProps<typeof JoinBeforeNavigate>) => {
-  act(() => {
-    create(
-      <MatrixClientProvider value={mx}>
-        <JoinBeforeNavigate {...props} />
-      </MatrixClientProvider>
-    );
-  });
-};
+const findButton = (view: ReactTestRenderer, label: string) =>
+  view.root
+    .findAllByType('button')
+    .find((button) => button.findAll((node) => node.children.includes(label)).length > 0);
 
-describe('JoinBeforeNavigate after a join', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.joined = true;
+const joinedId = '!room:example.org';
+const eventId = '$event/x';
+const homeEvent = getHomeRoomPath(joinedId, eventId);
+const spaceThreads = getSpaceThreadsPath(joinedId);
+const canonical = `/room/${encodeURIComponent(joinedId)}/${encodeURIComponent(eventId)}/`;
+const alias = '#room:example.org';
+const aliasEvent = getHomeRoomPath(alias, eventId);
+
+it.each([
+  { label: 'Home event', pathname: homeEvent, landing: homeEvent },
+  { label: 'Home alias event', pathname: aliasEvent, landing: aliasEvent },
+  { label: 'Space threads', pathname: spaceThreads, landing: spaceThreads },
+  { label: 'canonical event', pathname: canonical, landing: homeEvent },
+  { label: 'bare event', pathname: getSpaceRoomPath(joinedId, eventId), landing: homeEvent },
+])(
+  'opens the same $label destination when Join succeeds before sync',
+  async ({ pathname, landing, label }) => {
+    const store = createStore();
+    const events = new EventEmitter();
+    const space = label === 'Space threads';
+    const joinRoom = vi.fn(async () => ({}));
+    const knockRoom = vi.fn();
+    const room = {
+      roomId: joinedId,
+      getMyMembership: () => 'join',
+      isSpaceRoom: () => space,
+      getCanonicalAlias: () => null,
+      getAltAliases: () => [],
+    } as unknown as Room;
+    let joined = false;
+    const client = {
+      getRoom: (id: string) => (joined && id === joinedId ? room : null),
+      getRooms: () => (joined ? [room] : []),
+      getRoomIdForAlias: vi.fn(async () => ({ room_id: joinedId })),
+      joinRoom,
+      knockRoom,
+      on: events.on.bind(events),
+      removeListener: events.removeListener.bind(events),
+    } as unknown as MatrixClient;
     mocks.summary = {
-      room_id: '!room:example.org',
+      room_id: joinedId,
       name: 'Room',
+      room_type: space ? RoomType.Space : undefined,
       join_rule: JoinRule.Public,
       membership: 'leave',
     };
-  });
-
-  it('opens a joined space at its space path', () => {
-    mocks.summary = { ...(mocks.summary as object), room_type: RoomType.Space };
-    renderJoined({ roomIdOrAlias: '#team:example.org' });
-
-    expect(mocks.navigateSpace).toHaveBeenCalledWith('!room:example.org', { replace: true });
-    expect(mocks.navigateRoom).not.toHaveBeenCalled();
-  });
-
-  it('opens a joined room at the event the link named', () => {
-    renderJoined({ roomIdOrAlias: '!room:example.org', eventId: '$event' });
-
-    expect(mocks.navigateRoom).toHaveBeenCalledWith('!room:example.org', '$event', {
-      replace: true,
-    });
-    expect(mocks.navigateSpace).not.toHaveBeenCalled();
-  });
-
-  it('keeps the full room link when Join succeeds before sync delivers the room', () => {
-    const roomId = '!room:example.org';
-    const eventId = '$event/x';
     const search =
-      '?focusEvent=1&forkRoom=%21source%3Aexample.org&forkThread=%24root&forkAt=%24point';
-    const hash = '#focus';
-    const state = { from: 'permalink' };
-    const pathname = `/room/${encodeURIComponent(roomId)}/${encodeURIComponent(eventId)}`;
+      '?focusEvent=1&needsYouOutside=1&threadId=%24root&via=relay.example&via=backup.example';
+    const entry = { pathname, search, hash: '#trail', state: { from: 'permalink' } };
     function Landing() {
-      const location = useLocation();
-      return <output data-landed={location} data-action={useNavigationType()} />;
+      return <output data-landed={useLocation()} />;
     }
-
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(
-        <MemoryRouter initialEntries={[{ pathname, search, hash, state }]}>
-          <MatrixClientProvider value={mx}>
-            <Routes>
-              <Route
-                path={ROOM_LINK_PATH}
-                element={
-                  <JoinBeforeNavigate
-                    roomIdOrAlias={roomId}
-                    eventId={eventId}
-                    redirectToCanonical
-                  />
-                }
-              />
-              <Route path={HOME_ROOM_PATH} element={<Landing />} />
-            </Routes>
+    const router = createMemoryRouter(
+      [
+        {
+          path: HOME_ROOM_PATH,
+          element: (
+            <RoomRoute>
+              <Landing />
+            </RoomRoute>
+          ),
+        },
+        {
+          path: ROOM_LINK_PATH,
+          element: (
+            <RoomRoute redirectToCanonical>
+              <Landing />
+            </RoomRoute>
+          ),
+        },
+        {
+          path: SPACE_PATH,
+          element: (
+            <SpaceRouteProvider>
+              <Landing />
+            </SpaceRouteProvider>
+          ),
+          children: [
+            { path: SPACE_THREADS_PATH, element: null },
+            { path: SPACE_ROOM_PATH, element: null },
+          ],
+        },
+      ],
+      { initialEntries: [entry] }
+    );
+    let view!: ReactTestRenderer;
+    await act(async () => {
+      view = create(
+        <Provider store={store}>
+          <MatrixClientProvider value={client}>
+            <ClientStartupProvider hasCompletedInitialSync>
+              <RouterProvider router={router} />
+            </ClientStartupProvider>
           </MatrixClientProvider>
-        </MemoryRouter>
+        </Provider>
       );
     });
-    const landing = renderer.root.findByType('output');
-    expect(landing.props['data-landed']).toMatchObject({
-      pathname: getHomeRoomPath(roomId, eventId),
-      search,
-      hash,
-      state,
+    const beforeJoin = router.state.location;
+    expect(beforeJoin).toMatchObject({
+      ...entry,
+      pathname: label === 'bare event' ? landing : pathname,
     });
-    expect(landing.props['data-action']).toBe('REPLACE');
-  });
-
-  it('keeps the thread the link opened', () => {
-    renderJoined({ roomIdOrAlias: '!room:example.org', threadId: '$root' });
-
-    expect(mocks.navigateRoomThreadDirect).toHaveBeenCalledWith(
-      '!room:example.org',
-      '$root',
-      undefined,
-      { replace: true }
+    const join = findButton(view, 'Join');
+    expect(join?.props.disabled).toBe(false);
+    await act(async () => {
+      join?.props.onClick();
+    });
+    expect(router.state.location).toEqual(beforeJoin);
+    expect(findButton(view, 'Join')?.props.disabled).toBe(true);
+    await act(async () => {
+      join?.props.onClick();
+    });
+    expect(joinRoom).toHaveBeenCalledOnce();
+    expect(view.root.findAllByType('output')).toHaveLength(0);
+    await act(async () => {
+      joined = true;
+      events.emit(RoomEvent.MyMembership, room, 'join');
+      store.set(allRoomsAtom, { type: 'PUT', roomId: joinedId });
+    });
+    expect(view.root.findByType('output').props['data-landed']).toMatchObject({
+      ...entry,
+      pathname: landing,
+    });
+    expect(router.state.historyAction).toBe(
+      pathname === canonical || label === 'bare event' ? 'REPLACE' : 'POP'
     );
-    expect(mocks.navigateRoom).not.toHaveBeenCalled();
-  });
-});
+    expect(joinRoom).toHaveBeenCalledExactlyOnceWith(joinedId, {
+      viaServers: ['relay.example', 'backup.example'],
+    });
+    expect(knockRoom).not.toHaveBeenCalled();
+    act(() => view.unmount());
+  }
+);
 
 const departedId = '!departed:example.org';
 const departedAlias = '#departed%2Farchive:example.org';
@@ -249,18 +275,12 @@ it.each([
         [childId, laterIssue],
       ])
     );
-    mocks.joined = false;
     mocks.summary = { room_id: roomId, name: room.name, join_rule: JoinRule.Invite };
     const router = createMemoryRouter(
       [
         {
           path: pattern,
-          element: (
-            <JoinBeforeNavigate
-              roomIdOrAlias={previewAddress}
-              redirectToCanonical={pattern === ROOM_LINK_PATH}
-            />
-          ),
+          element: <JoinBeforeNavigate roomIdOrAlias={previewAddress} />,
         },
         { path: '/home/', element: <div /> },
       ],

@@ -194,8 +194,15 @@ function RootRedirect() {
  * would be lost.
  */
 function SpaceLobbyRedirect() {
-  const [, segment = ''] = useLocation().pathname.split('/');
-  return <Navigate to={getSpaceLobbyPath(decodeRouteParam(segment))} replace />;
+  const { pathname, search, hash, state } = useLocation();
+  const [, segment = ''] = pathname.split('/');
+  return (
+    <Navigate
+      to={{ pathname: getSpaceLobbyPath(decodeRouteParam(segment)), search, hash }}
+      state={state}
+      replace
+    />
+  );
 }
 
 const SIGNED_IN_ROUTE_ID = 'signed-in';

@@ -42,7 +42,6 @@ import {
   getSpaceRoomPath,
   getSpaceThreadsPath,
   isRoomIdOrAliasSegment,
-  withSearchParam,
 } from '../../routes/pathUtils';
 import { useClientStartupContext } from '../../matrix/ClientStartupContext';
 import { RouteResolving } from '../../room/RoomRoute';
@@ -75,13 +74,14 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [searchParams] = useSearchParams();
+  const { search, hash, state } = useLocation();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
   const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
   useRoomExitTarget(joined && room?.isSpaceRoom() && !eventId ? serverRoomId : undefined, 'space');
-  const { viaServers, threadId } = getRoomSearchParams(searchParams);
+  const { viaServers } = getRoomSearchParams(searchParams);
 
   // The root would restore the last route, which can be this same invalid address.
   if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;
@@ -94,12 +94,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       room && directs.has(room.roomId)
         ? getDirectRoomPath(spaceIdOrAlias, eventId)
         : getHomeRoomPath(spaceIdOrAlias, eventId);
-    return (
-      <Navigate
-        to={withSearchParam(path, { viaServers: viaServers?.join(','), threadId })}
-        replace
-      />
-    );
+    return <Navigate to={{ pathname: path, search, hash }} state={state} replace />;
   }
   // Before the first sync a space missing from the cache may still turn out to be joined.
   if (
@@ -117,7 +112,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       <JoinBeforeNavigate
         key={spaceIdOrAlias}
         roomIdOrAlias={spaceIdOrAlias}
-        threadId={threadId}
+        resolvedRoomId={serverRoomId}
         viaServers={viaServers}
       />
     );

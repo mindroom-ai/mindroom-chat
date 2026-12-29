@@ -16,22 +16,11 @@ import { RoomRoute } from './RoomRoute';
 vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
   JoinBeforeNavigate: ({
     roomIdOrAlias,
-    eventId,
     viaServers,
-    redirectToCanonical,
   }: {
     roomIdOrAlias: string;
-    eventId?: string;
     viaServers?: string[];
-    redirectToCanonical?: boolean;
-  }) => (
-    <div
-      data-join-before-navigate={roomIdOrAlias}
-      data-join-event={eventId}
-      data-join-via={viaServers}
-      data-join-canonical={redirectToCanonical}
-    />
-  ),
+  }) => <div data-join-before-navigate={roomIdOrAlias} data-join-via={viaServers} />,
 }));
 
 const ROOM_ID = '!room:example.org';
@@ -229,10 +218,9 @@ describe('RoomRoute', () => {
     ['!sales%41:example.org', '$event%41'],
     ['!sales%2Feu:example.org', '$event%2Fx'],
     ['!sales/eu:example.org', '$event/x+y'],
-  ])('offers to join the room %s at the event %s as its address names them', (room, event) => {
+  ])('offers to join the room %s on a link to %s', (room, event) => {
     const renderer = renderRoute(makeClient([]), getHomeRoomPath(room, event));
-    const offer = renderer.root.findByProps({ 'data-join-before-navigate': room });
-    expect(offer.props['data-join-event']).toBe(event);
+    expect(joinOffers(renderer)).toEqual([room]);
   });
 });
 
@@ -260,7 +248,6 @@ describe('/room links', () => {
       'one.example',
       'two.example',
     ]);
-    expect(offer.props['data-join-canonical']).toBe(true);
   });
 
   it('shows the room preview after sync and still opens a room that arrives later', () => {

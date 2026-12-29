@@ -84,7 +84,7 @@ export function RoomRoute({
   const destinations = useDestinationNavigator();
   const action = useNavigationType();
   useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
-  const { key, state } = useLocation();
+  const { key, search, hash, state } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
@@ -145,16 +145,22 @@ export function RoomRoute({
       <JoinBeforeNavigate
         key={roomIdOrAlias}
         roomIdOrAlias={roomIdOrAlias}
-        eventId={eventId}
+        resolvedRoomId={serverRoomId}
         viaServers={viaServers}
-        threadId={threadId}
-        redirectToCanonical={redirectToCanonical}
       />
     );
   }
 
   // A joined space opened by a room address (a link, Join with Address) shows as a space.
-  if (space) return <Navigate to={getSpacePath(roomIdOrAlias)} state={state} replace />;
+  if (space) {
+    return (
+      <Navigate
+        to={{ pathname: getSpacePath(roomIdOrAlias), search, hash }}
+        state={state}
+        replace
+      />
+    );
+  }
   return (
     <RoomProvider value={joined}>
       <IsDirectRoomProvider value={isDirect}>{children}</IsDirectRoomProvider>
