@@ -138,9 +138,10 @@ it('finds an independent reply before the root arrives and only titles readable 
         winners,
         new Set(),
         client,
-        async (needed) => read(needed)
+        async (needed) => read(needed),
+        () => true
       )
-    ).candidates;
+    ).candidates!;
   [reply, notice].forEach((item) => durable.set(item.getId()!, item));
   const beforeRoot = await apply('$reply', '$title');
   expect(beforeRoot).toEqual([
