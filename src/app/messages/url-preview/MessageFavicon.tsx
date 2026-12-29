@@ -4,6 +4,8 @@ import { useAuthoritativeClientConfig } from '../../config/useClientConfig';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { authenticatedMediaRequestInit, mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';
+import { onClientDeactivate } from '../../matrix/client/closeClient';
+import { abortDeadline } from '../../lib/combineAbortSignals';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { observeElementVisibility } from '../../lib/hooks/usePauseWhenHidden';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
@@ -39,6 +41,7 @@ function hasIconHeader(bytes: Uint8Array, type: string): boolean {
 }
 
 async function fetchIconResponse(mx: MatrixClient, url: URL, signal: AbortSignal) {
+  signal.throwIfAborted();
   const init = authenticatedMediaRequestInit(mx, url.href);
   if (!init) return undefined;
   const response = await createMatrixFetchFn()(url.href, {
@@ -48,15 +51,14 @@ async function fetchIconResponse(mx: MatrixClient, url: URL, signal: AbortSignal
     referrerPolicy: 'no-referrer',
     signal,
   });
-  if (response.ok && !response.redirected) return response;
+  if (response.ok && !response.redirected && !signal.aborted) return response;
   void response.body?.cancel().catch(() => undefined);
   return undefined;
 }
 
-async function loadIcon(mx: MatrixClient, iconUrl: string) {
+async function loadIcon(mx: MatrixClient, iconUrl: string, signal: AbortSignal) {
   // The SDK's card-preview method follows redirects. Use only the authenticated endpoint here.
   const previewUrl = mx.http.getUrl('/media/preview_url', { url: iconUrl }, ClientPrefix.V1);
-  const signal = AbortSignal.timeout(15_000);
   const preview = await fetchIconResponse(mx, previewUrl, signal);
   if (!preview) return undefined;
   const metadata = await readBounded(preview.body, MAX_METADATA_BYTES, signal);
@@ -91,7 +93,21 @@ async function loadIcon(mx: MatrixClient, iconUrl: string) {
     return undefined;
   }
   const bytes = await readBounded(response.body, size, signal);
+  signal.throwIfAborted();
   return hasIconHeader(bytes, type) ? new Blob([bytes], { type }) : undefined;
+}
+
+async function loadActiveClientIcon(mx: MatrixClient, url: string) {
+  // One lifetime for the shared lookup, independent of the links that join it.
+  const controller = new AbortController();
+  const deadline = abortDeadline(15_000, controller.signal);
+  const unsubscribe = onClientDeactivate(mx, () => controller.abort());
+  try {
+    return await loadIcon(mx, url, deadline.signal);
+  } finally {
+    unsubscribe();
+    deadline.stop();
+  }
 }
 
 function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
@@ -109,17 +125,28 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
       return undefined;
     let cancelled = false;
     let src: string | undefined;
-    const stop = observeElementVisibility(link, (visible) => {
+    const reveal = new MutationObserver(() => {
+      reveal.disconnect();
+      stop();
+      stop = observeElementVisibility(link, onVisibility);
+    });
+    const onVisibility = (visible: boolean) => {
+      if (!visible) return;
+      const coveredBy = link.closest('[inert]');
+      if (coveredBy) {
+        // Inert does not affect intersection. Ask for a fresh sample when the cover lifts.
+        reveal.observe(coveredBy, { attributeFilter: ['inert'] });
+        return;
+      }
       if (
-        !visible ||
         !link.getClientRects().length ||
-        link.closest('[inert]') ||
         link.checkVisibility?.({ opacityProperty: true }) === false ||
         getComputedStyle(link).visibility !== 'visible'
       )
         return;
       stop();
-      void fetchPreviewIcon(mx, url, () => loadIcon(mx, url))
+      reveal.disconnect();
+      void fetchPreviewIcon(mx, url, () => loadActiveClientIcon(mx, url))
         .then(async (blob) => {
           if (cancelled || !blob) return;
           src = URL.createObjectURL(blob);
@@ -132,9 +159,11 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
           if (!cancelled && src) URL.revokeObjectURL(src);
           src = undefined;
         });
-    });
+    };
+    let stop = observeElementVisibility(link, onVisibility);
     return () => {
       cancelled = true;
+      reveal.disconnect();
       stop();
       if (src) URL.revokeObjectURL(src);
     };

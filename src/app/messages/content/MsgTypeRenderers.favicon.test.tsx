@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { TimelineRowsPositioning } from '../url-preview/TimelineRowsPositioning';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import {
@@ -199,6 +200,45 @@ it('coalesces pending and resolved lookups for visible links with the same canon
     type: 'image/x-icon',
   });
   expect(container.querySelector('a img')?.getAttribute('alt')).toBe('');
+});
+
+it('observes a link again when a covering layer removes inert without scrolling', async () => {
+  const mx = client();
+  const { container } = render(<div inert>{message(mx)}</div>);
+  const cover = container.firstElementChild!;
+  const link = cover.querySelector('a')!;
+  const firstObservation = observers.get(link);
+  expect(firstObservation).toBeDefined();
+  intersects(link);
+  expect(fetch).not.toHaveBeenCalled();
+  await act(async () => cover.removeAttribute('inert'));
+  // A re-observed element gets an initial intersection without scrolling.
+  expect(observers.get(link)).not.toBe(firstObservation);
+  intersects(link);
+  await waitFor(() => expect(link.querySelector('img')).not.toBeNull());
+});
+
+it('aborts a pending preview on deactivation, refusing late media and new previews', async () => {
+  const mx = client();
+  let resolvePreview!: (response: Response) => void;
+  fetch.mockReturnValueOnce(
+    new Promise<Response>((resolve) => {
+      resolvePreview = resolve;
+    })
+  );
+  render(message(mx));
+  intersects(screen.getByRole('link'));
+  expect(previewUrls()).toEqual([iconPreview]);
+  const signal = previewCalls()[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  markClientDeactivated(mx);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolvePreview(Response.json(icon)));
+  const late = render(message(mx, { body: 'https://www.python.org/late' }));
+  intersects(late.getByRole('link', { name: 'https://www.python.org/late' }));
+  await act(async () => {});
+  expect(downloadCalls()).toHaveLength(0);
+  expect(previewUrls()).toEqual([iconPreview]);
 });
 
 it('keeps same-origin Matrix cookies on both icon requests without allowing redirects', async () => {
