@@ -125,7 +125,9 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
   The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
   The standard agent helper uses the slot runner's guarded stack entry point in disposable snapshots; older helpers gain this override without changing the archived Python module.
-  A fresh runner owns stack teardown; without it, a single-agent benchmark leaves its reusable stack running and a multi-agent benchmark stops the specialized stack it started.
+  A multi-agent benchmark stops its specialized stack after each Playwright worker so retries and later projects seed a fresh lobby.
+  In a fresh slot, the stack lock and the runner's claim guard that reset, and the runner still cleans up the slot on exit if a worker cannot finish.
+  A single-agent benchmark leaves its reusable stack running unless a fresh runner cleans it up.
   If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
   Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
   Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic teardown in either profile.

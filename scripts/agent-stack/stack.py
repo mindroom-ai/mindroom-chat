@@ -2051,9 +2051,6 @@ def main() -> int:
     if args.connections and args.model != "stub":
         parser.error("--connections requires --model stub")
     args.client_sessions = args.client_sessions or args.computers or args.terminals or args.connections
-    if (args.command == "down" and os.environ.get("E2E_SLOT_CLAIM")
-            and os.environ.get("E2E_SLOT_TEARDOWN_AGENT") == "1"):
-        return 0  # Historical snapshots can still ask for down; the fresh runner owns it.
     # A slot holds the stack's tokens and keys, so what this script and the stack's processes write is the owner's only.
     os.umask(0o077)
     signal.signal(signal.SIGTERM, exit_on_sigterm)

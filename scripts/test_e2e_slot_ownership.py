@@ -63,9 +63,12 @@ esac
 ''',
             "scripts/agent-stack/stack.py": '''import os, shutil, sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from e2e_slot_claim import owns_slot
 if __name__ == "__main__" and sys.argv[2] == "down":
-    if os.environ.get("E2E_SLOT_TEARDOWN_AGENT") == "1":
-        sys.exit(0)
+    claim = os.environ.get("E2E_SLOT_CLAIM")
+    if claim and not owns_slot(int(sys.argv[1]), claim):
+        sys.exit(2)
     print("agent-down", file=open(os.environ["EVENTS"], "a"))
     if os.environ.get("MATRIX_STOP_FAIL"):
         sys.exit(7)
@@ -363,18 +366,20 @@ fi
         self.done(owner)
         self.done(self.start(SUITE, "--resume", str(run), "--slots", "2"))
 
-    def test_perf_requests_teardown_in_both_standalone_and_managed_runs(self) -> None:
+    def test_perf_requests_reset_after_each_multi_agent_worker(self) -> None:
         source = (REPOSITORY / "e2e/perf/real-work.live.spec.ts").read_text()
         hook = re.search(r"(?ms)^  test\.afterAll\((\(\) => \{.*?^  \})\);", source)
         self.assertIsNotNone(hook)
         result = subprocess.run(["node", "-e", f"const afterAll = {hook[1]};" + '''
 const assert = require('node:assert/strict');
-const stack = { slot: 3 }, AGENTS = 2, directory = '', STACK_SCRIPT = 'stack.py';
+const stack = { slot: 3 }, directory = '', STACK_SCRIPT = 'stack.py';
+let AGENTS = 1;
 const calls = [];
 const spawnSync = (command, args) => calls.push([command, ...args]);
-process.env.E2E_SLOT_TEARDOWN_AGENT = '1';
 afterAll();
-delete process.env.E2E_SLOT_TEARDOWN_AGENT;
+assert.deepEqual(calls, []);
+AGENTS = 2;
+afterAll();
 afterAll();
 const down = ['python3', 'stack.py', '3', 'down'];
 assert.deepEqual(calls, [down, down]);
@@ -384,10 +389,8 @@ assert.deepEqual(calls, [down, down]);
     def test_checkout_runner_passes_its_claim_to_agent_commands(self) -> None:
         command = 'test "$E2E_SLOT_CLAIM" -ef "$E2E_LIVE_SLOTS_DIR/1.live.json"'
         for fresh in ((), ("--fresh",)):
-            expected = "1" if fresh else ""
-            self.done(self.start(SLOT, "1", *fresh, "bash", "-ec",
-                                 f'{command}; test "${{E2E_SLOT_TEARDOWN_AGENT:-}}" = "{expected}"',
-                                 E2E_SLOT_CLAIM="not-the-current-claim", E2E_SLOT_TEARDOWN_AGENT="1"))
+            self.done(self.start(SLOT, "1", *fresh, "bash", "-ec", command,
+                                 E2E_SLOT_CLAIM="not-the-current-claim"))
 
     def test_fresh_refuses_existing_rtc(self) -> None:
         rtc = Path(self.env["RTC_STATE"])
@@ -982,7 +985,7 @@ fi
         self.assertEqual((results / "score.json").read_text(), "fixture")
 
     @requires_flock
-    def test_historical_perf_uses_pinned_workload_but_not_historical_teardown(self) -> None:
+    def test_historical_perf_uses_pinned_workload_and_current_stack_teardown(self) -> None:
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
         for relative, content in {
             "e2e/perf/real-work.live.spec.ts": "pinned benchmark, including an old afterAll\n",
@@ -1067,14 +1070,15 @@ fi
         out = self.tmp / "matrix"
         self.done(self.start(MATRIX, pinned, str(out), "dev:1", MRC_REMOTE_TEST=str(remote),
                              PINNED=pinned, MATRIX_JOB=str(self.tmp / "historical-job"), FIXTURE=str(self.tmp)))
-        self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "benchmark-ended", "matrix-down", "agent-down"])
+        self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "agent-down", "benchmark-ended",
+                                          "matrix-down", "agent-down"])
         self.assertTrue((out / "dev-1/score.json").is_file())
         self.assertEqual(list(self.slots.iterdir()), [])
 
         (self.repo / "node_modules/pinned-deps").touch()
         self.done(self.start(SUITE, "--rev", pinned, "--slots", "1", "e2e/perf/real-work.live.spec.ts",
                              PINNED=pinned, REASSIGN="1"), 1)
-        self.assertEqual(self.journal()[5:], ["matrix-down", "matrix-up", "benchmark-ended"])
+        self.assertEqual(self.journal()[6:], ["matrix-down", "matrix-up", "historical-afterAll-failed", "benchmark-ended"])
         replacement = self.slots / "1.live.json"
         self.assertEqual(replacement.read_text(), "replacement")
         self.assertEqual(agent.read_text(), guarded[1])

@@ -110,7 +110,7 @@ main() {
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
-  unset E2E_SLOT_CLAIM E2E_SLOT_AGENT_STACK E2E_SLOT_TEARDOWN_AGENT
+  unset E2E_SLOT_CLAIM E2E_SLOT_AGENT_STACK
   unset E2E_SLOT_DEV_SERVER_COMMAND E2E_SLOT_VITE_COMMAND
   case "$1" in
     preflight) refuse_reserved; check_ports; exit ;;
@@ -164,7 +164,6 @@ main() {
   if [ "$fresh" = 1 ]; then
     fresh_preflight
     cleanup_matrix=1
-    export E2E_SLOT_TEARDOWN_AGENT=1
     run_child compose --progress quiet down --volumes --remove-orphans
   fi
   # With --rtc, `up` also recreates a running homeserver that does not announce the call service yet.
@@ -353,7 +352,7 @@ stop_slot() {
       step env E2E_LIVEKIT_SERVICE_URL= "${matrix[@]}" --progress quiet up -d --wait
     else
       step env "${matrix[@]}" down --volumes --remove-orphans
-      step env E2E_SLOT_TEARDOWN_AGENT= "E2E_SLOT_CLAIM=${claim:-}" "E2E_AGENT_STACK_ROOT=$agent_root" \
+      step env "E2E_SLOT_CLAIM=${claim:-}" "E2E_AGENT_STACK_ROOT=$agent_root" \
         python3 "$helpers/agent-stack/stack.py" "$slot" down
     fi
   fi

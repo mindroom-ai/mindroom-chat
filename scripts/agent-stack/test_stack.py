@@ -421,7 +421,6 @@ class CommandLineTests(unittest.TestCase):
         environment = {
             "E2E_AGENT_STACK_ROOT": directory.name,
             "E2E_SLOT_CLAIM": "",
-            "E2E_SLOT_TEARDOWN_AGENT": "",
             "E2E_AGENT_MODEL": "",
             "E2E_AGENT_TRANSCRIPTION": "",
             "E2E_AGENT_CLIENT_SESSIONS": "",
@@ -1143,13 +1142,43 @@ class CommandLineTests(unittest.TestCase):
             "ps --all --quiet --filter label=mindroom-client-e2e.stack=tdeadbeef", "rm --force c1 c2",
         ])
 
-    def test_fresh_runner_owns_down_even_when_a_historical_spec_requests_it(self) -> None:
-        with mock.patch.dict(os.environ, {"E2E_SLOT_TEARDOWN_AGENT": "1"}), mock.patch.object(stack, "stop") as stop:
-            with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(self.root / ".e2e-7.stale")}):
-                self.assertEqual(self.main("7", "down"), 0)
-                stop.assert_not_called()
-            self.assertEqual(self.main("7", "down"), 0)
-            stop.assert_called_once_with(self.slot_dir)
+    def test_owned_perf_workers_reset_the_stack_and_history_under_one_claim(self) -> None:
+        claim, live, stale = (self.root / name for name in (".e2e-7.fixture", "7.live.json", ".e2e-7.stale"))
+        claim.write_text("reserved by the slot runner")
+        stale.touch()
+        os.link(claim, live)
+        history = self.slot_dir / "real-work-history-smoke.json"
+        with (
+            self.starting(),
+            mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}),
+            mock.patch.object(stack, "alive", side_effect=lambda pid, *_: pid is not None),
+            mock.patch.object(stack, "stop_process") as stop,
+        ):
+            backend_state = stack.wait_until.return_value
+            for name in stack.worker_names(2):
+                backend_state["accounts"][f"agent_{name}"] = backend_state["accounts"]["agent_helper"] | {"username": name}
+            self.start_process.side_effect = [mock.Mock(pid=pid) for pid in (11, 12, 21, 22)]
+            for n, pids in enumerate(((12, 11), (22, 21)), 1):
+                lobby = f"!lobby{n}"
+                backend_state["rooms"]["lobby"]["room_id"] = lobby
+                self.assertEqual(self.main("7", "up", "--agents", "2"), 0, self.stderr.getvalue())
+                state = stack.read_state(self.slot_dir)
+                self.assertEqual(state["rooms"]["lobby"], lobby)
+                self.assertEqual(self.register.call_count, n)
+                self.assertFalse(history.exists(), "the next worker must seed its fresh lobby")
+                history.write_text(json.dumps({"room": lobby, "turns": n}))
+                stop.reset_mock()
+                if n == 2:
+                    with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(stale)}):
+                        self.assertEqual(self.main("7", "down"), 2, self.stderr.getvalue())
+                    stop.assert_not_called()
+                    self.assertEqual(stack.read_state(self.slot_dir), state)
+                    self.assertEqual(json.loads(history.read_text())["turns"], n)
+                self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
+                self.assertFalse(self.slot_dir.exists(), "worker teardown left the stack and seeded history reusable")
+                self.assertEqual([call.args[0] for call in stop.call_args_list if call.args[0] is not None], list(pids))
+                self.assertTrue(live.samefile(claim))
+                self.assertEqual(live.read_text(), "reserved by the slot runner")
 
     def test_a_failed_removal_keeps_the_slot_so_down_can_try_again(self) -> None:
         self.fake_docker("Cannot connect to the Docker daemon")
