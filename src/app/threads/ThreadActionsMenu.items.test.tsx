@@ -161,6 +161,10 @@ const listForkEvidence = (knownTs: number | undefined, type = 'm.room.message') 
     findEventById: (id: string) => [rootEvent, loaded, known].find((event) => event.getId() === id),
     getThread: () => thread,
   } as unknown as Room;
+  Object.assign(thread, { room: testRoom });
+  const withWireTail = (count: number, event: MatrixEvent) => {
+    Object.assign(thread, { serverThreadSummary: { count, latest_event: event.event } });
+  };
   const entry = makeSpaceThreadEntry({ roomId: testRoom.roomId, threadRootId: '$root' });
   const withReply = (event: MatrixEvent) => ({
     ...entry,
@@ -172,7 +176,14 @@ const listForkEvidence = (knownTs: number | undefined, type = 'm.room.message') 
       },
     },
   });
-  return { testRoom, thread, event: known, loaded: withReply(loaded), known: withReply(known) };
+  return {
+    testRoom,
+    thread,
+    event: known,
+    loaded: withReply(loaded),
+    known: withReply(known),
+    withWireTail,
+  };
 };
 
 let host: HTMLDivElement;
@@ -647,17 +658,49 @@ describe('ThreadActionsMenu rows', () => {
     }
   );
 
-  it('ignores a pending echo without letting it mask the confirmed SDK summary', () => {
-    const { testRoom, thread, event, loaded } = listForkEvidence(3, 'm.room.encrypted');
+  it('ignores a pending echo without losing a masked SDK summary', () => {
+    const { testRoom, thread, event, loaded, withWireTail } = listForkEvidence(
+      3,
+      'm.room.encrypted'
+    );
     const pending = new MatrixEvent({ ...thread.events[0]!.event, event_id: '~pending' });
     pending.setStatus(EventStatus.SENDING);
     Object.assign(thread, { replyToEvent: pending, length: 2, pendingReplyCount: 1 });
     const props = { room: testRoom, threadRecord: loaded.threadRecord, onOpenThread: vi.fn() };
     Object.assign(thread, { lastReply: () => thread.events[0] });
     expect(rowOf(renderMenu(props), 'fork')).toBeDefined();
-    Object.assign(thread, { lastEvent: event, length: 3 });
+    // A raw newer reply is not placed, and the SDK-facing local count is still one.
+    withWireTail(1, event);
     expect(rowOf(renderMenu(props), 'fork')).toBeUndefined();
   });
+
+  it.each(['fork', 'forkToRoom'] as const)(
+    'rejects an unproven SDK tail at display and at %s selection',
+    (action) => {
+      startFork.mockClear();
+      const { testRoom, thread, event, loaded, withWireTail } = listForkEvidence(3);
+      const first = thread.events[0]!;
+      // After onEcho, replyToEvent falls through to lastReply, even if the bundle counted more.
+      Object.assign(thread, { replyToEvent: first, lastReply: () => first, length: 1 });
+      const props = { room: testRoom, threadRecord: loaded.threadRecord, onOpenThread: vi.fn() };
+      const fork = rowOf(renderMenu(props), action)!;
+      if (action === 'forkToRoom') act(() => fork.click());
+      const select =
+        action === 'fork' ? fork : host.querySelector<HTMLButtonElement>('[data-pick-beta]')!;
+      withWireTail(5, event);
+      Object.assign(thread, { length: 5 });
+      if (action === 'forkToRoom') {
+        const pending = new MatrixEvent({ ...first.event, event_id: '~pending' });
+        pending.setStatus(EventStatus.SENDING);
+        Object.assign(thread, { replyToEvent: pending, pendingReplyCount: 1, length: 6 });
+      }
+      act(() => select.click());
+      expect(startFork).not.toHaveBeenCalled();
+      const items = renderMenu(props);
+      expect(rowOf(items, 'fork')).toBeUndefined();
+      expect(rowOf(items, 'forkToRoom')).toBeUndefined();
+    }
+  );
 
   it('waits for a detached encrypted reply to decrypt and become part of the forkable tail', async () => {
     startFork.mockClear();
@@ -713,22 +756,26 @@ describe('ThreadActionsMenu rows', () => {
     }
   );
 
-  it.each(['missing', 'summarized', 'superseded'] as const)(
+  it.each(['missing', 'summarized', 'superseded', 'short suffix'] as const)(
     'checks a list count gap with a %s summary',
     (summary) => {
-      const { testRoom, thread, event } = listForkEvidence(3);
+      const { testRoom, thread, event, withWireTail } = listForkEvidence(3);
       const { threadRecord } = makeSpaceThreadEntry({
         roomId: testRoom.roomId,
         threadRootId: '$root',
         replyCount: 5,
       });
-      if (summary === 'summarized') thread.replyToEvent = event;
-      if (summary === 'superseded') {
-        thread.replyToEvent = thread.events[0];
+      if (summary === 'summarized') {
+        withWireTail(5, event);
+        thread.replyToEvent = event;
+      }
+      if (summary === 'superseded' || summary === 'short suffix') {
+        withWireTail(summary === 'superseded' ? 4 : 3, thread.events[0]!);
         thread.events.push(event);
+        thread.replyToEvent = event;
       }
       const items = renderMenu({ room: testRoom, threadRecord, onOpenThread: vi.fn() });
-      expect(!!rowOf(items, 'fork')).toBe(summary !== 'missing');
+      expect(!!rowOf(items, 'fork')).toBe(summary === 'summarized' || summary === 'superseded');
     }
   );
 
