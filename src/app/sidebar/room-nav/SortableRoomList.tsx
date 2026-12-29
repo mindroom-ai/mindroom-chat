@@ -84,7 +84,7 @@ const SUBSPACE_DRAG_PREFIX = 'subspace:';
 export const makeRoomSectionDroppableId = (spaceId: string): string =>
   `${SECTION_PREFIX}${spaceId}`;
 
-type SectionDroppableData = { kind: 'section'; spaceId: string; subspaceListId?: string };
+type SectionDroppableData = { kind: 'section'; spaceId: string };
 type DragSource = { kind: 'room' | 'subspace'; listId: string; roomId: string };
 type DragActive = DragStartEvent['active'];
 
@@ -249,7 +249,8 @@ export function SortableRoomGroup({
   const collisionDetection: CollisionDetection = (args) => {
     const from = dragSource(args.active);
     if (!from) return [];
-    const reorderDisabled = Boolean(listsRef.current.get(from.listId)?.reorderDisabled);
+    const list = listsRef.current.get(from.listId);
+    const reorderDisabled = Boolean(list?.reorderDisabled);
     const sourceRows = () =>
       args.droppableContainers.filter(
         (c) => parseRoomSortableId(`${c.id}`)?.parentSpaceId === from.listId
@@ -282,12 +283,11 @@ export function SortableRoomGroup({
     );
     if (!hitSection) return [];
     const hitContainer = containerById.get(hitSection.id);
-    const data = hitContainer?.data.current;
-    if (from.kind === 'subspace') {
-      return isSectionData(data) && data.subspaceListId === from.listId ? [hitSection] : [];
-    }
-    const targetSpaceId = sectionSpaceIdOf(hitSection.id, data);
+    const targetSpaceId = sectionSpaceIdOf(hitSection.id, hitContainer?.data.current);
     if (!targetSpaceId) return [];
+    if (from.kind === 'subspace') {
+      return list?.roomIds.includes(targetSpaceId) ? [hitSection] : [];
+    }
     if (targetSpaceId === from.listId) {
       return reorderDisabled ? [] : closestCenter({ ...args, droppableContainers: sourceRows() });
     }
@@ -306,8 +306,7 @@ export function SortableRoomGroup({
   const dropDestination = (active: DragActive, over: DragOverEvent['over']) => {
     const from = dragSource(active);
     if (!from || !over) return {};
-    const data = over.data.current;
-    const targetSpaceId = sectionSpaceIdOf(over.id, data);
+    const targetSpaceId = sectionSpaceIdOf(over.id, over.data.current);
     if (
       from.kind === 'room' &&
       targetSpaceId &&
@@ -318,16 +317,14 @@ export function SortableRoomGroup({
     const to = parseRoomSortableId(`${over.id}`);
     const toId =
       from.kind === 'subspace'
-        ? isSectionData(data) && data.subspaceListId === from.listId
-          ? data.spaceId
-          : undefined
-        : !targetSpaceId && to?.parentSpaceId === from.listId
+        ? targetSpaceId
+        : to?.parentSpaceId === from.listId
           ? to.roomId
           : undefined;
     const list = listsRef.current.get(from.listId);
-    const at =
-      toId && list && !list.reorderDisabled ? dropAt(list.roomIds, from.roomId, toId) : undefined;
-    return { from, reorder: toId && list && at ? { toId, list, at } : undefined };
+    if (!toId || !list || list.reorderDisabled) return { from };
+    const at = dropAt(list.roomIds, from.roomId, toId);
+    return { from, reorder: at && { toId, list, at } };
   };
   const handleDragOver = ({ active, over }: DragOverEvent) => {
     const { from, reorder, targetSpaceId } = dropDestination(active, over);
@@ -386,21 +383,15 @@ export function SortableRoomGroup({
  */
 export function useRoomSectionDrop(spaceId: string) {
   const group = useContext(RoomGroupDragContext);
-  const subspaceList = useContext(SubspaceListContext);
   const { setNodeRef } = useDroppable({
     id: makeRoomSectionDroppableId(spaceId),
     disabled: !group,
-    data: {
-      kind: 'section',
-      spaceId,
-      subspaceListId: subspaceList?.listId,
-    } satisfies SectionDroppableData,
+    data: { kind: 'section', spaceId } satisfies SectionDroppableData,
   });
   const active = group?.dropTargetSpaceId === spaceId;
-  const hint = group?.hint;
   const at =
-    subspaceList && hint?.listId === subspaceList.listId && hint.roomId === spaceId
-      ? hint.at
+    group?.dragged?.kind === 'subspace' && group.hint?.roomId === spaceId
+      ? group.hint.at
       : undefined;
   return {
     ref: setNodeRef,
