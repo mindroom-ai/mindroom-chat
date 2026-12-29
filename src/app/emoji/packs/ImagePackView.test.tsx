@@ -44,7 +44,11 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
   if (room) {
     room.updateMyMembership('join');
     client.store.storeRoom(room);
-    client.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomEvent.TimelineReset]);
+    client.reEmitter.reEmit(room, [
+      RoomStateEvent.Events,
+      RoomEvent.TimelineReset,
+      RoomEvent.MyMembership,
+    ]);
     room.currentState.setStateEvents([
       ...(roomReady
         ? [
@@ -557,6 +561,107 @@ it('refuses to create over a room pack that has not synced', async () => {
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'New pack');
 });
 
+it.each(['unchanged', 'occupied', 'revoked'])(
+  'checks confirmed Create after opening a different pack during validation (%s)',
+  async (outcome) => {
+    const { client, room, send, showRoomPacks } = openPack('room', added);
+    const checked = deferred<PackContent>();
+    vi.mocked(client.getStateEvent).mockReturnValueOnce(checked.promise);
+    showRoomPacks();
+    formField('Name', 'New pack');
+    await act(async () => click('Create'));
+    expect(client.getStateEvent).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    click('View');
+    if (outcome === 'revoked') act(() => room!.updateMyMembership('leave'));
+    await act(async () => checked.finish(outcome === 'occupied' ? base : {}));
+    if (outcome === 'unchanged') {
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        '!room:example.org',
+        StateEvent.PoniesRoomEmotes,
+        {
+          pack: { display_name: 'New pack' },
+          images: {},
+        },
+        ''
+      );
+    } else expect(send).not.toHaveBeenCalled();
+    expect(screen.getByText('Original label')).toBeTruthy();
+  }
+);
+
+it.each(['unchanged', 'changed'])(
+  'validates each confirmed Delete after leaving Room Packs (%s)',
+  async (outcome) => {
+    const { client, room, send, showRoomPacks, showChats, sync } = openPack('room', added);
+    const second = { ...base, pack: { display_name: 'Second pack' } };
+    room!.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.PoniesRoomEmotes,
+        room_id: room!.roomId,
+        state_key: '2',
+        content: second,
+      }),
+    ]);
+    const checked = deferred<PackContent>();
+    vi.mocked(client.getStateEvent).mockImplementation(async (_room, _type, key) =>
+      key === '2' ? second : checked.promise
+    );
+    showRoomPacks();
+    screen
+      .getAllByRole('button', { name: /^Delete (Animals|Second pack)$/ })
+      .forEach((row) => fireEvent.click(row));
+    await act(async () => click('Delete'));
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      room!.roomId,
+      StateEvent.PoniesRoomEmotes,
+      {},
+      '2'
+    );
+    showChats();
+    if (outcome === 'changed') act(() => sync({ ...added, pack: { display_name: 'Remote name' } }));
+    await act(async () => checked.finish(added));
+    expect(send).toHaveBeenCalledTimes(outcome === 'changed' ? 1 : 2);
+    if (outcome === 'unchanged')
+      expect(send).toHaveBeenLastCalledWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, 'party');
+  }
+);
+
+it('shares Room Packs readiness with the writer before RoomCreate sync', () => {
+  const { room, showRoomPacks } = openPack('room', added, 'party', false);
+  showRoomPacks();
+  expect(screen.getByRole('button', { name: 'View' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Delete Animals' })).toBeNull();
+  act(() =>
+    room!.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomCreate,
+        room_id: room!.roomId,
+        state_key: '',
+        sender: '@moderator:example.org',
+        content: { room_version: '10' },
+      }),
+    ])
+  );
+  expect(screen.getByRole('button', { name: 'Create' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Delete Animals' })).toBeTruthy();
+});
+
+it('keeps Cancel available but disables a marked Delete after permission drops', async () => {
+  const { client, room, send, showRoomPacks } = openPack('room', added);
+  showRoomPacks();
+  click('Delete Animals');
+  act(() => room!.updateMyMembership('leave'));
+  expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
+  await act(async () => click('Delete'));
+  expect(client.getStateEvent).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  click('Cancel');
+  expect(screen.getByRole('button', { name: 'View' })).toBeTruthy();
+});
+
 it('does not offer a no-op Reset when only an accepted write is waiting', async () => {
   openPack('room', added);
   editBody('First label');
@@ -1058,6 +1163,24 @@ it('releases the avatar token and reports a failed upload without losing the nam
   expect(screen.getByRole('alert').textContent).toBe("Couldn't upload the images. Try again.");
   expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
   expect(screen.getByRole('button', { name: 'Upload' }).matches(':disabled')).toBe(false);
+  click('Cancel');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('shows an avatar upload failure beside a conflicting metadata form', async () => {
+  const { client, sync } = openPack('personal', base);
+  vi.spyOn(dom, 'selectFile').mockResolvedValue(birdFile());
+  const media = mockMedia(client);
+  click('Edit');
+  formField('Name', 'Draft name');
+  await act(async () => click('Upload'));
+  act(() => sync({ ...base, pack: { display_name: 'Remote name' } }));
+  await act(async () => media.fail(new Error('upload rejected')));
+  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+    expect.stringContaining('Cancel this edit'),
+    "Couldn't upload the images. Try again.",
+  ]);
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
   click('Cancel');
   expect(screen.queryByRole('alert')).toBeNull();
 });

@@ -90,19 +90,15 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     }
     publish();
   }
-  async function submit(
-    build: (fresh: PackContent) => PackContent | false | undefined,
-    current = () => true
-  ) {
-    const allowed = () => mayEdit() && current();
-    if (busy || !allowed()) return false;
+  async function submit(build: (fresh: PackContent) => PackContent | false | undefined) {
+    if (busy || !mayEdit()) return false;
     const base = content();
     busy = true;
     watch();
     publish();
     try {
       const { fresh, after, matchesSync, stale } = await read();
-      if (!allowed() || stale) return false;
+      if (!mayEdit() || stale) return false;
       // A GET must not replace a newer confirmed base or fall behind our own ACK.
       const visible = content();
       if (

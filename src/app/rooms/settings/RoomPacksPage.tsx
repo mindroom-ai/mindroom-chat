@@ -3,7 +3,7 @@ import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
 import { FieldCompanionButton, SquareButton } from '../../ui/kit/Button.css';
 import { FieldCompanion } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
-import React, { type FormEvent, useMemo, useState } from 'react';
+import React, { type FormEvent, useMemo, useState, useSyncExternalStore } from 'react';
 import { Box, Icon, Icons, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -15,13 +15,9 @@ import { useAlive } from '../../lib/hooks/useAlive';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomImagePacks } from '../../emoji/useImagePacks';
-import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
-import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { ImageUsage, type PackAddress } from '../../emoji/custom/types';
 import { isDeletedPack, type ImagePack } from '../../emoji/custom/ImagePack';
 import { nextPackStateKey } from '../../emoji/custom/utils';
-import { StateEvent } from '../../matrix/types/room';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { SettingsPageFrame } from '../../ui/settings/SettingsPageFrame';
 
@@ -60,10 +56,8 @@ function NewPackForm({
     setFailed(false);
     const address = { roomId: room.roomId, stateKey };
     getPackSubmission(client, address)
-      .submit(
-        (fresh) =>
-          isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined,
-        alive
+      .submit((fresh) =>
+        isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined
       )
       .then(
         (applied) => {
@@ -146,7 +140,7 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
               </Text>
             </KitButton>
           )}
-          {canEdit &&
+          {(canEdit || marked) &&
             (marked ? (
               <KitButton className={FieldCompanionButton} onClick={onToggleMark}>
                 <Text as="span" size="B300">
@@ -188,12 +182,14 @@ const confirmBarStyle = (): React.CSSProperties => {
 /** The bar that asks to confirm deleting the marked packs. */
 function DeletePacksBar({
   count,
+  canEdit,
   deleting,
   failed,
   onCancel,
   onDelete,
 }: {
   count: number;
+  canEdit: boolean;
   deleting: boolean;
   failed: boolean;
   onCancel: () => void;
@@ -215,7 +211,7 @@ function DeletePacksBar({
           <KitButton
             fill="Solid"
             tone="critical"
-            disabled={deleting}
+            disabled={deleting || !canEdit}
             before={deleting ? <CriticalButtonSpinner size="100" /> : undefined}
             onClick={onDelete}
           >
@@ -242,10 +238,10 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
-  const me = client.getSafeUserId();
   const packs = useRoomImagePacks(room);
-  const may = useRoomPermissions(useRoomCreators(room), usePowerLevels(room));
-  const canEdit = may.stateEvent(StateEvent.PoniesRoomEmotes, me);
+  // Permission is room-wide; observe it through the same writer as the first pack.
+  const writer = getPackSubmission(client, { roomId: room.roomId, stateKey: '' });
+  const canEdit = useSyncExternalStore(writer.subscribe, writer.mayEdit);
   const [viewing, setViewing] = useState<PackAddress>();
   const [marked, setMarked] = useState<ReadonlySet<string>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
@@ -269,13 +265,13 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
     });
 
   const deleteMarked = () => {
+    if (deleting || !writer.mayEdit()) return;
     setDeleting(true);
     setDeleteFailed(false);
     Promise.all(
       markedPacks.map((pack) =>
-        getPackSubmission(client, pack.address).submit(
-          (fresh) => (arePlainValuesEqual(fresh, pack.content) ? {} : undefined),
-          alive
+        getPackSubmission(client, pack.address).submit((fresh) =>
+          arePlainValuesEqual(fresh, pack.content) ? {} : undefined
         )
       )
     )
@@ -305,6 +301,7 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
           {markedPacks.length > 0 && (
             <DeletePacksBar
               count={markedPacks.length}
+              canEdit={canEdit}
               deleting={deleting}
               failed={deleteFailed}
               onCancel={() => setMarked(new Set())}
