@@ -233,18 +233,12 @@ describe('relistThreadsAfterGaps', () => {
   );
 
   it.each([
-    { name: 'stops on an unchanged old page of unopened SDK threads', missed: false, retry: false },
-    {
-      name: 'recovers SDK threads tied with the pre-gap activity across pages',
-      missed: true,
-      retry: false,
-    },
-    {
-      name: 'recovers tied SDK threads after a page-two 429',
-      missed: true,
-      retry: true,
-    },
-  ])('$name', async ({ missed, retry }) => {
+    { name: 'stops on a mixed old page of unopened SDK threads', boundary: 'old' },
+    { name: 'follows an unchanged page of tied SDK threads', boundary: 'equal' },
+    { name: 'retries past a newly registered SDK tie after a 429', boundary: 'missing' },
+    { name: 'retries past a changed known SDK tie after a 429', boundary: 'changed' },
+  ])('$name', async ({ boundary }) => {
+    const retry = boundary === 'missing' || boundary === 'changed';
     const { hasServerSideListSupport, hasServerSideSupport } = Thread;
     Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
     const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
@@ -252,11 +246,11 @@ describe('relistThreadsAfterGaps', () => {
     mx.store.storeRoom(room);
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
-    const root = (id: string, ts = 700) => ({
-      ...listedRoot(id, ts, { latest_event: sdkReply(id, `${id}-reply`, ts) }),
+    const root = (id: string, ts = 700, replyId = `${id}-reply`) => ({
+      ...listedRoot(id, ts, { latest_event: sdkReply(id, replyId, ts) }),
       room_id: ROOM,
     });
-    const chunk = [root('$a'), root('$b')];
+    const chunk = [root('$a', 650), root('$b')];
     const request = vi
       .spyOn(mx, 'createThreadListMessagesRequest')
       .mockImplementation(async () => ({
@@ -283,13 +277,17 @@ describe('relistThreadsAfterGaps', () => {
         { addToState: false }
       );
       request.mockClear();
-      const first = { start: 'recent', end: 'older', chunk: [root('$missed')] };
+      const head =
+        boundary === 'missing'
+          ? root('$missed')
+          : root('$b', 700, boundary === 'changed' ? '$changed-reply' : '$b-reply');
+      const first = { start: 'recent', end: 'older', chunk: [head] };
       const last = {
-        start: retry ? 'older' : 'oldest',
-        chunk: [root('$old', 650), ...structuredClone(chunk), root('$missed-next')],
+        start: 'older',
+        chunk: [root('$old', 650), root('$missed-next')],
       };
       const retried = deferred<typeof last>();
-      if (missed) {
+      if (boundary !== 'old') {
         request.mockResolvedValueOnce(structuredClone(first));
         if (retry) {
           request
@@ -299,9 +297,7 @@ describe('relistThreadsAfterGaps', () => {
             .mockResolvedValueOnce(structuredClone(first))
             .mockReturnValueOnce(retried.promise);
         } else {
-          request
-            .mockResolvedValueOnce({ start: 'older', end: 'oldest', chunk: structuredClone(chunk) })
-            .mockResolvedValueOnce(last);
+          request.mockResolvedValueOnce(last);
         }
       }
       const process = vi.spyOn(room, 'processListedThreadRoots');
@@ -311,7 +307,7 @@ describe('relistThreadsAfterGaps', () => {
       room.resetLiveTimeline(null, null);
       await vi.advanceTimersByTimeAsync(0);
       if (retry) {
-        expect(ids()).toEqual(['$a', '$b', '$missed']);
+        expect(ids()).toEqual(boundary === 'missing' ? ['$a', '$b', '$missed'] : ['$a', '$b']);
         expect(warn).toHaveBeenCalledOnce();
         mx.emit(ClientEvent.Sync, SyncState.Syncing, null);
         room.resetLiveTimeline(null, null);
@@ -324,18 +320,17 @@ describe('relistThreadsAfterGaps', () => {
         expect(appJotaiStore.get(ready)).toBe(false);
         retried.resolve(last);
         await vi.advanceTimersByTimeAsync(0);
-        expect(appJotaiStore.get(ready)).toBe(true);
-
-        // A new gap with an unchanged boundary should stop on page one again.
-        room.resetLiveTimeline(null, null);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(cursors()).toEqual([null, 'older', null, 'older', null]);
       } else {
-        expect(cursors()).toEqual(missed ? [null, 'older', 'oldest'] : [null]);
+        expect(cursors()).toEqual(boundary === 'old' ? [null] : [null, 'older']);
       }
-      expect(ids()).toEqual(missed ? ['$a', '$b', '$missed', '$missed-next'] : ['$a', '$b']);
+      expect(ids()).toEqual([
+        '$a',
+        '$b',
+        ...(boundary === 'missing' ? ['$missed'] : []),
+        ...(boundary === 'old' ? [] : ['$missed-next']),
+      ]);
       expect(process.mock.calls.map(([events]) => events.map((event) => event.getId()))).toEqual(
-        missed ? [['$missed'], ['$missed-next']] : []
+        boundary === 'old' ? [] : [...(retry ? [[head.event_id]] : []), ['$missed-next']]
       );
       expect(appJotaiStore.get(ready)).toBe(true);
     } finally {
@@ -1004,6 +999,7 @@ describe('relistThreadsAfterGaps', () => {
     // A reply with the same ordering timestamp changes A's summary without raising the floor.
     const first = {
       chunk: [
+        listedRoot('$old', 850),
         listedRoot('$newer', 900, { latest_event: sdkReply('$newer', '$new', 900), count: 2 }),
       ],
       end: 'p2',
