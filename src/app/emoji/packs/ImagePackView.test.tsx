@@ -6,7 +6,7 @@ import * as dom from '../../lib/dom';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
-import type { PackContent } from '../custom/types';
+import type { PackAddress, PackContent } from '../custom/types';
 import { ImagePackView } from './ImagePackView';
 import * as imagePackUpload from './imagePackUpload';
 
@@ -67,11 +67,12 @@ function openPack(kind: string, content: PackContent) {
   sync(content);
   const send = vi.spyOn(client, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
   const set = vi.spyOn(client, 'setAccountData').mockResolvedValue({});
-  render(
+  const editor = (selected: PackAddress | undefined) => (
     <MatrixClientProvider value={client}>
-      <ImagePackView address={address} requestClose={() => undefined} />
+      <ImagePackView address={selected} requestClose={() => undefined} />
     </MatrixClientProvider>
   );
+  const { rerender } = render(editor(address));
   const expectWrite = (next: PackContent) => {
     if (address)
       expect(send).toHaveBeenLastCalledWith(
@@ -82,7 +83,16 @@ function openPack(kind: string, content: PackContent) {
       );
     else expect(set).toHaveBeenLastCalledWith(AccountDataEvent.PoniesUserEmotes, next);
   };
-  return { client, room, sync, send, set, write: address ? send : set, expectWrite };
+  return {
+    client,
+    room,
+    sync,
+    send,
+    set,
+    write: address ? send : set,
+    expectWrite,
+    select: (selected: PackAddress | undefined) => rerender(editor(selected)),
+  };
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -334,6 +344,27 @@ it('accepts a personal echo before the setter resolves and yields to later sync'
   expectWrite({ ...remote, images: { cat: { ...cat, body: 'Second label' } } });
 });
 
+it('keeps an accepted room edit when Reset clears a later draft before its echo', async () => {
+  const { send, sync, expectWrite } = openPack('room', added);
+  const accepted = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
+  editBody('First label');
+  await apply();
+  editBody('Discard me', 'dog');
+  click('Reset');
+  expect(screen.queryByText('Discard me')).toBeNull();
+  editBody('Keep me', 'dog');
+  await apply();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('First label')).toBeTruthy();
+  act(() => sync(accepted, '$saved'));
+  await apply();
+  expect(send).toHaveBeenCalledTimes(2);
+  expectWrite({
+    ...accepted,
+    images: { ...accepted.images, dog: { ...dog, body: 'Keep me' } },
+  });
+});
+
 it('keeps the accepted room payload when a different queued event arrives before its echo', async () => {
   const { client, sync, send, expectWrite } = openPack('room', added);
   const submitted = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
@@ -430,53 +461,93 @@ it('ignores a lookup for an older personal event and applies from the confirmed 
   });
 });
 
-it.each(['echo', 'Reset'])(
-  'guards a personal write after a mismatching sync until %s',
-  async (recovery) => {
-    const { client, set, sync, expectWrite } = openPack('personal', added);
-    vi.spyOn(client.http, 'authedRequest').mockRejectedValue(new Error('Not available'));
-    const pending = deferred<Record<string, never>>();
-    set.mockReturnValueOnce(pending.promise);
-    const submitted = {
-      ...added,
-      images: { ...added.images, cat: { ...cat, body: 'First label' } },
-    };
+it('ignores a room confirmation that finishes after selecting another pack', async () => {
+  const { client, sync, select, set } = openPack('room', added);
+  const checked = deferred<PackContent>();
+  vi.spyOn(client, 'getStateEvent').mockReturnValue(checked.promise);
+  editBody('Room label');
+  await apply();
+  const remote = { ...added, pack: { display_name: 'Other room name' } };
+  act(() => sync(remote));
+
+  const personal = { pack: { display_name: 'My emojis' }, images: { cat } };
+  client.store.storeAccountDataEvents([
+    new MatrixEvent({ type: AccountDataEvent.PoniesUserEmotes, content: personal }),
+  ]);
+  select(undefined);
+  editBody('Personal label');
+  await apply();
+  editBody('Later personal draft');
+  await act(async () => checked.finish(remote));
+  expect(screen.getByText('My emojis')).toBeTruthy();
+  expect(screen.getByText('Later personal draft')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  await apply();
+  expect(set).toHaveBeenCalledTimes(1);
+});
+
+it('guards a personal write after a mismatching sync until its echo', async () => {
+  const { client, set, sync, expectWrite } = openPack('personal', added);
+  vi.spyOn(client.http, 'authedRequest').mockRejectedValue(new Error('Not available'));
+  const pending = deferred<Record<string, never>>();
+  set.mockReturnValueOnce(pending.promise);
+  const submitted = {
+    ...added,
+    images: { ...added.images, cat: { ...cat, body: 'First label' } },
+  };
+  editBody('First label');
+  await apply();
+  expectWrite(submitted);
+  // The SDK setter can resolve after another device's queued event, not our own echo.
+  act(() => sync({ ...added, pack: { display_name: 'Remote pack' } }));
+  await act(async () => pending.finish({}));
+  editBody('Dog label', 'dog');
+  await apply();
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('First label')).toBeTruthy();
+  expect(screen.getByText('Dog label')).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
+
+  act(() => sync(submitted));
+  expect(screen.queryByRole('alert')).toBeNull();
+  await apply();
+  expect(set).toHaveBeenCalledTimes(2);
+  expectWrite({
+    ...submitted,
+    images: { ...submitted.images, dog: { ...dog, body: 'Dog label' } },
+  });
+});
+
+it.each(['room', 'personal'])(
+  'retries a failed %s confirmation without discarding edits',
+  async (kind) => {
+    const { client, sync, write } = openPack(kind, added);
+    const checked = deferred<PackContent>();
+    const read =
+      kind === 'room' ? vi.spyOn(client, 'getStateEvent') : vi.spyOn(client.http, 'authedRequest');
+    read.mockRejectedValueOnce(new Error('Not available')).mockReturnValueOnce(checked.promise);
     editBody('First label');
     await apply();
-    expectWrite(submitted);
-    // The SDK setter can resolve after another device's queued event, not our own echo.
-    const remote = { ...added, pack: { display_name: 'Remote pack' } };
-    act(() => sync(remote));
-    await act(async () => pending.finish({}));
+    const combined = {
+      pack: { display_name: 'Combined name' },
+      images: { ...added.images, cat: { ...cat, body: 'First label' } },
+    };
+    await act(async () => sync(combined));
+    editBody('Later draft', 'dog');
+    expect(read).toHaveBeenCalledTimes(1);
     expect(screen.getByText('First label')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
-    editBody('Dog label', 'dog');
+    await act(async () => click('Retry'));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByText('Later draft')).toBeTruthy();
+    await act(async () => checked.finish(combined));
+    expect(screen.getByText('Later draft')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Reset');
     await apply();
-    expect(set).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    click('Reset');
+    expect(screen.getByText('Combined name')).toBeTruthy();
     expect(screen.getByText('First label')).toBeTruthy();
-    expect(screen.getByText('Dog label')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
-
-    let baseForRetry = submitted;
-    if (recovery === 'Reset') {
-      click('Reset');
-      expect(set).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('Remote pack')).toBeTruthy();
-      expect(screen.queryByText('First label')).toBeNull();
-      expect(screen.queryByText('Dog label')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
-      baseForRetry = remote;
-      editBody('Dog label', 'dog');
-    } else {
-      act(() => sync(submitted));
-      expect(screen.queryByRole('alert')).toBeNull();
-    }
-    await apply();
-    expect(set).toHaveBeenCalledTimes(2);
-    expectWrite({
-      ...baseForRetry,
-      images: { ...baseForRetry.images, dog: { ...dog, body: 'Dog label' } },
-    });
   }
 );
 

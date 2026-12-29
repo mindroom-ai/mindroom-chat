@@ -3,7 +3,7 @@ import { TextField } from '../../../ui/kit/TextField';
 import { ChangeEventHandler, FormEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Spinner, Text, color } from 'folds';
-import { MatrixError, Method, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
 import { useObjectURL } from '../../../lib/hooks/useObjectURL';
@@ -14,7 +14,7 @@ import {
   EmojiImageTooLargeError,
   prepareEmojiImage,
 } from '../../custom/prepareEmojiImage';
-import { type PackContent } from '../../custom/types';
+import { readFreshPersonalPack } from '../../custom/readFreshPersonalPack';
 import {
   addEmoticonToPackContent,
   ShortcodeTakenError,
@@ -31,19 +31,6 @@ import * as css from './styles.css';
 
 /** A shortcode from what the user typed: no spaces or colons. */
 const toShortcode = (name: string): string => name.trim().replace(/:/g, '').replace(/\s+/g, '-');
-
-const readFreshPersonalPack = async (client: MatrixClient): Promise<PackContent | undefined> => {
-  try {
-    // The SDK's getAccountDataFromServer can return cached sync data.
-    return await client.http.authedRequest<PackContent>(
-      Method.Get,
-      `/user/${encodeURIComponent(client.getSafeUserId())}/account_data/${AccountDataEvent.PoniesUserEmotes}`
-    );
-  } catch (error) {
-    if (error instanceof MatrixError && error.errcode === 'M_NOT_FOUND') return undefined;
-    throw error;
-  }
-};
 
 /** Whether the pack the emoji would go to (the server room's packs, or the personal pack) has the name. */
 const isShortcodeTaken = (

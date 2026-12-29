@@ -1,7 +1,7 @@
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useImagePackTranslation } from './useImagePackTranslation';
 import { Avatar, AvatarFallback, AvatarImage, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -64,7 +64,7 @@ export function PackMetaEditor({
   onSave,
   onCancel,
 }: PackMetaEditorProps) {
-  const { t } = useTranslation();
+  const { t, packText } = useImagePackTranslation();
   const client = useMatrixClient();
   const [name, setName] = useState(meta.display_name ?? '');
   const [attribution, setAttribution] = useState(meta.attribution ?? '');
@@ -137,7 +137,7 @@ export function PackMetaEditor({
       </Box>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-          {t('sharedUi.imagePackContent.uploadFailed')}
+          {packText('uploadFailed')}
         </Text>
       )}
       <Box direction="Column" gap="100">
