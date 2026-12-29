@@ -1,4 +1,5 @@
 import { parseHttpUrl } from '../lib/httpUrl';
+import { isMatrixToHostname } from '../matrix/matrix-to';
 import { isInAppDestinationHref } from '../destinations/destinationUrl';
 import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 import { ComponentPropsWithoutRef, createContext, use, type ReactNode } from 'react';
@@ -23,8 +24,7 @@ const getIconUrl = (href: string): string | undefined => {
     labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
     !/[a-z]/i.test(labels[labels.length - 1]!) ||
     /\.(?:localhost|local|internal|lan|home|arpa|test|invalid|example|onion)$/i.test(hostname) ||
-    hostname === 'matrix.to' ||
-    hostname === 'www.matrix.to' ||
+    isMatrixToHostname(hostname) ||
     hostname === globalThis.location?.hostname?.replace(/\.$/, '') ||
     hostname === appHostname
   ) {
