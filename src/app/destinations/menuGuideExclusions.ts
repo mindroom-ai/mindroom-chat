@@ -83,10 +83,7 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
     'Forwards the checked hierarchy action objects in this file.',
   'spaces/lobby/LobbyHeader.tsx: action.label':
     'Forwards the checked lobby action objects in this file.',
-  'thread.expandSide': 'Simple expand control for a side thread.',
   'thread.hideDetails': 'Closes the thread details panel.',
-  'thread.keepOnSide': 'Keeps the current thread in the side column.',
-  'thread.swapSides': 'Swaps the two visible thread columns.',
   'threadActions.failed': 'Retry label after a copy action fails.',
   'threadActions.open': 'Same as opening the thread by clicking its card.',
   'threadFork.openInOriginalThread':

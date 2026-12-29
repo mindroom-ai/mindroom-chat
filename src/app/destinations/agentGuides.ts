@@ -56,7 +56,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     reply: [
       'reply-in-thread',
       'How do I reply in a thread?',
-      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it. To reply to a specific sent message, open its ${messageMenu} menu and choose “${t('mindroomUi.messages.mindroomMessage.reply')}”; the composer shows the message you’re replying to. On a room message that offers “${t('mindroomUi.messages.mindroomMessage.replyInThread')}”, choose that instead to continue in a thread.`,
+      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.`,
       ['respond', 'continue'],
     ],
     title: [
@@ -99,7 +99,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'pin-and-tag-thread',
       'How do I pin or tag a thread?',
       `When you can pin a thread, choose “${t('threadNav.pin')}” in ${threadMenu} to keep it at the top of its list or section. To label a thread you can edit, use “${t('threadActions.tags')}” or the tag controls in that menu, then use the tag filter to find labeled threads. When tags are read-only, look for “${t('thread.stats.tags')}”. To undo a thread pin, choose “${t('threadNav.unpin')}”.`,
-      ['label', 'categorize', 'prioritize'],
+      ['label', 'categorize', 'prioritize', 'unpin'],
     ],
     views: [
       'compact-view',
@@ -334,7 +334,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'pin-message',
       'What is the difference between pinning a message and pinning a thread?',
       `If you have permission, choose “${t('mindroomUi.messages.messageModerationActions.pinMessage')}” in the message’s ${messageMenu} to add it to “${t('mindroomUi.threads.mindroomRoomViewHeader.pinnedMessages')}” in the room header or ${roomMenu}. To remove the pin, choose “${t('mindroomUi.messages.messageModerationActions.unpinMessage')}” in the message menu. “${t('threadNav.pin')}” in ${threadMenu} instead keeps the whole thread at the top of its list or section, and adds its first message to the pinned messages.`,
-      ['stick', 'bookmark', 'highlight'],
+      ['stick', 'bookmark', 'highlight', 'unpin'],
       link('room/dialog/pins', t('mindroomUi.messages.mindroomRoomPinMenu.pinnedMessages'))
     ),
     guide(
@@ -383,7 +383,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'voice-call',
       'How do I start a voice call?',
       `Use the phone icon in the room header, shown when calls are available. If it is labeled “${t('featureUi.calls.header.startCall')}”, it opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; confirm the recording in the Mac prompt.`,
-      ['talk', 'ring', 'meeting', 'phone', 'agent']
+      ['talk', 'ring', 'join', 'meeting', 'phone', 'agent']
     ),
     guide(
       'attach-files',
@@ -467,10 +467,16 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['ballot', 'questionnaire', 'survey', 'vote']
     ),
     guide(
+      'reply-to-message',
+      'How do I reply to one specific message?',
+      `Open the sent message’s ${messageMenu} menu and choose “${t('mindroomUi.messages.mindroomMessage.reply')}”; the composer shows the message you’re replying to. On a room message that offers “${t('mindroomUi.messages.mindroomMessage.replyInThread')}”, choose that instead to continue in a thread.`,
+      ['answer', 'quote']
+    ),
+    guide(
       'message-reactions',
       'How do I react to a message or see who reacted?',
       `In the message’s ${messageMenu} menu, pick a quick emoji or use “${t('mindroomUi.messages.mindroomMessage.addReaction')}” for the emoji picker. Select your own reaction again to remove it. When the message has reactions, choose “${t('mindroomUi.messages.messageReactionActions.viewReactions')}” in the same menu to see who sent each one.`,
-      ['emoji reaction', 'reacted']
+      ['emoji reaction', 'reacted', 'thumbs up']
     ),
     guide(
       'message-read-receipts',
@@ -497,13 +503,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'space-contents',
       'How do I add an existing room or create a subspace inside a space?',
       `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace in the overview. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have, or “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there. If you can edit the space, “${t('featureUi.lobby.hierarchyItemMenu.remove')}” in a room’s overview row menu only unlinks it; it does not make you leave the room.`,
-      ['space hierarchy', 'nest subspace']
+      ['space hierarchy', 'nest subspace', 'remove']
     ),
     guide(
       'thread-beside',
       'How do I open a thread beside another thread?',
-      `On a wide screen, open a thread card’s ${threadMenu} menu and choose “${t('threadActions.openBeside')}” when offered, or use ${keys('openThreadBeside')} on the focused card. If a thread is filling the room, use “${t('thread.showBeside')}” in the open thread’s menu when there’s room for a column, or “${t('thread.showFull')}” to fill the room again.`,
-      ['second column', 'split view']
+      `On a wide screen, open a thread card’s ${threadMenu} menu and choose “${t('threadActions.openBeside')}” when offered, or use ${keys('openThreadBeside')} on the focused card. If a thread is filling the room, use “${t('thread.showBeside')}” in the open thread’s menu when there’s room for a column, or “${t('thread.showFull')}” to fill the room again. To keep an open thread in the side column while you open another, choose “${t('thread.keepOnSide')}” in its menu when offered; “${t('thread.swapSides')}” trades the two columns and “${t('thread.expandSide')}” gives the side thread the main view.`,
+      ['second column', 'split view', 'side by side', 'two threads']
     ),
     guide(
       'app-language',
