@@ -397,7 +397,22 @@ export const projectSearchHit = (
 
 type PlacedSearchHit = NonNullable<ReturnType<typeof projectSearchHit>>;
 
-/** Notice-local evidence overrides stale copies before independent titles compete. */
+/** Resolve each notice (including an edit that cleared its title) before comparing titles. */
+export const pickSearchThreadTitle = (infos: Iterable<ThreadSummaryInfo>) => {
+  const byNotice = new Map<string | ThreadSummaryInfo, ThreadSummaryInfo>();
+  for (const info of infos) {
+    const revision = summaryRevision(info);
+    if (!info.summaryText && !revision) continue;
+    const key = info.eventId ?? info;
+    const prior = byNotice.get(key);
+    const order = compareReplacementRevision(revision, summaryRevision(prior));
+    if (!prior || order > 0 || (!order && !info.summaryText)) byNotice.set(key, info);
+    else if (!order && prior.summaryText)
+      byNotice.set(key, pickLatestThreadSummaryInfo(prior, info) ?? prior);
+  }
+  return pickLatestThreadSummaryInfo(...byNotice.values());
+};
+
 export const searchThreadTitles = (
   hits: Iterable<PlacedSearchHit>,
   sessionId: string | undefined,
@@ -408,7 +423,7 @@ export const searchThreadTitles = (
   for (const { event, target, summary } of hits)
     if (target.threadRootId && summary)
       add(evidence, searchThreadKey(event.room_id, target.threadRootId), summary);
-  const selected = new Map<string, ThreadSummaryInfo | undefined>();
+  const selected = new Map<string, { title?: ThreadSummaryInfo; revisions: ThreadSummaryInfo[] }>();
   return (roomId: string, rootId: string) => {
     const key = searchThreadKey(roomId, rootId);
     if (selected.has(key)) return selected.get(key);
@@ -416,24 +431,18 @@ export const searchThreadTitles = (
     const removed = (id?: string) => isSearchEventRemoved(room, sessionId, roomId, id);
     if (removed(rootId)) return undefined;
     const thread = room?.getThread?.(rootId);
-    const byNotice = new Map<string | ThreadSummaryInfo, ThreadSummaryInfo>();
-    for (const info of [
+    const revisions = [
       ...(evidence.get(key) ?? []),
       localTitle(roomId, rootId),
       getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId),
       resolveThreadSummaryInfo({ thread }),
       getBundledTitle(room, thread?.rootEvent ?? room?.findEventById?.(rootId), removed),
-    ]) {
-      if (!info || removed(info.eventId) || removed(info.replacingEventId)) continue;
-      const notice = info.eventId ?? info;
-      const prior = byNotice.get(notice);
-      const order = compareReplacementRevision(summaryRevision(info), summaryRevision(prior));
-      if (!prior || order > 0) byNotice.set(notice, info);
-      else if (!order && prior.summaryText && info.summaryText)
-        byNotice.set(notice, pickLatestThreadSummaryInfo(prior, info) ?? prior);
-    }
-    const title = pickLatestThreadSummaryInfo(...byNotice.values());
-    selected.set(key, title);
-    return title;
+    ].filter(
+      (info): info is ThreadSummaryInfo =>
+        !!info && !removed(info.eventId) && !removed(info.replacingEventId)
+    );
+    const result = { title: pickSearchThreadTitle(revisions), revisions };
+    selected.set(key, result);
+    return result;
   };
 };

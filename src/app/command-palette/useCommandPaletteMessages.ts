@@ -113,6 +113,8 @@ export type CommandPaletteMessages = {
   encryptedRooms: boolean;
   /** Resolved titles for roots named by server hits, even if the old text alone matched. */
   titles?: ReadonlyMap<string, ServerTitle>;
+  /** Per-notice display evidence, including edits that withdrew a title. */
+  titleRevisions?: ReadonlyMap<string, readonly ThreadSummaryInfo[]>;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
@@ -238,9 +240,9 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     return undefined;
   });
 
-  const { items, titles } = (() => {
+  const { items, titles, titleRevisions } = (() => {
     const highlights = page?.highlights ?? [];
-    const { matches, hits, getSummary } = project();
+    const { matches, hits, getSummary, getTitleEvidence } = project();
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
     for (const { hit, title, tier } of matches[0] ?? []) {
       const { room, event, target, content } = hit;
@@ -302,14 +304,17 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       });
     }
     const titles = new Map<string, ServerTitle>();
+    const titleRevisions = new Map<string, readonly ThreadSummaryInfo[]>();
     for (const hit of hits) {
       const { room, event, target } = hit;
       const { threadRootId: rootId, mainEventId, threadTitle } = target;
-      if (!room || !rootId || (!threadTitle && rootId !== mainEventId)) continue;
+      if (!room || !rootId) continue;
       const roomId = event.room_id;
       const id = recallTargetKey('title', roomId, rootId);
-      if (titles.has(id)) continue;
-      const title = getSummary(roomId, rootId);
+      const evidence = getTitleEvidence(roomId, rootId);
+      if (evidence?.revisions.length) titleRevisions.set(id, evidence.revisions);
+      if ((!threadTitle && rootId !== mainEventId) || titles.has(id)) continue;
+      const title = evidence?.title;
       if (!title?.summaryText) continue;
       titles.set(id, {
         ...title,
@@ -337,7 +342,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           ),
       });
     }
-    return { items: [...candidates.values()], titles: titles.size ? titles : EMPTY_TITLES };
+    return {
+      items: [...candidates.values()],
+      titles: titles.size ? titles : EMPTY_TITLES,
+      titleRevisions,
+    };
   })();
 
   const encryptedRooms = useMemo(
@@ -349,6 +358,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     status,
     items,
     titles,
+    titleRevisions,
     encryptedRooms,
     openSearchPage: (searchTerm) =>
       openDestination({

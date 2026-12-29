@@ -20,6 +20,7 @@ import {
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { parseRecallQuery } from '../search/recallIndex';
+import { projectMessageSearchPage, projectSearchPages } from '../search/useMessageSearch';
 import {
   captureCacheStoreWriteLease,
   recordAllThreadsRemovals,
@@ -394,6 +395,60 @@ describe('useCommandPaletteMessages', () => {
       { id: recallTargetKey('message', ROOM, '$said'), threadName: 'Walrus launch plan' },
     ]);
   });
+
+  it.each(['Budget approved', 'Blue spark ordinary'])(
+    'keeps the draft and carries the effective notice revision when plan becomes %s',
+    async (ordinary) => {
+      const draft = titleHit('$draft', 'Blue spark draft');
+      const plan = titleHit('$plan', 'Blue spark plan');
+      const planTs = ++plan.result.origin_server_ts;
+      const clear = { eventId: '$plan', replacingEventId: '$ordinary', eventTs: planTs + 1 };
+      const edited = hitOf('$plan', 'Blue spark plan', plan.result.content, {
+        'm.relations': {
+          'm.replace': {
+            event_id: clear.replacingEventId,
+            sender: plan.result.sender,
+            origin_server_ts: clear.eventTs,
+            content: { 'm.new_content': { msgtype: 'm.text', body: ordinary } },
+          },
+        },
+      });
+      edited.result.origin_server_ts = planTs;
+      const stale = makeEntry('$root', 'Blue spark plan', '', planTs);
+      const summary = stale.threadRecord.presentation.summaryInfo!;
+      Object.assign(summary, { eventId: plan.result.event_id });
+      setIndex([stale]);
+      const term = '"blue spark"';
+      const response = responseOf(edited, draft);
+      const showOrdinary = ordinary.startsWith('Blue');
+      const page = projectMessageSearchPage(response.search_categories.room_events);
+      const projected = projectSearchPages([page], parseRecallQuery(term), () => null, undefined, {
+        localTitle: () => summary,
+      });
+      expect(
+        projected.pages[0]?.groups[0]?.items.map(({ event, threadSummary }) => [
+          event.event_id,
+          threadSummary?.summaryText,
+        ])
+      ).toEqual([...(showOrdinary ? [['$plan', undefined]] : []), ['$draft', 'Blue spark draft']]);
+      const { result } = await searchHits(response, undefined, term);
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      const key = recallTargetKey('title', ROOM, '$root');
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual([
+        ...(showOrdinary ? [ordinary] : []),
+        'Blue spark draft',
+      ]);
+      expect(result.current.titleRevisions?.get(key)).toContainEqual(clear);
+      const direct = result.current.items.find(({ id }) => id === key);
+      direct?.onSelect();
+      expect(openResult).toHaveBeenCalledExactlyOnceWith(
+        ROOM,
+        { mainEventId: '$draft', threadRootId: '$root', threadTitle: true },
+        { authorize: expect.any(Function) }
+      );
+      expect(client.fetchRoomEvent).not.toHaveBeenCalled();
+    }
+  );
 
   it('selects the newest of two eligible title hits without local summary evidence', async () => {
     const old = titleHit('$old', 'Blue spark draft');

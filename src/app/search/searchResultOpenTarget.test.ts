@@ -212,7 +212,7 @@ describe('search hit thread resolution', () => {
         undefined,
         () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
         () => index ?? cache
-      )(ROOM, ROOT)?.summaryText;
+      )(ROOM, ROOT)?.title?.summaryText;
     expect(resolve(1000, 'Old')).toBe('Newer hit');
     expect(resolve(9000, 'New')).toBe('New');
     expect(resolve(9000, 'New', { summaryText: 'Index latest', eventTs: 20000 })).toBe(

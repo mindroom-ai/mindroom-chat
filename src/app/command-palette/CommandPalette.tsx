@@ -1,7 +1,5 @@
-import {
-  pickLatestThreadSummaryInfo,
-  type ThreadSummaryInfo,
-} from '../matrix/protocol/threadSummary';
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import { pickSearchThreadTitle } from '../search/searchResultOpenTarget';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import {
   compareRecallWords,
@@ -108,6 +106,11 @@ const PAGE_LIMIT = 50;
 const phraseTier = ({ recallRank }: ExecutableCommandPaletteItem) =>
   recallRank && recallRank.tier >= PHRASE_TIER ? recallRank.tier : 0;
 const isRelated = (item: ExecutableCommandPaletteItem) => item.related;
+const sameTitleRevision = (a: ThreadSummaryInfo | undefined, b: ThreadSummaryInfo) =>
+  !!a &&
+  a.summaryText === b.summaryText &&
+  a.eventId === b.eventId &&
+  a.replacingEventId === b.replacingEventId;
 const compareHits = (a: ExecutableCommandPaletteItem, b: ExecutableCommandPaletteItem) =>
   a.recallRank && b.recallRank ? compareRecallWords(a.recallRank, b.recallRank) : 0;
 
@@ -392,7 +395,7 @@ export function CommandPalette({
     const addTitle = (info?: ThreadSummaryInfo, key?: string) => {
       if (!key) return;
       const versions = evidence.get(key) ?? new Set<ThreadSummaryInfo>();
-      if (info?.summaryText) versions.add(info);
+      if (info) versions.add(info);
       evidence.set(key, versions);
     };
     const addRowTitle = (row: ExecutableCommandPaletteItem) => {
@@ -402,12 +405,13 @@ export function CommandPalette({
     };
     recall?.items.forEach(addRowTitle);
     messages.titles?.forEach(addTitle);
+    messages.titleRevisions?.forEach((infos, key) => infos.forEach((info) => addTitle(info, key)));
     // A fallback breadcrumb still participates, even when quick rows are filtered or capped.
     messages.items.forEach(({ threadTitleKey }) => addTitle(undefined, threadTitleKey));
     if (evidence.size) for (const row of source.threads) if (evidence.has(row.id)) addRowTitle(row);
     messages.items.forEach(addRowTitle);
     const displayTitles = new Map(
-      Array.from(evidence, ([key, versions]) => [key, pickLatestThreadSummaryInfo(...versions)])
+      Array.from(evidence, ([key, versions]) => [key, pickSearchThreadTitle(versions)])
     );
     const directoryLast = tab === 'all' && !!searchText;
     let directory: CommandPaletteListSection | undefined;
@@ -425,7 +429,8 @@ export function CommandPalette({
         if (row.kind !== 'thread' || row.openRecall) return [row];
         const titleInfo = displayTitles.get(row.id);
         const title = titleInfo?.summaryText;
-        if (!title || titleInfo === row.titleInfo || title === row.summaryText) return [row];
+        if (!title) return row.titleInfo?.summaryText && displayTitles.has(row.id) ? [] : [row];
+        if (titleInfo === row.titleInfo || title === row.summaryText) return [row];
         const updated = { ...row, titleInfo, summaryText: title, isFallbackSummary: false };
         const [match] = matchCommandPaletteSection({
           items: [updated],
@@ -453,11 +458,12 @@ export function CommandPalette({
       if (listed.has(row.id)) return [];
       if (row.kind !== 'thread' || row.related || !row.titleInfo) return [row];
       const latest = displayTitles.get(row.id);
-      if (!latest || latest === row.titleInfo) return [row];
+      if (!displayTitles.has(row.id) || sameTitleRevision(latest, row.titleInfo)) return [row];
       const server = messages.titles?.get(row.id);
       const rank = row.recallRank;
       // Breadcrumb evidence can invalidate an older claim, but cannot open a title result.
-      if (latest !== server || !server.openTitle || !rank || !server.summaryText) return [];
+      if (!server?.openTitle || !rank || !server.summaryText || !sameTitleRevision(latest, server))
+        return [];
       const text = recallPlainText(server.summaryText);
       const match = recallTitleMatch(parsed, text);
       if (!match.tier) return [];
@@ -498,32 +504,20 @@ export function CommandPalette({
       }
     }
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
-    for (const row of [...lexical, ...messages.items]) {
-      if (listed.has(row.id) || isRelated(row)) continue;
-      const server = row.kind === 'message' && messages.titles?.get(row.id);
-      const latest = server && displayTitles.get(row.id);
+    for (const candidate of [...lexical, ...messages.items]) {
+      if (listed.has(candidate.id) || isRelated(candidate)) continue;
+      const server = candidate.kind === 'message' && messages.titles?.get(candidate.id);
       // A superseded direct hit cannot borrow the newer revision's label or action.
-      if (
-        server &&
-        latest &&
-        (server.eventId !== latest.eventId ||
-          server.replacingEventId !== latest.replacingEventId ||
-          server.summaryText !== latest.summaryText)
-      )
-        continue;
+      if (server && !sameTitleRevision(displayTitles.get(candidate.id), server)) continue;
+      const key = candidate.kind === 'message' && candidate.threadTitleKey;
+      const title = key ? displayTitles.get(key) : undefined;
+      const row =
+        candidate.kind === 'message' && key && title !== candidate.titleInfo
+          ? { ...candidate, threadName: title?.summaryText ?? '', titleInfo: title }
+          : candidate;
       const previous = ranked.get(row.id);
-      if (!previous) {
-        const title =
-          row.kind === 'message' && row.threadTitleKey
-            ? displayTitles.get(row.threadTitleKey)
-            : undefined;
-        ranked.set(
-          row.id,
-          row.kind === 'message' && title?.summaryText && title !== row.titleInfo
-            ? { ...row, threadName: title.summaryText, titleInfo: title }
-            : row
-        );
-      } else if (
+      if (!previous) ranked.set(row.id, row);
+      else if (
         previous.kind === 'message' &&
         row.kind === 'message' &&
         !previous.titleInfo?.summaryText

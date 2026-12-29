@@ -2830,6 +2830,71 @@ it.each([
   }
 );
 
+it.each([
+  ['all', true],
+  ['messages', true],
+  ['messages', 'with Recall'],
+  ['all', false],
+  ['messages', false],
+] as const)(
+  'drops a withdrawn quick title but keeps other hits on %s (surviving title: %s)',
+  async (initialTab, mode) => {
+    const withRecall = mode === 'with Recall';
+    const survives = !!mode;
+    const stale = historyTitle(1, 'Blue spark plan');
+    const titleInfo = { eventId: '$plan', eventTs: 2, summaryText: stale.summaryText };
+    const quick = { ...stale, titleInfo, openRecall: undefined, onSelect: vi.fn() };
+    const props = {
+      initialTab,
+      source: { ...FIXTURE_SOURCE, threads: [quick] },
+      // Also check that a known withdrawal can veto an old downloaded title, not just quick.
+      useRecall: paletteHistory(survives && !withRecall ? [] : [{ ...stale, titleInfo }]),
+    };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, '"blue spark"');
+    if (withRecall) await chooseHistoryRow(view, quick.id, 'arrow');
+    const draft = { ...messageHit(1), id: quick.id, snippet: 'Blue spark draft' };
+    const draftInfo = { eventId: '$draft', eventTs: 1, summaryText: draft.snippet };
+    const openTitle = vi.fn(async () => true);
+    const clear = { eventId: '$plan', eventTs: 3, replacingEventId: '$ordinary' };
+    const ordinary = {
+      ...messageHit(2),
+      snippet: 'Blue spark ordinary',
+      highlights: ['blue', 'spark'],
+      threadTitleKey: quick.id,
+    };
+    setMessages({
+      status: 'done',
+      items: survives ? [draft, ordinary] : [ordinary],
+      titles: new Map(survives ? [[quick.id, { ...draftInfo, openTitle }]] : []),
+      titleRevisions: new Map([[quick.id, survives ? [clear, draftInfo] : [clear]]]),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view).filter((id) => id === quick.id)).toHaveLength(survives ? 1 : 0);
+    if (survives)
+      expect(
+        textOf(view.root.findByProps({ role: 'option', 'data-item-id': quick.id })).replace(
+          /\s+/g,
+          ' '
+        )
+      ).toContain(draft.snippet);
+    const item = view.root.findByProps({ role: 'option', 'data-item-id': ordinary.id });
+    expect(item.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
+    if (survives) expect(item.findAllByType('bdi').map(textOf)).toContain(draft.snippet);
+    if (withRecall) expect(selectedId(view)).toBe(quick.id);
+    await chooseHistoryRow(view, survives ? quick.id : ordinary.id, 'arrow');
+    await press(view, 'Enter');
+    expect(draft.onSelect).toHaveBeenCalledTimes(
+      survives && !withRecall && initialTab === 'messages' ? 1 : 0
+    );
+    expect(openTitle).toHaveBeenCalledTimes(withRecall ? 1 : 0);
+    expect(quick.onSelect).toHaveBeenCalledTimes(survives && initialTab === 'all' ? 1 : 0);
+    expect(ordinary.onSelect).toHaveBeenCalledTimes(survives ? 0 : 1);
+    expect(stale.openRecall).not.toHaveBeenCalled();
+  }
+);
+
 it.each([true, false])(
   'shares the current quick title with a distinct reply (newer server: %s)',
   async (serverNewer) => {

@@ -179,7 +179,8 @@ export const projectSearchPages = (
     })
   );
   const hits = pages.flat();
-  const getSummary = searchThreadTitles(hits, sessionId, getRoom, localTitle);
+  const getTitleEvidence = searchThreadTitles(hits, sessionId, getRoom, localTitle);
+  const getSummary = (roomId: string, rootId: string) => getTitleEvidence(roomId, rootId)?.title;
   const eligible = new Map<string, (typeof hits)[number]>();
   const listed = new Set<string>();
   const matches = pages.map((page) => {
@@ -229,6 +230,7 @@ export const projectSearchPages = (
     matches,
     pages: shown,
     getSummary,
+    getTitleEvidence,
     openHit: (roomId: string, eventId: string) => eligible.get(searchThreadKey(roomId, eventId)),
   };
 };
