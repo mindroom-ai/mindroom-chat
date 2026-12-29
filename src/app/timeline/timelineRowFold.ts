@@ -92,8 +92,10 @@ type TimelineRowProjection = {
 /** The same zero-height tile rule is used when waiting for the last tile on open. */
 export const omitsEmptyTimelineTile = (
   event: MatrixEvent,
-  foldedIds: ReadonlySet<string> | undefined
-): boolean => reactionOrEditEvent(event) || !!foldedIds?.has(event.getId() ?? '');
+  foldedIds: ReadonlySet<string> | undefined,
+  hasLoadOlder: boolean
+): boolean =>
+  !hasLoadOlder && (reactionOrEditEvent(event) || !!foldedIds?.has(event.getId() ?? ''));
 
 /** Read a single physical row, without indexing or walking the event list. */
 export const timelineRow = (

@@ -152,15 +152,9 @@ describe('the tiles of a folded turn', () => {
     expect(mounted(false, [40, 42, 40, 40]).map(([id]) => id)).toEqual([ROOT, '$a1', '$a2', '$a3']);
   });
 
-  it('keep the Load Older line that stands at a hidden row', () => {
-    const { estimateSize } = threadTimelineRowSizing({
-      compactLayout: false,
-      threadEvents: events,
-      hiddenIds: new Set(['$a2']),
-      threadLoadOlderAt: 2,
-    });
+  it('keeps the inline Load Older control on a zero-height folded tail', () => {
     const loadOlder = { threadLoadOlderAt: 2, threadLoadOlderNode: <p data-row="true">line</p> };
-    expect(mounted(false, [40, 42, estimateSize(2), 40], events, loadOlder)).toEqual([
+    expect(mounted(false, [40, 42, 0, 40], events, loadOlder)).toEqual([
       [ROOT, [ROOT]],
       ['$a1', ['break']],
       ['$a2', ['line']],

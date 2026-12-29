@@ -852,7 +852,7 @@ export const renderTimelineTiles = (p: {
       hasMessage,
       loadOlder,
     } = timelineRow(event, projection, eventIndex);
-    if (item.size === 0 && !loadOlder && omitsEmptyTimelineTile(event, turnView?.hiddenIds)) {
+    if (item.size === 0 && omitsEmptyTimelineTile(event, turnView?.hiddenIds, loadOlder)) {
       return p.captureRowEvents?.run(item.key, () => null) ?? null;
     }
     const context = rowContexts.get(eventIndex);

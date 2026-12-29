@@ -81,7 +81,7 @@ export const useThreadOpeningReveal = ({
       revealed
         ? -1
         : rows.findLastIndex(
-            (row, index) => index === loadOlderAt || !omitsEmptyTimelineTile(row, hiddenIds)
+            (row, index) => !omitsEmptyTimelineTile(row, hiddenIds, index === loadOlderAt)
           ),
     [revealed, rows, hiddenIds, loadOlderAt]
   );
