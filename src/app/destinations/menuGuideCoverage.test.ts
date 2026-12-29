@@ -62,7 +62,7 @@ it('requires a guide or a reason for every menu label and built-in slash command
       const row = ts.isJsxElement(node) ? node.openingElement : node;
       if (
         ts.isJsxOpeningLikeElement(row) &&
-        show(row.tagName) === 'MenuItem' &&
+        /^(Chip)?MenuItem$/.test(show(row.tagName)) &&
         !ts.isJsxOpeningElement(node)
       ) {
         const calls = (child: ts.Node) => {
