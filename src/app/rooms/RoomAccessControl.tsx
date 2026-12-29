@@ -46,6 +46,7 @@ export type RoomAccess = {
   kind: RoomAccessKind;
   /** Joins, or opens the request dialog. */
   activate: () => void;
+  canActivate: boolean;
   loading: boolean;
   /** A request to join is pending with the room's moderators. */
   requested: boolean;
@@ -166,7 +167,8 @@ export function useRoomAccess({
     [interrupted, setAttempt]
   );
 
-  const lastMembership = useRef(membership);
+  // A destination can mount with a cached ban after the Join receipt has moved.
+  const lastMembership = useRef(membership === Membership.Ban ? undefined : membership);
   useLayoutEffect(() => {
     if (lastMembership.current === membership) return;
     lastMembership.current = membership;
@@ -261,18 +263,15 @@ export function useRoomAccess({
 
   const blocked =
     matchesEnum(membership, Membership.Join) || matchesEnum(membership, Membership.Ban);
-  const enabled = useLatestRef(!disabled && !blocked);
+  const enabled = useLatestRef(!disabled && !blocked && !requested && kind);
+  const canActivate = (current: Attempt | undefined) =>
+    !!enabled.current &&
+    current?.status !== 'loading' &&
+    !(current?.kind === 'join' && current.status === 'succeeded');
   const activate = () => {
-    const current = attemptRef.current;
-    if (
-      !alive() ||
-      !enabled.current ||
-      current?.status === 'loading' ||
-      (current?.kind === 'join' && current.status === 'succeeded')
-    )
-      return;
-    if (kind === 'join') join();
-    else if (kind === 'knock' && !requested) setDialogOpen(true);
+    if (!alive() || !canActivate(attemptRef.current)) return;
+    if (enabled.current === 'join') join();
+    else setDialogOpen(true);
   };
 
   const closeDialog = useCallback(() => {
@@ -288,6 +287,7 @@ export function useRoomAccess({
       ? {
           kind,
           activate,
+          canActivate: canActivate(attempt),
           loading,
           requested,
           succeeded: attempt?.kind === 'join' && attempt.status === 'succeeded',

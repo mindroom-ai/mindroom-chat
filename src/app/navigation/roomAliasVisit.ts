@@ -3,17 +3,8 @@ import type { Location } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { RoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
+import { isRoomAlias, resolveKnownRoomId } from '../matrix/matrix';
 import { isJoinedRoom } from './routeVisibility';
-
-export const resolveKnownRoomId = (
-  mx: MatrixClient,
-  roomIdOrAlias: string | undefined
-): string | undefined => {
-  if (!roomIdOrAlias) return undefined;
-  if (!isRoomAlias(roomIdOrAlias)) return roomIdOrAlias;
-  return getCanonicalAliasRoomId(mx, roomIdOrAlias);
-};
 
 // React Router presents a new location object even when Back revisits the same history key.
 const visits = new WeakMap<Location, { client: MatrixClient; scope: string }>();

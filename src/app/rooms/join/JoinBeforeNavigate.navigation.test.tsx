@@ -93,7 +93,20 @@ const canonical = `/room/${encodeURIComponent(joinedId)}/${encodeURIComponent(ev
 const alias = '#room:example.org';
 const aliasEvent = getHomeRoomPath(alias, eventId);
 const canonicalAliasEvent = `/room/${encodeURIComponent(alias)}/${encodeURIComponent(eventId)}/`;
-const directoryServers = ['directory.example', 'backup.example'];
+const directoryServers = [
+  'directory.example',
+  'backup.example',
+  'third.example',
+  'fourth.example',
+  'fifth.example',
+];
+const rawDirectoryServers = [
+  ' ',
+  ' directory.example ',
+  'directory.example',
+  ...directoryServers.slice(1),
+  'sixth.example',
+];
 
 const makeQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -109,6 +122,24 @@ it.each([
   { label: 'Home event', pathname: homeEvent, landing: homeEvent },
   { label: 'cancel in place', pathname: homeEvent, landing: homeEvent, cancelled: true },
   { label: 'cancel after redirect', pathname: canonical, landing: homeEvent, cancelled: true },
+  {
+    label: 'cached ban at replacement',
+    pathname: canonical,
+    landing: homeEvent,
+    atReplacement: 'ban',
+  },
+  {
+    label: 'stale cached leave at replacement',
+    pathname: canonical,
+    landing: homeEvent,
+    atReplacement: 'leave',
+  },
+  {
+    label: 'stale cached knock at replacement',
+    pathname: canonical,
+    landing: homeEvent,
+    atReplacement: 'knock',
+  },
   { label: 'Home alias event', pathname: aliasEvent, landing: aliasEvent },
   { label: 'stale cached alias', pathname: aliasEvent, landing: aliasEvent, cached: true },
   { label: 'Space threads', pathname: spaceThreads, landing: spaceThreads },
@@ -169,6 +200,7 @@ it.each([
     space = label === 'Space threads',
     cached,
     cancelled,
+    atReplacement,
   }) => {
     const store = createStore();
     const queryClient = makeQueryClient();
@@ -177,10 +209,11 @@ it.each([
     const knockRoom = vi.fn();
     if (direct) store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([joinedId]) });
     let membership = 'leave';
+    let storedAtReplacement = false;
     const room = {
       roomId: joinedId,
       getMyMembership: () => membership,
-      getMember: () => undefined,
+      getMember: () => (membership === 'ban' ? { membership, events: {} } : undefined),
       isSpaceRoom: () => space,
       getCanonicalAlias: () => null,
       getAltAliases: () => [],
@@ -192,7 +225,7 @@ it.each([
       getMyMembership: () => 'leave',
     } as unknown as Room;
     let directoryAvailable = !retry;
-    const directoryReply = { room_id: joinedId, servers: directoryServers };
+    const directoryReply = { room_id: joinedId, servers: rawDirectoryServers };
     let finishDirectory = () => {};
     const directory = new Promise<typeof directoryReply>((resolve) => {
       finishDirectory = () => resolve(directoryReply);
@@ -211,7 +244,7 @@ it.each([
     const client = {
       getRoom: (id: string) => {
         if (cached && id === staleRoom.roomId) return staleRoom;
-        return membership !== 'leave' && id === joinedId ? room : null;
+        return id === joinedId && (membership !== 'leave' || storedAtReplacement) ? room : null;
       },
       getRooms: () => [...(membership !== 'leave' ? [room] : []), ...(cached ? [staleRoom] : [])],
       getRoomIdForAlias,
@@ -228,14 +261,20 @@ it.each([
     function Landing() {
       return <output data-landed={useLocation()} />;
     }
+    let mountLanding = () => {};
+    function Home() {
+      const [ready, setReady] = React.useState(!atReplacement);
+      mountLanding = () => setReady(true);
+      return ready ? (
+        <RoomRoute>
+          <Landing />
+        </RoomRoute>
+      ) : null;
+    }
     const routes = [
       {
         path: direct ? DIRECT_ROOM_PATH : HOME_ROOM_PATH,
-        element: (
-          <RoomRoute>
-            <Landing />
-          </RoomRoute>
-        ),
+        element: <Home />,
       },
       {
         path: ROOM_LINK_PATH,
@@ -344,9 +383,29 @@ it.each([
       expect(join?.props.disabled).toBe(false);
       const activate = join?.props.onClick;
       await act(async () => activate());
+      if (atReplacement) {
+        // The receipt moved while the destination was loading, with neither preview listening.
+        await act(async () => {
+          membership = atReplacement;
+          storedAtReplacement = true;
+          mountLanding();
+        });
+      }
       const handoff = router.state.location;
       expect(handoff).toMatchObject({ ...entry, pathname: httpPath });
       if (beforeJoin.pathname !== httpPath) expect(router.state.historyAction).toBe('REPLACE');
+      if (atReplacement === 'ban') {
+        await vi.waitFor(async () => {
+          await act(async () => undefined);
+          expect(
+            view.root.findAll((node) => node.children.includes('You are banned from this room.'))
+          ).toHaveLength(1);
+        });
+        expect(view.root.findAll((node) => node.children.includes('Joining'))).toHaveLength(0);
+        expect(findButton(view, 'Join')).toBeUndefined();
+        expect(joinRoom).toHaveBeenCalledOnce();
+        return;
+      }
       expect(findButton(view, 'Join')).toBeUndefined();
       expect(findButton(view, 'Back')).toBeDefined();
       expect(view.root.findAll((node) => node.children.includes('Joining'))).toHaveLength(1);

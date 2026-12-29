@@ -28,6 +28,16 @@ export const getCanonicalAliasRoomId = (mx: MatrixClient, alias: string): string
   return mx.getRooms().find(knowsAlias)?.roomId;
 };
 
+/** Resolves a locally known address without consulting the directory or checking membership. */
+export const resolveKnownRoomId = (
+  mx: MatrixClient,
+  roomIdOrAlias: string | undefined
+): string | undefined => {
+  if (!roomIdOrAlias) return undefined;
+  if (!isRoomAlias(roomIdOrAlias)) return roomIdOrAlias;
+  return getCanonicalAliasRoomId(mx, roomIdOrAlias);
+};
+
 /** The room's canonical alias for links and routes, or its ID when it has none. */
 export const getCanonicalAliasOrRoomId = (mx: MatrixClient, roomId: string): string => {
   const room = mx.getRoom(roomId);

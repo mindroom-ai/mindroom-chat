@@ -14,7 +14,7 @@ import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { getAncestorSpaceIds, isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
+import { getCanonicalAliasOrRoomId, resolveKnownRoomId } from '../matrix/matrix';
 import {
   getActivityRoomPath,
   getDirectRoomPath,
@@ -34,7 +34,6 @@ import {
 } from './threadNavigation';
 import { getRouterHistoryIndex, withPendingThreadOriginState } from '../routes/roomNavigateState';
 import { fetchRoomEventThreadTarget, getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
-import { resolveKnownRoomId } from './roomAliasVisit';
 import { useRoomRouteParams } from './useRoomRouteParams';
 import { isJoinedRoom } from './routeVisibility';
 import { currentHistoryLocation } from '../routes/historyStack';

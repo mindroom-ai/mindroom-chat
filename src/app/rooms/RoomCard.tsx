@@ -193,21 +193,24 @@ export const RoomCard = as<'div', RoomCardProps>(
                   className={css.ActionButton}
                   tone={access.requested ? 'neutral' : 'primary'}
                   size="sm"
-                  disabled={access.loading || access.requested}
+                  disabled={!access.canActivate}
                   onClick={access.activate}
-                  before={access.loading ? <Spinner size="100" variant="Primary" /> : undefined}
+                  before={
+                    access.loading || access.succeeded ? (
+                      <Spinner size="100" variant="Primary" />
+                    ) : undefined
+                  }
                 >
                   <span className={css.ActionButtonLabel}>
-                    {access.loading &&
-                      (access.kind === 'knock'
+                    {access.loading || access.succeeded
+                      ? access.kind === 'knock'
                         ? t('sharedUi.roomCard.sendingRequest')
-                        : t('sharedUi.roomCard.joining'))}
-                    {!access.loading &&
-                      (access.requested
+                        : t('sharedUi.roomCard.joining')
+                      : access.requested
                         ? t('sharedUi.roomCard.requestSent')
                         : access.kind === 'knock'
                           ? t('sharedUi.roomCard.requestToJoin')
-                          : t('sharedUi.roomCard.join'))}
+                          : t('sharedUi.roomCard.join')}
                   </span>
                 </KitButton>
               )}

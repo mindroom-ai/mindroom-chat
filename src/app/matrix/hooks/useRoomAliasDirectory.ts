@@ -2,13 +2,14 @@ import { useId } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isRoomId } from '../../lib/matrixIds';
+import { boundDirectoryViaServers } from '../directoryViaServers';
 import { useMatrixClient } from './useMatrixClient';
 
 export const lookupRoomAlias = async (mx: MatrixClient, alias: string) => {
   try {
     const answer = await mx.getRoomIdForAlias(alias);
     if (!isRoomId(answer.room_id)) throw new Error('The directory did not return a room ID');
-    return { answer };
+    return { answer: { ...answer, servers: boundDirectoryViaServers(answer.servers) } };
   } catch (error) {
     // A failed lookup is a displayable answer; keep it visible while Retry is in flight.
     return { error };

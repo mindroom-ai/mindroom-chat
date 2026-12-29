@@ -5,7 +5,7 @@ import { isRecord } from '../lib/isRecord';
 import { isDesktopApp } from '../lib/nativeShell';
 import { onNextFrame } from '../lib/nextPaint';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
+import { getCanonicalAliasOrRoomId, resolveKnownRoomId } from '../matrix/matrix';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
@@ -43,7 +43,6 @@ import {
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isJoinedRoom } from './routeVisibility';
 import { threadListOrderAt, withThreadListOrder, type ThreadListOrder } from './threadListOrder';
-import { resolveKnownRoomId } from './roomAliasVisit';
 
 export type NavigateRoomThreadDirect = (
   roomId: string,
