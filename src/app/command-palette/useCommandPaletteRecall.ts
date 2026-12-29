@@ -239,6 +239,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
             {
               ...row,
               kind: 'thread',
+              titleInfo: entry.titleInfo,
               roomId: entry.roomId,
               threadId: entry.eventId,
               summaryText:

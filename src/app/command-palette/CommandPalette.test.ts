@@ -2543,7 +2543,7 @@ it.each([
 });
 
 it('updates the ranked quick title from newer server evidence before sync', async () => {
-  const old = { ...historyTitle(1, 'Roadmap draft'), onSelect: vi.fn() };
+  const old = { ...historyTitle(1, 'Roadmap draft'), openRecall: undefined, onSelect: vi.fn() };
   const room = { ...FIXTURE_SOURCE.rooms[0]!, name: 'Roadmap' };
   const props = { source: { ...FIXTURE_SOURCE, threads: [old], rooms: [room] } };
   const view = renderPalette(props);
@@ -2555,7 +2555,7 @@ it('updates the ranked quick title from newer server evidence before sync', asyn
   setMessages({
     status: 'done',
     items: [{ ...messageHit(1), id: old.id, snippet: 'Roadmap' }],
-    titles: new Map([[old.id, 'Roadmap']]),
+    titles: new Map([[old.id, { summaryText: 'Roadmap', eventTs: 5 }]]),
   });
   await act(async () => view.update(paletteElement(props)));
   expect(sectionOptionIds(view, 'threads')).toEqual([old.id]);
@@ -2565,16 +2565,42 @@ it('updates the ranked quick title from newer server evidence before sync', asyn
 });
 
 it('reveals direction controls in a warm server title and marks its visible match', async () => {
-  const title = historyTitle(1, 'Roadmap draft');
+  const title = { ...historyTitle(1, 'Roadmap draft'), openRecall: undefined };
   const props = { source: { ...FIXTURE_SOURCE, threads: [title] } };
   const view = renderPalette(props);
   await type(view, 'roadmap');
-  setMessages({ status: 'done', titles: new Map([[title.id, '\u202e Roadmap']]) });
+  setMessages({
+    status: 'done',
+    titles: new Map([[title.id, { summaryText: '\u202e Roadmap', eventTs: 5 }]]),
+  });
   await act(async () => view.update(paletteElement(props)));
   const row = view.root.findByProps({ role: 'option', 'data-item-id': title.id });
   const shown = row.findByProps({ 'data-palette-title': true });
   expect(shown.children).toContain('<U+202E> ');
   expect(shown.findByType('mark').children).toEqual(['Roadmap']);
+});
+
+it('keeps a fresher downloaded title and its verified open when server search is behind', async () => {
+  const title = historyTitle(1, 'Blue spark approved');
+  const newer = {
+    ...title,
+    titleInfo: { eventId: '$new-title', eventTs: 3, summaryText: title.summaryText },
+  };
+  const props = { initialTab: 'messages' as const, useRecall: paletteHistory([newer]) };
+  const view = renderPalette(props);
+  await type(view, '"blue spark"');
+  expect(optionIds(view)).toContain(title.id);
+  setMessages({
+    status: 'done',
+    titles: new Map([
+      [title.id, { summaryText: 'Blue glass', eventId: '$older-title', eventTs: 2 }],
+    ]),
+  });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toContain(title.id);
+  await chooseHistoryRow(view, title.id, 'arrow');
+  await press(view, 'Enter');
+  expect(title.openRecall).toHaveBeenCalledOnce();
 });
 
 it('keeps the indexed label, rank and verified open together in Related', async () => {
@@ -2583,7 +2609,10 @@ it('keeps the indexed label, rank and verified open together in Related', async 
   const related = { ...title, related: true, recallRank };
   const view = renderPalette({ initialTab: 'messages', useRecall: () => ({ items: [related] }) });
   await type(view, 'water quality');
-  setMessages({ status: 'done', titles: new Map([[title.id, 'Payroll']]) });
+  setMessages({
+    status: 'done',
+    titles: new Map([[title.id, { summaryText: 'Payroll', eventTs: 5 }]]),
+  });
   await act(async () =>
     view.update(paletteElement({ initialTab: 'messages', useRecall: () => ({ items: [related] }) }))
   );

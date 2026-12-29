@@ -1,8 +1,8 @@
+import { pickLatestThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import {
   compareRecallWords,
   parseRecallQuery,
-  recallTextTier,
   PHRASE_TIER,
   type RecallQuery,
 } from '../search/recallIndex';
@@ -345,9 +345,9 @@ export function CommandPalette({
     [pageId, source, tab, parsed]
   );
   const mergeTitle = (row: ExecutableCommandPaletteItem): ExecutableCommandPaletteItem => {
-    if (row.kind !== 'thread' || row.related) return row;
-    const serverTitle = messages.titles?.get(row.id);
-    const title = serverTitle && revealDirectionControls(serverTitle);
+    if (row.kind !== 'thread' || row.openRecall) return row;
+    const summary = messages.titles?.get(row.id);
+    const title = summary?.summaryText && revealDirectionControls(summary.summaryText);
     return title && title !== row.summaryText
       ? { ...row, summaryText: title, isFallbackSummary: false }
       : row;
@@ -429,12 +429,12 @@ export function CommandPalette({
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
-    const extra = (recall?.items ?? []).flatMap((row) => {
-      if (listed.has(row.id)) return [];
-      const updated = mergeTitle(row);
-      if (updated === row || updated.kind !== 'thread' || !row.recallRank) return [updated];
-      const tier = recallTextTier(parsed, updated.summaryText, true);
-      return tier ? [{ ...updated, recallRank: { ...row.recallRank, tier } }] : [];
+    const extra = (recall?.items ?? []).filter((row) => {
+      if (listed.has(row.id)) return false;
+      if (row.kind !== 'thread' || row.related || !row.titleInfo) return true;
+      const server = messages.titles?.get(row.id);
+      // A server result can replace the whole row, never just the verified label.
+      return !server || pickLatestThreadSummaryInfo(server, row.titleInfo) !== server;
     });
     if (tab === 'threads') {
       const rows = hold('threads', extra, 20);

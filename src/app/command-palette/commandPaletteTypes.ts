@@ -1,3 +1,4 @@
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { RecallWordRank } from '../search/recallIndex';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
@@ -111,6 +112,7 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   roomId: string;
   threadId: string;
   summaryText: string;
+  titleInfo?: ThreadSummaryInfo;
   isFallbackSummary?: boolean;
   roomName: string;
   participantNames?: string[];

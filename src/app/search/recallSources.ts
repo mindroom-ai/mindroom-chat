@@ -54,6 +54,7 @@ import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
   isThreadSummaryContent,
+  type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
 import { isAiRunStreaming } from '../matrix/protocol/aiRun';
 import { readAgentNotice } from '../matrix/protocol/agentNotices';
@@ -69,6 +70,7 @@ export type RecallDocument = {
   timestamp: number;
   sourceIds: string[];
   revision: string;
+  titleInfo?: ThreadSummaryInfo;
   encrypted: boolean;
   text: string;
 };
@@ -348,6 +350,7 @@ export function projectRecallTitle(
   const eventId = root.getId()!;
   const document: RecallDocument = {
     kind: 'title',
+    titleInfo: info,
     roomId: room.roomId,
     eventId,
     threadRootId: eventId,

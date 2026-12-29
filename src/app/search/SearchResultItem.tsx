@@ -19,11 +19,7 @@ function SearchResultTime({ ts }: { ts: number }) {
 }
 
 type SearchResultItemProps = SearchResultBodyProps & {
-  onOpen: (
-    roomId: string,
-    target: SearchResultOpenTarget,
-    authorize?: SearchResultBodyProps['item']['authorize']
-  ) => void;
+  onOpen: (roomId: string, target: SearchResultOpenTarget) => void;
 };
 
 /** One hit: who sent it, when, its body, and a way to jump to it. */
@@ -51,7 +47,7 @@ export function SearchResultItem({ onOpen, ...props }: SearchResultItemProps) {
         <Chip
           variant="Secondary"
           radii="400"
-          onClick={() => onOpen(room.roomId, target, item.authorize)}
+          onClick={() => onOpen(room.roomId, target)}
           data-event-id={target.mainEventId}
           data-thread-root-id={target.threadRootId}
         >

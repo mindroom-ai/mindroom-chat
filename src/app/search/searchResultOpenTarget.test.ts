@@ -167,7 +167,7 @@ describe('search hit thread resolution', () => {
     expect(sync(edit('$missing'), room, true)).toEqual({ threadRootId: '$missing' });
   });
 
-  it('reads raw originals from the room first, retains fetched bundles and distinguishes removal from failure', async () => {
+  it('reads raw originals without publishing a bundle that arrives after a cache clear', async () => {
     const fetchRoomEvent = vi.fn();
     const loaded = ev('$loaded', THREAD_REL);
     const room = mkRoom({ $loaded: new MatrixEvent(loaded) });
@@ -186,9 +186,17 @@ describe('search hit thread resolution', () => {
       titleSender: BASE.sender,
     });
     const root = ev(ROOT, {}, bundled('$t2', 'Bundled', 5000));
-    fetchRoomEvent.mockResolvedValueOnce(root);
-    expect(await run(ROOT, 's1')).toEqual(root);
-    expect(getThreadSummaryStateSnapshot('s1', ROOM).get(ROOT)?.summaryText).toBe('Bundled');
+    let finish!: (event: typeof root) => void;
+    fetchRoomEvent.mockReturnValueOnce(
+      new Promise<typeof root>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const lookup = run(ROOT, 's1');
+    clearThreadSummarySharedState();
+    finish(root);
+    expect(await lookup).toEqual(root);
+    expect(getThreadSummaryStateSnapshot('s1', ROOM).get(ROOT)).toBeUndefined();
     fetchRoomEvent.mockResolvedValueOnce(ev('$removed', {}, { redacted_because: {} }));
     expect(await run('$removed')).toBe(false);
     fetchRoomEvent.mockRejectedValueOnce(new Error('503'));
@@ -203,7 +211,7 @@ describe('search hit thread resolution', () => {
         [projectSearchHit(hit, mkRoom(), undefined, sync(hit))!],
         undefined,
         () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
-        () => [index, cache]
+        () => index ?? cache
       )(ROOM, ROOT)?.summaryText;
     expect(resolve(1000, 'Old')).toBe('Newer hit');
     expect(resolve(9000, 'New')).toBe('New');

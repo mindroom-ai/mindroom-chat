@@ -97,7 +97,10 @@ vi.mock('../event-store/cache/db', () => ({
   saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../search/useOpenSearchResult', () => ({ useOpenSearchResult: () => openResult }));
+vi.mock('../search/useOpenSearchResult', async (original) => ({
+  ...(await original<typeof import('../search/useOpenSearchResult')>()),
+  useOpenSearchResult: () => openResult,
+}));
 
 const ROOM = '!ops:example.org';
 const hitOf = (
@@ -512,7 +515,9 @@ describe('useCommandPaletteMessages', () => {
       const { result } = await searchHits(responseOf(edited), undefined, query);
       await waitFor(() => expect(result.current.status).toBe('done'));
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(expected);
-      expect(result.current.titles?.get(recallTargetKey('title', ROOM, '$root'))).toBe(updated);
+      expect(result.current.titles?.get(recallTargetKey('title', ROOM, '$root'))?.summaryText).toBe(
+        updated
+      );
       if (query === '"New harbor"') {
         result.current.items[0]?.onSelect();
         expect(openResult).toHaveBeenCalledWith(
@@ -756,6 +761,28 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   act(() => recordRedaction(rootId));
   expect(ids()).toEqual([replyId]);
   expect(checks.map((authorize) => authorize())).toEqual([false, true]);
+});
+
+it('shares a pending original lookup when the cold edit is selected', async () => {
+  client.fetchRoomEvent.mockReturnValueOnce(new Promise<never>(() => {}));
+  const edit = hitOf('$cold-edit', '* Walrus changed', {
+    'm.new_content': { msgtype: 'm.text', body: 'Walrus changed' },
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$cold-original' },
+  });
+  const { result } = await searchHits(responseOf(edit));
+  await waitFor(() => expect(client.fetchRoomEvent).toHaveBeenCalledOnce());
+  openResult.mockImplementationOnce(
+    (
+      roomId: string,
+      target: { mainEventId: string },
+      options: {
+        readOriginal?: (roomId: string, id: string) => Promise<unknown>;
+      }
+    ) => (options.readOriginal ?? client.fetchRoomEvent)(roomId, target.mainEventId)
+  );
+  result.current.items[0]?.onSelect();
+  expect(openResult).toHaveBeenCalledOnce();
+  expect(client.fetchRoomEvent).toHaveBeenCalledOnce();
 });
 
 it('starts opening a server hit without waiting for the event fetch', async () => {

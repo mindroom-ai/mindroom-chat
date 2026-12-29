@@ -105,7 +105,7 @@ const mount = () => {
       </QueryClientProvider>
     </MemoryRouter>
   );
-  const { container, rerender } = render(view());
+  const { container, rerender, unmount } = render(view());
   return {
     container,
     fetchRoomEvent,
@@ -114,6 +114,7 @@ const mount = () => {
     scroll: scrollRef.current!,
     search,
     redraw: () => rerender(view()),
+    unmount,
   };
 };
 
@@ -348,123 +349,153 @@ it.each([
   expect(fetchRoomEvent).not.toHaveBeenCalled();
 });
 
-it.each(['new title', 'new edit', 'loaded edit', 'removed', 'eligible', 'unavailable'] as const)(
-  'checks an unresolved edit again at Open (%s)',
-  async (outcome) => {
-    const { rooms, scroll, search, fetchRoomEvent } = mount();
-    const room = rooms[0]!;
-    const roomId = room.roomId;
-    const rootId = `$open-root-${outcome}`;
-    const original = hit(`$open-notice-${outcome}`, roomId, 'Old plan', 1, {
-      msgtype: 'm.notice',
-      'io.mindroom.thread_summary': true,
-      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+it.each([
+  'new title',
+  'new edit',
+  'page before lookup',
+  'page after lookup',
+  'loaded edit',
+  'removed',
+  'eligible',
+  'unavailable',
+  'changed query',
+  'unmounted',
+] as const)('checks an unresolved edit again at Open (%s)', async (outcome) => {
+  const { rooms, scroll, search, fetchRoomEvent, unmount } = mount();
+  const room = rooms[0]!;
+  const roomId = room.roomId;
+  const rootId = `$open-root-${outcome}`;
+  const original = hit(`$open-notice-${outcome}`, roomId, 'Old plan', 1, {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+  });
+  const edit = hit('$open-edit', roomId, '* Blue spark', 2, {
+    'm.new_content': { ...original.result.content, body: 'Blue spark' },
+    'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+  });
+  const lookup = deferred<typeof original.result>();
+  fetchRoomEvent.mockReturnValue(lookup.promise);
+  const other = hit('$other-open', roomId, 'Blue spark ordinary', 1);
+  const next =
+    outcome === 'new edit' || outcome.startsWith('page ') ? deferred<ISearchResponse>() : undefined;
+  const commitNewPage = async () => {
+    const newer = hit('$page-two-title', roomId, 'Blue glass', 3, original.result.content);
+    newer.result.content.body = 'Blue glass';
+    const committed = hit('$page-two-ordinary', roomId, 'Blue spark on page two', 0);
+    await act(async () => next?.resolve(response([newer, committed])));
+    await screen.findByText('Blue spark on page two');
+  };
+  search.mockResolvedValueOnce(response([edit, other], next && 'next'));
+  if (next) {
+    search.mockReturnValueOnce(next.promise);
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 3200 },
     });
-    const edit = hit('$open-edit', roomId, '* Blue spark', 2, {
-      'm.new_content': { ...original.result.content, body: 'Blue spark' },
-      'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
-    });
-    const lookup = deferred<typeof original.result>();
-    fetchRoomEvent.mockReturnValue(lookup.promise);
-    const other = hit('$other-open', roomId, 'Blue spark ordinary', 1);
-    const next = outcome === 'new edit' ? deferred<ISearchResponse>() : undefined;
-    search.mockResolvedValueOnce(response([edit, other], next && 'next'));
-    if (next) {
-      search.mockReturnValueOnce(next.promise);
-      Object.defineProperties(scroll, {
-        clientHeight: { value: 400 },
-        scrollHeight: { value: 3200 },
-      });
-    }
-    submit('"blue spark"');
-    const [open] = await screen.findAllByRole('button', { name: 'Open' });
-    expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
-    expect(fetchRoomEvent).not.toHaveBeenCalled();
-    if (next) {
-      scroll.scrollTop = 2800;
-      fireEvent.scroll(scroll);
-      await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
-    }
-    if (outcome === 'loaded edit') {
-      const notice = new MatrixEvent(original.result);
-      notice.makeReplaced(
-        new MatrixEvent(
-          hit('$synced-new-edit', roomId, '* Blue glass', 3, {
-            'm.new_content': { ...original.result.content, body: 'Blue glass' },
-            'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
-          }).result
-        )
-      );
-      vi.spyOn(room, 'findEventById').mockImplementation((id) =>
-        id === original.result.event_id ? notice : undefined
-      );
-    }
-    fireEvent.click(open!);
-    if (outcome === 'loaded edit') expect(fetchRoomEvent).not.toHaveBeenCalled();
-    else expect(fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(roomId, original.result.event_id);
-    await act(async () => {
-      if (outcome === 'new title')
-        storeThreadSummaryInState(SESSION, roomId, rootId, {
-          eventId: '$open-later',
-          eventTs: 3,
-          summaryText: 'Blue glass',
-        });
-      if (outcome === 'new edit')
-        original.result.unsigned = {
-          'm.relations': {
-            'm.replace': {
-              event_id: '$open-newer-edit',
-              sender: USER,
-              origin_server_ts: 3,
-              content: { 'm.new_content': { ...original.result.content, body: 'Blue glass' } },
-            },
-          },
-        };
-      if (outcome === 'removed') {
-        original.result.content = {};
-        original.result.unsigned = {
-          redacted_because: {
-            ...hit('$redaction', roomId, '', 3).result,
-            type: 'm.room.redaction',
-            unsigned: {},
-          },
-        };
-      }
-      if (outcome === 'unavailable') lookup.reject(new Error('Event unavailable'));
-      else lookup.resolve(original.result);
-    });
-    if (outcome === 'eligible')
-      expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
-        roomId,
-        rootId,
-        undefined,
-        expect.anything()
-      );
-    else expect(openRoom.thread).not.toHaveBeenCalled();
-    if (outcome === 'unavailable')
-      expect(openRoom.room).toHaveBeenCalledExactlyOnceWith(
-        roomId,
-        original.result.event_id,
-        expect.anything()
-      );
-    else expect(openRoom.room).not.toHaveBeenCalled();
-    if (outcome !== 'eligible' && outcome !== 'unavailable') {
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
-        expect(screen.getByRole('status').textContent).toMatch(/^1 result/);
-      });
-    } else expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
-    if (next) {
-      await act(async () =>
-        next.resolve(response([hit('$page-two', roomId, 'Blue spark follow-up', 0)]))
-      );
-      await screen.findByText('Blue spark follow-up');
-      expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
-      expect(screen.queryByText('Blue spark', { exact: true })).toBeNull();
-      expect(fetchRoomEvent).toHaveBeenCalledOnce();
-    }
   }
-);
+  submit('"blue spark"');
+  const [open] = await screen.findAllByRole('button', { name: 'Open' });
+  expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+  expect(fetchRoomEvent).not.toHaveBeenCalled();
+  if (next) {
+    scroll.scrollTop = 2800;
+    fireEvent.scroll(scroll);
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  }
+  if (outcome === 'loaded edit') {
+    const notice = new MatrixEvent(original.result);
+    notice.makeReplaced(
+      new MatrixEvent(
+        hit('$synced-new-edit', roomId, '* Blue glass', 3, {
+          'm.new_content': { ...original.result.content, body: 'Blue glass' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+        }).result
+      )
+    );
+    vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+      id === original.result.event_id ? notice : undefined
+    );
+  }
+  fireEvent.click(open!);
+  if (outcome === 'loaded edit') expect(fetchRoomEvent).not.toHaveBeenCalled();
+  else expect(fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(roomId, original.result.event_id);
+  if (outcome === 'page before lookup') await commitNewPage();
+  if (outcome === 'changed query') {
+    submit('no matches');
+    await screen.findByText(/No results found/);
+  }
+  if (outcome === 'unmounted') unmount();
+  await act(async () => {
+    if (outcome === 'new title')
+      storeThreadSummaryInState(SESSION, roomId, rootId, {
+        eventId: '$open-later',
+        eventTs: 3,
+        summaryText: 'Blue glass',
+      });
+    if (outcome === 'new edit')
+      original.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$open-newer-edit',
+            sender: USER,
+            origin_server_ts: 3,
+            content: { 'm.new_content': { ...original.result.content, body: 'Blue glass' } },
+          },
+        },
+      };
+    if (outcome === 'removed') {
+      original.result.content = {};
+      original.result.unsigned = {
+        redacted_because: {
+          ...hit('$redaction', roomId, '', 3).result,
+          type: 'm.room.redaction',
+          unsigned: {},
+        },
+      };
+    }
+    if (outcome === 'unavailable') lookup.reject(new Error('Event unavailable'));
+    else lookup.resolve(original.result);
+  });
+  if (outcome === 'eligible' || outcome === 'page after lookup')
+    expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      rootId,
+      undefined,
+      expect.anything()
+    );
+  else expect(openRoom.thread).not.toHaveBeenCalled();
+  if (outcome === 'unavailable')
+    expect(openRoom.room).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      original.result.event_id,
+      expect.anything()
+    );
+  else expect(openRoom.room).not.toHaveBeenCalled();
+  if (outcome === 'changed query' || outcome === 'unmounted') return;
+  if (outcome === 'page after lookup') await commitNewPage();
+  if (outcome.startsWith('page ')) {
+    await waitFor(() => expect(screen.queryByText('Blue spark', { exact: true })).toBeNull());
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
+    expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+    expect(openRoom.thread).toHaveBeenCalledTimes(outcome === 'page after lookup' ? 1 : 0);
+    expect(fetchRoomEvent).toHaveBeenCalledOnce();
+  } else if (outcome !== 'eligible' && outcome !== 'unavailable') {
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
+      expect(screen.getByRole('status').textContent).toMatch(/^1 result/);
+    });
+  } else expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
+  if (next && outcome === 'new edit') {
+    await act(async () =>
+      next.resolve(response([hit('$page-two', roomId, 'Blue spark follow-up', 0)]))
+    );
+    await screen.findByText('Blue spark follow-up');
+    expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+    expect(screen.queryByText('Blue spark', { exact: true })).toBeNull();
+    expect(fetchRoomEvent).toHaveBeenCalledOnce();
+  }
+});
 
 it.each(['Blue spark pending', 'Original plan'])(
   're-matches %s after a bundled ordinary edit is redacted',
@@ -520,4 +551,62 @@ it('rejects a word found only in an intermediate edit of the winning notice', as
   submit('roadmap');
   expect(await screen.findByText(/No results found/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+});
+
+it('does not promote a notice edited to ordinary text to a title', async () => {
+  const { roomIds, search } = mount();
+  const roomId = roomIds[0]!;
+  const root = '$regular-text-root';
+  const notice = hit('$removed-title-marker', roomId, 'Budget draft', 1, {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: root },
+  });
+  notice.result.unsigned = {
+    'm.relations': {
+      'm.replace': hit('$regular-text-edit', roomId, '* Blue spark', 3, {
+        'm.new_content': { msgtype: 'm.text', body: 'Blue spark' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: notice.result.event_id },
+      }).result,
+    },
+  };
+  storeThreadSummaryInState(SESSION, roomId, root, {
+    eventId: '$budget',
+    eventTs: 2,
+    summaryText: 'Budget',
+  });
+  search.mockResolvedValueOnce(response([notice]));
+  submit('"blue spark"');
+  const open = await screen.findByRole('button', { name: 'Open' });
+  fireEvent.click(open);
+  expect(openRoom.thread).toHaveBeenCalledWith(
+    roomId,
+    root,
+    notice.result.event_id,
+    expect.anything()
+  );
+});
+
+it('does not resurrect a server title whose live edit removed the marker', async () => {
+  const { rooms, search } = mount();
+  const room = rooms[0]!;
+  const roomId = room.roomId;
+  const original = hit('$live-title', roomId, 'Blue spark', 1, {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+  });
+  const live = new MatrixEvent(original.result);
+  live.makeReplaced(
+    new MatrixEvent(
+      hit('$live-edit', roomId, '* Budget', 2, {
+        'm.new_content': { msgtype: 'm.text', body: 'Budget' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+      }).result
+    )
+  );
+  vi.spyOn(room, 'findEventById').mockReturnValue(live);
+  search.mockResolvedValueOnce(response([original]));
+  submit('"blue spark"');
+  expect(await screen.findByText(/No results found/)).toBeTruthy();
 });
