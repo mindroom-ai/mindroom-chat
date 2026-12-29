@@ -278,7 +278,7 @@ export function MessageSearch({
           item={row.item}
           highlights={highlights}
           highlightRegex={highlightRegex}
-          onOpen={(roomId, target) => void open(roomId, target)}
+          onOpen={(roomId, target, authorize) => void open(roomId, target, { authorize })}
         />
       </Box>
     );

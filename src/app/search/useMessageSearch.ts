@@ -22,10 +22,10 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
 import {
-  getSearchResultOpenTarget,
   projectSearchHit,
   searchThreadKey,
   searchThreadTitles,
+  type SearchResultOpenTarget,
 } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { recallTextTier, type RecallQuery } from './recallIndex';
@@ -40,6 +40,8 @@ export type ResultItem = {
   rank: number;
   editedAway?: boolean;
   threadSummary?: ThreadSummaryInfo;
+  target?: SearchResultOpenTarget;
+  authorize?: () => boolean;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -117,14 +119,6 @@ const bodyOf = (content: unknown): string => {
   return typeof body === 'string' ? body : '';
 };
 
-const searchHitText = ({
-  event,
-  content,
-}: {
-  event: IEventWithRoomId;
-  content: IEventWithRoomId['content'];
-}): string => (event.unsigned?.redacted_because ? '' : trimReplyFromBody(bodyOf(content)));
-
 // Servers can index a message's first text even after an edit changes it.
 const wasEditedAway = (result: ISearchResult, words: string[]) => {
   const event = result.result;
@@ -187,16 +181,11 @@ export const collapseThreadTitleHits = (
   sessionId?: string
 ): MessageSearchPage[] => {
   const itemsOn = (page: MessageSearchPage) => page.groups.flatMap(({ items }) => items);
-  const place = (item: ResultItem) => {
-    const { event } = item;
-    return projectSearchHit(
-      event,
-      getSearchResultOpenTarget(event),
-      getRoom(event.room_id),
-      sessionId
-    );
-  };
-  const placed = new Map(pages.flatMap(itemsOn).map((item) => [item, place(item)]));
+  const placed = new Map(
+    pages
+      .flatMap(itemsOn)
+      .map((item) => [item, projectSearchHit(item.event, getRoom(item.event.room_id), sessionId)])
+  );
   const getSummary = searchThreadTitles(placed.values(), sessionId, getRoom, (roomId, rootId) => [
     titles.get(roomId)?.get(rootId),
   ]);
@@ -211,16 +200,27 @@ export const collapseThreadTitleHits = (
       const key = root && searchThreadKey(event.room_id, root);
       if (key && listed.has(key)) return [];
       const threadSummary = root ? getSummary(event.room_id, root) : undefined;
-      const title = threadSummary?.summaryText;
-      const editedAway = event === item.event && item.editedAway;
       if (
-        query.strict
-          ? !recallTextTier(query, title ?? (editedAway ? '' : searchHitText(hit)))
-          : editedAway && !matchesWholeSearchTitle(query.text, title)
+        searchHitTier(
+          query,
+          hit,
+          item.editedAway && event === item.event,
+          threadSummary?.summaryText,
+          'page'
+        ) === undefined
       )
         return [];
       if (key) listed.add(key);
-      return [threadSummary || event !== item.event ? { ...item, event, threadSummary } : item];
+      if (!target.threadRootId && event === item.event) return [item];
+      return [
+        {
+          ...item,
+          event,
+          target,
+          threadSummary,
+          ...(root && { authorize: () => !hit.isRemoved() }),
+        },
+      ];
     });
     const dropped = items.length - kept.length;
     return dropped || kept.some((item, index) => item !== items[index])
@@ -229,9 +229,25 @@ export const collapseThreadTitleHits = (
   });
 };
 
-/** Edited-away unquoted hits require a whole-word or unspaced match, not a ranking prefix. */
-export const matchesWholeSearchTitle = (text: string, title?: string) =>
-  !!title && findFirstHighlight(title, splitSearchTerms(text)) >= 0;
+/** Undefined hides the hit; zero is still a valid unquoted server result. */
+export const searchHitTier = (
+  query: RecallQuery,
+  { event, target, content }: NonNullable<ReturnType<typeof projectSearchHit>>,
+  editedAway: boolean | undefined,
+  title: string | undefined,
+  surface: 'page' | 'palette'
+) => {
+  const body = event.unsigned?.redacted_because ? '' : trimReplyFromBody(bodyOf(content));
+  const tier = recallTextTier(query, title ?? body, !!target.threadTitle);
+  if (query.strict) return tier && (!editedAway || title) ? tier : undefined;
+  if (!editedAway) return tier;
+  if (!title) return undefined;
+  return (
+    surface === 'palette' ? tier : findFirstHighlight(title, splitSearchTerms(query.text)) >= 0
+  )
+    ? tier
+    : undefined;
+};
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
   useSyncExternalStore(

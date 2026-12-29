@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createClient, Room, type ISearchResponse, type ISearchResult } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  Room,
+  type ISearchResponse,
+  type ISearchResult,
+} from 'matrix-js-sdk';
 import { createRef } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -9,6 +15,7 @@ import {
   captureCacheStoreWriteLease,
   recordAllThreadsRemovals,
 } from '../event-store/cache/eventRepository';
+import { storeThreadSummaryInState } from '../event-store/threads/threadSummaryState';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { deferred } from '../threads/open/test-utils/deferred';
@@ -75,6 +82,9 @@ const mount = () => {
   });
   const roomIds = rooms.map(({ roomId }) => roomId);
   const search = vi.spyOn(mx, 'search').mockResolvedValue(response());
+  const fetchRoomEvent = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockRejectedValue(new Error('Unexpected event fetch'));
   const query = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const scrollRef = createRef<HTMLDivElement>();
   const view = () => (
@@ -91,12 +101,20 @@ const mount = () => {
     </MemoryRouter>
   );
   const { container, rerender } = render(view());
-  return { container, roomIds, scroll: scrollRef.current!, search, redraw: () => rerender(view()) };
+  return {
+    container,
+    fetchRoomEvent,
+    rooms,
+    roomIds,
+    scroll: scrollRef.current!,
+    search,
+    redraw: () => rerender(view()),
+  };
 };
 
-const submit = () => {
+const submit = (term = 'orbit') => {
   const input = screen.getByRole('searchbox', { name: 'Search Messages' });
-  fireEvent.change(input, { target: { value: 'orbit' } });
+  fireEvent.change(input, { target: { value: term } });
   fireEvent.submit(input.closest('form')!);
 };
 
@@ -212,5 +230,49 @@ it.each(['notice', 'edit', 'root', 'fallback'] as const)(
       expect(screen.getByRole('button', { name: 'Open' }).getAttribute('data-event-id')).toBe(id);
     }
     expect(search).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each(['superseded', 'newest', 'wrong-sender', 'unknown'])(
+  'places a standalone title edit before matching (%s)',
+  async (kind) => {
+    const { rooms, search, fetchRoomEvent } = mount();
+    const room = rooms[0]!;
+    const root = '$blue-root';
+    const notice = (text: string) => ({
+      msgtype: 'm.notice',
+      body: text,
+      'io.mindroom.thread_summary': { version: 1, summary: text },
+      'm.relates_to': { rel_type: 'm.thread', event_id: root },
+    });
+    const original = hit('$blue-plan', room.roomId, 'Blue plan', 1, notice('Blue plan'));
+    if (kind !== 'unknown')
+      vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+        id === original.result.event_id ? new MatrixEvent(original.result) : undefined
+      );
+    const title = kind === 'wrong-sender' ? 'Walrus updated' : 'Blue spark';
+    const edit = hit('$blue-edit', room.roomId, `* ${title}`, kind === 'superseded' ? 2 : 4, {
+      'm.new_content': notice(title),
+      'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+    });
+    if (kind === 'wrong-sender') edit.result.sender = '@bob:example.org';
+    storeThreadSummaryInState(SESSION, room.roomId, root, {
+      eventId: '$blue-glass',
+      eventTs: 3,
+      summaryText: 'Blue glass',
+    });
+    search.mockResolvedValueOnce(response([edit]));
+    submit(`"${title.toLowerCase()}"`);
+    if (kind === 'superseded' || kind === 'wrong-sender') {
+      expect(await screen.findByText(/No results found/)).toBeTruthy();
+    } else {
+      const open = await screen.findByRole('button', { name: 'Open' });
+      expect(open.closest('article')?.textContent).toContain(title);
+      expect(open.getAttribute('data-thread-root-id')).toBe(kind === 'newest' ? root : null);
+      expect(open.getAttribute('data-event-id')).toBe(original.result.event_id);
+      const summary = screen.queryByRole('group', { name: 'AI thread summary' });
+      expect(!!summary).toBe(kind === 'newest');
+    }
+    expect(fetchRoomEvent).not.toHaveBeenCalled();
   }
 );

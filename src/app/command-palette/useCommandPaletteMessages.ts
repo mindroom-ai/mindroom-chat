@@ -1,5 +1,5 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
-import { recallTextTier, type RecallQuery } from '../search/recallIndex';
+import { type RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
@@ -37,7 +37,7 @@ import {
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
 import {
-  matchesWholeSearchTitle,
+  searchHitTier,
   useMessageSearch,
   useSearchRemovalRevision,
 } from '../search/useMessageSearch';
@@ -187,7 +187,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
             if (rev) sync = { threadRootId: rev, threadTitle: true };
           }
         }
-        return { roomId, room, event, target, sync, fetchIdx, editedAway };
+        return { roomId, room, event, sync, fetchIdx, editedAway };
       });
     });
     return { syncHits: hits, editFetches: fetches };
@@ -207,17 +207,10 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   useSearchRemovalRevision(sessionId, pageRoomIds);
   const items = (() => {
     const highlights = page?.highlights ?? [];
-    const hits = syncHits.flatMap(({ roomId, room, event, target, sync, fetchIdx, editedAway }) => {
+    const hits = syncHits.flatMap(({ roomId, room, event, sync, fetchIdx, editedAway }) => {
       if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) return [];
       const place = (fetchIdx === undefined ? undefined : editData[fetchIdx]) ?? sync;
-      const { titleSender, threadRootId, threadTitle } = place;
-      const hit = projectSearchHit(
-        event,
-        threadRootId ? { ...target, threadRootId, ...(threadTitle && { threadTitle }) } : target,
-        room,
-        sessionId,
-        titleSender
-      );
+      const hit = projectSearchHit(event, room, sessionId, place);
       if (!hit) return [];
       const authorize = () =>
         recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !hit.isRemoved();
@@ -236,23 +229,19 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       ]
     );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const { roomId, room, event, target, content, editedAway, authorize } of hits) {
+    for (const hit of hits) {
+      const { roomId, room, event, target, content, editedAway, authorize } = hit;
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
       const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
       const titleText = isTitle ? title : undefined;
-      if (
-        editedAway &&
-        (!titleText || (!query.strict && !matchesWholeSearchTitle(term, titleText)))
-      )
-        continue;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-      const tier = recallTextTier(query, titleText ?? body, !!isTitle);
-      if (query.strict && !tier) continue;
+      const tier = searchHitTier(query, hit, editedAway, titleText, 'palette');
+      if (tier === undefined) continue;
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       const snippet = titleText ?? getPlainSnippet(event, content, body, anchors, t);
       candidates.set(rowId, {

@@ -19,7 +19,7 @@ function SearchResultTime({ ts }: { ts: number }) {
 }
 
 type SearchResultItemProps = SearchResultBodyProps & {
-  onOpen: (roomId: string, target: SearchResultOpenTarget) => void;
+  onOpen: (roomId: string, target: SearchResultOpenTarget, authorize?: () => boolean) => void;
 };
 
 /** One hit: who sent it, when, its body, and a way to jump to it. */
@@ -29,7 +29,7 @@ export function SearchResultItem({ onOpen, ...props }: SearchResultItemProps) {
   const { event } = item;
   const sender =
     getMemberDisplayName(room, event.sender) ?? getMxIdLocalPart(event.sender) ?? event.sender;
-  const target = getSearchResultOpenTarget(event);
+  const target = item.target ?? getSearchResultOpenTarget(event);
 
   return (
     <SequenceCard
@@ -47,7 +47,7 @@ export function SearchResultItem({ onOpen, ...props }: SearchResultItemProps) {
         <Chip
           variant="Secondary"
           radii="400"
-          onClick={() => onOpen(room.roomId, target)}
+          onClick={() => onOpen(room.roomId, target, item.authorize)}
           data-event-id={target.mainEventId}
           data-thread-root-id={target.threadRootId}
         >

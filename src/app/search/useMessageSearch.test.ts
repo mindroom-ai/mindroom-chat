@@ -446,9 +446,10 @@ describe('collapseThreadTitleHits', () => {
         parseRecallQuery('"blue spark"'),
         new Map()
       );
-      expect(shown?.groups[0]?.items).toEqual([
+      expect(shown?.groups[0]?.items).toMatchObject([
         {
           ...old,
+          target: { mainEventId: '$old', threadRootId: '$root', threadTitle: true },
           threadSummary: expect.objectContaining({
             eventId: '$new',
             summaryText: 'Blue spark approved',

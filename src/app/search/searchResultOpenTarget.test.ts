@@ -196,7 +196,7 @@ describe('search hit thread resolution', () => {
     const cache = { summaryText: 'Older cache', eventTs: 2000 };
     const resolve = (ts: number, text: string, index?: typeof cache) =>
       searchThreadTitles(
-        [projectSearchHit(hit, getSearchResultOpenTarget(hit), mkRoom())],
+        [projectSearchHit(hit, mkRoom())],
         undefined,
         () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
         () => [index, cache]

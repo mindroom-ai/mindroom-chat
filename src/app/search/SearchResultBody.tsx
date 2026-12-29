@@ -26,6 +26,7 @@ import {
 import type { ResultItem } from './useMessageSearch';
 import * as css from './SearchResultBody.css';
 import { matchesEnum } from '../lib/matchesEnum';
+import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import { readCallTranscript } from '../matrix/protocol/callTranscript';
 import { revealDirectionControls } from '../ui/directional';
 import { ThreadSummaryCard } from '../messages/thread-summary/ThreadSummaryCard';
@@ -147,6 +148,7 @@ export function SearchResultBody({
     return (
       <ThreadSummaryCard
         summaryInfo={item.threadSummary}
+        edited={!!item.threadSummary.replacingEventId}
         renderBody={({ body }) => highlightText(revealDirectionControls(body), highlightRegex)}
       />
     );
@@ -158,8 +160,15 @@ export function SearchResultBody({
     return <MarkedText text={preview} highlightRegex={highlightRegex} />;
   }
 
-  const target = getSearchResultOpenTarget(event);
-  const { threadRootId } = resolveSyncSearchHitThread(event, target, room);
+  const target = item.target ?? getSearchResultOpenTarget(event);
+  const { threadRootId } = item.target ?? resolveSyncSearchHitThread(event, target, room);
+  // Unknown replacements can match as text without claiming to be a verified thread title.
+  if (
+    target.mainEventId !== event.event_id &&
+    !target.threadTitle &&
+    isThreadSummaryContent(content)
+  )
+    return <MarkedText text={preview} highlightRegex={highlightRegex} />;
   const edited = isSearchResultEdited(event);
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.

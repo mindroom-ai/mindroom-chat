@@ -475,16 +475,19 @@ describe('useCommandPaletteMessages', () => {
     ['Blue spark', 'Blue spark', 'New harbor', []],
     ['"Blue spark"', 'Blue spark', 'New harbor', []],
     ['"New harbor"', 'Blue spark', 'New harbor', ['New harbor']],
+    ['roadmap', 'Roadmap draft', 'Roadmaps approved', ['Roadmaps approved']],
+    ['roadmap', 'Roadmap draft', 'Budget approved', []],
     ['"resume"', 'Resume', 'Résumé', ['Résumé']],
   ] as const)(
     'matches %s against the newest title revision',
     async (query, original, updated, expected) => {
       const title = titleHit('$notice', original);
-      storeThreadSummaryInState('test-session', ROOM, '$root', {
-        summaryText: 'Old harbor',
-        eventId: '$known',
-        eventTs: title.result.origin_server_ts + 1,
-      });
+      if (query !== 'roadmap')
+        storeThreadSummaryInState('test-session', ROOM, '$root', {
+          summaryText: 'Old harbor',
+          eventId: '$known',
+          eventTs: title.result.origin_server_ts + 1,
+        });
       const editId = `$edit-${updated}`;
       const edited = hitOf('$notice', original, title.result.content, {
         'm.relations': {
