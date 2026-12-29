@@ -6,6 +6,7 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { ThreadEvent, type MatrixClient, type Room as MatrixRoom } from 'matrix-js-sdk';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
+import { openTranscriptPanel, transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
@@ -38,9 +39,12 @@ import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
 import {
+  destinationNoticeAtom,
+  openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
@@ -66,6 +70,7 @@ const { mx, room, state } = vi.hoisted(() => {
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
+      inSecond: undefined as React.ReactNode,
       readOnly: false,
       trackSideDraft: false,
       reportUnavailable: undefined as (() => void) | undefined,
@@ -228,6 +233,7 @@ vi.mock('./ThreadView', () => ({
       <div data-thread-view={threadId} data-auto-focus={String(focusOnMount)}>
         {header}
         {state.trackSideDraft && !loadingRoot && <SideDraftProbe threadId={threadId} />}
+        {state.inSecond}
         {!loadingRoot && (
           <div
             ref={composer}
@@ -475,6 +481,8 @@ afterEach(() => {
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
   store.set(pendingRoomDestinationAtom, undefined);
+  store.set(destinationNoticeAtom, undefined);
+  store.set(transcriptPanelAtom, undefined);
   store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
@@ -483,6 +491,7 @@ afterEach(() => {
   store.set(conversationCoveredAtom, false);
   state.inView = undefined;
   state.inMembers = undefined;
+  state.inSecond = undefined;
   if (state.trackSideDraft) {
     for (const draft of store.get(appThreadDraftsAtom).values()) {
       if (Object.is(draft.client, activeClient)) draft.dispose();
@@ -1138,6 +1147,79 @@ describe('the second thread beside the open one', () => {
     await act(async () => state.view?.onPanelToggle?.('members'));
     expect(panel()).toBeNull();
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+  });
+
+  describe('with an inline edit in progress in B', () => {
+    // As the timeline does for a message being edited, in whichever column renders it.
+    function InlineEdit({ cancel }: { cancel: string }) {
+      const [editing, setEditing] = useState(true);
+      useReportUnsavedAnswer(editing);
+      return (
+        editing && (
+          <button type="button" onClick={() => setEditing(false)}>
+            {cancel}
+          </button>
+        )
+      );
+    }
+    const store = getDefaultStore();
+    const editing = () => screen.queryByRole('button', { name: 'Cancel side edit' });
+    const shownThread = (rootId: string) =>
+      panel()?.querySelector(`[data-thread-view="${rootId}"]`) ?? null;
+
+    it('holds B against Members, a workflow graph and another thread until the edit ends', async () => {
+      state.inView = <InlineEdit cancel="Cancel main edit" />;
+      state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+      await renderRoom('$a');
+      await openBeside('$b');
+      const control = state.second;
+      const panels = store.get(conversationPanelsAtom);
+      const requests = [
+        () => state.view?.onPanelToggle?.('members'),
+        () => openJobPanel(store, 'workflow', room.roomId, '$a', 'wf-run', 'presentation'),
+        () => control?.open('!r', '$c'),
+      ];
+      for (const ask of requests) {
+        store.set(destinationNoticeAtom, undefined);
+        await act(async () => ask());
+        expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+        expect(state.view?.shownPanel).toBe('thread');
+        expect(shownThread('$b')).not.toBeNull();
+        expect(editing()).not.toBeNull();
+      }
+      // Nothing was saved, closed or left waiting for the edit to end.
+      expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
+      expect(store.get(settingsAtom).isPeopleDrawer).toBe(false);
+      expect(store.get(conversationPanelsAtom)).toBe(panels);
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      await rerenderRoom?.();
+      expect(state.second).toBe(control);
+
+      store.set(destinationNoticeAtom, undefined);
+      await act(async () => editing()?.click());
+      expect(shownThread('$b')).not.toBeNull();
+      // The edit still open in the main column holds nothing in the second.
+      await openBeside('$c');
+      expect(shownThread('$c')).not.toBeNull();
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+      expect(screen.queryByRole('button', { name: 'Cancel main edit' })).not.toBeNull();
+    });
+
+    it('still lets its Close button and a transcript opened elsewhere take its place', async () => {
+      state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+      await renderRoom('$a');
+      await openBeside('$b');
+      expect(editing()).not.toBeNull();
+      await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
+      expect(panel()).toBeNull();
+
+      await openBeside('$c');
+      expect(editing()).not.toBeNull();
+      await act(async () => openTranscriptPanel(store, room.roomId));
+      expect(state.view?.shownPanel).toBe('transcript');
+      expect(panel()).toBeNull();
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    });
   });
 
   it('B that becomes the page thread closes', async () => {
