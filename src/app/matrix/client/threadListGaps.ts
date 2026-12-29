@@ -234,7 +234,8 @@ const relistSince = async (
       }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
-      if (!thread) return { raw, ts, stale: false };
+      // A missing root can share the watermark, with more ties on the next page.
+      if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
       const previous: ThreadBundle | undefined = thread.serverThreadSummary;
       const previousBundle = previous ?? getRootBundle(thread);
       const state = gaps.get(thread);

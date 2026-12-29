@@ -171,10 +171,10 @@ describe('relistThreadsAfterGaps', () => {
         600
       );
       f.room.getThread.mockImplementation((id) =>
-        id === stale
+        id === stale || (id === '$newer' && newer === 600)
           ? {
               serverThreadSummary: wireBundle(
-                listedRoot(id, id === '$older' ? older : newer, { count: 2 })
+                listedRoot(id, id === '$older' ? older : newer, { count: id === stale ? 2 : 1 })
               ),
               emit: vi.fn(),
             }
@@ -232,7 +232,10 @@ describe('relistThreadsAfterGaps', () => {
     }
   );
 
-  it('stops on an unchanged old page of unopened SDK threads', async () => {
+  it.each([
+    { name: 'stops on an unchanged old page of unopened SDK threads', missed: false },
+    { name: 'recovers SDK threads tied with the pre-gap activity across pages', missed: true },
+  ])('$name', async ({ missed }) => {
     const { hasServerSideListSupport, hasServerSideSupport } = Thread;
     Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
     const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
@@ -240,10 +243,11 @@ describe('relistThreadsAfterGaps', () => {
     mx.store.storeRoom(room);
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
-    const chunk = ['$a', '$b'].map((id) => ({
-      ...listedRoot(id, 700, { latest_event: sdkReply(id, `${id}-reply`, 700) }),
+    const root = (id: string, ts = 700) => ({
+      ...listedRoot(id, ts, { latest_event: sdkReply(id, `${id}-reply`, ts) }),
       room_id: ROOM,
-    }));
+    });
+    const chunk = [root('$a'), root('$b')];
     const request = vi
       .spyOn(mx, 'createThreadListMessagesRequest')
       .mockImplementation(async () => ({
@@ -251,28 +255,40 @@ describe('relistThreadsAfterGaps', () => {
         end: 'older',
         chunk: structuredClone(chunk),
       }));
+    const ids = () =>
+      room
+        .getThreads()
+        .map((thread) => thread.id)
+        .sort();
     const stop = relistThreadsAfterGaps(mx);
     try {
       await room.createThreadsTimelineSets();
       await room.fetchRoomThreads();
-      expect(
-        room
-          .getThreads()
-          .map((thread) => thread.id)
-          .sort()
-      ).toEqual(['$a', '$b']);
+      expect(ids()).toEqual(['$a', '$b']);
       expect(room.getThreads().every((thread) => !thread.initialEventsFetched)).toBe(true);
       expect(room.getThread('$b')?.findEventById('$b-reply')).toBeUndefined();
+      expect(room.getThread('$b')?.replyToEvent?.getTs()).toBe(700);
       await room.addLiveEvents(
         [new MatrixEvent({ ...chunk[0], event_id: '$live', origin_server_ts: 800, unsigned: {} })],
         { addToState: false }
       );
       request.mockClear();
+      if (missed) {
+        request
+          .mockResolvedValueOnce({ start: 'recent', end: 'older', chunk: [root('$missed')] })
+          .mockResolvedValueOnce({
+            start: 'older',
+            chunk: [root('$old', 650), ...structuredClone(chunk), root('$missed-next')],
+          });
+      }
       const process = vi.spyOn(room, 'processListedThreadRoots');
       room.resetLiveTimeline(null, null);
       await settle();
-      expect(request).toHaveBeenCalledOnce();
-      expect(process).not.toHaveBeenCalled();
+      expect(ids()).toEqual(missed ? ['$a', '$b', '$missed', '$missed-next'] : ['$a', '$b']);
+      expect(request.mock.calls.map(([, from]) => from)).toEqual(missed ? [null, 'older'] : [null]);
+      expect(process.mock.calls.map(([events]) => events.map((event) => event.getId()))).toEqual(
+        missed ? [['$missed'], ['$missed-next']] : []
+      );
     } finally {
       stop();
       Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
@@ -483,10 +499,17 @@ describe('relistThreadsAfterGaps', () => {
       }),
       end: `page-${page + 2}`,
     }));
-    const { gap, requests, listedIds, ready, stop } = setup(
-      [...pages, { chunk: [listedRoot('$at-floor', since)], end: 'older' }],
+    const atFloor = listedRoot('$at-floor', since);
+    const { room, gap, requests, listedIds, ready, stop } = setup(
+      [...pages, { chunk: [atFloor], end: 'older' }],
       since
     );
+    const known = {
+      replyToEvent: new MatrixEvent(sdkReply('$at-floor', '$at-floor-reply', since)),
+      serverThreadSummary: wireBundle(atFloor),
+    };
+    room.getThreads.mockReturnValue([known]);
+    room.getThread.mockImplementation((id) => (id === '$at-floor' ? known : undefined));
     try {
       gap();
       await settle();
