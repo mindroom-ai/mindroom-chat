@@ -14,7 +14,16 @@ import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
-import { eventBelongsToThread } from './threadUtils';
+import {
+  countLoadedThreadReplies,
+  eventBelongsToThread,
+  hasLoadedEveryThreadReply,
+} from './threadUtils';
+import {
+  confirmedSdkThreadReplyCount,
+  pendingThreadReplyCount,
+} from '../../matrix/client/threadReplyCounts';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isThreadEventRemoved, type ThreadSource } from './threadRevision';
 
@@ -120,7 +129,7 @@ export const forkTargetFor = (
 export const latestForkPoint = (
   room: Room,
   threadId: string,
-  knownReplies: readonly (ThreadSource | undefined)[] = []
+  list?: { knownReplies: readonly (ThreadSource | undefined)[]; replyCount: number }
 ): ThreadForkRef | undefined => {
   const thread = room.getThread(threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId);
@@ -133,9 +142,16 @@ export const latestForkPoint = (
   )
     return undefined;
   const summary = getThreadSummaryReply(thread);
+  // The SDK's replyToEvent prefers a local echo over its confirmed summary and timeline.
+  const maskedSummary =
+    list && thread?.replyToEvent?.status != null
+      ? ((thread as unknown as { lastEvent?: MatrixEvent }).lastEvent ??
+        thread.lastReply((event) => isConfirmedMatrixEventId(event.getId())))
+      : undefined;
   const events = [
     root,
     ...(summary ? [summary] : []),
+    ...(maskedSummary && maskedSummary !== summary ? [maskedSummary] : []),
     ...(thread ? getThreadTimelineEvents(thread) : []),
   ];
   const eligible = (event: MatrixEvent) => {
@@ -148,17 +164,53 @@ export const latestForkPoint = (
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     const ref = eligible(event);
-    if (!ref) continue;
-    // A detached or unlinked reply can rule out an older point, but cannot be a point itself.
-    const couldBeNewer = knownReplies.some((reply) => {
-      if (!reply || isThreadEventRemoved(room, reply.eventId)) return false;
+    if (!ref || (list && isUnreadableYet(event))) continue;
+    if (!list) return ref;
+    const inHistory = (candidate: MatrixEvent) =>
+      isConfirmedMatrixEventId(candidate.getId()) &&
+      (candidate.getRoomId() ?? room.roomId) === room.roomId &&
+      isThreadHistoryEvent(candidate, threadId);
+    const couldFollow = (candidate: MatrixEvent) =>
+      candidate.getId() !== ref.eventId &&
+      (!Number.isFinite(candidate.getTs()) ||
+        !Number.isFinite(event.getTs()) ||
+        compareThreadRenderOrder(candidate, event, threadId) > 0);
+    const unresolved = (candidate: MatrixEvent) =>
+      isUnreadableYet(candidate) &&
+      inHistory(candidate) &&
+      !candidate.isRedacted() &&
+      !isThreadEventRemoved(room, candidate.getId()!);
+    // The list may preview an older readable reply. Only copies of the same event can settle
+    // an unreadable candidate; detached evidence can rule out a point but cannot supply it.
+    const unresolvedTail = events.some((candidate) => {
+      if (!unresolved(candidate) || !couldFollow(candidate)) return false;
+      return !events.some(
+        (copy) => copy.getId() === candidate.getId() && inHistory(copy) && !isUnreadableYet(copy)
+      );
+    });
+    const detachedTail = list.knownReplies.some((reply) => {
+      if (!reply || !isConfirmedMatrixEventId(reply.eventId)) return false;
+      if (isThreadEventRemoved(room, reply.eventId)) return false;
       if (events.some((candidate) => candidate.getId() === reply.eventId)) return false;
       const known = room.findEventById(reply.eventId);
-      if (known?.getId() === reply.eventId)
-        return !!eligible(known) && compareThreadRenderOrder(known, event, threadId) > 0;
-      return reply.ts === undefined || reply.ts >= event.getTs();
+      return known?.getId() === reply.eventId
+        ? (unresolved(known) || !!eligible(known)) && couldFollow(known)
+        : reply.ts === undefined || !(reply.ts < event.getTs());
     });
-    return couldBeNewer ? undefined : ref;
+    if (unresolvedTail || detachedTail) return undefined;
+    const replyCount = Math.max(
+      list.replyCount - pendingThreadReplyCount(thread),
+      confirmedSdkThreadReplyCount(thread) ?? 0
+    );
+    // A verified summary at or before the point bounds the gap to older history.
+    const knownTail = summary && inHistory(summary) ? summary : maskedSummary;
+    const countGap =
+      replyCount > 0 &&
+      !hasLoadedEveryThreadReply(thread) &&
+      (ref.eventId === threadId ||
+        (replyCount > countLoadedThreadReplies(threadId, [], events) &&
+          !(knownTail && inHistory(knownTail) && !couldFollow(knownTail))));
+    return countGap ? undefined : ref;
   }
   return undefined;
 };

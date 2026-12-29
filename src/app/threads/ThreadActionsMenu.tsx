@@ -28,10 +28,7 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
-import {
-  getThreadRootCandidate,
-  hasLoadedEveryThreadReply,
-} from '../event-store/threads/threadUtils';
+import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -330,19 +327,10 @@ export function ThreadActionsMenu({
     if (!room.getMyMembership || !isJoinedRoom(room)) return undefined;
     if (!onOpenThread) return latestForkPoint(room, rootId);
     const indexed = getIndexedRecord();
-    const point = latestForkPoint(room, rootId, [
-      threadRecord?.presentation.replySource,
-      indexed?.presentation.replySource,
-    ]);
-    if (point?.eventId === rootId) {
-      const thread = room.getThread(rootId);
-      const replyCount = Math.max(
-        threadRecord?.status.replyCount ?? thread?.length ?? 0,
-        indexed?.status.replyCount ?? 0
-      );
-      if (replyCount > 0 && !hasLoadedEveryThreadReply(thread)) return undefined;
-    }
-    return point;
+    return latestForkPoint(room, rootId, {
+      knownReplies: [threadRecord?.presentation.replySource, indexed?.presentation.replySource],
+      replyCount: Math.max(threadRecord?.status.replyCount ?? 0, indexed?.status.replyCount ?? 0),
+    });
   };
 
   const latestPoint = !dialog || dialog === 'forkToRoom' ? forkPoint() : undefined;

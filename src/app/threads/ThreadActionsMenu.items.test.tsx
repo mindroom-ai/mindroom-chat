@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { Icons, type IconSrc } from 'folds';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ThreadActionsMenu, type ThreadActionsMenuProps } from './ThreadActionsMenu';
@@ -131,31 +131,35 @@ const room = {
   findEventById: () => rootEvent,
 } as unknown as Room;
 
-const listForkEvidence = (knownTs: number, type = 'm.room.message') => {
-  const reply = (id: string, ts: number, eventType: string) =>
+const listForkEvidence = (knownTs: number | undefined, type = 'm.room.message') => {
+  const reply = (id: string, ts: number | undefined, eventType: string) =>
     new MatrixEvent({
       ...rootEvent.event,
       event_id: id,
       type: eventType,
       origin_server_ts: ts,
       content: {
-        msgtype: 'm.text',
-        body: id,
+        ...(eventType === 'm.room.encrypted'
+          ? { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'encrypted reply' }
+          : { msgtype: 'm.text', body: id }),
         'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
       },
     });
   const loaded = reply('$loaded', 2, 'm.room.message');
   const known = reply('$known', knownTs, type);
+  const thread = {
+    id: '$root',
+    rootEvent,
+    events: [loaded],
+    replyToEvent: undefined as MatrixEvent | undefined,
+    getUnfilteredTimelineSet: () => ({
+      getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+    }),
+  };
   const testRoom = {
     ...room,
     findEventById: (id: string) => [rootEvent, loaded, known].find((event) => event.getId() === id),
-    getThread: () => ({
-      rootEvent,
-      events: [loaded],
-      getUnfilteredTimelineSet: () => ({
-        getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
-      }),
-    }),
+    getThread: () => thread,
   } as unknown as Room;
   const entry = makeSpaceThreadEntry({ roomId: testRoom.roomId, threadRootId: '$root' });
   const withReply = (event: MatrixEvent) => ({
@@ -168,7 +172,7 @@ const listForkEvidence = (knownTs: number, type = 'm.room.message') => {
       },
     },
   });
-  return { testRoom, loaded: withReply(loaded), known: withReply(known) };
+  return { testRoom, thread, event: known, loaded: withReply(loaded), known: withReply(known) };
 };
 
 let host: HTMLDivElement;
@@ -609,6 +613,8 @@ describe('ThreadActionsMenu rows', () => {
   it.each([
     { label: 'newer', ts: 3, type: 'm.room.message', offersFork: false },
     { label: 'older', ts: 1, type: 'm.room.message', offersFork: true },
+    { label: 'undated', ts: undefined, type: 'm.room.message', offersFork: false },
+    { label: 'encrypted', ts: 3, type: 'm.room.encrypted', offersFork: false },
     { label: 'not forkable', ts: 3, type: 'm.reaction', offersFork: true },
   ])('handles a detached latest reply that is $label', ({ ts, type, offersFork }) => {
     const { testRoom, known, loaded } = listForkEvidence(ts, type);
@@ -624,6 +630,107 @@ describe('ThreadActionsMenu rows', () => {
     expect(!!rowOf(items, 'fork')).toBe(offersFork);
     expect(!!rowOf(items, 'forkToRoom')).toBe(offersFork);
   });
+
+  it.each(['linked', 'summarized'] as const)(
+    'blocks a %s unreadable tail even when the list preview still names a clear reply',
+    (placement) => {
+      const { testRoom, thread, event, loaded } = listForkEvidence(3, 'm.room.encrypted');
+      if (placement === 'linked') thread.events.push(event);
+      else thread.replyToEvent = event;
+      const items = renderMenu({
+        room: testRoom,
+        threadRecord: loaded.threadRecord,
+        onOpenThread: vi.fn(),
+      });
+      expect(rowOf(items, 'fork')).toBeUndefined();
+      expect(rowOf(items, 'forkToRoom')).toBeUndefined();
+    }
+  );
+
+  it('ignores a pending echo without letting it mask the confirmed SDK summary', () => {
+    const { testRoom, thread, event, loaded } = listForkEvidence(3, 'm.room.encrypted');
+    const pending = new MatrixEvent({ ...thread.events[0]!.event, event_id: '~pending' });
+    pending.setStatus(EventStatus.SENDING);
+    Object.assign(thread, { replyToEvent: pending, length: 2, pendingReplyCount: 1 });
+    const props = { room: testRoom, threadRecord: loaded.threadRecord, onOpenThread: vi.fn() };
+    Object.assign(thread, { lastReply: () => thread.events[0] });
+    expect(rowOf(renderMenu(props), 'fork')).toBeDefined();
+    Object.assign(thread, { lastEvent: event, length: 3 });
+    expect(rowOf(renderMenu(props), 'fork')).toBeUndefined();
+  });
+
+  it('waits for a detached encrypted reply to decrypt and become part of the forkable tail', async () => {
+    startFork.mockClear();
+    const { testRoom, thread, event, known } = listForkEvidence(3, 'm.room.encrypted');
+    const props = { room: testRoom, threadRecord: known.threadRecord, onOpenThread: vi.fn() };
+    const offered = () =>
+      renderMenu(props).filter((item) =>
+        ['fork', 'forkToRoom'].includes(item.getAttribute('data-thread-action') ?? '')
+      );
+    await event.attemptDecryption({
+      decryptEvent: () => Promise.reject(new Error('missing room key')),
+    } as never);
+    expect(event.getType()).toBe('m.room.message');
+    expect(event.getContent().msgtype).toBe('m.bad.encrypted');
+    expect(offered()).toHaveLength(0);
+    thread.replyToEvent = event;
+    expect(offered()).toHaveLength(0);
+    thread.replyToEvent = undefined;
+
+    await event.attemptDecryption({
+      decryptEvent: async () => ({
+        clearEvent: {
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'The latest reply' },
+        },
+      }),
+    } as never);
+    expect(offered()).toHaveLength(0);
+    thread.events.push(event);
+    thread.replyToEvent = new MatrixEvent(event.event); // The SDK summary copy has not decrypted.
+    const [fork] = offered();
+    act(() => fork?.click());
+    expect(startFork).toHaveBeenCalledWith({ threadId: '$root', eventId: '$known' });
+  });
+
+  it.each(['fork', 'forkToRoom'] as const)(
+    'does not draft %s when an unreadable reply arrives behind a stale preview',
+    (action) => {
+      startFork.mockClear();
+      const { testRoom, thread, event, loaded } = listForkEvidence(3, 'm.room.encrypted');
+      const items = renderMenu({
+        room: testRoom,
+        threadRecord: loaded.threadRecord,
+        onOpenThread: vi.fn(),
+      });
+      const fork = rowOf(items, action)!;
+      if (action === 'forkToRoom') act(() => fork.click());
+      thread.events.push(event);
+      const select =
+        action === 'fork' ? fork : host.querySelector<HTMLButtonElement>('[data-pick-beta]')!;
+      act(() => select.click());
+      expect(startFork).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['missing', 'summarized', 'superseded'] as const)(
+    'checks a list count gap with a %s summary',
+    (summary) => {
+      const { testRoom, thread, event } = listForkEvidence(3);
+      const { threadRecord } = makeSpaceThreadEntry({
+        roomId: testRoom.roomId,
+        threadRootId: '$root',
+        replyCount: 5,
+      });
+      if (summary === 'summarized') thread.replyToEvent = event;
+      if (summary === 'superseded') {
+        thread.replyToEvent = thread.events[0];
+        thread.events.push(event);
+      }
+      const items = renderMenu({ room: testRoom, threadRecord, onOpenThread: vi.fn() });
+      expect(!!rowOf(items, 'fork')).toBe(summary !== 'missing');
+    }
+  );
 
   it.each(['fork', 'forkToRoom'] as const)(
     'does not draft %s when its reply was superseded while the menu was open',

@@ -69,10 +69,12 @@ const roomsById = new Map<string, SpaceRoomItem>();
 const mx = {
   getSafeUserId: () => '@morgan:example.org',
   getUserId: () => '@morgan:example.org',
+  getAccountData: () => undefined,
   getHomeserverUrl: () => 'https://example.org',
   getRoom: (id: string) => roomsById.get(id)?.room ?? null,
   getSyncState: () => SyncState.Syncing,
   on: () => undefined,
+  off: () => undefined,
   removeListener: () => undefined,
   mxcUrlToHttp: (mxcUrl: string) => avatarUrls.get(mxcUrl) ?? null,
 } as unknown as MatrixClient;
