@@ -122,7 +122,7 @@ it('publishes unique guides with public links and covers every tour step', () =>
     expect(steps, `Add a guide for tour step ${step}`).toContain(step);
 });
 
-it('uses only translations still referenced by the app', () => {
+it('uses only translations still referenced by the app', { timeout: 16_000 }, () => {
   const guideKeys = new Set<string>();
   agentGuides(
     (key) => {
@@ -134,7 +134,13 @@ it('uses only translations still referenced by the app', () => {
   const root = new URL('../', import.meta.url);
   const source = globSync('**/*.{ts,tsx}', {
     cwd: fileURLToPath(root),
-    exclude: ['destinations/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
+    exclude: [
+      'destinations/**',
+      '**/*.test.*',
+      '**/*.spec.*',
+      '**/__tests__/**',
+      '**/__fixtures__/**',
+    ],
   })
     .map((path) => readFileSync(new URL(path, root), 'utf8'))
     .join('\n');

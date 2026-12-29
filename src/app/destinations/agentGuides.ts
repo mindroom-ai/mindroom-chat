@@ -187,7 +187,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'fork-thread',
       'How do I branch a thread from an earlier message?',
-      `When offered in an open thread, “${t('threadFork.forkThread')}” under ${threadMenu} branches from the latest message. To branch from an earlier sent message, look for “${t('threadFork.forkFromHere')}” in its ${messageMenu} menu. Send the draft’s first message to create a separate thread without changing the original.`,
+      `When offered in an open thread, “${t('threadFork.forkThread')}” under “${t('threadActions.more')}” (⋮) branches from the latest message. To branch from an earlier sent message, look for “${t('threadFork.forkFromHere')}” in its ${messageMenu} menu. Send the draft’s first message to create a separate thread without changing the original.`,
       ['split', 'alternate', 'copy', 'direction']
     ),
     guide(
@@ -279,7 +279,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'tool-approvals',
       'How do I approve a tool call, auto-approve for a time, or stop auto-approval?',
-      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration; use “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}” on your active approval to end it early.`,
+      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”, which asks for an optional reason before you confirm. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration; use “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}” on your active approval to end it early.`,
       ['permission', 'consent', 'revoke'],
       link('page/activity', t('activity.title'))
     ),
@@ -363,7 +363,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'voice-call',
       'How do I start a voice call?',
-      `Use the phone icon in the room header, shown when calls are available. If it is labeled “${t('featureUi.calls.header.startCall')}”, it opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. In a room with an agent that can take voice calls, the icon calls that agent instead, or lets you choose one if there are several (“${t('mindroomUi.calls.agentCallHeaderButton.call')}”).`,
+      `Use the phone icon in the room header, shown when calls are available. If it is labeled “${t('featureUi.calls.header.startCall')}”, it opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one.`,
       ['talk', 'ring', 'meeting', 'phone', 'agent']
     ),
     guide(
