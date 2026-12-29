@@ -29,8 +29,6 @@ const client = createClient({
   store: new MemoryStore(),
 });
 
-client.getVersions = async () => ({ versions: ['v1.11'], unstable_features: {} });
-
 type Sample = { id: string; body: string; html?: string };
 
 const brokenLink = '<p>The <a href="https://broken-site.com/notes">Updated link</a> moved.</p>';

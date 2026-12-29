@@ -125,16 +125,17 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
       return undefined;
     let cancelled = false;
     let src: string | undefined;
-    const reveal = new MutationObserver(() => {
-      reveal.disconnect();
-      stop();
-      stop = observeElementVisibility(link, onVisibility);
-    });
+    let reveal: MutationObserver | undefined;
     const onVisibility = (visible: boolean) => {
       if (!visible) return;
       const coveredBy = link.closest('[inert]');
       if (coveredBy) {
         // Inert does not affect intersection. Ask for a fresh sample when the cover lifts.
+        reveal ??= new MutationObserver(() => {
+          reveal?.disconnect();
+          stop();
+          stop = observeElementVisibility(link, onVisibility);
+        });
         reveal.observe(coveredBy, { attributeFilter: ['inert'] });
         return;
       }
@@ -145,7 +146,7 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
       )
         return;
       stop();
-      reveal.disconnect();
+      reveal?.disconnect();
       void fetchPreviewIcon(mx, url, () => loadActiveClientIcon(mx, url))
         .then(async (blob) => {
           if (cancelled || !blob) return;
@@ -163,7 +164,7 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
     let stop = observeElementVisibility(link, onVisibility);
     return () => {
       cancelled = true;
-      reveal.disconnect();
+      reveal?.disconnect();
       stop();
       if (src) URL.revokeObjectURL(src);
     };

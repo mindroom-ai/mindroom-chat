@@ -87,10 +87,9 @@ const routeConfig = async (context: BrowserContext, linkFavicons: boolean | unde
   await context.route('**/config.json', async (route) => {
     const response = await route.fetch();
     const config = (await response.json()) as { messageRendering?: Record<string, unknown> };
-    const messageRendering = { ...config.messageRendering };
-    if (linkFavicons === undefined) delete messageRendering.linkFavicons;
-    else messageRendering.linkFavicons = linkFavicons;
-    await route.fulfill({ json: { ...config, messageRendering } });
+    await route.fulfill({
+      json: { ...config, messageRendering: { ...config.messageRendering, linkFavicons } },
+    });
   });
 };
 

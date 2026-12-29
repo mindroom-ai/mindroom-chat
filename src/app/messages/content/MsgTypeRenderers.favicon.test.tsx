@@ -53,6 +53,7 @@ const createObjectURL = vi.fn<typeof URL.createObjectURL>();
 const revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
 const decode = vi.fn<() => Promise<void>>();
 const observers = new Map<Element, IntersectionObserverCallback>();
+let afterObserve: ((target: Element) => void) | undefined;
 
 const client = (authenticated = true, baseUrl = homeserver) =>
   createClient({ baseUrl, accessToken: authenticated ? 'test-token' : undefined });
@@ -140,6 +141,7 @@ beforeEach(() => {
       constructor(private readonly notify: IntersectionObserverCallback) {}
       observe(target: Element) {
         observers.set(target, this.notify);
+        afterObserve?.(target);
       }
       unobserve(target: Element) {
         observers.delete(target);
@@ -163,6 +165,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  afterObserve = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(URL, 'createObjectURL');
@@ -207,14 +210,14 @@ it('observes a link again when a covering layer removes inert without scrolling'
   const { container } = render(<div inert>{message(mx)}</div>);
   const cover = container.firstElementChild!;
   const link = cover.querySelector('a')!;
-  const firstObservation = observers.get(link);
-  expect(firstObservation).toBeDefined();
+
   intersects(link);
   expect(fetch).not.toHaveBeenCalled();
+  // Only a new subscription schedules an initial intersection without scrolling.
+  afterObserve = (target) => {
+    if (target === link) queueMicrotask(() => intersects(target));
+  };
   await act(async () => cover.removeAttribute('inert'));
-  // A re-observed element gets an initial intersection without scrolling.
-  expect(observers.get(link)).not.toBe(firstObservation);
-  intersects(link);
   await waitFor(() => expect(link.querySelector('img')).not.toBeNull());
 });
 
@@ -377,7 +380,7 @@ it.each([
   'overflow',
   'unsafe MIME',
   'decode error',
-])('keeps the link usable and does not retry on remount after %s', async (problem) => {
+])('keeps the link usable without another network lookup on remount after %s', async (problem) => {
   const mx = client(problem !== 'no token');
   if (problem === 'preview redirect')
     fetch.mockResolvedValue(Response.redirect('https://github.com/other'));
