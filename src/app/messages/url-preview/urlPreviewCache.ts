@@ -5,7 +5,10 @@ export type UrlPreviewClient = {
 };
 
 const MAX_URL_PREVIEW_CACHE_ENTRIES = 500;
-const faviconEntries = new WeakMap<object, Map<string, Promise<Blob | undefined>>>();
+const FAVICON_FAILURE_COOLDOWN_MS = 5 * 60_000;
+const MS_PER_DAY = 86_400_000;
+type FaviconEntry = { request: Promise<Blob | undefined>; expiresAt: number };
+const faviconEntries = new WeakMap<object, Map<string, FaviconEntry>>();
 const resolved = new WeakMap<object, Map<string, IPreviewUrlResponse>>();
 const inFlight = new WeakMap<object, Map<string, Promise<IPreviewUrlResponse>>>();
 
@@ -71,22 +74,37 @@ export function fetchPreviewIcon(
   url: string,
   load: () => Promise<Blob | undefined>
 ) {
-  const day = Math.floor(Date.now() / 86_400_000);
-  const key = `${day}_${url}`;
   let entries = faviconEntries.get(owner);
   if (!entries) {
     entries = new Map();
     faviconEntries.set(owner, entries);
   }
-  const known = entries.get(key);
-  const request = known ?? load().catch(() => undefined);
-  if (known) entries.delete(key);
-  else if (entries.size >= 128) {
+  const now = Date.now();
+  const known = entries.get(url);
+  const entry = known && known.expiresAt > now ? known : startIconLookup(load, now);
+  entries.delete(url);
+  if (entries.size >= 128) {
     const oldest = entries.keys().next();
     if (!oldest.done) entries.delete(oldest.value);
   }
-  entries.set(key, request);
-  return request;
+  entries.set(url, entry);
+  return entry.request;
+}
+
+function startIconLookup(load: () => Promise<Blob | undefined>, now: number): FaviconEntry {
+  const entry: FaviconEntry = {
+    expiresAt: Infinity,
+    request: load()
+      .catch(() => undefined)
+      .then((blob) => {
+        // A settled request updates only its own entry, even if it was evicted or cleared.
+        entry.expiresAt = blob
+          ? (Math.floor(now / MS_PER_DAY) + 1) * MS_PER_DAY
+          : Date.now() + FAVICON_FAILURE_COOLDOWN_MS;
+        return blob;
+      }),
+  };
+  return entry;
 }
 
 export function clearUrlPreviewCache(owner: object): void {

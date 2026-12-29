@@ -148,7 +148,9 @@ Admission cannot detect raw changes that bypass both the summary and stamp; evic
 ### Inline site icons
 
 The text preview owner gives rendered message links the same destination exclusions as preview cards, using the sent content rather than HTML a renderer adds.
-The inline path sends only a canonical HTTPS favicon URL to the active Matrix client, and coalesces the icon lookup and bounded download by client, hostname and day, separately from card responses.
+The inline path sends only a canonical HTTPS favicon URL to the active Matrix client and coalesces pending icon lookups and bounded downloads by client and hostname, separately from card responses.
+Successful downloads are reused for the UTC day in which the lookup started.
+After a failed lookup, a later eligible link mount can retry once the five-minute cooldown has passed.
 The timeline admits icons once the measured rows are revealed, with a fresh intersection check so a geometrically visible but still hidden row cannot start a lookup.
 Only a decoded local image from an authenticated original Matrix media download reaches a link's markup.
 

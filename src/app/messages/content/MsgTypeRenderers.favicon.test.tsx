@@ -205,6 +205,21 @@ it('coalesces pending and resolved lookups for visible links with the same canon
   expect(container.querySelector('a img')?.getAttribute('alt')).toBe('');
 });
 
+it('waits for the first intersection sample when the tab becomes visible', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const { container } = render(message(client()));
+  const link = screen.getByRole('link');
+  expect(fetch).not.toHaveBeenCalled();
+
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(fetch).not.toHaveBeenCalled();
+
+  intersects(link);
+  await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
+  expect(previewUrls()).toEqual([iconPreview]);
+});
+
 it('observes a link again when a covering layer removes inert without scrolling', async () => {
   const mx = client();
   const { container } = render(<div inert>{message(mx)}</div>);
@@ -408,6 +423,37 @@ it.each([
   expect(previewCalls()).toHaveLength(problem === 'no token' ? 0 : 1);
   expect(downloadCalls()).toHaveLength(['no token', 'preview redirect'].includes(problem) ? 0 : 1);
 });
+
+it.each(['401', 'network rejection'] as const)(
+  'can load an icon on remount after a five-minute cooldown for %s',
+  async (problem) => {
+    const now = problem === '401' ? Date.UTC(2026, 0, 1, 12) : Date.UTC(2026, 0, 1, 23, 59);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    if (problem === '401') fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    else fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const mx = client();
+
+    const sample = async () => {
+      const view = render(message(mx));
+      await act(async () => intersects(screen.getByRole('link')));
+      return view;
+    };
+    const failed = await sample();
+    expect(failed.container.querySelector('a img')).toBeNull();
+    failed.unmount();
+
+    clock.mockReturnValue(now + 5 * 60_000 - 1);
+    const coolingDown = await sample();
+    expect(previewUrls()).toEqual([iconPreview]);
+    expect(coolingDown.container.querySelector('a img')).toBeNull();
+    coolingDown.unmount();
+
+    clock.mockReturnValue(now + 5 * 60_000);
+    const recovered = await sample();
+    expect(previewUrls()).toEqual([iconPreview, iconPreview]);
+    expect(recovered.container.querySelector('a img')).not.toBeNull();
+  }
+);
 
 it('drops a pending old link after an edit and revokes displayed icons when the account changes', async () => {
   const first = client();
