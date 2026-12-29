@@ -180,14 +180,15 @@ main() {
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
   if [[ "$preview" = 1 || ! -v E2E_SERVER_COMMAND ]]; then
-    local launcher args
-    local -a server=(--port "${E2E_PORT-$E2E_APP_PORT}" --strictPort)
-    if [[ "$preview" = 1 ]]; then server=(preview --host 127.0.0.1 --port "$E2E_APP_PORT" --strictPort --outDir "$build"); fi
+    # Expand the dev port in Playwright's webServer shell, after the child can set E2E_PORT.
+    local launcher args='--port "${E2E_PORT-${E2E_APP_PORT}}" --strictPort'
+    if [[ "$preview" = 1 ]]; then
+      printf -v args '%q ' preview --host 127.0.0.1 --port "$E2E_APP_PORT" --strictPort --outDir "$build"
+    fi
     vite_permit="$snapshots/${claim##*/}.vite"
     : >"$vite_permit"
     # Archived spec fixtures still detect the literal command words `vite preview`.
     printf -v launcher '%q ' python3 -B "$helpers/e2e-vite.py" run "$slot" "$claim" "$vite_permit" vite
-    printf -v args '%q ' "${server[@]}"
     export E2E_SERVER_COMMAND="$launcher$args"
     if [[ "$preview" = 0 ]]; then
       export E2E_SLOT_DEV_SERVER_COMMAND="$E2E_SERVER_COMMAND" E2E_SLOT_VITE_COMMAND="$launcher"

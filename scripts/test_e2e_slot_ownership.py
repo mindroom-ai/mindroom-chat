@@ -759,6 +759,24 @@ time.sleep(20)
         self.done(self.start(SLOT, "1", "--fresh", "bash", "-c", 'test "$E2E_SERVER_COMMAND" = "caller server"',
                              E2E_SERVER_COMMAND="caller server"))
 
+    def test_managed_vite_reads_child_port_at_launch(self) -> None:
+        node = self.tmp / "bin/node"
+        node.write_text('''#!/bin/sh
+test "$1" = --import && test "$3" = node_modules/vite/bin/vite.js || exit 9
+shift 3
+printf '%s\\n' "$@" > "$READY"
+''')
+        node.chmod(0o755)
+        self.env.pop("E2E_PORT", None)
+        payload = f"47123; touch {self.ready}.unexpected"
+        for port in (None, "47123", payload):
+            with self.subTest(port=port):
+                child = ("env", f"E2E_PORT={port}") if port is not None else ()
+                self.done(self.start(SLOT, "1", "--fresh", *child, "sh", "-c", 'exec sh -c "$E2E_SERVER_COMMAND"'))
+                self.assertEqual(self.ready.read_text().splitlines(), ["--port", port or "4301", "--strictPort"])
+                self.assertFalse(Path(f"{self.ready}.unexpected").exists())
+                self.assertEqual(list(self.slots.iterdir()), [])
+
     def test_screenshot_wrapper_selects_its_own_dev_port_and_flags(self) -> None:
         script = "scripts/appstore-screenshots.sh"
         shutil.copy(REPOSITORY / script, self.repo / script)
