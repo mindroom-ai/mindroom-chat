@@ -136,7 +136,7 @@ final class MindRoomDiagnosticsRecorder {
         switch capture {
         case .success(let entries):
             (details, pid) = Self.parseTerminationDetails(
-                entries, terminatedAt: terminatedAt, after: previousWebContentExit, allowLateExitFallback: !overlapped
+                entries, terminatedAt: terminatedAt, after: previousWebContentExit, overlapped: overlapped
             )
         case .failure:
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
@@ -240,38 +240,32 @@ final class MindRoomDiagnosticsRecorder {
 
     static func parseTerminationDetails(
         _ entries: [WebKitLogEntry], terminatedAt: Date, after previousExit: WebContentExit? = nil,
-        allowLateExitFallback: Bool = true
+        overlapped: Bool = false
     ) -> (details: MindRoomDiagnosticState, pid: Int?) {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
-        let identityCutoff = allowLateExitFallback ? windowEnd : terminatedAt
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
-        var webKitExit: TerminationMarker?
-        var firstWebKitExitByPID: [Int: Date] = [:]
-        var extensionExits: [(pid: Int, date: Date)] = []
         let ordered = entries.sorted { $0.date < $1.date }
         let prior: WebContentExit? = previousExit.flatMap {
             (0...MindRoomWebKitMemory.windowSeconds).contains(terminatedAt.timeIntervalSince($0.date)) ? $0 : nil
         }
         let priorCallback = prior?.date ?? .distantPast
-        var stalePIDs: Set<Int> = []
-        if let pid = prior?.pid { stalePIDs.insert(pid) }
+        let requiresAnchor = overlapped || prior?.overlapped == true
+        let identityCutoff = requiresAnchor ? terminatedAt : windowEnd
 
-        // In time order, pre-boundary markers can veto late evidence even when the previous scan failed.
-        func acceptExit(pid: Int?, at date: Date) -> Bool {
-            guard date > priorCallback else {
-                if let pid { stalePIDs.insert(pid) }
-                return false
-            }
-            return pid.map { !stalePIDs.contains($0) } ?? true
-        }
-
+        var markers: [TerminationMarker] = []
+        var firstWebKitExitByPID: [Int: Date] = [:]
+        var runningBoardExits: [Int: Date] = [:]
+        var extensionExits: [(pid: Int, date: Date)] = []
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         for (date, subsystem, category, message) in window {
             if subsystem == "com.apple.extensionkit", category == "launch",
-               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0,
-               acceptExit(pid: pid, at: date) {
+               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
                 extensionExits.append((pid, date))
+            } else if subsystem == "com.apple.runningboard", category == "process",
+                      let exit = message.firstMatch(of: #/Firing exit handlers for ([0-9]+) /#),
+                      let pid = Int(exit.1), pid > 0, runningBoardExits[pid] == nil {
+                runningBoardExits[pid] = date
             }
             guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline) {
@@ -280,40 +274,48 @@ final class MindRoomDiagnosticsRecorder {
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                guard acceptExit(pid: pid, at: date) else { continue }
-                // Even a marker that loses preference can tie a PID to a different exit.
-                if let pid, firstWebKitExitByPID[pid] == nil {
-                    firstWebKitExitByPID[pid] = date
-                }
+                if let pid, firstWebKitExitByPID[pid] == nil { firstWebKitExitByPID[pid] = date }
                 let reason = logTerminationReason(line)
                 let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
-                let current: TerminationMarker = (date, marker, pageID, pid, reason)
-                // Dispatch can refine an anchored marker without introducing a late-only PID.
-                if let previous = webKitExit,
-                   date <= identityCutoff || pid == nil || pid == previous.pid,
-                   continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
-                    webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
-                } else if date <= identityCutoff && (date <= terminatedAt || webKitExit == nil) {
-                    // Prefer the last marker before the delegate callback. A later
-                    // marker is only a fallback, not a replacement for an identified exit.
-                    webKitExit = current
-                }
+                markers.append((date, marker, pageID, pid, reason))
+            }
+        }
+        // RunningBoard dates an exit, but only WebKit or ExtensionKit can identify it as WebContent.
+        let webContentPIDs = Set(firstWebKitExitByPID.keys).union(extensionExits.map(\.pid))
+        let anchors = firstWebKitExitByPID.merging(runningBoardExits.filter { webContentPIDs.contains($0.key) },
+                                                  uniquingKeysWith: min)
+        // Veto the old PID even if the prior scan did not see its exit.
+        var stalePIDs = Set(anchors.lazy.filter { $0.value <= priorCallback }.map(\.key))
+        stalePIDs.formUnion(extensionExits.lazy.filter { $0.date <= priorCallback }.map(\.pid))
+        if let pid = prior?.pid { stalePIDs.insert(pid) }
+
+        var webKitExit: TerminationMarker?
+        for current in markers where current.date > priorCallback && current.pid.map(stalePIDs.contains) != true {
+            let (date, marker, pageID, pid, reason) = current
+            // Dispatch can refine an anchored marker without introducing a late-only PID.
+            if let previous = webKitExit,
+               date <= identityCutoff || pid == nil || pid == previous.pid,
+               continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
+                webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
+            } else if date <= identityCutoff && (date <= terminatedAt || webKitExit == nil) {
+                // Prefer the last marker before the callback, with a late fallback only when isolated.
+                webKitExit = current
             }
         }
         details.webkitTerminationReason = webKitExit?.reason
-        // Do not borrow another eligible WebKit marker's PID via ExtensionKit.
-        let extensionCandidates = extensionExits.lazy.filter {
-            (firstWebKitExitByPID[$0.pid] ?? .distantFuture) > identityCutoff
+        let terminatedPID: Int?
+        if requiresAnchor {
+            let claimed = anchors.filter { $0.value <= terminatedAt && !stalePIDs.contains($0.key) }
+            terminatedPID = claimed.count == 1 ? claimed.first?.key : nil
+        } else {
+            // Do not borrow another WebKit marker's PID via ExtensionKit.
+            terminatedPID = webKitExit?.pid ?? extensionExits.lazy
+                .filter { !stalePIDs.contains($0.pid) && firstWebKitExitByPID[$0.pid] == nil }
+                .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
         }
-        let closestExtensionPID = extensionCandidates.filter { $0.date <= identityCutoff }
-            .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
-        // If the previous overlapping callback left no PID, proximity cannot resolve competing exits.
-        let ambiguousExtensionExit = prior?.overlapped == true && prior?.pid == nil &&
-            Set(extensionCandidates.map(\.pid)).count > 1
-        let terminatedPID = webKitExit?.pid ?? (ambiguousExtensionExit ? nil : closestExtensionPID)
 
         // Dispatch can refine the reason without moving the process exit boundary forward.
-        let processExitDate = terminatedPID.flatMap { firstWebKitExitByPID[$0] }
+        let processExitDate = terminatedPID.flatMap { anchors[$0] }
         let extensionExitDate = terminatedPID.flatMap { pid in extensionExits.first { $0.pid == pid }?.date }
         var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt,
                                processExitDate ?? terminatedAt, extensionExitDate ?? terminatedAt)
@@ -344,10 +346,10 @@ final class MindRoomDiagnosticsRecorder {
                 details.rbsInvalidationReason = reason
             }
         }
-        // Only a resolved PID gets the full lookback and a trend. Legacy fallback is fresh and non-vetoed.
+        // Without an owner, even the legacy scalars can belong to the wrong exit in an overlap.
+        guard terminatedPID != nil || !requiresAnchor else { return (details, nil) }
         let evidence: MindRoomWebKitMemory.Evidence = terminatedPID.map { .attributed(pid: $0) }
-            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys)
-                .union(extensionExits.lazy.filter { ambiguousExtensionExit || $0.date > identityCutoff }.map(\.pid)))
+            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
         let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, evidence: evidence)
         details.webContentMemory = memory.history
         if let summary = memory.summary {
