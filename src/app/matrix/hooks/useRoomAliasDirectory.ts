@@ -20,8 +20,10 @@ const lookupRoomAlias = async (mx: MatrixClient, alias: string, boundServers: bo
   }
 };
 
+export const roomAliasDirectoryVisitKey = (visit: string) => ['room-alias', visit] as const;
+
 const directoryKey = (visit: string, alias: string | undefined) =>
-  ['room-alias', visit, alias] as const;
+  [...roomAliasDirectoryVisitKey(visit), alias] as const;
 
 export const roomAliasDirectoryQuery = (
   mx: MatrixClient,

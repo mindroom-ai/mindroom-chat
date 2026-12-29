@@ -509,8 +509,10 @@ function JoinPage({
 }: JoinPageProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  // A summary that failed while the homeserver was out of reach is asked again once sync is back.
+  // The visit owns routed directory recovery; this page owns summary and standalone recovery.
+  const visit = useContext(RoomRouteVisitContext);
   const failed = state.status === AsyncStatus.Error || state.status === 'paused';
+  const recoverHere = failed && (roomId !== undefined || !visit?.aliases.has(roomIdOrAlias));
   useSyncState(
     mx,
     useCallback(
@@ -518,16 +520,15 @@ function JoinPage({
         const reconnected =
           syncState === SyncState.Prepared ||
           (syncState === SyncState.Syncing && previous !== SyncState.Syncing);
-        if (reconnected && failed) retry();
+        if (reconnected && recoverHere) retry();
       },
-      [failed, retry]
+      [recoverHere, retry]
     )
   );
   const pending = usePendingRoomExit();
   const pendingExit = !!pending && pending.roomId === roomId;
   const [busy, setBusy] = useState(false);
   // The session follows this room even when the preview changes from local to server data.
-  const visit = useContext(RoomRouteVisitContext);
   const { room, membership, confirmedMembership, access, requestDialog } = useRoomAccess({
     roomIdOrAlias,
     roomId,
@@ -669,18 +670,21 @@ export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
       viaServers={viaServers}
     >
       {(state, retry, resolvedViaServers, directoryId) => {
-        const summary = state.status === AsyncStatus.Success ? state.data : undefined;
         const roomId = isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId;
+        const verified: RoomSummaryState =
+          state.status === AsyncStatus.Success && state.data.room_id !== roomId
+            ? { status: AsyncStatus.Error, error: new Error('Summary does not match the room ID') }
+            : state;
         return (
           <JoinPage
             key={`${aliasVisit}:${roomId ?? ''}`}
             {...props}
             viaServers={resolvedViaServers ?? viaServers}
-            state={state}
+            state={verified}
             awaitingSync={!!roomId && waitingRoomId === roomId}
             retry={retry}
             roomId={roomId}
-            summary={summary?.room_id === roomId ? summary : undefined}
+            summary={verified.status === AsyncStatus.Success ? verified.data : undefined}
           />
         );
       }}

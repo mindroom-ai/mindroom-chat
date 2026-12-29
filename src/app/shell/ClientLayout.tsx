@@ -1,4 +1,12 @@
-import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
@@ -11,8 +19,14 @@ import {
   useNavigate,
   useNavigationType,
 } from 'react-router-dom';
-import { useQueries } from '@tanstack/react-query';
-import { roomAliasDirectoryQuery } from '../matrix/hooks/useRoomAliasDirectory';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { SyncState } from 'matrix-js-sdk';
+import {
+  roomAliasDirectoryQuery,
+  roomAliasDirectoryVisitKey,
+} from '../matrix/hooks/useRoomAliasDirectory';
+import { useSyncState } from '../matrix/hooks/useSyncState';
+import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import {
   resolveJoinedAlias,
   RoomRouteVisitContext,
@@ -33,6 +47,7 @@ import { readDestinationVisit } from '../routes/historyStack';
 import { UI_DESTINATION_PATH } from '../routes/paths';
 import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
 import { isBundledApp } from '../lib/nativeShell';
+import { isRecord } from '../lib/isRecord';
 import { canonicalizeSessionPathname, routeAliases } from '../navigation/clientRouteRestore';
 import { RUNTIME_NAVIGATION_PATHS } from '../../boot/serviceWorkerNavigation';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -87,6 +102,8 @@ export function ClientLayout({
 }: ClientLayoutProps) {
   const mx = useMatrixClient();
   const store = useStore();
+  const queryClient = useQueryClient();
+  const { hasCompletedInitialSync } = useClientStartupContext();
   const activeSession = useActiveSession();
   const location = useLocation();
   const { hash, key, pathname, search, state } = location;
@@ -132,6 +149,38 @@ export function ClientLayout({
   const failed =
     visit.failed || results.some(({ data, isPaused }) => isPaused || (data && 'error' in data));
   if (current !== visit || failed !== visit.failed) setVisit({ ...visit, failed });
+
+  const retryFailedAliases = useCallback(() => {
+    if (isClientDeactivated(mx) || (router && router.state.location.key !== key)) return;
+    // Read the cache at the recovery event, not the observer's possibly older render.
+    void queryClient.refetchQueries(
+      {
+        queryKey: roomAliasDirectoryVisitKey(scope),
+        type: 'active',
+        predicate: ({ queryKey: [, , alias], state: { data, fetchStatus } }) =>
+          fetchStatus === 'idle' &&
+          isRecord(data) &&
+          'error' in data &&
+          typeof alias === 'string' &&
+          !resolveJoinedAlias(mx, alias),
+      },
+      { cancelRefetch: false }
+    );
+  }, [key, mx, queryClient, router, scope]);
+  const wasReady = useRef(hasCompletedInitialSync);
+  useEffect(() => {
+    if (hasCompletedInitialSync && !wasReady.current) retryFailedAliases();
+    wasReady.current = hasCompletedInitialSync;
+  }, [hasCompletedInitialSync, retryFailedAliases]);
+  useSyncState(
+    hasCompletedInitialSync && lookups.length > 0 ? mx : undefined,
+    useCallback(
+      (state, previous) => {
+        if (state === SyncState.Syncing && previous !== SyncState.Syncing) retryFailedAliases();
+      },
+      [retryFailedAliases]
+    )
+  );
 
   let lookup = 0;
   const joinedAliases = new Map<string, string>();
