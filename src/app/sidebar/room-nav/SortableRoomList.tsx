@@ -447,6 +447,8 @@ export function useSubspaceDrag(spaceId: string, button: RefObject<HTMLButtonEle
     if (!restoreFocus.current) return;
     restoreFocus.current = false;
     button.current?.focus({ preventScroll: true });
+    // The sidebar viewport's scroll padding keeps the name below its sticky header.
+    button.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [button, list]);
   const ref = useCallback(
     (node: HTMLButtonElement | null) => {

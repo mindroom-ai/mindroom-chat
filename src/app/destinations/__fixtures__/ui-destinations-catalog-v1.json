@@ -7928,6 +7928,18 @@
       "question": "I resolved a thread by accident. How do I get it back?"
     },
     {
+      "answer": "Drag a subspace by its name or avatar onto another section under the same parent. On touch, hold the name and then move your finger. With the name focused, use Ctrl+Shift+↑ or ⌘⇧↑ or Ctrl+Shift+↓ or ⌘⇧↓. This changes only your order in the focused Space sidebar; it does not move anything to a different space.",
+      "group": "rooms-and-spaces",
+      "id": "reorder-subspaces",
+      "keywords": [
+        "subspace order",
+        "reorder sidebar",
+        "sort subspaces"
+      ],
+      "links": [],
+      "question": "How do I reorder subspaces in a Space sidebar?"
+    },
+    {
       "answer": "Open “Reply stats” in the reply’s toolbar or its “More Options” (⋮) menu. This appears when the reply has run details; costs and token counts are only shown when available.",
       "group": "agent-replies",
       "id": "reply-cost",

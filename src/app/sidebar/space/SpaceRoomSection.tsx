@@ -179,7 +179,10 @@ export function useSpaceRoomSections(
         ...roots,
         ...ids.map((id) => {
           const node = byId.get(id)!;
-          return { ...node, children: orderSiblings(node.children, id) };
+          // Hidden children still determine the retained room's owner in attachment order.
+          return node.section.closed
+            ? node
+            : { ...node, children: orderSiblings(node.children, id) };
         }),
       ];
     };

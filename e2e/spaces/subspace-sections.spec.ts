@@ -767,6 +767,56 @@ test('reorders only sibling subspaces by keyboard and drag, and reloads the pers
   await context.close();
 });
 
+test('keyboard reorder keeps the moved subspace visible past a tall sibling', async ({
+  browser,
+}) => {
+  const { context, page, seeded } = await signIn(
+    browser,
+    'order_scroll',
+    { viewport: { width: 1280, height: 300 } },
+    undefined,
+    true
+  );
+  const design = `${seeded.parent}|subspace|${seeded.design}`;
+  const organizer = `${seeded.parent}|subspace|${seeded.organizer}`;
+  const designName = sectionName(page, design);
+  const chrome = list(page).locator('[data-page-scroll-header]');
+  const viewport = chrome.locator('xpath=..');
+  const visibleHeight = async () =>
+    (await viewport.boundingBox())!.height - (await chrome.boundingBox())!.height;
+  const bounds = () => designName.boundingBox();
+  const expectVisibleFocus = async () => {
+    await expect(designName).toBeFocused();
+    await expect(designName).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const header = (await chrome.boundingBox())!;
+        return (await bounds())!.y >= header.y + header.height;
+      })
+      .toBe(true);
+  };
+
+  await page.goto(`/${encodeURIComponent(seeded.parent)}/lobby/`);
+  await sectionButton(page, design).click();
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+  await expect(sectionButton(page, organizer)).toHaveAttribute('aria-expanded', 'true');
+  expect((await sectionContainer(page, organizer).boundingBox())!.height).toBeGreaterThan(
+    await visibleHeight()
+  );
+  await designName.focus();
+  await expectVisibleFocus();
+  const designIsBelow = async () =>
+    (await bounds())!.y > (await sectionName(page, organizer).boundingBox())!.y;
+
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+  await expect.poll(designIsBelow).toBe(true);
+  await expectVisibleFocus();
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowUp');
+  await expect.poll(designIsBelow).toBe(false);
+  await expectVisibleFocus();
+  await context.close();
+});
+
 test('space header +, sub-space section actions, and rail right-click quick actions work end-to-end', async ({
   browser,
 }) => {
