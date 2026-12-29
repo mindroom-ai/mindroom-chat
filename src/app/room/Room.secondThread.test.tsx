@@ -289,6 +289,11 @@ vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
 vi.mock('../calls/CallPanel', () => ({ CallPanel: () => null }));
 vi.mock('../calls/transcription/LiveTranscriptPanel', () => ({ LiveTranscriptPanel: () => null }));
+vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
+  WorkflowPanelPart: ({ run, threadId }: { run: string; threadId?: string | null }) => (
+    <p>{`Graph of ${run} in ${threadId ?? 'the timeline'}`}</p>
+  ),
+}));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
   useConversationCanvases: () => [],
@@ -1214,11 +1219,7 @@ describe('the second thread beside the open one', () => {
         expect(shownThread('$b')).toBeNull();
         if (target === 'thread') expect(shownThread('$c')).not.toBeNull();
         if (target === 'workflow') {
-          expect(store.get(conversationPanelsAtom)[conversationKey(room.roomId)]).toMatchObject({
-            kind: 'workflow',
-            run: 'wf-run',
-            threadId: '$b',
-          });
+          expect(screen.getByText('Graph of wf-run in $b')).toBeTruthy();
           expect(state.navigateRoomThread).not.toHaveBeenCalled();
         }
         expect(store.get(destinationNoticeAtom)).toBeUndefined();
