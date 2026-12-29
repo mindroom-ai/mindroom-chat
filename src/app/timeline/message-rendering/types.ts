@@ -21,6 +21,8 @@ export type TimelineMessageRow = Readonly<{
   multiAttachmentGroup?: boolean;
   highlighted: boolean;
   previousEventId?: string;
+  /** A visible scheduled prompt that the fold found in place, not a suppressed target. */
+  scheduledReplyTarget?: MatrixEvent;
   /** A quiet marker row's earlier markers of its run, shown beside it in one row (timelineRowFold). */
   quietRun?: readonly TimelineMessageRow[];
 }>;

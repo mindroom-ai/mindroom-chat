@@ -556,6 +556,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
     a.multiAttachmentGroup === b.multiAttachmentGroup &&
     a.highlighted === b.highlighted &&
     a.previousEventId === b.previousEventId &&
+    a.scheduledReplyTarget === b.scheduledReplyTarget &&
     quiet?.length === nextQuiet?.length &&
     // Run markers share the parent's timelineSet and never collapse or highlight.
     !quiet?.some((marker, index) => {
@@ -862,6 +863,18 @@ export const renderTimelineTiles = (p: {
           ? [{ eventId, event: marker, index, timelineSet, collapse: false, highlighted: false }]
           : [];
       });
+      const isHiddenReply = (replyId: string) =>
+        (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
+        messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
+        captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId);
+      const inPlaceId = context.inPlaceReplyEventId;
+      const inPlaceTarget =
+        threadId &&
+        inPlaceId &&
+        genuineReplyEventId(event) === inPlaceId &&
+        !isHiddenReply(inPlaceId)
+          ? messageData.threadEventMap?.get(inPlaceId)
+          : undefined;
       row = {
         eventId: id,
         event,
@@ -870,14 +883,11 @@ export const renderTimelineTiles = (p: {
         collapse: context.collapse,
         multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
-        previousEventId: replyNeedingNoQuote(
-          event,
-          context.inPlaceReplyEventId,
-          (replyId) =>
-            (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
-            messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
-            captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId)
-        ),
+        previousEventId: replyNeedingNoQuote(event, inPlaceId, isHiddenReply),
+        scheduledReplyTarget:
+          inPlaceTarget && messageData.isScheduledPromptRow?.(inPlaceTarget)
+            ? inPlaceTarget
+            : undefined,
         quietRun,
       };
     }

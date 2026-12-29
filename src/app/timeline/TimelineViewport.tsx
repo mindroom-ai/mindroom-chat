@@ -765,7 +765,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
               aria-hidden
               style={{ height: overlay.topInset, flexShrink: 0 }}
             />
-            <TimelineEditInProgress value={editInProgress}>{p.stickyTop}</TimelineEditInProgress>
+            <TimelineEditInProgress value={editInProgress}>
+              {p.stickyTop}
+            </TimelineEditInProgress>
           </>
         )}
         <Box

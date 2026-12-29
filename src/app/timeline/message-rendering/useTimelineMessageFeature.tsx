@@ -902,15 +902,10 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       let replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      const replyTargetId =
-        threadId && kind !== 'sticker' && !isAgentReply && !replyEventId
-          ? genuineReplyEventId(event)
-          : undefined;
-      // A disclosure does not show the prompt's text. Keep an explicit human reply's context
-      // without echoing the reminder as a quote in the agent's automatic answer.
-      const target = replyTargetId ? data.threadEventMap?.get(replyTargetId) : undefined;
-      const localTarget = target && data.isScheduledPromptRow?.(target) ? target : undefined;
-      if (localTarget) replyEventId = replyTargetId;
+      // Quote an in-place prompt for an explicit human reply, but not an automatic answer.
+      const localTarget =
+        kind !== 'sticker' && !isAgentReply && !replyEventId ? row.scheduledReplyTarget : undefined;
+      replyEventId ??= localTarget?.getId();
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,

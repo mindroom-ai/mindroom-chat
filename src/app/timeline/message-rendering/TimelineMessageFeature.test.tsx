@@ -235,6 +235,7 @@ const mountFeature = async (
     forkTargetRoom?: Room;
     tilePlacement?: { start: number };
     focusEventId?: string;
+    isHiddenByPluginId?: (id: string) => boolean;
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
     pasteAttachments?: TimelineMessageData['pasteAttachments'];
@@ -308,6 +309,8 @@ const mountFeature = async (
             ? { eventId: options.focusEventId, index: 1, highlight: true, scrollTo: false }
             : undefined,
           messageData: data,
+          isHiddenByPlugin: (event) => options.isHiddenByPluginId?.(event.getId() ?? '') ?? false,
+          isHiddenByPluginId: options.isHiddenByPluginId,
           renderEvent: feature.renderEvent,
           isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
           isQuietMarkerRow: feature.isQuietMarkerRow,
@@ -2061,6 +2064,20 @@ describe('timeline message feature', () => {
       .find(({ props }) => props.mEvent === events[4]);
     expect(human?.props.reply?.props.replyEventId).toBe('$third');
     expect(human?.props.reply?.props.localTarget).toBe(events[3]);
+
+    const hidden = await mountFeature(
+      events.map((event, index) => rowFor(event, index)),
+      '$thread',
+      undefined,
+      { tilePlacement: { start: 0 }, isHiddenByPluginId: (id) => id === '$third' }
+    );
+    expect(hidden.renderer.root.findAllByProps({ 'data-message-id': '$third' })).toHaveLength(0);
+    const humanAfterHidden = hidden.renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[4]);
+    expect(humanAfterHidden).toBeDefined();
+    expect(humanAfterHidden?.props.reply).toBeUndefined();
+
     act(() => {
       second.findByProps({ 'data-message-disclosure-toggle': '' }).props.onClick();
     });
