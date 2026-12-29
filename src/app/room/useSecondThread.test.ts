@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { ClientEvent, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountStorageKeys, secondThreadStorageKey } from '../preferences/accountStorageKeys';
-import { useSecondThread } from './useSecondThread';
+import { useRetainSecondThread, useSecondThread } from './useSecondThread';
 import { observeSecondThreadRoom } from './secondThreadSelection';
 
 const user = '@u:x';
@@ -55,6 +55,34 @@ describe('useSecondThread', () => {
     ).toBeUndefined();
     act(() => result.current.open(r2));
     expect(stored()).toEqual(r2);
+  });
+
+  it('leaves a pick closed in another tab closed, whatever this tab still shows', () => {
+    localStorage.setItem(key, JSON.stringify(r1));
+    const closing = fixture();
+    const showing = fixture();
+    const hostless = fixture();
+    const host = (mx: MatrixClient, locationKey = 'room') =>
+      renderHook(() => useSecondThread({ mx, locationKey }));
+    // This tab starts on a page without a conversation, as the signed-in shell does.
+    const stop = observeSecondThreadRoom(hostless.mx, getDefaultStore(), user);
+    renderHook(() => useRetainSecondThread(hostless.mx));
+    try {
+      const shown = host(showing.mx);
+      const closed = host(closing.mx);
+      act(() => closed.result.current.close());
+      expect(stored()).toBeNull();
+
+      expect(host(hostless.mx).result.current.thread).toBeUndefined();
+      // Nothing happened in this tab, so its side reply stays, but opening a room saves nothing.
+      expect(shown.result.current.thread).toEqual(r1);
+      shown.unmount();
+      expect(host(showing.mx, 'other').result.current.thread).toEqual(r1);
+      expect(stored()).toBeNull();
+      expect(host(fixture().mx).result.current.thread).toBeUndefined();
+    } finally {
+      stop();
+    }
   });
 
   it('carries a cross-room pick into a route and back, without storage', () => {

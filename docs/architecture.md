@@ -270,6 +270,7 @@ Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-
 The URL names the main conversation.
 `useSecondThread` keeps one account-local side selection across desktop rooms and thread lists, including All Threads and Space Threads.
 Only its source room and confirmed root persist across reload, and old scoped selections are ignored.
+Each window reads the saved pin when it first shows a conversation, and only a choice made in that window changes what is saved.
 The client forgets a pin on confirmed membership loss or room deletion, including during startup reconciliation.
 A saved pin whose room has not loaded can still restore, but does not block keeping another thread.
 Opening the pinned thread as the main conversation hides the duplicate without forgetting it.

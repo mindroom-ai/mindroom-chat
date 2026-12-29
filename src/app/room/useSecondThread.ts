@@ -27,7 +27,7 @@ import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
 import {
-  clearSecondThread,
+  savedSecondThread,
   secondThreadPick,
   validSecondThreadRootId,
 } from './secondThreadSelection';
@@ -62,13 +62,16 @@ export const useSecondThreadOrigin = (
 
 /** The signed-in account holds the reading place even while no host is rendered. */
 export const useRetainSecondThread = (mx: MatrixClient) => {
-  const pick = useAtomValue(secondThreadPick(mx, secondThreadStorageKey(mx.getSafeUserId())));
+  const pick = useAtomValue(secondThreadPick(mx));
   useRetainKeptThread(mx, pick?.thread);
   // Keep the promoted thread's handle until the new address mounts its main view.
   useRetainKeptThread(mx, pick?.previous);
 };
 
-/** One live pick across conversation hosts, even if identity storage is unavailable. */
+/**
+ * One live pick across conversation hosts, even if identity storage is unavailable. Only what the
+ * user does here changes the saved pick, so a tab cannot bring back one that another tab closed.
+ */
 export const useSecondThread = ({
   mx,
   main,
@@ -84,8 +87,12 @@ export const useSecondThread = ({
 }) => {
   const key = secondThreadStorageKey(mx.getSafeUserId());
   const store = useStore();
-  const pickAtom = secondThreadPick(mx, key);
-  const picked = useAtomValue(pickAtom);
+  const pickAtom = secondThreadPick(mx);
+  const live = useAtomValue(pickAtom);
+  const unread = enabled && live === undefined;
+  // Read when a conversation first shows, not at startup: another tab may have closed it since.
+  const saved = useMemo(() => (unread ? savedSecondThread(key) : undefined), [key, unread]);
+  const picked = live ?? saved;
   const arrival = useLatestRef(onMoveArrival);
   const selected = picked?.thread;
   const joined = useJoinedRoom(mx, enabled ? selected?.roomId : undefined);
@@ -96,8 +103,10 @@ export const useSecondThread = ({
   );
   const close = useCallback(() => {
     if (!selected || store.get(pickAtom)?.thread !== selected) return;
-    clearSecondThread(store, pickAtom, key);
-  }, [key, pickAtom, selected, store]);
+    // Another tab's newer saved pick is not this tab's to remove.
+    if (sameThread(savedSecondThread(key)?.thread, selected)) persist(undefined);
+    store.set(pickAtom, null);
+  }, [key, persist, pickAtom, selected, store]);
   const isMain = sameThread(main, selected);
   const rootId = selected?.rootId;
   const sourceRoomId = selected?.roomId;
@@ -107,22 +116,32 @@ export const useSecondThread = ({
   const invalid = joined && (joined.isSpaceRoom() || rootStatus === 'invalid');
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
   useLayoutEffect(() => {
-    if (!enabled || !picked || store.get(pickAtom) !== picked) return;
+    if (!enabled) return;
+    if (store.get(pickAtom) === undefined) store.set(pickAtom, picked ?? null);
+    if (!picked || store.get(pickAtom) !== picked) return;
     if (invalid) close();
     else if (picked.move && picked.move.fromKey !== locationKey) {
       // Only the first active host after the move can make room for the pin.
       store.set(pickAtom, { thread: picked.thread });
       if (thread && picked.move.to) arrival.current?.(picked.move.to);
     } else if (picked.focus && verified) {
+      // A pick made here waits for its root before it is saved.
+      persist(picked.thread);
       store.set(pickAtom, { thread: picked.thread });
     }
-  }, [arrival, close, enabled, invalid, locationKey, pickAtom, picked, store, thread, verified]);
-
-  useLayoutEffect(() => {
-    if (enabled && !invalid && verified && store.get(pickAtom)?.thread === selected) {
-      persist(selected);
-    }
-  }, [enabled, invalid, persist, pickAtom, selected, store, verified]);
+  }, [
+    arrival,
+    close,
+    enabled,
+    invalid,
+    locationKey,
+    persist,
+    pickAtom,
+    picked,
+    store,
+    thread,
+    verified,
+  ]);
 
   const allowedRoom = useCallback(
     (target: ThreadDragData) => {

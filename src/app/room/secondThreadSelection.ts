@@ -20,37 +20,34 @@ type Picked = {
 export const validSecondThreadRootId = (id: unknown): id is string =>
   isConfirmedMatrixEventId(id) && id.length > 1;
 
-const sessionPicks = new WeakMap<MatrixClient, PrimitiveAtom<Picked | undefined>>();
-export const secondThreadPick = (mx: MatrixClient, key: string) => {
-  const existing = sessionPicks.get(mx);
-  if (existing) return existing;
-  // Old room and overview maps give us no single pick to restore.
-  const saved = getLocalStorageItem<unknown>(key, undefined);
-  const pick = atom<Picked | undefined>(
-    isRecord(saved) && typeof saved.roomId === 'string' && validSecondThreadRootId(saved.rootId)
-      ? { thread: { roomId: saved.roomId, rootId: saved.rootId } }
-      : undefined
-  );
-  sessionPicks.set(mx, pick);
+/** `undefined` until a conversation first needs the pick, `null` once this tab has closed it. */
+const sessionPicks = new WeakMap<MatrixClient, PrimitiveAtom<Picked | null | undefined>>();
+export const secondThreadPick = (mx: MatrixClient) => {
+  let pick = sessionPicks.get(mx);
+  if (!pick) {
+    pick = atom<Picked | null | undefined>(undefined);
+    sessionPicks.set(mx, pick);
+  }
   return pick;
 };
 
-export const clearSecondThread = (
-  store: Store,
-  pick: PrimitiveAtom<Picked | undefined>,
-  key: string
-) => {
-  setLocalStorageItem(key, undefined);
-  store.set(pick, undefined);
+// Old room and overview maps give us no single pick to restore.
+export const savedSecondThread = (key: string): Picked | undefined => {
+  const saved = getLocalStorageItem<unknown>(key, undefined);
+  return isRecord(saved) &&
+    typeof saved.roomId === 'string' &&
+    validSecondThreadRootId(saved.rootId)
+    ? { thread: { roomId: saved.roomId, rootId: saved.rootId } }
+    : undefined;
 };
 
 /** Before sync: a confirmed loss can arrive before any pages, or without a membership event. */
 export const observeSecondThreadRoom = (mx: MatrixClient, store: Store, userId: string) => {
   const key = secondThreadStorageKey(userId);
-  const pick = secondThreadPick(mx, key);
+  const pick = secondThreadPick(mx);
   const forget = (roomId: string) => {
-    if (store.get(pick)?.thread.roomId !== roomId) return;
-    clearSecondThread(store, pick, key);
+    if (savedSecondThread(key)?.thread.roomId === roomId) setLocalStorageItem(key, undefined);
+    if (store.get(pick)?.thread.roomId === roomId) store.set(pick, null);
   };
   const membership = (room: Room) => {
     if (!isJoinedRoom(room)) forget(room.roomId);
