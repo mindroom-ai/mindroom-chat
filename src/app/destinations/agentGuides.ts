@@ -127,7 +127,6 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
   // Only words no everyday guide needs: "call" or "hide" here would outrank the guide that explains it.
   const shortcutWords: Partial<Record<ShortcutGroup, string[]>> = {
     general: ['zoom'],
-    rooms: ['next', 'previous', 'jump'],
     composer: [
       'bold',
       'italic',
