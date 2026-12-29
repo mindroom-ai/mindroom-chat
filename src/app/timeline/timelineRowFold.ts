@@ -147,12 +147,21 @@ const primeReplyRun = (
   isQuietMarker: (event: MatrixEvent) => boolean,
   isBreakRow: (index: number) => boolean,
   hasContentAfter: (event: MatrixEvent) => boolean,
-  resolveReplyTarget: ReplyTargetResolver
+  resolveReplyTarget: ReplyTargetResolver,
+  foldReplyAnchor: (index: number) => string | undefined
 ): ReplyRun => {
   const markerIds: string[] = [];
   let rowId: string | undefined;
   let targetId: string | undefined;
-  for (let above = index - 1; above >= 0 && !isBreakRow(above); above -= 1) {
+  for (let above = index - 1; above >= 0; above -= 1) {
+    if (isBreakRow(above)) {
+      const anchor = foldReplyAnchor(above);
+      if (anchor) {
+        if (rowId === undefined) rowId = anchor;
+        else if (targetId === anchor) return { rowId, targetId, markerIds: markerIds.reverse() };
+      }
+      break;
+    }
     const event = getEvent(above);
     if (showsRow(event, isSkipped)) {
       if (hasContentAfter(event)) break;
@@ -213,6 +222,8 @@ type FoldOptions = {
   isFoldBreak?: (index: number) => boolean;
   /** Silent audit folds display their own date, unlike membership breaks. */
   isDatedFold?: (index: number) => boolean;
+  /** A break that stands in for its reply targets, unlike an audit or a finished turn. */
+  foldReplyAnchor?: (index: number) => string | undefined;
   getDatedRowBeforeWindow?: () => MatrixEvent | undefined;
   /** Put a date over the first day, even if the room only has one day of messages. */
   showFirstDate?: boolean;
@@ -266,6 +277,7 @@ export const foldTimelineRowContexts = ({
   joinsQuietRun = () => true,
   isFoldBreak = () => false,
   isDatedFold = () => false,
+  foldReplyAnchor = () => undefined,
   getDatedRowBeforeWindow,
   showFirstDate = false,
 }: FoldOptions): Map<number, TimelineRowContext> => {
@@ -346,7 +358,8 @@ export const foldTimelineRowContexts = ({
     isQuietMarker,
     isBreakRow,
     hasContentAfter,
-    resolveReplyTarget
+    resolveReplyTarget,
+    foldReplyAnchor
   );
   let quietRun: number[] = [];
   const endQuietRun = () => {
@@ -406,11 +419,13 @@ export const foldTimelineRowContexts = ({
       contexts.set(index, {
         collapse: false,
         dayDivider: dated && startsTimelineDay(event, previous, showFirstDate),
-        unreadDivider: shouldRenderUnreadDividerAt({
-          readUptoAbsoluteIndex,
-          eventAbsoluteIndex: absoluteIndex,
-          prevRenderedEventAbsoluteIndex: lastRowAbsoluteIndex,
-        }),
+        unreadDivider:
+          event.getId() === threadUnreadId ||
+          shouldRenderUnreadDividerAt({
+            readUptoAbsoluteIndex,
+            eventAbsoluteIndex: absoluteIndex,
+            prevRenderedEventAbsoluteIndex: lastRowAbsoluteIndex,
+          }),
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (dated) {
@@ -419,7 +434,7 @@ export const foldTimelineRowContexts = ({
         dayChanged = false;
       } else above ??= event;
       aboveGroup = undefined;
-      replyRun = {};
+      replyRun = { rowId: foldReplyAnchor(index) };
     } else if (event?.getId() && !isSkipped(event)) {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const row = authorGroupRow(index, event);

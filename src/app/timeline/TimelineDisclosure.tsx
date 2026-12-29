@@ -25,13 +25,7 @@ export function TimelineDisclosure({
   const capsule = (
     <span className={css.Capsule}>
       <span className={css.LabelGroup}>
-        <span
-          className={
-            kind === 'silent' || kind === 'live' || kind === 'scheduled'
-              ? css.TruncatedLabel
-              : css.Label
-          }
-        >
+        <span className={kind === 'silent' || kind === 'live' ? css.TruncatedLabel : css.Label}>
           {label}
         </span>
         {suffix}
@@ -52,6 +46,7 @@ export function TimelineDisclosure({
       data-turn-break={kind === 'turn' || undefined}
       data-membership-break={kind === 'membership' || undefined}
       data-silent-run-break={kind === 'silent' ? '' : undefined}
+      data-scheduled-run-break={kind === 'scheduled' ? '' : undefined}
     >
       {onToggle ? (
         // eslint-disable-next-line mindroom/no-raw-button -- The timeline seam fits the label, count and chevron between separator lines.

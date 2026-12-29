@@ -235,6 +235,7 @@ const mountFeature = async (
     forkTargetRoom?: Room;
     tilePlacement?: { start: number };
     focusEventId?: string;
+    scheduledTiles?: boolean;
     isHiddenByPluginId?: (id: string) => boolean;
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
@@ -242,7 +243,8 @@ const mountFeature = async (
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
-  const { renderTimelineTiles } = await import('../roomTimelineRows');
+  const { renderTimelineTiles, threadTimelineRowSizing } = await import('../roomTimelineRows');
+  const { useThreadTurnFolds } = await import('../useThreadTurnFolds');
   const room = options?.room ?? (makeRoom({ liveEvents: [] }) as unknown as Room);
   const editor = createEditor();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
@@ -276,6 +278,13 @@ const mountFeature = async (
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
+  const scheduledEvents = rows.map(({ event }) => event);
+  const timelineSet = rows[0]?.timelineSet ?? ({} as EventTimelineSet);
+  const revealTarget = { eventId: options?.focusEventId };
+  const isHiddenByPlugin = (event: MatrixEvent) =>
+    options?.isHiddenByPluginId?.(event.getId() ?? '') ?? false;
+  const scheduled = { qualifies: data.isScheduledPromptRow, isSkipped: isHiddenByPlugin };
+  let openForEvent: (id: string) => void;
   const Harness = () => {
     feature = useTimelineMessageFeature({
       room,
@@ -288,7 +297,28 @@ const mountFeature = async (
       hideActivity: false,
     });
     const placement = options?.tilePlacement;
-    const events = rows.map(({ event }) => event);
+    const events = options?.scheduledTiles ? scheduledEvents : rows.map(({ event }) => event);
+    const turnFolds = useThreadTurnFolds({
+      room,
+      threadId: options?.scheduledTiles ? threadId : undefined,
+      events,
+      viewerId: '@alice:example.org',
+      getContent: (event) => event.getContent(),
+      timelineSet,
+      isSkipped: isHiddenByPlugin,
+      isQuietMarker: () => false,
+      pinnedIds: new Set(options?.focusEventId ? [options.focusEventId] : []),
+      backgroundState: undefined,
+      scheduled,
+      revealTarget,
+    });
+    openForEvent = turnFolds.openForEvent;
+    const { estimateSize } = threadTimelineRowSizing({
+      compactLayout: false,
+      threadEvents: events,
+      turnFolds: turnFolds.view,
+      hiddenIds: turnFolds.view.hiddenIds,
+    });
     const content = placement
       ? renderTimelineTiles({
           threadId,
@@ -299,17 +329,18 @@ const mountFeature = async (
             index,
             start: placement.start,
             end: placement.start + 40,
-            size: 40,
+            size: options?.scheduledTiles ? estimateSize(index) : 40,
             lane: 0,
           })),
           ignoredUsersSet: new Set(),
           showHiddenEvents: false,
-          timelineSet: rows[0]!.timelineSet,
+          timelineSet,
+          turnFolds,
           focusItem: options.focusEventId
             ? { eventId: options.focusEventId, index: 1, highlight: true, scrollTo: false }
             : undefined,
           messageData: data,
-          isHiddenByPlugin: (event) => options.isHiddenByPluginId?.(event.getId() ?? '') ?? false,
+          isHiddenByPlugin,
           isHiddenByPluginId: options.isHiddenByPluginId,
           renderEvent: feature.renderEvent,
           isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
@@ -329,6 +360,7 @@ const mountFeature = async (
     room: () => room,
     data,
     update: () => act(() => renderer.update(<Harness />)),
+    reveal: (id: string) => act(() => openForEvent(id)),
   };
 };
 
@@ -1929,7 +1961,7 @@ describe('timeline message feature', () => {
     expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
   });
 
-  it('folds each scheduled prompt while a result streams, then reveals the ordinary message', async () => {
+  it('folds six consecutive scheduled prompts into one break while a result streams', async () => {
     const agent = '@mindroom_helper:example.org';
     const body = 'Check the forecast.';
     const formattedBody = '<strong>Check the forecast.</strong>';
@@ -1956,14 +1988,17 @@ describe('timeline message feature', () => {
         origin_server_ts: Date.now(),
         content: { ...scheduled, ...overrides },
       });
+    const prompts = Array.from({ length: 6 }, (_, index) =>
+      message(`$prompt-${index}`, { 'io.mindroom.scheduled_task_id': `task-${index % 2}` })
+    );
     const events = [
-      message('$prompt-one'),
-      message('$prompt-two'),
+      ...prompts,
       message('$stream', { body: 'Still running', 'io.mindroom.stream_status': 'streaming' }),
       message('$result', {
         body: 'Sunny',
         'io.mindroom.ai_run': { version: 1, status: 'completed' },
       }),
+      message('$singleton'),
       message('$lookalike', {}, '@mindroom_helper:other.example'),
       message('$reply', {
         'm.relates_to': { ...scheduled['m.relates_to'], is_falling_back: false },
@@ -1975,41 +2010,50 @@ describe('timeline message feature', () => {
     ];
     events.at(-1)!.setStatus(EventStatus.NOT_SENT);
     const rows = events.map((event, index) => rowFor(event, index));
-    const { renderer } = await mountFeature(rows, '$thread');
-    const toggle = (id: string) =>
-      renderer.root
-        .findByProps({ 'data-collapsed-turn': '', 'data-message-id': id })
-        .findByProps({ 'data-message-disclosure-toggle': '' });
-    const first = toggle('$prompt-one');
-    expect(first.props['aria-label']).toBe('Scheduled task');
-    expect(first.props['aria-expanded']).toBe(false);
-    expect(toggle('$prompt-two').props['aria-expanded']).toBe(false);
-    expect(renderer.root.findAllByProps({ 'data-collapsed-turn': '' })).toHaveLength(2);
+    const { renderer } = await mountFeature(rows, '$thread', undefined, {
+      tilePlacement: { start: 0 },
+      scheduledTiles: true,
+    });
+    const breaks = () => renderer.root.findAllByProps({ 'data-scheduled-run-break': '' });
+    const [first, singleton] = breaks().map((node) =>
+      node.findByProps({ 'data-message-disclosure-toggle': '' })
+    );
+    expect(breaks()).toHaveLength(2);
+    expect(first!.props['aria-label']).toBe('6 scheduled tasks');
+    expect(first!.props['aria-expanded']).toBe(false);
+    expect(singleton!.props['aria-label']).toBe('Scheduled task');
     expect(renderedContent(renderer).map(({ props }) => props.eventId)).toEqual(
-      events.slice(2).map((event) => event.getId())
+      events
+        .slice(6)
+        .filter((event) => event.getId() !== '$singleton')
+        .map((event) => event.getId())
     );
 
-    act(() => {
-      first.props.onClick();
-    });
-    expect(first.props['aria-expanded']).toBe(true);
-    expect(toggle('$prompt-two').props['aria-expanded']).toBe(false);
+    await act(() => first!.props.onClick());
+    expect(first!.props['aria-expanded']).toBe(true);
+    expect(singleton!.props['aria-expanded']).toBe(false);
+    expect(breaks()).toHaveLength(2);
     expect(
       renderedContent(renderer)
-        .find(({ props }) => props.eventId === '$prompt-one')
-        ?.props.getContent()
-    ).toMatchObject({ body, formatted_body: formattedBody });
-    act(() => {
-      first.props.onClick();
+        .slice(0, 6)
+        .map(({ props }) => props.eventId)
+    ).toEqual(prompts.map((event) => event.getId()));
+    expect(renderedContent(renderer)[0]?.props.getContent()).toMatchObject({
+      body,
+      formatted_body: formattedBody,
     });
-    expect(toggle('$prompt-one').props['aria-expanded']).toBe(false);
+    await act(() => first!.props.onClick());
+    expect(first!.props['aria-expanded']).toBe(false);
+    expect(renderedContent(renderer).some(({ props }) => props.eventId === '$prompt-5')).toBe(
+      false
+    );
 
     const roomView = await mountFeature([rows[0]!]);
     expect(renderedContent(roomView.renderer)).toHaveLength(1);
     expect(roomView.renderer.root.findAllByProps({ 'data-collapsed-turn': '' })).toHaveLength(0);
   });
 
-  it('highlights the closed scheduled row and keeps author headers and reply placement', async () => {
+  it('reveals a scheduled member for Find and a direct jump, without echoing hidden prompts', async () => {
     const { Message } = await import('../../messages/Message');
     const { timelineFindEntries } = await import('../find/timelineFindEntries');
     const { buildTimelineFindIndex } = await import('../find/timelineFindIndex');
@@ -2043,17 +2087,14 @@ describe('timeline message feature', () => {
       message('$third', agent, schedule),
       message('$human', '@alice:example.org', {}, '$third'),
     ];
-    const { renderer, room, data } = await mountFeature(
-      events.map((event, index) => rowFor(event, index)),
-      '$thread',
-      undefined,
-      { tilePlacement: { start: 0 }, focusEventId: '$second' }
-    );
-    const second = renderer.root.findByProps({
-      'data-collapsed-turn': '',
-      'data-message-id': '$second',
+    const rows = events.map((event, index) => rowFor(event, index));
+    const { renderer, room, data, reveal } = await mountFeature(rows, '$thread', undefined, {
+      tilePlacement: { start: 0 },
+      scheduledTiles: true,
     });
-    expect(second.props['data-message-highlighted']).toBe(true);
+    const first = renderer.root.findAllByProps({ 'data-scheduled-run-break': '' })[0]!;
+    const toggle = first.findByProps({ 'data-message-disclosure-toggle': '' });
+    expect(toggle.props['aria-expanded']).toBe(false);
     const answer = renderer.root
       .findAllByType(Message)
       .find(({ props }) => props.mEvent === events[2]);
@@ -2065,28 +2106,17 @@ describe('timeline message feature', () => {
     expect(human?.props.reply?.props.replyEventId).toBe('$third');
     expect(human?.props.reply?.props.localTarget).toBe(events[3]);
 
-    const hidden = await mountFeature(
-      events.map((event, index) => rowFor(event, index)),
-      '$thread',
-      undefined,
-      { tilePlacement: { start: 0 }, isHiddenByPluginId: (id) => id === '$third' }
-    );
+    const hidden = await mountFeature(rows, '$thread', undefined, {
+      tilePlacement: { start: 0 },
+      scheduledTiles: true,
+      isHiddenByPluginId: (id) => id === '$third',
+    });
     expect(hidden.renderer.root.findAllByProps({ 'data-message-id': '$third' })).toHaveLength(0);
     const humanAfterHidden = hidden.renderer.root
       .findAllByType(Message)
       .find(({ props }) => props.mEvent === events[4]);
     expect(humanAfterHidden).toBeDefined();
     expect(humanAfterHidden?.props.reply).toBeUndefined();
-
-    act(() => {
-      second.findByProps({ 'data-message-disclosure-toggle': '' }).props.onClick();
-    });
-    const expanded = renderer.root
-      .findAllByType(Message)
-      .find(({ props }) => props.mEvent === events[1]);
-    expect(expanded?.props.collapse).toBe(false);
-    expect(expanded?.props.highlight).toBe(true);
-    expect(second.props['data-message-highlighted']).toBeUndefined();
 
     const entries = timelineFindEntries({
       events,
@@ -2096,9 +2126,32 @@ describe('timeline message feature', () => {
       timelineSetFor: () => undefined,
       voiceEchoes: new Map(),
     });
-    expect(buildTimelineFindIndex(entries, 'Alice').map(({ eventId }) => eventId)).toEqual(
-      events.map((event) => event.getId())
-    );
+    const match = buildTimelineFindIndex(entries, 'second')[0];
+    expect(match?.eventId).toBe('$second');
+    reveal(match!.eventId);
+    expect(toggle.props['aria-expanded']).toBe(true);
+    expect(
+      renderedContent(renderer)
+        .slice(0, 2)
+        .map(({ props }) => props.eventId)
+    ).toEqual(['$first', '$second']);
+
+    const direct = await mountFeature(rows, '$thread', undefined, {
+      tilePlacement: { start: 0 },
+      scheduledTiles: true,
+      focusEventId: '$second',
+    });
+    const member = direct.renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[1]);
+    expect(member?.props.collapse).toBe(false);
+    expect(member?.props.highlight).toBe(true);
+    const opened = direct.renderer.root
+      .findAllByProps({ 'data-scheduled-run-break': '' })[0]!
+      .findByProps({ 'data-message-disclosure-toggle': '' });
+    expect(opened.props['aria-expanded']).toBe(true);
+    await act(() => opened.props.onClick());
+    expect(opened.props['aria-expanded']).toBe(false);
   });
 
   it('keeps a trigger health notice in a full message row rather than a quiet marker', async () => {

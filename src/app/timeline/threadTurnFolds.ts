@@ -4,6 +4,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
+import { planFolds } from './membershipFolds';
 import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
 /**
@@ -38,9 +39,19 @@ export type ThreadTurnFold = {
   hiddenIds: readonly string[];
   /** How many of them are messages, not quiet markers: what the break counts. */
   count: number;
+  scheduled?: { firstTs: number; lastTs: number };
 };
 
+export type ScheduledTurnRules = {
+  qualifies: (event: MatrixEvent) => boolean;
+  isSkipped: (event: MatrixEvent) => boolean;
+  breakBefore?: (event: MatrixEvent) => boolean;
+};
+
+const NO_SCHEDULE_PINS = new Set<string>();
+
 export type ThreadTurnRules = {
+  scheduled?: ScheduledTurnRules;
   /** A row that ends the turn before it and starts its own: a person's message, a wake-up. */
   startsTurn: (event: MatrixEvent) => boolean;
   /** A visible anchor, such as a direct reply or card, which separates foldable groups. */
@@ -78,7 +89,16 @@ export const planThreadTurnFolds = (
   events: readonly MatrixEvent[],
   rules: ThreadTurnRules
 ): ThreadTurnFold[] => {
-  const folds: ThreadTurnFold[] = [];
+  const { scheduled } = rules;
+  const folds: ThreadTurnFold[] = scheduled
+    ? planFolds(events, { ...scheduled, pinnedIds: NO_SCHEDULE_PINS }, 1, (event) =>
+        scheduled.qualifies(event) ? event : undefined
+      ).map(({ eventIds, values }) => ({
+        hiddenIds: eventIds,
+        count: eventIds.length,
+        scheduled: { firstTs: values[0]!.getTs(), lastTs: values.at(-1)!.getTs() },
+      }))
+    : [];
   const foldTurn = (start: number, end: number, lastTurn: boolean) => {
     if (!events[start]?.getId() || (lastTurn && rules.lastTurnBusy)) return;
     const rows: MatrixEvent[] = [];
@@ -126,7 +146,7 @@ export const planThreadTurnFolds = (
   };
   let turnStart: number | undefined;
   events.forEach((event, index) => {
-    if (!rules.startsTurn(event)) return;
+    if (!rules.startsTurn(event) && !scheduled?.qualifies(event)) return;
     if (turnStart !== undefined) foldTurn(turnStart, index, false);
     turnStart = index;
   });
@@ -140,6 +160,8 @@ export type ThreadTurnFoldView = {
   hiddenIds: ReadonlySet<string>;
   /** Each group's break, under the ID of its first row. */
   breaks: ReadonlyMap<string, { fold: ThreadTurnFold; open: boolean }>;
+  /** Each closed scheduled member is represented by its group's break. */
+  scheduledAnchorById?: ReadonlyMap<string, string>;
 };
 
 export const EMPTY_TURN_FOLD_VIEW: ThreadTurnFoldView = { hiddenIds: new Set(), breaks: new Map() };
@@ -152,11 +174,16 @@ export const viewThreadTurnFolds = (
   if (folds.length === 0) return EMPTY_TURN_FOLD_VIEW;
   const hiddenIds = new Set<string>();
   const breaks = new Map<string, { fold: ThreadTurnFold; open: boolean }>();
+  const scheduledAnchorById = new Map<string, string>();
   folds.forEach((fold) => {
     const open = isOpen(fold);
     if (!open) fold.hiddenIds.slice(1).forEach((id) => hiddenIds.add(id));
     const breakRowId = fold.hiddenIds[0];
-    if (breakRowId) breaks.set(breakRowId, { fold, open });
+    if (!breakRowId) return;
+    breaks.set(breakRowId, { fold, open });
+    if (!open && fold.scheduled) {
+      for (const id of fold.hiddenIds) scheduledAnchorById.set(id, breakRowId);
+    }
   });
-  return { hiddenIds, breaks };
+  return { hiddenIds, breaks, scheduledAnchorById };
 };

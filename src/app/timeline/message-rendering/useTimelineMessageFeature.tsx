@@ -700,6 +700,7 @@ export const useTimelineMessageFeature = ({
       if (!threadId || !id || event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled')
         return false;
       const eventRoom = rowEventRoom(client, room, event, prefix);
+      if (event.getRoomId() !== eventRoom.roomId) return false;
       if (!isTrustedMindroomAgent(event.getSender(), userId, eventRoom)) return false;
       const edited = getEditedEvent(id, event, timelineSet);
       return isScheduledPrompt(
@@ -1236,32 +1237,29 @@ export const useTimelineMessageFeature = ({
         </React.Fragment>
       );
       const hint = 'io.mindroom.start_collapsed';
-      const liveDisclosure = content[hint] === true && readReplyPhase(content) === 'live';
+      const disclose = content[hint] === true && readReplyPhase(content) === 'live';
+      // The writer removes the hint on settlement; keep the original parent's message mounted.
       if (
         !options &&
         !historicalActivity &&
         contentProps.eventType === 'm.room.message' &&
-        isAgentReply
+        isAgentReply &&
+        (disclose || event.getOriginalContent()[hint] === true)
       ) {
-        const scheduled = data.isScheduledPromptRow?.(event);
-        // The writer removes the live hint on settlement; keep the original message mounted.
-        if (scheduled || liveDisclosure || event.getOriginalContent()[hint] === true) {
-          return (
-            <CollapsedTurn
-              key={`${eventRoom.roomId}:${eventId}`}
-              roomId={eventRoom.roomId}
-              eventId={eventId}
-              rowIndex={row.index}
-              displayName={contentProps.displayName}
-              timing={replyTiming}
-              toolCount={liveDisclosure ? getAiRunInfo(content)?.toolCount : undefined}
-              scheduled={scheduled ? { ts: contentProps.ts, hour24Clock, highlighted } : undefined}
-              disclose={scheduled || liveDisclosure}
-            >
-              {message}
-            </CollapsedTurn>
-          );
-        }
+        return (
+          <CollapsedTurn
+            key={`${eventRoom.roomId}:${eventId}`}
+            roomId={eventRoom.roomId}
+            eventId={eventId}
+            rowIndex={row.index}
+            displayName={contentProps.displayName}
+            timing={replyTiming}
+            toolCount={disclose ? getAiRunInfo(content)?.toolCount : undefined}
+            disclose={disclose}
+          >
+            {message}
+          </CollapsedTurn>
+        );
       }
       return message();
     },

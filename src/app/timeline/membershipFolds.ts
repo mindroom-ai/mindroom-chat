@@ -123,14 +123,12 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
 };
 
 /**
- * Plans folds for consecutive visible `m.room.member` events across the full loaded room rows.
- * Day changes do not split a run; room state changes (name, topic, avatar) and messages do.
- * Rowless and skipped events pass through unless pinned. A pinned ID splits a run, preserving
- * the target's own row or, if it has none, the position where the jump lands.
+ * Groups consecutive matching visible rows, across dates and rowless or skipped events.
+ * A structural break ends the current run before reading the row; a pin leaves it out entirely.
  */
-const planFolds = <T>(
+export const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: MembershipFoldRules,
+  rules: MembershipFoldRules & { breakBefore?: (event: MatrixEvent) => boolean },
   min: number,
   read: (event: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
@@ -159,6 +157,7 @@ const planFolds = <T>(
   for (const event of events) {
     const id = event.getId();
     if (!id) continue;
+    if (rules.breakBefore?.(event)) flush();
     if (rules.pinnedIds.has(id)) {
       flush();
       continue;

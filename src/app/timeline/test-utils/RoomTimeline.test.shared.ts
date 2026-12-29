@@ -902,11 +902,11 @@ vi.mock('../../lib/dom', async (importOriginal) => ({
   scrollToBottom: vi.fn(),
 }));
 
-vi.mock('../../lib/time', () => ({
+vi.mock('../../lib/time', async (importOriginal) => ({
+  dateTimeFormat: (await importOriginal<typeof import('../../lib/time')>()).dateTimeFormat,
   inSameDay: inSameDayMock,
   minuteDifference: () => 0,
   timeDayMonthYear: timeDayMonthYearMock,
-  timeHourMinute: () => '10:00 AM',
   today: () => false,
   yesterday: () => false,
 }));

@@ -1056,6 +1056,33 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => indexThreadBackgroundJobs(backgroundJobs).get(threadId),
     [backgroundJobs, threadId]
   );
+  const scheduledTurns = useMemo(
+    () => ({
+      qualifies: isScheduledPromptRow,
+      isSkipped: (event: MatrixEvent) => {
+        const id = event.getId() ?? '';
+        return (
+          isHiddenBeforeTurnFolds(event) ||
+          !!groupedTailIds?.has(id) ||
+          secretRequestTimeline.hiddenEventIds.has(id)
+        );
+      },
+      breakBefore: (event: MatrixEvent) => {
+        const id = event.getId();
+        return id === forkStartId || id === shownForkPoint || !!silentRuns?.breaks.has(id ?? '');
+      },
+    }),
+    [
+      isScheduledPromptRow,
+      isHiddenBeforeTurnFolds,
+      groupedTailIds,
+      secretRequestTimeline.hiddenEventIds,
+      forkStartId,
+      shownForkPoint,
+      silentRuns,
+    ]
+  );
+  const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
@@ -1068,6 +1095,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pinnedIds: pinnedRowIds,
     backgroundState,
     readingMemory: threadReadingMemory,
+    scheduled: scheduledTurns,
+    revealTarget: focusToken.current ?? routeFoldTarget,
   });
   const closedBreakKeys = useMemo(
     () => new Set([...turnFolds.view.breaks].flatMap(([key, { open }]) => (open ? [] : [key]))),
@@ -1187,9 +1216,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  const { scheduledAnchorById } = turnFolds.view;
   const unreadAtOpen = useMemo(
-    () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, isClosedTurnRow),
-    [openingUnread, isHiddenOutsideTurn, isClosedTurnRow]
+    () =>
+      projectThreadUnreadAtOpen(
+        openingUnread,
+        isHiddenOutsideTurn,
+        isClosedTurnRow,
+        scheduledAnchorById
+      ),
+    [openingUnread, isHiddenOutsideTurn, isClosedTurnRow, scheduledAnchorById]
   );
   const threadUnreadId = unreadAtOpen?.covered ? unreadAtOpen.candidateId : undefined;
 

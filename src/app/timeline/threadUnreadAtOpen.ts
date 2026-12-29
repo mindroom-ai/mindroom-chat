@@ -23,7 +23,8 @@ type OpeningUnreadEvidence = {
 export const projectThreadUnreadAtOpen = (
   evidence: OpeningUnreadEvidence | undefined,
   isHidden: (event: MatrixEvent, id: string) => boolean,
-  isClosedTurnRow: (id: string) => boolean
+  isClosedTurnRow: (id: string) => boolean,
+  scheduledAnchorById?: ReadonlyMap<string, string>
 ): ThreadUnreadAtOpen | undefined => {
   if (!evidence) return undefined;
   const { candidates, covered } = evidence;
@@ -31,6 +32,8 @@ export const projectThreadUnreadAtOpen = (
   for (const [id, { row, atOpen }] of candidates) {
     if (!atOpen && !foldedUnread) continue;
     if (isHidden(row, id)) continue;
+    const scheduledAnchor = scheduledAnchorById?.get(id);
+    if (scheduledAnchor) return { candidateId: scheduledAnchor, covered };
     // Only a closed turn can hand opening unread off to a reply that arrived later.
     if (isClosedTurnRow(id)) foldedUnread = true;
     else return { candidateId: id, covered };

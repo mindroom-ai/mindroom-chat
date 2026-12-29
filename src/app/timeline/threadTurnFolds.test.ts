@@ -24,6 +24,7 @@ const toEvent = (row: Row, index: number): MatrixEvent => {
   const id = `$${index}${row}`;
   return {
     getId: () => id,
+    getTs: () => index,
     getType: () => 'm.room.message',
     getStateKey: () => undefined,
     getRelation: () => (kind === 'e' ? { rel_type: 'm.replace', event_id: '$0p' } : null),
@@ -54,6 +55,19 @@ const plan = (rows: Row[], rules: Partial<ThreadTurnRules> = {}) => {
 };
 
 describe('planThreadTurnFolds', () => {
+  it('plans scheduled runs independently of completion, passing edits and hidden rows but not an audit or fork', () => {
+    expect(
+      plan(['p', 'w', 'e', 'wh', 'w', 'mh', 'w', 'w', 'as', 'w'], {
+        scheduled: {
+          qualifies: (event) => rowOf(event).startsWith('w'),
+          isSkipped: (event) => rowOf(event).includes('h'),
+          breakBefore: (event) => ['$5mh', '$7w'].includes(event.getId() ?? ''),
+        },
+        lastTurnBusy: true,
+      })
+    ).toEqual(['1,4 (2)', '6 (1)', '7 (1)', '9 (1)']);
+  });
+
   it.each<[string, Row[], string[]]>([
     [
       'folds the rows between the question and the last agent message',

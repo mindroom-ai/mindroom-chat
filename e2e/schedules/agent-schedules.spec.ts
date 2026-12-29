@@ -49,9 +49,11 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
     { timeout: 120_000, description: 'the automated task' }
   );
   const row = page.locator(`[data-message-id="${fired.event_id}"]`);
-  const disclosure = page.getByRole('button', { name: 'Scheduled task', exact: true });
+  const disclosure = page
+    .locator('[data-scheduled-run-break]')
+    .getByRole('button', { name: 'Scheduled task', exact: true });
   const prompt = stack.model === 'stub' ? 'remind me to stretch' : /stretch/i;
-  await expect(row.getByRole('button', { name: 'Scheduled task', exact: true })).toBeVisible({
+  await expect(disclosure).toBeVisible({
     timeout: 30_000,
   });
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');

@@ -1,9 +1,8 @@
 import { Activity, useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconClock } from '@tabler/icons-react';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
-import { formatWorkDuration, timeHourMinute } from '../../lib/time';
+import { formatWorkDuration } from '../../lib/time';
 import { ShimmerText } from '../../messages/agent-run/ShimmerText';
 import { useFindReveal } from '../../messages/findReveal';
 import { STREAM_IDLE_LIMIT_MS, type ReplyTiming } from '../../messages/replyTiming';
@@ -11,7 +10,7 @@ import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualEx
 import { TimelineDisclosure } from '../TimelineDisclosure';
 import * as css from '../TimelineDisclosure.css';
 
-/** Mount the ordinary message on first reveal, then preserve it through hiding and settlement. */
+/** Mount the ordinary reply on first reveal, then preserve it through hiding and settlement. */
 export function CollapsedTurn({
   roomId,
   eventId,
@@ -19,7 +18,6 @@ export function CollapsedTurn({
   displayName,
   timing,
   toolCount,
-  scheduled,
   disclose,
   children,
 }: {
@@ -29,7 +27,6 @@ export function CollapsedTurn({
   displayName: string;
   timing?: ReplyTiming;
   toolCount?: number;
-  scheduled?: { ts: number; hour24Clock: boolean; highlighted?: boolean };
   disclose: boolean;
   children: (hidden: boolean) => ReactNode;
 }) {
@@ -54,57 +51,44 @@ export function CollapsedTurn({
   const descriptionId = `${panelId}-meta`;
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
-  const label = scheduled ? t('staleThreads.reasons.scheduled') : t('thread.workflow.working');
+  const working = t('thread.workflow.working');
   const ticking =
-    !scheduled &&
     hidden &&
     timing?.streaming === true &&
     Date.now() - (timing.revisionTs ?? timing.startTs) <= STREAM_IDLE_LIMIT_MS;
   const now = useLiveClock(ticking);
   const elapsed = ticking ? formatWorkDuration(now - timing.startTs, locale) : undefined;
   const tools = toolCount ? t('activity.toolCount', { count: toolCount }) : undefined;
-  const meta = scheduled
-    ? timeHourMinute(scheduled.ts, scheduled.hour24Clock, locale)
-    : [elapsed, tools].filter(Boolean).join(' · ');
-  const highlightShell = hidden && scheduled?.highlighted;
+  const meta = [elapsed, tools].filter(Boolean).join(' · ');
   const shellStyle = disclose ? undefined : ({ display: 'contents' } as const);
 
   return (
     <div
       style={shellStyle}
-      className={highlightShell ? css.HighlightedDisclosure : undefined}
-      data-message-highlighted={highlightShell || undefined}
       data-collapsed-turn={disclose ? '' : undefined}
       data-message-id={hidden ? eventId : undefined}
       data-message-item={hidden ? rowIndex : undefined}
     >
       {disclose && (
         <TimelineDisclosure
-          kind={scheduled ? 'scheduled' : 'live'}
+          kind="live"
           open={open}
           onToggle={() => setOpen((expanded) => !expanded)}
           controlsId={panelId}
           descriptionId={meta ? descriptionId : undefined}
-          accessibleLabel={scheduled ? label : `${label} · ${displayName}`}
+          accessibleLabel={`${working} · ${displayName}`}
           label={
-            scheduled ? (
-              <>
-                <IconClock size={14} className={css.ScheduledIcon} aria-hidden />
-                {label}
-              </>
-            ) : (
-              <>
-                <span className={css.Working}>
-                  <ShimmerText>{label}</ShimmerText>
-                </span>
-                {' · '}
-                <bdi>{displayName}</bdi>
-              </>
-            )
+            <>
+              <span className={css.Working}>
+                <ShimmerText>{working}</ShimmerText>
+              </span>
+              {' · '}
+              <bdi>{displayName}</bdi>
+            </>
           }
           suffix={
             meta && (
-              <span className={css.DisclosureMeta}>
+              <span className={css.LiveMeta}>
                 {' · '}
                 <span id={descriptionId}>{meta}</span>
               </span>

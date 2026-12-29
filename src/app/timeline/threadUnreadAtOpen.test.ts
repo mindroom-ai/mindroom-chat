@@ -104,6 +104,23 @@ const fixture = (withThread = true) => {
   return { client, room, thread, read, render, useOpening };
 };
 
+it('places new messages above the scheduled break holding the first unread member', () => {
+  const firstUnread = message('$unread-member', 20);
+  const evidence = {
+    candidates: new Map([['$unread-member', { row: firstUnread, atOpen: true }]]),
+    covered: true,
+    splitGroupBefore: () => false,
+  };
+  expect(
+    projectThreadUnreadAtOpen(
+      evidence,
+      () => false,
+      () => true,
+      new Map([['$unread-member', '$break']])
+    )
+  ).toEqual({ candidateId: '$break', covered: true });
+});
+
 it('chooses the first eligible reply even when a different reply produces the badge', () => {
   const { thread, read, render } = fixture();
   const early = message('$early', 8);
