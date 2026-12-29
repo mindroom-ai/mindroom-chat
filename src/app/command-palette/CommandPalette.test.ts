@@ -372,10 +372,13 @@ const paletteElement = (props: Partial<React.ComponentProps<typeof CommandPalett
 const palettes: ReturnType<typeof create>[] = [];
 afterEach(() => act(() => palettes.splice(0).forEach((palette) => palette.unmount())));
 
-const renderPalette = (props: Partial<React.ComponentProps<typeof CommandPalette>> = {}) => {
+const renderPalette = (
+  props: Partial<React.ComponentProps<typeof CommandPalette>> = {},
+  options?: Parameters<typeof create>[1]
+) => {
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(paletteElement(props));
+    renderer = create(paletteElement(props), options);
   });
   palettes.push(renderer);
   return renderer;
@@ -2310,6 +2313,105 @@ const chooseHistoryRow = async (
   expect(selectedId(view)).toBe(id);
 };
 
+it.each([
+  ['loading', 'keyboard'],
+  ['error', 'mouse'],
+  ['done', 'touch'],
+] as const)('opens more messages in place with %s server search by %s', async (status, method) => {
+  const rows = Array.from({ length: 5 }, (_, n) => downloadedHit(n + 1));
+  const hidden = { ...downloadedHit(6), snippet: 'Several walruses at the pier' };
+  const history = paletteHistory([], rows);
+  const focus = vi.fn();
+  const requestClose = vi.fn();
+  const props = { useRecall: history, requestClose };
+  setMessages({ status, items: status === 'done' ? [messageHit(1)] : [] });
+  const view = renderPalette(props, {
+    createNodeMock: (element) => (element.type === 'input' ? { focus } : null),
+  });
+  await type(view, ' walrus ');
+  const preview = rows.map(({ id }) => id).reverse();
+  const fullSearch = status === 'loading' ? [] : ['search-page'];
+  const more = 'show-more-messages';
+  expect(sectionOptionIds(view, 'messages')).toEqual([...preview, ...fullSearch]);
+
+  history.add([hidden]);
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'messages')).toEqual([...preview, more, ...fullSearch]);
+  expect(textOf(view.root.findByProps({ role: 'status' }))).toBe('5 results');
+  const option = view.root.findByProps({ role: 'option', 'data-item-id': more });
+  expect(textOf(option)).toContain('Show more messages');
+  focus.mockClear();
+  if (method === 'keyboard') {
+    await chooseHistoryRow(view, more, 'arrow');
+    await press(view, 'Enter');
+  } else {
+    await act(async () =>
+      option.props.onClick({ detail: 1, nativeEvent: { pointerType: method } })
+    );
+  }
+  expect(selectedTab(view)).toBe('messages');
+  expect(getInput(view).props.value).toBe(' walrus ');
+  expect(focus).toHaveBeenCalled();
+  expect(requestClose).not.toHaveBeenCalled();
+  expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
+  expect(sectionOptionIds(view, 'messages')).toEqual([...preview, hidden.id, ...fullSearch]);
+  await chooseHistoryRow(view, hidden.id, 'arrow');
+  await press(view, 'Enter');
+  expect(hidden.openRecall).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['server', 1],
+  ['server', 5],
+  ['download', 5],
+  ['command', 5],
+] as const)(
+  'holds the keyboard target when a whole word and server prefixes arrive (%s first, %i prefixes)',
+  async (first, length) => {
+    const prefixes = Array.from({ length }, (_, n) => {
+      const row = { ...messageHit(n + 1), snippet: 'Several walruses at the pier' };
+      return {
+        ...row,
+        recallRank: { key: row.id, tier: 2, ts: row.timestamp, score: 0, start: 0 },
+      };
+    });
+    const exact = downloadedHit(6);
+    const history = paletteHistory([], first === 'download' ? [exact] : []);
+    const props = { useRecall: history };
+    setMessages(first === 'download' ? { status: 'loading' } : { status: 'done', items: prefixes });
+    const view = renderPalette(props);
+    await type(view, 'walrus');
+    const prefixIds = prefixes.map(({ id }) => id).reverse();
+    const before = first === 'download' ? [exact.id] : [...prefixIds, 'search-page'];
+    expect(sectionOptionIds(view, 'messages')).toEqual(before);
+    if (first === 'command') await chooseHistoryRow(view, 'search-page', 'arrow');
+    const pinned = selectedId(view);
+
+    if (first === 'download') setMessages({ status: 'done', items: prefixes });
+    else history.add([exact]);
+    await act(async () => view.update(paletteElement(props)));
+    // Existing rows survive a late lead, so six shown rows need no overflow option.
+    const shown =
+      first === 'command'
+        ? before
+        : [exact.id, ...prefixIds.slice(0, first === 'download' ? 4 : 5)];
+    expect(sectionOptionIds(view, 'messages')).toEqual(
+      first === 'command'
+        ? [...prefixIds, 'show-more-messages', 'search-page']
+        : [...shown, ...(first === 'download' ? ['show-more-messages'] : []), 'search-page']
+    );
+    expect(selectedId(view)).toBe(pinned);
+    await press(view, 'Enter');
+    const action =
+      first === 'command'
+        ? messageState.current.openSearchPage
+        : first === 'download'
+          ? exact.openRecall
+          : prefixes.at(-1)?.onSelect;
+    expect(action).toHaveBeenCalledOnce();
+  }
+);
+
 it.each(['camera configuration', 'configuration camera'])(
   'finds the title once and spills a close match into Related on All for %s',
   async (query) => {
@@ -2318,7 +2420,7 @@ it.each(['camera configuration', 'configuration camera'])(
       ...downloadedHit(n),
       snippet: `Camera ${n} is waiting for configuration.`,
     }));
-    const close = replies.at(-4)!;
+    const close = replies.at(-6)!;
     const useRecall = paletteHistory([title], replies, [title, close]);
     setMessages({ status: 'done' });
     const all = renderPalette({ useRecall });
@@ -2327,9 +2429,10 @@ it.each(['camera configuration', 'configuration camera'])(
     expect(optionIds(all)).toEqual([
       title.id,
       ...replies
-        .slice(-3)
+        .slice(-5)
         .reverse()
         .map(({ id }) => id),
+      'show-more-messages',
       'search-page',
       close.id,
     ]);
@@ -2352,7 +2455,9 @@ it.each([false, true])('lists a late word hit once after interaction=%s', async 
   if (interacted) await chooseHistoryRow(view, row.id, 'hover');
   props.useRecall.add([row]);
   await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)).toEqual(interacted ? ['search-page', row.id] : [row.id, 'search-page']);
+  expect(optionIds(view)).toEqual(
+    interacted ? ['show-more-messages', 'search-page', row.id] : [row.id, 'search-page']
+  );
   expect(sectionOptionIds(view, 'related')).toEqual(interacted ? [row.id] : []);
 });
 
@@ -2458,7 +2563,7 @@ it.each(['arrow', 'hover'] as const)(
     await chooseHistoryRow(view, 'search-page', method);
     answered = true;
     await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual([reply.id, 'search-page']);
+    expect(optionIds(view)).toEqual([reply.id, 'show-more-messages', 'search-page']);
     expect(selectedId(view)).toBe('search-page');
   }
 );
@@ -2594,7 +2699,7 @@ it.each([
       )
     );
     await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual(before);
+    expect(optionIds(view)).toEqual([...before.slice(0, -1), 'show-more-messages', 'search-page']);
     expect(selectedId(view)).toBe(title.id);
     await press(view, 'Enter');
     expect(title.openRecall).toHaveBeenCalledOnce();
@@ -2631,7 +2736,13 @@ it.each([
 
     setMessages({ status: 'done', items: serverHit ? [late] : [] });
     await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual(promoted ? before : [reply.id, late.id, 'search-page']);
+    expect(optionIds(view)).toEqual(
+      promoted && serverHit
+        ? [reply.id, 'show-more-messages', 'search-page', title.id]
+        : promoted
+          ? before
+          : [reply.id, late.id, 'search-page']
+    );
     expect(selectedId(view)).toBe(selected.id);
     await press(view, 'Enter');
     expect(selected.openRecall).toHaveBeenCalledOnce();

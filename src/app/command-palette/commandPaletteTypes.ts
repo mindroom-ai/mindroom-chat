@@ -141,6 +141,11 @@ export type CommandPaletteSearchPageItem = CommandPaletteBaseItem & {
   term: string;
 };
 
+/** Opens the Messages tab with the current query. */
+export type CommandPaletteMoreMessagesItem = CommandPaletteBaseItem & {
+  kind: 'more-messages';
+};
+
 export type CommandPaletteItem =
   | CommandPaletteActionItem
   | CommandPaletteRoomItem
@@ -148,4 +153,8 @@ export type CommandPaletteItem =
   | CommandPaletteStartChatItem
   | CommandPaletteThreadItem
   | CommandPaletteMessageItem
-  | CommandPaletteSearchPageItem;
+  | CommandPaletteSearchPageItem
+  | CommandPaletteMoreMessagesItem;
+
+export const isMessageSearchAction = ({ kind }: CommandPaletteItem): boolean =>
+  kind === 'search-page' || kind === 'more-messages';

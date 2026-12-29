@@ -3175,6 +3175,7 @@
       "hint": "Tippe, um die Nachrichten in all deinen Räumen zu durchsuchen.",
       "encrypted": "Der Server kann verschlüsselte Räume nicht durchsuchen.",
       "seeAll": "Alle Ergebnisse anzeigen",
+      "showMore": "Weitere Nachrichten anzeigen",
       "seeAllDescription": "Nachrichtensuche mit Filtern öffnen",
       "thread": "Thread"
     },

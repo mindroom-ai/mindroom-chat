@@ -17,14 +17,15 @@ import { useInitializeShownThread } from '../threads/useInitializeShownThread';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
 import type { TextRange } from '../lib/fuzzyMatch';
-import type {
-  CommandPaletteActionItem,
-  CommandPaletteItem,
-  CommandPaletteMessageItem,
-  CommandPaletteSectionId,
-  CommandPaletteStartChatItem,
-  CommandPaletteThreadItem,
-  CommandPaletteUserItem,
+import {
+  isMessageSearchAction,
+  type CommandPaletteActionItem,
+  type CommandPaletteItem,
+  type CommandPaletteMessageItem,
+  type CommandPaletteSectionId,
+  type CommandPaletteStartChatItem,
+  type CommandPaletteThreadItem,
+  type CommandPaletteUserItem,
 } from './commandPaletteTypes';
 import * as css from './CommandPalette.css';
 
@@ -49,7 +50,7 @@ export type CommandPaletteListSection = {
 };
 
 export const countPaletteMatches = ({ items }: CommandPaletteListSection): number =>
-  items.filter((item) => item.kind !== 'search-page').length;
+  items.filter((item) => !isMessageSearchAction(item)).length;
 
 type CommandPaletteListProps = {
   id: string;
@@ -83,7 +84,9 @@ const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
       return item.summaryText;
     case 'message':
       return item.senderName;
-    default:
+    case 'more-messages':
+      return t('commandPalette.messageSearch.showMore');
+    case 'search-page':
       return item.term;
   }
 };

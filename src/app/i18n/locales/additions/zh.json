@@ -3079,6 +3079,7 @@
       "hint": "输入内容以搜索你所有房间中的消息。",
       "encrypted": "服务器无法搜索加密房间。",
       "seeAll": "查看全部结果",
+      "showMore": "显示更多消息",
       "seeAllDescription": "打开带筛选条件的消息搜索",
       "thread": "讨论串"
     },

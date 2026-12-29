@@ -3175,6 +3175,7 @@
       "hint": "Typ om berichten in al je kamers te zoeken.",
       "encrypted": "De server kan versleutelde kamers niet doorzoeken.",
       "seeAll": "Alle resultaten bekijken",
+      "showMore": "Meer berichten tonen",
       "seeAllDescription": "Berichten zoeken met filters openen",
       "thread": "Thread"
     },

@@ -3175,6 +3175,7 @@
       "hint": "Type to search messages in all your rooms.",
       "encrypted": "The server can't search encrypted rooms.",
       "seeAll": "See all results",
+      "showMore": "Show more messages",
       "seeAllDescription": "Open Message Search with filters",
       "thread": "Thread"
     },

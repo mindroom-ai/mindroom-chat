@@ -3271,6 +3271,7 @@
       "hint": "Saisissez du texte pour rechercher les messages de toutes vos salles.",
       "encrypted": "Le serveur ne peut pas rechercher dans les salles chiffrées.",
       "seeAll": "Voir tous les résultats",
+      "showMore": "Afficher plus de messages",
       "seeAllDescription": "Ouvrir la recherche de messages avec ses filtres",
       "thread": "Fil"
     },

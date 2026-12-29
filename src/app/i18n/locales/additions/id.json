@@ -3079,6 +3079,7 @@
       "hint": "Ketik untuk mencari pesan di semua ruang Anda.",
       "encrypted": "Server tidak dapat mencari di ruang terenkripsi.",
       "seeAll": "Lihat semua hasil",
+      "showMore": "Tampilkan lebih banyak pesan",
       "seeAllDescription": "Buka pencarian pesan dengan filter",
       "thread": "Utas"
     },

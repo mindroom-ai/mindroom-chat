@@ -3271,6 +3271,7 @@
       "hint": "Scrivi per cercare i messaggi in tutte le tue stanze.",
       "encrypted": "Il server non può cercare nelle stanze cifrate.",
       "seeAll": "Vedi tutti i risultati",
+      "showMore": "Mostra altri messaggi",
       "seeAllDescription": "Apri la ricerca dei messaggi con i filtri",
       "thread": "Thread"
     },

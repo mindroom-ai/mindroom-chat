@@ -54,6 +54,7 @@ import {
 import { getCommandPaletteShortcutLabel } from '../shortcuts/paletteShortcut';
 import {
   COMMAND_PALETTE_TABS,
+  isMessageSearchAction,
   type CommandPalettePageId,
   type CommandPaletteTab,
 } from './commandPaletteTypes';
@@ -351,11 +352,18 @@ export function CommandPalette({
     grow = true
   ) => {
     const shown = snapshot.orders[id] ?? [];
+    // A single unquoted word has no phrase tier. Its exact hits can still lead prefixes.
+    const exactWord =
+      id === 'messages' && !parsed.whole && !parsed.strict && parsed.terms.length === 1;
+    const minimumLeadTier = exactWord ? PHRASE_TIER - 1 : PHRASE_TIER;
     const rows = holdPaletteRows(
       shown,
       ranked,
       limit,
-      (row) => (cursor.interacted ? 0 : phraseTier(row)),
+      ({ recallRank }) => {
+        const tier = recallRank?.tier ?? 0;
+        return !cursor.interacted && tier >= minimumLeadTier ? tier : 0;
+      },
       grow
     );
     const ids = rows.map((row) => row.id);
@@ -455,6 +463,9 @@ export function CommandPalette({
       messagesFirst =
         Math.max(0, ...items.map(phraseTier)) >
         Math.max(0, ...localSections.map(({ phrase }) => phrase));
+    // Late leads can leave more than the preview limit on screen; count only hidden hits.
+    if (tab === 'all' && ranked.size > items.length)
+      items.push({ id: 'show-more-messages', kind: 'more-messages' });
     if (searchText && (complete || messagesFirst))
       items.push({
         id: 'search-page',
@@ -489,17 +500,22 @@ export function CommandPalette({
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
   const canBridge = pin && recall?.ready === false && previousSections.length > 0;
-  const bridging = canBridge && items.every(({ kind }) => kind === 'search-page');
+  const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
   const visibleItems = bridging ? [] : items;
   const rowIds = visibleItems.map((item) => item.id);
+  const firstMatch = visibleItems.findIndex((item) => !isMessageSearchAction(item));
   const selectedIndex = !pin
     ? getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index)
     : cursor.id
       ? rowIds.indexOf(cursor.id)
-      : visibleItems.findIndex(({ kind }) => kind !== 'search-page' || visibleItems.length === 1);
+      : firstMatch >= 0
+        ? firstMatch
+        : visibleItems.findIndex(({ kind }) => kind === 'search-page');
   const selectedItem = visibleItems[selectedIndex];
-  const target = cursor.id ?? (selectedItem?.kind === 'search-page' ? undefined : selectedItem?.id);
+  const target =
+    cursor.id ??
+    (selectedItem && !isMessageSearchAction(selectedItem) ? selectedItem.id : undefined);
   const index = selectedIndex < 0 ? cursor.index : selectedIndex;
   if (
     pin &&
@@ -546,13 +562,15 @@ export function CommandPalette({
     setTab(nextTab);
     setPreviousSections([]);
     startOver();
+    // The tabs and result commands keep the combobox focused, including after Tab capture.
+    inputRef.current?.focus();
   };
 
   const changeQuery = (next: string) => {
     setPreviousSections(
       pin && recall
         ? displayedSections.flatMap(({ id, title, items, marks }) => {
-            const rows = items.filter(({ kind }) => kind !== 'search-page');
+            const rows = items.filter((item) => !isMessageSearchAction(item));
             return id !== 'related' && rows.length ? [{ id, title, items: rows, marks }] : [];
           })
         : []
@@ -602,6 +620,10 @@ export function CommandPalette({
 
   const handleSelect = (item: ExecutableCommandPaletteItem) => {
     if (bridging) return;
+    if (item.kind === 'more-messages') {
+      chooseTab('messages');
+      return;
+    }
     if (item.kind === 'start-chat') {
       void confirmChat();
       return;
@@ -732,8 +754,6 @@ export function CommandPalette({
     if (tabStep !== 0) {
       event.preventDefault();
       event.stopPropagation?.();
-      // focus-trap handles Tab in the capture phase, so restore input focus afterward.
-      if (plainTab) inputRef.current?.focus();
       chooseTab(getNextCommandPaletteTab(COMMAND_PALETTE_TABS, tab, tabStep));
       return;
     }
@@ -808,10 +828,7 @@ export function CommandPalette({
           tab={tab}
           tabId={tabId}
           panelId={panelId}
-          onChoose={(id) => {
-            chooseTab(id);
-            inputRef.current?.focus();
-          }}
+          onChoose={chooseTab}
         />
       )}
       <SheetScrollArea

@@ -3175,6 +3175,7 @@
       "hint": "Tüm odalarınızdaki mesajlarda aramak için yazın.",
       "encrypted": "Sunucu şifreli odalarda arama yapamaz.",
       "seeAll": "Tüm sonuçları gör",
+      "showMore": "Daha fazla mesaj göster",
       "seeAllDescription": "Mesaj aramayı filtrelerle aç",
       "thread": "Konu"
     },

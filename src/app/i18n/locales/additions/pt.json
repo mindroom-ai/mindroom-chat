@@ -3271,6 +3271,7 @@
       "hint": "Escreva para pesquisar mensagens em todas as suas salas.",
       "encrypted": "O servidor não consegue pesquisar salas encriptadas.",
       "seeAll": "Ver todos os resultados",
+      "showMore": "Mostrar mais mensagens",
       "seeAllDescription": "Abrir a pesquisa de mensagens com filtros",
       "thread": "Tópico"
     },

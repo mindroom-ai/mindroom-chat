@@ -3079,6 +3079,7 @@
       "hint": "輸入內容即可搜尋你所有房間中的訊息。",
       "encrypted": "伺服器無法搜尋加密房間。",
       "seeAll": "查看所有結果",
+      "showMore": "顯示更多訊息",
       "seeAllDescription": "開啟含篩選條件的訊息搜尋",
       "thread": "討論串"
     },
