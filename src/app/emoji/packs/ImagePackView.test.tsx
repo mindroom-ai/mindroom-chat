@@ -54,10 +54,10 @@ function openPack(kind: string, content: PackContent) {
       <ImagePackView address={address} requestClose={() => undefined} />
     </MatrixClientProvider>
   );
-  return { client, sync, send, set };
+  return { client, room, sync, send, set };
 }
 
-const click = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const editBody = (body: string) => {
   click('Edit :cat:');
   fireEvent.change(screen.getByLabelText('Body:'), { target: { value: body } });
@@ -95,6 +95,68 @@ it.each(['room', 'personal'])('retains a %s draft across an addition or deletion
   }
 });
 
+it('retains a personal shortcode edit when its description syncs before Save', async () => {
+  const { sync, set } = openPack('personal', base);
+  const remote = { ...base, images: { cat: { ...cat, body: 'Synced label' } } };
+  click('Edit :cat:');
+  fireEvent.change(screen.getByLabelText('Shortcode:'), { target: { value: 'kitten' } });
+  act(() => sync(remote));
+  click('Save');
+  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+  await act(async () => click('Apply Changes'));
+  expect(set).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
+  expect(screen.getByText(':kitten:')).toBeTruthy();
+  click('Reset');
+  expect(screen.getByText('Synced label')).toBeTruthy();
+  expect(screen.queryByText(':kitten:')).toBeNull();
+});
+
+it('retains a room pack name edit when attribution syncs before Save', async () => {
+  const { sync, send } = openPack('room', base);
+  const remote = { ...base, pack: { ...base.pack, attribution: 'Synced credit' } };
+  click('Edit');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } });
+  act(() => sync(remote));
+  click('Save');
+  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+  await act(async () => click('Apply Changes'));
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
+  expect(screen.getByText('Draft name')).toBeTruthy();
+  click('Reset');
+  expect(screen.getByText('Synced credit')).toBeTruthy();
+  expect(screen.getByText('Animals')).toBeTruthy();
+});
+
+it('keeps an open image form if the image is deleted, then shows the latest pack on Cancel', () => {
+  const { sync } = openPack('personal', base);
+  click('Edit :cat:');
+  fireEvent.change(screen.getByLabelText('Body:'), { target: { value: 'Draft label' } });
+  act(() => sync({ ...base, images: { dog } }));
+  expect(screen.queryByLabelText('Body:')?.getAttribute('value')).toBe('Draft label');
+  click('Cancel');
+  expect(screen.getByText(':dog:')).toBeTruthy();
+  expect(screen.queryByText(':cat:')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+});
+
+it('refreshes the stale warning from a room timeline reset alone', () => {
+  const { room, sync } = openPack('room', base);
+  if (!room) throw new Error('Expected a room');
+  editBody('Draft label');
+  const oldTimeline = room.getLiveTimeline();
+  // Only signal the room timeline reset, not the individual state event.
+  const emit = vi.spyOn(room.currentState, 'emit').mockReturnValue(false);
+  sync(added);
+  emit.mockRestore();
+  expect(screen.queryByRole('alert')).toBeNull();
+  act(() => room.resetLiveTimeline('sync-back', null));
+  expect(room.getLiveTimeline()).not.toBe(oldTimeline);
+  expect(screen.queryByRole('alert')?.textContent ?? '').toMatch(/changed elsewhere.*Reset/);
+  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+});
+
 it('checks the client store even before a sync update renders', async () => {
   const { sync, set } = openPack('personal', base);
   editBody('Draft label');
@@ -109,6 +171,7 @@ it('checks the client store even before a sync update renders', async () => {
 it('applies a removal-only edit to the latest pack', async () => {
   const { sync, set } = openPack('personal', base);
   click('Remove :cat:');
+  click('Edit');
   await act(async () => {
     sync(added);
     click('Apply Changes');
@@ -143,8 +206,11 @@ it('adds a completed upload to the pack that synced while it was uploading', asy
   const { client, sync, set } = openPack('personal', base);
   const file = new File(['image'], 'bird.png', { type: 'image/png' });
   vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([file]);
-  const upload = Promise.withResolvers<{ content_uri: string }>();
-  vi.spyOn(client, 'uploadContent').mockReturnValue(upload.promise);
+  let finishUpload!: (value: { content_uri: string }) => void;
+  const upload = new Promise<{ content_uri: string }>((resolve) => {
+    finishUpload = resolve;
+  });
+  vi.spyOn(client, 'uploadContent').mockReturnValue(upload);
   const bird = { url: 'mxc://example.org/bird', body: 'Bird', info: { w: 32, h: 32 } };
   vi.spyOn(imagePackUpload, 'readImagePackUpload').mockResolvedValue({
     shortcode: 'bird',
@@ -152,7 +218,7 @@ it('adds a completed upload to the pack that synced while it was uploading', asy
   });
   await act(async () => click('Select'));
   act(() => sync(added));
-  await act(async () => upload.resolve({ content_uri: bird.url }));
+  await act(async () => finishUpload({ content_uri: bird.url }));
   await act(async () => click('Apply Changes'));
   expect(set).toHaveBeenCalledWith(AccountDataEvent.PoniesUserEmotes, {
     ...base,

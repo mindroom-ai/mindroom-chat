@@ -1,13 +1,7 @@
-import { CSSProperties, useEffect, useReducer, useRef, useState } from 'react';
+import { CSSProperties, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
-import {
-  ClientEvent,
-  EventTimeline,
-  type MatrixClient,
-  type MatrixEvent,
-  RoomStateEvent,
-} from 'matrix-js-sdk';
+import { EventTimeline, type MatrixClient } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
@@ -35,7 +29,9 @@ import {
 import { PackAvatar, PackMetaEditor } from './PackMetaEditor';
 import { PackImageRow } from './PackImageRow';
 import { PACK_USAGE_OPTIONS, UsageSelector } from './UsageSelector';
+import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { PackMetaReader } from '../custom/ImagePack';
@@ -45,7 +41,6 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { selectFile } from '../../lib/dom';
 import { getAccountData, getStateEvent } from '../../matrix/room';
-import { matchesEnum } from '../../lib/matchesEnum';
 
 /** Where a room pack lives: the room and the state key of its `im.ponies.room_emotes` event. */
 type ImagePackAddress = PackAddress;
@@ -73,48 +68,18 @@ const canEditPack = (mx: MatrixClient, address: ImagePackAddress | undefined): b
   return !!state?.maySendStateEvent(StateEvent.PoniesRoomEmotes, mx.getSafeUserId());
 };
 
-/** Calls `onChange` when the event that holds the pack changes; returns how to stop listening. */
-const watchPack = (
-  client: MatrixClient,
-  address: ImagePackAddress | undefined,
-  onChange: () => void
-): (() => void) | undefined => {
-  if (!address) {
-    const onAccountData = (event: MatrixEvent) => {
-      if (matchesEnum(event.getType(), AccountDataEvent.PoniesUserEmotes)) onChange();
-    };
-    client.on(ClientEvent.AccountData, onAccountData);
-    return () => {
-      client.off(ClientEvent.AccountData, onAccountData);
-    };
-  }
-
-  const state = client.getRoom(address.roomId)?.getLiveTimeline().getState(EventTimeline.FORWARDS);
-  if (!state) return undefined;
-  const onStateEvent = (event: MatrixEvent) => {
-    const isThisPack =
-      matchesEnum(event.getType(), StateEvent.PoniesRoomEmotes) &&
-      event.getStateKey() === address.stateKey;
-    if (isThisPack) onChange();
-  };
-  state.on(RoomStateEvent.Events, onStateEvent);
-  return () => {
-    state.off(RoomStateEvent.Events, onStateEvent);
-  };
-};
-
-/**
- * The pack as the client has it now. It reads again whenever sync brings a new version of the
- * personal pack (account data) or of this room pack (state event), so applied edits and edits
- * from other devices show up.
- */
 const useSavedPack = (mx: MatrixClient, address: ImagePackAddress | undefined) => {
+  const room = address ? (mx.getRoom(address.roomId) ?? undefined) : undefined;
+  // Subscribe to sync, but read from the same SDK store as Apply even on a forced refresh.
+  useAccountData(AccountDataEvent.PoniesUserEmotes);
+  useStateEvents(room, StateEvent.PoniesRoomEmotes);
   const [, refresh] = useReducer((version: number) => version + 1, 0);
-  useEffect(() => watchPack(mx, address, refresh), [mx, address, refresh]);
   return { saved: readPack(mx, address), refresh };
 };
 
 type PackEdit = { base: PackContent; content: PackContent };
+type OpenForms = { image?: string; meta?: boolean };
+type PendingEdits = { draft?: PackEdit; forms?: OpenForms & { base: PackContent } };
 
 // Show the applied result only while the SDK still holds the snapshot it replaced.
 const effectivePack = (saved: PackContent, applied: PackEdit | undefined): PackContent =>
@@ -170,12 +135,10 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const canEdit = canEditPack(client, address);
   const { saved, refresh } = useSavedPack(client, address);
   const alive = useAlive();
-  const [draft, setDraft] = useState<PackEdit>();
+  const [{ draft, forms }, setPending] = useState<PendingEdits>({});
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   // An applied pack shows until sync brings the saved one back, so the view never reverts.
   const [applied, setApplied] = useState<PackEdit>();
-  const [editingImage, setEditingImage] = useState<string>();
-  const [editingMeta, setEditingMeta] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string>();
@@ -183,7 +146,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const appliedRef = useLatestRef(applied);
   const base = effectivePack(saved, applied);
   const stale = draft !== undefined && !packContentEqual(draft.base, base);
-  const current = draft?.content ?? base;
+  const current = draft?.content ?? forms?.base ?? base;
   const images = Object.entries(current.images ?? {});
   const changed = draft !== undefined || removed.size > 0;
   const meta = current.pack ?? {};
@@ -194,17 +157,23 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   // Like the board's rail: the pack's avatar, else its first image.
   const avatarMxc = meta.avatar_url ?? images.find(([, image]) => image.url)?.[1].url;
 
+  // Keep the snapshot that supplied the form fields, even if sync arrives before Save.
+  const setForms = (change: OpenForms) =>
+    setPending((previous) => {
+      const next = { base: previous.draft?.base ?? base, ...previous.forms, ...change };
+      return { ...previous, forms: next.meta || next.image !== undefined ? next : undefined };
+    });
+
   const edit = (change: (pack: PackContent) => PackContent | undefined, from = base) =>
-    setDraft((previous) => {
-      const content = change(previous?.content ?? from);
-      return content ? { base: previous?.base ?? from, content } : previous;
+    setPending((previous) => {
+      const snapshot = previous.draft?.base ?? previous.forms?.base ?? from;
+      const content = change(previous.draft?.content ?? snapshot);
+      return content ? { ...previous, draft: { base: snapshot, content } } : previous;
     });
 
   const reset = () => {
-    setDraft(undefined);
+    setPending({});
     setRemoved(new Set());
-    setEditingImage(undefined);
-    setEditingMeta(false);
   };
 
   const setPackUsage = (option: UsageOption) =>
@@ -352,13 +321,13 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                 {t('sharedUi.imagePackContent.pack')}
               </Text>
               <SequenceCard direction="Column" gap="400" style={CARD_STYLE}>
-                {editingMeta ? (
+                {forms?.meta ? (
                   <PackMetaEditor
                     meta={meta}
-                    onCancel={() => setEditingMeta(false)}
+                    onCancel={() => setForms({ meta: false })}
                     onSave={(changes) => {
                       edit((pack) => changePackMeta(pack, changes));
-                      setEditingMeta(false);
+                      setForms({ meta: false });
                     }}
                   />
                 ) : (
@@ -375,7 +344,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       )}
                     </Box>
                     {canEdit && (
-                      <KitButton type="button" onClick={() => setEditingMeta(true)}>
+                      <KitButton type="button" onClick={() => setForms({ meta: true })}>
                         <Text as="span" size="B300">
                           {t('sharedUi.packMeta.edit')}
                         </Text>
@@ -436,13 +405,13 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                     image={image}
                     canEdit={canEdit}
                     removed={removed.has(shortcode)}
-                    editing={editingImage === shortcode}
+                    editing={forms?.image === shortcode}
                     isTaken={isTaken}
-                    onEdit={() => setEditingImage(shortcode)}
-                    onCancelEdit={() => setEditingImage(undefined)}
+                    onEdit={() => setForms({ image: shortcode })}
+                    onCancelEdit={() => setForms({ image: undefined })}
                     onSave={(changes) => {
                       edit((pack) => changePackImage(pack, shortcode, changes));
-                      setEditingImage(undefined);
+                      setForms({ image: undefined });
                     }}
                     onRemove={() => markRemoved(shortcode, true)}
                     onUndo={() => markRemoved(shortcode, false)}
