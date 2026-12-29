@@ -44,6 +44,9 @@ export type TimelineMessageData = {
   /** Applied model changes: one line at the acknowledgement, the command's row hidden. */
   modelChanges: ModelChangePlan;
   handleOpenReply: MouseEventHandler;
+  /** Exact visible-history targets, including supplemental rows the SDK does not own. */
+  threadEventMap?: ReadonlyMap<string, MatrixEvent>;
+  isScheduledPromptRow?: (event: MatrixEvent) => boolean;
   /** In a fork, the IDs of its parent's messages shown before its own: rows read-only here. */
   forkPrefixEventIds?: ReadonlySet<string>;
 };

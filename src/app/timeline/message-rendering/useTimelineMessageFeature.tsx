@@ -694,16 +694,14 @@ export const useTimelineMessageFeature = ({
   );
 
   const isScheduledPromptRow = useCallback(
-    (event: MatrixEvent, data: TimelineMessageData, rowTimelineSet: EventTimelineSet): boolean => {
+    (event: MatrixEvent, prefix: string | undefined, timelineSet: EventTimelineSet): boolean => {
       void trustVersion;
       const id = event.getId();
       if (!threadId || !id || event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled')
         return false;
-      const prefix = forkPrefixThreadId(event, id, data.forkPrefixEventIds);
       const eventRoom = rowEventRoom(client, room, event, prefix);
       if (!isTrustedMindroomAgent(event.getSender(), userId, eventRoom)) return false;
-      const set = rowEditTimelineSet(eventRoom, prefix, rowTimelineSet);
-      const edited = getEditedEvent(id, event, set);
+      const edited = getEditedEvent(id, event, timelineSet);
       return isScheduledPrompt(
         event,
         prefix ?? threadId,
@@ -910,12 +908,9 @@ export const useTimelineMessageFeature = ({
           : undefined;
       // A disclosure does not show the prompt's text. Keep an explicit human reply's context
       // without echoing the reminder as a quote in the agent's automatic answer.
-      if (replyTargetId) {
-        const target =
-          timelineSet.findEventById?.(replyTargetId) ?? eventRoom.findEventById?.(replyTargetId);
-        if (target && isScheduledPromptRow(target, data, row.timelineSet))
-          replyEventId = replyTargetId;
-      }
+      const target = replyTargetId ? data.threadEventMap?.get(replyTargetId) : undefined;
+      const localTarget = target && data.isScheduledPromptRow?.(target) ? target : undefined;
+      if (localTarget) replyEventId = replyTargetId;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -1112,6 +1107,7 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
+                  localTarget={localTarget}
                   threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
                   data-event-id={replyEventId}
@@ -1252,7 +1248,7 @@ export const useTimelineMessageFeature = ({
         contentProps.eventType === 'm.room.message' &&
         isAgentReply
       ) {
-        const scheduled = isScheduledPrompt(event, rowThreadId, content, sendState.status);
+        const scheduled = data.isScheduledPromptRow?.(event);
         // The writer removes the live hint on settlement; keep the original message mounted.
         if (scheduled || liveDisclosure || event.getOriginalContent()[hint] === true) {
           return (
@@ -1293,7 +1289,6 @@ export const useTimelineMessageFeature = ({
       hideActivity,
       hour24Clock,
       imagePackRooms,
-      isScheduledPromptRow,
       liveExpansionIds,
       liveExpansionRevision,
       matchMessageLink,

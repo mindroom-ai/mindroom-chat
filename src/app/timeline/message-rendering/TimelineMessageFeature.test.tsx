@@ -245,7 +245,17 @@ const mountFeature = async (
   const room = options?.room ?? (makeRoom({ liveEvents: [] }) as unknown as Room);
   const editor = createEditor();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
+  const threadEventMap = threadId
+    ? new Map(rows.map(({ eventId, event }) => [eventId, event]))
+    : undefined;
   const data = {
+    threadEventMap,
+    isScheduledPromptRow: (event: MatrixEvent) =>
+      feature.isScheduledPromptRow(
+        event,
+        undefined,
+        rows[0]?.timelineSet ?? ({} as EventTimelineSet)
+      ),
     threadRecordMap: new Map(),
     handleOpenReply: vi.fn(),
     approvalTimeline: {
@@ -301,7 +311,6 @@ const mountFeature = async (
           renderEvent: feature.renderEvent,
           isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
           isQuietMarkerRow: feature.isQuietMarkerRow,
-          isScheduledPromptRow: feature.isScheduledPromptRow,
           measureElement: () => undefined,
         })
       : rows.map((row) => feature.renderEvent(row, data));
@@ -1999,6 +2008,8 @@ describe('timeline message feature', () => {
 
   it('highlights the closed scheduled row and keeps author headers and reply placement', async () => {
     const { Message } = await import('../../messages/Message');
+    const { timelineFindEntries } = await import('../find/timelineFindEntries');
+    const { buildTimelineFindIndex } = await import('../find/timelineFindIndex');
     const agent = '@mindroom_helper:example.org';
     const schedule = {
       'com.mindroom.source_kind': 'scheduled',
@@ -2029,11 +2040,8 @@ describe('timeline message feature', () => {
       message('$third', agent, schedule),
       message('$human', '@alice:example.org', {}, '$third'),
     ];
-    const timelineSet = {
-      findEventById: (id: string) => events.find((event) => event.getId() === id),
-    } as EventTimelineSet;
-    const { renderer } = await mountFeature(
-      events.map((event, index) => ({ ...rowFor(event, index), timelineSet })),
+    const { renderer, room, data } = await mountFeature(
+      events.map((event, index) => rowFor(event, index)),
       '$thread',
       undefined,
       { tilePlacement: { start: 0 }, focusEventId: '$second' }
@@ -2052,6 +2060,7 @@ describe('timeline message feature', () => {
       .findAllByType(Message)
       .find(({ props }) => props.mEvent === events[4]);
     expect(human?.props.reply?.props.replyEventId).toBe('$third');
+    expect(human?.props.reply?.props.localTarget).toBe(events[3]);
     act(() => {
       second.findByProps({ 'data-message-disclosure-toggle': '' }).props.onClick();
     });
@@ -2061,6 +2070,18 @@ describe('timeline message feature', () => {
     expect(expanded?.props.collapse).toBe(false);
     expect(expanded?.props.highlight).toBe(true);
     expect(second.props['data-message-highlighted']).toBeUndefined();
+
+    const entries = timelineFindEntries({
+      events,
+      isSkipped: () => false,
+      breaksAuthorGroup: data.isScheduledPromptRow,
+      roomFor: room,
+      timelineSetFor: () => undefined,
+      voiceEchoes: new Map(),
+    });
+    expect(buildTimelineFindIndex(entries, 'Alice').map(({ eventId }) => eventId)).toEqual(
+      events.map((event) => event.getId())
+    );
   });
 
   it('keeps a trigger health notice in a full message row rather than a quiet marker', async () => {

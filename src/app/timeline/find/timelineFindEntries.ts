@@ -19,6 +19,7 @@ type Options = {
   events: readonly MatrixEvent[];
   isSkipped: (event: MatrixEvent) => boolean;
   continuesAfterMetadata?: ThreadAuthorContinuation;
+  breaksAuthorGroup?: (event: MatrixEvent) => boolean;
   hasContentAfter?: (event: MatrixEvent) => boolean;
   readHistoricalActivity?: HistoricalActivityReader;
   isQuietMarker?: (event: MatrixEvent) => boolean;
@@ -40,6 +41,7 @@ export function timelineFindEntries({
   events,
   isSkipped,
   continuesAfterMetadata,
+  breaksAuthorGroup,
   hasContentAfter,
   readHistoricalActivity,
   isQuietMarker,
@@ -68,9 +70,9 @@ export function timelineFindEntries({
     isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
     continuesAfterMetadata,
     hasContentAfter,
-    breaksAuthorGroup: readHistoricalActivity
-      ? (event) => readHistoricalActivity(event) !== undefined
-      : undefined,
+    breaksAuthorGroup:
+      breaksAuthorGroup ??
+      (readHistoricalActivity && ((event) => readHistoricalActivity(event) !== undefined)),
     isQuietMarker,
     isFoldBreak: (index) => {
       const event = events[index];

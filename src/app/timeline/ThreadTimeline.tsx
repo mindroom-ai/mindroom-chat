@@ -582,6 +582,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
     [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
+  const { isScheduledPromptRow: readsScheduledPrompt } = feature;
+  const isScheduledPromptRow = useCallback(
+    (event: MatrixEvent) =>
+      readsScheduledPrompt(
+        event,
+        forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds),
+        timelineSetForRow(event)
+      ),
+    [forkPrefixEventIds, readsScheduledPrompt, timelineSetForRow]
+  );
   const getRowContent = useMemo(() => {
     void rowDataRevision;
     void threadEvents; // SDK replacements and timeline resets also rebuild the rows.
@@ -1591,6 +1601,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       continuesAfterMetadata,
       isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
       isQuietMarker: isTurnQuietMarker,
+      breaksAuthorGroup: isScheduledPromptRow,
       roomFor: (event) =>
         rowEventRoom(
           mx,
@@ -1612,6 +1623,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkPrefix.parent,
     forkPrefixEventIds,
     forkStartId,
+    isScheduledPromptRow,
     isTurnQuietMarker,
     isReplyAboveRowHidden,
     membershipRevision,
@@ -1809,6 +1821,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       pluginGroups,
       handleOpenReply,
       forkPrefixEventIds,
+      threadEventMap: threadState.threadEventMap,
+      isScheduledPromptRow,
     }),
     [
       approvalTimeline,
@@ -1823,6 +1837,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       pluginGroups,
       handleOpenReply,
       forkPrefixEventIds,
+      threadState.threadEventMap,
+      isScheduledPromptRow,
     ]
   );
 
