@@ -20,14 +20,9 @@ function yieldProjection() {
     scheduler?: { yield?: () => Promise<void> };
   };
   if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  // WebKit can stop delivering wakeups even on newly created MessagePorts.
   return new Promise<void>((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => {
-      port1.close();
-      port2.close();
-      resolve();
-    };
-    port2.postMessage(null);
+    window.setTimeout(resolve, 0);
   });
 }
 

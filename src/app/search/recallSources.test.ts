@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { MatrixEvent, Room, createClient } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
@@ -92,6 +93,46 @@ it('bounds even unbroken passages and preserves the original range', () => {
     { start: 700, end: 1500 },
     { start: 1400, end: 1600 },
   ]);
+});
+
+it('finishes a sliced projection when MessagePort wakeups are lost', async () => {
+  const { createRecallProjection, projectRecallBatch } = await import('./recallProjection');
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  vi.stubGlobal('scheduler', undefined);
+  vi.stubGlobal(
+    'MessageChannel',
+    class {
+      port1 = { onmessage: null };
+      port2 = { postMessage: () => undefined };
+    }
+  );
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 20));
+  try {
+    const steps: string[] = [];
+    const events = new Map([
+      ['$first', event('$first', 'First message')],
+      ['$second', event('$second', 'Second message')],
+    ]);
+    window.setTimeout(() => steps.push('Foreground'), 0);
+    void projectRecallBatch(
+      createRecallProjection(),
+      room,
+      [...events.keys()],
+      events,
+      new Map(),
+      new Set(),
+      client,
+      async () => new Map(),
+      () => true
+    ).then(({ candidates }) => steps.push(...(candidates ?? []).map(({ text }) => text)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steps).toEqual(['Foreground', 'First message', 'Second message']);
+  } finally {
+    clock.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it('finds an independent reply before the root arrives and only titles readable roots', async () => {
