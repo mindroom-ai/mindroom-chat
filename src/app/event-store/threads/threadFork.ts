@@ -29,6 +29,7 @@ import {
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isThreadEventRemoved, type ThreadSource } from './threadRevision';
+import { getBundledThreadPreviews } from './threadBundledPreviews';
 
 export { parseThreadForkRef, type ThreadForkRef } from '../../matrix/protocol/threadFork';
 
@@ -145,11 +146,8 @@ export const latestForkPoint = (
   )
     return undefined;
   const summary = getThreadSummaryReply(thread);
-  const events = [
-    root,
-    ...(summary ? [summary] : []),
-    ...(thread ? getThreadTimelineEvents(thread) : []),
-  ];
+  const linked = thread ? getThreadTimelineEvents(thread) : [];
+  const events = [root, ...(summary ? [summary] : []), ...linked];
   const eligible = (event: MatrixEvent) => {
     const ref = isThreadSummaryEvent(event) ? undefined : forkTargetFor(event, room.roomId);
     return ref?.threadId === threadId && !ref.roomId && !isThreadEventRemoved(room, ref.eventId)
@@ -215,7 +213,34 @@ export const latestForkPoint = (
   const through = serverThreadReplyBoundary(thread);
   if (!through || (reconcileThreadReplyCount(thread)?.count ?? 0) < replyCount) return undefined;
   const boundary = events.find((candidate) => candidate.getId() === through.eventId);
-  return (boundary ? !couldFollow(boundary) : through.ts < event.getTs()) ? ref : undefined;
+  if (boundary ? !couldFollow(boundary) : through.ts < event.getTs()) return ref;
+
+  // MindRoom can prove a conversational boundary before its latest event when that event is a
+  // title. The wire previews certify linked rows; a detached preview never supplies a fork point.
+  const title = linked.find((candidate) => candidate.getId() === through.eventId);
+  if (
+    wire?.latest_event?.type !== 'm.room.message' ||
+    ref.eventId === threadId ||
+    !linked.includes(event) ||
+    event.status != null ||
+    !inHistory(event) ||
+    !title ||
+    title.status != null ||
+    !inHistory(title) ||
+    title.getTs() !== through.ts ||
+    isUnreadableYet(title) ||
+    title.isRedacted() ||
+    !isThreadSummaryEvent(title)
+  )
+    return undefined;
+  const previews = getBundledThreadPreviews(room, root, { bundle: wire });
+  const matches = (preview: MatrixEvent | undefined, row: MatrixEvent) =>
+    preview &&
+    preview.getId() === row.getId() &&
+    preview.getTs() === row.getTs() &&
+    preview.getSender() === row.getSender() &&
+    preview.getType() === row.getType();
+  return matches(previews.title, title) && matches(previews.reply, event) ? ref : undefined;
 };
 
 export type CrossRoomForkDraftParams = {

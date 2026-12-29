@@ -24,6 +24,7 @@ import {
 import { makeThreadSidebarPreferencesAtom } from './cross-room/threadSidebarPreferences';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { makeSpaceThreadEntry } from './all/allThreads.test.shared';
+import titleLastSummary from '../event-store/threads/fixtures/thread-summary-title-last.json';
 
 // Exercise the real menu's arrow-key behavior rather than the setup's Folds double.
 vi.unmock('../ui/glass/GlassPrimitives');
@@ -147,10 +148,12 @@ const listForkEvidence = (knownTs: number | undefined, type = 'm.room.message') 
     });
   const loaded = reply('$loaded', 2, 'm.room.message');
   const known = reply('$known', knownTs, type);
+  const events = [loaded];
   const thread = {
     id: '$root',
     rootEvent,
-    events: [loaded],
+    events,
+    findEventById: (id: string) => events.find((event) => event.getId() === id),
     replyToEvent: undefined as MatrixEvent | undefined,
     getUnfilteredTimelineSet: () => ({
       getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
@@ -162,8 +165,10 @@ const listForkEvidence = (knownTs: number | undefined, type = 'm.room.message') 
     getThread: () => thread,
   } as unknown as Room;
   Object.assign(thread, { room: testRoom });
-  const withWireTail = (count: number, event: MatrixEvent) => {
-    Object.assign(thread, { serverThreadSummary: { count, latest_event: event.event } });
+  const withWireTail = (count: number, event: MatrixEvent, previews = {}) => {
+    Object.assign(thread, {
+      serverThreadSummary: { count, latest_event: event.event, ...previews },
+    });
   };
   const entry = makeSpaceThreadEntry({ roomId: testRoom.roomId, threadRootId: '$root' });
   const withReply = (event: MatrixEvent) => ({
@@ -776,6 +781,50 @@ describe('ThreadActionsMenu rows', () => {
       }
       const items = renderMenu({ room: testRoom, threadRecord, onOpenThread: vi.fn() });
       expect(!!rowOf(items, 'fork')).toBe(summary === 'summarized' || summary === 'superseded');
+    }
+  );
+
+  it.each(['fork', 'forkToRoom', 'sparse', 'mismatch', 'summary only', 'short count'] as const)(
+    'checks title-last wire proof for %s',
+    (scenario) => {
+      startFork.mockClear();
+      const { testRoom, thread, event, withWireTail } = listForkEvidence(3);
+      const { threadRecord } = makeSpaceThreadEntry({
+        roomId: testRoom.roomId,
+        threadRootId: '$root',
+        replyCount: 5,
+      });
+      const latest = titleLastSummary.unsigned['m.relations']['m.thread'].latest_event;
+      const title = new MatrixEvent({
+        ...latest,
+        room_id: testRoom.roomId,
+        origin_server_ts: 4,
+        content: { ...latest.content, 'm.relates_to': event.getRelation()! },
+      });
+      const advertisedReply = scenario === 'mismatch' ? thread.events[0]! : event;
+      withWireTail(scenario === 'short count' ? 4 : 5, title, {
+        'io.mindroom.title': title.event,
+        ...(scenario !== 'sparse' && { 'io.mindroom.latest_reply': advertisedReply.event }),
+      });
+      thread.events.push(event);
+      thread.replyToEvent = title;
+      if (scenario !== 'summary only') thread.events.push(title);
+      const items = renderMenu({ room: testRoom, threadRecord, onOpenThread: vi.fn() });
+      if (scenario === 'fork' || scenario === 'forkToRoom') {
+        const action = rowOf(items, scenario);
+        expect(action).toBeDefined();
+        act(() => action?.click());
+        if (scenario === 'forkToRoom') {
+          act(() => host.querySelector<HTMLButtonElement>('[data-pick-beta]')!.click());
+        }
+        expect(startFork).toHaveBeenCalledWith(
+          { threadId: '$root', eventId: '$known' },
+          ...(scenario === 'forkToRoom' ? ['!beta:example.org'] : [])
+        );
+      } else {
+        expect(rowOf(items, 'fork')).toBeUndefined();
+        expect(rowOf(items, 'forkToRoom')).toBeUndefined();
+      }
     }
   );
 
