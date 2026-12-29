@@ -174,11 +174,18 @@ it.each([
   { label: 'public /room retry', pathname: canonicalAliasEvent, landing: homeEvent, retry: true },
   { label: 'public /home retry', pathname: aliasEvent, landing: aliasEvent, retry: true },
   {
-    label: 'late invite after retry',
+    label: 'late invite after retry (knock)',
     pathname: canonicalAliasEvent,
     landing: homeEvent,
     retry: true,
-    invite: true,
+    lateInviteRule: JoinRule.Knock,
+  },
+  {
+    label: 'late invite after retry (invite-only)',
+    pathname: canonicalAliasEvent,
+    landing: homeEvent,
+    retry: true,
+    lateInviteRule: JoinRule.Invite,
   },
   {
     label: 'Space threads retry',
@@ -194,7 +201,7 @@ it.each([
     landing,
     label,
     retry,
-    invite,
+    lateInviteRule,
     direct,
     offline,
     space = label === 'Space threads',
@@ -238,7 +245,7 @@ it.each([
       room_id: joinedId,
       name: 'Room',
       room_type: space ? RoomType.Space : undefined,
-      join_rule: invite ? JoinRule.Knock : JoinRule.Public,
+      join_rule: lateInviteRule ?? JoinRule.Public,
       membership: 'leave',
     }));
     const client = {
@@ -357,8 +364,18 @@ it.each([
         expect(getRoomSummary).not.toHaveBeenCalled();
         await act(async () => finishDirectory());
       }
-      if (invite) {
-        await waitForButton(view, 'Request to join');
+      if (lateInviteRule) {
+        if (lateInviteRule === JoinRule.Knock) {
+          await waitForButton(view, 'Request to join');
+        } else {
+          await vi.waitFor(async () => {
+            await act(async () => undefined);
+            expect(
+              view.root.findAll((node) => node.children.includes('Access unavailable'))
+            ).toHaveLength(1);
+          });
+        }
+        expect(findButton(view, 'Join')).toBeUndefined();
         await act(async () => {
           membership = 'invite';
           events.emit(ClientEvent.Room, room);

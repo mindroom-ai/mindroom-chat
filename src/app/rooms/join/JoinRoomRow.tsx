@@ -152,7 +152,7 @@ function RoomRow({
             fill={access.requested ? 'Soft' : 'None'}
             pill={access.requested}
             // Keep focus while waiting for sync to make Open safe.
-            aria-disabled={joining || access.loading || access.requested}
+            aria-disabled={!access.canActivate}
             disabled={access.requested}
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               holdFocus(event);
