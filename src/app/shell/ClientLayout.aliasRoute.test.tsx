@@ -63,6 +63,7 @@ import {
   SPACE_ROOM_PATH,
   SPACE_THREADS_PATH,
 } from '../routes/paths';
+import { defined } from '../../test/utils/defined';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 
 vi.mock('../ui/page/Page', () => ({
@@ -103,16 +104,21 @@ vi.mock('folds', async () => {
   };
 });
 
-const defaultRoom = {
+type RouteRoomFixture = Pick<
+  Room,
+  'roomId' | 'getMyMembership' | 'getCanonicalAlias' | 'getAltAliases' | 'isSpaceRoom'
+>;
+
+const defaultRoom: RouteRoomFixture = {
   roomId: '!room:example.org',
   getMyMembership: () => KnownMembership.Join,
   getCanonicalAlias: () => '#room:example.org',
   getAltAliases: () => [],
   isSpaceRoom: () => false,
-} as unknown as Room;
+};
 
 const mockClientState = vi.hoisted(() => ({
-  rooms: [] as Room[],
+  rooms: [] as RouteRoomFixture[],
   getRoomIdForAlias: vi.fn(),
   getRoomSummary: vi.fn(),
   joinRoom: vi.fn(),
@@ -1016,7 +1022,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         await act(async () => button('Join')?.props.onClick());
         act(() => {
           mockClientState.rooms = [
-            { ...defaultRoom, roomId: first, getCanonicalAlias: () => null } as unknown as Room,
+            { ...defaultRoom, roomId: first, getCanonicalAlias: () => null },
           ];
           store.set(allRoomsAtom, { type: 'PUT', roomId: first });
         });
@@ -1027,9 +1033,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       await act(async () => void navigate('/home/'));
       if (mode === 'known joined') {
         // Synced room state is actionable right away, not yesterday's directory answer.
-        mockClientState.rooms = [
-          { ...defaultRoom, roomId: next, getCanonicalAlias: () => alias },
-        ] as unknown as Room[];
+        mockClientState.rooms = [{ ...defaultRoom, roomId: next, getCanonicalAlias: () => alias }];
         await act(async () => void navigate(path));
         expect(renderer.root.findByProps({ 'data-joined-id': next })).toBeDefined();
         expect(textOf(renderer.root)).not.toContain('First Wharf');
@@ -1141,13 +1145,13 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       '#space:one.example': { room_id: SPACE_ID, servers: ['one.example'] },
       '#room:two.example': { room_id: ROOM_ID, servers: ['two.example'] },
     };
-    const joinedSpace = {
+    const joinedSpace: RouteRoomFixture = {
       roomId: SPACE_ID,
       getMyMembership: () => KnownMembership.Join,
       getCanonicalAlias: () => null,
       getAltAliases: () => [],
       isSpaceRoom: () => true,
-    } as unknown as Room;
+    };
     const answerDirectoryAndSummaries = () => {
       mockClientState.getRoomIdForAlias.mockImplementation(async (alias: string) => {
         const answer = directory[alias];
@@ -1262,7 +1266,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       });
       getRoomIdForAlias
         .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
-        .mockResolvedValueOnce(directory[childAlias])
+        .mockResolvedValueOnce(defined(directory[childAlias], 'child directory answer'))
         .mockReturnValueOnce(retryResponse);
       let location!: Location;
       function Probe() {
@@ -1293,7 +1297,9 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       expect(getActiveSession()?.lastKnownPath).toBe(remembered);
       expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
 
-      await act(async () => finishRetry(directory[parentAlias]));
+      await act(async () =>
+        finishRetry(defined(directory[parentAlias], 'parent directory answer'))
+      );
       await clickJoin(renderer);
       expect(location).toBe(visible);
       expect(getActiveSession()?.lastKnownPath).toBe(remembered);
