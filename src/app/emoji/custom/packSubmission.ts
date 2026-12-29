@@ -78,6 +78,10 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     }
     return { fresh, after, matchesSync, stale: !matchesSync && !equal(syncedBefore, synced) };
   }
+  async function confirm() {
+    // A failed check does not undo an acknowledged write.
+    if (preview) await read().catch(() => undefined);
+  }
   function refresh() {
     if (!listeners.size && !preview) return;
     const synced = event();
@@ -86,7 +90,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
         ? preview.id === synced?.getId()
         : equal(preview.content, contentOf(synced));
       if (exact) preview = undefined;
-      else if (!busy && preview.checked !== synced) void read().catch(() => undefined);
+      else if (!busy && preview.checked !== synced) void confirm();
     }
     publish();
   }
@@ -137,9 +141,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     busy: () => busy,
     waiting: () => !!preview,
     mayEdit,
-    async confirm() {
-      if (preview) await read();
-    },
+    confirm,
     submit,
     refresh,
     close() {

@@ -818,6 +818,32 @@ it('does not offer a no-op Reset when only an accepted write is waiting', async 
   expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
 });
 
+it.each(['room', 'personal'])(
+  'clears %s sync status after a failed confirmation Retry',
+  async (kind) => {
+    const { client, sync, write, expectWrite } = openPack(kind, added);
+    const accepted = {
+      ...added,
+      images: { ...added.images, cat: { ...cat, body: 'First label' } },
+    };
+    editBody('First label');
+    await apply();
+    expectWrite(accepted);
+    const read =
+      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+    read.mockRejectedValueOnce(new Error('Offline'));
+    await act(async () => click('Retry'));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Retry' }).matches(':disabled')).toBe(false);
+    const retryStatus = screen.getByRole('alert').textContent;
+    await act(async () => sync(accepted, '$saved'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(retryStatus).toContain('Waiting for sync');
+    expect(write).toHaveBeenCalledOnce();
+  }
+);
+
 it.each(['Remove', 'Reset'])('honors avatar %s while an upload is pending', async (action) => {
   const original = { ...base, pack: { ...base.pack, avatar_url: 'mxc://example.org/original' } };
   const { client, expectWrite } = openPack('personal', original);
