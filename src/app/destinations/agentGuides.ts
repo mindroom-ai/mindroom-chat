@@ -52,7 +52,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     start: [
       'start-thread',
       'How do I start a new thread?',
-      `If the composer at the bottom of the room says it will start a new thread, write your first message there and send it. In Compact view that opens the new thread right away. Otherwise, choose “${t('mindroomUi.messages.mindroomMessage.replyInThread')}” in the menu of a room message, then write your reply and send it.`,
+      `If the composer at the bottom of the room says it will start a new thread, write your first message there and send it. In Compact view that opens the new thread right away. Otherwise, choose “${t('mindroomUi.messages.mindroomMessage.replyInThread')}” in the menu of a room message without a thread, then write your reply and send it.`,
       ['compose', 'create', 'topic'],
     ],
     reply: [
@@ -88,7 +88,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     filters: [
       'filter-threads',
       'How do I filter or sort threads in a room?',
-      `The filter bar is there in Compact view, and in rooms with agents in the other view too. If it is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. Use “${t('threadFilter.time')}” to narrow by recent activity or “${t('thread.filters.open')}” to choose what to show. In the list layout, click the sort button (“${t('mindroomUi.threads.roomThreadOverview.natural')}” or “${t('mindroomUi.threads.roomThreadOverview.lastReply')}”) to change the order. “${t('home.recent.allThreads')}” in ${t('nav.home')} filters threads from all your rooms.`,
+      `The filter bar is there in Compact view, and in Threads view in rooms with agents; Classic view has none. If it is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. Use “${t('threadFilter.time')}” to narrow by recent activity or “${t('thread.filters.open')}” to choose what to show. In the list layout, click the sort button (“${t('mindroomUi.threads.roomThreadOverview.natural')}” or “${t('mindroomUi.threads.roomThreadOverview.lastReply')}”) to change the order. “${t('home.recent.allThreads')}” in ${t('nav.home')} filters threads across your rooms, except archived ones.`,
       ['narrow', 'recent', 'older'],
     ],
     snooze: [
@@ -397,7 +397,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'connect-service',
       'How do I connect a service such as GitHub or Google to an agent?',
-      `${openConnections}. Under “Agents & tools”, expand the agent and press “Connect” beside the service. Choose “Continue in browser”, sign in, and approve the access. If Chat doesn’t finish by itself, paste the code from the browser into “Return code” there and press “Submit code”; never paste it into a conversation. You see only the services your server offers.`,
+      `${openConnections}. Under “Agents & tools”, choose “By agent” if needed, expand the agent, and press “Connect” or “Reconnect” beside the service. If a review of who can use the account appears, press “Continue”. Then choose “Continue in browser”, sign in, and approve the access. If Chat doesn’t finish by itself, paste the code from the browser into “Return code” there and press “Submit code”; never paste it into a conversation. Some services can only be connected by a credential manager. You see only the services your server offers. To remove a connection you manage, press “Disconnect” beside the service and confirm.`,
       ['link', 'login', 'sign in', 'oauth', 'integration', 'tool', 'outside', 'account'],
       link('connections/agents', 'Agents & tools')
     ),
@@ -422,14 +422,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'add-api-key',
       'How do I add or replace an API key?',
-      `${openConnections}. Under “Agent Keys”, expand the agent. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Use an API key instead” or “Replace key”; paste the key and press “Save”. For a new service, choose “Add service”, pick a preset or fill in the details, enter the key, and press “Save service”. You need permission to manage that agent’s keys. MindRoom adds them to requests the agent’s commands make; they don’t change which model it uses.`,
+      `${openConnections}. Under “Agent Keys”, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead”; paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses.`,
       ['connect', 'credential', 'provider', 'token', 'secret', 'openai'],
       link('connections/keys', 'Agent Keys')
     ),
     guide(
       'connect-external-app',
       'How do I let an external app such as Claude Code use my agents’ tools?',
-      `${openConnections}. If “External apps” is offered, expand an agent under “Tool access” there and tick the tools to share. Then run the command shown for your app in a terminal and sign in, with “/mcp” in Claude Code or “codex mcp login mindroom” in Codex. The tools you tick are available to every app you connect this way.`,
+      `${openConnections}. Open “External apps” if your server offers it. If access isn’t enabled for your account, an administrator has to enable it. Otherwise, expand an agent under “Tool access” and tick the tools to share. Then run the command shown for your app in a terminal and sign in, with “/mcp” in Claude Code or “codex mcp login mindroom” in Codex. The tools you tick are available to every app you connect this way.`,
       ['connect', 'mcp', 'gateway', 'integration'],
       link('connections/apps', 'External apps')
     ),
@@ -457,7 +457,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'give-mac-access',
       'How do I give an agent access to my Mac?',
-      `With a supported Mac and an eligible agent, use “${t('featureUi.desktopAccess.roomHeader.giveAccess')}” in the room header or ${roomMenu}, or “${t('featureUi.desktopAccess.roomHeader.manageAccess')}” if access is already active. In the native app, “/desktop” by itself also opens the dialog when access is available. In the Mac app, choose the agent, then “${t('featureUi.desktopAccess.actions.allowFullAccess')}” to allow everything, or “${t('featureUi.desktopAccess.actions.chooseLimits')}” to set limits and confirm with “${t('featureUi.desktopAccess.limits.save')}”. Screen control and shell approval are set per agent, but the allowed apps, folders, and shell switch are shared by all agents paired with your account. If this agent already has access, choose “${t('featureUi.desktopAccess.actions.editLimits')}” and “${t('featureUi.desktopAccess.limits.saveChanges')}” to change it, or “${t('featureUi.desktopAccess.actions.disconnect')}” to end it. Screen control also needs macOS Accessibility and Screen Recording permission for MindRoom.`,
+      `With a supported Mac and an eligible agent, use “${t('featureUi.desktopAccess.roomHeader.giveAccess')}” in the room header or ${roomMenu}, or “${t('featureUi.desktopAccess.roomHeader.manageAccess')}” if access is already active. In the native app, “/desktop” by itself also opens the dialog when access is available. In the Mac app, choose the agent, then “${t('featureUi.desktopAccess.actions.allowFullAccess')}” to allow everything, or “${t('featureUi.desktopAccess.actions.chooseLimits')}” to set limits and confirm with “${t('featureUi.desktopAccess.limits.save')}”. Screen control and shell approval are set per agent, but the allowed apps, folders, and shell switch are shared by all agents paired with your account. If this agent already has access, choose “${t('featureUi.desktopAccess.actions.editLimits')}” and “${t('featureUi.desktopAccess.limits.saveChanges')}” to change it, or “${t('featureUi.desktopAccess.actions.disconnect')}” (beside this Mac if several computers are listed) to end it. Screen control also needs macOS Accessibility and Screen Recording permission for MindRoom.`,
       ['pair', 'control', 'permissions', 'local computer'],
       link('dialog/desktop-access', t('featureUi.desktopAccess.roomHeader.giveAccess'))
     ),
@@ -480,7 +480,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'change-password',
       'How do I change or reset my password?',
-      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password, choose “${t('sharedUi.passwordResetForm.resetPassword')}”, open the link in the email you get, then return to that page and choose “${t('sharedUi.emailStage.continue')}”. That sets the new password and logs out your other sessions. It only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”. Enter the current password or key, press “${t('sharedUi.deviceVerificationSetup.continue')}”, enter the new password twice, and press “${t('sharedUi.recoveryPassword.change')}”. Then tick “${t('sharedUi.recoveryPassword.savedCheckbox')}” and press “${t('sharedUi.recoveryPassword.done')}”.`,
+      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password twice, choose “${t('sharedUi.passwordResetForm.resetPassword')}”, open the link in the email you get, then return to that page and choose “${t('sharedUi.emailStage.continue')}”. That sets the new password and logs out your other sessions. It only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”. Enter the current password or key, press “${t('sharedUi.deviceVerificationSetup.continue')}”, enter a new recovery password of at least 12 characters, not counting spaces, twice, and press “${t('sharedUi.recoveryPassword.change')}”. Save it somewhere safe, then tick “${t('sharedUi.recoveryPassword.savedCheckbox')}” and press “${t('sharedUi.recoveryPassword.done')}”.`,
       ['forgot', 'login', 'recovery password'],
       link('settings/privacy', t('sharedUi.recoveryPassword.title'), {
         setting: 'recoveryPassword',
@@ -537,7 +537,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'join-room-or-space',
       'How do I join a public space or a room someone sent me?',
-      `On the “${t('nav.rooms')}” tab in ${t('nav.home')}, choose “${t('sharedUi.joinAddressPrompt.joinARoom')}” directly if Home is empty, or from the plus menu by “${t('featureUi.homeNav.outsideSpaces')}” otherwise. Search or paste a Matrix address or link, then press “${t('sharedUi.roomCard.join')}” beside the result. If it says “${t('sharedUi.roomCard.requestToJoin')}”, choose that, add a message if you want, and press “${t('sharedUi.roomAccessControl.sendRequest')}”; an admin has to let you in. To browse public rooms and spaces, choose “${t('sharedUi.joinAddressPrompt.browseExplore')}” there, or “${t('nav.exploreCommunity')}” in the sidebar or “${t('featureUi.homeNav.options')}” (⋮). For an invite, press “${t('activity.actions.join')}” on it in ${t('activity.title')}, or “${t('sharedUi.invites.accept')}” in the list of invites.`,
+      `On the “${t('nav.rooms')}” tab in ${t('nav.home')}, choose “${t('sharedUi.joinAddressPrompt.joinARoom')}” directly if Home is empty, or from the plus menu by “${t('featureUi.homeNav.outsideSpaces')}” otherwise. Search or paste a Matrix address or link, then press “${t('sharedUi.roomCard.join')}” beside the result. If it says “${t('sharedUi.roomCard.requestToJoin')}”, choose that, add a message if you want, and press “${t('sharedUi.roomAccessControl.sendRequest')}”; once it is approved, accept the invite you get. To browse public rooms and spaces, choose “${t('sharedUi.joinAddressPrompt.browseExplore')}” there, or “${t('nav.exploreCommunity')}” in the sidebar or “${t('featureUi.homeNav.options')}” (⋮). For an invite, press “${t('activity.actions.join')}” on it in ${t('activity.title')}, or “${t('sharedUi.invites.accept')}” in the list of invites.`,
       ['room address', 'space invite'],
       link('page/join-room', t('sharedUi.joinAddressPrompt.joinARoom')),
       link('page/explore', t('nav.exploreCommunity')),
