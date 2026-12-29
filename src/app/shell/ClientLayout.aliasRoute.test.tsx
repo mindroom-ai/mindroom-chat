@@ -1246,6 +1246,68 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       queryClient.clear();
     });
 
+    it('remembers the joined child while a failed parent lookup and its Retry own the visit', async () => {
+      signIn();
+      answerDirectoryAndSummaries();
+      const parentAlias = '#space:one.example';
+      const childAlias = '#room:two.example';
+      const search = '?threadId=%24root';
+      const hash = '#trail';
+      const remembered = `/%23space%3Aone.example/!room%3Atwo.example${search}`;
+      const joinedChild = { ...defaultRoom, roomId: ROOM_ID, getCanonicalAlias: () => null };
+      mockClientState.rooms = [joinedChild];
+      let finishRetry!: (answer: { room_id: string; servers: string[] }) => void;
+      const retryResponse = new Promise<{ room_id: string; servers: string[] }>((resolve) => {
+        finishRetry = resolve;
+      });
+      getRoomIdForAlias
+        .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
+        .mockResolvedValueOnce(directory[childAlias])
+        .mockReturnValueOnce(retryResponse);
+      let location!: Location;
+      function Probe() {
+        location = useLocation();
+        return null;
+      }
+      const { renderer, queryClient, store } = await renderWithRoomRoute(
+        `${NESTED_ALIAS_ROUTE}${search}${hash}`,
+        <Probe />
+      );
+      const visible = location;
+      expect(visible).toMatchObject({ pathname: NESTED_ALIAS_ROUTE, search, hash });
+      const retry = await waitForButton(renderer, 'Retry room info');
+      expect(getRoomIdForAlias.mock.calls).toEqual([[parentAlias], [childAlias]]);
+      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
+
+      await act(async () => (retry.props.onClick as () => void)());
+      await act(async () => {
+        const otherSpace = { ...joinedSpace, roomId: '!other:one.example' };
+        mockClientState.rooms = [
+          { ...otherSpace, getCanonicalAlias: () => parentAlias },
+          { ...joinedChild, roomId: '!other:two.example', getCanonicalAlias: () => childAlias },
+          joinedChild,
+        ];
+        store.set(allRoomsAtom, { type: 'PUT', roomId: otherSpace.roomId });
+      });
+      expect(location).toBe(visible);
+      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
+      expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
+
+      await act(async () => finishRetry(directory[parentAlias]));
+      await clickJoin(renderer);
+      expect(location).toBe(visible);
+      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
+      expect(getRoomIdForAlias.mock.calls).toEqual([[parentAlias], [childAlias], [parentAlias]]);
+      expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(SPACE_ID, [
+        'one.example',
+      ]);
+      expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(SPACE_ID, {
+        viaServers: ['one.example'],
+      });
+      act(() => renderer.unmount());
+      queryClient.clear();
+    });
+
     it("turns to the room's own servers when the space is joined while the route stays open", async () => {
       signIn();
       answerDirectoryAndSummaries();

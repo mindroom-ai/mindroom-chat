@@ -134,6 +134,7 @@ export function ClientLayout({
   if (current !== visit || failed !== visit.failed) setVisit({ ...visit, failed });
 
   let lookup = 0;
+  const joinedAliases = new Map<string, string>();
   const aliases = new Map<string, RouteAlias>(
     visit.addresses.map(({ alias, localId }) => {
       const directory = localId ? undefined : results[lookup++];
@@ -144,6 +145,8 @@ export function ClientLayout({
         (directory?.data && 'error' in directory.data && !directory.isFetching
           ? resolveJoinedAlias(mx, alias)
           : undefined);
+      if (failed && roomId && canRenderRoutedRoom(mx.getRoom(roomId), routedRoomIds))
+        joinedAliases.set(alias, roomId);
       return [alias, { roomId, directory }];
     })
   );
@@ -151,23 +154,16 @@ export function ClientLayout({
   // Retrying a failed alias keeps that address until sync can show its room.
   const replaceAlias =
     aliases.size > 0 &&
-    [...aliases.values()].every(
-      ({ roomId }) => roomId && (!failed || canRenderRoutedRoom(mx.getRoom(roomId), routedRoomIds))
-    );
+    (failed
+      ? joinedAliases.size === aliases.size
+      : [...aliases.values()].every(({ roomId }) => roomId));
   const canonical = replaceAlias
     ? canonicalizeSessionPathname(pathname, (alias) => aliases.get(alias)?.roomId)
     : undefined;
-  // Remember the joined parent even while the child keeps its address and Retry in this visit.
-  const parentAlias =
-    failed && !replaceAlias && aliases.size > 1
-      ? routeSegment(pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias)
-      : undefined;
-  const parentId = parentAlias ? aliases.get(parentAlias)?.roomId : undefined;
+  // Remember joined answers independently without replacing a visit that still needs Retry.
   const savedPathname =
-    parentId && canRenderRoutedRoom(mx.getRoom(parentId), routedRoomIds)
-      ? canonicalizeSessionPathname(pathname, (alias) =>
-          alias === parentAlias ? parentId : undefined
-        )
+    joinedAliases.size > 0 && !replaceAlias
+      ? canonicalizeSessionPathname(pathname, (alias) => joinedAliases.get(alias))
       : pathname;
   // A local joined alias does not need to unmount the page through replacement.
   const waitingForAlias = pending || (lookups.length > 0 && !failed && replaceAlias);
