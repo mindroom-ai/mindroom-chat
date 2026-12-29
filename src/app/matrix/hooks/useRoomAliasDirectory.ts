@@ -5,11 +5,15 @@ import { isRoomId } from '../../lib/matrixIds';
 import { boundDirectoryViaServers } from '../directoryViaServers';
 import { useMatrixClient } from './useMatrixClient';
 
-export const lookupRoomAlias = async (mx: MatrixClient, alias: string) => {
+const lookupRoomAlias = async (mx: MatrixClient, alias: string, boundServers: boolean) => {
   try {
     const answer = await mx.getRoomIdForAlias(alias);
     if (!isRoomId(answer.room_id)) throw new Error('The directory did not return a room ID');
-    return { answer: { ...answer, servers: boundDirectoryViaServers(answer.servers) } };
+    return {
+      answer: boundServers
+        ? { ...answer, servers: boundDirectoryViaServers(answer.servers) }
+        : answer,
+    };
   } catch (error) {
     // A failed lookup is a displayable answer; keep it visible while Retry is in flight.
     return { error };
@@ -19,9 +23,14 @@ export const lookupRoomAlias = async (mx: MatrixClient, alias: string) => {
 const directoryKey = (visit: string, alias: string | undefined) =>
   ['room-alias', visit, alias] as const;
 
-export const roomAliasDirectoryQuery = (mx: MatrixClient, visit: string, alias: string) => ({
+export const roomAliasDirectoryQuery = (
+  mx: MatrixClient,
+  visit: string,
+  alias: string,
+  { boundServers = false } = {}
+) => ({
   queryKey: directoryKey(visit, alias),
-  queryFn: () => lookupRoomAlias(mx, alias),
+  queryFn: () => lookupRoomAlias(mx, alias, boundServers),
   staleTime: Infinity,
 });
 

@@ -118,7 +118,9 @@ export function ClientLayout({
   const visit = current.scope === scope && current.sessionId === sessionId ? current : startVisit();
   const lookups = visit.addresses.filter(({ localId }) => !localId);
   const results = useQueries({
-    queries: lookups.map(({ alias }) => roomAliasDirectoryQuery(mx, scope, alias)),
+    queries: lookups.map(({ alias }) =>
+      roomAliasDirectoryQuery(mx, scope, alias, { boundServers: true })
+    ),
     combine: (queries) =>
       queries.map(({ data, isPaused, isFetching, refetch }) => ({
         data,
