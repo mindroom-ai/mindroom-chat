@@ -40,9 +40,12 @@ vi.mock('./tags/useMutateThreadTags', () => ({ useMutateThreadTags: () => state.
 vi.mock('../event-store/threads/useThreadPinning', () => ({
   useThreadPinning: () => state.pinning,
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getSafeUserId: () => '@me:test' }),
-}));
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { createClient } = await import('matrix-js-sdk');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  vi.spyOn(mx, 'getSafeUserId').mockReturnValue('@me:test');
+  return { useMatrixClient: () => mx };
+});
 vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({

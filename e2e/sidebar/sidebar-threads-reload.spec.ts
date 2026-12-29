@@ -237,7 +237,7 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
   test.setTimeout(180_000);
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
   const username = `sidebar_summary_${Date.now().toString(36)}`;
-  const { accessToken } = await registerDisposableUser(username, PASSWORD);
+  const { accessToken, userId } = await registerDisposableUser(username, PASSWORD);
   const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Summary editing' });
   const summary = 'Review the maintenance plan. '.repeat(7).trim();
   const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
@@ -322,7 +322,70 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
     .click();
   const category = page.locator('button[data-category-id="mindroom|recently-opened"]');
   if (!(await page.getByTestId('recently-opened-nav-list').isVisible())) await category.click();
-  await editSummary(row(recent), revised, `${revised} Revised from Recent.`);
+  const recentRow = row(recent);
+  await editSummary(recentRow, revised, `${revised} Revised from Recent.`);
+  const recentMore = recentRow.getByRole('button', {
+    name: 'Thread options',
+    exact: true,
+    includeHidden: true,
+  });
+  await recentMore.press('Enter');
+  const ignore = menu.getByRole('menuitem', { name: 'Not for me', exact: true });
+  await ignore.focus();
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(recentMore).toBeFocused();
+  await recentMore.press('Enter');
+  await expect(menu.getByRole('menuitem', { name: 'Stop ignoring', exact: true })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Edit summary', exact: true }).click();
+  await expect(edit).toBeVisible();
+  // Simulate another tab updating recents while this tab still owns the open dialog.
+  await page.evaluate((key) => {
+    localStorage.removeItem(key);
+    dispatchEvent(new StorageEvent('storage', { key }));
+  }, `recentThreads:${userId}`);
+  await expect(recentRow).toHaveCount(0);
+  await expect(edit).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeHidden();
+  await expect(category).toBeFocused();
+});
+
+test.describe('Live threads with a coarse pointer', () => {
+  test.use({ hasTouch: true });
+
+  test('More does not overlap its quick action neighbour', async ({ page }) => {
+    test.setTimeout(120_000);
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const username = `sidebar_touch_${Date.now().toString(36)}`;
+    const { accessToken } = await registerDisposableUser(username, PASSWORD);
+    const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Touch targets' });
+    const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+      rootBody: 'Review touch targets',
+      replyBody: 'Make the thread appear in Live.',
+    });
+    await signIn(page, username);
+    await page.goto('/home/');
+    await openThreadsCategory(page);
+    const row = page.getByTestId('live-threads-dock').locator(`[data-scroll-anchor$="${rootId}"]`);
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    const more = row.getByRole('button', {
+      name: 'Thread options',
+      exact: true,
+      includeHidden: true,
+    });
+    await row.getByRole('button', { name: /^Open thread:/ }).focus();
+    await expect(more).toBeVisible();
+    expect(
+      await more.evaluate((button) => {
+        const neighbour = button.previousElementSibling!;
+        const { right } = neighbour.getBoundingClientRect();
+        const { left } = button.getBoundingClientRect();
+        const reach = parseFloat(getComputedStyle(button, '::after').insetInlineStart);
+        return matchMedia('(pointer: coarse)').matches && reach >= -(left - right) / 2;
+      })
+    ).toBe(true);
+  });
 });
 
 test('resolving from the Live menu prevents new pins but allows unpinning', async ({ page }) => {

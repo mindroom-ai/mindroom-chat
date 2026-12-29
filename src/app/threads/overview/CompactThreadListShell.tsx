@@ -33,7 +33,7 @@ import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
 import { holdCompactRowOrder, sectionRowKey, step } from './compactShownOrder';
-import { type ThreadActionsMenuState, useThreadActionsMenu } from './CompactThreadActionsMenu';
+import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadActionsMenu';
 import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 import {
   COMPACT_THREAD_SECTION_ORDER,

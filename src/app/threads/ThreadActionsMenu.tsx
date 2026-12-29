@@ -81,6 +81,7 @@ import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 import { useThreadSidebarPinAction } from './useThreadSidebarPinAction';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 export type ThreadActionsMenuProps = ThreadMoveActions & {
   room: Room;
@@ -163,16 +164,13 @@ export function ThreadActionsMenu({
     ignored,
   });
 
-  const onCloseRef = useRef(onClose);
-  useLayoutEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
+  const onCloseRef = useLatestRef(onClose);
   // Deactivate the focus trap before calling the parent's onClose so it can return focus to the trigger.
   const [closing, setClosing] = useState<'close' | 'toggle-ignore'>();
   useEffect(() => {
     if (closing === 'toggle-ignore') toggleIgnore(onCloseRef.current);
     else if (closing === 'close') onCloseRef.current();
-  }, [closing, toggleIgnore]);
+  }, [closing, onCloseRef, toggleIgnore]);
   const closeFromDetail = useCallback(() => setClosing('close'), []);
   const [dialog, setDialog] = useState<OpenDialog | undefined>(initialDialog);
   const [draft, setDraft] = useState(summaryText ?? '');
@@ -194,17 +192,14 @@ export function ThreadActionsMenu({
   const snoozeNow = useSnoozeNow([tags.snoozedUntilTs]);
   const snoozed = isSnoozedAt(tags.snoozedUntilTs, snoozeNow);
   const canSummarize = getThreadSummaryActionError(mx, room, rootId) === undefined;
-  const showTags = tags.canEdit
-    ? rootLoaded || tags.displayTags.length > 0
-    : tags.displayTags.length > 0;
   const tagsEditable = tags.canEdit && rootLoaded;
+  const showTags = tagsEditable || tags.displayTags.length > 0;
   const tagsUpdating = !!mutations.updating;
   const [menuTagEditingRequested, setEditingMenuTags] = useState(false);
   const editingMenuTags = menuTagEditingRequested && tagsEditable;
   if (menuTagEditingRequested && !tagsEditable) setEditingMenuTags(false);
   const tagsInMenu = editingMenuTags || (tagsAtTop && showTags);
-  const editingMenuTagsRef = useRef(false);
-  editingMenuTagsRef.current = editingMenuTags;
+  const editingMenuTagsRef = useLatestRef(editingMenuTags);
   const restoreTagFocus = useRef(false);
   const addTagRef = useRef<HTMLButtonElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
@@ -223,11 +218,9 @@ export function ThreadActionsMenu({
   }, [editingMenuTags]);
   // A tag added or removed at the menu's top is saved whether the menu stays or not.
   const [tagWrite, setTagWrite] = useState(false);
-  // Resolve, Unsnooze and pin keep the menu open on their new label; it closes once their save is
-  // done.
+  // Triage stays in place with its new label; do not dismiss during the write.
   const saving = tagsUpdating || !!pinning.updating;
-  const savingRef = useRef(saving);
-  savingRef.current = (tagsUpdating && !tagWrite) || !!pinning.updating;
+  const savingRef = useLatestRef((tagsUpdating && !tagWrite) || !!pinning.updating);
 
   const openDialog = (next: OpenDialog) => {
     setRequestError(undefined);
@@ -283,9 +276,10 @@ export function ThreadActionsMenu({
   };
 
   const clientConfig = usePluginClientConfig();
+  const confirmed = isConfirmedMatrixEventId(rootId);
   // Keep the contributions selected when this opening mounted.
   const [details] = useState(() =>
-    isConfirmedMatrixEventId(rootId) ? shownThreadDetails(plugins, clientConfig, room, rootId) : []
+    confirmed ? shownThreadDetails(plugins, clientConfig, room, rootId) : []
   );
   const detailsId = useId();
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -308,6 +302,31 @@ export function ThreadActionsMenu({
     }
     return () => mutations.disconnect();
   }, [dialog, details, editingMenuTags]);
+
+  const forkPoint = () => {
+    if (!room.getMyMembership || !isJoinedRoom(room)) return undefined;
+    const point = latestForkPoint(room, rootId);
+    // A list summary can know about a reply the SDK has not loaded yet. Don't fork at the root
+    // (or an older visible reply) just because that is all we currently have.
+    const thread = room.getThread(rootId);
+    const latestKnown = threadRecord?.presentation.replySource?.eventId;
+    if (
+      onOpenThread &&
+      point &&
+      ((latestKnown && point.eventId !== latestKnown && !room.findEventById(latestKnown)) ||
+        (point.eventId === rootId &&
+          (threadRecord?.status.replyCount ?? thread?.length ?? 0) > 0 &&
+          !hasLoadedEveryThreadReply(thread)))
+    )
+      return undefined;
+    return point;
+  };
+
+  const latestPoint = !dialog || dialog === 'forkToRoom' ? forkPoint() : undefined;
+  const forkSourceLost = dialog === 'forkToRoom' && !latestPoint;
+  useEffect(() => {
+    if (forkSourceLost) setDialog(undefined);
+  }, [forkSourceLost]);
 
   const writeTag = (write: () => Promise<void>) => {
     setTagWrite(true);
@@ -482,39 +501,18 @@ export function ThreadActionsMenu({
     );
   }
 
-  const forkPoint = () => {
-    if (!room.getMyMembership || !isJoinedRoom(room)) return undefined;
-    const point = latestForkPoint(room, rootId);
-    // A list summary can know about a reply the SDK has not loaded yet. Don't fork at the root
-    // (or an older visible reply) just because that is all we currently have.
-    const thread = room.getThread(rootId);
-    const latestKnown = threadRecord?.presentation.replySource?.eventId;
-    if (
-      onOpenThread &&
-      point &&
-      ((latestKnown && point.eventId !== latestKnown && !room.findEventById(latestKnown)) ||
-        (point.eventId === rootId &&
-          (threadRecord?.status.replyCount ?? thread?.length ?? 0) > 0 &&
-          !hasLoadedEveryThreadReply(thread)))
-    )
-      return undefined;
-    return point;
-  };
-
-  if (dialog === 'forkToRoom') {
-    if (forkPoint()) {
-      return (
-        <ForkToRoomDialog
-          sourceRoom={room}
-          onSelect={(targetRoomId) => {
-            const latestPoint = forkPoint();
-            if (latestPoint) startFork(latestPoint, targetRoomId);
-            onClose();
-          }}
-          onClose={() => onClose()}
-        />
-      );
-    }
+  if (dialog === 'forkToRoom' && latestPoint) {
+    return (
+      <ForkToRoomDialog
+        sourceRoom={room}
+        onSelect={(targetRoomId) => {
+          const point = forkPoint();
+          if (point) startFork(point, targetRoomId);
+          onClose();
+        }}
+        onClose={closeDialog}
+      />
+    );
   }
 
   if (dialog === 'regenerate' && requested) {
@@ -613,32 +611,33 @@ export function ThreadActionsMenu({
     });
   }
 
-  const latestPoint = forkPoint();
   const canForkHere = () => forksAnswered && canSendMessageInRoom(room, room.myUserId);
   const forkItems: ThreadActionMenuItem[] = [];
-  if (latestPoint && canForkHere()) {
-    forkItems.push({
-      action: 'fork',
-      label: t('threadFork.forkThread'),
-      icon: ForkIcon,
-      onSelect: () => {
-        const point = forkPoint();
-        if (point && canForkHere()) startFork(point);
-        onClose();
-      },
-    });
-  }
   if (latestPoint) {
+    if (canForkHere()) {
+      forkItems.push({
+        action: 'fork',
+        label: t('threadFork.forkThread'),
+        icon: ForkIcon,
+        onSelect: () => {
+          const point = forkPoint();
+          if (point && canForkHere()) startFork(point);
+          onClose();
+        },
+      });
+    }
     forkItems.push({
       action: 'forkToRoom',
       label: t('threadFork.forkToRoom'),
       icon: ForkIcon,
-      onSelect: () => openDialog('forkToRoom'),
+      onSelect: () => {
+        if (forkPoint()) openDialog('forkToRoom');
+      },
     });
   }
 
   if (
-    isConfirmedMatrixEventId(rootId) &&
+    confirmed &&
     canWriteThreadLink(mx, room) &&
     !getThreadRootCandidate(room, rootId)?.isRedacted()
   ) {
@@ -678,9 +677,8 @@ export function ThreadActionsMenu({
     t,
     openItems,
     showTags: showTags && !tagsAtTop,
-    tagsEditable,
     canSummarize,
-    canEditState: tags.canEdit && rootLoaded,
+    canEditState: tagsEditable,
     canPin: pinning.canPin && rootLoaded,
     pinned,
     sidebarPin,
@@ -707,7 +705,7 @@ export function ThreadActionsMenu({
     onPin: () => {
       void pinning.setPinned(rootId, !pinned);
     },
-    onIgnore: isConfirmedMatrixEventId(rootId) ? () => setClosing('toggle-ignore') : undefined,
+    onIgnore: confirmed ? () => setClosing('toggle-ignore') : undefined,
     onCopy: handleCopyLink,
     onToggleToolCalls: () => setToolCallsShown(!toolCallsShown),
   });

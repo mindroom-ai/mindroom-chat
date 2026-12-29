@@ -45,6 +45,7 @@ import { useToggleThreadResolution } from '../../threads/tags/useRoomThreadTags'
 import * as css from './threadNav.css';
 import './threadNavReveal.css';
 import { useThreadRowMenu, type ThreadRowMenuControl } from './ThreadRowMenu';
+import { PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import { CompactTouchNavRows, rowControlsShift } from '../../ui/nav/NavItem.css';
 
 type RowMenuProps = {
@@ -52,13 +53,16 @@ type RowMenuProps = {
   openMenu: ThreadRowMenuControl['open'];
 };
 
-type ThreadNavItemProps = RowMenuProps &
+type ThreadNavRowInput = RowMenuProps &
   Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
     focusDockHeading: () => void;
     selected: boolean;
-    /** Hint-only rows may display a saved root but must not give it to the SDK. */
-    rootFallback?: 'adopt' | 'display' | 'none';
   };
+
+type ThreadNavItemProps = ThreadNavRowInput & {
+  /** Hint-only rows may display a saved root but must not give it to the SDK. */
+  rootFallback?: 'adopt' | 'display' | 'none';
+};
 
 /**
  * What a row of one thread shows and does, in the sidebar and on Home: its room, its card's model,
@@ -148,83 +152,64 @@ export const useThreadEntryRow = (
 /**
  * One thread in the Live threads dock, with hover details and quick Ignore and Resolve actions.
  */
-export const ThreadNavItem = memo(
-  ({
+export const ThreadNavItem = memo(({ rootFallback = 'adopt', ...props }: ThreadNavItemProps) => {
+  const { entry } = props;
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
     entry,
-    section,
-    waitingKind,
-    focusDockHeading,
-    menuExpanded,
-    openMenu,
-    selected,
-    rootFallback = 'adopt',
-  }: ThreadNavItemProps) => {
-    const { t } = useTranslation();
-    const mx = useMatrixClient();
-    const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
-      entry,
-      rootFallback === 'display',
-      { state: preserveHomeRoomsScrollState }
-    );
+    rootFallback === 'display',
+    { state: preserveHomeRoomsScrollState }
+  );
 
-    // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
-    // known only from its replies (an offline start) takes its root from the event cache.
-    useEffect(() => {
-      if (!room) return;
-      if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
-      else if (rootFallback === 'adopt')
-        requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
-    }, [engine, entry.threadRootId, mx, room, rootEvent, rootFallback]);
+  // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
+  // known only from its replies (an offline start) takes its root from the event cache.
+  useEffect(() => {
+    if (!room) return;
+    if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
+    else if (rootFallback === 'adopt')
+      requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
+  }, [engine, entry.threadRootId, mx, room, rootEvent, rootFallback]);
 
-    if (!room) return null;
-    return (
-      <ThreadNavItemRow
-        entry={entry}
-        section={section}
-        waitingKind={waitingKind}
-        room={room}
-        title={viewModel?.displayTitleText ?? entry.summaryText}
-        streaming={viewModel?.isStreaming === true}
-        triggerLabel={viewModel?.triggerLabel}
-        agentNames={
-          viewModel?.participants
-            .filter((participant) => participant.userId !== mx.getUserId())
-            .map((participant) => participant.displayName) ?? []
-        }
-        messageCountLabel={viewModel?.messageCountLabel}
-        activityTitle={viewModel?.lastActivityTitle}
-        relativeTime={relativeTime}
-        shownRef={shownRef}
-        focusDockHeading={focusDockHeading}
-        menuExpanded={menuExpanded}
-        openMenu={openMenu}
-        selected={selected}
-        onOpen={open}
-        t={t}
-      />
-    );
-  }
-);
+  if (!room) return null;
+  return (
+    <ThreadNavItemRow
+      {...props}
+      room={room}
+      title={viewModel?.displayTitleText ?? entry.summaryText}
+      streaming={viewModel?.isStreaming === true}
+      triggerLabel={viewModel?.triggerLabel}
+      agentNames={
+        viewModel?.participants
+          .filter((participant) => participant.userId !== mx.getUserId())
+          .map((participant) => participant.displayName) ?? []
+      }
+      messageCountLabel={viewModel?.messageCountLabel}
+      activityTitle={viewModel?.lastActivityTitle}
+      relativeTime={relativeTime}
+      shownRef={shownRef}
+      onOpen={open}
+      t={t}
+    />
+  );
+});
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-type RowProps = RowMenuProps &
-  Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
-    room: Room;
-    title: string;
-    /** An agent streams a reply in the thread, which its Compact card shows too. */
-    streaming: boolean;
-    triggerLabel?: string;
-    agentNames: string[];
-    messageCountLabel?: string;
-    activityTitle?: string;
-    relativeTime?: string;
-    shownRef: ReturnType<typeof useInitializeShownThread>;
-    focusDockHeading: () => void;
-    selected: boolean;
-    onOpen: () => void;
-    t: TFunction;
-  };
+type RowProps = ThreadNavRowInput & {
+  room: Room;
+  title: string;
+  /** An agent streams a reply in the thread, which its Compact card shows too. */
+  streaming: boolean;
+  triggerLabel?: string;
+  agentNames: string[];
+  messageCountLabel?: string;
+  activityTitle?: string;
+  relativeTime?: string;
+  shownRef: ReturnType<typeof useInitializeShownThread>;
+  onOpen: () => void;
+  t: TFunction;
+};
 
 function ThreadNavItemRow({
   entry,
@@ -258,14 +243,15 @@ function ThreadNavItemRow({
   const StatusIcon = waitingCue?.Icon ?? (working ? IconActivity : IconMessageCircle);
 
   const { rowMenu, more } = useThreadRowMenu(
-    {
+    () => ({
       room,
       rootId: entry.threadRootId,
       threadRecord: entry.threadRecord,
       summaryText: getThreadPrimarySummaryText(entry.threadRecord.presentation),
       onOpenThread: onOpen,
-    },
-    { expanded: menuExpanded, open: openMenu }
+    }),
+    { expanded: menuExpanded, open: openMenu },
+    confirmed || canResolve
   );
 
   const details = (
@@ -394,6 +380,7 @@ function ThreadNavItemRow({
                 size="300"
                 radii="300"
                 variant="Background"
+                className={PairedTouchTarget}
                 aria-label={t('threadActions.ignore')}
                 onClick={({ currentTarget, detail }) =>
                   toggleIgnore((nextIgnored) => {
@@ -415,6 +402,7 @@ function ThreadNavItemRow({
                 size="300"
                 radii="300"
                 variant="Background"
+                className={PairedTouchTarget}
                 aria-label={t('thread.resolve')}
                 disabled={updating}
                 onClick={() => void setResolved(entry.threadRootId, true)}

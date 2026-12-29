@@ -92,7 +92,11 @@ vi.mock('./summary/threadSummaryActions', () => ({
   saveThreadSummary: vi.fn(),
   SUMMARY_MAX_LENGTH: 300,
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { createClient } = await import('matrix-js-sdk');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  return { useMatrixClient: () => mx };
+});
 vi.mock('../matrix/session/useSessionStore', async (original) => ({
   ...(await original<typeof import('../matrix/session/useSessionStore')>()),
   useActiveSession: () => ({ sessionId: 'me-session' }),
@@ -549,6 +553,36 @@ describe('ThreadActionsMenu rows', () => {
       '!beta:example.org'
     );
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer either fork when the supplied record knows about unloaded replies', () => {
+    const { threadRecord } = makeSpaceThreadEntry({
+      roomId: room.roomId,
+      threadRootId: '$root',
+      replyCount: 3,
+    });
+    const items = renderMenu({ threadRecord, onOpenThread: vi.fn() });
+    expect(rowOf(items, 'fork')).toBeUndefined();
+    expect(rowOf(items, 'forkToRoom')).toBeUndefined();
+  });
+
+  it('does not resurrect the room picker when the fork source becomes usable again', () => {
+    const lookup = vi.spyOn(room, 'findEventById');
+    onTestFinished(() => lookup.mockRestore());
+    const props = { onOpenThread: vi.fn() };
+    const picker = () => host.querySelector('[data-testid="fork-to-room-dialog"]');
+    const initialItems = renderMenu(props);
+    act(() => rowOf(initialItems, 'forkToRoom')?.click());
+    expect(picker()).not.toBeNull();
+
+    lookup.mockReturnValue(undefined);
+    expect(rowOf(renderMenu(props), 'forkToRoom')).toBeUndefined();
+    expect(picker()).toBeNull();
+
+    lookup.mockReturnValue(rootEvent);
+    const items = renderMenu(props);
+    expect(picker()).toBeNull();
+    expect(rowOf(items, 'forkToRoom')).toBeDefined();
   });
 
   it('opens at least 220px wide when space allows and uses the shared menu corners', () => {

@@ -1,42 +1,44 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { createClient, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ThreadStatusSnapshot } from '../../event-store/threads/types';
-import { allRoomsAtom } from '../../matrix/state/roomList';
-import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
+import type { ThreadStatusSnapshot } from '../event-store/threads/types';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { makeSpaceThreadEntry } from './all/allThreads.test.shared';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
-} from '../cross-room/crossRoomThreadIndex';
-import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
-import { useThreadSidebarPinAction } from '../useThreadSidebarPinAction';
+} from './cross-room/crossRoomThreadIndex';
+import { makeThreadSidebarPreferencesAtom } from './cross-room/threadSidebarPreferences';
+import { useThreadSidebarPinAction } from './useThreadSidebarPinAction';
 
-const runtime = vi.hoisted(() => ({ trigger: false, waiting: false }));
-vi.mock('../../triggers/useRoomTriggers', () => ({
-  useRoomTriggers: (room: Room) => ({
-    triggers: runtime.trigger
-      ? [
-          {
-            enabled: true,
-            targetRoomId: room.roomId,
-            targetThreadId: '$root',
-            relation: 'target',
-            threadMode: 'thread',
-            expiresAt: null,
-          },
-        ]
-      : [],
-  }),
-}));
-vi.mock('../cross-room/useWaitingSignals', () => ({
-  useWaitingThreadIds: (_room: Room, _mx: unknown, _user: string, candidates: readonly string[]) =>
-    new Set(runtime.waiting ? candidates : []),
+const runtime = vi.hoisted(() => ({ trigger: false, watching: vi.fn() }));
+vi.mock('../triggers/useRoomTriggers', () => ({
+  useRoomTriggers: (room: Room, watch: boolean) => {
+    runtime.watching(watch);
+    return {
+      triggers:
+        watch && runtime.trigger
+          ? [
+              {
+                enabled: true,
+                targetRoomId: room.roomId,
+                targetThreadId: '$root',
+                relation: 'target',
+                threadMode: 'thread',
+                expiresAt: null,
+              },
+            ]
+          : [],
+    };
+  },
 }));
 
 afterEach(() => {
   cleanup();
+  runtime.watching.mockClear();
   localStorage.clear();
 });
 
@@ -50,12 +52,20 @@ it.each<{
   snoozedUntilTs?: number;
   ignored?: boolean;
   pinned?: boolean;
+  ignoresSender?: boolean;
   expected: string;
 }>([
   { label: 'a standalone post', indexed: false, expected: 'none' },
   { label: 'a newly resolved thread', isResolved: true, expected: 'none' },
   { label: 'a newly reopened thread', status: { isResolved: true }, expected: 'pin' },
   { label: 'a resolved thread with an old pin', isResolved: true, pinned: true, expected: 'unpin' },
+  { label: 'a thread from an ignored sender', ignoresSender: true, expected: 'none' },
+  {
+    label: 'an old pin from an ignored sender',
+    ignoresSender: true,
+    pinned: true,
+    expected: 'unpin',
+  },
   { label: 'an ignored thread', ignored: true, expected: 'none' },
   { label: 'an ignored thread with an old pin', ignored: true, pinned: true, expected: 'unpin' },
   {
@@ -77,7 +87,8 @@ it.each<{
     expected: 'unpin',
   },
   {
-    label: 'a thread waiting for approval',
+    label: 'a thread waiting on a question after optimistic reopen',
+    status: { isResolved: true },
     trigger: true,
     waiting: true,
     expected: 'pin',
@@ -95,10 +106,10 @@ it.each<{
     snoozedUntilTs,
     ignored = false,
     pinned,
+    ignoresSender,
     expected,
   }) => {
     runtime.trigger = trigger;
-    runtime.waiting = waiting;
     const userId = '@me:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room('!work:example.org', mx, userId);
@@ -107,6 +118,45 @@ it.each<{
       threadRootId: '$root',
       replyCount: 0,
     });
+    if (waiting) {
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const message = {
+        room_id: room.roomId,
+        type: 'm.room.message',
+        origin_server_ts: Date.now(),
+      };
+      const root = new MatrixEvent({
+        ...message,
+        event_id: entry.threadRootId,
+        sender: userId,
+        content: { msgtype: 'm.text', body: 'Plan' },
+      });
+      const question = new MatrixEvent({
+        ...message,
+        event_id: '$question',
+        sender: '@mindroom_helper:example.org',
+        content: {
+          msgtype: 'm.text',
+          body: 'Continue?',
+          'm.relates_to': { rel_type: 'm.thread', event_id: entry.threadRootId },
+          'io.mindroom.interactive': {
+            creator_agent: 'helper',
+            question_text: 'Continue?',
+            options: { yes: 'Continue' },
+            source_event_id: entry.threadRootId,
+          },
+        },
+      });
+      room.createThread(entry.threadRootId, root, [question], false);
+    }
+    if (ignoresSender) {
+      mx.store.storeAccountDataEvents([
+        new MatrixEvent({
+          type: 'm.ignored_user_list',
+          content: { ignored_users: { [entry.rootSenderId!]: {} } },
+        }),
+      ]);
+    }
     const store = createStore();
     const index = emptyCrossRoomThreadIndexSnapshot();
     if (indexed)
@@ -131,7 +181,16 @@ it.each<{
           snoozedUntilTs,
           ignored,
         }),
-      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> }
+      {
+        wrapper: ({ children }) => (
+          <MatrixClientProvider value={mx}>
+            <Provider store={store}>{children}</Provider>
+          </MatrixClientProvider>
+        ),
+      }
+    );
+    expect(runtime.watching).toHaveBeenLastCalledWith(
+      indexed && !pinned && !isResolved && !ignored && !ignoresSender
     );
     const action = result.current;
     expect(action ? (action.pinned ? 'unpin' : 'pin') : 'none').toBe(expected);

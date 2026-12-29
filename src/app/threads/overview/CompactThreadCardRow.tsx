@@ -28,7 +28,7 @@ import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { useInitializeShownThread } from '../useInitializeShownThread';
 import { CompactCardSwipe } from './CompactCardSwipe';
 import * as css from './CompactRoomView.css';
-import type { ThreadActionsMenuState } from './CompactThreadActionsMenu';
+import type { ThreadActionsMenuState } from './useThreadActionsMenu';
 import { CompactThreadCard } from './CompactThreadCard';
 import { CompactCardActions, focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 import { navigationIn } from './compactCardKeys';

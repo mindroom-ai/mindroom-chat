@@ -159,7 +159,7 @@ export function ThreadNavCategory({
     () => headingRef.current?.focus({ preventScroll: true }),
     []
   );
-  const { opening, open, menu } = useThreadRowMenuOwner(spaceId ?? '', focusDockHeading);
+  const { opening, open, menu } = useThreadRowMenuOwner(spaceId ?? '', focusDockHeading, true);
   const activeKey =
     opening && getCrossRoomThreadIndexKey(opening.thread.room.roomId, opening.thread.rootId);
   const selected =

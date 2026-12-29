@@ -1,6 +1,7 @@
 import { memo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Text } from 'folds';
+import { useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -15,7 +16,11 @@ import { useInitializeShownThread } from '../../threads/useInitializeShownThread
 import * as css from './threadNav.css';
 import classNames from 'classnames';
 import { rowControlsShift } from '../../ui/nav/NavItem.css';
-import { useThreadRowMenu, useThreadRowMenuOwner } from './ThreadRowMenu';
+import { useThreadRowMenu, type ThreadRowMenuControl } from './ThreadRowMenu';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from '../../threads/cross-room/crossRoomThreadIndex';
 import './threadNavReveal.css';
 
 type RecentThreadEntryProps = {
@@ -23,13 +28,19 @@ type RecentThreadEntryProps = {
   threadId: string;
   openedAt: number;
   summaryText?: string;
+  openMenu: ThreadRowMenuControl['open'];
+  activeMenuKey?: string;
 };
 
 export const RecentThreadEntry = memo(
-  ({ room, threadId, openedAt, summaryText }: RecentThreadEntryProps) => {
+  ({ room, threadId, openedAt, summaryText, openMenu, activeMenuKey }: RecentThreadEntryProps) => {
     const { t } = useTranslation();
     const viewModel = useRecentThreadViewModel(room, threadId, openedAt, summaryText);
-    const shownRef = useInitializeShownThread(room.roomId, viewModel.id.threadRootId);
+    const { threadRootId: rootId } = viewModel.id;
+    const shownRef = useInitializeShownThread(room.roomId, rootId);
+    const store = useStore();
+    const key = getCrossRoomThreadIndexKey(room.roomId, rootId);
+    const expanded = activeMenuKey === key;
     const relativeTime = useRelativeTime(openedAt);
     const { navigateRoom, navigateRoomThreadDirect } = useRoomNavigate();
     const { viewMode } = useRoomViewMode(room.roomId);
@@ -44,37 +55,30 @@ export const RecentThreadEntry = memo(
     useEffect(() => {
       if (!viewModel.shouldRekey) return;
 
-      rekeyRecentThread(room.roomId, viewModel.storedThreadId, viewModel.id.threadRootId);
-    }, [room.roomId, viewModel.id.threadRootId, viewModel.shouldRekey, viewModel.storedThreadId]);
+      rekeyRecentThread(room.roomId, viewModel.storedThreadId, rootId);
+    }, [room.roomId, rootId, viewModel.shouldRekey, viewModel.storedThreadId]);
 
     useEffect(() => {
       if (!viewModel.persistableSummaryText) return;
       if (viewModel.persistableSummaryText === summaryText) return;
 
-      updateRecentThreadSummary(
-        room.roomId,
-        viewModel.id.threadRootId,
-        viewModel.persistableSummaryText
-      );
-    }, [room.roomId, summaryText, viewModel.id.threadRootId, viewModel.persistableSummaryText]);
+      updateRecentThreadSummary(room.roomId, rootId, viewModel.persistableSummaryText);
+    }, [room.roomId, summaryText, rootId, viewModel.persistableSummaryText]);
 
     const open = () => {
-      if (viewMode === 'classic') navigateRoom(room.roomId, viewModel.id.threadRootId);
-      else navigateRoomThreadDirect(room.roomId, viewModel.id.threadRootId);
+      if (viewMode === 'classic') navigateRoom(room.roomId, rootId);
+      else navigateRoomThreadDirect(room.roomId, rootId);
     };
-    const {
-      menu,
-      opening,
-      open: openMenu,
-    } = useThreadRowMenuOwner(`${room.roomId}:${viewModel.id.threadRootId}`);
     const { rowMenu, more } = useThreadRowMenu(
-      {
+      () => ({
         room,
-        rootId: viewModel.id.threadRootId,
-        summaryText: viewModel.primarySummaryText,
+        rootId,
+        threadRecord:
+          store.get(crossRoomThreadIndexAtom).entries.get(key)?.threadRecord ?? viewModel.record,
+        summaryText: viewModel.record.presentation.primarySummaryText,
         onOpenThread: open,
-      },
-      { expanded: !!opening, open: openMenu }
+      }),
+      { expanded, open: openMenu }
     );
 
     return (
@@ -118,11 +122,10 @@ export const RecentThreadEntry = memo(
           as="span"
           alignItems="Center"
           className={classNames(css.EntryActions, rowControlsShift)}
-          data-shown={!!opening || undefined}
+          data-shown={expanded || undefined}
         >
           {more}
         </Box>
-        {menu}
       </NavItem>
     );
   }

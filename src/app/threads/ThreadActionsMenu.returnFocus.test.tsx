@@ -34,7 +34,11 @@ vi.mock('./summary/threadSummaryActions', () => ({
   saveThreadSummary: vi.fn(),
   SUMMARY_MAX_LENGTH: 300,
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { createClient } = await import('matrix-js-sdk');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  return { useMatrixClient: () => mx };
+});
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),

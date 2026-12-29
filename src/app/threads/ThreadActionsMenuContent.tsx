@@ -43,7 +43,6 @@ export type ThreadActionMenuGroupsOptions = {
   /** Card-only open actions (Open thread, Open beside). */
   openItems?: readonly ThreadActionMenuItem[];
   showTags: boolean;
-  tagsEditable?: boolean;
   canSummarize: boolean;
   includeRegenerate?: boolean;
   canEditState: boolean;
@@ -54,7 +53,7 @@ export type ThreadActionMenuGroupsOptions = {
   isResolved: boolean;
   snoozed: boolean;
   resolveShortcut?: ShortcutId;
-  /** Open-thread fork actions (Fork thread, Fork to room). */
+  /** Source-specific fork and sharing actions. */
   forkItems?: readonly ThreadActionMenuItem[];
   /** When defined, adds the Show Tool Calls switch under View. */
   showToolCalls?: boolean;
@@ -82,7 +81,6 @@ export function buildThreadActionMenuGroups({
   t,
   openItems = [],
   showTags,
-  tagsEditable = true,
   canSummarize,
   includeRegenerate = true,
   canEditState,
@@ -151,7 +149,6 @@ export function buildThreadActionMenuGroups({
   if (onIgnore) {
     triageItems.push({
       action: 'ignore',
-      mutates: false,
       label: t(ignored ? 'threadActions.unignore' : 'threadActions.ignore'),
       icon: ignored ? Icons.Eye : Icons.EyeBlind,
       onSelect: onIgnore,
@@ -162,7 +159,7 @@ export function buildThreadActionMenuGroups({
   if (showTags) {
     detailsItems.push({
       action: 'tags',
-      label: tagsEditable ? t('threadActions.tags') : t('thread.stats.tags'),
+      label: canEditState ? t('threadActions.tags') : t('thread.stats.tags'),
       icon: Icons.Bookmark,
       onSelect: onTags ?? noop,
     });

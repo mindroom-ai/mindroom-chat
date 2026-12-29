@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { LazyThreadActionsMenu } from '../../threads/LazyThreadActionsMenu';
 import type { ThreadActionsMenuProps } from '../../threads/ThreadActionsMenu';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { LoneTouchTarget } from '../../ui/styles/TouchTarget.css';
+import { LoneTouchTarget, PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import { useObjectMenuState, type ObjectMenuOpening } from '../../ui/useObjectMenuState';
 import { useObjectMenuTrigger } from '../../ui/useObjectMenuTrigger';
 
@@ -17,8 +17,12 @@ export type ThreadRowMenuControl = {
   open: (opening: ThreadRowOpening) => void;
 };
 
-/** The Live dock keeps this owner above its changing list, including during optimistic writes. */
-export function useThreadRowMenuOwner(scope: string, fallbackFocus?: () => void) {
+/** Keep the opening above list changes, including during optimistic writes. */
+export function useThreadRowMenuOwner(
+  scope: string,
+  fallbackFocus: () => void,
+  hidesIgnored: boolean
+) {
   const { opening, open, close } = useObjectMenuState<ThreadRowOpening>(scope, fallbackFocus);
   return {
     opening,
@@ -33,31 +37,38 @@ export function useThreadRowMenuOwner(scope: string, fallbackFocus?: () => void)
         onOpenThread={() => {
           if (close(opening)) opening.thread.onOpenThread?.();
         }}
-        onClose={(ignored) => close(opening, true, ignored)}
+        onClose={(ignored) => close(opening, true, hidesIgnored && ignored)}
       />
     ),
   };
 }
 
 export function useThreadRowMenu(
-  thread: ThreadRowTarget,
-  { expanded, open }: ThreadRowMenuControl
+  getThread: () => ThreadRowTarget,
+  { expanded, open }: ThreadRowMenuControl,
+  paired = false
 ) {
   const { t } = useTranslation();
-  const rowMenu = useObjectMenuTrigger((anchor, trigger) => open({ anchor, trigger, thread }));
+  const rowMenu = useObjectMenuTrigger((anchor, trigger) =>
+    open({ anchor, trigger, thread: getThread() })
+  );
   const more = (
     <IconButton
       type="button"
       variant="Background"
       size="300"
       radii="300"
-      className={LoneTouchTarget}
+      className={paired ? PairedTouchTarget : LoneTouchTarget}
       aria-label={t('threadActions.more')}
       {...rowMenu}
       aria-haspopup="menu"
       aria-expanded={expanded}
       onClick={({ currentTarget }) =>
-        open({ anchor: currentTarget.getBoundingClientRect(), trigger: currentTarget, thread })
+        open({
+          anchor: currentTarget.getBoundingClientRect(),
+          trigger: currentTarget,
+          thread: getThread(),
+        })
       }
     >
       <Icon size="100" src={Icons.HorizontalDots} />

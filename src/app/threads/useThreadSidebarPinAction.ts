@@ -3,13 +3,14 @@ import { useAtom, useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import {
   classifyThreadWorkflow,
-  isRestingLater,
   type ThreadWorkflowStatus,
 } from '../event-store/threads/threadWorkflow';
+import { activeThreadTriggerExpiryTimes } from '../event-store/threads/threadTriggerIndex';
 import {
-  activeThreadTriggerExpiryTimes,
-  getActiveThreadTriggers,
-} from '../event-store/threads/threadTriggerIndex';
+  overlayCrossRoomEntryWorkflow,
+  overlayCrossRoomTriggers,
+} from '../event-store/threads/threadWorkflowOverlay';
+import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
 import { mDirectAtom } from '../matrix/state/mDirectList';
@@ -19,9 +20,15 @@ import {
   getCrossRoomThreadIndexKey,
 } from './cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from './cross-room/threadSidebarPreferences';
-import { useWaitingThreadIds } from './cross-room/useWaitingSignals';
+import { getThreadSignalsReader } from './cross-room/threadSignalsReader';
+import { useRoomSignalsVersion } from './cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from './cross-room/useWorkflowDeadline';
 import { useSnoozeNow } from './tags/useSnoozeNow';
-import { isLiveThreadBucket, isLiveThreadRoom } from './page/liveThreadWorkflow';
+import {
+  isLiveThreadBucket,
+  isLiveThreadCandidate,
+  isLiveThreadRoom,
+} from './page/liveThreadWorkflow';
 
 type EffectiveTriage = Pick<ThreadWorkflowStatus, 'isResolved' | 'snoozedUntilTs'> & {
   ignored: boolean;
@@ -41,33 +48,56 @@ export function useThreadSidebarPinAction(
   const navigationRoomIds = useAtomValue(navigationRoomsAtom);
   const indexed = useAtomValue(crossRoomThreadIndexAtom).entries.get(threadKey);
   const pinned = pinnedThreadKeys.includes(threadKey);
-  const { triggers } = useRoomTriggers(room);
-  const wakeNow = useSnoozeNow([
-    snoozedUntilTs,
-    ...activeThreadTriggerExpiryTimes(triggers, room.roomId, rootId),
-  ]);
+  const ignoredUsers = useIgnoredUsers();
+  const ignoredUserIds = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
+  // Menu triage may have changed before the cross-room index has caught up.
+  const effective = !pinned &&
+    indexed && {
+      ...indexed,
+      isResolved,
+      snoozedUntilTs,
+      threadRecord: {
+        ...indexed.threadRecord,
+        status: { ...indexed.threadRecord.status, isResolved, snoozedUntilTs },
+      },
+    };
+  const eligible =
+    !!effective &&
+    isLiveThreadCandidate(
+      effective,
+      navigationRoomIds.includes(room.roomId) && isLiveThreadRoom(room, directRoomIds),
+      ignoredUserIds,
+      () => ignored
+    );
+  const { triggers } = useRoomTriggers(room, eligible);
+  const wakeNow = useSnoozeNow(
+    eligible
+      ? [snoozedUntilTs, ...activeThreadTriggerExpiryTimes(triggers, room.roomId, rootId)]
+      : []
+  );
   const now = Math.max(Date.now(), wakeNow);
-  // Use the same underlying indexed workflow as Live, with current menu tags and room triggers.
-  const status = indexed && {
-    ...indexed.threadRecord.status,
-    isResolved,
-    snoozedUntilTs,
-    activeTriggerCount: getActiveThreadTriggers(triggers, room.roomId, rootId, now).length,
-    hasWaitingSignal: undefined,
-  };
-  const needsSignals = !!status && isRestingLater(status, now);
-  const candidates = useMemo(() => (needsSignals ? [rootId] : []), [needsSignals, rootId]);
-  const waiting = useWaitingThreadIds(room, room.client, room.myUserId, candidates);
-  // Pinning revives Quiet, and an old pin remains removable even when the thread leaves Live.
+  const [projected] =
+    eligible && effective
+      ? overlayCrossRoomTriggers([effective], new Map([[room.roomId, triggers]]), now)
+      : [];
+  let watchesWaiting = false;
+  const projection =
+    projected &&
+    overlayCrossRoomEntryWorkflow(projected, {
+      now,
+      readSignals: (entry) => {
+        watchesWaiting = true;
+        return getThreadSignalsReader(room.client).read(room, entry, room.myUserId, now);
+      },
+    });
+  const roomIds = useMemo(() => [room.roomId], [room.roomId]);
+  const { refresh } = useRoomSignalsVersion(room.client, roomIds, { enabled: watchesWaiting });
+  useWorkflowDeadline(refresh, projection?.waitsUntil);
+  // A new pin revives Quiet. An existing pin stays removable even without Live eligibility.
   const offerPin =
     pinned ||
-    (!ignored &&
-      status &&
-      navigationRoomIds.includes(room.roomId) &&
-      isLiveThreadRoom(room, directRoomIds) &&
-      isLiveThreadBucket(
-        classifyThreadWorkflow({ ...status, hasWaitingSignal: waiting.has(rootId) }, now)
-      ));
+    (projection &&
+      isLiveThreadBucket(classifyThreadWorkflow(projection.entry.threadRecord.status, now)));
   return offerPin
     ? { pinned, onToggle: () => updateSidebar({ type: 'TOGGLE_PIN', threadKey }) }
     : undefined;

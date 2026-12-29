@@ -16,6 +16,7 @@ import {
 import { getThreadPrimarySummaryText } from './threadPresentation';
 import { clearThreadSummarySharedState, useThreadSummaryStateMap } from './threadSummaryState';
 import { buildThreadRecord } from './threadRecord';
+import { getThreadRootCandidate } from './threadUtils';
 import type { RecentThreadViewModel, ThreadRecord } from './types';
 
 type BuildRecentThreadViewModelFromRecordOptions = {
@@ -76,7 +77,7 @@ export const buildRecentThreadViewModelFromRecord = ({
     // On screen, direction controls show as code points; the text kept stays exact.
     roomName: revealDirectionControls(roomName),
     summaryText: revealDirectionControls(summaryText),
-    primarySummaryText: getThreadPrimarySummaryText(record.presentation),
+    record,
     persistableSummaryText,
     shouldRekey: storedThreadId !== record.threadRootId,
   };
@@ -92,45 +93,31 @@ type RoomSummarySubscription = {
 const roomSummarySubscriptions = new Map<Room, RoomSummarySubscription>();
 
 const subscribeToRoomThreadSummaryEvents = (room: Room, listener: RoomSummaryListener) => {
-  const currentSubscription = roomSummarySubscriptions.get(room);
-  if (currentSubscription) {
-    currentSubscription.listeners.add(listener);
-    return () => {
-      currentSubscription.listeners.delete(listener);
-      if (currentSubscription.listeners.size > 0) return;
-
-      currentSubscription.dispose();
-      roomSummarySubscriptions.delete(room);
+  let subscription = roomSummarySubscriptions.get(room);
+  if (!subscription) {
+    const listeners = new Set<RoomSummaryListener>();
+    const notifyListeners = () => listeners.forEach((notify) => notify());
+    const events = [
+      ThreadEvent.New,
+      ThreadEvent.Update,
+      ThreadEvent.NewReply,
+      ThreadEvent.Delete,
+    ] as const;
+    events.forEach((event) => room.on(event, notifyListeners));
+    subscription = {
+      listeners,
+      dispose: () => events.forEach((event) => room.removeListener(event, notifyListeners)),
     };
+    roomSummarySubscriptions.set(room, subscription);
   }
-
-  const listeners = new Set<RoomSummaryListener>([listener]);
-  const notifyListeners = () => {
-    listeners.forEach((currentListener) => currentListener());
-  };
-
-  room.on(ThreadEvent.New, notifyListeners);
-  room.on(ThreadEvent.Update, notifyListeners);
-  room.on(ThreadEvent.NewReply, notifyListeners);
-  room.on(ThreadEvent.Delete, notifyListeners);
-
-  const subscription: RoomSummarySubscription = {
-    listeners,
-    dispose: () => {
-      room.removeListener(ThreadEvent.New, notifyListeners);
-      room.removeListener(ThreadEvent.Update, notifyListeners);
-      room.removeListener(ThreadEvent.NewReply, notifyListeners);
-      room.removeListener(ThreadEvent.Delete, notifyListeners);
-    },
-  };
-
-  roomSummarySubscriptions.set(room, subscription);
+  const { listeners, dispose } = subscription;
+  listeners.add(listener);
 
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
 
-    subscription.dispose();
+    dispose();
     roomSummarySubscriptions.delete(room);
   };
 };
@@ -159,8 +146,7 @@ export const useRecentThreadViewModel = (
   });
 
   const resolvedThreadId = getResolvedRecentThreadRootId(room, threadId);
-  const thread = room.getThread(resolvedThreadId);
-  const rootEvent = thread?.rootEvent ?? room.findEventById(resolvedThreadId);
+  const rootEvent = getThreadRootCandidate(room, resolvedThreadId);
 
   useEffect(() => {
     const refresh = () => {

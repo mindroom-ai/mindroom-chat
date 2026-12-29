@@ -27,12 +27,12 @@ import {
 const EMPTY: readonly RoomTrigger[] = [];
 
 /** Reads the shared server cache, using the room endpoint only on older servers. */
-export function useRoomTriggers(room: Room) {
+export function useRoomTriggers(room: Room, watch = true) {
   const mx = useMatrixClient();
   const queryClient = useQueryClient();
-  const { transport, pending } = useRoomMindroomServer(mx, room.roomId);
+  const { transport, pending } = useRoomMindroomServer(mx, room.roomId, watch);
   const joined = room.getMyMembership() === 'join';
-  const enabled = joined && !pending && Boolean(transport);
+  const enabled = watch && joined && !pending && Boolean(transport);
   const direct = clientTriggerServer(mx, transport);
   const unsupported = direct !== undefined && isClientTriggersUnsupported(direct.key);
   const clientOptions = clientTriggersOptions(mx, direct);
@@ -123,7 +123,7 @@ export function useRoomTriggers(room: Room) {
 
   const loaded = enabled && rows != null;
   const triggersFetching = enabled && query.isFetching;
-  const loading = joined && (pending || triggersFetching);
+  const loading = watch && joined && (pending || triggersFetching);
   return {
     triggers: loaded ? rows : EMPTY,
     triggersReady: !joined || (!pending && (!transport || (loaded && !query.isError))),
