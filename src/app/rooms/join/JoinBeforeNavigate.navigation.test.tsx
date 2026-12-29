@@ -88,10 +88,13 @@ const findButton = (view: ReactTestRenderer, label: string) =>
 const joinedId = '!room:example.org';
 const eventId = '$event/x';
 const homeEvent = getHomeRoomPath(joinedId, eventId);
+const directEvent = getDirectRoomPath(joinedId, eventId);
+const bareEvent = getSpaceRoomPath(joinedId, eventId);
 const spaceThreads = getSpaceThreadsPath(joinedId);
 const canonical = `/room/${encodeURIComponent(joinedId)}/${encodeURIComponent(eventId)}/`;
 const alias = '#room:example.org';
 const aliasEvent = getHomeRoomPath(alias, eventId);
+const bareAliasEvent = getSpaceRoomPath(alias, eventId);
 const canonicalAliasEvent = `/room/${encodeURIComponent(alias)}/${encodeURIComponent(eventId)}/`;
 const directoryServers = [
   'directory.example',
@@ -147,7 +150,7 @@ it.each([
   {
     label: 'Direct event',
     pathname: canonical,
-    landing: getDirectRoomPath(joinedId, eventId),
+    landing: directEvent,
     direct: true,
   },
   {
@@ -157,12 +160,20 @@ it.each([
     retry: true,
     offline: true,
   },
-  { label: 'bare event', pathname: getSpaceRoomPath(joinedId, eventId), landing: homeEvent },
+  { label: 'bare event', pathname: bareEvent, landing: homeEvent },
+  { label: 'bare Direct event', pathname: bareEvent, landing: directEvent, direct: true },
   {
     label: 'bare alias event retry',
-    pathname: getSpaceRoomPath(alias, eventId),
+    pathname: bareAliasEvent,
     landing: homeEvent,
     retry: true,
+  },
+  {
+    label: 'bare Direct alias event retry',
+    pathname: bareAliasEvent,
+    landing: directEvent,
+    retry: true,
+    direct: true,
   },
   {
     label: 'Home space alias retry',
@@ -280,7 +291,11 @@ it.each([
     }
     const routes = [
       {
-        path: direct ? DIRECT_ROOM_PATH : HOME_ROOM_PATH,
+        path: HOME_ROOM_PATH,
+        element: <Home />,
+      },
+      {
+        path: DIRECT_ROOM_PATH,
         element: <Home />,
       },
       {
@@ -335,6 +350,10 @@ it.each([
       await act(async () => {
         view = create(tree());
       });
+      if (pathname === bareEvent) {
+        expect(router.state.location).toMatchObject({ ...entry, pathname: landing });
+        expect(router.state.historyAction).toBe('REPLACE');
+      }
       if (retry) {
         const button = await waitForButton(view, 'Retry room info');
         expect(getRoomSummary).not.toHaveBeenCalled();
@@ -395,7 +414,7 @@ it.each([
       const beforeJoin = router.state.location;
       expect(beforeJoin).toMatchObject({
         ...entry,
-        pathname: canonicalBeforeJoin || label === 'bare event' ? homeEvent : pathname,
+        pathname: canonicalBeforeJoin ? homeEvent : pathname === bareEvent ? landing : pathname,
       });
       expect(join?.props.disabled).toBe(false);
       const activate = join?.props.onClick;
@@ -432,7 +451,7 @@ it.each([
         pathname === aliasEvent ||
         pathname === canonicalAliasEvent ||
         (retry && space) ||
-        label === 'bare alias event retry';
+        pathname === bareAliasEvent;
       expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
       expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(joinedId, servers);
       expect(joinRoom).toHaveBeenCalledExactlyOnceWith(joinedId, { viaServers: servers });

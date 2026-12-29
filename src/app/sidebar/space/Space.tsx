@@ -11,6 +11,7 @@ import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavI
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { JoinBeforeNavigate } from '../../rooms/join/JoinBeforeNavigate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { canonicalRoomLinkPath } from '../../navigation/CanonicalRoomLinkRedirect';
 import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAlias';
 import { useRoomExitTarget } from '../../navigation/useRoomExit';
 import { routeSegment, useRoomRouteParams } from '../../navigation/useRoomRouteParams';
@@ -34,9 +35,7 @@ import { getRoomSearchParams, getSpaceThreadsSearchParams } from '../../routes/p
 import { getHomeRoomReveal } from '../../routes/roomNavigateState';
 import { SPACE_LOBBY_PATH, SPACE_THREADS_PATH } from '../../routes/paths';
 import {
-  getDirectRoomPath,
   getHomePath,
-  getHomeRoomPath,
   getSpaceLobbyPath,
   getSpacePath,
   getSpaceRoomPath,
@@ -90,11 +89,12 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
     (eventId && (!isRoomAlias(spaceIdOrAlias) || joined)) ||
     (joined && room && !room.isSpaceRoom())
   ) {
-    const address = serverRoomId ?? spaceIdOrAlias;
-    const path =
-      room && directs.has(room.roomId)
-        ? getDirectRoomPath(address, eventId)
-        : getHomeRoomPath(address, eventId);
+    const path = canonicalRoomLinkPath(
+      serverRoomId ?? spaceIdOrAlias,
+      eventId,
+      false,
+      roomId !== undefined && directs.has(roomId)
+    );
     return <Navigate to={{ pathname: path, search, hash }} state={state} replace />;
   }
   // Before the first sync a space missing from the cache may still turn out to be joined.
@@ -115,7 +115,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
         viaServers={viaServers}
         joinedPath={(id, isSpace) =>
           !isSpace && (eventId || !routeSegment(pathname, 2))
-            ? (directs.has(id) ? getDirectRoomPath : getHomeRoomPath)(id, eventId)
+            ? canonicalRoomLinkPath(id, eventId, isSpace, directs.has(id))
             : undefined
         }
       />

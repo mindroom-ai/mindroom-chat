@@ -1190,45 +1190,58 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       queryClient.clear();
     });
 
-    it('keeps both answers on the same nested visit after a failed child lookup', async () => {
+    it('remembers the joined parent without replacing or looking up a failed child again', async () => {
       signIn();
       answerDirectoryAndSummaries();
       mockClientState.rooms = [defaultRoom, joinedSpace];
       const alias = '#room:two.example';
+      const suffix = '?threadId=%24root#trail';
+      const visible = `${NESTED_ALIAS_ROUTE}${suffix}`;
+      const remembered = '/!space%3Aone.example/%23room%3Atwo.example?threadId=%24root';
       let available = false;
       getRoomIdForAlias.mockImplementation(async (address: string) => {
         if (address === alias && !available) throw new HTTPError('Directory unavailable', 503);
         return directory[address];
       });
       function SpaceProbe({ place }: { place: 'global' | 'rail' }) {
+        const { pathname, search, hash } = useLocation();
         return (
           <output
             data-place={place}
             data-space={useSelectedSpace()}
-            data-path={useLocation().pathname}
+            data-path={`${pathname}${search}${hash}`}
           />
         );
       }
       const { renderer, queryClient } = await renderWithRoomRoute(
-        NESTED_ALIAS_ROUTE,
+        visible,
         <SpaceProbe place="global" />,
         { rail: <SpaceProbe place="rail" /> }
       );
       expect(renderer.root.findAllByType('output').map(({ props }) => props)).toEqual([
-        { 'data-place': 'global', 'data-space': SPACE_ID, 'data-path': NESTED_ALIAS_ROUTE },
-        { 'data-place': 'rail', 'data-space': SPACE_ID, 'data-path': NESTED_ALIAS_ROUTE },
+        { 'data-place': 'global', 'data-space': SPACE_ID, 'data-path': visible },
+        { 'data-place': 'rail', 'data-space': SPACE_ID, 'data-path': visible },
       ]);
       const retry = await waitForButton(renderer, 'Retry room info');
       expect(getRoomIdForAlias.mock.calls).toEqual([['#space:one.example'], [alias]]);
       expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
+      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
       available = true;
       await act(async () => retry?.props.onClick());
       await act(flush);
       await clickJoin(renderer);
       expect(getRoomIdForAlias.mock.calls).toEqual([['#space:one.example'], [alias], [alias]]);
+      expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(ROOM_ID, [
+        'two.example',
+      ]);
       expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(ROOM_ID, {
         viaServers: ['two.example'],
       });
+      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
+      expect(renderer.root.findAllByType('output').map(({ props }) => props['data-path'])).toEqual([
+        visible,
+        visible,
+      ]);
       act(() => renderer.unmount());
       queryClient.clear();
     });

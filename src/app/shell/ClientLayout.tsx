@@ -157,6 +157,18 @@ export function ClientLayout({
   const canonical = replaceAlias
     ? canonicalizeSessionPathname(pathname, (alias) => aliases.get(alias)?.roomId)
     : undefined;
+  // Remember the joined parent even while the child keeps its address and Retry in this visit.
+  const parentAlias =
+    failed && !replaceAlias && aliases.size > 1
+      ? routeSegment(pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias)
+      : undefined;
+  const parentId = parentAlias ? aliases.get(parentAlias)?.roomId : undefined;
+  const savedPathname =
+    parentId && canRenderRoutedRoom(mx.getRoom(parentId), routedRoomIds)
+      ? canonicalizeSessionPathname(pathname, (alias) =>
+          alias === parentAlias ? parentId : undefined
+        )
+      : pathname;
   // A local joined alias does not need to unmount the page through replacement.
   const waitingForAlias = pending || (lookups.length > 0 && !failed && replaceAlias);
 
@@ -173,12 +185,13 @@ export function ClientLayout({
     // The Connections chooser belongs to this visit, but Back from the portal restores Chat.
     if (isConnectionsPath(pathname) && isConnectionsHandoff(pathname, search, isBundledApp()))
       return;
-    updateSessionLastPath(sessionId, `${pathname}${search}${hash}`);
+    updateSessionLastPath(sessionId, `${savedPathname}${search}${hash}`);
   }, [
     sessionId,
     runtimePassThrough,
     restoringSession,
     pathname,
+    savedPathname,
     search,
     hash,
     key,
