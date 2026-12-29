@@ -84,6 +84,7 @@ function NewPackForm({
           <TextField
             className={FieldCompanion}
             value={name}
+            readOnly={creating}
             onChange={(evt) => setName(evt.currentTarget.value)}
             aria-label={t(`${PACKS}.name`)}
             placeholder={t(`${PACKS}.name`)}
@@ -114,12 +115,13 @@ type PackTileProps = {
   pack: ImagePack;
   canEdit: boolean;
   marked: boolean;
+  submitted: boolean;
   onView: () => void;
   onToggleMark: () => void;
 };
 
 /** One pack: avatar, name and image count, View, and for editors a way to mark it for deletion. */
-function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps) {
+function PackTile({ pack, canEdit, marked, submitted, onView, onToggleMark }: PackTileProps) {
   const { t } = useTranslation();
   const name = pack.meta.name ?? t(`${PACKS}.unknown`);
   const avatar = pack.getAvatarUrl(ImageUsage.Emoticon) ?? pack.getAvatarUrl(ImageUsage.Sticker);
@@ -142,7 +144,11 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
           )}
           {(canEdit || marked) &&
             (marked ? (
-              <KitButton className={FieldCompanionButton} onClick={onToggleMark}>
+              <KitButton
+                className={FieldCompanionButton}
+                disabled={submitted}
+                onClick={onToggleMark}
+              >
                 <Text as="span" size="B300">
                   {t('sharedUi.imageTile.undo')}
                 </Text>
@@ -243,53 +249,56 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
   const writer = getPackSubmission(client, { roomId: room.roomId, stateKey: '' });
   const canEdit = useSyncExternalStore(writer.subscribe, writer.mayEdit);
   const [viewing, setViewing] = useState<PackAddress>();
-  const [marked, setMarked] = useState<ReadonlySet<string>>(() => new Set());
-  const [deleting, setDeleting] = useState(false);
-  const [deleteFailed, setDeleteFailed] = useState(false);
+  const [marked, setMarked] = useState<ReadonlyMap<string, 'marked' | 'failed'>>(() => new Map());
+  const [submitted, setSubmitted] = useState<ReadonlySet<string>>();
   const live = useMemo(() => packs.filter((pack) => !pack.deleted), [packs]);
   const liveKeys = useMemo(() => live.map((pack) => pack.address?.stateKey ?? ''), [live]);
   const title = t('featureUi.roomSettings.navigation.emojisStickers');
   // A mark names a state event, not whichever pack next occupies its key.
   const markedPacks = live.filter((pack) => pack.id && marked.has(pack.id));
-  if (markedPacks.length < marked.size) setMarked(new Set(markedPacks.map((pack) => pack.id)));
+  if (markedPacks.length < marked.size)
+    setMarked(new Map(markedPacks.map(({ id }) => [id, marked.get(id)!])));
 
   if (viewing) {
     return <ImagePackView address={viewing} requestClose={() => setViewing(undefined)} />;
   }
 
-  const toggleMark = (id: string) =>
+  const toggleMark = (id: string) => {
+    if (submitted?.has(id)) return;
     setMarked((previous) => {
-      const next = new Set(previous);
+      const next = new Map(previous);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else next.set(id, 'marked');
       return next;
     });
+  };
 
   const deleteMarked = () => {
-    if (deleting || !writer.mayEdit()) return;
-    setDeleting(true);
-    setDeleteFailed(false);
+    if (submitted || !writer.mayEdit()) return;
+    setSubmitted(new Set(markedPacks.map(({ id }) => id)));
     void Promise.allSettled(
       markedPacks.map(async ({ address, id, content }) => {
         const submission = getPackSubmission(client, address);
         const selected = () => submission.event()?.getId() === id;
-        const applied =
+        return (
           selected() &&
-          (await submission.submit((fresh) =>
+          submission.submit((fresh) =>
             selected() && arePlainValuesEqual(fresh, content) ? {} : undefined
-          ));
-        return applied ? id : undefined;
+          )
+        );
       })
     ).then((results) => {
       if (!alive()) return;
-      const acknowledged = new Set(
-        results.flatMap((result) =>
-          result.status === 'fulfilled' && result.value ? [result.value] : []
-        )
-      );
-      setMarked((previous) => new Set([...previous].filter((id) => !acknowledged.has(id))));
-      setDeleteFailed(acknowledged.size !== results.length);
-      setDeleting(false);
+      setMarked((previous) => {
+        const next = new Map(previous);
+        markedPacks.forEach(({ id }, index) => {
+          const result = results[index];
+          if (result?.status === 'fulfilled' && result.value) next.delete(id);
+          else if (next.has(id)) next.set(id, 'failed');
+        });
+        return next;
+      });
+      setSubmitted(undefined);
     });
   };
 
@@ -309,9 +318,11 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
             <DeletePacksBar
               count={markedPacks.length}
               canEdit={canEdit}
-              deleting={deleting}
-              failed={deleteFailed}
-              onCancel={() => setMarked(new Set())}
+              deleting={!!submitted}
+              failed={markedPacks.some(
+                ({ id }) => marked.get(id) === 'failed' && !submitted?.has(id)
+              )}
+              onCancel={() => setMarked(new Map())}
               onDelete={deleteMarked}
             />
           )}
@@ -330,6 +341,7 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
                     pack={pack}
                     canEdit={canEdit && !!pack.id}
                     marked={marked.has(pack.id)}
+                    submitted={!!submitted?.has(pack.id)}
                     onView={() => setViewing({ roomId: room.roomId, stateKey })}
                     onToggleMark={() => toggleMark(pack.id)}
                   />

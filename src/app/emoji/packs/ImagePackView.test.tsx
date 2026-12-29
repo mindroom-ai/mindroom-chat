@@ -555,14 +555,17 @@ it('edits a created room pack before Create reaches sync', async () => {
 
 it('refuses to create over a room pack that has not synced', async () => {
   const { client, send, showRoomPacks } = openPack('room', added);
+  const checked = deferred<PackContent>();
   showRoomPacks();
-  vi.mocked(client.getStateEvent).mockResolvedValueOnce(added);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
-    target: { value: 'New pack' },
-  });
+  vi.mocked(client.getStateEvent).mockReturnValueOnce(checked.promise);
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  fireEvent.change(name, { target: { value: 'New pack' } });
   await act(async () => click('Create'));
+  expect(name).toHaveProperty('readOnly', true);
+  await act(async () => checked.finish(added));
   expect(send).not.toHaveBeenCalled();
-  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'New pack');
+  expect(name).toHaveProperty('value', 'New pack');
+  expect(name).toHaveProperty('readOnly', false);
 });
 
 it.each(['unchanged', 'occupied', 'revoked'])(
@@ -712,13 +715,18 @@ it('retries only failed selections before delete sync and after a same-key repla
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('waits for sibling deletes after a rejection and preserves newly marked packs', async () => {
-  const { send, showRoomPacks, sync } = openPack('room', added, '');
+it('locks confirmed Undo through validation and settlement but keeps other marks editable', async () => {
+  const { client, send, showRoomPacks, sync } = openPack('room', added, '');
+  const second = { ...base, pack: { display_name: 'Second' } };
   act(() => {
-    sync({ ...base, pack: { display_name: 'Second' } }, '$second', '2');
+    sync(second, '$second', '2');
     sync({ ...base, pack: { display_name: 'Third' } }, '$third', '3');
   });
+  const checked = deferred<PackContent>();
   const ack = deferred<{ event_id: string }>();
+  vi.mocked(client.getStateEvent).mockImplementation(async (_room, _type, key) =>
+    key === '2' ? checked.promise : added
+  );
   send.mockImplementation(async (_room, _type, _content, key) => {
     if (key === '2') return ack.promise;
     throw new Error('Offline');
@@ -727,15 +735,50 @@ it('waits for sibling deletes after a rejection and preserves newly marked packs
   click('Delete Animals');
   click('Delete Second');
   await act(async () => click('Delete'));
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(true);
+  const undo = () => screen.getAllByRole('button', { name: 'Undo' });
+  expect(undo()).toHaveLength(2);
+  undo().forEach((button) => {
+    expect(button.matches(':disabled')).toBe(true);
+    fireEvent.click(button);
+  });
   click('Delete Third');
+  fireEvent.click(undo().find((button) => !button.matches(':disabled'))!);
+  click('Delete Third');
+  await act(async () => checked.finish(second));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(undo().filter((button) => button.matches(':disabled'))).toHaveLength(2);
   await act(async () => ack.finish({ event_id: '$deleted' }));
   expect(screen.getByRole('button', { name: 'Delete Second' })).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
+  expect(undo()).toHaveLength(2);
+  expect(undo().every((button) => !button.matches(':disabled'))).toBe(true);
   expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(false);
   expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
 });
+
+it.each(['Cancel', 'Undo', 'replacement'])(
+  'drops a failed delete error with its selection (%s)',
+  async (action) => {
+    const { client, showRoomPacks, sync } = openPack('room', added, '');
+    const get = vi.mocked(client.getStateEvent);
+    get.mockRejectedValueOnce(new Error('Offline'));
+    showRoomPacks();
+    click('Delete Animals');
+    await act(async () => click('Delete'));
+    expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
+    const retry = deferred<PackContent>();
+    get.mockReturnValueOnce(retry.promise);
+    await act(async () => click('Delete'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => retry.fail(new Error('Still offline')));
+    expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
+    if (action === 'replacement') act(() => sync(added, '$replacement'));
+    else click(action);
+    click('Delete Animals');
+    expect(screen.queryByRole('alert')).toBeNull();
+  }
+);
 
 it('recognizes an identical-content replacement while Delete validation is held', async () => {
   const { client, send, showRoomPacks, sync } = openPack('room', added, '');
@@ -745,6 +788,10 @@ it('recognizes an identical-content replacement while Delete validation is held'
   click('Delete Animals');
   await act(async () => click('Delete'));
   act(() => sync(added, '$replacement'));
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  click('Delete Animals');
+  expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(true);
+  click('Undo');
   await act(async () => checked.finish(added));
   expect(send).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
