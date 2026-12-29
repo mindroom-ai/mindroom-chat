@@ -9,7 +9,7 @@ import {
 // Edits to an image pack before they are applied. Every function returns new content and keeps
 // the fields it does not touch, including ones this client does not know.
 
-const packJson = (pack: PackContent): string =>
+const packJson = (pack: PackContent | PackImage): string =>
   JSON.stringify(pack, (_key, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     const fields = value as Record<string, unknown>;
@@ -20,8 +20,8 @@ const packJson = (pack: PackContent): string =>
     );
   });
 
-/** Compare the full JSON content, including unknown fields, regardless of object key order. */
-export const packContentEqual = (a: PackContent, b: PackContent): boolean =>
+/** Compare a pack or image, including unknown fields, regardless of object key order. */
+export const packContentEqual = (a: PackContent | PackImage, b: PackContent | PackImage): boolean =>
   a === b || packJson(a) === packJson(b);
 
 /** How images of a pack (or one image) are used; `both` is also what no `usage` means. */
@@ -113,16 +113,15 @@ export const changePackImage = (
 };
 
 /** The pack without the images under `shortcodes`. */
-export const removePackImages = (
-  pack: PackContent,
-  shortcodes: ReadonlySet<string>
-): PackContent => {
-  if (shortcodes.size === 0) return pack;
-  const next: PackImages = {};
-  Object.entries(imagesOf(pack)).forEach(([shortcode, image]) => {
-    if (!shortcodes.has(shortcode)) next[shortcode] = image;
-  });
-  return { ...pack, images: next };
+export const removePackImages = (pack: PackContent, shortcodes: Iterable<string>): PackContent => {
+  const images = imagesOf(pack);
+  let next: PackImages | undefined;
+  for (const shortcode of shortcodes) {
+    if (!Object.hasOwn(images, shortcode)) continue;
+    next ??= { ...images };
+    delete next[shortcode];
+  }
+  return next ? { ...pack, images: next } : pack;
 };
 
 /** What the pack details form changes; an empty string removes the field. */

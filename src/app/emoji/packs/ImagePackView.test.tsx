@@ -30,12 +30,14 @@ function openPack(kind: string, content: PackContent) {
       }),
     ]);
   }
-  const sync = (next: PackContent) => {
+  let remoteCount = 0;
+  const sync = (next: PackContent, eventId = `$remote${++remoteCount}`) => {
     if (address && room) {
       room.currentState.setStateEvents([
         new MatrixEvent({
           type: StateEvent.PoniesRoomEmotes,
           room_id: address.roomId,
+          event_id: eventId,
           state_key: address.stateKey,
           content: next,
         }),
@@ -54,10 +56,23 @@ function openPack(kind: string, content: PackContent) {
       <ImagePackView address={address} requestClose={() => undefined} />
     </MatrixClientProvider>
   );
-  return { client, room, sync, send, set };
+  const expectWrite = (next: PackContent) => {
+    if (address) {
+      expect(send).toHaveBeenLastCalledWith(
+        address.roomId,
+        StateEvent.PoniesRoomEmotes,
+        next,
+        address.stateKey
+      );
+    } else {
+      expect(set).toHaveBeenLastCalledWith(AccountDataEvent.PoniesUserEmotes, next);
+    }
+  };
+  return { client, room, sync, send, set, expectWrite };
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const apply = () => act(async () => click('Apply Changes'));
 const editBody = (body: string) => {
   click('Edit :cat:');
   fireEvent.change(screen.getByLabelText('Body:'), { target: { value: body } });
@@ -67,6 +82,28 @@ const cat = { url: 'mxc://example.org/cat', body: 'Original label' };
 const dog = { url: 'mxc://example.org/dog' };
 const base = { pack: { display_name: 'Animals' }, images: { cat } };
 const added = { ...base, images: { cat, dog } };
+const bird = { url: 'mxc://example.org/bird', body: 'Bird', info: { w: 32, h: 32 } };
+
+function deferred<T>() {
+  let finish!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    finish = resolve;
+  });
+  return { finish, promise };
+}
+
+async function beginUpload(client: ReturnType<typeof createClient>) {
+  const file = new File(['image'], 'bird.png', { type: 'image/png' });
+  vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([file]);
+  const { finish, promise } = deferred<{ content_uri: string }>();
+  vi.spyOn(client, 'uploadContent').mockReturnValue(promise);
+  vi.spyOn(imagePackUpload, 'readImagePackUpload').mockResolvedValue({
+    shortcode: 'bird',
+    ...bird,
+  });
+  await act(async () => click('Select'));
+  return () => act(async () => finish({ content_uri: bird.url }));
+}
 
 it.each([
   ['room', ' \t ', 'Unknown'],
@@ -82,7 +119,7 @@ it.each(['room', 'personal'])('retains a %s draft across an addition or deletion
   for (const remote of [added, { ...base, images: { dog } }]) {
     editBody('Draft label');
     act(() => sync(remote));
-    await act(async () => click('Apply Changes'));
+    await apply();
     expect(send).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
@@ -103,7 +140,7 @@ it('retains a personal shortcode edit when its description syncs before Save', a
   act(() => sync(remote));
   click('Save');
   expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
-  await act(async () => click('Apply Changes'));
+  await apply();
   expect(set).not.toHaveBeenCalled();
   expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
   expect(screen.getByText(':kitten:')).toBeTruthy();
@@ -120,7 +157,7 @@ it('retains a room pack name edit when attribution syncs before Save', async () 
   act(() => sync(remote));
   click('Save');
   expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
-  await act(async () => click('Apply Changes'));
+  await apply();
   expect(send).not.toHaveBeenCalled();
   expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
   expect(screen.getByText('Draft name')).toBeTruthy();
@@ -169,25 +206,76 @@ it('checks the client store even before a sync update renders', async () => {
 });
 
 it('applies a removal-only edit to the latest pack', async () => {
-  const { sync, set } = openPack('personal', base);
+  const { sync, expectWrite } = openPack('personal', base);
   click('Remove :cat:');
   click('Edit');
   await act(async () => {
     sync(added);
     click('Apply Changes');
   });
-  expect(set).toHaveBeenCalledWith(AccountDataEvent.PoniesUserEmotes, {
-    ...base,
-    images: { dog },
-  });
+  expectWrite({ ...base, images: { dog } });
 });
 
+it.each([true, false])('refuses to remove a replaced image (rendered=%s)', async (rendered) => {
+  const { sync, send } = openPack('room', added);
+  click('Edit');
+  const replace = () => sync({ ...base, images: { cat: dog, kitten: cat } });
+  if (rendered) act(replace);
+  click('Remove :cat:');
+  await act(async () => {
+    if (!rendered) replace();
+    click('Apply Changes');
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
+  click('Reset');
+  expect(screen.getByText(':kitten:')).toBeTruthy();
+});
+
+it('skips a removal when the target is already absent', async () => {
+  const { sync, set } = openPack('personal', added);
+  click('Remove :cat:');
+  act(() => sync({ ...base, images: { dog } }));
+  await apply();
+  expect(set).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+  expect(screen.getByText(':dog:')).toBeTruthy();
+});
+
+it.each(['early', 'late', 'superseded'])(
+  'reconciles successive room writes with an %s predecessor echo',
+  async (timing) => {
+    const { sync, send, expectWrite } = openPack('room', base);
+    const second = deferred<{ event_id: string }>();
+    send.mockResolvedValueOnce({ event_id: '$first' }).mockReturnValueOnce(second.promise);
+    const first = { ...base, images: { cat: { ...cat, body: 'First save' } } };
+    const latest = { ...base, images: { cat: { ...cat, body: 'Second save' } } };
+    editBody('First save');
+    await apply();
+    editBody('Second save');
+    await apply();
+    expectWrite(latest);
+    const remote = () => sync({ ...base, images: { cat: { ...cat, body: 'Remote save' } } });
+    if (timing !== 'late') act(() => sync(first, '$first'));
+    if (timing === 'superseded') act(remote);
+    await act(async () => second.finish({ event_id: '$second' }));
+    if (timing === 'late') act(() => sync(first, '$first'));
+    if (timing !== 'superseded') {
+      expect(screen.queryByText('Second save')).not.toBeNull();
+      if (timing === 'early') act(() => sync(latest, '$second'));
+      act(remote);
+    }
+    expect(screen.getByText('Remote save')).toBeTruthy();
+    expect(screen.queryByText('Second save')).toBeNull();
+  }
+);
+
 it('keeps applied metadata before sync and accepts a draft across its echo', async () => {
-  const { sync, set } = openPack('personal', base);
+  const { sync, expectWrite } = openPack('personal', base);
   click('Edit');
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed pack' } });
   click('Save');
-  await act(async () => click('Apply Changes'));
+  await apply();
   expect(screen.getByText('Renamed pack')).toBeTruthy();
   editBody('Second edit');
   const echo = {
@@ -195,33 +283,38 @@ it('keeps applied metadata before sync and accepts a draft across its echo', asy
     pack: { display_name: 'Renamed pack' },
   };
   act(() => sync(echo));
-  await act(async () => click('Apply Changes'));
-  expect(set).toHaveBeenLastCalledWith(AccountDataEvent.PoniesUserEmotes, {
-    ...echo,
-    images: { cat: { ...cat, body: 'Second edit' } },
-  });
+  await apply();
+  expectWrite({ ...echo, images: { cat: { ...cat, body: 'Second edit' } } });
 });
 
-it('adds a completed upload to the pack that synced while it was uploading', async () => {
-  const { client, sync, set } = openPack('personal', base);
-  const file = new File(['image'], 'bird.png', { type: 'image/png' });
-  vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([file]);
-  let finishUpload!: (value: { content_uri: string }) => void;
-  const upload = new Promise<{ content_uri: string }>((resolve) => {
-    finishUpload = resolve;
-  });
-  vi.spyOn(client, 'uploadContent').mockReturnValue(upload);
-  const bird = { url: 'mxc://example.org/bird', body: 'Bird', info: { w: 32, h: 32 } };
-  vi.spyOn(imagePackUpload, 'readImagePackUpload').mockResolvedValue({
-    shortcode: 'bird',
-    ...bird,
-  });
-  await act(async () => click('Select'));
+it.each(['personal', 'room'])('adds uploads to the latest live %s pack', async (kind) => {
+  const { client, sync, expectWrite } = openPack(kind, base);
+  const finish = await beginUpload(client);
   act(() => sync(added));
-  await act(async () => finishUpload({ content_uri: bird.url }));
-  await act(async () => click('Apply Changes'));
-  expect(set).toHaveBeenCalledWith(AccountDataEvent.PoniesUserEmotes, {
-    ...base,
-    images: { cat, dog, bird },
-  });
+  await finish();
+  await apply();
+  expectWrite({ ...base, images: { cat, dog, bird } });
+});
+
+it.each([true, false])('keeps an upload stale after room deletion (form=%s)', async (form) => {
+  const { client, sync, send } = openPack('room', base);
+  const finish = await beginUpload(client);
+  act(() => sync({}));
+  if (form) click('Edit');
+  await finish();
+  await apply();
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')?.textContent).toMatch(/changed elsewhere.*Reset/);
+  expect(screen.getByText(':bird:')).toBeTruthy();
+  click('Reset');
+  expect(screen.queryByText(':bird:')).toBeNull();
+  expect(screen.queryByText(':cat:')).toBeNull();
+});
+
+it.each(['personal', 'room'])('can upload the first image in an empty %s pack', async (kind) => {
+  const { client, expectWrite } = openPack(kind, {});
+  const finish = await beginUpload(client);
+  await finish();
+  await apply();
+  expectWrite({ images: { bird } });
 });

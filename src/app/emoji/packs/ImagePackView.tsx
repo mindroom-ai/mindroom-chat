@@ -1,7 +1,7 @@
 import { CSSProperties, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
-import { EventTimeline, type MatrixClient } from 'matrix-js-sdk';
+import { EventTimeline, type MatrixEvent } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
@@ -34,60 +34,43 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { PackMetaReader } from '../custom/ImagePack';
-import type { PackAddress, PackContent } from '../custom/types';
+import { isDeletedPack, PackMetaReader } from '../custom/ImagePack';
+import type { PackAddress, PackContent, PackImage } from '../custom/types';
 import { UploadStatus } from '../../matrix/state/upload';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { selectFile } from '../../lib/dom';
 import { getAccountData, getStateEvent } from '../../matrix/room';
 
-/** Where a room pack lives: the room and the state key of its `im.ponies.room_emotes` event. */
-type ImagePackAddress = PackAddress;
-
 const EMPTY_PACK: PackContent = {};
-
-const readPack = (mx: MatrixClient, address: ImagePackAddress | undefined): PackContent => {
-  if (!address) {
-    return (
-      (getAccountData(mx, AccountDataEvent.PoniesUserEmotes)?.getContent() as PackContent) ??
-      EMPTY_PACK
-    );
-  }
-  const room = mx.getRoom(address.roomId);
-  if (!room) return EMPTY_PACK;
-  return (
-    getStateEvent(room, StateEvent.PoniesRoomEmotes, address.stateKey)?.getContent<PackContent>() ??
-    EMPTY_PACK
-  );
-};
-
-const canEditPack = (mx: MatrixClient, address: ImagePackAddress | undefined): boolean => {
-  if (!address) return true;
-  const state = mx.getRoom(address.roomId)?.getLiveTimeline().getState(EventTimeline.FORWARDS);
-  return !!state?.maySendStateEvent(StateEvent.PoniesRoomEmotes, mx.getSafeUserId());
-};
-
-const useSavedPack = (mx: MatrixClient, address: ImagePackAddress | undefined) => {
-  const room = address ? (mx.getRoom(address.roomId) ?? undefined) : undefined;
-  // Subscribe to sync, but read from the same SDK store as Apply even on a forced refresh.
-  useAccountData(AccountDataEvent.PoniesUserEmotes);
-  useStateEvents(room, StateEvent.PoniesRoomEmotes);
-  const [, refresh] = useReducer((version: number) => version + 1, 0);
-  return { saved: readPack(mx, address), refresh };
-};
 
 type PackEdit = { base: PackContent; content: PackContent };
 type OpenForms = { image?: string; meta?: boolean };
 type PendingEdits = { draft?: PackEdit; forms?: OpenForms & { base: PackContent } };
+type SavedPack = { id: string | undefined; content: PackContent };
+type AppliedPack = { base: SavedPack; content: PackContent; roomWrites: readonly string[] };
 
-// Show the applied result only while the SDK still holds the snapshot it replaced.
-const effectivePack = (saved: PackContent, applied: PackEdit | undefined): PackContent =>
-  applied?.base === saved ? applied.content : saved;
+const resolvePack = (event: MatrixEvent | undefined, applied: AppliedPack | undefined) => {
+  const saved = { id: event?.getId(), content: event?.getContent<PackContent>() ?? EMPTY_PACK };
+  if (
+    applied &&
+    (saved.id !== applied.base.id ||
+      (saved.content !== applied.base.content &&
+        (!saved.id || !packContentEqual(saved.content, applied.base.content))))
+  ) {
+    // An earlier room echo acknowledges only the writes up to that echo.
+    const index = applied.roomWrites.findIndex((id) => id === saved.id);
+    applied =
+      index >= 0 && index < applied.roomWrites.length - 1
+        ? { ...applied, base: saved, roomWrites: applied.roomWrites.slice(index + 1) }
+        : undefined;
+  }
+  return { saved, applied, content: applied?.content ?? saved.content };
+};
 
 type ImagePackViewProps = {
   /** A room pack, or undefined for the user's personal pack. */
-  address: ImagePackAddress | undefined;
+  address: PackAddress | undefined;
   /** Leaves the pack, back to the list it was opened from. */
   requestClose: () => void;
 };
@@ -132,20 +115,49 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     priority: SWIPE_PRIORITY.OVERLAY,
     onSwipe: requestClose,
   });
-  const canEdit = canEditPack(client, address);
-  const { saved, refresh } = useSavedPack(client, address);
+  const room = address ? (client.getRoom(address.roomId) ?? undefined) : undefined;
+  const canEdit =
+    !address ||
+    !!room
+      ?.getLiveTimeline()
+      .getState(EventTimeline.FORWARDS)
+      ?.maySendStateEvent(StateEvent.PoniesRoomEmotes, client.getSafeUserId());
+  useAccountData(AccountDataEvent.PoniesUserEmotes);
+  useStateEvents(room, StateEvent.PoniesRoomEmotes);
+  const [, refresh] = useReducer((version: number) => version + 1, 0);
   const alive = useAlive();
   const [{ draft, forms }, setPending] = useState<PendingEdits>({});
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const [removed, setRemoved] = useState<ReadonlyMap<string, PackImage>>(() => new Map());
   // An applied pack shows until sync brings the saved one back, so the view never reverts.
-  const [applied, setApplied] = useState<PackEdit>();
+  const [applied, setApplied] = useState<AppliedPack>();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string>();
 
   const appliedRef = useLatestRef(applied);
-  const base = effectivePack(saved, applied);
-  const stale = draft !== undefined && !packContentEqual(draft.base, base);
+  // The subscriptions prompt a render; Apply and upload completion read the SDK directly.
+  const readLatest = () => {
+    const latestRoom = address && client.getRoom(address.roomId);
+    const event = address
+      ? latestRoom && getStateEvent(latestRoom, StateEvent.PoniesRoomEmotes, address.stateKey)
+      : getAccountData(client, AccountDataEvent.PoniesUserEmotes);
+    return resolvePack(event ?? undefined, appliedRef.current);
+  };
+  const snapshot = readLatest();
+  // Stop tracking acknowledged writes, and do not revive them after unrelated state wins.
+  if (snapshot.applied !== applied) setApplied(snapshot.applied);
+  const base = snapshot.content;
+  const conflicts = (latest: PackContent) => {
+    if (draft && !packContentEqual(draft.base, latest)) return true;
+    const images = (draft?.content ?? latest).images;
+    for (const [shortcode, image] of removed) {
+      if (!images || !Object.hasOwn(images, shortcode)) continue;
+      const occupant = images[shortcode];
+      if (!occupant || !packContentEqual(occupant, image)) return true;
+    }
+    return false;
+  };
+  const stale = conflicts(base);
   const current = draft?.content ?? forms?.base ?? base;
   const images = Object.entries(current.images ?? {});
   const changed = draft !== undefined || removed.size > 0;
@@ -164,25 +176,30 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
       return { ...previous, forms: next.meta || next.image !== undefined ? next : undefined };
     });
 
-  const edit = (change: (pack: PackContent) => PackContent | undefined, from = base) =>
+  const edit = (
+    change: (pack: PackContent) => PackContent | undefined,
+    from = base,
+    beforeDeletion?: PackContent
+  ) =>
     setPending((previous) => {
       const snapshot = previous.draft?.base ?? previous.forms?.base ?? from;
-      const content = change(previous.draft?.content ?? snapshot);
-      return content ? { ...previous, draft: { base: snapshot, content } } : previous;
+      const draftBase = beforeDeletion && isDeletedPack(snapshot) ? beforeDeletion : snapshot;
+      const content = change(previous.draft?.content ?? draftBase);
+      return content ? { ...previous, draft: { base: draftBase, content } } : previous;
     });
 
   const reset = () => {
     setPending({});
-    setRemoved(new Set());
+    setRemoved(new Map());
   };
 
   const setPackUsage = (option: UsageOption) =>
     edit((pack) => ({ ...pack, pack: { ...pack.pack, usage: optionToUsage(option) } }));
 
-  const markRemoved = (shortcode: string, remove: boolean) =>
+  const markRemoved = (shortcode: string, image?: PackImage) =>
     setRemoved((previous) => {
-      const next = new Set(previous);
-      if (remove) next.add(shortcode);
+      const next = new Map(previous);
+      if (image) next.set(shortcode, image);
       else next.delete(shortcode);
       return next;
     });
@@ -191,6 +208,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     Object.prototype.hasOwnProperty.call(current.images ?? {}, shortcode);
 
   const handleUpload = async () => {
+    const start = readLatest().content;
     const files = await selectFile('image/*', true);
     if (files.length === 0) return;
     setUploading(true);
@@ -211,10 +229,11 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
         const { shortcode, ...content } = image;
         return [{ shortcode, image: content }];
       });
-      edit(
-        (pack) => addPackImages(pack, entries),
-        effectivePack(readPack(client, address), appliedRef.current)
-      );
+      const latest = readLatest().content;
+      // Keep the upload as a stale edit rather than recreating a deleted room pack.
+      const beforeDeletion =
+        address && !isDeletedPack(start) && isDeletedPack(latest) ? start : undefined;
+      edit((pack) => addPackImages(pack, entries), latest, beforeDeletion);
     } catch {
       if (alive()) setError(t('sharedUi.imagePackContent.uploadFailed'));
     } finally {
@@ -224,28 +243,33 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
 
   const handleApply = async () => {
     if (!changed) return;
-    const latest = readPack(client, address);
-    const latestBase = effectivePack(latest, applied);
-    if (draft && !packContentEqual(draft.base, latestBase)) {
+    const latest = readLatest();
+    if (conflicts(latest.content)) {
       refresh();
       return;
     }
-    const content = removePackImages(draft?.content ?? latestBase, removed);
+    const content = removePackImages(draft?.content ?? latest.content, removed.keys());
+    if (!draft && content === latest.content) {
+      reset();
+      return;
+    }
     setSaving(true);
     setError(undefined);
     try {
+      const roomWrites = [...(latest.applied?.roomWrites ?? [])];
       if (address) {
-        await client.sendStateEvent(
+        const { event_id } = await client.sendStateEvent(
           address.roomId,
           StateEvent.PoniesRoomEmotes as never,
           content as never,
           address.stateKey
         );
+        roomWrites.push(event_id);
       } else {
         await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, content as never);
       }
       if (!alive()) return;
-      setApplied({ base: latest, content });
+      setApplied({ base: latest.saved, content, roomWrites });
       reset();
     } catch {
       if (alive()) setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
@@ -413,8 +437,8 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       edit((pack) => changePackImage(pack, shortcode, changes));
                       setForms({ image: undefined });
                     }}
-                    onRemove={() => markRemoved(shortcode, true)}
-                    onUndo={() => markRemoved(shortcode, false)}
+                    onRemove={() => markRemoved(shortcode, image)}
+                    onUndo={() => markRemoved(shortcode)}
                   />
                 ))}
               </SequenceCard>
