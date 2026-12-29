@@ -7,6 +7,8 @@ import {
   type BrowserContextOptions,
   type Page,
 } from '@playwright/test';
+import { routeFaviconPreviews } from '../helpers/faviconRoutes';
+import { seedSettings } from '../helpers/designChoices';
 import { loginWithPassword } from '../helpers/auth';
 import {
   createDefaultThreadFilterState,
@@ -25,9 +27,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 // Links in messages against the slot's homeserver, in Chromium (desktop) and WebKit (phone):
-// - Site icons. By default no link sends anything to a third party. A deployment that sets
-//   `messageRendering.linkFavicons` shows icons from icons.duckduckgo.com in unencrypted rooms,
-//   and never in encrypted ones, whatever the person's link preview settings say.
+// - Site icons. Only the homeserver receives the canonical icon URL, and never for encrypted rooms.
 // - Destinations. Bidirectional control characters in a link's text are removed, every link
 //   names its real address on hover (title), and a link whose text reads as an address on another
 //   host asks before it opens.
@@ -35,7 +35,6 @@ import {
 const PASSWORD = 'link-privacy-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.LINK_PRIVACY_SHOTS;
-const ICON_SERVICE = 'icons.duckduckgo.com';
 const BIDI = /[\u202A-\u202E\u2066-\u2069]/;
 
 const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } };
@@ -89,28 +88,30 @@ const routeConfig = async (context: BrowserContext, linkFavicons: boolean | unde
     const response = await route.fetch();
     const config = (await response.json()) as { messageRendering?: Record<string, unknown> };
     const messageRendering = { ...config.messageRendering };
-    if (linkFavicons !== undefined) messageRendering.linkFavicons = linkFavicons;
+    if (linkFavicons === undefined) delete messageRendering.linkFavicons;
+    else messageRendering.linkFavicons = linkFavicons;
     await route.fulfill({ json: { ...config, messageRendering } });
   });
 };
 
-/**
- * A page whose requests to anything but this machine are recorded. The icon service and the
- * linked sites answer locally, so nothing leaves the test machine.
- */
+const isExternalHttp = (href: string) => {
+  const { hostname, protocol } = new URL(href);
+  return (
+    (protocol === 'http:' || protocol === 'https:') &&
+    !['127.0.0.1', '[::1]', 'localhost', 'matrix.localhost'].includes(hostname)
+  );
+};
+
+/** Observe browser requests to external destinations without visiting those sites. */
 const openContext = async (browser: Browser, options: BrowserContextOptions, baseURL?: string) => {
   // WebKit does not route the requests the service worker makes, config.json among them.
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const external: string[] = [];
   context.on('request', (request) => {
-    const { hostname } = new URL(request.url());
-    if (hostname !== '127.0.0.1' && hostname !== 'localhost') external.push(request.url());
+    if (isExternalHttp(request.url())) external.push(request.url());
   });
-  await context.route(`https://${ICON_SERVICE}/**`, (route) =>
-    route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="#39a"/></svg>',
-    })
+  await context.route('**/*', (route) =>
+    isExternalHttp(route.request().url()) ? route.abort() : route.fallback()
   );
   for (const site of [
     'https://example.org/**',
@@ -144,13 +145,9 @@ const linkIn = (page: Page, label: string) =>
     .locator('[data-message-id]')
     .filter({ hasText: `${label}:` })
     .last()
-    .locator('a[href]');
+    .locator('a[data-checked-message-link]');
 
-const iconRequests = (external: string[]) => external.filter((url) => url.includes(ICON_SERVICE));
-const linkedSiteRequests = (external: string[]) =>
-  external.filter((url) => /^https:\/\/(?:example\.org|example\.net|evil\.example)\//.test(url));
-
-/** Link icons: none by default; with the deployment's switch, unencrypted rooms only. */
+/** Icons default on for allowed links, and stay off in encrypted rooms. */
 const checkIcons = async (
   browser: Browser,
   options: BrowserContextOptions,
@@ -164,70 +161,75 @@ const checkIcons = async (
     invite: reader.userId,
   });
   await joinRoom(HOMESERVER, reader.accessToken, plainRoom);
-  await sendLink(writer, plainRoom, 'Plain', '<a href="https://example.org/plain">plain-link</a>');
+  const links = [
+    { label: 'Plain', text: 'plain-link', url: 'https://example.org/plain?private=1#section' },
+    { label: 'Another', text: 'another-link', url: 'https://example.org/another' },
+    { label: 'Elsewhere', text: 'elsewhere-link', url: 'https://example.net/somewhere' },
+  ];
+  for (const { label, text, url } of links) {
+    // eslint-disable-next-line no-await-in-loop
+    await sendLink(writer, plainRoom, label, `<a href="${url}">${text}</a>`);
+  }
   const secretRoom = await createRoom(reader, 'Harbor Survey', { encrypted: true });
 
   const { context, page, external } = await openContext(browser, options, baseURL);
   try {
+    const { previews, downloads } = await routeFaviconPreviews(context, HOMESERVER);
     await routeConfig(context, undefined);
+    await seedSettings(page, { mediaAutoLoad: true, urlPreview: true, encUrlPreview: true });
     await loginWithPassword(page, {
       homeserver: HOMESERVER,
       username: reader.username,
       password: PASSWORD,
     });
-
-    // Default configuration: the link renders without an icon and nothing goes to the service.
     await openRoom(page, plainRoom, reader.userId);
     const plain = linkIn(page, 'Plain');
-    await expect(plain).toHaveText('plain-link', { timeout: 30_000 });
-    await page.waitForTimeout(1_500);
-    await expect(plain.locator('img'), `${engine}: no icon by default`).toHaveCount(0);
-    expect(iconRequests(external), `${engine}: no icon requests by default`).toEqual([]);
+    const icons = () => previews.filter((url) => url.endsWith('/favicon.ico')).sort();
+    // No click, scroll or reload between first positioning and observing all three icons.
+    await Promise.all(
+      links.map(async ({ label, text }) => {
+        const link = linkIn(page, label);
+        await expect(link).toHaveText(text, { timeout: 30_000 });
+        await expect(link.locator('img'), `${engine}: local icon on first open`).toHaveAttribute(
+          'src',
+          /^blob:/,
+          { timeout: 30_000 }
+        );
+      })
+    );
+    expect(downloads).toHaveLength(2);
+    expect(icons()).toEqual(['https://example.net/favicon.ico', 'https://example.org/favicon.ico']);
+    await expect(
+      page.getByRole('link', { name: 'Link preview: /plain', exact: true })
+    ).toBeVisible();
+    await expect.poll(() => previews).toContain('https://example.org/plain?private=1');
 
-    // The deployment turns icons on: the unencrypted room shows one, and only the icon of the
-    // allowed host goes to the service, once per page load. Routing turns the browser's HTTP cache
-    // off, so each load asks again; a browser without routes keeps the icon for the service's
-    // max-age.
-    const icon = `https://${ICON_SERVICE}/ip3/example.org.ico`;
-    const expectIconRequests = async (count: number, when: string) => {
-      await expect(plain.locator('img'), `${engine}: icon ${when}`).toHaveCount(1);
-      await expect.poll(() => iconRequests(external).length).toBeGreaterThanOrEqual(count);
-      await page.waitForTimeout(1_500);
-      expect(iconRequests(external), `${engine}: one icon request per load ${when}`).toEqual(
-        Array.from({ length: count }, () => icon)
-      );
-    };
-    // The page renders its stored config.json and applies the fresh one on the same load.
-    await routeConfig(context, true);
+    // Fresh config disables icons even when the startup cache still says they are on.
+    await routeConfig(context, false);
+    previews.length = 0;
     await page.reload();
     await expect(plain).toHaveText('plain-link', { timeout: 30_000 });
-    await expectIconRequests(1, 'once the fresh configuration allows it');
-    // The next start renders the stored configuration that allows it at once.
-    await page.reload();
-    await expect(plain).toHaveText('plain-link', { timeout: 30_000 });
-    await expectIconRequests(2, 'on a start from the stored configuration');
+    await expect(
+      page.getByRole('link', { name: 'Link preview: /plain', exact: true })
+    ).toBeVisible();
+    await expect.poll(() => previews).toContain('https://example.org/plain?private=1');
+    await expect(plain.locator('img')).toHaveCount(0);
+    expect(icons()).toEqual([]);
 
-    // An encrypted room never shows one, even with link previews allowed there.
-    await page.evaluate(() => {
-      const stored = JSON.parse(localStorage.getItem('settings') ?? '{}') as Record<
-        string,
-        unknown
-      >;
-      localStorage.setItem('settings', JSON.stringify({ ...stored, encUrlPreview: true }));
-    });
+    // Return to the enabled default before exercising the encrypted preview opt-in.
+    await routeConfig(context, undefined);
+    await page.reload();
+    await expect(plain.locator('img')).toHaveCount(1);
     await openRoom(page, secretRoom, reader.userId);
     await page.locator('[data-editable-name="RoomInput"]').click();
-    await page.keyboard.type('Sealed: [sealed-link](https://example.net/sealed)');
+    await page.keyboard.type('Sealed: [sealed-link](https://www.iana.org/sealed)');
     await page.keyboard.press('Enter');
     const sealed = linkIn(page, 'Sealed');
     await expect(sealed).toHaveText('sealed-link', { timeout: 30_000 });
-    await page.waitForTimeout(1_500);
+    await expect.poll(() => previews).toContain('https://www.iana.org/sealed');
     await expect(sealed.locator('img'), `${engine}: no icon in an encrypted room`).toHaveCount(0);
-    expect(
-      iconRequests(external).filter((url) => url.includes('example.net')),
-      `${engine}: no icon request for an encrypted room's link`
-    ).toEqual([]);
-    expect(linkedSiteRequests(external), `${engine}: rendering opened no linked site`).toEqual([]);
+    expect(icons()).not.toContain('https://www.iana.org/favicon.ico');
+    expect(external, `${engine}: no external requests for cards or icons`).toEqual([]);
   } finally {
     await context.close();
   }
@@ -268,6 +270,7 @@ const checkDestinations = async (
   );
 
   const { context, page, external } = await openContext(browser, options, baseURL);
+  await routeFaviconPreviews(context, HOMESERVER);
   const press = options.hasTouch
     ? (locator: ReturnType<typeof linkIn>) => locator.tap()
     : (locator: ReturnType<typeof linkIn>) => locator.click();
@@ -379,7 +382,11 @@ const checkDestinations = async (
       await expect(dialog).toHaveCount(0);
       await direct.close();
     }
-    expect(external.filter((url) => url.includes(ICON_SERVICE))).toEqual([]);
+    expect(external).toEqual([
+      'https://evil.example/login',
+      'https://example.org/docs',
+      'https://example.org/same',
+    ]);
   } finally {
     await context.close();
   }
@@ -393,14 +400,21 @@ test.beforeEach(async () => {
   test.setTimeout(240_000);
 });
 
-test('link icons reach no third party unless the deployment allows it, never in encrypted rooms (Chromium)', async ({
+test('link icons use only authenticated homeserver media, never in encrypted rooms (Chromium)', async ({
   browser,
   baseURL,
 }) => {
   await checkIcons(browser, DESKTOP, 'chromium', baseURL);
 });
 
-test('link icons reach no third party unless the deployment allows it, never in encrypted rooms (WebKit)', async ({
+test('link icons appear on the first room open on a phone (Chromium)', async ({
+  browser,
+  baseURL,
+}) => {
+  await checkIcons(browser, PHONE, 'chromium_phone', baseURL);
+});
+
+test('link icons use only authenticated homeserver media, never in encrypted rooms (WebKit)', async ({
   baseURL,
 }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');

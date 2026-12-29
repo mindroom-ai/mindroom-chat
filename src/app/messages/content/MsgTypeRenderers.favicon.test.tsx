@@ -1,0 +1,334 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { createClient } from 'matrix-js-sdk';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../../config/useClientConfig';
+import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
+import { TimelineRowsPositioning } from '../url-preview/TimelineRowsPositioning';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
+import {
+  factoryRenderLinkifyWithMention,
+  getReactCustomHtmlParser,
+  LINKIFY_OPTS,
+} from '../html/react-custom-html-parser';
+import { MText } from './MsgTypeRenderers';
+import { RenderBody } from './RenderBody';
+
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'link-owner',
+      version: '1.0.0',
+      plugin: {
+        messageLinks: [{ match: (url: URL) => url.pathname === '/plugin', Component: () => null }],
+      },
+    },
+  ],
+}));
+
+const homeserver = 'https://matrix.example.org';
+const roomId = '!room:example.org';
+const iconPreview = 'https://github.com/favicon.ico';
+const previewEndpoint = `${homeserver}/_matrix/client/v1/media/preview_url`;
+const downloadEndpoint = `${homeserver}/_matrix/client/v1/media/download/example.org/site-icon?allow_redirect=false`;
+const icon = { 'og:image': 'mxc://example.org/site-icon', 'matrix:image:size': 4 };
+const href = 'https://GitHub.com./private-path?token=opaque#section';
+const icoBytes = new Uint8Array([0, 0, 1, 0]);
+const fetch = vi.fn<typeof globalThis.fetch>();
+const createObjectURL = vi.fn<typeof URL.createObjectURL>();
+const revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
+const decode = vi.fn<() => Promise<void>>();
+const observers = new Map<Element, IntersectionObserverCallback>();
+
+const client = (authenticated = true) =>
+  createClient({ baseUrl: homeserver, accessToken: authenticated ? 'test-token' : undefined });
+
+const previewCalls = () =>
+  fetch.mock.calls.filter(([url]) => String(url).startsWith(previewEndpoint));
+const previewUrls = () =>
+  previewCalls().map(([url]) => new URL(String(url)).searchParams.get('url'));
+const downloadCalls = () => fetch.mock.calls.filter(([url]) => url === downloadEndpoint);
+const imageResponse = () => new Response(icoBytes, { headers: { 'content-type': 'image/x-icon' } });
+
+function respondWith(raw: object, media = imageResponse) {
+  fetch.mockImplementation(async (url) =>
+    String(url).startsWith(previewEndpoint) ? Response.json(raw) : media()
+  );
+}
+
+function message(
+  mx: ReturnType<typeof client>,
+  {
+    body = href,
+    formatted_body,
+    previewContent,
+    mediaAutoLoad = true,
+    urlPreview = true,
+    encrypted = false,
+    encUrlPreview = false,
+    linkFavicons,
+    authoritative = true,
+  }: {
+    body?: string;
+    formatted_body?: string;
+    previewContent?: { body: string };
+    mediaAutoLoad?: boolean;
+    urlPreview?: boolean;
+    encrypted?: boolean;
+    encUrlPreview?: boolean;
+    linkFavicons?: boolean;
+    authoritative?: boolean;
+  } = {}
+) {
+  const show = shouldShowLinkFavicons({ mediaAutoLoad, urlPreview }, encrypted);
+  const linkifyOpts = {
+    ...LINKIFY_OPTS,
+    render: factoryRenderLinkifyWithMention(() => undefined, show),
+  };
+  const options = getReactCustomHtmlParser(mx, roomId, { linkifyOpts, showLinkFavicons: show });
+  const config = { messageRendering: { linkFavicons } };
+  return (
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={config} authority={authoritative ? config : 'pending'}>
+        <MText
+          content={{ body, formatted_body, format: 'org.matrix.custom.html', msgtype: 'm.text' }}
+          previewContent={previewContent}
+          renderBody={(props) => (
+            <RenderBody {...props} htmlReactParserOptions={options} linkifyOpts={linkifyOpts} />
+          )}
+          renderUrlsPreview={(encrypted ? encUrlPreview : urlPreview) ? () => null : undefined}
+        />
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+}
+
+function intersects(node: Element) {
+  const observer = observers.get(node);
+  if (observer)
+    observer(
+      [{ target: node, isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver
+    );
+}
+
+beforeEach(() => {
+  fetch.mockReset();
+  respondWith(icon);
+  let nextSrc = 0;
+  createObjectURL.mockReset().mockImplementation(() => `blob:site-icon-${++nextSrc}`);
+  revokeObjectURL.mockReset();
+  decode.mockReset().mockResolvedValue(undefined);
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(private readonly notify: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observers.set(target, this.notify);
+      }
+      unobserve(target: Element) {
+        observers.delete(target);
+      }
+      disconnect() {
+        observers.clear();
+      }
+    }
+  );
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList);
+  vi.stubGlobal(
+    'Image',
+    class {
+      decode() {
+        return decode();
+      }
+    }
+  );
+  Object.assign(URL, { createObjectURL, revokeObjectURL });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(URL, 'createObjectURL');
+  Reflect.deleteProperty(URL, 'revokeObjectURL');
+});
+
+it('coalesces pending and resolved lookups for visible links with the same canonical host', async () => {
+  const mx = client();
+  const { container } = render(message(mx));
+  const second = render(message(mx, { body: 'https://github.com/other#part' }));
+  expect(screen.getByRole('link', { name: href }).getAttribute('href')).toBe(href);
+  expect(previewCalls()).toHaveLength(0);
+  for (const link of screen.getAllByRole('link')) intersects(link);
+  await waitFor(() =>
+    expect(container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-1')
+  );
+  expect(second.container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-2');
+  const third = render(
+    message(mx, { formatted_body: '<a href="https://github.com/guide">Guide</a>' })
+  );
+  intersects(screen.getByRole('link', { name: 'Guide' }));
+  await waitFor(() => expect(third.container.querySelector('a img')).not.toBeNull());
+  expect(previewUrls()).toEqual([iconPreview]);
+  expect(downloadCalls()).toHaveLength(1);
+  for (const [, init] of fetch.mock.calls) {
+    expect(init).toMatchObject({
+      headers: { Authorization: 'Bearer test-token' },
+      redirect: 'error',
+    });
+  }
+  expect(createObjectURL.mock.calls[0]?.[0]).toMatchObject({ size: 4, type: 'image/x-icon' });
+  expect(container.querySelector('a img')?.getAttribute('alt')).toBe('');
+});
+
+it('starts fresh observation when positioned rows are revealed, not while initially hidden', async () => {
+  const mx = client();
+  const positioned = (hidden: boolean) => (
+    <div style={{ visibility: hidden ? 'hidden' : undefined }}>
+      <TimelineRowsPositioning value={hidden}>{message(mx)}</TimelineRowsPositioning>
+    </div>
+  );
+  const { container, rerender } = render(positioned(true));
+  const link = container.querySelector('a')!;
+  intersects(link);
+  expect(observers.has(link)).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+  rerender(positioned(false));
+  expect(observers.has(link)).toBe(true);
+  intersects(link);
+  await waitFor(() => expect(link.querySelector('img')).not.toBeNull());
+  expect(previewUrls()).toEqual([iconPreview]);
+});
+
+it('does not start a lookup for a CSS-hidden link, a collapsed pane or a passive peek', async () => {
+  const mx = client();
+  const { container } = render(
+    <>
+      <div style={{ visibility: 'hidden' }}>{message(mx)}</div>
+      <PaneCollapsedContext value>{message(mx)}</PaneCollapsedContext>
+      <PassivePeekContext value>{message(mx)}</PassivePeekContext>
+    </>
+  );
+  for (const link of container.querySelectorAll('a')) intersects(link);
+  await act(async () => {});
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  { mediaAutoLoad: false },
+  { urlPreview: false },
+  { encrypted: true, encUrlPreview: true },
+  { linkFavicons: false },
+  { authoritative: false },
+  { body: 'https://github.com/plugin' },
+  { previewContent: { body: 'https://github.com/other' } },
+  {
+    formatted_body:
+      '<span data-mx-spoiler><a href="https://github.com/private">Hidden link</a></span>',
+  },
+  {
+    formatted_body:
+      '<a href="https://github.com/private"><span data-mx-spoiler>Hidden label</span></a>',
+  },
+  {
+    formatted_body:
+      '<details><summary>More</summary><a href="https://github.com/private">Hidden link</a></details>',
+  },
+  { formatted_body: '<code>https://github.com/private</code>' },
+  { formatted_body: '<img src="https://github.com/photo.png" alt="Not a link">' },
+])('makes no icon lookup for excluded settings or content (%j)', async (options) => {
+  const mx = client();
+  const { container } = render(message(mx, options));
+  const spoiler = container.querySelector<HTMLElement>('[data-mx-spoiler]');
+  if (spoiler) act(() => spoiler.click());
+  for (const link of container.querySelectorAll('a')) intersects(link);
+  await act(async () => {});
+  expect(previewCalls()).toHaveLength(0);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  { 'og:image': 'https://github.com/favicon.ico' },
+  { 'og:image': 'mxc://example.org/../escape' },
+  { 'matrix:image:size': undefined },
+  { 'matrix:image:size': '4' },
+  { 'matrix:image:size': 0 },
+  { 'matrix:image:size': 1.5 },
+  { 'matrix:image:size': 256 * 1024 + 1 },
+  { 'og:type': 'website' },
+  { 'og:title': '' },
+  { 'og:url': 'https://github.com/' },
+])('rejects a result without direct-image metadata (%j)', async (patch) => {
+  const mx = client();
+  respondWith({ ...icon, ...patch });
+  const { container } = render(message(mx));
+  intersects(screen.getByRole('link'));
+  await act(async () => {});
+  expect(previewUrls()).toEqual([iconPreview]);
+  expect(downloadCalls()).toHaveLength(0);
+  expect(container.querySelector('a img')).toBeNull();
+});
+
+it.each([
+  'no token',
+  'preview redirect',
+  'media redirect',
+  'overflow',
+  'unsafe MIME',
+  'decode error',
+])('keeps the link usable and does not retry on remount after %s', async (problem) => {
+  const mx = client(problem !== 'no token');
+  if (problem === 'preview redirect')
+    fetch.mockResolvedValue(Response.redirect('https://github.com/other'));
+  if (problem === 'media redirect')
+    respondWith(icon, () => Response.redirect('https://github.com/other'));
+  if (problem === 'overflow')
+    respondWith(
+      icon,
+      () => new Response(new Uint8Array(5), { headers: { 'content-type': 'image/x-icon' } })
+    );
+  if (problem === 'unsafe MIME')
+    respondWith(icon, () => new Response('<x/>', { headers: { 'content-type': 'image/svg+xml' } }));
+  if (problem === 'decode error') decode.mockRejectedValue(new Error('invalid image'));
+  for (let i = 0; i < 2; i += 1) {
+    const { container, unmount } = render(message(mx));
+    intersects(screen.getByRole('link'));
+    await act(async () => {});
+    expect(container.querySelector('a img')).toBeNull();
+    expect(screen.getByRole('link').textContent).toBe(href);
+    unmount();
+  }
+  expect(previewCalls()).toHaveLength(problem === 'no token' ? 0 : 1);
+  expect(downloadCalls()).toHaveLength(['no token', 'preview redirect'].includes(problem) ? 0 : 1);
+});
+
+it('drops a pending old link after an edit and revokes displayed icons when the account changes', async () => {
+  const first = client();
+  const next = client();
+  const pending = Promise.withResolvers<Response>();
+  fetch.mockReturnValueOnce(pending.promise);
+  const { container, rerender, unmount } = render(message(first));
+  intersects(screen.getByRole('link'));
+  rerender(message(first, { body: 'https://www.python.org/another' }));
+  intersects(screen.getByRole('link'));
+  await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
+  await act(async () => pending.resolve(Response.json(icon)));
+  expect(createObjectURL).toHaveBeenCalledOnce();
+  rerender(message(next, { body: 'https://www.python.org/another' }));
+  expect(container.querySelector('a img')).toBeNull();
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:site-icon-1');
+  intersects(screen.getByRole('link'));
+  await waitFor(() =>
+    expect(container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-2')
+  );
+  expect(previewUrls()).toEqual([
+    iconPreview,
+    'https://www.python.org/favicon.ico',
+    'https://www.python.org/favicon.ico',
+  ]);
+  unmount();
+  expect(revokeObjectURL).toHaveBeenLastCalledWith('blob:site-icon-2');
+});

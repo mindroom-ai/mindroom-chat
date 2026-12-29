@@ -5,6 +5,7 @@ export type UrlPreviewClient = {
 };
 
 const MAX_URL_PREVIEW_CACHE_ENTRIES = 500;
+const faviconEntries = new WeakMap<object, Map<string, Promise<Blob | undefined>>>();
 const resolved = new WeakMap<object, Map<string, IPreviewUrlResponse>>();
 const inFlight = new WeakMap<object, Map<string, Promise<IPreviewUrlResponse>>>();
 
@@ -64,7 +65,32 @@ export function fetchUrlPreview(mx: UrlPreviewClient, url: string, ts: number) {
   return request;
 }
 
+/** Icons cannot reuse card responses: their preview and media requests must not follow redirects. */
+export function fetchPreviewIcon(
+  owner: object,
+  url: string,
+  load: () => Promise<Blob | undefined>
+) {
+  const day = Math.floor(Date.now() / 86_400_000);
+  const key = `${day}_${url}`;
+  let entries = faviconEntries.get(owner);
+  if (!entries) {
+    entries = new Map();
+    faviconEntries.set(owner, entries);
+  }
+  const known = entries.get(key);
+  const request = known ?? load().catch(() => undefined);
+  if (known) entries.delete(key);
+  else if (entries.size >= 128) {
+    const oldest = entries.keys().next();
+    if (!oldest.done) entries.delete(oldest.value);
+  }
+  entries.set(key, request);
+  return request;
+}
+
 export function clearUrlPreviewCache(owner: object): void {
+  faviconEntries.delete(owner);
   resolved.delete(owner);
   inFlight.delete(owner);
 }

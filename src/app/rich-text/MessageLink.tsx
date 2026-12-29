@@ -1,16 +1,16 @@
 import { isInAppDestinationHref } from '../destinations/destinationUrl';
-import React, { ComponentPropsWithoutRef, createContext, use, useState } from 'react';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
+import { ComponentPropsWithoutRef, createContext, use, type ReactNode } from 'react';
 
-// Spoiler text never starts a favicon lookup, even after disclosure.
-// Links show icons only inside a provider that allows them (RenderBody, from config.json).
-export const LinkFaviconContext = createContext(false);
+// Message previews supply the icon; spoilers and other passive surfaces omit the renderer.
+export const LinkFaviconContext = createContext<
+  ((href: string, iconUrl: string) => ReactNode) | undefined
+>(undefined);
 
-const failedIcons = new Map<string, number>();
-const FAILURE_BACKOFF_MS = 5 * 60 * 1000;
-const MAX_FAILED_ICONS = 128;
+const appHostname = new URL(NATIVE_APP_WEB_ORIGIN).hostname;
 
-const getIconUrl = (href: string | undefined): string | undefined => {
-  if (!href || isInAppDestinationHref(href)) return undefined;
+const getIconUrl = (href: string): string | undefined => {
+  if (isInAppDestinationHref(href)) return undefined;
   try {
     const url = new URL(href);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) {
@@ -25,73 +25,30 @@ const getIconUrl = (href: string | undefined): string | undefined => {
       labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
       !/[a-z]/i.test(labels[labels.length - 1]!) ||
       /\.(?:localhost|local|internal|lan|home|arpa|test|invalid|example|onion)$/i.test(hostname) ||
-      hostname === 'matrix.to'
+      hostname === 'matrix.to' ||
+      hostname === 'www.matrix.to' ||
+      hostname === globalThis.location?.hostname.replace(/\.$/, '') ||
+      hostname === appHostname
     ) {
       return undefined;
     }
-    // A stable URL per hostname lets the browser coalesce requests and reuse its
-    // persistent HTTP image cache (the service currently sends a 30-day max-age).
-    return `https://icons.duckduckgo.com/ip3/${hostname}.ico`;
+    return `https://${hostname}/favicon.ico`;
   } catch {
     return undefined;
   }
 };
-
-const iconStyle: React.CSSProperties = {
-  display: 'inline-block',
-  width: '1em',
-  height: '1em',
-  objectFit: 'contain',
-  verticalAlign: '-0.125em',
-  marginInlineEnd: '0.25em',
-  // Favicons often contain dark artwork with a transparent background.
-  backgroundColor: '#fff',
-  borderRadius: '0.15em',
-  padding: '1px',
-  boxSizing: 'border-box',
-};
-
-function SiteIcon({ src }: { src: string }) {
-  // Retry on a later mount after the cooldown, without polling a decorative image.
-  const [failed, setFailed] = useState(false);
-  const retryAt = failedIcons.get(src);
-  if (failed || (retryAt !== undefined && retryAt > Date.now())) return null;
-  // React applies DOM props in order; set request policy before src so a
-  // memory-cached icon cannot start loading with the default referrer.
-  return (
-    <img
-      referrerPolicy="no-referrer"
-      loading="lazy"
-      decoding="async"
-      src={src}
-      alt=""
-      aria-hidden="true"
-      width={16}
-      height={16}
-      style={iconStyle}
-      draggable={false}
-      onError={() => {
-        failedIcons.delete(src);
-        failedIcons.set(src, Date.now() + FAILURE_BACKOFF_MS);
-        if (failedIcons.size > MAX_FAILED_ICONS) {
-          const oldest = failedIcons.keys().next().value;
-          if (oldest !== undefined) failedIcons.delete(oldest);
-        }
-        setFailed(true);
-      }}
-    />
-  );
-}
 
 export function MessageLink({
   children,
   showFavicon = false,
   ...props
 }: ComponentPropsWithoutRef<'a'> & { showFavicon?: boolean }) {
-  const iconUrl = showFavicon && use(LinkFaviconContext) ? getIconUrl(props.href) : undefined;
+  const renderIcon = use(LinkFaviconContext);
+  const { href } = props;
+  const iconUrl = showFavicon && renderIcon && href ? getIconUrl(href) : undefined;
   return (
     <a {...props}>
-      {iconUrl && <SiteIcon key={iconUrl} src={iconUrl} />}
+      {href && iconUrl && renderIcon?.(href, iconUrl)}
       {children}
     </a>
   );

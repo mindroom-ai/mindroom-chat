@@ -6,7 +6,6 @@ import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { color } from 'folds';
 import { MessageEmptyContent } from './FallbackContent';
-import { useClientConfig } from '../../config/useClientConfig';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { cloneDomNodes, getReplySlot } from '../agent-run/replyDomNodes';
@@ -154,9 +153,6 @@ export const RenderBody = memo(function RenderBody({
   roomMention,
   noninteractive,
 }: RenderBodyProps) {
-  const clientConfig = useClientConfig();
-  // Site icons come from a third party, so links show them only where the deployment allows it.
-  const linkFavicons = clientConfig.messageRendering?.linkFavicons === true;
   const sanitizeOptions = useBodySanitizeOptions();
 
   const highlightRoomMention = useContext(ChronologicalRoom) && roomMention;
@@ -211,12 +207,16 @@ export const RenderBody = memo(function RenderBody({
   ]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
-  const content = customContent ?? plainContent;
+  const content = (
+    <InlineMediaContext value={inlineMedia}>{customContent ?? plainContent}</InlineMediaContext>
+  );
   return (
     <FootnoteScopeProvider>
-      <LinkFaviconContext value={linkFavicons}>
-        <InlineMediaContext value={inlineMedia}>{content}</InlineMediaContext>
-      </LinkFaviconContext>
+      {noninteractive ? (
+        <LinkFaviconContext value={undefined}>{content}</LinkFaviconContext>
+      ) : (
+        content
+      )}
     </FootnoteScopeProvider>
   );
 });

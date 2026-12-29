@@ -1,20 +1,22 @@
 import { expect, test } from '@playwright/test';
+import { routeFaviconPreviews } from '../helpers/faviconRoutes';
+
+test.use({ serviceWorkers: 'block' });
 
 test('inline icons preserve text, resize with messages, and recover after edits', async ({
   page,
+  context,
+  baseURL,
 }) => {
-  const requested: string[] = [];
-  await page.route('https://icons.duckduckgo.com/ip3/*', async (route) => {
-    requested.push(route.request().url());
-    expect(route.request().headers().referer).toBeUndefined();
-    if (route.request().url().includes('broken-site')) {
-      await route.fulfill({ status: 404, body: '' });
-      return;
+  const homeserver = new URL(baseURL!).origin;
+  const { previews, downloads } = await routeFaviconPreviews(context, homeserver);
+  const external: string[] = [];
+  await context.route('**/*', async (route) => {
+    if (new URL(route.request().url()).origin === homeserver) await route.fallback();
+    else {
+      external.push(route.request().url());
+      await route.abort();
     }
-    await route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="#39a"/></svg>',
-    });
   });
   await page.setViewportSize({ width: 390, height: 844 });
   for (const theme of ['', '?dark']) {
@@ -22,6 +24,7 @@ test('inline icons preserve text, resize with messages, and recover after edits'
     const room = page.getByRole('region', { name: 'Room messages' });
     const thread = page.getByRole('region', { name: 'Thread messages' });
     const plainLink = room.getByRole('link', { name: 'https://github.com/example/chat/' });
+    await expect(plainLink.locator('img')).toHaveAttribute('src', /^blob:/);
     await expect(plainLink.locator('img')).toHaveCSS('width', '16px');
     await expect(plainLink.locator('img')).toHaveCSS('height', '16px');
     await expect
@@ -43,6 +46,7 @@ test('inline icons preserve text, resize with messages, and recover after edits'
       await expect(spoiler.locator('img')).toHaveCount(0);
     }
     await expect(room.getByRole('link', { name: 'Nested secret' }).locator('img')).toHaveCount(0);
+    await expect.poll(() => previews).toContain('https://broken-site.com/favicon.ico');
     await expect(room.getByRole('link', { name: 'Updated link' }).locator('img')).toHaveCount(0);
     expect(await room.innerText()).toContain('https://example.com/code');
     expect(await page.getByRole('img').count()).toBe(0);
@@ -55,10 +59,12 @@ test('inline icons preserve text, resize with messages, and recover after edits'
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true);
   }
-  expect(new Set(requested)).toEqual(
-    new Set([
-      'https://icons.duckduckgo.com/ip3/github.com.ico',
-      'https://icons.duckduckgo.com/ip3/broken-site.com.ico',
-    ])
-  );
+  expect(previews.toSorted()).toEqual([
+    'https://broken-site.com/favicon.ico',
+    'https://broken-site.com/favicon.ico',
+    'https://github.com/favicon.ico',
+    'https://github.com/favicon.ico',
+  ]);
+  expect(downloads).toHaveLength(2);
+  expect(external).toEqual([]);
 });
