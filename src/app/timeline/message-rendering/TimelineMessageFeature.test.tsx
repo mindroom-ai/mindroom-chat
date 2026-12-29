@@ -251,14 +251,11 @@ const mountFeature = async (
   const threadEventMap = threadId
     ? new Map(rows.map(({ eventId, event }) => [eventId, event]))
     : undefined;
+  const timelineSet = rows[0]?.timelineSet ?? ({} as EventTimelineSet);
   const data = {
     threadEventMap,
     isScheduledPromptRow: (event: MatrixEvent) =>
-      feature.isScheduledPromptRow(
-        event,
-        undefined,
-        rows[0]?.timelineSet ?? ({} as EventTimelineSet)
-      ),
+      feature.isScheduledPromptRow(event, undefined, timelineSet),
     threadRecordMap: new Map(),
     handleOpenReply: vi.fn(),
     approvalTimeline: {
@@ -279,7 +276,6 @@ const mountFeature = async (
     forkPrefixEventIds,
   };
   const scheduledEvents = rows.map(({ event }) => event);
-  const timelineSet = rows[0]?.timelineSet ?? ({} as EventTimelineSet);
   const revealTarget = { eventId: options?.focusEventId };
   const isHiddenByPlugin = (event: MatrixEvent) =>
     options?.isHiddenByPluginId?.(event.getId() ?? '') ?? false;

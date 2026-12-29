@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { IconClock } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
+import { toSupportedLanguageCode } from '../i18n/i18nLanguages';
 import { dateTimeFormat, inSameDay } from '../lib/time';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import type { ThreadTurnFold } from './threadTurnFolds';
@@ -9,17 +9,23 @@ import * as css from './TimelineDisclosure.css';
 import { TimelineDisclosure } from './TimelineDisclosure';
 
 type TurnBreakProps = {
-  /** How many messages the turn holds between its question and its answer. */
   count: number;
   scheduled?: ThreadTurnFold['scheduled'];
   open: boolean;
   onToggle: () => void;
 };
 
-/** Folds the middle rows of a finished turn, between its question and answer. */
+/** Discloses a finished turn's intermediate rows or a run of scheduled prompts. */
 export function TurnBreak({ count, scheduled, open, onToggle }: TurnBreakProps) {
-  const { t } = useTranslation();
-  if (scheduled) return <ScheduledBreak {...{ count, scheduled, open, onToggle }} />;
+  const { t, i18n } = useTranslation();
+  if (scheduled) {
+    const label =
+      count === 1
+        ? t('staleThreads.reasons.scheduled')
+        : t('mindroomUi.threads.compactThreadCardUtils.scheduledTasks', { count });
+    const language = toSupportedLanguageCode(i18n.resolvedLanguage ?? i18n.language);
+    return <ScheduledBreak {...{ label, language, scheduled, open, onToggle }} />;
+  }
   const label = open
     ? t('mindroomUi.messages.turnFold.hide', { count })
     : t('mindroomUi.messages.turnFold.earlier', { count });
@@ -27,15 +33,16 @@ export function TurnBreak({ count, scheduled, open, onToggle }: TurnBreakProps) 
 }
 
 function ScheduledBreak({
-  count,
+  label,
+  language,
   scheduled,
   open,
   onToggle,
-}: TurnBreakProps & {
+}: Pick<TurnBreakProps, 'open' | 'onToggle'> & {
+  label: string;
+  language: string;
   scheduled: NonNullable<ThreadTurnFold['scheduled']>;
 }) {
-  const { t } = useTranslation();
-  const language = useAppLanguageCode();
   const [hour24Clock] = useHour24Clock();
   const descriptionId = useId();
   const { firstTs, lastTs } = scheduled;
@@ -50,10 +57,6 @@ function ScheduledBreak({
     firstTs <= lastTs
       ? formatter.formatRange(firstTs, lastTs)
       : `${formatter.format(firstTs)}–${formatter.format(lastTs)}`;
-  const label =
-    count === 1
-      ? t('staleThreads.reasons.scheduled')
-      : t('mindroomUi.threads.compactThreadCardUtils.scheduledTasks', { count });
   return (
     <TimelineDisclosure
       kind="scheduled"

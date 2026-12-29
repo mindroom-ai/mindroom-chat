@@ -128,7 +128,11 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
  */
 export const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: MembershipFoldRules & { breakBefore?: (event: MatrixEvent, index: number) => boolean },
+  rules: {
+    isSkipped: MembershipFoldRules['isSkipped'];
+    pinnedIds?: ReadonlySet<string>;
+    breakBefore?: (event: MatrixEvent, index: number) => boolean;
+  },
   min: number,
   read: (event: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
@@ -158,7 +162,7 @@ export const planFolds = <T>(
     if (rules.breakBefore?.(event, index)) flush();
     const id = event.getId();
     if (!id) continue;
-    if (rules.pinnedIds.has(id)) {
+    if (rules.pinnedIds?.has(id)) {
       flush();
       continue;
     }
@@ -188,12 +192,11 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
   }));
 
 const MIN_FOLDED = 1;
-const NO_PINS = new Set<string>();
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(events, { isSkipped, pinnedIds: NO_PINS }, MIN_FOLDED, readSilentRun).map(
+  planFolds(events, { isSkipped }, MIN_FOLDED, readSilentRun).map(
     ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
   );
 

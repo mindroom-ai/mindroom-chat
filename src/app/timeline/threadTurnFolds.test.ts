@@ -69,12 +69,13 @@ describe('planThreadTurnFolds', () => {
   });
 
   it('does not fold across a history gap before a rowless edit', () => {
+    const loadOlderAt = 2;
     expect(
       plan(['p', 'w', 'w', 'e', 'w', 'w'], {
         scheduled: {
           qualifies: (event) => rowOf(event).startsWith('w'),
           isSkipped: () => false,
-          loadOlderAt: 2,
+          breakBefore: (_event, index) => index - 1 === loadOlderAt,
         },
       })
     ).toEqual(['1,2 (2)', '4,5 (2)']);

@@ -120,6 +120,13 @@ it('shows unread at the closed schedule but jumps to its actual unread member', 
   document.body.append(scrollElement);
   onTestFinished(() => scrollElement.remove());
   Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
+  const unreadMarker = document.createElement('div');
+  scrollElement.append(unreadMarker);
+  let markerTop = -20;
+  vi.spyOn(unreadMarker, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(0, markerTop, 100, 20)
+  );
+  const unreadMarkerRef = { current: unreadMarker };
   const queue = vi.fn<ThreadTargetCommands['queue']>();
   const { result } = renderHook(() =>
     useThreadJumpToUnread({
@@ -128,9 +135,10 @@ it('shows unread at the closed schedule but jumps to its actual unread member', 
       bare: true,
       active: true,
       unread,
+      unreadMarkerRef,
       scrollElement,
       range: { startIndex: 10, endIndex: 15 },
-      indexOf: (id) => (id === '$break' ? 8 : 11),
+      indexOf: (id) => (id === '$break' ? 10 : 11),
       queue,
     })
   );
@@ -138,6 +146,12 @@ it('shows unread at the closed schedule but jumps to its actual unread member', 
   await act(() => result.current.jump());
   expect(queue).toHaveBeenCalledWith(expect.objectContaining({ eventId: '$unread-member' }));
   expect(unread).toEqual({ candidateId: '$unread-member', dividerId: '$break', covered: true });
+
+  markerTop = 5;
+  act(() => {
+    scrollElement.dispatchEvent(new Event('scroll'));
+  });
+  expect(result.current.shown).toBe(false);
 });
 
 it('chooses the first eligible reply even when a different reply produces the badge', () => {

@@ -179,40 +179,6 @@ const latestConfirmedOwnMessage = (
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
 };
 
-/** A scheduled prompt is still a message, but has its own disclosure and author line. */
-const isScheduledPrompt = (
-  event: MatrixEvent,
-  threadId: string | undefined,
-  content: Record<string, unknown>,
-  sendStatus: EventStatus | null
-) => {
-  if (
-    !threadId ||
-    event.getId() === threadId ||
-    event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled' ||
-    content[SOURCE_KIND_KEY] !== 'scheduled'
-  )
-    return false;
-  const relation = event.getRelation();
-  const taskId = content['io.mindroom.scheduled_task_id'];
-  return (
-    event.getType() === 'm.room.message' &&
-    relation?.rel_type === RelationType.Thread &&
-    relation.event_id === threadId &&
-    content.msgtype === 'm.text' &&
-    typeof taskId === 'string' &&
-    taskId.trim() !== '' &&
-    typeof content.body === 'string' &&
-    content.body.trim() !== '' &&
-    sendStatus !== EventStatus.NOT_SENT &&
-    !PENDING_SEND_STATUSES.has(sendStatus) &&
-    !getLongTextMxcUri(content) &&
-    !genuineReplyEventId(event) &&
-    !readStreamStatus(content) &&
-    !getAiRunInfo(content)
-  );
-};
-
 /**
  * Whether the row quotes what it replies to: a genuine reply (not a thread fallback) to a message
  * that does not show right above it (`previousEventId`, from `foldTimelineRowContexts`). A shelf
@@ -697,17 +663,44 @@ export const useTimelineMessageFeature = ({
     (event: MatrixEvent, prefix: string | undefined, timelineSet: EventTimelineSet): boolean => {
       void trustVersion;
       const id = event.getId();
-      if (!threadId || !id || event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled')
+      const rootId = prefix ?? threadId;
+      if (
+        !threadId ||
+        !id ||
+        id === rootId ||
+        event.getType() !== 'm.room.message' ||
+        event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled'
+      )
+        return false;
+      const relation = event.getRelation();
+      if (
+        relation?.rel_type !== RelationType.Thread ||
+        relation.event_id !== rootId ||
+        genuineReplyEventId(event)
+      )
         return false;
       const eventRoom = rowEventRoom(client, room, event, prefix);
-      if (event.getRoomId() !== eventRoom.roomId) return false;
-      if (!isTrustedMindroomAgent(event.getSender(), userId, eventRoom)) return false;
+      if (
+        event.getRoomId() !== eventRoom.roomId ||
+        !isTrustedMindroomAgent(event.getSender(), userId, eventRoom)
+      )
+        return false;
       const edited = getEditedEvent(id, event, timelineSet);
-      return isScheduledPrompt(
-        event,
-        prefix ?? threadId,
-        getLatestMessageContent(event, edited),
-        getSendStateEvent(event, edited).status
+      const content = getLatestMessageContent(event, edited);
+      const taskId = content['io.mindroom.scheduled_task_id'];
+      const sendStatus = getSendStateEvent(event, edited).status;
+      return (
+        content[SOURCE_KIND_KEY] === 'scheduled' &&
+        content.msgtype === 'm.text' &&
+        typeof taskId === 'string' &&
+        taskId.trim() !== '' &&
+        typeof content.body === 'string' &&
+        content.body.trim() !== '' &&
+        sendStatus !== EventStatus.NOT_SENT &&
+        !PENDING_SEND_STATUSES.has(sendStatus) &&
+        !getLongTextMxcUri(content) &&
+        !readStreamStatus(content) &&
+        !getAiRunInfo(content)
       );
     },
     [client, room, threadId, trustVersion, userId]

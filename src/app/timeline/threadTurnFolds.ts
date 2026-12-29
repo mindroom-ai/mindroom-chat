@@ -31,9 +31,7 @@ export const threadRowAuthor = (
   return fromAgent ? 'agent' : 'person';
 };
 
-/**
- * A consecutive group of rows folded behind a break (`TurnBreak`) in a finished thread turn.
- */
+/** A finished turn's intermediate rows or a run of scheduled prompts. */
 export type ThreadTurnFold = {
   /** The group's rows in order; the first draws the break. */
   hiddenIds: readonly string[];
@@ -45,12 +43,8 @@ export type ThreadTurnFold = {
 export type ScheduledTurnRules = {
   qualifies: (event: MatrixEvent) => boolean;
   isSkipped: (event: MatrixEvent) => boolean;
-  breakBefore?: (event: MatrixEvent) => boolean;
-  /** Index immediately before the inline history gap. */
-  loadOlderAt?: number;
+  breakBefore?: (event: MatrixEvent, index: number) => boolean;
 };
-
-const NO_SCHEDULE_PINS = new Set<string>();
 
 export type ThreadTurnRules = {
   scheduled?: ScheduledTurnRules;
@@ -86,6 +80,7 @@ const MIN_FOLDED_MESSAGES = 2;
  * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
  * Unfinished turns and turns that would hide a pinned row stay unfolded.
  * Edits, reactions and rows other plans hide take no part.
+ * Scheduled prompts fold separately, even if their turns have not finished.
  */
 export const planThreadTurnFolds = (
   events: readonly MatrixEvent[],
@@ -93,16 +88,8 @@ export const planThreadTurnFolds = (
 ): ThreadTurnFold[] => {
   const { scheduled } = rules;
   const folds: ThreadTurnFold[] = scheduled
-    ? planFolds(
-        events,
-        {
-          isSkipped: scheduled.isSkipped,
-          pinnedIds: NO_SCHEDULE_PINS,
-          breakBefore: (event, index) =>
-            index - 1 === scheduled.loadOlderAt || !!scheduled.breakBefore?.(event),
-        },
-        1,
-        (event) => (scheduled.qualifies(event) ? event : undefined)
+    ? planFolds(events, scheduled, 1, (event) =>
+        scheduled.qualifies(event) ? event : undefined
       ).map(({ eventIds, values }) => ({
         hiddenIds: eventIds,
         count: eventIds.length,

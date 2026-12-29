@@ -1059,7 +1059,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const scheduledTurns = useMemo(
     () => ({
       qualifies: isScheduledPromptRow,
-      loadOlderAt: threadLoadOlderAt,
       isSkipped: (event: MatrixEvent) => {
         const id = event.getId() ?? '';
         return (
@@ -1068,7 +1067,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           secretRequestTimeline.hiddenEventIds.has(id)
         );
       },
-      breakBefore: (event: MatrixEvent) => {
+      breakBefore: (event: MatrixEvent, index: number) => {
+        if (index - 1 === threadLoadOlderAt) return true;
         const id = event.getId();
         return id === forkStartId || id === shownForkPoint || !!silentRuns?.breaks.has(id ?? '');
       },
@@ -1229,6 +1229,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ),
     [openingUnread, isHiddenOutsideTurn, isClosedTurnRow, scheduledAnchorById]
   );
+  const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const threadUnreadId = unreadAtOpen?.covered
     ? (unreadAtOpen.dividerId ?? unreadAtOpen.candidateId)
     : undefined;
@@ -1718,6 +1719,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     bare: visitOpensAtLatest && !forkAt,
     active: !hideOpeningThreadRows && threadTailLoaded && !find.open,
     unread: unreadAtOpen,
+    unreadMarkerRef,
     scrollElement,
     range: virtualizer.range,
     indexOf: (id) => (threadEventIndexMap.get(id) ?? -Infinity) + threadLeadingOffset,
@@ -1956,6 +1958,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadEvents,
         threadLoadOlderAt,
         threadUnreadId,
+        unreadMarkerRef,
         continuesAfterMetadata,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine

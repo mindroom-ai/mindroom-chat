@@ -684,10 +684,9 @@ const MemoizedTimelineRowContent = memo(TimelineRowContent, (prev, next) => {
  * date and unread dividers from the fold over the mounted window (timelineRowFold); rows the
  * thread's plans hide, replies a plugin hides, ignored senders and redactions take no place in
  * that walk. A fork's divider goes above the row it names, before that row's own dividers; a fork
- * draft's divider goes under the row it names. A thread's folded turn hides its middle rows, and
- * the first of them draws the turn's break, open or not, above its own dividers. A closed fold of
- * the room's membership events is one row (`RoomRowProjection`), which draws its break under the
- * unread divider; an open one draws its break above its first row.
+ * draft's divider goes under the row it names. The first row of a thread fold draws its break;
+ * a scheduled break also keeps its date and unread dividers. A room membership fold draws its
+ * break under the unread divider when closed, or above its first row when open.
  */
 export const renderTimelineTiles = (p: {
   virtualItems: VirtualItem[];
