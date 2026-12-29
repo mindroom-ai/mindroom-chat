@@ -13,10 +13,11 @@ public final class WatchSync {
     private var temporary: Set<UUID> = []
     private var state = State.idle
     private var restart = false
-    private var valid = true
+    private var recover = false
+    private var closing = false
     private var transition: Task<Void, Never>?
-    public var isPaused: Bool { valid && state == .paused && !wantsSync }
-    public var wantsSync: Bool { valid && (inFront || !temporary.isEmpty) }
+    public private(set) var isPaused = false
+    public var wantsSync: Bool { !closing && (inFront || !temporary.isEmpty) }
 
     public init(start: @escaping @MainActor () async -> Void,
                 stop: @escaping @MainActor () async -> Void,
@@ -28,8 +29,11 @@ public final class WatchSync {
         self.pauseChanged = pauseChanged
     }
 
-    public func setForeground(_ inFront: Bool) async {
+    public func setForeground(_ inFront: Bool, needsRestart: Bool = false) async {
+        guard !closing else { return }
+        if inFront, !self.inFront { recover = true }
         self.inFront = inFront
+        if inFront, needsRestart { restart = true }
         await reconcile().value
     }
 
@@ -39,23 +43,32 @@ public final class WatchSync {
         await reconcile().value
     }
 
-    public func withTemporarySync(_ work: @MainActor () async -> Void) async {
-        guard valid, !Task.isCancelled else { return }
+    public func syncDidRun() async {
+        guard wantsSync else { return }
+        recover = true
+        await reconcile().value
+    }
+
+    public func withTemporarySync(needsRestart: Bool = false, _ work: @MainActor () async -> Void) async {
+        guard !closing, !Task.isCancelled else { return }
         let id = UUID()
         temporary.insert(id)
+        if needsRestart { restart = true }
+        let starting = reconcile()
         await withTaskCancellationHandler {
-            await reconcile().value
-            if valid, !Task.isCancelled { await work() }
+            await starting.value
+            if !closing, !Task.isCancelled { await work() }
             await release(id)
         } onCancel: {
             Task { await self.release(id) }
         }
     }
 
-    /// The session owns the final SDK stop at teardown; a late SDK completion must not publish a pause.
-    public func invalidate() {
-        valid = false
+    /// Reject new demand and stop before the session logs out or removes its store.
+    public func shutdown() async {
+        closing = true
         temporary.removeAll()
+        await reconcile().value
     }
 
     private func release(_ id: UUID) async {
@@ -63,26 +76,37 @@ public final class WatchSync {
         await transition?.value
     }
 
+    private func updatePause() {
+        let paused = state == .paused && !closing && !wantsSync
+        guard isPaused != paused else { return }
+        isPaused = paused
+        pauseChanged(paused)
+    }
+
     private func reconcile() -> Task<Void, Never> {
+        // Demand ends revalidation now, not when the scheduled start reaches the SDK.
+        updatePause()
+        if !wantsSync {
+            restart = false
+            recover = false
+        }
         if let transition { return transition }
         // An unstructured task keeps draining even when the consumer awaiting it is canceled.
         let task = Task {
             defer { transition = nil }
-            while valid {
+            while true {
                 if wantsSync, state != .running || restart {
                     restart = false
-                    let wasPaused = state == .paused
+                    recover = true
                     state = .running
-                    if wasPaused { pauseChanged(false) }
                     await start()
-                    if wantsSync { await recoverSendQueues() }
+                } else if wantsSync, recover {
+                    recover = false
+                    await recoverSendQueues()
                 } else if !wantsSync, state == .running {
                     await stop()
-                    state = .idle
-                    if valid, !wantsSync {
-                        state = .paused
-                        pauseChanged(true)
-                    }
+                    state = .paused
+                    updatePause()
                 } else {
                     return
                 }

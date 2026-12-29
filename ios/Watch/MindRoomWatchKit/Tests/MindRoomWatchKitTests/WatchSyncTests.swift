@@ -23,7 +23,7 @@ final class WatchSyncTests: XCTestCase {
     }
 
     @MainActor
-    func testSceneChangesDuringTemporarySyncAndRetryDoesNotHoldDemand() async {
+    func testForegroundRecoversQueuesDuringTemporarySyncAndRetryDoesNotHoldDemand() async {
         let service = Service()
         let sync = service.makeSync()
         let refresh = Gate()
@@ -31,19 +31,37 @@ final class WatchSyncTests: XCTestCase {
         await refresh.entered()
         await sync.setForeground(true)
         await sync.setForeground(false)
-        XCTAssertEqual(service.events, ["start", "queues"])
+        XCTAssertEqual(service.events, ["start", "queues", "queues"])
         await sync.setForeground(true)
         refresh.open()
         await task.value
-        XCTAssertEqual(service.events, ["start", "queues"])
+        XCTAssertEqual(service.events, ["start", "queues", "queues", "queues"])
         await sync.retry()
-        XCTAssertEqual(service.events, ["start", "queues", "start", "queues"])
+        XCTAssertEqual(service.events.suffix(2), ["start", "queues"])
         await sync.setForeground(false)
         XCTAssertEqual(service.events.suffix(2), ["stop", "paused"])
         XCTAssertTrue(sync.isPaused)
         await sync.setForeground(true)
         XCTAssertEqual(service.events.suffix(3), ["resumed", "start", "queues"])
         XCTAssertFalse(sync.isPaused)
+    }
+
+    @MainActor
+    func testOfflineConsumerRestartsSyncDespiteExistingDemand() async {
+        let refresh = Gate()
+        let service = Service()
+        let sync = service.makeSync()
+        let task = Task { await sync.withTemporarySync { await refresh.hold() } }
+        await refresh.entered()
+        await sync.withTemporarySync(needsRestart: true) {
+            XCTAssertEqual(service.events, ["start", "queues", "start", "queues"])
+        }
+        await sync.setForeground(true, needsRestart: true)
+        refresh.open()
+        await task.value
+        XCTAssertEqual(service.events, ["start", "queues", "start", "queues", "start", "queues"])
+        await sync.setForeground(false)
+        XCTAssertEqual(service.events.suffix(2), ["stop", "paused"])
     }
 
     @MainActor
@@ -111,27 +129,58 @@ final class WatchSyncTests: XCTestCase {
     }
 
     @MainActor
-    func testRetiredClientIgnoresOldDemandAndLateStopCompletion() async {
-        for stopping in [false, true] {
-            let body = Gate(), stop = Gate()
-            let old = Service(stop: stop)
-            let sync = old.makeSync()
-            let consumer = Task { await sync.withTemporarySync { await body.hold() } }
-            await body.entered()
-            if stopping {
-                consumer.cancel()
-                await stop.entered()
-            }
-            sync.invalidate()
-            let replacement = Service()
-            await replacement.makeSync().setForeground(true)
-            await sync.withTemporarySync { XCTFail("Stale work ran") }
-            stop.open()
-            body.open()
-            await consumer.value
-            XCTAssertEqual(old.events, stopping ? ["start", "queues", "stop"] : ["start", "queues"])
-            XCTAssertEqual(replacement.events, ["start", "queues"])
+    func testDemandWithdrawsPublishedPauseBeforeStartingSDK() async {
+        let service = Service()
+        let sync = service.makeSync()
+        await sync.setForeground(true)
+        await sync.setForeground(false)
+        let checkPause = Task {
+            XCTAssertTrue(sync.wantsSync)
+            XCTAssertFalse(sync.isPaused)
+            XCTAssertTrue(service.events.contains("resumed"), "Call revalidation must already be canceled")
         }
+        await sync.withTemporarySync { await checkPause.value }
+        XCTAssertEqual(service.events.suffix(5), ["resumed", "start", "queues", "stop", "paused"])
+    }
+
+    @MainActor
+    func testShutdownWaitsForPendingStartAndDiscardsWork() async {
+        let start = Gate()
+        let old = Service()
+        old.start = start
+        let sync = old.makeSync()
+        let consumer = Task { await sync.withTemporarySync { XCTFail("Retired work ran") } }
+        await start.entered()
+        let shutdown = Task { await sync.shutdown() }
+        await waitUntil { !sync.wantsSync }
+        await sync.withTemporarySync { XCTFail("New work acquired retired sync") }
+        XCTAssertEqual(old.events, ["start"])
+        start.open()
+        await shutdown.value
+        await consumer.value
+        XCTAssertEqual(old.events, ["start", "stop"])
+        XCTAssertFalse(sync.isPaused)
+    }
+
+    @MainActor
+    func testShutdownDuringStopAndOldDemandDoNotAffectReplacement() async {
+        let body = Gate(), stop = Gate()
+        let old = Service(stop: stop)
+        let sync = old.makeSync()
+        let consumer = Task { await sync.withTemporarySync { await body.hold() } }
+        await body.entered()
+        consumer.cancel()
+        await stop.entered()
+        let release = Task { stop.open() }
+        await sync.shutdown()
+        await release.value
+        let replacement = Service()
+        await replacement.makeSync().setForeground(true)
+        await sync.withTemporarySync { XCTFail("Stale work ran") }
+        body.open()
+        await consumer.value
+        XCTAssertEqual(old.events, ["start", "queues", "stop"])
+        XCTAssertEqual(replacement.events, ["start", "queues"])
     }
 
     @MainActor

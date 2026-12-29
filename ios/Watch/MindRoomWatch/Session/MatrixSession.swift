@@ -88,8 +88,7 @@ final class MatrixSession: ObservableObject {
     /// The app's scene came to the front or left it: sync follows, and credentials that waited sign in.
     func sceneChanged(inFront: Bool) async {
         self.inFront = inFront
-        updateCallRevalidation()
-        await sync?.setForeground(inFront)
+        await sync?.setForeground(inFront, needsRestart: isSyncUnavailable)
         if self.inFront, !waiting.isEmpty { await serially { await self.connectWaiting() } }
     }
 
@@ -192,7 +191,7 @@ final class MatrixSession: ObservableObject {
     private func endSession(logOut: Bool) async {
         let endingClient = client
         let endingCredential = credential ?? SessionStore.load()
-        let endingSync = syncService
+        let endingSync = sync
         let endingAPI = apiSession
         let endState: State
         do {
@@ -207,10 +206,15 @@ final class MatrixSession: ObservableObject {
         credential = nil
         serverConfig = nil
         apiSession = MindRoomAPISession()
-        tearDown()
+        cancelCallRevalidation()
+        handles.forEach { $0.cancel() }
+        handles = []
+        syncService = nil
+        sync = nil
+        syncState = .idle
         state = endState
         AgentCallController.shared.stop()
-        await endingSync?.stop()
+        await endingSync?.shutdown()
         async let revoke: Void = endingAPI.revoke()
         if logOut, let endingClient { try? await endingClient.logout() }
         if let endingCredential { SessionStore.removeStore(endingCredential) }
@@ -259,14 +263,14 @@ final class MatrixSession: ObservableObject {
 
     func withTemporarySync(for client: Client, _ work: @MainActor () async -> Void) async {
         guard self.client === client else { return }
-        await sync?.withTemporarySync(work)
+        await sync?.withTemporarySync(needsRestart: isSyncUnavailable, work)
     }
 
     func retrySync() async { await sync?.retry() }
 
     /// The call's audio keeps the app running when the wrist is down, but Matrix sync is paused.
     private func updateCallRevalidation() {
-        guard !inFront, sync?.isPaused == true, callIsActive, let credential else {
+        guard sync?.isPaused == true, callIsActive, let credential else {
             cancelCallRevalidation()
             return
         }
@@ -327,7 +331,7 @@ final class MatrixSession: ObservableObject {
                 guard let self, self.client === client else { return }
                 self.syncState = state
                 // A send that failed for want of a network stops the room's queue until it is turned on again.
-                if state == .running, self.sync?.wantsSync == true { await client.enableAllSendQueues(enable: true) }
+                if state == .running { await self.sync?.syncDidRun() }
             }
         }))
         let sync = WatchSync(start: { await syncService.start() }, stop: { await syncService.stop() },
@@ -354,16 +358,6 @@ final class MatrixSession: ObservableObject {
             log.notice("session revoked")
             await self.endSession(logOut: false)
         }
-    }
-
-    private func tearDown() {
-        cancelCallRevalidation()
-        handles.forEach { $0.cancel() }
-        handles = []
-        syncService = nil
-        sync?.invalidate()
-        sync = nil
-        syncState = .idle
     }
 }
 

@@ -1,7 +1,6 @@
 import Foundation
 import MatrixRustSDK
 import MindRoomWatchKit
-import WatchKit
 
 /// What a MindRoom push is about, read with the watch's own client using the push's room and event ids.
 /// Its thread is read too, so a notification offers only what the thread screen would.
@@ -20,25 +19,42 @@ enum PushedEvent {
     ) async -> PushedEvent? {
         guard let roomId = userInfo["room_id"] as? String, let pushedId = userInfo["event_id"] as? String else { return nil }
         if session.client == nil { await session.restore() }
-        guard let client = session.client, let userId = try? client.userId(),
-              let room = try? client.getRoom(roomId: roomId) else { return nil }
-        // The room's state is read beside the events when that is due, or the read under way is waited for: the
-        // thread's screen folds voice echoes with the same trust, and what the push is must be the same there
-        // and here. When it cannot be read, the trust the app last read stands, or none (nothing is hidden).
-        let trust = RoomTrust.of(roomId, userId: userId, cached: ResolvedCache.get(userId: userId, roomId: roomId))
-        let trustRead = Task { await trust.refresh { await roomState(client, roomId: roomId) } }
-        var read = try? await room.loadOrFetchEventJsonWithRelations(eventId: pushedId)
-        // When the event does not decrypt, keep sync running while waiting for the room's keys.
+        guard let client = session.client, let userId = try? client.userId() else { return nil }
+        var trustContext: (RoomTrust, Task<Void, Never>)?
+        func initialRead(in room: Room) async -> [String]? {
+            // Read trust beside the event, just as the thread screen does; a failed read keeps the cached trust.
+            let trust = RoomTrust.of(roomId, userId: userId, cached: ResolvedCache.get(userId: userId, roomId: roomId))
+            trustContext = (trust, Task { await trust.refresh { await roomState(client, roomId: roomId) } })
+            return try? await room.loadOrFetchEventJsonWithRelations(eventId: pushedId)
+        }
+
+        var room = try? client.getRoom(roomId: roomId)
+        var read: [String]?
+        if let room { read = await initialRead(in: room) }
         let locked = { (jsons: [String]?) in jsons?.first.flatMap(parse)?["type"] as? String == "m.room.encrypted" }
-        if locked(read) {
+        if room == nil || locked(read) {
             await session.withTemporarySync(for: client) {
+                if room == nil {
+                    // A room joined since the watch last synced is not in the local store yet.
+                    room = try? client.getRoom(roomId: roomId)
+                    for _ in 0..<5 where room == nil {
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                        guard session.client === client else { return }
+                        room = try? client.getRoom(roomId: roomId)
+                    }
+                }
+                guard let room else { return }
+                if read == nil { read = await initialRead(in: room) }
+                // Keep the same demand through discovery and the wait for the room's keys.
                 for _ in 0..<5 where locked(read) {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard session.client === client else { return }
                     read = try? await room.loadOrFetchEventJsonWithRelations(eventId: pushedId)
                 }
             }
         }
-        guard var jsons = read, var event = jsons.first.flatMap(parse) else { return nil }
+        guard !Task.isCancelled, session.client === client, let room, let (trust, trustRead) = trustContext,
+              var jsons = read, var event = jsons.first.flatMap(parse) else { return nil }
         // A finished agent reply is pushed as the edit that finished it: the push is about the reply.
         var eventId = pushedId
         let subject = ThreadSnapshot.pushedEventId(of: event)
