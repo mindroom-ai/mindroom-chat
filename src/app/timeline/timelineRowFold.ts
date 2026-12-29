@@ -136,9 +136,8 @@ const passMarker = (run: ReplyRun, event: MatrixEvent): ReplyRun => ({
 /**
  * The reply run above `index`, read backwards: the quiet markers below the nearest other row, that
  * row, and the message it and the rows above it all reply to, if that message sits right above
- * them past quiet markers. A closed fold's break ends the run, and is no row of it: the rows
- * above it, and the event that draws it, are not right above a reply below it. Matches folding
- * from the top.
+ * them past quiet markers. A closed fold ends the run, but can stand in for its last member.
+ * Matches folding from the top.
  */
 const primeReplyRun = (
   getEvent: (index: number) => MatrixEvent | undefined,
@@ -222,7 +221,7 @@ type FoldOptions = {
   isFoldBreak?: (index: number) => boolean;
   /** Silent audit folds display their own date, unlike membership breaks. */
   isDatedFold?: (index: number) => boolean;
-  /** A break that stands in for its reply targets, unlike an audit or a finished turn. */
+  /** The adjacent reply target a break can stand in for, unlike an audit or finished turn. */
   foldReplyAnchor?: (index: number) => string | undefined;
   getDatedRowBeforeWindow?: () => MatrixEvent | undefined;
   /** Put a date over the first day, even if the room only has one day of messages. */

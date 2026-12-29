@@ -36,7 +36,7 @@ export const useThreadJumpToUnread = (options: {
     if (!active || !id || marker.dismissed || marker.jumping || !scrollElement?.clientHeight)
       return;
     const row = getEventElementById(scrollElement, id);
-    const index = options.indexOf(id);
+    const index = options.indexOf(unread.dividerId ?? id);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
       : range && index >= 0 && index < range.startIndex;

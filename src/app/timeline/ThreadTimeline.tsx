@@ -1059,6 +1059,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const scheduledTurns = useMemo(
     () => ({
       qualifies: isScheduledPromptRow,
+      loadOlderAt: threadLoadOlderAt,
       isSkipped: (event: MatrixEvent) => {
         const id = event.getId() ?? '';
         return (
@@ -1074,6 +1075,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }),
     [
       isScheduledPromptRow,
+      threadLoadOlderAt,
       isHiddenBeforeTurnFolds,
       groupedTailIds,
       secretRequestTimeline.hiddenEventIds,
@@ -1227,7 +1229,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ),
     [openingUnread, isHiddenOutsideTurn, isClosedTurnRow, scheduledAnchorById]
   );
-  const threadUnreadId = unreadAtOpen?.covered ? unreadAtOpen.candidateId : undefined;
+  const threadUnreadId = unreadAtOpen?.covered
+    ? (unreadAtOpen.dividerId ?? unreadAtOpen.candidateId)
+    : undefined;
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;

@@ -46,6 +46,8 @@ export type ScheduledTurnRules = {
   qualifies: (event: MatrixEvent) => boolean;
   isSkipped: (event: MatrixEvent) => boolean;
   breakBefore?: (event: MatrixEvent) => boolean;
+  /** Index immediately before the inline history gap. */
+  loadOlderAt?: number;
 };
 
 const NO_SCHEDULE_PINS = new Set<string>();
@@ -91,8 +93,16 @@ export const planThreadTurnFolds = (
 ): ThreadTurnFold[] => {
   const { scheduled } = rules;
   const folds: ThreadTurnFold[] = scheduled
-    ? planFolds(events, { ...scheduled, pinnedIds: NO_SCHEDULE_PINS }, 1, (event) =>
-        scheduled.qualifies(event) ? event : undefined
+    ? planFolds(
+        events,
+        {
+          isSkipped: scheduled.isSkipped,
+          pinnedIds: NO_SCHEDULE_PINS,
+          breakBefore: (event, index) =>
+            index - 1 === scheduled.loadOlderAt || !!scheduled.breakBefore?.(event),
+        },
+        1,
+        (event) => (scheduled.qualifies(event) ? event : undefined)
       ).map(({ eventIds, values }) => ({
         hiddenIds: eventIds,
         count: eventIds.length,
@@ -146,7 +156,8 @@ export const planThreadTurnFolds = (
   };
   let turnStart: number | undefined;
   events.forEach((event, index) => {
-    if (!rules.startsTurn(event) && !scheduled?.qualifies(event)) return;
+    // A scheduled prompt already starts an ordinary turn, so it cannot be in both folds.
+    if (!rules.startsTurn(event)) return;
     if (turnStart !== undefined) foldTurn(turnStart, index, false);
     turnStart = index;
   });

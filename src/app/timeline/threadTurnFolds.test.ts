@@ -68,6 +68,18 @@ describe('planThreadTurnFolds', () => {
     ).toEqual(['1,4 (2)', '6 (1)', '7 (1)', '9 (1)']);
   });
 
+  it('does not fold across a history gap before a rowless edit', () => {
+    expect(
+      plan(['p', 'w', 'w', 'e', 'w', 'w'], {
+        scheduled: {
+          qualifies: (event) => rowOf(event).startsWith('w'),
+          isSkipped: () => false,
+          loadOlderAt: 2,
+        },
+      })
+    ).toEqual(['1,2 (2)', '4,5 (2)']);
+  });
+
   it.each<[string, Row[], string[]]>([
     [
       'folds the rows between the question and the last agent message',

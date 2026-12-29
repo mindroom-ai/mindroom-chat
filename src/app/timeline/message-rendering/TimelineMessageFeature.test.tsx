@@ -2100,6 +2100,22 @@ describe('timeline message feature', () => {
       .find(({ props }) => props.mEvent === events[2]);
     expect(answer?.props.collapse).toBe(false);
     expect(answer?.props.reply).toBeUndefined();
+
+    const answerToFirst = message('$answer-to-first', agent, {}, '$first');
+    const earlier = await mountFeature(
+      [rows[0]!, rows[1]!, rowFor(answerToFirst, 2)],
+      '$thread',
+      undefined,
+      {
+        tilePlacement: { start: 0 },
+        scheduledTiles: true,
+      }
+    );
+    const quoted = earlier.renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === answerToFirst);
+    expect(quoted?.props.reply?.props.replyEventId).toBe('$first');
+
     const human = renderer.root
       .findAllByType(Message)
       .find(({ props }) => props.mEvent === events[4]);

@@ -128,7 +128,7 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
  */
 export const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: MembershipFoldRules & { breakBefore?: (event: MatrixEvent) => boolean },
+  rules: MembershipFoldRules & { breakBefore?: (event: MatrixEvent, index: number) => boolean },
   min: number,
   read: (event: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
@@ -154,10 +154,10 @@ export const planFolds = <T>(
     passedIds = [];
   };
 
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
+    if (rules.breakBefore?.(event, index)) flush();
     const id = event.getId();
     if (!id) continue;
-    if (rules.breakBefore?.(event)) flush();
     if (rules.pinnedIds.has(id)) {
       flush();
       continue;

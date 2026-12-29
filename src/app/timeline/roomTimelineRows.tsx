@@ -779,18 +779,21 @@ export const renderTimelineTiles = (p: {
     return undefined;
   };
   const scheduledAnchorById = turnFolds?.view.scheduledAnchorById;
+  const turnBreakAt = (event: MatrixEvent | undefined) =>
+    turnFolds?.view.breaks.get(event?.getId() ?? '');
   const closedScheduledBreakAt = (index: number) => {
-    const id = getRowEvent(index)?.getId();
-    return id && scheduledAnchorById?.get(id) === id ? id : undefined;
+    const state = turnBreakAt(getRowEvent(index));
+    return state?.open === false && state.fold.scheduled ? state.fold : undefined;
   };
   const isRowHidden = (event: MatrixEvent): boolean => {
     const audit = foldAt(event)?.fold;
     if (audit && 'runs' in audit) return false;
     const id = event.getId() ?? '';
-    if (scheduledAnchorById?.get(id) === id) return false;
+    const turnBreak = turnBreakAt(event);
+    if (turnBreak?.open === false && turnBreak.fold.scheduled) return false;
     return (
       !!turnFolds?.view.hiddenIds.has(id) ||
-      turnFolds?.view.breaks.get(id)?.open === false ||
+      turnBreak?.open === false ||
       messageData.threadSummaryTimeline.hiddenEventIds.has(id) ||
       messageData.secretRequestTimeline.hiddenEventIds.has(id) ||
       // Parked or embedded notices do not take part in the mounted author walk.
@@ -823,12 +826,12 @@ export const renderTimelineTiles = (p: {
         byAnchor?.get(event.getId() ?? ''),
         messageData.pasteAttachments
       ),
-    resolveReplyTarget: (id) => scheduledAnchorById?.get(id) ?? anchorByTail?.get(id) ?? id,
+    resolveReplyTarget: anchorByTail?.size ? (id) => anchorByTail.get(id) ?? id : undefined,
     isFoldBreak: (index) =>
       !!closedScheduledBreakAt(index) || foldAt(getRowEvent(index))?.open === false,
     isDatedFold: (index) =>
       !!closedScheduledBreakAt(index) || isDatedFold(foldAt(getRowEvent(index))),
-    foldReplyAnchor: closedScheduledBreakAt,
+    foldReplyAnchor: (index) => closedScheduledBreakAt(index)?.hiddenIds.at(-1),
     getDatedRowBeforeWindow: threadId
       ? undefined
       : () =>
@@ -866,7 +869,7 @@ export const renderTimelineTiles = (p: {
       return p.captureRowEvents?.run(item.key, () => null) ?? null;
     }
     const context = rowContexts.get(eventIndex);
-    const turnBreak = turnFolds?.view.breaks.get(id);
+    const turnBreak = turnBreakAt(event);
     const fold = foldAt(event);
     const silentRunFold = fold && 'runs' in fold.fold ? fold.fold : undefined;
     const membershipFold = fold && 'summary' in fold.fold ? fold.fold : undefined;

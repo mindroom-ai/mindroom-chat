@@ -104,21 +104,40 @@ const fixture = (withThread = true) => {
   return { client, room, thread, read, render, useOpening };
 };
 
-it('places new messages above the scheduled break holding the first unread member', () => {
+it('shows unread at the closed schedule but jumps to its actual unread member', async () => {
   const firstUnread = message('$unread-member', 20);
-  const evidence = {
-    candidates: new Map([['$unread-member', { row: firstUnread, atOpen: true }]]),
-    covered: true,
-    splitGroupBefore: () => false,
-  };
-  expect(
-    projectThreadUnreadAtOpen(
-      evidence,
-      () => false,
-      () => true,
-      new Map([['$unread-member', '$break']])
-    )
-  ).toEqual({ candidateId: '$break', covered: true });
+  const unread = projectThreadUnreadAtOpen(
+    {
+      candidates: new Map([['$unread-member', { row: firstUnread, atOpen: true }]]),
+      covered: true,
+      splitGroupBefore: () => false,
+    },
+    () => false,
+    () => true,
+    new Map([['$unread-member', '$break']])
+  );
+  const scrollElement = document.createElement('div');
+  document.body.append(scrollElement);
+  onTestFinished(() => scrollElement.remove());
+  Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
+  const queue = vi.fn<ThreadTargetCommands['queue']>();
+  const { result } = renderHook(() =>
+    useThreadJumpToUnread({
+      visit: 'scheduled',
+      threadId: rootId,
+      bare: true,
+      active: true,
+      unread,
+      scrollElement,
+      range: { startIndex: 10, endIndex: 15 },
+      indexOf: (id) => (id === '$break' ? 8 : 11),
+      queue,
+    })
+  );
+  expect(result.current.shown).toBe(true);
+  await act(() => result.current.jump());
+  expect(queue).toHaveBeenCalledWith(expect.objectContaining({ eventId: '$unread-member' }));
+  expect(unread).toEqual({ candidateId: '$unread-member', dividerId: '$break', covered: true });
 });
 
 it('chooses the first eligible reply even when a different reply produces the badge', () => {
