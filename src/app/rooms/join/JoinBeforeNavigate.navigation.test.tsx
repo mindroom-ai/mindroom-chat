@@ -26,6 +26,7 @@ import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 const mocks = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   summary: undefined as unknown,
+  joined: true,
   navigateRoom: vi.fn(),
   navigateRoomThreadDirect: vi.fn(),
   navigateSpace: vi.fn(),
@@ -54,10 +55,11 @@ vi.mock('../RoomSummaryLoader', () => ({
   }) => children({ status: AsyncStatus.Success, data: mocks.summary }, vi.fn()),
 }));
 
-// The join itself succeeded; what is left is where the app goes next.
+// Set the access result so these tests can focus on what happens to the route.
 vi.mock('../RoomAccessControl', () => ({
   RoomAccessControl: ({
     children,
+    fallback,
   }: {
     children: (access: {
       kind: 'join';
@@ -66,14 +68,17 @@ vi.mock('../RoomAccessControl', () => ({
       requested: boolean;
       succeeded: boolean;
     }) => React.ReactNode;
+    fallback: React.ReactNode;
   }) =>
-    children({
-      kind: 'join',
-      activate: vi.fn(),
-      loading: false,
-      requested: false,
-      succeeded: true,
-    }),
+    mocks.joined
+      ? children({
+          kind: 'join',
+          activate: vi.fn(),
+          loading: false,
+          requested: false,
+          succeeded: true,
+        })
+      : fallback,
 }));
 
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
@@ -107,6 +112,7 @@ const renderJoined = (props: React.ComponentProps<typeof JoinBeforeNavigate>) =>
 describe('JoinBeforeNavigate after a join', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.joined = true;
     mocks.summary = {
       room_id: '!room:example.org',
       name: 'Room',
@@ -243,6 +249,7 @@ it.each([
         [childId, laterIssue],
       ])
     );
+    mocks.joined = false;
     mocks.summary = { room_id: roomId, name: room.name, join_rule: JoinRule.Invite };
     const router = createMemoryRouter(
       [

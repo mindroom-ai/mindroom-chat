@@ -408,10 +408,6 @@ function SummaryCard({
   }
   // A summary without a join rule comes from a public room, as the spec's default says.
   const joinRule = (summary.join_rule as JoinRule | undefined) ?? JoinRule.Public;
-  const invited = summary.membership === Membership.Invite;
-  const blocked = !invited && (joinRule === JoinRule.Invite || joinRule === JoinRule.Private);
-  const knock =
-    !invited && (joinRule === JoinRule.Knock || joinRule === ('knock_restricted' as JoinRule));
   // A space reads as one: its initials on a rounded square and "Space" beside the member count.
   const isSpace = summary.room_type === RoomType.Space;
   const { membership: keptMembership } = useMyMembership(roomId);
@@ -465,52 +461,59 @@ function SummaryCard({
       <InvitedBy roomId={roomId} />
       {banned ? (
         <BanNote roomId={roomId} />
-      ) : blocked ? (
-        <Text size="T300" style={{ color: color.Critical.Main }}>
-          {t('sharedUi.roomCard.accessUnavailable')}
-        </Text>
       ) : (
         <RoomAccessControl
           roomIdOrAlias={roomId}
           roomId={roomId}
           roomName={name}
-          joinRule={invited ? JoinRule.Invite : joinRule}
+          joinRule={joinRule}
           membership={summary.membership as Membership | undefined}
           viaServers={viaServers}
+          fallback={
+            <Text size="T300" style={{ color: color.Critical.Main }}>
+              {t('sharedUi.roomCard.accessUnavailable')}
+            </Text>
+          }
         >
-          {(access) => (
-            <>
-              {access.succeeded &&
-                !knock &&
-                (redirectToCanonical ? (
-                  <CanonicalRoomLinkRedirect roomId={roomId} eventId={eventId} isSpace={isSpace} />
-                ) : (
-                  <JoinedNavigation
-                    roomId={roomId}
-                    eventId={eventId}
-                    threadId={threadId}
-                    isSpace={isSpace}
-                  />
-                ))}
-              <KitButton
-                className={roomCardCss.ActionButton}
-                tone={knock ? 'neutral' : 'primary'}
-                fill="Solid"
-                size="lg"
-                disabled={knock ? access.requested : access.succeeded}
-                onClick={access.activate}
-              >
-                <Text as="span" size="B400" truncate>
-                  {knock
-                    ? access.requested
-                      ? t('sharedUi.roomCard.requestSent')
-                      : t('sharedUi.roomCard.requestToJoin')
-                    : t('sharedUi.roomCard.join')}
-                </Text>
-              </KitButton>
-              {access.joinError !== undefined && <JoinFailure error={access.joinError} />}
-            </>
-          )}
+          {(access) => {
+            const knock = access.kind === 'knock';
+            return (
+              <>
+                {access.succeeded &&
+                  (redirectToCanonical ? (
+                    <CanonicalRoomLinkRedirect
+                      roomId={roomId}
+                      eventId={eventId}
+                      isSpace={isSpace}
+                    />
+                  ) : (
+                    <JoinedNavigation
+                      roomId={roomId}
+                      eventId={eventId}
+                      threadId={threadId}
+                      isSpace={isSpace}
+                    />
+                  ))}
+                <KitButton
+                  className={roomCardCss.ActionButton}
+                  tone={knock ? 'neutral' : 'primary'}
+                  fill="Solid"
+                  size="lg"
+                  disabled={knock ? access.requested : access.succeeded}
+                  onClick={access.activate}
+                >
+                  <Text as="span" size="B400" truncate>
+                    {knock
+                      ? access.requested
+                        ? t('sharedUi.roomCard.requestSent')
+                        : t('sharedUi.roomCard.requestToJoin')
+                      : t('sharedUi.roomCard.join')}
+                  </Text>
+                </KitButton>
+                {access.joinError !== undefined && <JoinFailure error={access.joinError} />}
+              </>
+            );
+          }}
         </RoomAccessControl>
       )}
       <KnownRoomActions roomId={roomId} address={roomIdOrAlias} />

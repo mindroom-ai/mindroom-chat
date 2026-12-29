@@ -1,7 +1,8 @@
 import React from 'react';
+import { EventEmitter } from 'node:events';
 import { MemoryRouter } from 'react-router-dom';
-import { JoinRule, type MatrixClient } from 'matrix-js-sdk';
-import { act, create } from 'react-test-renderer';
+import { JoinRule, RoomEvent, RoomType, type MatrixClient } from 'matrix-js-sdk';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -86,12 +87,12 @@ vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));
 
-vi.mock('../../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({
-    navigateRoom: vi.fn(),
-    navigateSpace: vi.fn(),
-  }),
+const navigation = vi.hoisted(() => ({
+  navigateRoom: vi.fn(),
+  navigateRoomThreadDirect: vi.fn(),
+  navigateSpace: vi.fn(),
 }));
+vi.mock('../../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
 
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Mobile: 'Mobile' },
@@ -177,6 +178,7 @@ describe('JoinBeforeNavigate room access', () => {
       reason: undefined,
       viaServers: ['resident.example.org'],
     });
+    expect(navigation.navigateRoom).not.toHaveBeenCalled();
   });
 
   it('joins an alias through its resolved room and routing servers', async () => {
@@ -320,34 +322,84 @@ describe('JoinBeforeNavigate room access', () => {
     });
   });
 
-  it('keeps invite-only rooms blocked without an invitation', () => {
-    summaryLoaderMock.state = {
-      status: AsyncStatus.Success,
-      data: {
-        room_id: '!invite-only:example.org',
-        name: 'Invite-only room',
-        join_rule: JoinRule.Invite,
-        membership: 'leave',
-      },
-    };
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="!invite-only:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+  it.each([
+    { joinRule: JoinRule.Knock, before: 'Request to join', destination: 'room' },
+    { joinRule: JoinRule.Knock, before: 'Request to join', destination: 'space' },
+    { joinRule: JoinRule.Knock, before: 'Request sent', destination: 'thread' },
+    { joinRule: JoinRule.Invite, before: 'Access unavailable', destination: 'event' },
+  ])(
+    'opens the $destination after a late invite replaces $before',
+    async ({ joinRule, before, destination }) => {
+      const roomId = '!private:example.org';
+      const eventId = destination === 'event' || destination === 'thread' ? '$event' : undefined;
+      const threadId = destination === 'thread' ? '$root' : undefined;
+      const pending = before === 'Request sent';
+      const viaServers = ['resident.example.org'];
+      summaryLoaderMock.resolvedViaServers = viaServers;
+      summaryLoaderMock.state = {
+        status: AsyncStatus.Success,
+        data: {
+          room_id: roomId,
+          name: 'Private room',
+          room_type: destination === 'space' ? RoomType.Space : undefined,
+          join_rule: joinRule,
+          membership: pending ? 'knock' : 'leave',
+        },
+      };
+      const events = new EventEmitter();
+      const client = {
+        ...mx,
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+      } as MatrixClient;
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(
+          <MatrixClientProvider value={client}>
+            <MemoryRouter>
+              <JoinBeforeNavigate
+                roomIdOrAlias="#private:example.org"
+                eventId={eventId}
+                threadId={threadId}
+              />
+            </MemoryRouter>
+          </MatrixClientProvider>
+        );
+      });
+      const withLabel = (label: string) =>
+        renderer.root.findAll((node) => node.children.includes(label));
+      const button = (label: string) =>
+        renderer.root
+          .findAllByType('button')
+          .find((node) => node.findAll((child) => child.children.includes(label)).length > 0);
+      expect(withLabel(before)).toHaveLength(1);
+      expect(button('Join')).toBeUndefined();
+      if (joinRule === JoinRule.Knock) expect(button(before)?.props.disabled).toBe(pending);
 
-    expect(
-      renderer.root.findAll((node) => node.children.includes('Access unavailable'))
-    ).toHaveLength(1);
-    expect(renderer.root.findAll((node) => node.children.includes('Retry room info'))).toHaveLength(
-      0
-    );
-    expect(renderer.root.findAll((node) => node.children.includes('Join'))).toHaveLength(0);
-    expect(mx.joinRoom).not.toHaveBeenCalled();
-  });
+      act(() => {
+        events.emit(RoomEvent.MyMembership, { roomId }, 'invite');
+      });
+      expect(button('Join')?.props.disabled).toBe(false);
+      expect(withLabel(before)).toHaveLength(0);
+      await act(async () => {
+        button('Join')?.props.onClick();
+        await Promise.resolve();
+      });
+
+      expect(mx.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers });
+      expect(mx.knockRoom).not.toHaveBeenCalled();
+      expect(button('Join')?.props.disabled).toBe(true);
+      const replace = { replace: true };
+      expect(navigation.navigateRoom.mock.calls).toEqual(
+        destination === 'room' || destination === 'event' ? [[roomId, eventId, replace]] : []
+      );
+      expect(navigation.navigateRoomThreadDirect.mock.calls).toEqual(
+        threadId ? [[roomId, threadId, eventId, replace]] : []
+      );
+      expect(navigation.navigateSpace.mock.calls).toEqual(
+        destination === 'space' ? [[roomId, replace]] : []
+      );
+      act(() => renderer.unmount());
+    }
+  );
 });
