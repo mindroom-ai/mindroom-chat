@@ -27,6 +27,7 @@ type JoinRoomRowProps = RoomListing & {
   viaServers?: string[];
   /** Undefined while the room's details load. */
   joinRule?: JoinRule;
+  retry?: () => void;
   /** IDs of the rooms the user has joined. */
   allRooms: string[];
   /** Opens a joined room, or the room's join preview. */
@@ -47,6 +48,7 @@ export function JoinRoomRow({
   avatarUrl,
   memberCount,
   joinRule,
+  retry,
   allRooms,
   onOpen,
 }: JoinRoomRowProps) {
@@ -121,7 +123,11 @@ export function JoinRoomRow({
           joinRule={joinRule}
           viaServers={viaServers}
           fallback={
-            joinRule === undefined ? (
+            retry ? (
+              <KitButton {...actionProps} onClick={retry}>
+                {t('sharedUi.roomCard.retryRoomInfo')}
+              </KitButton>
+            ) : joinRule === undefined ? (
               <KitButton className={css.RowAction} disabled>
                 <Spinner variant="Secondary" fill="Soft" size="100" />
               </KitButton>

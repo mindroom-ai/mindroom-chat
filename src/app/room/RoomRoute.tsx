@@ -154,7 +154,7 @@ export function RoomRoute({
   if (space) {
     return (
       <Navigate
-        to={{ pathname: getSpacePath(roomIdOrAlias), search, hash }}
+        to={{ pathname: getSpacePath(serverRoomId ?? roomIdOrAlias), search, hash }}
         state={state}
         replace
       />

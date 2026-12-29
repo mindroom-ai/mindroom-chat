@@ -6,6 +6,7 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { generatePath, matchPath } from 'react-router-dom';
 import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
+import { lookupRoomAlias } from '../matrix/hooks/useRoomAliasDirectory';
 import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
@@ -52,29 +53,13 @@ const namesRoom = (segment: Segment): boolean => segment.name !== EVENT_SEGMENT;
 const buildPathname = (pattern: string, segments: Segment[]): string =>
   generatePath(pattern, Object.fromEntries(segments.map(({ name, text }) => [name, text])));
 
-/**
- * A room or space segment as a room ID from what the client already holds: an alias maps to the
- * room that carries it as its canonical or an alternative alias, and a segment that is no alias
- * stays as it is. Undefined for an alias no room carries. Only an alias makes it read the client.
- */
-const knownRoomId = (mx: MatrixClient, roomIdOrAlias: string): string | undefined =>
-  isRoomAlias(roomIdOrAlias) ? getCanonicalAliasRoomId(mx, roomIdOrAlias) : roomIdOrAlias;
+type LocalAliasPolicy = (roomId: string) => boolean;
+const acceptLocalAlias: LocalAliasPolicy = () => true;
 
-/**
- * The room ID the homeserver's room directory gives for an alias, with any routing servers it
- * named; else the alias alone, never a throw.
- */
-const directoryRoom = async (
-  mx: MatrixClient,
-  alias: string
-): Promise<{ roomId: string; servers?: unknown }> => {
-  try {
-    const { room_id: roomId, servers } = await mx.getRoomIdForAlias(alias);
-    if (!roomId) return { roomId: alias };
-    return { roomId, servers };
-  } catch {
-    return { roomId: alias };
-  }
+const localRoomId = (mx: MatrixClient, address: string, acceptAlias: LocalAliasPolicy) => {
+  if (!isRoomAlias(address)) return address;
+  const roomId = getCanonicalAliasRoomId(mx, address);
+  return roomId && acceptAlias(roomId) ? roomId : undefined;
 };
 
 /** Whether a room or space segment of the route is an alias. Event segments never count. */
@@ -88,12 +73,16 @@ export const pathnameContainsAliasRoute = (pathname: string): boolean =>
  * its room ID, other aliases stay, without network access. Gives back the pathname unchanged when
  * it is no room or space route. Search and hash are the caller's to append.
  */
-export const canonicalizeSessionPathname = (mx: MatrixClient, pathname: string): string => {
+export const canonicalizeSessionPathname = (
+  mx: MatrixClient,
+  pathname: string,
+  acceptAlias = acceptLocalAlias
+): string => {
   const route = matchRoomRoute(pathname);
   if (!route) return pathname;
   const segments = route.segments.map((segment) =>
     namesRoom(segment)
-      ? { ...segment, text: knownRoomId(mx, segment.text) ?? segment.text }
+      ? { ...segment, text: localRoomId(mx, segment.text, acceptAlias) ?? segment.text }
       : segment
   );
   return buildPathname(route.pattern, segments);
@@ -109,11 +98,13 @@ export type ResolvedCanonicalRoute = {
  * The pathname with room IDs for the visible route and any routing servers returned by the
  * homeserver's directory, without committing them yet so a cancelled navigation cannot overwrite
  * an active visit's hints. A failed lookup keeps its alias, so the promise rejects only when the
- * client itself throws.
+ * local room state or the supplied lookup throws.
  */
 export const resolveCanonicalizedRoute = async (
   mx: MatrixClient,
-  pathname: string
+  pathname: string,
+  lookup = (alias: string) => lookupRoomAlias(mx, alias),
+  acceptAlias = acceptLocalAlias
 ): Promise<ResolvedCanonicalRoute> => {
   const route = matchRoomRoute(pathname);
   if (!route) return { pathname, directoryVia: [] };
@@ -121,13 +112,14 @@ export const resolveCanonicalizedRoute = async (
   const segments = await Promise.all(
     route.segments.map(async (segment) => {
       if (!namesRoom(segment)) return segment;
-      const local = knownRoomId(mx, segment.text);
+      const local = localRoomId(mx, segment.text, acceptAlias);
       if (local !== undefined) return { ...segment, text: local };
-      const resolved = await directoryRoom(mx, segment.text);
-      if (resolved.servers !== undefined) {
-        directoryVia.push({ roomId: resolved.roomId, servers: resolved.servers });
+      const { answer } = await lookup(segment.text);
+      if (!answer) return segment;
+      if (answer.servers !== undefined) {
+        directoryVia.push({ roomId: answer.room_id, servers: answer.servers });
       }
-      return { ...segment, text: resolved.roomId };
+      return { ...segment, text: answer.room_id };
     })
   );
   return { pathname: buildPathname(route.pattern, segments), directoryVia };

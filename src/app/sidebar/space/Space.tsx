@@ -17,7 +17,7 @@ import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { SpaceProvider, useSpace } from '../../matrix/hooks/useSpace';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
-import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
+import { getCanonicalAliasOrRoomId, isRoomAlias } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { SidebarSearchLauncher } from '../SidebarSearchLauncher';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -89,11 +89,15 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   // An alias the client does not know yet resolves through the server first.
   if (isResolvingAlias) return <RouteResolving />;
 
-  if (eventId || (joined && room && !room.isSpaceRoom())) {
+  if (
+    (eventId && (!isRoomAlias(spaceIdOrAlias) || joined)) ||
+    (joined && room && !room.isSpaceRoom())
+  ) {
+    const address = serverRoomId ?? spaceIdOrAlias;
     const path =
       room && directs.has(room.roomId)
-        ? getDirectRoomPath(spaceIdOrAlias, eventId)
-        : getHomeRoomPath(spaceIdOrAlias, eventId);
+        ? getDirectRoomPath(address, eventId)
+        : getHomeRoomPath(address, eventId);
     return <Navigate to={{ pathname: path, search, hash }} state={state} replace />;
   }
   // Before the first sync a space missing from the cache may still turn out to be joined.

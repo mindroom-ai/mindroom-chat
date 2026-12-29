@@ -26,6 +26,7 @@ import {
 import {
   getDirectRoomPath,
   getHomeRoomPath,
+  getSpacePath,
   getSpaceRoomPath,
   getSpaceThreadsPath,
 } from '../../routes/pathUtils';
@@ -102,6 +103,19 @@ it.each([
   { label: 'Space threads', pathname: spaceThreads, landing: spaceThreads },
   { label: 'canonical event', pathname: canonical, landing: homeEvent },
   { label: 'bare event', pathname: getSpaceRoomPath(joinedId, eventId), landing: homeEvent },
+  {
+    label: 'bare alias event retry',
+    pathname: getSpaceRoomPath(alias, eventId),
+    landing: homeEvent,
+    retry: true,
+  },
+  {
+    label: 'Home space alias retry',
+    pathname: aliasEvent,
+    landing: getSpacePath(joinedId),
+    retry: true,
+    space: true,
+  },
   { label: 'public /room retry', pathname: canonicalAliasEvent, landing: homeEvent, retry: true },
   { label: 'public /home retry', pathname: aliasEvent, landing: aliasEvent, retry: true },
   {
@@ -272,7 +286,10 @@ it.each([
     });
     const servers = viaSearch ? ['relay.example', 'backup.example'] : directoryServers;
     const aliasRoute =
-      pathname === aliasEvent || pathname === canonicalAliasEvent || (retry && space);
+      pathname === aliasEvent ||
+      pathname === canonicalAliasEvent ||
+      (retry && space) ||
+      label === 'bare alias event retry';
     expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
     expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(joinedId, servers);
     expect(joinRoom).toHaveBeenCalledExactlyOnceWith(joinedId, { viaServers: servers });
@@ -288,10 +305,15 @@ it.each([
       pathname: landing,
     });
     expect(router.state.historyAction).toBe(
-      pathname === canonical || pathname === canonicalAliasEvent || label === 'bare event'
+      pathname === canonical ||
+        pathname === canonicalAliasEvent ||
+        label === 'bare event' ||
+        label === 'bare alias event retry' ||
+        label === 'Home space alias retry'
         ? 'REPLACE'
         : 'POP'
     );
+    expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
     expect(joinRoom).toHaveBeenCalledOnce();
     expect(knockRoom).not.toHaveBeenCalled();
     act(() => view.unmount());

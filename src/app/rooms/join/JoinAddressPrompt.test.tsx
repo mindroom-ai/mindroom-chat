@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { HTTPError, JoinRule, type MatrixClient } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { JoinRoomPanel } from './JoinAddressPrompt';
+
+vi.mock('../../avatars/RoomAvatar', () => ({ RoomAvatar: () => null }));
+vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
+  useMediaAuthentication: () => false,
+}));
+
+afterEach(cleanup);
+
+it.each(['re-paste', 'retry'] as const)(
+  'recovers a pasted alias after an outage via %s',
+  async (action) => {
+    const alias = '#knock:example.org';
+    const roomId = '!knock:example.org';
+    const servers = ['relay.example'];
+    const getRoomIdForAlias = vi
+      .fn()
+      .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503));
+    let release = () => {};
+    getRoomIdForAlias.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ room_id: roomId, servers });
+        })
+    );
+    const getRoomSummary = vi.fn(async () => ({
+      room_id: roomId,
+      name: 'Knock only',
+      join_rule: JoinRule.Knock,
+    }));
+    const joinRoom = vi.fn();
+    const client = {
+      getRoomIdForAlias,
+      getRoomSummary,
+      joinRoom,
+      getUserId: () => '@viewer:example.org',
+      getDomain: () => 'example.org',
+      getRoom: () => null,
+      publicRooms: async () => ({ chunk: [] }),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as MatrixClient;
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MatrixClientProvider value={client}>
+          <MemoryRouter>
+            <JoinRoomPanel onOpen={vi.fn()} />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      </QueryClientProvider>
+    );
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: alias } });
+    await waitFor(() => expect(getRoomIdForAlias).toHaveBeenCalledOnce());
+    if (action === 're-paste') {
+      fireEvent.change(search, { target: { value: '' } });
+      expect(screen.queryByText(alias)).toBeNull();
+      fireEvent.change(search, { target: { value: alias } });
+    } else {
+      const retry = await screen.findByRole('button', { name: 'Retry room info' });
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+      expect(screen.getByRole('button', { name: 'Retry room info' })).toBe(retry);
+    }
+    await waitFor(() => expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]));
+    expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+    release();
+    expect(await screen.findByRole('button', { name: 'Request to join' })).toBeDefined();
+    expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(roomId, servers);
+    expect(getRoomIdForAlias).toHaveBeenCalledTimes(2);
+    expect(joinRoom).not.toHaveBeenCalled();
+    cleanup();
+    queryClient.clear();
+  }
+);

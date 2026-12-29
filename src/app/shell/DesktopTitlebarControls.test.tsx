@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
@@ -304,15 +305,18 @@ describe('DesktopTitlebarControls', () => {
         lastKnownPath,
       }).sessionId;
     const store = createStore();
+    const queryClient = new QueryClient();
     const page = (account: string) => (
       <Provider store={store}>
         <MatrixClientProvider value={mx}>
-          <BrowserRouter>
-            <ClientLayout key={account} Chrome={DesktopTitlebarControls} nav={null}>
-              <Link to="/threads/">Global threads</Link>
-              <Link to="/home/">Home</Link>
-            </ClientLayout>
-          </BrowserRouter>
+          <QueryClientProvider client={queryClient}>
+            <BrowserRouter>
+              <ClientLayout key={account} Chrome={DesktopTitlebarControls} nav={null}>
+                <Link to="/threads/">Global threads</Link>
+                <Link to="/home/">Home</Link>
+              </ClientLayout>
+            </BrowserRouter>
+          </QueryClientProvider>
         </MatrixClientProvider>
       </Provider>
     );

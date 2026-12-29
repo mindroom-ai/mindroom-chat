@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider, createStore } from 'jotai';
 import { act as domAct, render } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
@@ -43,9 +44,11 @@ const ROOM_PATH = '/home/!room%3Aexample.org';
 const visit = async (path: string | Partial<Location<unknown>>) => {
   await act(async () => {
     create(
-      <MemoryRouter initialEntries={[path]}>
-        <ClientLayout nav={null}>{null}</ClientLayout>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[path]}>
+          <ClientLayout nav={null}>{null}</ClientLayout>
+        </MemoryRouter>
+      </QueryClientProvider>
     );
   });
 };
@@ -137,11 +140,13 @@ describe('ClientLayout', () => {
     );
 
     const { container, getByRole, queryByText } = render(
-      <MemoryRouter initialEntries={['/home/%23remote%3Aexample.org']}>
-        <ClientLayout className={FloatingShell} nav={<nav />}>
-          <main>Conversation</main>
-        </ClientLayout>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/home/%23remote%3Aexample.org']}>
+          <ClientLayout className={FloatingShell} nav={<nav />}>
+            <main>Conversation</main>
+          </ClientLayout>
+        </MemoryRouter>
+      </QueryClientProvider>
     );
     expect(client.getRoomIdForAlias).toHaveBeenCalledWith('#remote:example.org');
     expect(document.body.classList.contains(DarkTheme.id)).toBe(true);
@@ -171,9 +176,11 @@ describe('ClientLayout', () => {
     });
     // A new element each time, so the layout renders again; the router keeps its location.
     const page = () => (
-      <MemoryRouter initialEntries={[ROOM_PATH]}>
-        <ClientLayout nav={null}>{null}</ClientLayout>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[ROOM_PATH]}>
+          <ClientLayout nav={null}>{null}</ClientLayout>
+        </MemoryRouter>
+      </QueryClientProvider>
     );
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -207,11 +214,13 @@ describe('ClientLayout', () => {
       return null;
     }
     const page = () => (
-      <MemoryRouter initialEntries={[ROOM_PATH]}>
-        <ClientLayout nav={null}>
-          <Shown />
-        </ClientLayout>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[ROOM_PATH]}>
+          <ClientLayout nav={null}>
+            <Shown />
+          </ClientLayout>
+        </MemoryRouter>
+      </QueryClientProvider>
     );
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -287,11 +296,13 @@ describe('ClientLayout', () => {
     const layout = (size: ScreenSize) => (
       <Provider store={store}>
         <ScreenSizeProvider value={size}>
-          <MemoryRouter initialEntries={[ROOM_PATH]}>
-            <ClientLayout nav={<nav />} phoneTopBar={<header />}>
-              <main />
-            </ClientLayout>
-          </MemoryRouter>
+          <QueryClientProvider client={new QueryClient()}>
+            <MemoryRouter initialEntries={[ROOM_PATH]}>
+              <ClientLayout nav={<nav />} phoneTopBar={<header />}>
+                <main />
+              </ClientLayout>
+            </MemoryRouter>
+          </QueryClientProvider>
         </ScreenSizeProvider>
       </Provider>
     );

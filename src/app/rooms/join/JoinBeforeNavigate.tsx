@@ -34,6 +34,7 @@ import { getHomePath } from '../../routes/pathUtils';
 import { previousHistoryOrigin, showsRoom } from '../../routes/historyStack';
 import { sectionPathOf, useForgetRoom, usePendingRoomExit } from '../../navigation/useRoomExit';
 import { routeSegment } from '../../navigation/useRoomRouteParams';
+import { useRoomAliasVisit } from '../../navigation/useResolvedRoomIdOrAlias';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -631,9 +632,14 @@ function JoinPage({ state, retry, roomId, summary, roomIdOrAlias, viaServers }: 
  */
 export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
   const { roomIdOrAlias, viaServers } = props;
+  const aliasVisit = useRoomAliasVisit();
 
   return (
-    <RoomSummaryLoader roomIdOrAlias={roomIdOrAlias} viaServers={viaServers}>
+    <RoomSummaryLoader
+      roomIdOrAlias={roomIdOrAlias}
+      aliasVisit={aliasVisit}
+      viaServers={viaServers}
+    >
       {(state, retry, resolvedViaServers, directoryId) => {
         const summary =
           state.status === AsyncStatus.Success ? (state.data as SummaryData) : undefined;

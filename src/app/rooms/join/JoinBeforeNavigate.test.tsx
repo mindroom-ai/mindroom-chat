@@ -161,6 +161,7 @@ describe('JoinBeforeNavigate room access', () => {
     expect(renderer.root.findAll((node) => node.children.includes('Join'))).toHaveLength(0);
     expect(summaryLoaderMock.props).toEqual({
       roomIdOrAlias: '#private:example.org',
+      aliasVisit: expect.any(String),
       viaServers: undefined,
     });
 

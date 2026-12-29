@@ -19,6 +19,7 @@ export type RoomSummaryState = AsyncState<RoomSummary, unknown>;
 
 type RoomSummaryLoaderProps = {
   roomIdOrAlias: string;
+  aliasVisit?: string;
   /** Servers to ask over federation; an alias brings its own when this is empty. */
   viaServers?: string[];
   children: (
@@ -89,10 +90,15 @@ const fetchRoomSummary = async (
  * an earlier directory lookup gave for a room ID. The resolved ID and servers stay available when
  * the summary itself fails.
  */
-export function RoomSummaryLoader({ roomIdOrAlias, viaServers, children }: RoomSummaryLoaderProps) {
+export function RoomSummaryLoader({
+  roomIdOrAlias,
+  aliasVisit,
+  viaServers,
+  children,
+}: RoomSummaryLoaderProps) {
   const mx = useMatrixClient();
   const alias = isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined;
-  const directory = useRoomAliasDirectory(alias);
+  const directory = useRoomAliasDirectory(alias, aliasVisit);
   const roomId = alias ? directory.data?.answer?.room_id : roomIdOrAlias;
   const given = viaServers && viaServers.length > 0 ? viaServers : undefined;
   const servers =
