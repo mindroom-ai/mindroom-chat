@@ -233,6 +233,98 @@ test('startup finds Live and resolved threads without opening their room', async
   await expect(roomPin).toBeVisible();
 });
 
+test('Live and Recent edit full summaries and restore More focus', async ({ page }) => {
+  test.setTimeout(180_000);
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const username = `sidebar_summary_${Date.now().toString(36)}`;
+  const { accessToken } = await registerDisposableUser(username, PASSWORD);
+  const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Summary editing' });
+  const summary = 'Review the maintenance plan. '.repeat(7).trim();
+  const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+    rootBody: 'Maintenance',
+    replyBody: 'The plan is ready.',
+  });
+  await sendRoomMessage(HOMESERVER, accessToken, roomId, {
+    msgtype: 'm.notice',
+    body: summary,
+    'io.mindroom.thread_summary': {
+      version: 1,
+      summary,
+      model: 'manual',
+      pinned: true,
+      generated_at: new Date().toISOString(),
+    },
+    'm.relates_to': inThread(rootId, summary)['m.relates_to'],
+  });
+  await signIn(page, username);
+  await page.goto('/home/');
+  await openThreadsCategory(page);
+  // Reduced motion makes a lost :focus-within reveal fail without a fixed sleep.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.mouse.move(900, 10);
+  const live = page.getByTestId('live-threads-dock');
+  const recent = page.getByTestId('recently-opened-nav-category');
+  const row = (category: typeof live) => category.locator(`[data-scroll-anchor$="${rootId}"]`);
+  const menu = page.getByRole('menu', { name: 'Thread options' });
+  const edit = page.getByRole('dialog', { name: 'Edit summary' });
+  const editSummary = async (entry: typeof live, previous: string, next: string) => {
+    const open = entry.getByRole('button', { name: /^Open thread:/ });
+    const more = entry.getByRole('button', {
+      name: 'Thread options',
+      exact: true,
+      includeHidden: true,
+    });
+    await open.focus();
+    await expect(open).toBeFocused();
+    await expect(more).toBeVisible();
+    // Live can have quick actions between Open and More; Recent has none.
+    for (let step = 0; step < 3; step += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.keyboard.press('Tab');
+      // eslint-disable-next-line no-await-in-loop
+      if (await more.evaluate((button) => button === document.activeElement)) break;
+    }
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    const firstItem = menu.getByRole('menuitem', { name: 'Open thread', exact: true });
+    await expect(firstItem).toBeVisible();
+    await firstItem.focus();
+    await expect(firstItem).toBeFocused();
+    await expect(more.locator('..')).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    await menu.getByRole('menuitem', { name: 'Edit summary' }).click();
+    const text = edit.getByRole('textbox', { name: 'Summary', exact: true });
+    await expect(text).toHaveValue(previous);
+    await text.fill(next);
+    const save = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().includes('/send/m.room.message/') &&
+        response.request().postDataJSON()?.['io.mindroom.thread_summary']?.summary === next &&
+        response.ok()
+    );
+    await edit.getByRole('button', { name: 'Save summary', exact: true }).click();
+    await save;
+    await expect(edit).toBeHidden();
+  };
+  const liveRow = row(live);
+  await expect(liveRow).toBeVisible({ timeout: 60_000 });
+  const revised = `${summary} Revised from Live.`;
+  await editSummary(liveRow, summary, revised);
+  await liveRow.getByRole('button', { name: /^Open thread:/ }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Direct Messages', exact: true })
+    .click();
+  const category = page.locator('button[data-category-id="mindroom|recently-opened"]');
+  if (!(await page.getByTestId('recently-opened-nav-list').isVisible())) await category.click();
+  await editSummary(row(recent), revised, `${revised} Revised from Recent.`);
+});
+
 test('resolving from the Live menu prevents new pins but allows unpinning', async ({ page }) => {
   test.setTimeout(180_000);
   test.skip(

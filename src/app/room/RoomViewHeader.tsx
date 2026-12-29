@@ -480,7 +480,11 @@ export function RoomViewHeader({
     }),
   };
   const menuTrigger = useObjectMenuTrigger(
-    (anchor, trigger) => roomMenu.open({ anchor, trigger }),
+    (anchor, trigger) =>
+      roomMenu.open({
+        anchor,
+        trigger: trigger.tabIndex >= 0 ? trigger : (menuButton() ?? trigger),
+      }),
     { enabled: !passive, allowControl: (control) => control.hasAttribute('data-room-header-title') }
   );
   const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);

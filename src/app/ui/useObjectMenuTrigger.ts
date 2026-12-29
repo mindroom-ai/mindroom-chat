@@ -1,12 +1,11 @@
 import type { RectCords } from 'folds';
-import type { SyntheticEvent } from 'react';
+import { useRef, type SyntheticEvent } from 'react';
 import { isComposingKey } from '../lib/keyboard';
 import { useLongPress } from '../lib/hooks/useLongPress';
 
 type OpenMenu = (anchor: RectCords, trigger: HTMLElement) => void;
 
-const control =
-  'button, a[href], input, textarea, select, [contenteditable], [data-context-menu-ignore]';
+const control = 'button, a[href], input, textarea, select, [contenteditable]';
 
 /** Context gestures on an object's surface, not on nested controls, selections or React portals. */
 export function useObjectMenuTrigger(
@@ -23,6 +22,7 @@ export function useObjectMenuTrigger(
     accept?: (target: HTMLElement, surface: HTMLElement) => boolean;
   } = {}
 ) {
+  const selectedAtMenuPress = useRef<boolean>(undefined);
   const accepts = ({ currentTarget, target, defaultPrevented }: SyntheticEvent<HTMLElement>) => {
     if (!enabled || defaultPrevented || !currentTarget.contains(target as Node)) return false;
     if (accept) return accept(target as HTMLElement, currentTarget);
@@ -31,7 +31,11 @@ export function useObjectMenuTrigger(
   };
   const selectionIn = (element: HTMLElement) => {
     const selection = element.ownerDocument?.getSelection();
-    return !!selection && !selection.isCollapsed && selection.containsNode(element, true);
+    if (!selection || selection.isCollapsed) return false;
+    for (let i = 0; i < selection.rangeCount; i += 1) {
+      if (selection.getRangeAt(i).intersectsNode(element)) return true;
+    }
+    return false;
   };
   const at = (x: number, y: number, surface: HTMLElement) =>
     point ? { x, y, width: 0, height: 0 } : surface.getBoundingClientRect();
@@ -43,13 +47,22 @@ export function useObjectMenuTrigger(
   );
   return {
     ...longPress,
+    // Capture before Safari selects a word, without replacing a surface's drag handler.
+    onPointerDownCapture: (event: React.PointerEvent<HTMLElement>) => {
+      const menuPress = event.button === 2 || (event.button === 0 && event.ctrlKey);
+      selectedAtMenuPress.current =
+        menuPress && accepts(event) ? selectionIn(event.currentTarget) : undefined;
+    },
     onContextMenu: (event: React.MouseEvent<HTMLElement>) => {
       const surface = event.currentTarget;
-      if (!accepts(event) || selectionIn(surface)) return;
+      const selectedBefore = selectedAtMenuPress.current ?? true;
+      selectedAtMenuPress.current = undefined;
+      if (!accepts(event) || (selectedBefore && selectionIn(surface))) return;
       event.preventDefault();
       event.stopPropagation();
       // Touch uses the same timer on every platform, including browsers that emit contextmenu.
       if ((event.nativeEvent as Partial<PointerEvent> | undefined)?.pointerType === 'touch') return;
+      if (selectionIn(surface)) surface.ownerDocument.getSelection()?.removeAllRanges();
       open(at(event.clientX, event.clientY, surface), surface);
     },
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {

@@ -249,7 +249,7 @@ test('lobby menus edit only the exact listing and offer no room actions before j
   await expect(menu.getByRole('menuitem')).toHaveText(['Set Suggested', 'Remove from North']);
 });
 
-test('long presses open room options on a phone Overview card and a tablet room title', async ({
+test('context gestures reach phone Overview cards and the tablet room title', async ({
   browser,
   browserName,
   baseURL,
@@ -259,6 +259,9 @@ test('long presses open room options on a phone Overview card and a tablet room 
   const roomName = 'Orchard notes';
   const spaceId = await createPublicRoom(owner.accessToken, 'Orchard group', true);
   const roomId = await createPublicRoom(owner.accessToken, roomName);
+  const subspaceName = 'Orchard planning';
+  const subspaceId = await createPublicRoom(owner.accessToken, subspaceName, true);
+  await addRoomToSpace(HOMESERVER, owner.accessToken, spaceId, subspaceId);
   await addRoomToSpace(HOMESERVER, owner.accessToken, spaceId, roomId);
   const { rootId } = await sendThreadInRoom(HOMESERVER, owner.accessToken, roomId, {
     rootBody: 'Order the garden supplies',
@@ -278,21 +281,30 @@ test('long presses open room options on a phone Overview card and a tablet room 
     await signIn(page, owner.username);
     const fingers = await fingersOn(page);
     const settings = page.getByRole('menuitem', { name: 'Room Settings', exact: true });
-    const holdTitle = async (title: Locator) => {
+    const holdTitle = async (title: Locator, menuItem = settings) => {
       await expect(title).toBeVisible();
       const { x, y, width, height } = defined(await title.boundingBox(), 'room name bounds');
       const url = page.url();
       await fingers('touchStart', [[1, x + width / 2, y + height / 2]]);
       try {
-        await expect(settings).toBeVisible();
+        await expect(menuItem).toBeVisible();
       } finally {
         await fingers('touchEnd', []);
       }
       expect(page.url()).toBe(url);
       await page.keyboard.press('Escape');
-      await expect(settings).toHaveCount(0);
+      await expect(menuItem).toHaveCount(0);
     };
     await page.goto(`${spacePath}/lobby/`);
+    const subspaceTitle = lobbyCard(page, subspaceName).getByRole('button', { name: subspaceName });
+    const overview = page.getByRole('menuitem', { name: 'Space overview', exact: true });
+    await subspaceTitle.click({ button: 'right' });
+    await expect(overview).toBeVisible();
+    await page.keyboard.press('Escape');
+    await subspaceTitle.press('Shift+F10');
+    await expect(overview).toBeVisible();
+    await page.keyboard.press('Escape');
+    await holdTitle(subspaceTitle, overview);
     const cardTitle = lobbyCard(page, roomName).getByRole('button', {
       name: roomName,
       exact: true,

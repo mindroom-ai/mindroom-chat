@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode } from 'react';
+import { useRef, type MouseEvent, type ReactNode } from 'react';
 import { Icon, Icons, toRem, type IconSrc } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { PopOut } from '../directional';
@@ -43,9 +43,12 @@ export function NavOptionsMenu({
   children,
 }: NavOptionsMenuProps) {
   const { opening, open, close: closeOpening } = useObjectMenuState();
-  const trigger = useObjectMenuTrigger((anchor, element) => open({ anchor, trigger: element }), {
-    point: false,
-  });
+  const optionsRef = useRef<HTMLButtonElement>(null);
+  const trigger = useObjectMenuTrigger(
+    (anchor, element) =>
+      open({ anchor, trigger: element.tabIndex >= 0 ? element : (optionsRef.current ?? element) }),
+    { point: false }
+  );
   const close = () => {
     if (opening) closeOpening(opening);
   };
@@ -82,6 +85,7 @@ export function NavOptionsMenu({
       {contextTarget?.(trigger)}
       {wrapButton(
         <IconButton
+          ref={optionsRef}
           variant="Background"
           className={buttonClassName}
           aria-label={label}

@@ -25,7 +25,10 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
-import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
+import {
+  getThreadRootCandidate,
+  hasLoadedEveryThreadReply,
+} from '../event-store/threads/threadUtils';
 import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -154,7 +157,7 @@ export function ThreadActionsMenu({
     record: threadRecord,
   });
   const toggleIgnore = useToggleThreadIgnore(room, rootId, threadRecord);
-  const sidebarPin = useThreadSidebarPinAction(room, rootId, threadRecord?.status, {
+  const sidebarPin = useThreadSidebarPinAction(room, rootId, {
     isResolved: tags.isResolved,
     snoozedUntilTs: tags.snoozedUntilTs,
     ignored,
@@ -482,13 +485,15 @@ export function ThreadActionsMenu({
     const point = latestForkPoint(room, rootId);
     // A list summary can know about a reply the SDK has not loaded yet. Don't fork at the root
     // (or an older visible reply) just because that is all we currently have.
+    const thread = room.getThread(rootId);
     const latestKnown = threadRecord?.presentation.replySource?.eventId;
     if (
       onOpenThread &&
       point &&
       ((latestKnown && point.eventId !== latestKnown && !room.findEventById(latestKnown)) ||
         (point.eventId === rootId &&
-          (threadRecord?.status.replyCount ?? room.getThread(rootId)?.length ?? 0) > 0))
+          (threadRecord?.status.replyCount ?? thread?.length ?? 0) > 0 &&
+          !hasLoadedEveryThreadReply(thread)))
     )
       return undefined;
     return point;

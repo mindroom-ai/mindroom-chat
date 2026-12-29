@@ -76,6 +76,7 @@ export const buildRecentThreadViewModelFromRecord = ({
     // On screen, direction controls show as code points; the text kept stays exact.
     roomName: revealDirectionControls(roomName),
     summaryText: revealDirectionControls(summaryText),
+    primarySummaryText: getThreadPrimarySummaryText(record.presentation),
     persistableSummaryText,
     shouldRekey: storedThreadId !== record.threadRootId,
   };

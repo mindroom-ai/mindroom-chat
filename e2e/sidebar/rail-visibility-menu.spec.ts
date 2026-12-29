@@ -169,6 +169,12 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   ).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(homeOptions).toBeFocused();
+  const homeTitle = page.getByRole('heading', { name: 'Home', exact: true });
+  await homeTitle.click({ button: 'right' });
+  await expect(homeMenu).toBeVisible();
+  await homeMenu.getByRole('menuitem').first().focus();
+  await page.keyboard.press('Escape');
+  await expect(homeOptions).toBeFocused();
   await directButton.click({ button: 'right' });
 
   // 6. Hide Direct Messages, then open its list from Home with the panel collapsed.

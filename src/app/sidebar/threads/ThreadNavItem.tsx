@@ -22,6 +22,7 @@ import {
   resolveThreadPreview,
   type ThreadPreview,
 } from '../../event-store/threads/threadMessagePreview';
+import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
@@ -261,7 +262,7 @@ function ThreadNavItemRow({
       room,
       rootId: entry.threadRootId,
       threadRecord: entry.threadRecord,
-      summaryText: title,
+      summaryText: getThreadPrimarySummaryText(entry.threadRecord.presentation),
       onOpenThread: onOpen,
     },
     { expanded: menuExpanded, open: openMenu }
@@ -385,6 +386,7 @@ function ThreadNavItemRow({
             alignItems="Center"
             gap="100"
             className={classNames(css.EntryActions, rowControlsShift)}
+            data-shown={menuExpanded || undefined}
           >
             {confirmed && (
               <IconButton

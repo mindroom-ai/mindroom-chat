@@ -47,6 +47,7 @@ describe('buildRecentThreadViewModelFromRecord', () => {
       record: makeRecord({
         presentation: {
           ...makeRecord().presentation,
+          summaryText: 'Canonical summary',
           recentThreadSummaryText: 'Canonical summary',
         },
       }),
@@ -66,6 +67,7 @@ describe('buildRecentThreadViewModelFromRecord', () => {
       openedAt: 123,
       roomName: 'General',
       summaryText: 'Canonical summary',
+      primarySummaryText: 'Canonical summary',
       persistableSummaryText: 'Canonical summary',
       shouldRekey: true,
     });

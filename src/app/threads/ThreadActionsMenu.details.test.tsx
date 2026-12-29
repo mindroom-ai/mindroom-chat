@@ -10,6 +10,7 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetailProps } from '../plugins/threadDetails';
 import { popOutPx } from '../../test/popOutPlacement';
 
+vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
   motion: { duration: { Normal: '0ms', Fast: '0ms' }, easing: { Standard: 'linear' } },

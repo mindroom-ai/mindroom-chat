@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { ThreadStatusSnapshot } from '../../event-store/threads/types';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
@@ -13,6 +13,28 @@ import {
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
 import { useThreadSidebarPinAction } from '../useThreadSidebarPinAction';
 
+const runtime = vi.hoisted(() => ({ trigger: false, waiting: false }));
+vi.mock('../../triggers/useRoomTriggers', () => ({
+  useRoomTriggers: (room: Room) => ({
+    triggers: runtime.trigger
+      ? [
+          {
+            enabled: true,
+            targetRoomId: room.roomId,
+            targetThreadId: '$root',
+            relation: 'target',
+            threadMode: 'thread',
+            expiresAt: null,
+          },
+        ]
+      : [],
+  }),
+}));
+vi.mock('../cross-room/useWaitingSignals', () => ({
+  useWaitingThreadIds: (_room: Room, _mx: unknown, _user: string, candidates: readonly string[]) =>
+    new Set(runtime.waiting ? candidates : []),
+}));
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -21,6 +43,8 @@ afterEach(() => {
 it.each<{
   label: string;
   indexed?: boolean;
+  trigger?: boolean;
+  waiting?: boolean;
   status?: Partial<ThreadStatusSnapshot>;
   isResolved?: boolean;
   snoozedUntilTs?: number;
@@ -44,10 +68,18 @@ it.each<{
     status: { snoozedUntilTs: Number.MAX_SAFE_INTEGER },
     expected: 'pin',
   },
-  { label: 'a resting scheduled thread', status: { activeTriggerCount: 1 }, expected: 'none' },
+  { label: 'a resting trigger thread', trigger: true, expected: 'none' },
+  { label: 'an unread trigger thread', trigger: true, status: { isUnread: true }, expected: 'pin' },
+  {
+    label: 'a resting trigger thread with an old pin',
+    trigger: true,
+    pinned: true,
+    expected: 'unpin',
+  },
   {
     label: 'a thread waiting for approval',
-    status: { activeTriggerCount: 1, hasWaitingSignal: true },
+    trigger: true,
+    waiting: true,
     expected: 'pin',
   },
   { label: 'a quiet thread', expected: 'pin' },
@@ -56,6 +88,8 @@ it.each<{
   'offers $expected for $label in a visible ordinary room',
   ({
     indexed = true,
+    trigger = false,
+    waiting = false,
     status,
     isResolved = false,
     snoozedUntilTs,
@@ -63,6 +97,8 @@ it.each<{
     pinned,
     expected,
   }) => {
+    runtime.trigger = trigger;
+    runtime.waiting = waiting;
     const userId = '@me:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room('!work:example.org', mx, userId);
@@ -73,7 +109,14 @@ it.each<{
     });
     const store = createStore();
     const index = emptyCrossRoomThreadIndexSnapshot();
-    if (indexed) index.entries.set(entry.key, entry);
+    if (indexed)
+      index.entries.set(entry.key, {
+        ...entry,
+        threadRecord: {
+          ...entry.threadRecord,
+          status: { ...entry.threadRecord.status, ...status },
+        },
+      });
     store.set(crossRoomThreadIndexAtom, index);
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
     if (pinned)
@@ -83,16 +126,11 @@ it.each<{
       });
     const { result } = renderHook(
       () =>
-        useThreadSidebarPinAction(
-          room,
-          entry.threadRootId,
-          { ...entry.threadRecord.status, ...status },
-          {
-            isResolved,
-            snoozedUntilTs,
-            ignored,
-          }
-        ),
+        useThreadSidebarPinAction(room, entry.threadRootId, {
+          isResolved,
+          snoozedUntilTs,
+          ignored,
+        }),
       { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> }
     );
     const action = result.current;

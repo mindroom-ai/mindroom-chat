@@ -187,6 +187,7 @@ export type RecentThreadViewModel = {
   openedAt: number;
   roomName: string;
   summaryText: string;
+  primarySummaryText?: string;
   persistableSummaryText?: string;
   shouldRekey: boolean;
 };

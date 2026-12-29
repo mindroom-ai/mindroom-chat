@@ -29,6 +29,7 @@ import { makeSpaceThreadEntry } from './all/allThreads.test.shared';
 vi.unmock('../ui/glass/GlassPrimitives');
 
 const startFork = vi.hoisted(() => vi.fn());
+vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
 vi.mock('./fork/ForkToRoomDialog', () => ({
   ForkToRoomDialog: ({
@@ -466,6 +467,39 @@ describe('ThreadActionsMenu rows', () => {
     expect(rowOf(readOnly, 'fork')).toBeUndefined();
     expect(rowOf(readOnly, 'forkToRoom')).toBeDefined();
   });
+
+  it.each([true, false])(
+    'forks a title-only card only with complete reply history (%s)',
+    (complete) => {
+      const title = new MatrixEvent({
+        ...rootEvent.event,
+        event_id: '$title',
+        content: {
+          msgtype: 'm.notice',
+          body: 'Manual title',
+          'io.mindroom.thread_summary': { version: 1, summary: 'Manual title', model: 'manual' },
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      });
+      title.setThreadId('$root');
+      const thread = {
+        id: '$root',
+        rootEvent,
+        events: [rootEvent, title],
+        length: complete ? 1 : 2,
+        initialEventsFetched: true,
+        getUnfilteredTimelineSet: () => ({
+          getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+        }),
+      };
+      const items = renderMenu({
+        room: { ...room, getThread: () => thread } as unknown as Room,
+        onOpenThread: vi.fn(),
+      });
+      expect(!!rowOf(items, 'fork')).toBe(complete);
+      expect(!!rowOf(items, 'forkToRoom')).toBe(complete);
+    }
+  );
 
   it('offers no Fork thread in a room whose agents answer in the room, where a fork stays empty', () => {
     state.threadMode = 'room';

@@ -28,10 +28,10 @@ export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMen
       if (restore)
         requestAnimationFrame(() => {
           const { trigger } = selected;
-          const { activeElement, body } = trigger.ownerDocument;
-          if (!current.current && activeElement === body) {
+          const doc = trigger.ownerDocument;
+          if (!current.current && doc.activeElement === doc.body) {
             if (trigger.isConnected && !leavingRow) trigger.focus({ preventScroll: true });
-            else fallbackFocus?.();
+            if (doc.activeElement === doc.body) fallbackFocus?.();
           }
         });
       return true;

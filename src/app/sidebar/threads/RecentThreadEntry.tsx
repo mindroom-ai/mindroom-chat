@@ -71,7 +71,7 @@ export const RecentThreadEntry = memo(
       {
         room,
         rootId: viewModel.id.threadRootId,
-        summaryText: viewModel.summaryText,
+        summaryText: viewModel.primarySummaryText,
         onOpenThread: open,
       },
       { expanded: !!opening, open: openMenu }
@@ -118,6 +118,7 @@ export const RecentThreadEntry = memo(
           as="span"
           alignItems="Center"
           className={classNames(css.EntryActions, rowControlsShift)}
+          data-shown={!!opening || undefined}
         >
           {more}
         </Box>
