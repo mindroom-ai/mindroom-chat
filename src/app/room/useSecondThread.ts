@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { atom, useAtomValue, useStore, type PrimitiveAtom } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { ClientEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import {
   isConfirmedMatrixEventId,
   isPendingLocalEchoThreadRoot,
@@ -86,6 +86,15 @@ export const useSecondThread = ({
   const inTransit = picked?.movingFrom === locationKey;
   const rootId = selected?.rootId;
   const sourceRoomId = selected?.roomId;
+  useLayoutEffect(() => {
+    if (!sourceRoomId) return undefined;
+    // A forgotten room can disappear from the SDK without a membership event.
+    const forget = (roomId: string) => {
+      if (roomId === sourceRoomId) close();
+    };
+    mx.on(ClientEvent.DeleteRoom, forget);
+    return () => void mx.removeListener(ClientEvent.DeleteRoom, forget);
+  }, [close, mx, sourceRoomId]);
   useThreadRootEvent(joined, rootId);
   const rootStatus = joined && rootId ? secondThreadRootStatus(joined, rootId) : 'loading';
   const verified = rootStatus === 'ready';

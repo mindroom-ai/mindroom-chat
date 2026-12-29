@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { EventEmitter } from 'node:events';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountStorageKeys, secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import { useSecondThread } from './useSecondThread';
@@ -98,6 +98,21 @@ describe('useSecondThread', () => {
     });
     expect(result.current.thread).toBeUndefined();
     expect(stored()).toBeNull();
+  });
+
+  it('does not restore a pin when a forgotten room is later joined again', () => {
+    const { mx, rooms, makeRoom, events } = fixture();
+    localStorage.setItem(key, JSON.stringify(r1));
+    const { result } = renderHook(() => useSecondThread({ mx, locationKey: 'room' }));
+    expect(result.current.thread).toEqual(r1);
+    act(() => {
+      rooms.delete(r1.roomId);
+      events.emit(ClientEvent.DeleteRoom, r1.roomId);
+    });
+    expect(result.current.thread).toBeUndefined();
+    expect(stored()).toBeNull();
+    act(() => void events.emit(ClientEvent.Room, makeRoom(r1.roomId)));
+    expect(result.current.thread).toBeUndefined();
   });
 
   it('rejects an unconfirmed root; a Keep does not clear itself before the route leaves', () => {
