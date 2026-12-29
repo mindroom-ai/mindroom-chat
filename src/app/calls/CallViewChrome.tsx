@@ -11,6 +11,7 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { getViewedPlace } from '../navigation/viewedPlace';
+import { useAllowKeptThreadReplacement } from '../navigation/unsavedMessageAnswers';
 import { IconTooltip } from '../ui/IconTooltip';
 import { ExpandIcon } from '../ui/panels/panelIcons';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
@@ -89,13 +90,17 @@ function DockButton({ home }: { home: CallOrigin }) {
   const setPanelRoom = useSetAtom(callPanelRoomAtom);
   const setFocusHandOff = useSetAtom(focusHandOffAtom);
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const dock = () => {
+    const here = getViewedPlace(mx, location);
+    const alreadyHere =
+      here.roomId === home.roomId && (!home.threadId || here.threadId === home.threadId);
+    if (alreadyHere && !allowKeptThreadReplacement()) return;
     setFocusHandOff({ to: 'panel', roomId: home.roomId, from: document.activeElement });
     setMode('docked');
     // The docked panel shows in the room whose call view is open.
     setPanelRoom(home.roomId);
-    const here = getViewedPlace(mx, location);
-    if (here.roomId === home.roomId && (!home.threadId || here.threadId === home.threadId)) return;
+    if (alreadyHere) return;
     if (home.threadId) navigateRoomThread(home.roomId, home.threadId);
     else navigateRoom(home.roomId);
   };

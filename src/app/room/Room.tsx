@@ -101,6 +101,7 @@ import { RoomCanvasPanel } from '../canvas/RoomCanvasPanel';
 import {
   UnsavedPanelContext,
   hasTransientWork,
+  useAllowKeptThreadReplacement,
   useUnsavedAnswers,
 } from '../navigation/unsavedMessageAnswers';
 import { useComputerShown, useConversationCanvases } from '../canvas/canvasIndex';
@@ -956,19 +957,14 @@ function RoomContent() {
     },
   });
   const unsavedWork = useUnsavedAnswers();
-  // A panel asked for here takes the second thread's place, so an edit in progress there holds it.
+  const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const request = useCallback(
     (...asked: Parameters<typeof requestPanel>) => {
-      if (hasTransientWork(store.get(unsavedWork), (owner) => owner.panel === 'thread')) {
-        store.set(destinationNoticeAtom, 'unfinishedWork');
-        return false;
-      }
+      if (!allowKeptThreadReplacement()) return false;
       requestPanel(...asked);
-      if (store.get(destinationNoticeAtom) === 'unfinishedWork')
-        store.set(destinationNoticeAtom, undefined);
       return true;
     },
-    [requestPanel, store, unsavedWork]
+    [allowKeptThreadReplacement, requestPanel]
   );
   const requestPluginPanel = (id: string, payload: unknown, mode?: PanelMode) =>
     request(
