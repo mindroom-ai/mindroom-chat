@@ -52,7 +52,7 @@ const listedRoot = (
   unsigned: {
     'm.relations': {
       'm.thread': {
-        latest_event: { event_id: `${id}-reply`, origin_server_ts: latestTs },
+        latest_event: sdkReply(id, `${id}-reply`, latestTs),
         count: 1,
         ...fields,
       },
@@ -125,6 +125,7 @@ const fixtureThread = (
 ) => {
   const target = { getEvents: () => [held], getPaginationToken: () => 'older' };
   return {
+    id: '$loaded',
     initialEventsFetched: true,
     pendingTimelineReset: false,
     length: 1,
@@ -282,7 +283,7 @@ describe('relistThreadsAfterGaps', () => {
   it('publishes a changed loaded summary before a /relations request can finish', async () => {
     const page = deferred<boolean>();
     const root = listedRoot('$loaded', 700, {
-      latest_event: { event_id: '$missed-reply', origin_server_ts: 700 },
+      latest_event: sdkReply('$loaded', '$missed-reply', 700),
       'io.mindroom.title': { event_id: '$title', origin_server_ts: 800 },
     });
     const { room, gap, paginate, ready, stop } = setup([{ chunk: [root] }], 600);
@@ -378,7 +379,7 @@ describe('relistThreadsAfterGaps', () => {
             listedRoot('$old', 200),
             listedRoot('$new', 800),
             listedRoot('$loaded', 550, {
-              latest_event: { event_id: '$missed-reply', origin_server_ts: 550 },
+              latest_event: sdkReply('$loaded', '$missed-reply', 550),
             }),
           ],
           end: 'p2',

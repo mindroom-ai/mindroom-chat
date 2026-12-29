@@ -40,7 +40,6 @@ export type ThreadBundleEvidence = {
   bundle: unknown;
   through?: number;
   sdkReply?: MatrixEvent;
-  includeLatestReply?: boolean;
 };
 
 /** Detached presentation events: reading a bundle must not load a thread or advance receipts. */
@@ -53,8 +52,6 @@ export const getBundledThreadPreviews = (
   /** Another valid title whose notice or edit has a distinct redaction identity. */
   fallbackTitle?: MatrixEvent;
   reply?: MatrixEvent;
-  /** The standard slot, when requested separately from the conversational preview. */
-  latestReply?: MatrixEvent;
   source?: ThreadBundleEvidence;
   /** The bundle's own latest thread event and its revision time: when the server sorted it. */
   latest?: { id: string; ts: number };
@@ -180,23 +177,16 @@ export const getBundledThreadPreviews = (
       : undefined;
   const extended = read(bundle, 'io.mindroom.latest_reply');
   const id = extended?.getId();
-  const sameReply = id && object(latest) && latest.event_id === id;
-  const standard =
-    sameReply || (evidence && (!extended || evidence.includeLatestReply))
-      ? read(bundle, 'latest_event')
-      : undefined;
   // The extension chooses the conversational reply. Either slot can carry its newest edit.
-  const reply = sameReply
-    ? resolveThreadRevision(room, id, [extended, standard])?.event
-    : (extended ?? standard);
-  const unfolded = (event?: MatrixEvent) =>
-    isFoldedSecretRequestEvent(event, room.myUserId, room) ? undefined : event;
+  const reply =
+    id && object(latest) && latest.event_id === id
+      ? resolveThreadRevision(room, id, [extended, read(bundle, 'latest_event')])?.event
+      : (extended ?? (evidence && read(bundle, 'latest_event')));
   return {
     ...source,
     title,
     ...(fallbackTitle && { fallbackTitle }),
-    reply: unfolded(reply),
-    ...(evidence?.includeLatestReply && { latestReply: unfolded(standard) }),
+    reply: isFoldedSecretRequestEvent(reply, room.myUserId, room) ? undefined : reply,
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined
       ? { latest: { id: latest.event_id, ts: latestTs } }
       : {}),

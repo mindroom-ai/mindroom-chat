@@ -635,6 +635,13 @@ describe('useBindRoomToUnreadAtom', () => {
     ['SDK timeline', '$shown-finish', 5],
     ['SDK summary', '$shown-finish', 5],
     ['listing ahead of repair', '$shown-finish', 5],
+    ['listing with an opaque reply', '$shown-finish', 5],
+    ['listing with an opaque older reply', '$shown-finish', 3],
+    ['listing with an opaque wrong-root reply', '$shown-finish', 3],
+    ['listing with an opaque redacted reply', '$shown-finish', 3],
+    ['listing with an opaque reply contradicted by a held copy', '$shown-finish', 3],
+    ['listing with an opaque extension reply', '$shown-finish', 3],
+    ['merged unsigned with an opaque reply', '$shown-finish', 3],
     ['listing with two distinct reply slots', '$shown-finish', 5],
     ['listing with a redacted reply', '$shown-finish', 3],
     ['earlier shown reply finishes later', '$shown-finish', 5],
@@ -671,6 +678,18 @@ describe('useBindRoomToUnreadAtom', () => {
     const detached = reply('$other', 210);
     const earlier = reply('$earlier', 180);
     const later = reply('$later', 300);
+    const opaqueReply = {
+      ...later.event,
+      type: 'm.room.encrypted',
+      origin_server_ts: coverage.includes('older') ? 240 : later.getTs(),
+      content: {
+        'm.relates_to': {
+          rel_type: RelationType.Thread,
+          event_id: coverage.includes('wrong-root') ? '$wrong-root' : THREAD_ID,
+        },
+        ciphertext: 'opaque',
+      },
+    };
     const rawTitle = reply('$title', coverage.endsWith('quiet title') ? 300 : 225);
     const title = new MatrixEvent({
       ...rawTitle.event,
@@ -707,10 +726,20 @@ describe('useBindRoomToUnreadAtom', () => {
     if (coverage !== 'missing thread') {
       const thread = room.createThread(THREAD_ID, root, [], false);
       await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(summary.getId()));
+      const opaque = coverage.includes('opaque');
+      if (opaque) vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      if (coverage.startsWith('merged unsigned')) {
+        root.setUnsigned({
+          'm.relations': { 'm.thread': { count: 3, latest_event: opaqueReply } },
+        });
+        expect(thread.serverThreadSummary).toBeUndefined();
+      }
       if (coverage.startsWith('listing ')) {
         thread.initialEventsFetched = true;
         thread.addEvents([shown], false);
-        if (coverage === 'listing with a redacted reply')
+        const redacted = coverage.includes('redacted');
+        const contradicted = coverage.includes('contradicted');
+        if (redacted)
           later.setUnsigned({
             redacted_because: {
               event_id: '$redaction',
@@ -721,6 +750,14 @@ describe('useBindRoomToUnreadAtom', () => {
               unsigned: {},
             },
           });
+        const extension = coverage.includes('opaque extension');
+        const latestEvent = !opaque
+          ? later.event
+          : extension
+            ? detached.event
+            : { ...opaqueReply, unsigned: later.getUnsigned() };
+        if (contradicted)
+          room.addKnownEvent(new MatrixEvent({ ...opaqueReply, sender: '@other:example.org' }));
         const listed = {
           ...root.event,
           event_id: THREAD_ID,
@@ -733,10 +770,11 @@ describe('useBindRoomToUnreadAtom', () => {
             'm.relations': {
               'm.thread': {
                 count: 3,
-                latest_event: later.event,
+                latest_event: latestEvent,
                 ...(coverage === 'listing with two distinct reply slots' && {
                   'io.mindroom.latest_reply': detached.event,
                 }),
+                ...(extension && { 'io.mindroom.latest_reply': opaqueReply }),
               },
             },
           },
@@ -759,11 +797,15 @@ describe('useBindRoomToUnreadAtom', () => {
         });
         room.resetLiveTimeline('sync-back', 'sync-forward');
         await vi.waitFor(() =>
-          expect(thread.serverThreadSummary?.latest_event?.event_id).toBe('$later')
+          expect(thread.serverThreadSummary?.latest_event).toEqual(latestEvent)
         );
-        if (coverage !== 'listing with a redacted reply') expect(repair).toHaveBeenCalledOnce();
+        if (!redacted) expect(repair).toHaveBeenCalledOnce();
+        expect(thread.initialEventsFetched).toBe(true);
         expect(thread.replyToEvent?.getId()).not.toBe('$later');
         expect(thread.findEventById('$later')).toBeUndefined();
+        expect(room.findEventById('$later')?.getSender()).toBe(
+          contradicted ? '@other:example.org' : undefined
+        );
       }
       if (coverage === 'SDK timeline') thread.addEvents([later], false);
       if (coverage === 'shown quiet title') rows.push(title);

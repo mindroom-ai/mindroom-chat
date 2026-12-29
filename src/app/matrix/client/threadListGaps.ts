@@ -2,6 +2,7 @@ import { atom, useAtomValue, type PrimitiveAtom } from 'jotai';
 import {
   ClientEvent,
   Direction,
+  EventType,
   FeatureSupport,
   RoomEvent,
   SyncState,
@@ -17,9 +18,11 @@ import {
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
 import { isKnownRedactedEventId } from '../eventRevision';
+import { threadReplyKeys, threadReplyWire } from '../threadReplyWire';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
 import { pendingThreadReplyCount } from './threadReplyCounts';
@@ -60,8 +63,7 @@ const isThreadLoaded = (thread: Thread) => thread.initialEventsFetched === true;
 const hasPendingReset = (thread: Thread) =>
   !!(thread as unknown as { pendingTimelineReset?: unknown }).pendingTimelineReset;
 
-const replyKeys = ['latest_event', 'io.mindroom.latest_reply'] as const;
-const bundleKeys = [...replyKeys, 'io.mindroom.title'] as const;
+const bundleKeys = [...threadReplyKeys, 'io.mindroom.title'] as const;
 type ThreadBundle = IThreadBundledRelationship &
   Partial<Record<(typeof bundleKeys)[number], IEvent>>;
 
@@ -93,10 +95,13 @@ const isUsableWireEvent = (
   !event.unsigned?.redacted_because &&
   !isKnownRedactedEventId(room, event.event_id);
 
-const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
-  if (!isUsableWireEvent(room, raw)) return false;
+const missesWireReply = (room: Room, thread: Thread, candidate?: IEvent): boolean => {
+  const wire = threadReplyWire(room, thread, candidate);
+  if (!wire) return false;
+  const { raw } = wire;
   const held = thread.findEventById(raw.event_id);
   if (!held || held.status) return true;
+  if (matchesEnum(raw.type, EventType.RoomMessageEncrypted)) return false;
   const edit = getSameSenderBundledEdit(raw);
   if (!isUsableWireEvent(room, edit)) return false;
   const heldEditTs = Math.max(
@@ -241,7 +246,7 @@ const relistSince = async (
       const missing =
         isThreadLoaded(thread) &&
         (state?.unfinished === true ||
-          replyKeys.some((key) => missesWireReply(room, thread, bundle?.[key])) ||
+          threadReplyKeys.some((key) => missesWireReply(room, thread, bundle?.[key])) ||
           hasUnbridgedPostGapTimeline(thread, state?.preGap));
       const count = bundle?.count;
       const catchUp =
