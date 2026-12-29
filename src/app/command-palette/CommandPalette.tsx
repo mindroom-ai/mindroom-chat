@@ -1,4 +1,7 @@
-import { pickLatestThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import {
+  pickLatestThreadSummaryInfo,
+  type ThreadSummaryInfo,
+} from '../matrix/protocol/threadSummary';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import {
   compareRecallWords,
@@ -430,14 +433,21 @@ export function CommandPalette({
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
+    const breadcrumbTitles = new Map<string, ThreadSummaryInfo>();
+    for (const { threadTitleKey, titleInfo } of messages.items) {
+      if (threadTitleKey && titleInfo) breadcrumbTitles.set(threadTitleKey, titleInfo);
+    }
+    const latestTitle = (key: string, local?: ThreadSummaryInfo) =>
+      pickLatestThreadSummaryInfo(local, messages.titles?.get(key), breadcrumbTitles.get(key));
     const extra = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
       if (listed.has(row.id)) return [];
       if (row.kind !== 'thread' || row.related || !row.titleInfo) return [row];
+      const latest = latestTitle(row.id, row.titleInfo);
+      if (!latest || latest === row.titleInfo) return [row];
       const server = messages.titles?.get(row.id);
-      if (!server || pickLatestThreadSummaryInfo(row.titleInfo, server) !== server) return [row];
-      const { openTitle } = server;
       const rank = row.recallRank;
-      if (!openTitle || !rank || !server.summaryText) return [];
+      // Breadcrumb evidence can invalidate an older claim, but cannot open a title result.
+      if (latest !== server || !server.openTitle || !rank || !server.summaryText) return [];
       const text = recallPlainText(server.summaryText);
       const match = recallTitleMatch(parsed, text);
       if (!match.tier) return [];
@@ -447,7 +457,7 @@ export function CommandPalette({
           titleInfo: server,
           summaryText: text,
           recallRank: { ...rank, ...match, ts: server.eventTs ?? rank.ts, start: 0, score: 0 },
-          openRecall: openTitle,
+          openRecall: server.openTitle,
         },
       ];
     });
@@ -484,13 +494,11 @@ export function CommandPalette({
       if (!previous) {
         const title =
           row.kind === 'message' && row.threadTitleKey
-            ? messages.titles?.get(row.threadTitleKey)
+            ? latestTitle(row.threadTitleKey, row.titleInfo)
             : undefined;
         ranked.set(
           row.id,
-          row.kind === 'message' &&
-            title?.summaryText &&
-            pickLatestThreadSummaryInfo(row.titleInfo, title) === title
+          row.kind === 'message' && title?.summaryText && title !== row.titleInfo
             ? { ...row, threadName: title.summaryText, titleInfo: title }
             : row
         );

@@ -255,6 +255,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       const snippet = title?.summaryText ?? getPlainSnippet(event, content, body, anchors, t);
+      const breadcrumbTitle = rootId && !isTitle ? getSummary(roomId, rootId) : undefined;
       const pendingEdit = id !== event.event_id && !rootId;
       const openHit = () =>
         open(
@@ -285,11 +286,16 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         roomName: room.name,
         threadName:
           rootId && !isTitle
-            ? getSummary(roomId, rootId)?.summaryText ||
+            ? breadcrumbTitle?.summaryText ||
               (rootId === id
                 ? ''
                 : getRootPreview(room, rootId, entryFor(roomId, rootId)?.rootPreviewText))
             : undefined,
+        ...(rootId &&
+          breadcrumbTitle?.summaryText && {
+            threadTitleKey: recallTargetKey('title', roomId, rootId),
+            titleInfo: breadcrumbTitle,
+          }),
         snippet,
         highlights,
         timestamp: event.origin_server_ts,

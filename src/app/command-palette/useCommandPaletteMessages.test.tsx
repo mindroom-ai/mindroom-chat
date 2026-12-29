@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
-import { SearchOrderBy, type ISearchResponse } from 'matrix-js-sdk';
+import { MatrixEvent, SearchOrderBy, type ISearchResponse } from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -49,6 +49,7 @@ const { accountData, client, navigate, openResult, pending, roomEvents, rooms } 
     currentState: { getStateEvents: () => null },
     findEventById: (id: string) => {
       const event = loaded.get(`${roomId}:${id}`);
+      if (event instanceof MatrixEvent) return event;
       return event ? { isRedacted: () => false, ...event } : undefined;
     },
     getThread: () => undefined,
@@ -604,6 +605,40 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.items[0]?.threadName).toBe('Live title'));
     act(() => forgetRedactedThreadSummaries('test-session', ROOM, new Set(['$sum1'])));
     await waitFor(() => expect(result.current.items[0]?.threadName).toBe('Plain root fallback'));
+  });
+
+  it('carries display evidence from the loaded root bundle of a reply-only page', async () => {
+    const rootId = '$sdk-bundle-root';
+    const reply = hitOf('$sdk-bundle-reply', 'walrus reply', {
+      'm.relates_to': threadRelation(rootId),
+    });
+    const title = hitOf('$sdk-bundle-title', 'Approved', titleContent('Approved', rootId)).result;
+    const root = hitOf(
+      rootId,
+      'Unread root',
+      {},
+      {
+        'm.relations': { 'm.thread': { 'io.mindroom.title': title } },
+      }
+    ).result;
+    roomEvents.set(`${ROOM}:${rootId}`, new MatrixEvent(root));
+    const { result } = await searchHits(responseOf(reply));
+    await waitFor(() =>
+      expect(result.current.items).toMatchObject([
+        {
+          id: recallTargetKey('message', ROOM, reply.result.event_id),
+          threadName: 'Approved',
+          threadTitleKey: recallTargetKey('title', ROOM, rootId),
+          titleInfo: {
+            eventId: title.event_id,
+            eventTs: title.origin_server_ts,
+            summaryText: 'Approved',
+          },
+        },
+      ])
+    );
+    expect(result.current.titles?.size).toBe(0);
+    expect(client.fetchRoomEvent).not.toHaveBeenCalled();
   });
 
   it('shares a newer root bundle and restores its title when only the edit is removed', async () => {

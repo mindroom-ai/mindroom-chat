@@ -2622,9 +2622,14 @@ it.each([
   ['messages', true, false],
   ['all', false, true],
   ['messages', false, true],
+  ['all', true, 'reply only'],
+  ['messages', true, 'reply only'],
+  ['all', false, 'reply only'],
+  ['messages', false, 'reply only'],
 ] as const)(
-  'shows the current title beside the selected reply on %s (newer server: %s, duplicate reply: %s)',
-  async (initialTab, serverNewer, duplicateReply) => {
+  'shows the current title beside the selected reply on %s (newer server: %s, page: %s)',
+  async (initialTab, serverNewer, page) => {
+    const replyOnly = page === 'reply only';
     const draft = 'Blue spark draft';
     const approved = 'Blue spark approved';
     const title = historyTitle(1, serverNewer ? draft : approved);
@@ -2648,32 +2653,37 @@ it.each([
 
     const serverText = serverNewer ? approved : draft;
     const serverTitle = { ...messageHit(2), id: title.id, snippet: serverText };
-    const serverReply = { ...messageHit(1), threadName: serverText, snippet: 'Server reply' };
+    const serverInfo = {
+      eventId: '$server-title',
+      eventTs: serverNewer ? 3 : 2,
+      summaryText: serverText,
+    };
+    const serverReply = {
+      ...messageHit(1),
+      threadName: serverText,
+      threadTitleKey: title.id,
+      titleInfo: serverInfo,
+      snippet: 'Server reply',
+    };
     setMessages({
       status: 'done',
-      items: duplicateReply ? [serverTitle, serverReply] : [serverTitle],
-      titles: new Map([
-        [
-          title.id,
-          {
-            eventId: '$server-title',
-            eventTs: serverNewer ? 3 : 2,
-            summaryText: serverText,
-            openTitle: vi.fn(async () => true),
-          },
-        ],
-      ]),
+      items: replyOnly ? [serverReply] : page ? [serverTitle, serverReply] : [serverTitle],
+      titles: replyOnly
+        ? new Map()
+        : new Map([[title.id, { ...serverInfo, openTitle: vi.fn(async () => true) }]]),
     });
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view).filter((id) => id === reply.id)).toHaveLength(1);
     expect(selectedId(view)).toBe(reply.id);
-    expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
-      approved
-    );
     const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
     expect(row.findAllByType('bdi').map(textOf)).toContain(approved);
     expect(textOf(row)).not.toContain(draft);
     expect(textOf(row)).toContain(reply.snippet);
+    if (replyOnly && serverNewer) expect(optionIds(view)).not.toContain(title.id);
+    else
+      expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
+        approved
+      );
     await press(view, 'Enter');
     expect(reply.openRecall).toHaveBeenCalledOnce();
     expect(serverReply.onSelect).not.toHaveBeenCalled();
