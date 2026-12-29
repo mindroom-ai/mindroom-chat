@@ -34,6 +34,8 @@ export const DEEP_TRACE_MAX_PENDING_EVENTS = 250;
 export const DEEP_TRACE_MAX_PENDING_BYTES = 256 * 1024;
 const MEMORY_MAX_EVENTS = 1_000;
 const MEMORY_MAX_BYTES = 256 * 1024;
+const MAX_GLOBAL_ERROR_FRAMES = 6;
+const MAX_GLOBAL_ERROR_STACK_CHARS = 16 * 1024;
 // Keep the generic metadata allowance and fit each declared thread metric plus trace_id.
 const MAX_DATA_FIELDS = Math.max(
   16,
@@ -100,7 +102,12 @@ const MATRIX_ENDPOINTS = [
   ['event', /^\/rooms\/[^/]+\/(?:event|context)\/[^/]+\/?$/],
   ['room_state', /^\/rooms\/[^/]+\/state(?:\/[^/]+(?:\/[^/]*)?)?\/?$/],
   ['send', /^\/rooms\/[^/]+\/send\/[^/]+\/[^/]+\/?$/],
+  ['send_to_device', /^\/sendToDevice\/[^/]+\/[^/]+\/?$/],
   ['messages', /^\/rooms\/[^/]+\/messages\/?$/],
+  ['threads', /^\/rooms\/[^/]+\/threads\/?$/],
+  ['members', /^\/rooms\/[^/]+\/(?:members|joined_members)\/?$/],
+  ['typing', /^\/rooms\/[^/]+\/typing\/[^/]+\/?$/],
+  ['account_data', /^\/user\/[^/]+(?:\/rooms\/[^/]+)?\/account_data\/[^/]+\/?$/],
   ['relations', /^\/rooms\/[^/]+\/relations(?:\/[^/]+){1,3}\/?$/],
   ['sync', /^\/sync\/?$/],
   ['keys', /^\/(?:keys|room_keys)\//],
@@ -904,8 +911,11 @@ export const classifyDeepTraceNetworkRequest = (
       const path = versioned.exec(matrix[2] ?? '')?.[1] ?? '';
       const legacyMedia = matrix[1] === 'media';
       const route = legacyMedia ? `/media${path}` : path;
+      const msc3856Route = /^unstable\/org\.matrix\.msc3856(\/.*)$/.exec(matrix[2] ?? '')?.[1];
       const endpointKind =
-        MATRIX_ENDPOINTS.find(([, pattern]) => pattern.test(route))?.[0] ?? 'other';
+        MATRIX_ENDPOINTS.find(([kind, pattern]) =>
+          pattern.test(kind === 'threads' && !legacyMedia ? (msc3856Route ?? route) : route)
+        )?.[0] ?? 'other';
       if (legacyMedia || path.startsWith('/media/')) {
         return { category: 'matrix.media', endpointKind };
       }
@@ -1014,6 +1024,44 @@ const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceD
   return {};
 };
 
+const JSC_STACK_FRAME =
+  /^(?:[^@\s:]+|(?:global|module|eval) code)?@(?:(\S+):(\d+):(\d+)|\[native code\])$/;
+
+const getGlobalErrorCallSites = (event: ErrorEvent, error: unknown): DeepTraceData => {
+  if (!(event instanceof ErrorEvent) || !event.isTrusted || !(error instanceof Error)) return {};
+  try {
+    // Check a fresh stack first: V8 includes the error message, which can imitate frames.
+    const probe = new Error('Deep trace stack probe').stack;
+    if (typeof probe !== 'string' || probe.length > MAX_GLOBAL_ERROR_STACK_CHARS) return {};
+    if (JSC_STACK_FRAME.exec(probe.split('\n', 1)[0] ?? '')?.[1] !== import.meta.url) return {};
+
+    const stack: unknown = error.stack;
+    if (typeof stack !== 'string' || stack.length > MAX_GLOBAL_ERROR_STACK_CHARS) return {};
+    const data: DeepTraceData = {};
+    let index = 0;
+    for (const frame of stack.split('\n')) {
+      const match = JSC_STACK_FRAME.exec(frame);
+      if (!match) return {};
+      const [, url, lineText, columnText] = match;
+      if (!url) continue; // Native frame.
+      const line = Number(lineText);
+      const column = Number(columnText);
+      if (!Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(column) || column < 1) {
+        return {};
+      }
+      // Validate the full stack even after collecting six pairs for the recorder's module.
+      if (url !== import.meta.url || index === MAX_GLOBAL_ERROR_FRAMES) continue;
+      index += 1;
+      data[`frame_${index}_line`] = line;
+      data[`frame_${index}_column`] = column;
+    }
+    return data;
+  } catch {
+    // Leave the original error fields intact if stack access fails.
+    return {};
+  }
+};
+
 const startGlobalCapture = (target: Runtime): void => {
   const removers: Array<() => void> = [];
   const listen = (
@@ -1048,20 +1096,24 @@ const startGlobalCapture = (target: Runtime): void => {
       stop(target, true);
     }
   };
-  const error = (event: ErrorEvent) =>
+  const error = (event: ErrorEvent) => {
+    if (!isDeepTraceRecording()) return;
+    const thrown: unknown = event.error;
     recordDeepTraceEvent(
       'error.global',
       {
         error_code:
           typeof event.message === 'string' && /^ResizeObserver loop\b/i.test(event.message)
             ? RESIZE_OBSERVER_LOOP_ERROR_CODE
-            : getErrorCode(event.error),
+            : getErrorCode(thrown),
         source_code: getSourceCode(event.filename),
         line: event.lineno || 0,
         column: event.colno || 0,
+        ...getGlobalErrorCallSites(event, thrown),
       },
       { flush: true }
     );
+  };
   const rejection = (event: PromiseRejectionEvent) =>
     recordDeepTraceEvent(
       'error.unhandled_rejection',

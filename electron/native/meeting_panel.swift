@@ -182,7 +182,7 @@ final class MeetingPanel {
         var body: [NSView] = [header, title, status]
         if app == nil { body.append(appPicker) }
         body += [label("Audio", bold: true),
-                 label("Records the microphone you choose and all audio from the selected app, including every browser tab. You can change the mic during recording. If it disconnects, recording pauses instead of switching mics."),
+                 label("Records the microphone you choose and all audio from the selected app, including every browser tab. You can change the mic during recording. If it disconnects, recording pauses instead of switching mics. Echo cancellation may use other Mac audio as a temporary reference, but only the selected app is recorded as meeting playback."),
                  micPicker, warning]
         if manual { body.append(label("Use Stop to end recording. Closing a tab may not stop it.")) }
         body += [label("Transcript & notes", bold: true), destination, audience, row([NSView(), cancel, start])]

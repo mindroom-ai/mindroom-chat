@@ -1,4 +1,4 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { captureAllThreadsWriteLease } from '../../event-store/cache/eventRepository';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
@@ -10,9 +10,9 @@ import {
 } from '../../matrix/protocol/scheduledTaskContract';
 import { createCheckpointProjections } from './allThreadsProjection';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
-import { ME, ROOM, saved, setup } from './test-utils/checkpointFixtures';
+import { ME, ROOM, root, saved, setup } from './test-utils/checkpointFixtures';
 
-it('reads room metadata once per pass and keeps rows with unchanged schedules', () => {
+it('reads room metadata once per pass and rereads only the threads whose metadata changed', () => {
   const room = setup();
   const now = Date.now();
   const agent = '@mindroom_gardener:example.org';
@@ -34,18 +34,20 @@ it('reads room metadata once per pass and keeps rows with unchanged schedules', 
       thread_id: saved.id,
       execute_at: new Date(scheduleTs).toISOString(),
     });
-  room.currentState.setStateEvents([
-    state(MINDROOM_THREAD_TAGS_EVENT, JSON.stringify([saved.id, 'planting']), {
+  const tag = (name: string) =>
+    state(MINDROOM_THREAD_TAGS_EVENT, JSON.stringify([saved.id, name]), {
       set_by: agent,
       set_at: new Date(now).toISOString(),
-    }),
+    });
+  const running = (ids: string[]) =>
     state(MINDROOM_ACTIVE_RUNS_EVENT, agent, {
       version: 1,
       updated_at: now,
-      threads: [{ thread_id: saved.id }],
-    }),
+      threads: ids.map((thread_id) => ({ thread_id })),
+    });
+  const jobs = (statuses: string[]) =>
     state(MINDROOM_BACKGROUND_JOBS_EVENT, agent, {
-      jobs: ['running', 'awaiting_approval'].map((status) => ({
+      jobs: statuses.map((status) => ({
         job_id: status,
         thread_id: saved.id,
         kind: 'tool',
@@ -53,7 +55,11 @@ it('reads room metadata once per pass and keeps rows with unchanged schedules', 
         started_at: new Date(now).toISOString(),
         status,
       })),
-    }),
+    });
+  room.currentState.setStateEvents([
+    tag('planting'),
+    running([saved.id]),
+    jobs(['running', 'awaiting_approval']),
     schedule('pending'),
   ]);
   const facts = [saved, { ...saved, id: '$other' }, { ...saved, id: '$untagged' }];
@@ -100,10 +106,85 @@ it('reads room metadata once per pass and keeps rows with unchanged schedules', 
   expect(partial.rows[2]).toBe(cold.rows[2]);
   expect(partial.deadline).toBe(now + 180_001);
 
+  // Each change names one thread, so the other rows of the room stay as they are.
+  let before = partial;
+  const change = (event: MatrixEvent) => {
+    room.currentState.setStateEvents([event]);
+    const after = pass();
+    expect(after.rows[0]).not.toBe(before.rows[0]);
+    expect(after.rows[1]).toBe(cold.rows[1]);
+    expect(after.rows[2]).toBe(cold.rows[2]);
+    before = after;
+    return after.rows[0]?.entry;
+  };
+  expect(change(jobs(['running']))?.threadRecord.status.hasBackgroundApproval).toBe(false);
+  expect(change(running([]))?.threadRecord.status.isStreaming).toBe(false);
+  expect(change(tag('watering'))?.tags).toEqual(['planting', 'watering']);
+
+  // An agent republishes its jobs far more often than a thread's own state changes.
+  room.currentState.setStateEvents([jobs(['running'])]);
+  pass().rows.forEach((row, i) => expect(row).toBe(before.rows[i]));
+
   const once = [1, 1, 1, 1, 1];
   expect({ cold: cold.scans, hit: hit.scans, partial: partial.scans }).toEqual({
     cold: once,
     hit: once,
     partial: once,
   });
+});
+
+it('rereads a retained row when its listed root appears in an existing timeline set', () => {
+  const room = setup();
+  const list = new EventTimelineSet(room, { timelineSupport: true });
+  const sets: EventTimelineSet[] = room.threadsTimelineSets;
+  sets.push(list);
+  const older = list.addTimeline();
+  const snapshot = createAllThreadsRoomSnapshot(
+    room,
+    captureAllThreadsWriteLease('projection-test', ROOM),
+    new Set(),
+    [saved]
+  );
+  const projections = createCheckpointProjections();
+  const now = Date.now();
+  const pass = () => projections.forRoom(snapshot, ME, now).read(saved.id, saved);
+  const before = pass();
+  const listed = new MatrixEvent({
+    ...root().event,
+    content: { msgtype: 'm.text', body: 'New root' },
+  });
+  list.addEventsToTimeline([listed], true, false, older);
+  const after = pass();
+  expect(after).not.toBe(before);
+  expect(after.local?.root?.event).toBe(listed);
+  expect(pass()).toBe(after);
+});
+
+it('validates a retained listed root using the first match in the SDK-indexed timeline', () => {
+  const room = setup();
+  const list = new EventTimelineSet(room, { timelineSupport: true });
+  const sets: EventTimelineSet[] = room.threadsTimelineSets;
+  sets.push(list);
+  const older = list.addTimeline();
+  const listed = root();
+  list.addEventsToTimeline([listed], true, false, older);
+  // Duplicate copies must not supersede the first hit in the SDK-indexed timeline.
+  list.getLiveTimeline().getEvents().push(root());
+  older.getEvents().push(root());
+  const snapshot = createAllThreadsRoomSnapshot(
+    room,
+    captureAllThreadsWriteLease('projection-test', ROOM),
+    new Set(),
+    [saved]
+  );
+  const projections = createCheckpointProjections();
+  const now = Date.now();
+  const pass = () => projections.forRoom(snapshot, ME, now).read(saved.id, saved);
+  const before = pass();
+  expect(before.local?.root?.event).toBe(listed);
+  const timelineForEvent = vi.spyOn(list, 'getTimelineForEvent');
+  const findEventById = vi.spyOn(list, 'findEventById');
+  expect(pass()).toBe(before);
+  expect(timelineForEvent).toHaveBeenCalledExactlyOnceWith(saved.id);
+  expect(findEventById).not.toHaveBeenCalled();
 });

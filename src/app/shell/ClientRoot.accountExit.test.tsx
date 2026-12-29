@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
+import { ClientEvent, KnownMembership, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -31,6 +32,8 @@ import { agentCallFailureAtom } from '../calls/agent/agentCaller';
 import { initClient } from '../account/lifecycle/initMatrix';
 import { removeCurrentClientSessionAndReload } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { dropRoomsForgottenElsewhere } from '../matrix/client/roomsForgottenElsewhere';
+import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 // What ClientRoot leaves behind when an account's session ends: a switch to another account
 // must not carry composer state over, and a server logout removes the account once.
@@ -169,6 +172,7 @@ describe('ClientRoot when an account session ends', () => {
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
     });
     stopWatching = watchComposerAccount(store);
     vi.mocked(useActiveSession).mockImplementation(() => active);
@@ -200,6 +204,37 @@ describe('ClientRoot when an account session ends', () => {
     });
     expect(textOf(renderer?.toJSON() ?? null)).toContain('pages');
   };
+
+  it('forgets a pinned room during startup reconciliation without a conversation host', async () => {
+    active = sessionFor('alice');
+    const key = secondThreadStorageKey(active.userId);
+    localStorage.setItem(key, JSON.stringify({ roomId: ROOM_ID, rootId: '$pin' }));
+    const source = { roomId: ROOM_ID, getMyMembership: () => KnownMembership.Join };
+    const rooms = new Map([[ROOM_ID, source]]);
+    const client = Object.assign(createClient(), {
+      getSafeUserId: () => active!.userId,
+      getRoom: (roomId: string) => rooms.get(roomId),
+      getRooms: () => [...rooms.values()],
+      store: {
+        removeRoom: (roomId: string) => rooms.delete(roomId),
+        save: vi.fn(),
+      },
+      getJoinedRooms: () => Promise.resolve({ joined_rooms: [] }),
+      http: { authedRequest: () => Promise.resolve({ rooms: { leave: {} } }) },
+    });
+    vi.mocked(initClient).mockResolvedValueOnce(client as unknown as MatrixClient);
+    vi.mocked(startClient).mockImplementationOnce(async (mx) => {
+      dropRoomsForgottenElsewhere(mx);
+      client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { nextSyncToken: 's1' });
+    });
+    await act(async () => {
+      renderer = create(tree());
+      await flush();
+    });
+    expect(client.store.save).toHaveBeenCalledWith(true);
+    expect(rooms.has(ROOM_ID)).toBe(false);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
 
   it('warns before unload without cancelling a submission that is preparing', async () => {
     const page = new EventTarget();

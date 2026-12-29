@@ -99,7 +99,6 @@ vi.mock('folds', async (importOriginal) => ({
   ),
   Icons: {
     Cross: 'Cross',
-    Category: 'Category',
     ChevronLeft: 'ChevronLeft',
     ChevronRight: 'ChevronRight',
   },

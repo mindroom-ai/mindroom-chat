@@ -6,6 +6,12 @@ import { useAtomValue } from 'jotai';
 import { RoomProvider, IsDirectRoomProvider } from '../matrix/hooks/useRoom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
+import {
+  LocalRoomActionContext,
+  useLocalRoomActionHandoff,
+  type LocalRoomAction,
+} from '../navigation/destinationContext';
+import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { SecondThreadContext } from '../navigation/secondThread';
 import { RoomMessageAnnouncer } from '../timeline/RoomMessageAnnouncer';
 import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
@@ -78,7 +84,7 @@ export function SecondThreadPanel({
   autoFocus,
   verified,
   onClose,
-  showRoomName,
+  openInHost,
   onSwap,
   onExpand,
   onGone,
@@ -89,7 +95,8 @@ export function SecondThreadPanel({
   autoFocus: boolean;
   verified: boolean;
   onClose: () => void;
-  showRoomName?: boolean;
+  /** Handles actions when the kept thread belongs to the room hosting it. */
+  openInHost?: (action: LocalRoomAction) => void;
   onSwap?: () => void;
   onExpand: () => void;
   /** As B's view goes (closed, or no longer the room's second thread): whether it held the focus. */
@@ -98,6 +105,7 @@ export function SecondThreadPanel({
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const handoff = useLocalRoomActionHandoff(useRoomNavigate());
   const direct = useAtomValue(mDirectAtom).has(room.roomId);
   const columnRef = useRef<HTMLDivElement>(null);
   const focusComposer = useRef<() => void>(undefined);
@@ -125,7 +133,17 @@ export function SecondThreadPanel({
     focusComposer.current?.();
   };
 
-  return (
+  const openSource = (action: LocalRoomAction) => {
+    if (action.roomId !== room.roomId) return;
+    if (openInHost) openInHost(action);
+    else
+      handoff(
+        { ...action, threadId: action.id === 'triggers' ? threadId : action.threadId },
+        'return'
+      );
+  };
+
+  const panel = (
     <ResizablePanel
       side="end"
       storageKey={widthKey}
@@ -166,7 +184,7 @@ export function SecondThreadPanel({
                       threadId={threadId}
                       onExitThread={onClose}
                       onClose={onClose}
-                      sourceName={showRoomName ? room.name : undefined}
+                      sourceName={openInHost ? undefined : room.name}
                       onSwap={verified ? onSwap : undefined}
                       onExpand={verified ? onExpand : undefined}
                     />
@@ -184,4 +202,5 @@ export function SecondThreadPanel({
       </div>
     </ResizablePanel>
   );
+  return <LocalRoomActionContext value={openSource}>{panel}</LocalRoomActionContext>;
 }

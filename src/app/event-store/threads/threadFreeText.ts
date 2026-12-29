@@ -1,6 +1,6 @@
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { splitUserIdSuffix } from '../../matrix/room';
-import { hasMatrixUserId, replaceMatrixUserIds } from './threadMessagePreview';
+import { replaceMatrixUserIds } from './threadMessagePreview';
 import { collectThreadPeopleIds, getThreadRecordPeopleIds } from './threadPeopleFilter';
 import type { ThreadRecord } from './types';
 
@@ -49,9 +49,6 @@ const threadRecordTextFields = (presentation: ThreadRecord['presentation']) => [
   presentation.rootPreviewText,
   presentation.latestReplyPreviewText,
 ];
-
-export const threadRecordHasMatrixUserId = ({ presentation }: ThreadRecord): boolean =>
-  threadRecordTextFields(presentation).some((text) => !!text && hasMatrixUserId(text));
 
 export const threadRecordSearchText = (
   { presentation, status }: ThreadRecord,

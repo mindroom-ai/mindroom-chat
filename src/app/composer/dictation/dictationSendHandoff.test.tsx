@@ -21,7 +21,7 @@ import {
 } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
-import { threadModelContent } from '../../matrix/protocol/threadModel';
+import { threadModelContent, type ThreadModelContent } from '../../matrix/protocol/threadModel';
 import * as uploadPreparation from '../../matrix/send/roomInputUploadPreparation';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import {
@@ -373,6 +373,7 @@ const renderRealSendControllerHarness = (opts: {
   initialStaged?: TUploadItem[];
   enrollRemovesFromStaged?: boolean;
   sendMessage?: ReturnType<typeof vi.fn>;
+  takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
   buildUploadMessageContent?: (item: TUploadItem, mxc: string) => Promise<Record<string, unknown>>;
   restoreComposerFallbackForRoom?: (
     roomId: string,
@@ -429,6 +430,7 @@ const renderRealSendControllerHarness = (opts: {
       attachments: access,
       buildUploadMessageContent,
       restoreComposerFallbackForRoom: opts.restoreComposerFallbackForRoom,
+      takeRootModelDraft: opts.takeRootModelDraft,
     });
     return null;
   }
@@ -623,6 +625,91 @@ describe('dictationAudioCapture immediate mic release', () => {
 });
 
 describe('dictationSendHandoff', () => {
+  it.each(['matching', 'other room', 'other thread', 'no thread', 'superseded'])(
+    'checks a %s model send at file dispatch',
+    async (target) => {
+      const file = makeFileItem('notes.txt');
+      const content = deferred<{ msgtype: string; body: string }>();
+      const buildUploadMessageContent = vi.fn(() => content.promise);
+      const restoreComposerFallbackForRoom = vi.fn();
+      const takeRootModelDraft = vi.fn(() => undefined);
+      const { store, room, mx, sendMessage, access, editor, getController } =
+        renderRealSendControllerHarness({
+          roomId: '!model:example.org',
+          roomName: 'Model test',
+          initialStaged: [file],
+          buildUploadMessageContent,
+          restoreComposerFallbackForRoom,
+          takeRootModelDraft,
+        });
+      store.set(roomUploadAtomFamily(file.file), { mxc: 'mxc://example.org/notes' });
+      if (target === 'other room')
+        vi.spyOn(mx, 'getRoom').mockReturnValue(makeRoom('!other:example.org'));
+      const threadId = target === 'no thread' ? undefined : '$thread';
+      const s = makeMockSession();
+      const settled = deferred<void>();
+      const isApplied = vi.fn(() => true);
+      const input = makeStartInput({
+        store,
+        room,
+        mx,
+        session: s.session,
+        attachments: access,
+        stagedSnapshot: [file],
+        sendContext: {
+          room,
+          roomId: room.roomId,
+          threadId: target === 'other thread' ? '$other' : threadId,
+          replyDraft: undefined,
+          threadingEnabled: true,
+          signalBridgedRoom: false,
+        },
+        composerContext: { roomId: room.roomId, threadId },
+        modelChange: {
+          settled: settled.promise,
+          isApplied,
+          threadId,
+          pendingMessage: 'Wait',
+          onUnconfirmed: () => false,
+        },
+        sessions: getController(),
+      });
+      await act(async () => {
+        startDetachedDictationSend(input);
+        s.resolveFinish({ status: 'completed', text: 'Spoken follow-up' });
+      });
+      expect(buildUploadMessageContent).not.toHaveBeenCalled();
+      await act(async () => settled.resolve());
+      expect(buildUploadMessageContent).toHaveBeenCalledOnce();
+      expect(isApplied).toHaveBeenCalledOnce();
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(takeRootModelDraft).not.toHaveBeenCalled();
+      if (target === 'superseded') isApplied.mockReturnValue(false);
+      await act(async () => content.resolve({ msgtype: 'm.file', body: 'notes.txt' }));
+      if (target === 'matching') {
+        expect(sendMessage.mock.calls.map(([, event]) => event)).toEqual(
+          ['notes.txt', 'Spoken follow-up'].map((body) =>
+            expect.objectContaining({
+              body,
+              'm.relates_to': expect.objectContaining({ event_id: threadId }),
+            })
+          )
+        );
+        expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
+      } else {
+        expect(sendMessage).not.toHaveBeenCalled();
+        expect(store.get(detachedDictationErrorAtom)?.kind).toBe('modelChangeNotConfirmed');
+        if (threadId)
+          expect(restoreComposerFallbackForRoom).toHaveBeenCalledExactlyOnceWith(
+            room.roomId,
+            makeDoc('Spoken follow-up'),
+            threadId
+          );
+        else expect(readEditorText(editor)).toBe('Spoken follow-up');
+      }
+    }
+  );
+
   it.each(['send', 'cancel'])(
     'can %s detached Finish & Send during first-use VAD loading',
     async (action) => {
@@ -1852,7 +1939,7 @@ describe('dictationSendHandoff', () => {
     expect(latest.blocksSubmit).toBe(false);
     expect(latest.getLiveStatus()).toBe('idle');
 
-    // Root model draft is restored on Insert partial, No speech, and skipsRootModel command sends.
+    // Root model draft is restored on Insert partial and No speech.
     const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
     const restoreRootModelDraft = vi.fn();
 
@@ -1897,36 +1984,57 @@ describe('dictationSendHandoff', () => {
       await Promise.resolve();
     });
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
+    view.unmount();
+  });
 
-    startSendSession.mockClear();
-    restoreRootModelDraft.mockClear();
-    const sCmd = makeMockSession();
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
-        room,
-        session: sCmd.session,
-        ownerKey: keyA,
-        commandsSnapshot: {
-          me: { name: 'me', description: 'Send an action.', source: 'app' },
-        },
-        rootModel,
-        restoreRootModelDraft,
-        sessions: { startSendSession, restoreText: vi.fn() },
-      })
-    );
-    await act(async () => {
-      sCmd.resolveFinish({ status: 'completed', text: '/me waves' });
-      await Promise.resolve();
+  it.each([
+    ['typed', false],
+    ['typed', true],
+    ['transcribed', false],
+    ['transcribed', true],
+  ] as const)('handles the model pick for a %s command with files=%s', async (source, withFile) => {
+    const store = createStore();
+    const room = makeRoom();
+    const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
+    const restoreRootModelDraft = vi.fn();
+    const takeRootModelDraft = vi.fn(() => rootModel);
+    const files = withFile ? [makeFileItem('notes.txt')] : [];
+    const { access } = makeAttachmentAccess(files, store);
+    const { session, resolveFinish } = makeMockSession();
+    const input = makeStartInput({ store, room, session, attachments: access });
+    const editor = withInlineElements(createEditor());
+    const preExisting = source === 'typed';
+    editor.children = makeDoc(preExisting ? '/me waves' : '');
+    handoffComposerDictationSend({
+      ...input,
+      editor,
+      room,
+      roomId: room.roomId,
+      threadingEnabled: true,
+      commands: { me: { name: 'me', description: 'Send an action.', source: 'app' } },
+      preExistingContent: preExisting ? { msgtype: 'm.emote', body: 'waves' } : undefined,
+      takeRootModelDraft,
+      restoreRootModelDraft,
+      createVoiceUploadItems: defaultCreateVoiceUploadItems(),
+      uploadItem: vi.fn(async () => 'mxc://example.org/notes'),
+      clearReplyDraft: vi.fn(),
+      resetComposer: vi.fn(),
+      stopTyping: vi.fn(),
     });
-    expect(startSendSession).toHaveBeenCalledWith(
+    await act(async () => {
+      resolveFinish({ status: 'completed', text: preExisting ? '' : '/me waves' });
+    });
+    expect(takeRootModelDraft).toHaveBeenCalledTimes(preExisting ? 0 : 1);
+    expect(input.sessions.startSendSession).toHaveBeenCalledWith(
       expect.objectContaining({
         textContent: expect.objectContaining({ msgtype: 'm.emote', body: 'waves' }),
-        rootModel: null,
+        rootModel: !preExisting && withFile ? rootModel : null,
+        batch: expect.objectContaining({ sendItems: files }),
       })
     );
-    expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
-    view.unmount();
+    if (!preExisting && !withFile)
+      expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
+    else expect(restoreRootModelDraft).not.toHaveBeenCalled();
   });
 
   it('excludes files already enrolled by a failed Thread A Finish & Send from Thread B Finish & Send', async () => {

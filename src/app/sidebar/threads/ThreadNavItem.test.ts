@@ -427,6 +427,35 @@ describe('ThreadNavItem', () => {
     expect(requestCachedThreadRootMock).not.toHaveBeenCalled();
   });
 
+  it('renames a member mentioned in the title without a new index entry', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const rename = (displayname: string) =>
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: 'm.room.member',
+          state_key: '@alice:example.org',
+          sender: '@alice:example.org',
+          room_id: room.roomId,
+          content: { membership: 'join', displayname },
+        }),
+      ]);
+    rename('Alice');
+    const record = buildThreadRecord({ room, threadRootId: entry.threadRootId });
+    renderItem({
+      ...entry,
+      threadRecord: {
+        ...record,
+        presentation: { ...record.presentation, summaryText: 'Ask @alice:example.org' },
+      },
+    });
+    expect(getOpenButton().props['aria-label']).toContain('Ask Alice');
+    act(() => rename('Alicia'));
+    expect(getOpenButton().props['aria-label']).toContain('Ask Alicia');
+  });
+
   it('saves the root the SDK holds through the engine', () => {
     const rootEvent = new MatrixEvent({ event_id: entry.threadRootId, room_id: room.roomId });
     const findEventById = vi.spyOn(room, 'findEventById').mockReturnValue(rootEvent);

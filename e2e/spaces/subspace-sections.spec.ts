@@ -6,6 +6,7 @@ import {
   type BrowserContextOptions,
   type Locator,
   type Page,
+  type Request,
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -18,6 +19,7 @@ import {
   sendStateEvent,
   setAccountData,
 } from '../helpers/matrix';
+import { touch } from '../helpers/touch';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -84,7 +86,7 @@ let seedIndex = 0;
  * Research Group, and non-editable empty Readonly Archive owned by peer). Reading List stays
  * unread for unread-dot checks; tests avoid opening it.
  */
-const seed = async (engine: string): Promise<Seed> => {
+const seed = async (engine: string, forOrdering = false): Promise<Seed> => {
   const viewer = await register(`viewer_${engine}`);
   const peer = await register(`peer_${engine}`);
   const token = viewer.accessToken;
@@ -121,9 +123,22 @@ const seed = async (engine: string): Promise<Seed> => {
   const research = await space(RESEARCH);
   await addRoomToSpace(HOMESERVER, token, parent, design);
   await addRoomToSpace(HOMESERVER, token, parent, organizer);
-  await sendStateEvent(HOMESERVER, token, parent, 'm.space.child', readonlyOrganizer, {
-    via: [via],
-  });
+  await sendStateEvent(
+    HOMESERVER,
+    token,
+    forOrdering ? organizer : parent,
+    'm.space.child',
+    readonlyOrganizer,
+    { via: [via] }
+  );
+  if (forOrdering) {
+    const index = await createPrivateRoom(HOMESERVER, peer.accessToken, {
+      name: 'Archive Index',
+      invite: [viewer.userId],
+    });
+    await joinRoom(HOMESERVER, token, index);
+    await addRoomToSpace(HOMESERVER, peer.accessToken, readonlyOrganizer, index);
+  }
   await addRoomToSpace(HOMESERVER, token, organizer, research);
   await rooms(parent, PARENT_ROOMS);
   await rooms(design, DESIGN_ROOMS);
@@ -146,10 +161,11 @@ const signIn = async (
   browser: Browser,
   engine: string,
   options: BrowserContextOptions,
-  language?: string
+  language?: string,
+  forOrdering = false
 ) => {
   // Fold changes persist in Matrix account data; tests must not share an account.
-  const seeded = await seed(`${engine}_${++seedIndex}`);
+  const seeded = await seed(`${engine}_${++seedIndex}`, forOrdering);
   const context = await browser.newContext(options);
   // A missing control fails its step quickly instead of the whole test's timeout.
   context.setDefaultTimeout(30_000);
@@ -687,6 +703,147 @@ test('dragging a room across sections moves it into an empty or populated sub-sp
   browser,
 }) => {
   await checkDragMove(browser, 'chromium');
+});
+
+test('reorders only sibling subspaces by keyboard and drag, and reloads the personal order', async ({
+  browser,
+}) => {
+  const { context, page, seeded } = await signIn(
+    browser,
+    'orders',
+    { ...DESKTOP, hasTouch: true },
+    undefined,
+    true
+  );
+  const subspaceId = (spaceId: string) => `${seeded.parent}|subspace|${spaceId}`;
+  const root = `${seeded.parent}|room`;
+  const design = subspaceId(seeded.design);
+  const organizer = subspaceId(seeded.organizer);
+  const archive = subspaceId(seeded.readonlyOrganizer);
+  const research = subspaceId(seeded.research);
+  const designName = sectionName(page, design);
+  const archiveName = sectionName(page, archive);
+  const lobby = `/${encodeURIComponent(seeded.parent)}/lobby/`;
+  const order = () =>
+    list(page)
+      .locator(`[role="heading"] [data-category-id^="${seeded.parent}|"]`)
+      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-category-id')));
+  const writes: Request[] = [];
+  const stateWrites: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'PUT') return;
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith('/account_data/io.mindroom.room_order')) writes.push(request);
+    if (pathname.includes('/state/')) stateWrites.push(pathname);
+  });
+
+  await page.goto(lobby);
+  await expect.poll(order).toEqual([root, design, organizer, archive, research]);
+  // Tab from the disclosure reaches the name. Even a read-only subspace can move.
+  await sectionButton(page, archive).focus();
+  await page.keyboard.press('Tab');
+  await expect(archiveName).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+  await expect.poll(order).toEqual([root, design, organizer, research, archive]);
+  await expect(archiveName).toBeFocused();
+  await expect.poll(() => writes.length).toBe(1);
+
+  await sectionButton(page, design).click();
+  await dragToSection(page, designName, archiveName, async () => {
+    await expect(list(page).locator('[data-drop-at]')).toHaveCount(0);
+  });
+  await expect.poll(order).toEqual([root, design, organizer, research, archive]);
+  await dragToSection(page, designName, sectionName(page, organizer), async () => {
+    await expect(sectionContainer(page, organizer)).toHaveAttribute('data-drop-at', 'below');
+  });
+  const reordered = [root, organizer, research, archive, design];
+  await expect.poll(order).toEqual(reordered);
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+  await expect(page).toHaveURL(lobbyPath(seeded.parent));
+  await expect
+    .poll(() => writes.map((request) => request.postDataJSON()))
+    .toEqual([
+      { lists: { [`subspaces:${seeded.organizer}`]: [seeded.research, seeded.readonlyOrganizer] } },
+      {
+        lists: {
+          [`subspaces:${seeded.organizer}`]: [seeded.research, seeded.readonlyOrganizer],
+          [`subspaces:${seeded.parent}`]: [seeded.organizer, seeded.design],
+        },
+      },
+    ]);
+  expect((await writes[1]?.response())?.ok()).toBe(true);
+  await page.reload();
+  await expect.poll(order).toEqual(reordered);
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+
+  // A stationary hold still opens the menu. Moving after a hold drags the nested subspace instead.
+  const hold = [{ type: 'start' }, { type: 'wait', ms: 700 }] as const;
+  await touch(archiveName, [...hold, { type: 'end' }]);
+  await expect(page.getByRole('menu', { name: `${READONLY_ORGANIZER} options` })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const source = (await archiveName.boundingBox())!;
+  const target = (await sectionName(page, research).boundingBox())!;
+  await touch(archiveName, [
+    ...hold,
+    { type: 'move', dx: 0, dy: (target.y - source.y) / 2 },
+    { type: 'move', dx: 0, dy: target.y - source.y },
+    { type: 'wait', ms: 150 },
+    { type: 'end' },
+  ]);
+  await expect.poll(order).toEqual([root, organizer, archive, research, design]);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  expect(stateWrites).toEqual([]);
+  await context.close();
+});
+
+test('keyboard reorder keeps the moved subspace visible past a tall sibling', async ({
+  browser,
+}) => {
+  const { context, page, seeded } = await signIn(
+    browser,
+    'order_scroll',
+    { viewport: { width: 1280, height: 300 } },
+    undefined,
+    true
+  );
+  const design = `${seeded.parent}|subspace|${seeded.design}`;
+  const organizer = `${seeded.parent}|subspace|${seeded.organizer}`;
+  const designName = sectionName(page, design);
+  const chrome = list(page).locator('[data-page-scroll-header]');
+  const viewport = chrome.locator('xpath=..');
+  const visibleHeight = async () =>
+    (await viewport.boundingBox())!.height - (await chrome.boundingBox())!.height;
+  const bounds = () => designName.boundingBox();
+  const expectVisibleFocus = async () => {
+    await expect(designName).toBeFocused();
+    await expect(designName).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const header = (await chrome.boundingBox())!;
+        return (await bounds())!.y >= header.y + header.height;
+      })
+      .toBe(true);
+  };
+
+  await page.goto(`/${encodeURIComponent(seeded.parent)}/lobby/`);
+  await sectionButton(page, design).click();
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+  await expect(sectionButton(page, organizer)).toHaveAttribute('aria-expanded', 'true');
+  expect((await sectionContainer(page, organizer).boundingBox())!.height).toBeGreaterThan(
+    await visibleHeight()
+  );
+  await designName.focus();
+  await expectVisibleFocus();
+  const designIsBelow = async () =>
+    (await bounds())!.y > (await sectionName(page, organizer).boundingBox())!.y;
+
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+  await expect.poll(designIsBelow).toBe(true);
+  await expectVisibleFocus();
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowUp');
+  await expect.poll(designIsBelow).toBe(false);
+  await expectVisibleFocus();
+  await context.close();
 });
 
 test('space header +, sub-space section actions, and rail right-click quick actions work end-to-end', async ({

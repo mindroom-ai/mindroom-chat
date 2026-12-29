@@ -79,12 +79,12 @@ module.exports = {
     ],
     extendInfo: {
       NSMicrophoneUsageDescription:
-        'MindRoom uses the microphone for voice messages, voice calls, and meetings you choose to transcribe.',
+        'MindRoom uses the microphone for voice messages, voice calls, and meetings you choose to transcribe. Meeting echo cancellation may use Mac playback as a temporary reference that is not saved.',
       NSCameraUsageDescription:
         'MindRoom needs camera access to capture photos and videos to send in chats. You can also choose to share live video in calls.',
       NSLocalNetworkUsageDescription: 'MindRoom needs to connect to your local Matrix homeserver.',
       NSAudioCaptureUsageDescription:
-        'MindRoom uses audio capture for screen sharing and app audio in meetings you choose to transcribe.',
+        'MindRoom uses audio capture for screen sharing and app audio in meetings you choose to transcribe. Meeting echo cancellation may use other playback temporarily without recording it.',
       NSAppleEventsUsageDescription:
         'MindRoom controls only the applications you explicitly allow.',
       ITSAppUsesNonExemptEncryption: false,

@@ -675,6 +675,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "工作区主题",
+        "glassBlur": "玻璃模糊度",
+        "resetGlassBlur": "重置",
         "conversations": "对话",
         "applyThemeToConversations": "将主题应用到对话",
         "applyThemeDescription": "在整个应用中使用工作区配色，包括对话。",
@@ -798,6 +800,7 @@
       "keywords": {
         "theme": "深色模式, 浅色模式, 夜间模式, 颜色",
         "zoom": "文字大小, 字体大小, 缩放, 放大, 缩小",
+        "glassBlur": "毛玻璃、半透明、透明度、背景、菜单",
         "layout": "气泡, 紧凑, 现代, 密度",
         "language": "翻译, 区域设置",
         "time": "时钟, 上午, 下午, 日期, 时间",

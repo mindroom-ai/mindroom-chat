@@ -62,6 +62,7 @@ import {
   useMediaEditScope,
 } from '../messages/edit/mediaEditScope';
 import { ImageGallery } from '../messages/content/ImageGallery';
+import { TimelineRowsPositioning } from '../messages/url-preview/TimelineRowsPositioning';
 import { imageAttachmentKey, readImageAttachment } from '../messages/content/MsgTypeRenderers';
 import {
   buildImageSlides,
@@ -765,9 +766,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
               aria-hidden
               style={{ height: overlay.topInset, flexShrink: 0 }}
             />
-            <TimelineEditInProgress value={editInProgress}>
-              {p.stickyTop}
-            </TimelineEditInProgress>
+            <TimelineEditInProgress value={editInProgress}>{p.stickyTop}</TimelineEditInProgress>
           </>
         )}
         <Box
@@ -814,7 +813,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
                         <MediaEditScope value={mediaEditScope}>
                           <ChronologicalRoom value={!!p.chronologicalRoom}>
                             <InlineCanvasPlacementContext value={p.canvasPlacement}>
-                              {tiles}
+                              <TimelineRowsPositioning value={!!p.hideRows}>
+                                {tiles}
+                              </TimelineRowsPositioning>
                               <InlineCanvasOwners />
                             </InlineCanvasPlacementContext>
                           </ChronologicalRoom>

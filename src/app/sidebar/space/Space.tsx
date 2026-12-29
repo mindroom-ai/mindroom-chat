@@ -53,7 +53,7 @@ import {
 import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
 import type { RoomSortOptions } from '../room-nav/RoomSortMenuContent';
-import { SortableRoomGroup } from '../room-nav/SortableRoomList';
+import { SortableRoomGroup, SortableSubspaceList } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, useSpaceRoomSections } from './SpaceRoomSection';
 import { SPACE_MENU_WIDTH, SpaceMenu } from './SpaceMenu';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
@@ -282,6 +282,7 @@ export function Space() {
     closedCategories,
     onCategoryClick,
     onReorder,
+    onReorderSubspaces,
     canMoveRoom,
     onMoveRoom,
   } = useSpaceRoomSections(space.roomId, selectedRoomId, parents[0]?.roomId);
@@ -338,11 +339,20 @@ export function Space() {
         }
       >
         <Box direction="Column" gap="300" className={spaceSectionCss.RoomListRowSize}>
-          <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
+          <SortableRoomGroup
+            canMoveRoom={canMoveRoom}
+            onMoveRoom={onMoveRoom}
+            onReorderSubspaces={onReorderSubspaces}
+          >
             {rootNodes.map(renderSection)}
             {subspaceNodes.length > 0 && (
               <div className={spaceSectionCss.SpaceSectionStack}>
-                {subspaceNodes.map(renderSection)}
+                <SortableSubspaceList
+                  parentId={space.roomId}
+                  spaceIds={subspaceNodes.map((node) => node.section.spaceId)}
+                >
+                  {subspaceNodes.map(renderSection)}
+                </SortableSubspaceList>
               </div>
             )}
           </SortableRoomGroup>

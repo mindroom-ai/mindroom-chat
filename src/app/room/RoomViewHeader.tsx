@@ -67,6 +67,7 @@ import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
+import { CanvasIcon } from '../ui/CanvasIcon';
 import { MenuEntry } from '../ui/MenuEntry';
 import type { CanvasListEntry } from '../canvas/canvasIndexStore';
 import type { PluginHeaderAction } from '../plugins/headerActions';
@@ -636,7 +637,7 @@ export function RoomViewHeader({
         ),
         menu: (
           <MenuEntry
-            icon={Icons.Category}
+            icon={CanvasIcon}
             label={canvasEntryLabel}
             aria-haspopup={needsCanvasChooser ? 'menu' : undefined}
             onSelect={fromMenu((menuButton) => {

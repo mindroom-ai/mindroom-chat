@@ -1,4 +1,4 @@
-import { Direction } from 'matrix-js-sdk';
+import { Direction, type MatrixEvent } from 'matrix-js-sdk';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
@@ -38,11 +38,7 @@ const sameInputs = <T extends object>(before: T, after: T) => {
 const sameItems = (a?: readonly unknown[], b?: readonly unknown[]) =>
   a === b || (a?.length === b?.length && !!a?.every((v, i) => Object.is(v, b?.[i])));
 
-const roomInputs = (
-  snapshot: RoomSnapshot,
-  userId: string,
-  runs: ReturnType<typeof roomActiveRuns>
-) => {
+const roomInputs = (snapshot: RoomSnapshot, userId: string) => {
   const { room } = snapshot;
   return {
     userId,
@@ -53,31 +49,48 @@ const roomInputs = (
     membersLoaded: room.membersLoaded(),
     encrypted: room.hasEncryptionStateEvent(),
     agentTrust: getAgentTrustVersion(room.roomId),
-    tags: getRoomThreadTagSnapshotMap(room),
-    activeRuns: runs.threads,
-    jobs: roomThreadBackgroundJobs(room),
     fullyListed: hasCompleteServerThreadList(room),
     receipts: receiptEventsVersion(room),
     oldestThreadReceipt: room.getOldestThreadedReceiptTs(),
   };
 };
 
-const threadInputs = (room: RoomSnapshot['room'], userId: string, id: string) => {
-  const thread = room.getThread(id);
-  const timeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
-  const knownRoot = room.findEventById(id);
-  return {
-    root: thread?.rootEvent,
-    knownRoot,
-    rootRedacted: knownRoot?.isRedacted(),
-    listedRoot: getThreadListRoot(room, id),
-    summary: thread?.serverThreadSummary,
-    timeline,
-    backwardToken: timeline?.getPaginationToken(Direction.Backward),
-    initialEventsFetched: thread ? hasLoadedFirstThreadPage(thread) : undefined,
-    replyCount: thread?.length,
-    loadedEvents: thread?.events.length,
-    seen: isSeenThreadRoot(userId, room.roomId, id),
+// The probe is reused during the pass. Only cache misses keep a copy.
+const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) => {
+  const probe: unknown[] = [];
+  // This pass is synchronous; an earlier event cannot acquire an already indexed ID mid-pass.
+  let timelines: WeakMap<MatrixEvent[], Map<string, number>> | undefined;
+  const indexedListedRoot = (id: string) => {
+    const events = room.threadsTimelineSets?.[0]?.getTimelineForEvent(id)?.getEvents();
+    if (!events) return;
+    let index = timelines?.get(events);
+    if (!index) {
+      index = new Map();
+      for (let i = 0; i < events.length; i++) {
+        const key = events[i]?.getId();
+        if (key !== undefined && !index.has(key)) index.set(key, i);
+      }
+      (timelines ??= new WeakMap()).set(events, index);
+    }
+    const event = events[index.get(id) ?? -1];
+    return event?.getId() === id ? event : getThreadListRoot(room, id);
+  };
+  return (id: string, validate = false) => {
+    const thread = room.getThread(id);
+    const timeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
+    const knownRoot = room.findEventById(id);
+    probe[0] = thread?.rootEvent;
+    probe[1] = knownRoot;
+    probe[2] = knownRoot?.isRedacted();
+    probe[3] = validate ? indexedListedRoot(id) : getThreadListRoot(room, id);
+    probe[4] = thread?.serverThreadSummary;
+    probe[5] = timeline;
+    probe[6] = timeline?.getPaginationToken(Direction.Backward);
+    probe[7] = thread ? hasLoadedFirstThreadPage(thread) : undefined;
+    probe[8] = thread?.length;
+    probe[9] = thread?.events.length;
+    probe[10] = isSeenThreadRoot(userId, room.roomId, id);
+    return probe;
   };
 };
 
@@ -100,16 +113,27 @@ const detachedRevisions = (room: RoomSnapshot['room'], local: AllThreadsLocalEve
     }
   );
 
-const rowInputs = (change: number, live?: CrossRoomThreadIndexEntry, row?: AllThreadsRow) => ({
-  change,
-  live,
-  replies: row?.replies,
-  local: row?.local,
+const roomMetadata = (room: RoomSnapshot['room'], runs: ReturnType<typeof roomActiveRuns>) => ({
+  tags: getRoomThreadTagSnapshotMap(room),
+  activeRuns: runs.threads,
+  jobs: roomThreadBackgroundJobs(room),
 });
+type RoomMetadata = ReturnType<typeof roomMetadata>;
+
+// Room metadata is usually identical. On a new snapshot, compare only the named thread.
+const sameThreadMetadata = (a: RoomMetadata, b: RoomMetadata, id: string) =>
+  a === b ||
+  (a.activeRuns.has(id) === b.activeRuns.has(id) &&
+    arePlainValuesEqual(a.tags.get(id), b.tags.get(id)) &&
+    arePlainValuesEqual(a.jobs.get(id), b.jobs.get(id)));
 
 type Projection = {
-  row: ReturnType<typeof rowInputs>;
-  inputs: ReturnType<typeof threadInputs>;
+  row: Pick<AllThreadsRow, 'local' | 'replies'> & {
+    change: number;
+    live?: CrossRoomThreadIndexEntry;
+  };
+  inputs: readonly unknown[];
+  metadata: RoomMetadata;
   schedule: ReturnType<typeof getThreadScheduledStatus>;
   detached: readonly unknown[] | undefined;
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
@@ -128,6 +152,7 @@ const sameLocalSignals = (before?: LocalThreadSignalEvents, after?: LocalThreadS
 
 type RoomProjections = {
   inputs: ReturnType<typeof roomInputs>;
+  metadata: RoomMetadata;
   pins: readonly string[];
   redactions: readonly string[];
   rows: WeakMap<AllThreadsFact, Projection>;
@@ -145,7 +170,8 @@ export const createCheckpointProjections = () => {
       const { roomId } = room;
       const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
       const runs = roomActiveRuns(room);
-      const memoInputs = roomInputs(snapshot, userId, runs);
+      const memoInputs = roomInputs(snapshot, userId);
+      const metadata = roomMetadata(room, runs);
       const pins = getRoomPinnedEventIds(room);
       // A tombstone can name content only present in an SDK bundle, not in either fact.
       const redactions = [...room.redactedBundledEdits];
@@ -156,11 +182,13 @@ export const createCheckpointProjections = () => {
         !arePlainValuesEqual(bucket.pins, pins) ||
         !arePlainValuesEqual(bucket.redactions, redactions)
       ) {
-        bucket = { inputs: memoInputs, pins, redactions, rows: new WeakMap() };
+        bucket = { inputs: memoInputs, metadata, pins, redactions, rows: new WeakMap() };
         rooms.set(snapshot, bucket);
       }
-      const rows = bucket.rows;
+      if (!sameInputs(bucket.metadata, metadata)) bucket.metadata = metadata;
+      const { rows, metadata: currentMetadata } = bucket;
       const change = getThreadSignalChangeReader(room.client);
+      const readInputs = createThreadInputsReader(room, userId);
       let reader: ReturnType<typeof createCheckpointRoomReader> | undefined;
       return {
         deadline: Math.min(nextExpiryTs ?? Infinity, runs.nextExpiryTs ?? Infinity),
@@ -170,30 +198,40 @@ export const createCheckpointProjections = () => {
           live?: CrossRoomThreadIndexEntry,
           row?: AllThreadsRow
         ) {
-          const observed = rowInputs(change(roomId, id), live, row);
-          let inputs: ReturnType<typeof threadInputs> | undefined;
+          const revision = change(roomId, id);
+          const local = row?.local;
+          const replies = row?.replies;
           const schedule = getThreadScheduledStatus(statusMap, id);
-          const detached = observed.local && detachedRevisions(room, observed.local);
+          const detached = local && detachedRevisions(room, local);
           const reusable = !hasPendingThreadTags(room, id);
-          const cached = fact && reusable && rows.get(fact);
+          const cached = fact && reusable ? rows.get(fact) : undefined;
+          const sameRow =
+            cached?.row.change === revision &&
+            cached.row.local === local &&
+            cached.row.replies === replies;
           const sameDetached = cached && sameItems(cached.detached, detached);
+          let inputs: readonly unknown[] | undefined;
           if (
             cached &&
-            sameInputs(cached.row, observed) &&
-            (!validate || sameInputs(cached.inputs, (inputs = threadInputs(room, userId, id)))) &&
+            sameRow &&
+            cached.row.live === live &&
+            (!validate || sameItems(cached.inputs, (inputs = readInputs(id, true)))) &&
             sameDetached &&
+            sameThreadMetadata(cached.metadata, currentMetadata, id) &&
             arePlainValuesEqual(cached.schedule, schedule) &&
             now < (cached.result.waitsUntil ?? Infinity)
-          )
+          ) {
+            cached.metadata = currentMetadata;
             return cached.result;
-          inputs ??= threadInputs(room, userId, id);
+          }
+          inputs ??= readInputs(id);
           reader ??= createCheckpointRoomReader(
             room,
             userId,
-            createCrossRoomThreadEntrySnapshot(room, statusMap, memoInputs),
+            createCrossRoomThreadEntrySnapshot(room, statusMap, currentMetadata),
             snapshot.removed
           );
-          const result = reader(fact, live, row?.local, row?.replies);
+          const result = reader(fact, live, local, replies);
           const before = cached && cached.result.entry;
           const { entry } = result;
           // The checkpoint can already have projected the SDK receipt before the index
@@ -206,8 +244,8 @@ export const createCheckpointProjections = () => {
             before.generation < 0 &&
             entry &&
             entry.generation < 0 &&
-            sameInputs(cached.row, { ...observed, live: cached.row.live }) &&
-            sameInputs(cached.inputs, inputs) &&
+            sameRow &&
+            sameItems(cached.inputs, inputs) &&
             sameDetached &&
             cached.result.waitsUntil === result.waitsUntil &&
             before.threadBundle?.sdkReply === entry.threadBundle?.sdkReply &&
@@ -219,8 +257,19 @@ export const createCheckpointProjections = () => {
           }
           const key = result.next?.fact ?? fact;
           if (key && reusable) {
-            if (result.next) observed.replies = result.next.replies;
-            rows.set(key, { row: observed, inputs, schedule, detached, result });
+            rows.set(key, {
+              row: {
+                change: revision,
+                live,
+                local,
+                replies: result.next ? result.next.replies : replies,
+              },
+              inputs: inputs.slice(),
+              metadata: currentMetadata,
+              schedule,
+              detached,
+              result,
+            });
           }
           return result;
         },

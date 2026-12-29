@@ -703,6 +703,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Tema dell’area di lavoro",
+        "glassBlur": "Sfocatura del vetro",
+        "resetGlassBlur": "Ripristina",
         "conversations": "Conversazioni",
         "applyThemeToConversations": "Applica il tema alle conversazioni",
         "applyThemeDescription": "Usa i colori dell’area di lavoro in tutta l’app, comprese le conversazioni.",
@@ -830,6 +832,7 @@
       "keywords": {
         "theme": "modalità scura, modalità chiara, modalità notte, colori",
         "zoom": "dimensione del testo, dimensione carattere, scala, più grande, più piccolo",
+        "glassBlur": "vetro satinato, traslucenza, trasparenza, sfondo, menu",
         "layout": "fumetti, compatto, moderno, densità",
         "language": "traduzione, impostazioni locali",
         "time": "orologio, AM, PM, data, ora",

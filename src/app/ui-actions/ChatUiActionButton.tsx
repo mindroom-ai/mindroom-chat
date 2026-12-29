@@ -5,6 +5,7 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Text } from 'folds';
+import { CanvasIcon } from '../ui/CanvasIcon';
 import { KitButton } from '../ui/kit/Button';
 import { TouchControl } from '../ui/kit/Fields.css';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
@@ -24,7 +25,7 @@ const actionIcon = (action: ChatUiAction) => {
     case 'show_computer':
       return Icons.Monitor;
     case 'show_canvas':
-      return Icons.Category;
+      return CanvasIcon;
     case 'open_settings':
       return Icons.Setting;
     case 'open_destination':

@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Werkruimtethema",
+        "glassBlur": "Glasvervaging",
+        "resetGlassBlur": "Herstellen",
         "conversations": "Gesprekken",
         "applyThemeToConversations": "Thema toepassen op gesprekken",
         "applyThemeDescription": "Gebruik de kleuren van de werkruimte in de hele app, ook in gesprekken.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "donkere modus, lichte modus, nachtmodus, kleuren",
         "zoom": "tekstgrootte, lettergrootte, schaal, groter, kleiner",
+        "glassBlur": "vervagen, matglas, doorzichtigheid, transparantie, achtergrond, menu’s",
         "layout": "bubbels, compact, modern, dichtheid",
         "language": "vertaling, landinstelling",
         "time": "klok, AM, PM, datum, tijd",

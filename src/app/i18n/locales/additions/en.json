@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Workspace theme",
+        "glassBlur": "Glass blur",
+        "resetGlassBlur": "Reset",
         "conversations": "Conversations",
         "applyThemeToConversations": "Apply theme to conversations",
         "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "dark mode, light mode, night mode, colors",
         "zoom": "text size, font size, scale, bigger, smaller",
+        "glassBlur": "frosted, translucency, transparency, backdrop, menus, dialogs",
         "layout": "bubbles, compact, modern, density",
         "language": "translation, locale",
         "time": "clock, AM, PM, date, time",

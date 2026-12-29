@@ -19,6 +19,17 @@ A request naming a conversation waits for that thread or room timeline to show b
 Workflow and Sub-agents jobs can bring their own thread into view, except in Classic where the room timeline lists every thread's jobs.
 See [remembered panels](client-plugins.md#remembered-panels) for how destination presentations and local actions affect the saved choice.
 
-After changing the declarations or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
+Add a one-line description for each new page or surface and a guide for each new everyday feature in `src/app/destinations/agentGuides.ts`.
+Use `t(...)` for button names and other UI labels so they match the app.
+Assign each guide to one group from `agentGuideGroups`, which lists the groups in editorial order.
+Keep group summaries short and use them to distinguish actions that sound alike.
+The menu coverage test requires a guide or an explicit reason in `menuGuideExclusions.ts` for each menu action it finds.
+It checks labels on `MenuEntry`, `MenuSwitchEntry`, `MenuDialogItem`, `ComposerRadioMenuEntry`, `MenuRadioItem`, and `CollapsibleMenuChoices`, plus known action producers and built-in slash commands.
+For raw `MenuItem` and `ChipMenuItem` rows, it checks direct `t('literal')` calls in attributes and children, not text passed through a variable.
+It cannot catch buttons outside these menu components, moved buttons, wrong instructions or conditions, or a new action that reuses a covered label.
+Follow each action to the control that finishes it: a button that only opens a form or confirmation is not the last step, and an item hidden by default needs the way to show it.
+For actions that move between the header, toolbar, and menu, describe where to look and when the action is available.
+
+After changing the declarations, guides, or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
 Use `node scripts/export-ui-destinations-catalog.mjs --check` to check freshness and `--out <path>` to publish a copy for the backend package.
 The public catalog contains declarations and plugin patterns, never the enabled plugins, servers, or settings of an installation.

@@ -47,17 +47,48 @@ describe('moveSpaceLinks', () => {
     expect(sendStateEvent).toHaveBeenCalledTimes(3);
   });
 
-  it('leaves spaces alone that no longer list the room, and survives refused writes', async () => {
+  it('keeps a Space link when the replacement add fails without blocking other Spaces', async () => {
+    const link = { via: ['s', 't'], order: 'a', suggested: true, 'org.example.extra': { x: 1 } };
+    let rejectAdd: (error: Error) => void = () => undefined;
+    const add = new Promise<never>((_, reject) => {
+      rejectAdd = reject;
+    });
     const { client, sendStateEvent } = fakeClient(
       {
-        '!space': fakeStateRoom({ 'm.space.child': { '!old': {} } }),
-        '!other': fakeStateRoom({ 'm.space.child': { '!old': { via: ['s'] } } }),
+        '!a': fakeStateRoom({ 'm.space.child': { '!old': link } }),
+        '!b': fakeStateRoom({ 'm.space.child': { '!old': link } }),
+        '!empty': fakeStateRoom({ 'm.space.child': { '!old': {} } }),
       },
-      () => Promise.reject(new Error('M_FORBIDDEN'))
+      (roomId, _type, _content, key) =>
+        roomId === '!a' && key === '!new' ? add : Promise.resolve({})
     );
 
-    await expect(moveSpaceLinks(client, '!old', '!new', ['!space', '!other'])).resolves.toEqual([]);
-    expect(sendStateEvent).toHaveBeenCalledTimes(2);
+    const moved = moveSpaceLinks(client, '!old', '!new', ['!a', '!b', '!empty']);
+    await vi.waitFor(() =>
+      expect(sendStateEvent).toHaveBeenCalledWith('!b', 'm.space.child', {}, '!old')
+    );
+    rejectAdd(new Error('Bad Gateway'));
+    await expect(moved).resolves.toEqual([]);
+    expect(sendStateEvent.mock.calls).toEqual([
+      ['!a', 'm.space.child', link, '!new'],
+      ['!b', 'm.space.child', link, '!new'],
+      ['!b', 'm.space.child', {}, '!old'],
+    ]);
+  });
+
+  it('keeps the replacement when only the old link clear fails', async () => {
+    const link = { via: ['s'] };
+    const { client, sendStateEvent } = fakeClient(
+      { '!space': fakeStateRoom({ 'm.space.child': { '!old': link } }) },
+      (_roomId, _type, _content, key) =>
+        key === '!old' ? Promise.reject(new Error('M_FORBIDDEN')) : Promise.resolve({})
+    );
+
+    await expect(moveSpaceLinks(client, '!old', '!new', ['!space'])).resolves.toEqual([]);
+    expect(sendStateEvent.mock.calls).toEqual([
+      ['!space', 'm.space.child', link, '!new'],
+      ['!space', 'm.space.child', {}, '!old'],
+    ]);
   });
 
   // The new parent link names this account's server, the one surely in the new room.

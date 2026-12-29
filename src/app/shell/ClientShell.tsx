@@ -116,7 +116,9 @@ export function ClientShell({ children }: { children: ReactNode }) {
             <ThreadResolveUndoNotice />
             <MacAppOffer />
             <TourRenderer />
-            <CallFeatures />
+            <UnsavedAnswersContext value={unsavedAnswers}>
+              <CallFeatures />
+            </UnsavedAnswersContext>
           </DestinationNavigatorProvider>
         </RoomsNotificationPreferencesProvider>
       </ClientInitStorageAtom>

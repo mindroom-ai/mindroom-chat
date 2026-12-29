@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Çalışma alanı teması",
+        "glassBlur": "Cam bulanıklığı",
+        "resetGlassBlur": "Sıfırla",
         "conversations": "Sohbetler",
         "applyThemeToConversations": "Temayı sohbetlere uygula",
         "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "karanlık mod, aydınlık mod, gece modu, renkler",
         "zoom": "metin boyutu, yazı tipi boyutu, ölçek, büyüt, küçült",
+        "glassBlur": "bulanık, buzlu cam, saydamlık, arka plan, menüler",
         "layout": "baloncuk, sıkışık, modern, yoğunluk",
         "language": "çeviri, yerel ayar",
         "time": "saat, ÖÖ, ÖS, tarih, zaman",

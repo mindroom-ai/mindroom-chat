@@ -159,7 +159,7 @@ describe('relistThreadsAfterGaps', () => {
     { older: 500, newer: 800, stale: '$newer', requests: [null] },
     { older: 500, newer: 800, stale: '$older', requests: [null, 'p2'] },
     { older: 500, newer: 600, stale: '$older', requests: [null, 'p2'] },
-    { older: 500, newer: 600, stale: undefined, requests: [null] },
+    { older: 500, newer: 600, stale: undefined, requests: [null, 'p2'] },
   ])(
     'checks the stale boundary in an oldest-first SDK page ($stale, $older/$newer)',
     async ({ older, newer, stale, requests }) => {
@@ -171,10 +171,10 @@ describe('relistThreadsAfterGaps', () => {
         600
       );
       f.room.getThread.mockImplementation((id) =>
-        id === stale
+        id === stale || (id === '$newer' && newer === 600)
           ? {
               serverThreadSummary: wireBundle(
-                listedRoot(id, id === '$older' ? older : newer, { count: 2 })
+                listedRoot(id, id === '$older' ? older : newer, { count: id === stale ? 2 : 1 })
               ),
               emit: vi.fn(),
             }
@@ -232,7 +232,14 @@ describe('relistThreadsAfterGaps', () => {
     }
   );
 
-  it('stops on an unchanged old page of unopened SDK threads', async () => {
+  it.each([
+    { name: 'stops on a clean older SDK page without ties', boundary: 'old' },
+    { name: 'follows an unchanged page of tied SDK threads', boundary: 'equal' },
+    { name: 'follows an unchanged SDK tie on a mixed page', boundary: 'mixed' },
+    { name: 'retries past a newly registered SDK tie after a 429', boundary: 'missing' },
+    { name: 'retries past a changed SDK tie on a mixed page after a 429', boundary: 'changed' },
+  ])('$name', async ({ boundary }) => {
+    const retry = boundary === 'missing' || boundary === 'changed';
     const { hasServerSideListSupport, hasServerSideSupport } = Thread;
     Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
     const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
@@ -240,10 +247,12 @@ describe('relistThreadsAfterGaps', () => {
     mx.store.storeRoom(room);
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
-    const chunk = ['$a', '$b'].map((id) => ({
-      ...listedRoot(id, 700, { latest_event: sdkReply(id, `${id}-reply`, 700) }),
+    const root = (id: string, ts = 700, replyId = `${id}-reply`) => ({
+      ...listedRoot(id, ts, { latest_event: sdkReply(id, replyId, ts) }),
       room_id: ROOM,
-    }));
+    });
+    const older = root('$a', 650);
+    const chunk = [older, root('$b')];
     const request = vi
       .spyOn(mx, 'createThreadListMessagesRequest')
       .mockImplementation(async () => ({
@@ -251,30 +260,86 @@ describe('relistThreadsAfterGaps', () => {
         end: 'older',
         chunk: structuredClone(chunk),
       }));
+    const ids = () =>
+      room
+        .getThreads()
+        .map((thread) => thread.id)
+        .sort();
     const stop = relistThreadsAfterGaps(mx);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await room.createThreadsTimelineSets();
       await room.fetchRoomThreads();
-      expect(
-        room
-          .getThreads()
-          .map((thread) => thread.id)
-          .sort()
-      ).toEqual(['$a', '$b']);
+      expect(ids()).toEqual(['$a', '$b']);
       expect(room.getThreads().every((thread) => !thread.initialEventsFetched)).toBe(true);
       expect(room.getThread('$b')?.findEventById('$b-reply')).toBeUndefined();
+      expect(room.getThread('$b')?.replyToEvent?.getTs()).toBe(700);
       await room.addLiveEvents(
         [new MatrixEvent({ ...chunk[0], event_id: '$live', origin_server_ts: 800, unsigned: {} })],
         { addToState: false }
       );
       request.mockClear();
+      const head =
+        boundary === 'missing'
+          ? root('$missed')
+          : root('$b', 700, boundary === 'changed' ? '$changed-reply' : '$b-reply');
+      const heads = boundary === 'old' ? [] : [head];
+      if (boundary === 'old' || boundary === 'mixed' || boundary === 'changed')
+        heads.unshift(older);
+      const first = { start: 'recent', end: 'older', chunk: heads };
+      const last = {
+        start: 'older',
+        chunk: [root('$old', 650), root('$missed-next')],
+      };
+      const retried = deferred<typeof last>();
+      request.mockResolvedValueOnce(structuredClone(first));
+      if (retry) {
+        request
+          .mockRejectedValueOnce(
+            new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, 429)
+          )
+          .mockResolvedValueOnce(structuredClone(first))
+          .mockReturnValueOnce(retried.promise);
+      } else if (boundary !== 'old') {
+        request.mockResolvedValueOnce(last);
+      }
       const process = vi.spyOn(room, 'processListedThreadRoots');
+      const ready = threadListGapReadyAtom(room);
+      const cursors = () => request.mock.calls.map(([, from]) => from);
+      vi.useFakeTimers();
       room.resetLiveTimeline(null, null);
-      await settle();
-      expect(request).toHaveBeenCalledOnce();
-      expect(process).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+      if (retry) {
+        expect(ids()).toEqual(boundary === 'missing' ? ['$a', '$b', '$missed'] : ['$a', '$b']);
+        expect(warn).toHaveBeenCalledOnce();
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, null);
+        room.resetLiveTimeline(null, null);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(cursors()).toEqual([null, 'older']);
+        expect(appJotaiStore.get(ready)).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(cursors()).toEqual([null, 'older', null, 'older']);
+        expect(appJotaiStore.get(ready)).toBe(false);
+        retried.resolve(last);
+        await vi.advanceTimersByTimeAsync(0);
+      } else {
+        expect(cursors()).toEqual(boundary === 'old' ? [null] : [null, 'older']);
+      }
+      expect(ids()).toEqual([
+        '$a',
+        '$b',
+        ...(boundary === 'missing' ? ['$missed'] : []),
+        ...(boundary === 'old' ? [] : ['$missed-next']),
+      ]);
+      expect(process.mock.calls.map(([events]) => events.map((event) => event.getId()))).toEqual(
+        boundary === 'old' ? [] : [...(retry ? [[head.event_id]] : []), ['$missed-next']]
+      );
+      expect(appJotaiStore.get(ready)).toBe(true);
     } finally {
       stop();
+      vi.useRealTimers();
+      warn.mockRestore();
       Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
     }
   });
@@ -474,7 +539,7 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
-  it('reads more than ten pages until it reaches the confirmed sync floor', async () => {
+  it('reads more than ten pages and continues past an unchanged page at the sync floor', async () => {
     const since = 600;
     const pages = Array.from({ length: 11 }, (_, page) => ({
       chunk: Array.from({ length: 30 }, (_, i) => {
@@ -483,14 +548,25 @@ describe('relistThreadsAfterGaps', () => {
       }),
       end: `page-${page + 2}`,
     }));
-    const { gap, requests, listedIds, ready, stop } = setup(
-      [...pages, { chunk: [listedRoot('$at-floor', since)], end: 'older' }],
+    const atFloor = listedRoot('$at-floor', since);
+    const { room, gap, requests, listedIds, ready, stop } = setup(
+      [
+        ...pages,
+        { chunk: [atFloor], end: 'older' },
+        { chunk: [listedRoot('$older', since - 1)], end: 'oldest' },
+      ],
       since
     );
+    const known = {
+      replyToEvent: new MatrixEvent(sdkReply('$at-floor', '$at-floor-reply', since)),
+      serverThreadSummary: wireBundle(atFloor),
+    };
+    room.getThreads.mockReturnValue([known]);
+    room.getThread.mockImplementation((id) => (id === '$at-floor' ? known : undefined));
     try {
       gap();
       await settle();
-      expect(requests).toEqual([null, ...pages.map(({ end }) => end)]);
+      expect(requests).toEqual([null, ...pages.map(({ end }) => end), 'older']);
       expect(listedIds()).toEqual(Array.from({ length: 330 }, (_, i) => `$root-${i}`));
       expect(appJotaiStore.get(ready)).toBe(true);
     } finally {
@@ -926,10 +1002,12 @@ describe('relistThreadsAfterGaps', () => {
   });
 
   it('retries an emptied timeline even when the retry stops on an unchanged first page', async () => {
+    const floor = 950;
     const prior = sdkReply('$newer', '$prior', 900);
-    // A reply with the same ordering timestamp changes A's summary without raising the floor.
+    // A changed summary below the floor opens page two on the first attempt only.
     const first = {
       chunk: [
+        listedRoot('$old', 850),
         listedRoot('$newer', 900, { latest_event: sdkReply('$newer', '$new', 900), count: 2 }),
       ],
       end: 'p2',
@@ -944,7 +1022,10 @@ describe('relistThreadsAfterGaps', () => {
       },
     };
     const second = { chunk: [listedRoot('$loaded', 500, { latest_event: edited })] };
-    const { room, gap, requests, sync, ready, paginate, stop } = setup([first, second, first], 900);
+    const { room, gap, requests, sync, ready, paginate, stop } = setup(
+      [first, second, first],
+      floor
+    );
     const newer = {
       initialEventsFetched: false,
       replyToEvent: new MatrixEvent(prior),
@@ -962,8 +1043,12 @@ describe('relistThreadsAfterGaps', () => {
         live = empty;
       }),
     };
-    room.getThreads.mockReturnValue([newer, loaded]);
-    room.getThread.mockImplementation((id) => (id === '$newer' ? newer : loaded));
+    const newest = { replyToEvent: new MatrixEvent(sdkReply('$floor', '$floor-reply', floor)) };
+    room.getThreads.mockReturnValue([newest, newer, loaded]);
+    room.getThread.mockImplementation((id) => {
+      if (id === '$newer') return newer;
+      return id === '$loaded' ? loaded : undefined;
+    });
     room.processListedThreadRoots.mockImplementation((_roots, _toStart, wire) => {
       const root = wire.find(({ event_id }) => event_id === '$newer');
       if (root) newer.serverThreadSummary = wireBundle(root);

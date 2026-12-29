@@ -1,9 +1,11 @@
 import {
+  type ComponentPropsWithoutRef,
   type MouseEvent,
   type MouseEventHandler,
   type ReactNode,
   type Ref,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -17,6 +19,7 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
+import { useSubspaceDrag } from '../room-nav/SortableRoomList';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { MenuGroup } from '../../ui/MenuEntry';
@@ -57,6 +60,7 @@ export type SectionHeaderButtonProps = {
   onClick: MouseEventHandler<HTMLElement>;
   /** Render the space name as a separate focus action, leaving just the chevron to fold. */
   onFocusSpace?: MouseEventHandler<HTMLButtonElement>;
+  nameProps?: ComponentPropsWithoutRef<'button'>;
 };
 
 /**
@@ -74,6 +78,7 @@ export function SectionHeaderButton({
   quietUnread = false,
   onClick,
   onFocusSpace,
+  nameProps,
 }: SectionHeaderButtonProps) {
   const { t } = useTranslation();
   const unreadAtom = useMemo(
@@ -118,6 +123,7 @@ export function SectionHeaderButton({
         />
         {/* eslint-disable-next-line mindroom/no-raw-button -- The space opener keeps its avatar and clipped name separate from the room-list disclosure. */}
         <button
+          {...nameProps}
           type="button"
           ref={buttonRef}
           className={classNames(css.SpaceNameButton, css.HeaderButton)}
@@ -263,10 +269,15 @@ export function SpaceSectionHeader({
   if (menu?.kind === 'add' && !permissions.canAdd) setMenu(undefined);
   const headerRef = useRef<HTMLDivElement>(null);
   const headingButtonRef = useRef<HTMLButtonElement>(null);
+  const drag = useSubspaceDrag(space.roomId, headingButtonRef);
   const handleFocusSpace: MouseEventHandler<HTMLButtonElement> = (event) => {
     if (!event.defaultPrevented && !menu) focusSpace(space.roomId);
   };
   const closeMenu = useCallback(() => setMenu(undefined), []);
+  // A resting finger opens the menu; moving on after that hold drags instead.
+  useEffect(() => {
+    if (drag.isDragging) closeMenu();
+  }, [drag.isDragging, closeMenu]);
 
   const contextKind: SectionMenuKind = isRoot ? 'add' : 'space';
   const addLabel = t('featureUi.spaceNav.addToSpace', { name: label });
@@ -306,7 +317,7 @@ export function SpaceSectionHeader({
     if (opener === undefined) return;
     event.preventDefault();
     if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') {
-      openAtHeader(opener);
+      if (!drag.isDragging) openAtHeader(opener);
       return;
     }
     setMenu({
@@ -350,7 +361,8 @@ export function SpaceSectionHeader({
         }}
       >
         <SectionHeaderButton
-          buttonRef={headingButtonRef}
+          buttonRef={isRoot ? headingButtonRef : drag.ref}
+          nameProps={drag.nameProps}
           label={label}
           avatar={isRoot ? undefined : <SpaceTreeAvatar space={space} name={spaceName} />}
           categoryId={categoryId}

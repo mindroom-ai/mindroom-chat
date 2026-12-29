@@ -635,9 +635,7 @@ export function RoomView(props: RoomViewProps) {
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { threadFilterState } = threadState;
   const canMoveThread = !phone && !peekingForwardOnly && !panePaused && !behindPanel;
-  // An explicit exit can still lead to an overview that does not support kept threads.
-  const canKeep =
-    canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
+  const canKeep = canMoveThread && !!onKeepThread;
   const currentKeep = useLatestRef(
     canKeep ? () => onKeepThread(exitThreadColumn, threadState.getKeepDestination()) : undefined
   );

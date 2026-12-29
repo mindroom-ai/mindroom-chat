@@ -67,7 +67,7 @@ export { InvitePage } from '../invites/InvitePage';
 
 export function AllThreadsPage() {
   return (
-    <SecondThreadOverviewHost scope={ALL_THREADS_SCOPE}>
+    <SecondThreadOverviewHost>
       <AllThreadsView scope={ALL_THREADS_SCOPE} />
     </SecondThreadOverviewHost>
   );
