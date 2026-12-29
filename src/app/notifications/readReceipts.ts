@@ -351,23 +351,27 @@ const threadReceiptReads = (
   return false;
 };
 
+const classicReceiptReachesKnownTail = (
+  thread: Thread,
+  target: MatrixEvent,
+  shown: readonly MatrixEvent[]
+): boolean => {
+  const ts = target.getTs();
+  const after = threadActivityOrder(thread, ts, new Map([[target.getId(), ts]]));
+  return !hasThreadActivity(
+    thread,
+    (id, time, parent) => id !== target.relationEventId && after(id, time, parent),
+    shown
+  );
+};
+
 /** Only a receipt reaching the known live tail can clear the whole thread's counts. */
 const receiptReachesKnownTail = (
   thread: Thread,
   target: MatrixEvent,
-  loadedTail?: readonly MatrixEvent[],
-  classic = false
+  loadedTail?: readonly MatrixEvent[]
 ): boolean => {
   if (!loadedTail) return false;
-  if (classic) {
-    const ts = target.getTs();
-    const after = threadActivityOrder(thread, ts, new Map([[target.getId(), ts]]));
-    return !hasThreadActivity(
-      thread,
-      (id, time, parent) => id !== target.relationEventId && after(id, time, parent),
-      loadedTail
-    );
-  }
   const { room } = thread;
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
@@ -550,7 +554,7 @@ const readShownThreadReplies = async (
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
       const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
-      const reachesTail = thread && receiptReachesKnownTail(thread, target, rows, true);
+      const reachesTail = thread && classicReceiptReachesKnownTail(thread, target, rows);
       await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );

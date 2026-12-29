@@ -15,6 +15,7 @@ import {
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import { startClient } from '../matrix/client/clientSyncPolicy';
 import { reloadForNewVersion } from '../config/appUpdate';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { leavePage } from '../../boot/inviteFragment';
 
 // The screen shown when an account cannot start says why in the app's language.
@@ -191,15 +192,16 @@ describe('ClientRoot when an account cannot start', () => {
       new TypeError('Failed to fetch dynamically imported module')
     );
 
-    vi.mocked(reloadForNewVersion).mockRejectedValueOnce(new Error('Navigation cancelled'));
+    const attempt = deferred<void>();
+    vi.mocked(reloadForNewVersion).mockReturnValueOnce(attempt.promise);
     vi.mocked(reloadForNewVersion).mockResolvedValueOnce(undefined);
     await mount();
     await clickButton('Reload page');
     expect(reloadForNewVersion).toHaveBeenCalledOnce();
-    const button = renderer?.root
-      .findAllByType('button')
-      .find((node) => textOf(node) === 'Reload page');
-    expect(button?.props.disabled).toBe(false);
+    const buttons = () => renderer?.root.findAllByType('button');
+    expect(buttons()?.map((button) => button.props.disabled)).toEqual([true, true, true]);
+    await act(async () => attempt.reject(new Error('Navigation cancelled')));
+    expect(buttons()?.map((button) => button.props.disabled)).toEqual([false, false, false]);
     await clickButton('Reload page');
     expect(reloadForNewVersion).toHaveBeenCalledTimes(2);
     expect(leavePage).not.toHaveBeenCalled();

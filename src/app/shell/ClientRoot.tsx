@@ -118,7 +118,7 @@ const noteStoreRestored = (known: SyncProgress, hasRooms: boolean): SyncProgress
     ? known
     : { ...known, restoredRooms: hasRooms };
 
-type RecoveryAction = 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again';
+type RecoveryAction = 'reload' | 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again';
 
 /**
  * The ways out of a start that hangs or fails: sign out (with a client), clear the cache, remove
@@ -148,6 +148,11 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
     clearCacheLabel: clearing
       ? t('sharedUi.clientRoot.clearing')
       : t('sharedUi.clientRoot.clearCacheAndReload'),
+    reload: (newVersion: boolean) =>
+      run('reload', async () => {
+        if (newVersion) await reloadForNewVersion();
+        else leavePage();
+      }),
     logout: mx && (() => run('logout', () => logoutClient(mx))),
     clearCache: () => run('clear-cache', () => clearAllCacheAndReload(mx)),
     removeAccount: () => run('remove-account', () => removeSessionAndReload(session, mx)),
@@ -347,15 +352,6 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
   // A browser can remember a failed dynamic import for the lifetime of this page.
   const failedChunk = isBuildFileLoadError(error);
   const needsReload = isWasmTrap(error) || failedChunk;
-  const [reloading, setReloading] = useState(false);
-  const reload = () => {
-    if (!failedChunk) {
-      leavePage();
-      return;
-    }
-    setReloading(true);
-    reloadForNewVersion().catch(() => setReloading(false));
-  };
 
   return (
     <SplashScreen>
@@ -383,8 +379,8 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               size="lg"
               fullWidth
               tone="primary"
-              disabled={busy || reloading}
-              onClick={needsReload ? reload : onRetry}
+              disabled={busy}
+              onClick={needsReload ? () => recovery.reload(failedChunk) : onRetry}
             >
               <Text as="span" size="B400">
                 {needsReload

@@ -31,6 +31,7 @@ import {
   unignoreThread,
 } from '../../preferences/roamingIgnoredThreads';
 import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '../seenThreadRoots';
+import { getFinishingEdit as getSyncedFinish, keepSyncedEdits } from '../client/syncedEdits';
 import { relistThreadsAfterGaps } from '../client/threadListGaps';
 import {
   getRetainedThreadSummaryReply,
@@ -652,6 +653,10 @@ describe('useBindRoomToUnreadAtom', () => {
     ['later quiet title', '$shown-finish', 3],
     ['shown quiet title', '$title', 3],
     ['retained finish behind approval', '$approval', 5],
+    ['opaque retained finish behind approval', '$approval', 5],
+    ['redacted opaque retained finish behind approval', '$approval', 3],
+    ['resumed opaque retained finish behind approval', '$approval', 3],
+    ['wrong-room opaque retained finish behind approval', '$approval', 3],
     ['redacted retained finish behind approval', '$approval', 3],
     ['missing thread', '$shown', 5],
   ])('reads Classic rows with %s', async (coverage, expectedTarget, expectedTotal) => {
@@ -833,13 +838,44 @@ describe('useBindRoomToUnreadAtom', () => {
           event_id: '$approval',
           type: MINDROOM_TOOL_APPROVAL_EVENT,
         });
-        const unseenFinish = finishOf(detached, '$retained-finish', 400);
-        thread.addEvents([approval, unseenFinish], false);
+        const finish = finishOf(detached, '$retained-finish', 400);
+        if (coverage.includes('opaque')) {
+          onTestFinished(keepSyncedEdits(mx));
+          thread.addEvents([approval], false);
+          const opaque = new MatrixEvent({
+            ...finish.event,
+            room_id: coverage.startsWith('wrong-room') ? '!other:example.org' : room.roomId,
+            type: 'm.room.encrypted',
+            content: {
+              'm.relates_to': finish.getWireContent()['m.relates_to'],
+              'io.mindroom.stream_status': 'completed',
+              ciphertext: 'opaque',
+            },
+          });
+          mx.emit(ClientEvent.Event, opaque);
+          expect(getSyncedFinish(detached)).toBe(opaque);
+          if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$retained-finish');
+          if (coverage.startsWith('resumed')) {
+            mx.emit(
+              ClientEvent.Event,
+              new MatrixEvent({
+                ...opaque.event,
+                event_id: '$resume',
+                origin_server_ts: 450,
+                content: { ...opaque.getWireContent(), 'io.mindroom.stream_status': 'streaming' },
+              })
+            );
+          }
+          expect(opaque.getClearContent()).toBeNull();
+        } else thread.addEvents([approval, finish], false);
         await vi.waitFor(() => expect(thread.replyToEvent).toBe(approval));
-        expect(getRetainedThreadSummaryReply(thread)?.replacingEvent()).toBe(unseenFinish);
+        expect(getRetainedThreadSummaryReply(thread)?.replacingEvent()).toBe(
+          coverage.includes('opaque') ? null : finish
+        );
         expect(thread.findEventById('$other')).toBeUndefined();
         expect(thread.findEventById('$retained-finish')).toBeUndefined();
-        if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$other');
+        if (coverage === 'redacted retained finish behind approval')
+          room.redactedBundledEdits.add('$other');
         rows.splice(0, 1, approval);
       }
     }

@@ -1,5 +1,6 @@
 import {
   ClientEvent,
+  EventStatus,
   MatrixEventEvent,
   RelationType,
   type MatrixClient,
@@ -229,6 +230,34 @@ export const getFinishingEdit = (
     if (!edit || edit.getSender() !== reply.getSender() || !isFinishingEdit(edit)) return newest;
     return !newest || isNewerEditCopy(edit, newest) ? edit : newest;
   }, undefined);
+};
+
+/** A separately synced opaque finish can affect counts, not readable rows or receipt targets. */
+export const getOpaqueSyncedFinish = (room: Room, reply: MatrixEvent): MatrixEvent | undefined => {
+  const id = reply.getId();
+  if (!id || room.client !== client) return undefined;
+  const valid = (edit: MatrixEvent) =>
+    (!edit.status || edit.status === EventStatus.SENT) &&
+    edit.getRoomId() === room.roomId &&
+    edit.getSender() === reply.getSender() &&
+    replacementTarget(edit) === id &&
+    !isRedactedBundledEdit(edit);
+  const finish = finishingEdits.get(id);
+  if (
+    !finish?.isEncrypted() ||
+    isReadable(finish) ||
+    !valid(finish) ||
+    readOwnReplyPhase(finish.getWireContent()) !== 'ended'
+  )
+    return undefined;
+
+  // A newer lifecycle revision supersedes the finish; an ordinary correction does not.
+  for (const edit of [getSyncedEdit(id, room.client), reply.replacingEvent()]) {
+    if (!edit || !valid(edit) || !isEventOrderedAfter(edit, finish)) continue;
+    const phase = readOwnReplyPhase(isReadable(edit) ? edit.getContent() : edit.getWireContent());
+    if (phase === 'live' || phase === 'paused' || isFinishingEdit(edit)) return undefined;
+  }
+  return finish;
 };
 
 /** Phase of the latest known revision, falling back to any shown or remembered finish. */

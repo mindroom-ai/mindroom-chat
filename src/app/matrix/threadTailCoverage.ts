@@ -8,7 +8,11 @@ import {
 } from 'matrix-js-sdk';
 import { isEventId } from '../lib/matrixIds';
 import { isRecord } from '../lib/isRecord';
-import { isFinishingEdit, isNonCountingWireActivity } from './client/syncedEdits';
+import {
+  getOpaqueSyncedFinish,
+  isFinishingEdit,
+  isNonCountingWireActivity,
+} from './client/syncedEdits';
 import { getRetainedThreadSummaryReply } from './client/unopenedThreadEdits';
 import { getSameSenderBundledEdit } from './editEvent';
 import { isKnownRedactedEventId } from './eventRevision';
@@ -78,7 +82,16 @@ export const hasThreadActivity = (
     if (visibleReply(event)) {
       if (follows(event.event)) return true;
       const finish = getFinishingEdit(event, thread);
-      return !!finish && confirmed(finish) && follows(finish.event, event.getId());
+      if (finish && confirmed(finish) && follows(finish.event, event.getId())) return true;
+      const opaque = getOpaqueSyncedFinish(room, event);
+      const opaqueId = opaque?.getId();
+      return (
+        !!opaque &&
+        !!opaqueId &&
+        !isKnownRedactedEventId(room, opaqueId) &&
+        confirmed(opaque) &&
+        follows(opaque.event, event.getId())
+      );
     }
     return (
       event.threadRootId === thread.id &&
