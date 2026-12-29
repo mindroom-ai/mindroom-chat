@@ -193,7 +193,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'direct-message',
       'How do I start a direct message with a person or an agent?',
       `In “${t('nav.home')}”, open the “${t('featureUi.homeNav.dmsTab')}” tab and choose “${t('featureUi.homeNav.newDirectMessage')}”. Select the person or agent from suggestions in the “${t('featureUi.createChat.userId')}” field, or enter their full Matrix ID, then choose “${t('featureUi.createChat.create')}”. You can also open or start a chat by selecting an agent from the “${t('featureUi.homeNav.agents')}” tab in “${t('nav.home')}”.`,
-      ['dm', 'private chat', 'one to one'],
+      ['dm', 'directly', 'private chat', 'one to one'],
       link('page/direct-create', t('featureUi.homeNav.newDirectMessage'))
     ),
     guide(
@@ -341,7 +341,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'message-search',
       'How do I search messages? Does it work in encrypted rooms?',
       `Press ${keys('messageSearch')} to search messages in all your rooms, or choose “${t('nav.messageSearch')}” in the ${roomMenu} for one room. The server cannot search encrypted rooms, so “${t('nav.messageSearch')}” is not available there. The shortcut and “${t('commandPalette.findAnything')}” still find encrypted messages that are saved and readable on this device, unless “${t('recall.title')}” is turned off in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.storage')}.`,
-      ['find', 'lookup', 'history', 'private'],
+      ['find', 'look', 'lookup', 'history', 'private'],
       link('dialog/command-palette', t('commandPalette.findAnything'), { mode: 'messages' }),
       link('page/search', t('nav.messageSearch')),
       link('settings/storage', t('recall.title'), { setting: 'recall' })
@@ -395,7 +395,18 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'connect-model-key-app',
       'How do I connect a model account, an API key, or an external app?',
       `Open ${t('settings.general.connections.sectionTitle')} from the sidebar, or use “${t('settings.general.connections.open')}” in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.agentsServers')}. On an available server, use the model-account section for sign-ins, the keys section for API keys, or the external-apps section for tool access.`,
-      ['provider', 'credential', 'oauth', 'integration'],
+      [
+        'add',
+        'link',
+        'login',
+        'provider',
+        'credential',
+        'oauth',
+        'integration',
+        'openai',
+        'claude',
+        'google',
+      ],
       link('connections/overview', t('settings.general.connections.sectionTitle'))
     ),
     guide(
@@ -430,7 +441,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'create-room-or-space',
       'How do I create a room, a sub-room, or a space?',
       `Open the command palette with ${keys('palette')} or “${t('commandPalette.findAnything')}”, then choose “${t('commandPalette.actions.createRoom')}” or “${t('commandPalette.actions.createSpace')}” if offered. On Home, the plus by “${t('featureUi.homeNav.outsideSpaces')}” can also offer “${t('featureUi.createSpace.createSpaceModal.newSpace')}”. In a room that supports sub-rooms, open the ${roomMenu} and choose “${t('featureUi.subRooms.newSubRoom')}” if you have permission.`,
-      ['add', 'new chat', 'group', 'organization', 'nested'],
+      ['add', 'make', 'start', 'new chat', 'group', 'organization', 'nested'],
       link('dialog/create-room', t('nav.createRoom')),
       link('dialog/create-space', t('nav.createSpace')),
       link('room/dialog/new-sub-room', t('featureUi.subRooms.newSubRoom'))
@@ -445,7 +456,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'change-password',
       'How do I change or reset my password?',
-      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password, then open the link in the email you get. That logs out your other sessions, and it only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”.`,
+      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password, choose “${t('sharedUi.passwordResetForm.resetPassword')}”, open the link in the email you get, then return to that page and choose “${t('sharedUi.emailStage.continue')}”. That sets the new password and logs out your other sessions. It only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”.`,
       ['forgot', 'login', 'recovery password'],
       link('settings/privacy', t('sharedUi.recoveryPassword.title'), {
         setting: 'recoveryPassword',
@@ -512,7 +523,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'space-contents',
       'How do I add an existing room or create a subspace inside a space?',
       `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace in the overview. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have, or “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there. If you can edit the space, “${t('featureUi.lobby.hierarchyItemMenu.remove')}” in a room’s overview row menu only unlinks it; it does not make you leave the room. To take a sub-room off its parent room, open the sub-room’s ${roomMenu}, select the removal entry that names the parent, when offered, then confirm with “${t('featureUi.subRooms.removeListing')}”; this removes the listing without deleting the room. If you can edit the space, use “${t('featureUi.lobby.hierarchyItemMenu.setSuggested')}” in a room’s overview row menu to show a “${t('featureUi.lobby.roomItem.suggested')}” badge, or “${t('featureUi.lobby.hierarchyItemMenu.unsetSuggested')}” to take it off.`,
-      ['space hierarchy', 'nest subspace', 'remove']
+      ['space hierarchy', 'nest subspace', 'put', 'move', 'remove']
     ),
     guide(
       'thread-beside',
@@ -524,7 +535,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'block-or-remove-person',
       'How do I block someone or remove them from a room?',
       `Click or tap the person in the room’s member list to open their profile card, then choose “${t('sharedUi.userChips.blockUser')}” or “${t('sharedUi.userChips.unblockUser')}” (under “${t('sharedUi.agentCard.more')}” on an agent’s card). You can also unblock people in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('featureUi.settings.account.ignoredUserList.blockedUsers')}”. If you have permission, use “${t('sharedUi.userModeration.kick')}”, “${t('sharedUi.userModeration.ban')}”, or “${t('sharedUi.userModeration.unban')}” on the same profile card when offered.`,
-      ['unblock', 'kick', 'ban', 'unban', 'ignore', 'mute', 'harass'],
+      ['unblock', 'kick', 'ban', 'unban', 'ignore', 'unignore', 'mute', 'harass'],
       link('settings/privacy', t('featureUi.settings.account.ignoredUserList.blockedUsers'), {
         setting: 'blockedUsers',
       })
