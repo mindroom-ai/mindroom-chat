@@ -482,8 +482,23 @@ export function CommandPalette({
       if (listed.has(row.id) || isRelated(row)) continue;
       const previous = ranked.get(row.id);
       if (!previous) {
-        ranked.set(row.id, row);
-      } else if (previous.kind === 'message' && row.kind === 'message') {
+        const title =
+          row.kind === 'message' && row.threadTitleKey
+            ? messages.titles?.get(row.threadTitleKey)
+            : undefined;
+        ranked.set(
+          row.id,
+          row.kind === 'message' &&
+            title?.summaryText &&
+            pickLatestThreadSummaryInfo(row.titleInfo, title) === title
+            ? { ...row, threadName: title.summaryText, titleInfo: title }
+            : row
+        );
+      } else if (
+        previous.kind === 'message' &&
+        row.kind === 'message' &&
+        !previous.titleInfo?.summaryText
+      ) {
         if (previous.threadName === undefined && row.threadName !== undefined)
           ranked.set(row.id, row);
         else if (row.threadName) ranked.set(row.id, { ...previous, threadName: row.threadName });

@@ -2617,6 +2617,69 @@ it('keeps and marks a warm quoted title with a direction mark between words', as
   expect(title.onSelect).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ['all', true, false],
+  ['messages', true, false],
+  ['all', false, true],
+  ['messages', false, true],
+] as const)(
+  'shows the current title beside the selected reply on %s (newer server: %s, duplicate reply: %s)',
+  async (initialTab, serverNewer, duplicateReply) => {
+    const draft = 'Blue spark draft';
+    const approved = 'Blue spark approved';
+    const title = historyTitle(1, serverNewer ? draft : approved);
+    const titleInfo = {
+      eventId: '$downloaded-title',
+      eventTs: serverNewer ? 2 : 3,
+      summaryText: title.summaryText,
+    };
+    const reply = {
+      ...downloadedHit(1),
+      snippet: 'Blue spark launch checklist',
+      threadName: title.summaryText,
+      threadTitleKey: title.id,
+      titleInfo,
+    };
+    const props = { initialTab, useRecall: paletteHistory([{ ...title, titleInfo }], [reply]) };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, '"blue spark"');
+    await chooseHistoryRow(view, reply.id, 'arrow');
+
+    const serverText = serverNewer ? approved : draft;
+    const serverTitle = { ...messageHit(2), id: title.id, snippet: serverText };
+    const serverReply = { ...messageHit(1), threadName: serverText, snippet: 'Server reply' };
+    setMessages({
+      status: 'done',
+      items: duplicateReply ? [serverTitle, serverReply] : [serverTitle],
+      titles: new Map([
+        [
+          title.id,
+          {
+            eventId: '$server-title',
+            eventTs: serverNewer ? 3 : 2,
+            summaryText: serverText,
+            openTitle: vi.fn(async () => true),
+          },
+        ],
+      ]),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view).filter((id) => id === reply.id)).toHaveLength(1);
+    expect(selectedId(view)).toBe(reply.id);
+    expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
+      approved
+    );
+    const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
+    expect(row.findAllByType('bdi').map(textOf)).toContain(approved);
+    expect(textOf(row)).not.toContain(draft);
+    expect(textOf(row)).toContain(reply.snippet);
+    await press(view, 'Enter');
+    expect(reply.openRecall).toHaveBeenCalledOnce();
+    expect(serverReply.onSelect).not.toHaveBeenCalled();
+  }
+);
+
 it('keeps a fresher downloaded title and its verified open when server search is behind', async () => {
   const title = historyTitle(1, 'Blue spark approved');
   const newer = {

@@ -132,6 +132,9 @@ export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   roomName: string;
   /** Set for a message in a thread: the thread's title, or empty when it is not known. */
   threadName?: string;
+  /** Canonical title evidence for a downloaded lexical hit's breadcrumb, not its Open target. */
+  threadTitleKey?: string;
+  titleInfo?: ThreadSummaryInfo;
   /** One line of the message around its first match. */
   snippet: string;
   timestamp: number;
