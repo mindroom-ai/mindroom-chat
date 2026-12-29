@@ -99,7 +99,18 @@ const getPlainSnippet = (
   );
 };
 
-export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
+export const isPaletteServerOnline = () => navigator.onLine !== false;
+
+const subscribeBrowserConnectivity = (notify: () => void) => {
+  window.addEventListener('online', notify);
+  window.addEventListener('offline', notify);
+  return () => {
+    window.removeEventListener('online', notify);
+    window.removeEventListener('offline', notify);
+  };
+};
+
+export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done' | 'offline';
 
 /** The server's message search for the palette's text, with what the Messages section shows. */
 export type CommandPaletteMessages = {
@@ -151,14 +162,16 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   const threadIndex = useAtomValue(crossRoomThreadIndexAtom);
   const term = query.text;
   const ignored = useIgnoredUsers();
+  const online = useSyncExternalStore(subscribeBrowserConnectivity, isPaletteServerOnline);
   const settled = useSettledText(term, COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS);
   // While the text has not settled no query is observed, so an older one still in flight aborts.
   const search = useMessageSearch({
-    term: enabled && settled === term ? term : undefined,
+    term: enabled && online && settled === term ? term : undefined,
   });
 
   let status: CommandPaletteMessageStatus = 'done';
-  if (!term) status = 'idle';
+  if (!enabled || !term) status = 'idle';
+  else if (!online) status = 'offline';
   else if (settled !== term || search.isPending) status = 'loading';
   else if (search.isError) status = 'error';
 
@@ -266,6 +279,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const rootId = sync.threadRootId ?? placement?.threadRootId;
       const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
       const authorize = () =>
+        isPaletteServerOnline() &&
         recallRoomVisible(client, room) &&
         !client.isUserIgnored(event.sender) &&
         !event.unsigned?.redacted_because &&

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { ISearchResponse } from 'matrix-js-sdk';
@@ -25,7 +25,11 @@ import {
   recordAllThreadsRemovals,
 } from '../event-store/cache/eventRepository';
 import { recallTargetKey } from '../search/recallSources';
-import { hasEncryptedRooms, useCommandPaletteMessages } from './useCommandPaletteMessages';
+import {
+  COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS,
+  hasEncryptedRooms,
+  useCommandPaletteMessages,
+} from './useCommandPaletteMessages';
 
 type PendingSearch = {
   term: string;
@@ -168,8 +172,16 @@ const searchHits = async (res: ISearchResponse, qc?: QueryClient) => {
   return hook;
 };
 
+const setOnline = (online: boolean) => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+const notifyConnectivity = (online: boolean) =>
+  act(async () => {
+    window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+  });
+
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  onlineManager.setOnline(true);
   pending.length = 0;
   roomEvents.clear();
   rooms.clear();
@@ -217,6 +229,51 @@ describe('useCommandPaletteMessages', () => {
       highlights: ['walrus'],
       timestamp: 1_700_000_000_000,
     });
+  });
+
+  it('withdraws cached hits on disconnect, keeps them out on reopen, and refetches on reconnect', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const online = await searchHits(responseWith('$cached', 'Walrus on the beach'), queryClient);
+    await waitFor(() => expect(online.result.current.items).toHaveLength(1));
+    online.result.current.items[0]!.onSelect();
+    const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
+    expect(authorize()).toBe(true);
+
+    // The browser snapshot changes before React processes the event and withdraws the row.
+    setOnline(false);
+    expect(authorize()).toBe(false);
+    await notifyConnectivity(false);
+    expect(online.result.current).toMatchObject({ status: 'offline', items: [] });
+    online.unmount();
+
+    const offline = renderMessages('walrus', true, queryClient);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS));
+    });
+    expect(offline.result.current).toMatchObject({ status: 'offline', items: [] });
+    expect(client.search).toHaveBeenCalledTimes(1);
+    setOnline(true);
+    await notifyConnectivity(true);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]?.term).toBe('walrus');
+    await act(async () => pending.shift()?.resolve(responseWith('$fresh', 'Walrus at the pier')));
+    await waitFor(() =>
+      expect(offline.result.current.items.map(({ id }) => id)).toEqual([
+        recallTargetKey('message', ROOM, '$fresh'),
+      ])
+    );
+  });
+
+  it('aborts an outstanding query when offline and ignores its late response', async () => {
+    const { result } = renderMessages('walrus');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const request = pending[0]!;
+    setOnline(false);
+    await notifyConnectivity(false);
+    expect(request.signal?.aborted).toBe(true);
+    await act(async () => request.resolve(responseWith('$late', 'Walrus at the pier')));
+    expect(result.current).toMatchObject({ status: 'offline', items: [] });
+    expect(client.search).toHaveBeenCalledTimes(1);
   });
 
   it('shows a hit by its latest edit as plain text, without Markdown syntax', async () => {

@@ -999,6 +999,20 @@ describe('CommandPalette', () => {
     }
   );
 
+  it('reports offline without loading, full search or false empty results when downloaded search is off', async () => {
+    setMessages({ status: 'offline' });
+    const renderer = renderPalette({ initialTab: 'messages' });
+    await type(renderer, 'walrus');
+    const messages = renderer.root.findByProps({ 'data-section': 'messages' });
+    expect(messages.findAllByProps({ 'data-spinner': true })).toHaveLength(0);
+    expect(optionIds(renderer)).toEqual([]);
+    expect(
+      messages
+        .findAll((node) => typeof node.type === 'string' && node.props['data-note'])
+        .map(textOf)
+    ).toEqual(["Couldn't reach the server. Check your connection and try again."]);
+  });
+
   it('says that encrypted rooms are not searched only when the user is in some', async () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(renderer.root.findAllByProps({ 'data-note': 'encrypted' })).toHaveLength(0);
@@ -2358,6 +2372,69 @@ it.each([
   await chooseHistoryRow(view, hidden.id, 'arrow');
   await press(view, 'Enter');
   expect(hidden.openRecall).toHaveBeenCalledOnce();
+});
+
+it('fills vacated preview slots offline without retargeting Enter and keeps Show more usable', async () => {
+  const hit = messageHit(1);
+  const server = {
+    ...hit,
+    recallRank: { key: hit.id, ts: hit.timestamp + 10, tier: 3, score: 0, start: 0 },
+  };
+  const rows = Array.from({ length: 6 }, (_, n) => downloadedHit(n + 2));
+  const history = paletteHistory([], rows);
+  const requestClose = vi.fn();
+  const props = { useRecall: history, requestClose };
+  setMessages({ status: 'done', items: [server] });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  const more = 'show-more-messages';
+  const ids = rows.map(({ id }) => id).reverse();
+  expect(sectionOptionIds(view, 'messages')).toEqual([
+    server.id,
+    ...ids.slice(0, 4),
+    more,
+    'search-page',
+  ]);
+  await chooseHistoryRow(view, server.id, 'arrow');
+
+  // Deliver the selection before the connectivity update has withdrawn the old options.
+  vi.stubGlobal('navigator', { onLine: false });
+  try {
+    await press(view, 'Enter');
+    expect(server.onSelect).not.toHaveBeenCalled();
+    const option = view.root.findByProps({ role: 'option', 'data-item-id': server.id });
+    await act(async () =>
+      option.props.onClick({ detail: 1, nativeEvent: { pointerType: 'mouse' } })
+    );
+    expect(server.onSelect).not.toHaveBeenCalled();
+    expect(requestClose).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  setMessages({ status: 'offline', items: [] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'messages')).toEqual([...ids.slice(0, 5), more]);
+  expect(textOf(view.root.findByProps({ 'data-note': 'messages-note' }))).toBe(
+    'Showing downloaded history'
+  );
+  expect(selectedId(view)).toBeUndefined();
+  await press(view, 'Enter');
+  expect(server.onSelect).not.toHaveBeenCalled();
+  expect(requestClose).not.toHaveBeenCalled();
+
+  await chooseHistoryRow(view, more, 'arrow');
+  await press(view, 'Enter');
+  expect(selectedTab(view)).toBe('messages');
+  expect(sectionOptionIds(view, 'messages')).toEqual(ids);
+  await chooseHistoryRow(view, ids[5]!, 'arrow');
+  await press(view, 'Enter');
+  expect(rows[0]?.openRecall).toHaveBeenCalledOnce();
+
+  setMessages({ status: 'done', items: [server] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'messages')).toEqual([...ids, server.id, 'search-page']);
+  expect(selectedId(view)).toBe(ids[5]);
 });
 
 it.each([

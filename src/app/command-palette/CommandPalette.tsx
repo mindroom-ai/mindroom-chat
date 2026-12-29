@@ -59,6 +59,7 @@ import {
   type CommandPaletteTab,
 } from './commandPaletteTypes';
 import {
+  isPaletteServerOnline,
   type CommandPaletteMessages,
   type UseCommandPaletteMessages,
   useSettledText,
@@ -115,6 +116,11 @@ const messageNotes = (
   t: TFunction
 ) => {
   if (!query.text) return [t('commandPalette.messageSearch.hint')];
+  if (messages.status === 'offline')
+    return [
+      ...(recall?.note === 'recall.messageUnavailable' ? [t(recall.note)] : []),
+      t(recall ? 'recall.offline' : 'errors.noConnection'),
+    ];
   if (messages.status === 'error')
     return [t('mindroomUi.message-search.messageSearch.searchFailed')];
   const notes = [];
@@ -335,10 +341,12 @@ export function CommandPalette({
   );
   const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
   const waited = useSettledText(query, 600) === query;
-  const settled = messages.status === 'done' || messages.status === 'error';
+  const offline = messages.status === 'offline';
+  const settled = offline || messages.status === 'done' || messages.status === 'error';
   const ready = waited || (settled && recall?.ready !== false);
   const complete = settled && ready;
-  const frozen = snapshot.settled || complete;
+  // Offline results can fill the preview, but must leave room for a fresh server page on reconnect.
+  const frozen = !offline && (snapshot.settled || complete);
   const localSections = useMemo(
     () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
     [pageId, source, tab, parsed]
@@ -451,7 +459,9 @@ export function CommandPalette({
       'messages',
       [...ranked.values()].sort(compareHits),
       getCommandPaletteSectionLimit('messages', tab),
-      !cursor.interacted || (!snapshot.settled && !(messagesFirst && orders.threads?.length))
+      offline ||
+        !cursor.interacted ||
+        (!snapshot.settled && !(messagesFirst && orders.threads?.length))
     );
     for (const { id } of items) listed.add(id);
     const relatedCandidates = complete
@@ -466,7 +476,7 @@ export function CommandPalette({
     // Late leads can leave more than the preview limit on screen; count only hidden hits.
     if (tab === 'all' && ranked.size > items.length)
       items.push({ id: 'show-more-messages', kind: 'more-messages' });
-    if (searchText && (complete || messagesFirst))
+    if (!offline && searchText && (complete || messagesFirst))
       items.push({
         id: 'search-page',
         kind: 'search-page',
@@ -485,7 +495,7 @@ export function CommandPalette({
     };
     if (messagesFirst) sections.unshift(messageSection);
     else sections.push(messageSection);
-    if (directory && frozen) sections.push(directory);
+    if (directory && (frozen || complete)) sections.push(directory);
     const related = hold(
       'related',
       tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [],
@@ -499,7 +509,7 @@ export function CommandPalette({
   const items = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
-  const canBridge = pin && recall?.ready === false && previousSections.length > 0;
+  const canBridge = !offline && pin && recall?.ready === false && previousSections.length > 0;
   const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
   const visibleItems = bridging ? [] : items;
@@ -651,6 +661,9 @@ export function CommandPalette({
       });
       return;
     }
+    // The browser may have disconnected since a server row was painted.
+    if ((item.kind === 'message' || item.kind === 'search-page') && !isPaletteServerOnline())
+      return;
     item.onSelect?.();
     setQuery('');
     requestClose();
