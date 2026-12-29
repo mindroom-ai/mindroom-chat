@@ -1371,29 +1371,33 @@ describe('silent scheduled audits', () => {
   });
 
   it.each([
-    { windowStart: 0, readUpto: 0, showsDivider: false },
-    { windowStart: 3, readUpto: 1, showsDivider: true },
+    { windowStart: 0, readUpto: 0, showsDivider: false, skippedAudit: false },
+    { windowStart: 3, readUpto: 1, showsDivider: true, skippedAudit: false },
+    { windowStart: 3, readUpto: 1, showsDivider: true, skippedAudit: true },
   ])(
     'preserves the unread boundary across an offscreen audit: %j',
-    ({ windowStart, readUpto, showsDivider }) => {
+    ({ windowStart, readUpto, showsDivider, skippedAudit }) => {
       const { room } = fixture();
+      const audit = run('$fold-before-window', 30);
       const rows = [
         event('$last-read', 10),
         event('$earlier-message', 20),
-        run('$fold-before-window', 30),
+        audit,
         event('$mounted-message', 40),
       ];
       const view = viewMembershipFolds(
         [],
         () => false,
-        planSilentRunFolds(rows, () => false)
+        planSilentRunFolds(rows, (event) => skippedAudit && event === audit)
       );
       const projection = projectRoomRows(
         rows,
         rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
         view
       );
+      const wireContent = vi.spyOn(audit, 'getWireContent');
       renderProjectedRoom(room, projection, view, [3 - windowStart], windowStart, readUpto);
+      if (windowStart && !skippedAudit) expect(wireContent).not.toHaveBeenCalled();
       expect(!!screen.queryByText('New Messages')).toBe(showsDivider);
       expect(screen.getByText('$mounted-message')).toBeTruthy();
       expect(screen.queryByRole('button', { name: /Checked/ })).toBeNull();

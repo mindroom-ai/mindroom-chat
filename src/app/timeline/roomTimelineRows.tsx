@@ -760,15 +760,15 @@ export const renderTimelineTiles = (p: {
   const foldAt = (event: MatrixEvent | undefined) =>
     (threadId ? p.silentRuns : membershipFolds?.view)?.breaks.get(event?.getId() ?? '');
   const getRoomAbsoluteIndex = (index: number): number | undefined => {
-    let position = (p.windowStart ?? 0) + index;
-    while (position >= 0) {
+    for (let position = (p.windowStart ?? 0) + index; position >= 0; position -= 1) {
       const entry = p.roomRowEntries?.[position];
-      if (!entry || !isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
-        return entry?.absoluteIndex;
-      // The negative index seeds the fold walk from above the window. Unlike an in-window
-      // audit, a fold above it must be looked past to find the previous unread position.
-      if (index >= 0) return undefined;
-      position -= 1;
+      if (!entry) break;
+      const fold = foldAt(entry.event)?.row;
+      // An audit skipped by folding can still have a loaded entry.
+      if (fold ? fold.unread : !isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
+        return entry.absoluteIndex;
+      // Only the seed above the room window looks past rows without an unread position.
+      if (index >= 0) break;
     }
     return undefined;
   };

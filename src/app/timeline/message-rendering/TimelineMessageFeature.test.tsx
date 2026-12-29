@@ -233,7 +233,7 @@ const mountFeature = async (
   options?: {
     room?: Room;
     forkTargetRoom?: Room;
-    tilePlacement?: { start: number };
+    tilePlacement?: { start: number; firstIndex?: number };
     focusEventId?: string;
     scheduledTiles?: boolean;
     isHiddenByPluginId?: (id: string) => boolean;
@@ -320,7 +320,7 @@ const mountFeature = async (
           threadId,
           threadEvents: events,
           roomWindowRows: events,
-          virtualItems: rows.map(({ eventId: key, index }) => ({
+          virtualItems: rows.slice(placement.firstIndex).map(({ eventId: key, index }) => ({
             key,
             index,
             start: placement.start,
@@ -2102,20 +2102,26 @@ describe('timeline message feature', () => {
     expect(answer?.props.collapse).toBe(false);
     expect(answer?.props.reply).toBeUndefined();
 
-    const answerToFirst = message('$answer-to-first', agent, {}, '$first');
-    const earlier = await mountFeature(
-      [rows[0]!, rows[1]!, rowFor(answerToFirst, 2)],
-      '$thread',
-      undefined,
-      {
-        tilePlacement: { start: 0 },
-        scheduledTiles: true,
-      }
-    );
-    const quoted = earlier.renderer.root
-      .findAllByType(Message)
-      .find(({ props }) => props.mEvent === answerToFirst);
-    expect(quoted?.props.reply?.props.replyEventId).toBe('$first');
+    for (const [target, firstIndex] of [
+      ['$first', 0],
+      ['$first', 2],
+      ['$second', 2],
+    ] as const) {
+      const response = message('$answer-to-schedule', agent, {}, target);
+      const view = await mountFeature(
+        [rows[0]!, rows[1]!, rowFor(response, 2)],
+        '$thread',
+        undefined,
+        { tilePlacement: { start: 0, firstIndex }, scheduledTiles: true }
+      );
+      const nodes = view.renderer.root;
+      expect(nodes.findAllByProps({ 'data-scheduled-run-break': '' })).toHaveLength(
+        firstIndex ? 0 : 1
+      );
+      const reply = nodes.findAllByType(Message).find(({ props }) => props.mEvent === response);
+      expect(reply).toBeDefined();
+      expect(reply?.props.reply?.props.replyEventId).toBe(target === '$first' ? target : undefined);
+    }
 
     const human = renderer.root
       .findAllByType(Message)
