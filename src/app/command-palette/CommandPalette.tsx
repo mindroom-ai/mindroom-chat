@@ -380,18 +380,11 @@ export function CommandPalette({
     grow = true
   ) => {
     const shown = snapshot.orders[id] ?? [];
-    // A single unquoted word has no phrase tier. Its exact hits can still lead prefixes.
-    const exactWord =
-      id === 'messages' && !parsed.whole && !parsed.strict && parsed.terms.length === 1;
-    const minimumLeadTier = exactWord ? PHRASE_TIER - 1 : PHRASE_TIER;
     const rows = holdPaletteRows(
       shown,
       ranked,
       limit,
-      ({ recallRank }) => {
-        const tier = recallRank?.tier ?? 0;
-        return !cursor.interacted && tier >= minimumLeadTier ? tier : 0;
-      },
+      (row) => (cursor.interacted ? 0 : phraseTier(row)),
       grow
     );
     const pinned = id === 'messages' ? cursor.id : undefined;

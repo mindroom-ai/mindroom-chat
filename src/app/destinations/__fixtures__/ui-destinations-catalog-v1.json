@@ -7325,7 +7325,7 @@
       "question": "How do I change or reset my password?"
     },
     {
-      "answer": "Press Ctrl+K or ⌘K or select the “Find anything” search field. Type a room or thread name, message text, a setting, or an action.",
+      "answer": "Press Ctrl+K or ⌘K or select the “Find anything” search field. Type a room or thread name, message text, a setting, or an action. If offered, choose “Show more messages” in “All” to open the “Messages” tab, then select a result. Choose “See all results” if available for a filtered server search.",
       "group": "navigation",
       "id": "command-palette",
       "keywords": [

@@ -463,7 +463,10 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'command-palette',
       'navigation',
       'How do I open the command palette and what can it find?',
-      `Press ${keys('palette')} or select the “${t('commandPalette.findAnything')}” search field. Type a room or thread name, message text, a setting, or an action.`,
+      `Press ${keys('palette')} or select the “${t('commandPalette.findAnything')}” search field. ` +
+        'Type a room or thread name, message text, a setting, or an action. ' +
+        `If offered, choose “${t('commandPalette.messageSearch.showMore')}” in “${t('commandPalette.all')}” to open the “${t('commandPalette.sections.messages')}” tab, then select a result. ` +
+        `Choose “${t('commandPalette.messageSearch.seeAll')}” if available for a filtered server search.`,
       ['launcher', 'global', 'jump'],
       link('dialog/command-palette', t('commandPalette.inputAria'))
     ),

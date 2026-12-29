@@ -2603,57 +2603,52 @@ it('restores the pinned server match after a full offline backfill without openi
   expect(requestClose).toHaveBeenCalledOnce();
 });
 
-it.each([
-  ['server', 1],
-  ['server', 5],
-  ['download', 5],
-  ['command', 5],
-] as const)(
-  'holds the keyboard target when a whole word and server prefixes arrive (%s first, %i prefixes)',
-  async (first, length) => {
-    const prefixes = Array.from({ length }, (_, n) => {
-      const row = { ...messageHit(n + 1), snippet: 'Several walruses at the pier' };
-      return {
-        ...row,
-        recallRank: { key: row.id, tier: 2, ts: row.timestamp, score: 0, start: 0 },
-      };
-    });
-    const exact = downloadedHit(6);
-    const history = paletteHistory([], first === 'download' ? [exact] : []);
-    const props = { useRecall: history };
-    setMessages(first === 'download' ? { status: 'loading' } : { status: 'done', items: prefixes });
-    const view = renderPalette(props);
-    await type(view, 'walrus');
-    const prefixIds = prefixes.map(({ id }) => id).reverse();
-    const before = first === 'download' ? [exact.id] : [...prefixIds, 'search-page'];
-    expect(sectionOptionIds(view, 'messages')).toEqual(before);
-    if (first === 'command') await chooseHistoryRow(view, 'search-page', 'arrow');
-    const pinned = selectedId(view);
+it('keeps five shown prefixes in place and exposes a late exact word through Show more', async () => {
+  const prefixes = Array.from({ length: 5 }, (_, n) => {
+    const row = { ...messageHit(n + 1), snippet: 'Several walruses at the pier' };
+    return { ...row, recallRank: { key: row.id, tier: 2, ts: row.timestamp, score: 0, start: 0 } };
+  });
+  const exact = downloadedHit(6);
+  const history = paletteHistory([]);
+  const props = { useRecall: history };
+  setMessages({ status: 'done', items: prefixes });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  const prefixIds = prefixes.map(({ id }) => id).reverse();
+  expect(sectionOptionIds(view, 'messages')).toEqual([...prefixIds, 'search-page']);
 
-    if (first === 'download') setMessages({ status: 'done', items: prefixes });
-    else history.add([exact]);
-    await act(async () => view.update(paletteElement(props)));
-    // Existing rows survive a late lead, so six shown rows need no overflow option.
-    const shown =
-      first === 'command'
-        ? before
-        : [exact.id, ...prefixIds.slice(0, first === 'download' ? 4 : 5)];
-    expect(sectionOptionIds(view, 'messages')).toEqual(
-      first === 'command'
-        ? [...prefixIds, 'show-more-messages', 'search-page']
-        : [...shown, ...(first === 'download' ? ['show-more-messages'] : []), 'search-page']
-    );
-    expect(selectedId(view)).toBe(pinned);
-    await press(view, 'Enter');
-    const action =
-      first === 'command'
-        ? messageState.current.openSearchPage
-        : first === 'download'
-          ? exact.openRecall
-          : prefixes.at(-1)?.openRecall;
-    expect(action).toHaveBeenCalledOnce();
-  }
-);
+  history.add([exact]);
+  await act(async () => view.update(paletteElement(props)));
+  const more = 'show-more-messages';
+  expect(sectionOptionIds(view, 'messages')).toEqual([...prefixIds, more, 'search-page']);
+  expect(selectedId(view)).toBe(prefixIds[0]);
+
+  await chooseHistoryRow(view, more, 'arrow');
+  await press(view, 'Enter');
+  expect(sectionOptionIds(view, 'messages')).toEqual([exact.id, ...prefixIds, 'search-page']);
+});
+
+it('keeps the selected downloaded prefix above fifteen late server exact matches on Messages', async () => {
+  const prefix = { ...downloadedHit(1), snippet: 'Several walruses at the pier' };
+  const exact = Array.from({ length: 15 }, (_, n) => {
+    const row = messageHit(n + 2);
+    return { ...row, recallRank: { key: row.id, tier: 3, ts: row.timestamp, score: 0, start: 0 } };
+  });
+  const props = { initialTab: 'messages' as const, useRecall: paletteHistory([], [prefix]) };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  expect(optionIds(view)).toEqual([prefix.id]);
+  expect(selectedId(view)).toBe(prefix.id);
+
+  setMessages({ status: 'done', items: exact });
+  await act(async () => view.update(paletteElement(props)));
+  const exactIds = exact.map(({ id }) => id).reverse();
+  expect(optionIds(view)).toEqual([prefix.id, ...exactIds, 'search-page']);
+  expect(selectedId(view)).toBe(prefix.id);
+  await press(view, 'Enter');
+  expect(prefix.openRecall).toHaveBeenCalledOnce();
+});
 
 it.each(['camera configuration', 'configuration camera'])(
   'finds the title once and spills a close match into Related on All for %s',
