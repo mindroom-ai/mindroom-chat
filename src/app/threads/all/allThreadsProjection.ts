@@ -2,7 +2,7 @@ import { Direction } from 'matrix-js-sdk';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
-  createThreadListRootReader,
+  getThreadListRoot,
   hasCompleteServerThreadList,
 } from '../../event-store/threads/roomThreadList';
 import { getRoomPinnedEventIds } from '../../event-store/threads/threadPinning';
@@ -56,11 +56,7 @@ const roomInputs = (snapshot: RoomSnapshot, userId: string) => {
 };
 
 // The probe is reused during the pass. Only cache misses keep a copy.
-const createThreadInputsReader = (
-  room: RoomSnapshot['room'],
-  userId: string,
-  findListedRoot: ReturnType<typeof createThreadListRootReader>
-) => {
+const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) => {
   const probe: unknown[] = [];
   return (id: string) => {
     const thread = room.getThread(id);
@@ -69,7 +65,7 @@ const createThreadInputsReader = (
     probe[0] = thread?.rootEvent;
     probe[1] = knownRoot;
     probe[2] = knownRoot?.isRedacted();
-    probe[3] = findListedRoot(id);
+    probe[3] = getThreadListRoot(room, id);
     probe[4] = thread?.serverThreadSummary;
     probe[5] = timeline;
     probe[6] = timeline?.getPaginationToken(Direction.Backward);
@@ -100,13 +96,6 @@ const detachedRevisions = (room: RoomSnapshot['room'], local: AllThreadsLocalEve
     }
   );
 
-const rowInputs = (change: number, live?: CrossRoomThreadIndexEntry, row?: AllThreadsRow) => ({
-  change,
-  live,
-  replies: row?.replies,
-  local: row?.local,
-});
-
 const roomMetadata = (room: RoomSnapshot['room'], runs: ReturnType<typeof roomActiveRuns>) => ({
   tags: getRoomThreadTagSnapshotMap(room),
   activeRuns: runs.threads,
@@ -122,7 +111,10 @@ const sameThreadMetadata = (a: RoomMetadata, b: RoomMetadata, id: string) =>
     arePlainValuesEqual(a.jobs.get(id), b.jobs.get(id)));
 
 type Projection = {
-  row: ReturnType<typeof rowInputs>;
+  row: Pick<AllThreadsRow, 'local' | 'replies'> & {
+    change: number;
+    live?: CrossRoomThreadIndexEntry;
+  };
   inputs: readonly unknown[];
   metadata: RoomMetadata;
   schedule: ReturnType<typeof getThreadScheduledStatus>;
@@ -179,8 +171,7 @@ export const createCheckpointProjections = () => {
       if (!sameInputs(bucket.metadata, metadata)) bucket.metadata = metadata;
       const { rows, metadata: currentMetadata } = bucket;
       const change = getThreadSignalChangeReader(room.client);
-      const findListedRoot = createThreadListRootReader(room);
-      const readInputs = createThreadInputsReader(room, userId, findListedRoot);
+      const readInputs = createThreadInputsReader(room, userId);
       let reader: ReturnType<typeof createCheckpointRoomReader> | undefined;
       return {
         deadline: Math.min(nextExpiryTs ?? Infinity, runs.nextExpiryTs ?? Infinity),
@@ -192,6 +183,7 @@ export const createCheckpointProjections = () => {
         ) {
           const revision = change(roomId, id);
           const local = row?.local;
+          const replies = row?.replies;
           const schedule = getThreadScheduledStatus(statusMap, id);
           const detached = local && detachedRevisions(room, local);
           const reusable = !hasPendingThreadTags(room, id);
@@ -199,7 +191,7 @@ export const createCheckpointProjections = () => {
           const sameRow =
             cached?.row.change === revision &&
             cached.row.local === local &&
-            cached.row.replies === row?.replies;
+            cached.row.replies === replies;
           const sameDetached = cached && sameItems(cached.detached, detached);
           let inputs: readonly unknown[] | undefined;
           if (
@@ -220,10 +212,9 @@ export const createCheckpointProjections = () => {
             room,
             userId,
             createCrossRoomThreadEntrySnapshot(room, statusMap, currentMetadata),
-            snapshot.removed,
-            findListedRoot
+            snapshot.removed
           );
-          const result = reader(fact, live, local, row?.replies);
+          const result = reader(fact, live, local, replies);
           const before = cached && cached.result.entry;
           const { entry } = result;
           // The checkpoint can already have projected the SDK receipt before the index
@@ -249,10 +240,13 @@ export const createCheckpointProjections = () => {
           }
           const key = result.next?.fact ?? fact;
           if (key && reusable) {
-            const observed = rowInputs(revision, live, row);
-            if (result.next) observed.replies = result.next.replies;
             rows.set(key, {
-              row: observed,
+              row: {
+                change: revision,
+                live,
+                local,
+                replies: result.next ? result.next.replies : replies,
+              },
               inputs: inputs.slice(),
               metadata: currentMetadata,
               schedule,

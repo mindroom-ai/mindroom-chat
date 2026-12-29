@@ -373,8 +373,7 @@ export const createCheckpointRoomReader = (
   room: Room,
   userId: string,
   snapshot = createCrossRoomThreadEntrySnapshot(room, getRoomThreadSchedules(room).statusMap),
-  removed?: (id: string) => boolean,
-  findListedRoot = (id: string) => getThreadListRoot(room, id)
+  removed?: (id: string) => boolean
 ) => {
   const fullyListed = hasCompleteServerThreadList(room);
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
@@ -408,7 +407,7 @@ export const createCheckpointRoomReader = (
       omissionProvesZero
     );
     const { complete, exactCount, decreased, superseded } = evidence;
-    const listed = findListedRoot(id);
+    const listed = getThreadListRoot(room, id);
     const sdkRoot = getThreadRootCandidate(room, id, thread);
     const liveRoot = sdkRoot ?? listed;
     const encrypted =
@@ -427,14 +426,7 @@ export const createCheckpointRoomReader = (
             senderId: fact?.senderId,
           }
         : undefined;
-    const selectedRoot = resolveThreadRootRevision(
-      room,
-      id,
-      localRoot,
-      savedRoot,
-      undefined,
-      listed ?? null
-    );
+    const selectedRoot = resolveThreadRootRevision(room, id, localRoot, savedRoot);
     // An older live copy can still establish identity, not content or mentions.
     const root = selectedRoot?.event ?? liveRoot ?? localRoot;
     if (root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };

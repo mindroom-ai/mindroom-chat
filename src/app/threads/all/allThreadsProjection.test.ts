@@ -1,7 +1,6 @@
-import { DuplicateStrategy, EventTimelineSet, MatrixEvent, ThreadFilterType } from 'matrix-js-sdk';
+import { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { captureAllThreadsWriteLease } from '../../event-store/cache/eventRepository';
-import { createThreadListRootReader } from '../../event-store/threads/roomThreadList';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
@@ -159,41 +158,4 @@ it('rereads a retained row when its listed root appears in an existing timeline 
   expect(after).not.toBe(before);
   expect(after.local?.root?.event).toBe(listed);
   expect(pass()).toBe(after);
-});
-
-it('uses the SDK-indexed timeline and its first matching root, including local echo changes', () => {
-  const room = setup();
-  const list = new EventTimelineSet(
-    room,
-    { timelineSupport: true },
-    undefined,
-    undefined,
-    ThreadFilterType.All
-  );
-  const sets: EventTimelineSet[] = room.threadsTimelineSets;
-  sets.push(list);
-  const older = list.addTimeline();
-  const event = (id: string) => new MatrixEvent({ ...root().event, event_id: id });
-  const first = event('$first');
-  const pending = event('$pending');
-  const filler = Array.from({ length: 64 }, (_, i) => event(`$filler${i}`));
-  list.addEventsToTimeline([pending, first, ...filler], false, false, older);
-  // Make duplicates without moving the SDK's ID-to-timeline index.
-  list.getLiveTimeline().getEvents().push(event('$first'));
-  older.getEvents().push(event('$first'));
-  const read = createThreadListRootReader(room);
-  expect(read('$first')).toBe(list.findEventById('$first'));
-  expect(read('$first')).toBe(first);
-  const replacement = event('$first');
-  list.addLiveEvent(replacement, {
-    addToState: false,
-    duplicateStrategy: DuplicateStrategy.Replace,
-  });
-  expect(read('$first')).toBe(replacement);
-  expect(read('$pending')).toBe(pending);
-  pending.replaceLocalEventId('$sent');
-  expect(read('$pending')).toBeUndefined();
-  expect(read('$sent')).toBeUndefined();
-  list.replaceEventId('$pending', '$sent');
-  expect(read('$sent')).toBe(pending);
 });

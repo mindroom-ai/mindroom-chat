@@ -432,18 +432,12 @@ export const resolveThreadRootRevision = (
   id: string,
   root?: MatrixEvent,
   saved?: ThreadSource,
-  history?: ThreadHistory,
-  listedRoot?: MatrixEvent | null
+  history?: ThreadHistory
 ) =>
   resolveThreadRevision(
     room,
     id,
-    [
-      room.getThread(id)?.rootEvent,
-      room.findEventById?.(id),
-      listedRoot === undefined ? getThreadListRoot(room, id) : (listedRoot ?? undefined),
-      root,
-    ],
+    [room.getThread(id)?.rootEvent, room.findEventById?.(id), getThreadListRoot(room, id), root],
     saved,
     room.getUnfilteredTimelineSet?.(),
     history
