@@ -1,16 +1,15 @@
 import { atom, type createStore, useStore } from 'jotai';
 import { createContext, useContext } from 'react';
 import type { PanelMode } from '../ui/panels/roomPanels';
+import { destinationNoticeAtom } from './destinationNotice';
 import { openRoomDestinationDialog } from './roomDestinationDialogs';
 import { hasTransientWork, useUnsavedAnswers } from './unsavedMessageAnswers';
 import { randomUuid } from '../lib/randomUuid';
 import type { useRoomNavigate } from './useRoomNavigate';
 import { destinationVisitState, readDestinationVisit } from '../routes/historyStack';
-import type {
-  DestinationError,
-  DestinationRequest,
-  ResolvedDestination,
-} from '../destinations/destinationRegistry';
+import type { DestinationRequest, ResolvedDestination } from '../destinations/destinationRegistry';
+
+export { destinationNoticeAtom } from './destinationNotice';
 
 /** There is only one pending room handoff, including existing SDK panel payloads. */
 export type PendingRoomDestination = { roomId: string; visitId?: string } & (
@@ -23,7 +22,6 @@ export type PendingRoomDestination = { roomId: string; visitId?: string } & (
   | { threadId?: string | null; id: string; request?: unknown; mode?: PanelMode }
 );
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
-export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
 
 export function blockTransientDeparture(
   store: ReturnType<typeof createStore>,

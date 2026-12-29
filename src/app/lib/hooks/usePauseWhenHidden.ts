@@ -45,9 +45,10 @@ export const observeElementVisibility = (
 ): (() => void) => {
   let entry = elementEntries.get(element);
   if (!entry) {
-    entry = { intersecting: true, listeners: new Set() };
+    const canObserve = typeof IntersectionObserver === 'function';
+    entry = { intersecting: !canObserve, listeners: new Set() };
     elementEntries.set(element, entry);
-    if (typeof IntersectionObserver === 'function') {
+    if (canObserve) {
       sharedObserver ??= new IntersectionObserver((entries) => {
         const hidden = isDocumentHidden();
         entries.forEach(({ target, isIntersecting }) => {

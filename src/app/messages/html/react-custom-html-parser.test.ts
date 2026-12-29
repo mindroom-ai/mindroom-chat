@@ -513,6 +513,8 @@ const renderLatexTextMarkup = (text: string): string =>
   );
 
 describe('inline website favicons', () => {
+  const renderIcon = (_href: string, iconUrl: string) =>
+    React.createElement('span', { 'data-icon-url': iconUrl });
   const renderLinks = (html: string, enabled = true) => {
     const linkifyOpts = {
       ...LINKIFY_OPTS,
@@ -522,31 +524,26 @@ describe('inline website favicons', () => {
       linkifyOpts,
       showLinkFavicons: enabled,
     });
-    // RenderBody allows icons where the deployment does.
     return renderToStaticMarkup(
-      React.createElement(LinkFaviconContext, { value: true }, parse(html, opts))
+      React.createElement(LinkFaviconContext, { value: renderIcon }, parse(html, opts))
     );
   };
 
-  it('uses the same cached site icon for plain and formatted links without exposing paths', () => {
+  it('requests the same canonical icon for plain and formatted links without exposing paths', () => {
     const markup = renderLinks(
       '<p>https://github.com/example/one?secret=value <a href="https://github.com/example/two#part" title="Read docs"><strong>Docs</strong></a></p>'
     );
-    expect(markup.match(/src="https:\/\/icons.duckduckgo.com\/ip3\/github.com.ico"/g)).toHaveLength(
-      2
-    );
+    expect(markup.match(/data-icon-url="https:\/\/github.com\/favicon.ico"/g)).toHaveLength(2);
     // The title names the real address, whatever the message's HTML says.
     expect(markup).toContain('title="https://github.com/example/two#part"');
     expect(markup).toContain('<strong>Docs</strong>');
     expect(markup).toContain('href="https://github.com/example/two#part"');
-    expect(markup).toContain('referrerPolicy="no-referrer"');
-    expect(markup).toContain('alt=""');
   });
 
   it('does not load favicons when previews are disabled', () => {
     expect(
       renderLinks('<p>https://github.com <a href="https://example.com">Example</a></p>', false)
-    ).not.toContain('<img');
+    ).not.toContain('data-icon-url');
   });
 
   it.each([
@@ -559,8 +556,7 @@ describe('inline website favicons', () => {
   ])('does not mount an icon for a link involving spoiler text: %s', (html) => {
     const markup = renderLinks(html);
     expect(markup).toContain('https://secret.example.com');
-    expect(markup).not.toContain('<img');
-    expect(markup).not.toContain('icons.duckduckgo.com');
+    expect(markup).not.toContain('data-icon-url');
   });
 
   it('preserves custom math rendering inside a spoiler', () => {
@@ -573,7 +569,7 @@ describe('inline website favicons', () => {
   it('keeps code and Matrix mentions free of website icons', () => {
     expect(
       renderLinks('<code>https://github.com</code><pre>https://example.com</pre>')
-    ).not.toContain('<img');
+    ).not.toContain('data-icon-url');
     const mention = factoryRenderLinkifyWithMention(
       () => React.createElement('a', { 'data-mention-id': '@alice:example.com' }, 'Alice'),
       true
@@ -586,7 +582,7 @@ describe('inline website favicons', () => {
       })
     );
     expect(markup).toContain('data-mention-id');
-    expect(markup).not.toContain('<img');
+    expect(markup).not.toContain('data-icon-url');
   });
 });
 

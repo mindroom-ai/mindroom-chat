@@ -4,6 +4,8 @@ import { Provider, createStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { destinationNoticeAtom } from '../navigation/destinationContext';
+import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from './callStore';
 import { RoomCallButton } from './RoomCallButton';
 import {
@@ -28,11 +30,14 @@ vi.mock('./callStore', async (importOriginal) => ({
 
 const bar = { x: 1024, y: 828, width: 400, height: 56 };
 let store = createStore();
+const unsavedAnswers = createUnsavedAnswers();
 const renderButton = (size: ScreenSize = 'Desktop') =>
   render(
     <Provider store={store}>
       <ScreenSizeProvider value={size}>
-        <RoomCallButton room={room} />
+        <UnsavedAnswersContext value={unsavedAnswers}>
+          <RoomCallButton room={room} />
+        </UnsavedAnswersContext>
       </ScreenSizeProvider>
     </Provider>
   );
@@ -55,6 +60,24 @@ afterEach(() => {
 });
 
 describe('RoomCallButton with the floating window', () => {
+  it('keeps a side reply edit when opening the docked prescreen until the person retries', () => {
+    store.set(activeCallAtom, undefined);
+    store.set(callPanelRoomAtom, undefined);
+    store.set(getCallWindowSettingsAtom(USER), { mode: 'docked' });
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    renderButton();
+
+    fireEvent.click(callButton());
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+
+    store.set(unsavedAnswers, []);
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+    fireEvent.click(callButton());
+    expect(store.get(callPanelRoomAtom)).toBe(room.roomId);
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  });
+
   it('shows the call minimized to the bar instead of hiding it', () => {
     store.set(getCallWindowSettingsAtom(USER), { mode: 'floating', rect: bar });
     renderButton();
@@ -73,11 +96,14 @@ describe('RoomCallButton with the floating window', () => {
 
   it('hides it as before while docked and on phones', () => {
     store.set(getCallWindowSettingsAtom(USER), { mode: 'docked', rect: bar });
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
     renderButton();
     expect(callButton().getAttribute('aria-label')).toBe('Hide the call');
     fireEvent.click(callButton());
     expect(store.get(callPanelRoomAtom)).toBeUndefined();
     expect(settings().rect).toEqual(bar);
+    fireEvent.click(callButton());
+    expect(store.get(callPanelRoomAtom)).toBe(room.roomId);
     cleanup();
 
     store.set(callPanelRoomAtom, room.roomId);

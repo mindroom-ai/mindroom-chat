@@ -145,6 +145,15 @@ Attachment writes bind byte and count deltas to the new stamp in the same transa
 An unverified summary on a nonempty store is rebuilt from paged index keys and only persisted when its scan is witnessed by an unchanged stamp.
 Admission cannot detect raw changes that bypass both the summary and stamp; eviction planning under pressure scans the index and reconciles both byte and count drift.
 
+### Inline site icons
+
+The text preview owner gives rendered message links the same destination exclusions as preview cards, using the sent content rather than HTML a renderer adds.
+The inline path sends only a canonical HTTPS favicon URL to the active Matrix client and coalesces pending icon lookups and bounded downloads by client and hostname, separately from card responses.
+Successful downloads are reused for the UTC day in which the lookup started.
+After a failed lookup, a later eligible link mount can retry once the five-minute cooldown has passed.
+The timeline admits icons once the measured rows are revealed, with a fresh intersection check so a geometrically visible but still hidden row cannot start a lookup.
+Only a decoded local image from an authenticated original Matrix media download reaches a link's markup.
+
 ## Layout
 
 The code is grouped by feature: one folder per domain, which holds the screens, hooks, state and helpers of one concept. A file goes where someone looking for that concept would look first.

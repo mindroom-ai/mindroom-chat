@@ -78,7 +78,11 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
 
   const blockedMedia: string[] = [];
   page.on('request', (request) => {
-    if (/preview-cover\.png|icons\.duckduckgo\.com\/ip3\/example\.org/.test(request.url())) {
+    const url = new URL(request.url());
+    if (
+      url.pathname.endsWith('/preview-cover.png') ||
+      url.searchParams.get('url') === 'https://example.org/favicon.ico'
+    ) {
       blockedMedia.push(request.url());
     }
   });

@@ -6,11 +6,11 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PanelRow } from '../members/PanelRow';
-import { blockTransientDeparture, destinationNoticeAtom } from '../navigation/destinationContext';
+import { blockTransientDeparture } from '../navigation/destinationContext';
 import { KeptOverviewLinksContext, SecondThreadContext } from '../navigation/secondThread';
 import {
-  hasTransientWork,
   UnsavedPanelContext,
+  useAllowKeptThreadReplacement,
   useUnsavedAnswers,
 } from '../navigation/unsavedMessageAnswers';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -35,6 +35,7 @@ function OverviewContent({ children }: { children: ReactNode }) {
   const mx = useMatrixClient();
   const store = useStore();
   const unsavedWork = useUnsavedAnswers();
+  const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const location = useLocation();
   const { navigateRoomThread } = useRoomNavigate();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -58,17 +59,10 @@ function OverviewContent({ children }: { children: ReactNode }) {
   useOverviewEscapeReadReceipts(enabled && fits && !!thread, hideActivity);
 
   const requestSecond = useCallback(
-    (id: string, show: () => void) => {
-      if (hasTransientWork(store.get(unsavedWork), (owner) => owner.panel === id)) {
-        store.set(destinationNoticeAtom, 'unfinishedWork');
-        return;
-      }
-      show();
-      store.set(destinationNoticeAtom, (notice) =>
-        notice === 'unfinishedWork' ? undefined : notice
-      );
+    (_id: string, show: () => void) => {
+      if (allowKeptThreadReplacement()) show();
     },
-    [store, unsavedWork]
+    [allowKeptThreadReplacement]
   );
   const control = useSecondThreadControl(second, undefined, requestSecond);
   useOpenThreadBesideShortcut(control, () => {
