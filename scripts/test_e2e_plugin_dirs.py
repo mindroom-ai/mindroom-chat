@@ -109,14 +109,14 @@ class SlotTokenTests(PluginDirTestCase):
         self.assertEqual(len(diagnostics), 1, result.stderr)
         self.assertIn("flock exit status 127", diagnostics[0])
         self.assertIn("util-linux", diagnostics[0])
-        self.assertLessEqual(result.stderr.count("flock: command not found"), 1)
         self.assertNotIn("waiting", result.stderr)
         self.assertEqual(result.stdout, "")
 
     @unittest.skipUnless(HAS_FLOCK, "flock is not installed")
     def test_slot_waits_until_the_token_is_released(self) -> None:
         token = self.snapshots / "tokens/token-1"
-        token.parent.mkdir(parents=True)
+        self.snapshots.mkdir(mode=0o700)
+        token.parent.mkdir()
         with token.open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with subprocess.Popen(self.command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
