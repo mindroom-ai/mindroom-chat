@@ -2,6 +2,7 @@ import React from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import type { CachedThreadEventPage } from '../../event-store/cache/db';
 import {
   create,
   createControlledRoomTimelineHarness,
@@ -141,6 +142,58 @@ describe('RoomTimeline layout', () => {
         await flushAsyncWork(1);
       });
       expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('Start');
+    } finally {
+      act(() => renderer?.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { boundary: 'terminal', cache: 'settled', alignment: 'Start' },
+    { boundary: 'terminal', cache: 'pending', alignment: 'End' },
+    { boundary: 'unknown', cache: 'settled', alignment: 'End' },
+  ])('aligns a rootless tail with $boundary boundary and $cache cache', async (testCase) => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const latest = makeEvent('$latest', {
+      ts: 2,
+      threadRootId: '$root',
+      relation: { rel_type: 'm.thread', event_id: '$root' },
+    });
+    const thread = makeThread('$root', undefined, [latest]);
+    thread.initialEventsFetched = testCase.boundary === 'terminal';
+    const room = makeRoom({ threads: [thread] });
+    threadRenderStateMock.threadEvents = [latest];
+    let releaseCache: ((page: CachedThreadEventPage) => void) | undefined;
+    if (testCase.cache === 'pending') {
+      vi.mocked(readCachedThreadSnapshot).mockReturnValue(
+        new Promise((resolve) => {
+          releaseCache = resolve;
+        })
+      );
+    }
+    let renderer: ReturnType<typeof create> | undefined;
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        renderer = create(React.createElement(Harness, { room, threadId: '$root' }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
+      expect(readCachedThreadSnapshot).toHaveBeenCalled();
+      const rows = renderer!.root.findByProps({ 'data-timeline-rows': '' });
+      expect(rows.props.style.visibility).toBeUndefined();
+      const alignment = () => findTimelineContentBox(renderer!)!.props.justifyContent;
+      expect(alignment()).toBe(testCase.alignment);
+      if (releaseCache) {
+        await act(async () => {
+          releaseCache?.({ events: [], hasMoreBefore: false });
+          await flushAsyncWork();
+        });
+        expect(alignment()).toBe('End');
+      }
     } finally {
       act(() => renderer?.unmount());
       vi.useRealTimers();
