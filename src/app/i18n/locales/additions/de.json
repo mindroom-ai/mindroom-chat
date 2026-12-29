@@ -222,6 +222,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Dieses Paket wurde an anderer Stelle geändert. Wähle „Zurücksetzen“, um die neueste Version zu sehen und deine Änderungen zu verwerfen.",
+      "staleForm": "Dieses Paket wurde an anderer Stelle geändert. Wähle „Abbrechen“, um das Formular zu schließen, ohne ausstehende Paketänderungen zu verlieren.",
       "uploadFailed": "Die Bilder konnten nicht hochgeladen werden. Versuche es erneut.",
       "noImages": "Noch keine Bilder."
     },

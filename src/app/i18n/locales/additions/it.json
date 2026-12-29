@@ -227,6 +227,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Questo pacchetto è stato modificato altrove. Seleziona «Reimposta» per vedere la versione più recente e scartare le modifiche.",
+      "staleForm": "Questo pacchetto è stato modificato altrove. Seleziona «Annulla» nell’editor per conservare le modifiche in sospeso al pacchetto.",
       "uploadFailed": "Impossibile caricare le immagini. Riprova.",
       "noImages": "Ancora nessuna immagine."
     },

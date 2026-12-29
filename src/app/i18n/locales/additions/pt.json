@@ -227,6 +227,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Este pacote foi alterado em outro lugar. Selecione «Repor» para ver a versão mais recente e descartar suas alterações.",
+      "staleForm": "Este pacote foi alterado noutro local. Selecione «Cancelar» no editor para manter as alterações pendentes do pacote.",
       "uploadFailed": "Não foi possível carregar as imagens. Tente novamente.",
       "noImages": "Ainda não há imagens."
     },

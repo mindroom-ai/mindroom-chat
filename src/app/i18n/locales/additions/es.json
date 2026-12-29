@@ -227,6 +227,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Este paquete cambió en otro lugar. Selecciona «Restablecer» para ver la versión más reciente y descartar tus cambios.",
+      "staleForm": "Este paquete cambió en otro lugar. Selecciona «Cancelar» en el editor para conservar los cambios pendientes del paquete.",
       "uploadFailed": "No se pudieron subir las imágenes. Inténtalo de nuevo.",
       "noImages": "Aún no hay imágenes."
     },

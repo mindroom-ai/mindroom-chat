@@ -227,6 +227,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Ce pack a été modifié ailleurs. Sélectionnez « Réinitialiser » pour voir la dernière version et abandonner vos modifications.",
+      "staleForm": "Ce pack a été modifié ailleurs. Sélectionnez « Annuler » dans l’éditeur pour conserver les modifications en attente du pack.",
       "uploadFailed": "Impossible d’envoyer les images. Réessayez.",
       "noImages": "Aucune image pour le moment."
     },

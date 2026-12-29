@@ -222,6 +222,7 @@
     },
     "imagePackContent": {
       "staleDraft": "This pack changed elsewhere. Select Reset to see the latest version and discard your edits.",
+      "staleForm": "This pack changed elsewhere. Select Cancel in the editor to keep your pending pack changes.",
       "uploadFailed": "Couldn't upload the images. Try again.",
       "noImages": "No images yet."
     },

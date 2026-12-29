@@ -287,6 +287,66 @@ it('keeps applied metadata before sync and accepts a draft across its echo', asy
   expectWrite({ ...echo, images: { cat: { ...cat, body: 'Second edit' } } });
 });
 
+it.each([
+  ['room', false],
+  ['personal', false],
+  ['room', true],
+  ['personal', true],
+] as const)(
+  'keeps a fresh %s upload apart from its open name form (Save=%s)',
+  async (kind, save) => {
+    const { client, sync, send, set, expectWrite } = openPack(kind, base);
+    click('Edit');
+    const remote = { ...added, pack: { ...base.pack, attribution: 'Synced credit' } };
+    act(() => sync(remote));
+    const finish = await beginUpload(client);
+    await finish();
+    if (save) {
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } });
+      click('Save');
+      expect(screen.queryByRole('alert')?.textContent ?? '').toMatch(/Cancel.*pending pack/);
+      expect(screen.queryByLabelText('Name')?.getAttribute('value')).toBe('Draft name');
+    }
+    await apply();
+    expect(send).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+    click('Cancel');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await apply();
+    expect(send.mock.calls.length + set.mock.calls.length).toBe(1);
+    expectWrite({ ...remote, images: { cat, dog, bird } });
+    expect(client.uploadContent).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('saves form fields into an upload draft from the same base', async () => {
+  const { client, expectWrite } = openPack('personal', base);
+  click('Edit');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } });
+  const finish = await beginUpload(client);
+  await finish();
+  click('Save');
+  await apply();
+  expectWrite({ pack: { display_name: 'Draft name' }, images: { cat, bird } });
+});
+
+it('keeps an open row after remote deletion and a fresh upload', async () => {
+  const { client, sync, expectWrite } = openPack('room', base);
+  click('Edit :cat:');
+  fireEvent.change(screen.getByLabelText('Body:'), { target: { value: 'Draft label' } });
+  const remote = { ...base, images: { dog } };
+  act(() => sync(remote));
+  const finish = await beginUpload(client);
+  await finish();
+  click('Save');
+  expect(screen.queryByRole('alert')?.textContent ?? '').toMatch(/changed elsewhere/);
+  expect(screen.queryByLabelText('Body:')?.getAttribute('value')).toBe('Draft label');
+  click('Cancel');
+  expect(screen.queryByRole('alert')).toBeNull();
+  await apply();
+  expectWrite({ ...remote, images: { dog, bird } });
+});
+
 it.each(['personal', 'room'])('adds uploads to the latest live %s pack', async (kind) => {
   const { client, sync, expectWrite } = openPack(kind, base);
   const finish = await beginUpload(client);

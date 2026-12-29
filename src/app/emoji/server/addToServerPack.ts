@@ -2,6 +2,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
 import { ErrorCode } from '../../matrix/cs-errorcode';
 import { getRoomStatePermissions, getStateEvent } from '../../matrix/room';
+import { isDeletedPack } from '../custom/ImagePack';
 import { PackContent, PackImage, PackMeta } from '../custom/types';
 import {
   addEmoticonToPackContent,
@@ -35,7 +36,7 @@ const fetchPackContent = async (
 
 /** Whether pack content as the server holds it is a live pack; a deleted pack has empty content. */
 const isLivePack = (content: PackContent | undefined): boolean =>
-  content?.pack !== undefined || content?.images !== undefined;
+  content != null && !isDeletedPack(content);
 
 /** Whether pack content as the server holds it has an image under the shortcode. */
 const hasImage = (content: PackContent | undefined, shortcode: string): boolean =>

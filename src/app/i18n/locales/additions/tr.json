@@ -222,6 +222,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Bu paket başka bir yerde değiştirildi. En son sürümü görmek ve düzenlemelerinizi atmak için Sıfırla’yı seçin.",
+      "staleForm": "Bu paket başka bir yerde değiştirildi. Bekleyen paket değişikliklerini korumak için düzenleyicide İptal’i seçin.",
       "uploadFailed": "Görseller yüklenemedi. Tekrar deneyin.",
       "noImages": "Henüz görsel yok."
     },

@@ -222,6 +222,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Dit pakket is elders gewijzigd. Kies ‘Opnieuw instellen’ om de nieuwste versie te zien en je wijzigingen te verwerpen.",
+      "staleForm": "Dit pakket is elders gewijzigd. Kies Annuleren in het bewerkingsformulier om de openstaande pakketwijzigingen te behouden.",
       "uploadFailed": "De afbeeldingen konden niet worden geüpload. Probeer het opnieuw.",
       "noImages": "Nog geen afbeeldingen."
     },

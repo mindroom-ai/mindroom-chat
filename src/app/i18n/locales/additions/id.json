@@ -217,6 +217,7 @@
     },
     "imagePackContent": {
       "staleDraft": "Paket ini diubah di tempat lain. Pilih Reset untuk melihat versi terbaru dan membuang perubahan Anda.",
+      "staleForm": "Paket ini diubah di tempat lain. Pilih Batal di editor untuk mempertahankan perubahan paket yang tertunda.",
       "uploadFailed": "Gambar tidak dapat diunggah. Coba lagi.",
       "noImages": "Belum ada gambar."
     },
