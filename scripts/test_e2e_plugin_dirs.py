@@ -260,6 +260,34 @@ class SuiteTests(PluginDirTestCase):
             self.runs(E2E_PLUGIN_DIRS=f"{plugin}:\n{other}"),
         )
 
+    @unittest.skipUnless(shutil.which("flock") and Path("/dev/full").is_char_device(), "needs flock and /dev/full")
+    def test_resume_preserves_completed_results_on_manifest_write_failure(self) -> None:
+        self.runs("e2e/a.spec.ts")
+        run, = self.snapshots.glob("suite-*")
+        manifest, report = run / "manifest.tsv", run / "json/a.spec.ts.json"
+        report.write_bytes(report.read_bytes() + b"\n")  # A retry would overwrite these bytes.
+        original_manifest_inode = manifest.stat().st_ino
+        before = manifest.read_bytes(), report.read_bytes()
+        self.log.unlink()
+        # Only the classifier sees /dev/full; the suite still writes to a regular temporary file.
+        node = self.tmp / "bin/node"
+        node.write_text(f'''#!/bin/sh
+if [ "$2" = --completed-manifest ]; then
+    exec "{shutil.which('node')}" "$@" >/dev/full
+fi
+exec "{shutil.which('node')}" "$@"
+''')
+        node.chmod(0o755)
+        result = subprocess.run(
+            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run)],
+            env={**self.env, "SLOT_LOG": str(self.log)}, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual((manifest.read_bytes(), report.read_bytes()), before, result.stderr)
+        self.assertEqual(manifest.stat().st_ino, original_manifest_inode)
+        self.assertFalse(self.log.exists(), result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ENOSPC", result.stderr)
+
     def test_without_plugin_directories_the_specs_are_given_as_named(self) -> None:
         runs = self.runs("e2e/a.spec.ts", "./e2e/a.spec.ts")
         self.assertEqual(runs, [("./e2e/a.spec.ts", True), ("e2e/a.spec.ts", True)])

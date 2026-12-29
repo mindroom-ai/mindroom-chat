@@ -186,8 +186,10 @@ const readReport = (reportPath, findRow) => {
 
 const args = process.argv.slice(2);
 const completedOnly = args[0] === '--completed-manifest';
-// One write, so a reader that stops early (`| head`) ends the process without an EPIPE trace.
-process.stdout.on('error', () => process.exit(0));
+// A display reader may stop early (`| head`), but resume needs the whole manifest.
+process.stdout.on('error', (error) => {
+  if (completedOnly || !('code' in error && error.code === 'EPIPE')) throw error;
+});
 if (args[0] === '--manifest' || completedOnly) {
   const manifest = readFileSync(args[1], 'utf8').split('\n').filter(Boolean);
   const completed = manifest.filter((line) => {
