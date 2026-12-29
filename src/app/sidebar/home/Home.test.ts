@@ -65,6 +65,7 @@ const {
       directRooms: [] as Array<{ roomId: string }>,
       homeAgents: [] as Array<Record<string, unknown>>,
       createSpaceOffered: true,
+      directTabShown: false,
       selectedRoomId: undefined as string | undefined,
       routeKey: 'home',
     },
@@ -544,6 +545,7 @@ vi.mock('./homeAgents', () => ({
 }));
 vi.mock('../../settings/railButtons', () => ({
   useOfferedRailButtons: () => ({ createSpace: homeState.createSpaceOffered }),
+  useRailButtons: () => ({ direct: homeState.directTabShown }),
 }));
 vi.mock('../useRoomListShortcuts', () => ({
   useRoomListShortcuts: (roomIds: readonly string[]) => {
@@ -770,6 +772,7 @@ describe('Home', () => {
     homeState.directRooms = [];
     homeState.homeAgents = [];
     homeState.createSpaceOffered = true;
+    homeState.directTabShown = false;
     homeState.selectedRoomId = undefined;
     homeState.routeKey = 'home';
     vi.unstubAllGlobals();
@@ -970,7 +973,7 @@ describe('Home', () => {
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
     expect(findAllThreadsLinks(renderer)).toHaveLength(1);
-    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(0);
+    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(1);
     expectEmptyRoomActionsWork(renderer);
     const [createSpace] = homeActions(renderer, 'create-space');
     expect(textOf(createSpace!).trim()).toBe('Create Space');
@@ -1120,7 +1123,7 @@ describe('Home', () => {
     openHomeOptions(renderer);
     expect(
       renderer.root.findByProps({
-        'data-mark-read-rooms': '!sketches:example.org,!planning:example.org',
+        'data-mark-read-rooms': '!planning:example.org,!sketches:example.org',
       })
     ).toBeDefined();
 
@@ -1309,6 +1312,12 @@ describe('Home', () => {
 
     const homeMenu = openHomeOptions(renderer);
     expect(homeMenu.findAll(isSortRoomsTrigger)).toHaveLength(0);
+    const actions = homeMenu.findAll(
+      (node) =>
+        typeof node.type === 'string' &&
+        ('data-mark-read-rooms' in node.props || activitySwitch(node))
+    );
+    expect(actions[0]?.props['data-mark-read-rooms']).toBe('!room:example.org,!beta:example.org');
     act(() => {
       homeMenu.find(activitySwitch).props.onClick();
     });
@@ -1457,6 +1466,16 @@ describe('Home', () => {
     act(() => empty.unmount());
   });
 
+  it('leaves visible Direct conversations out of the Home read scope', () => {
+    homeState.directTabShown = true;
+    homeState.directRooms = [makeDm('!dm-maya:example.org', '@maya:example.org')];
+    const { renderer } = renderHome(['!room:example.org']);
+    expect(
+      openHomeOptions(renderer).findByProps({ 'data-mark-read-rooms': '!room:example.org' })
+    ).toBeDefined();
+    act(() => renderer.unmount());
+  });
+
   it('keeps people in their own Home tabs, scopes shortcuts, and marks all Home rooms read', () => {
     homeState.directRooms = [
       makeDm('!dm-maya:example.org', '@maya:example.org', 2, 5000),
@@ -1486,7 +1505,7 @@ describe('Home', () => {
     expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(0);
     expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
     selectTab(renderer, 'dms');
-    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(0);
+    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(1);
     act(() => focusTrapState.options?.onDeactivate?.());
     const dmSection = renderer.root.findByProps({ 'data-testid': 'home-direct-section' });
     expect(
@@ -1546,7 +1565,7 @@ describe('Home', () => {
     ).toHaveLength(1);
 
     expect(shortcutCalls.at(-1)).toEqual(['!dm-dev:example.org']);
-    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(0);
+    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(1);
     expect(
       renderer.root.findByProps({
         'data-mark-read-rooms':

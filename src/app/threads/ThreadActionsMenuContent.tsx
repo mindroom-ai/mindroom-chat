@@ -1,3 +1,4 @@
+import { IconLayoutSidebar } from '@tabler/icons-react';
 import { Fragment, type CSSProperties, type ReactNode, type Ref } from 'react';
 import classNames from 'classnames';
 import { Icons, toRem, type IconSrc } from 'folds';
@@ -6,6 +7,9 @@ import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../ui/MenuEntry';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import * as css from './ThreadActionsMenu.css';
+import { anchoredMenuWidth } from '../ui/ScrollableMenu.css';
+
+const SidebarIcon: IconSrc = () => <IconLayoutSidebar size="100%" stroke={1.8} />;
 
 export type ThreadActionMenuItem = {
   action: string;
@@ -30,8 +34,8 @@ export type ThreadSidebarPinAction = { pinned: boolean; onToggle: () => void };
 // The original menu is at least 220px wide. A narrow screen at a large Page Zoom (320px at 150%)
 // keeps a 0.5rem margin on each side instead.
 const threadActionsMenuStyle: CSSProperties = {
-  minWidth: `min(${toRem(220)}, calc(100vw - 1rem))`,
-  maxWidth: 'calc(100vw - 1rem)',
+  minWidth: `min(${toRem(220)}, ${anchoredMenuWidth})`,
+  maxWidth: anchoredMenuWidth,
 };
 
 export type ThreadActionMenuGroupsOptions = {
@@ -128,7 +132,7 @@ export function buildThreadActionMenuGroups({
     triageItems.push({
       action: 'pin',
       mutates: true,
-      label: pinned ? t('threadNav.unpin') : t('threadNav.pin'),
+      label: t(pinned ? 'threadActions.unpinInRoom' : 'threadActions.pinInRoom'),
       icon: Icons.Pin,
       onSelect: onPin ?? noop,
     });
@@ -137,11 +141,9 @@ export function buildThreadActionMenuGroups({
     triageItems.push({
       action: 'sidebarPin',
       label: t(
-        sidebarPin.pinned
-          ? 'featureUi.lobby.hierarchyItemMenu.unpinFromSidebar'
-          : 'featureUi.lobby.hierarchyItemMenu.pinToSidebar'
+        sidebarPin.pinned ? 'threadActions.unpinFromMySidebar' : 'threadActions.pinToMySidebar'
       ),
-      icon: Icons.Pin,
+      icon: SidebarIcon,
       onSelect: sidebarPin.onToggle,
     });
   }
@@ -263,6 +265,7 @@ export function ThreadActionsMenuContent({
                     key={item.action}
                     label={item.label}
                     checked={item.checked}
+                    icon={item.icon}
                     data-thread-action={item.action}
                     onToggle={() => item.onSelect()}
                   />

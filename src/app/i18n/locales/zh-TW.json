@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "另一個附件傳送仍在進行中或需要注意。等待，或重試或刪除失敗的附件，然後再次傳送此訊息。"
   },
   "threadActions": {
+    "pinInRoom": "釘選到聊天室",
+    "unpinInRoom": "取消在聊天室釘選",
+    "pinToMySidebar": "釘選到我的側邊欄",
+    "unpinFromMySidebar": "取消在我的側邊欄釘選",
     "more": "討論串選項",
     "open": "開啟討論串",
     "tags": "編輯標籤",

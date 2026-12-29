@@ -15,6 +15,8 @@ import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { eventBelongsToThread } from './threadUtils';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { isThreadEventRemoved } from './threadRevision';
 
 export { parseThreadForkRef, type ThreadForkRef } from '../../matrix/protocol/threadFork';
 
@@ -118,12 +120,24 @@ export const forkTargetFor = (
 export const latestForkPoint = (room: Room, threadId: string): ThreadForkRef | undefined => {
   const thread = room.getThread(threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId);
-  const events = [...(root ? [root] : []), ...(thread ? getThreadTimelineEvents(thread) : [])];
+  if (
+    root?.getId() !== threadId ||
+    !forkTargetFor(root, room.roomId) ||
+    (root.threadRootId && root.threadRootId !== threadId)
+  )
+    return undefined;
+  const summary = getThreadSummaryReply(thread);
+  const events = [
+    root,
+    ...(summary ? [summary] : []),
+    ...(thread ? getThreadTimelineEvents(thread) : []),
+  ];
   events.sort((a, b) => compareThreadRenderOrder(a, b, threadId));
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     const ref = isThreadSummaryEvent(event) ? undefined : forkTargetFor(event, room.roomId);
-    if (ref?.threadId === threadId) return ref;
+    if (ref?.threadId === threadId && !ref.roomId && !isThreadEventRemoved(room, ref.eventId))
+      return ref;
   }
   return undefined;
 };

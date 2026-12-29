@@ -55,7 +55,7 @@ export const findPlacedEvent = (room: Room, id: string): MatrixEvent | undefined
 
 /** A room's current state event of `eventType` (and `stateKey`), if the client has it. */
 export const getStateEvent = (room: Room, type: string, stateKey = ''): MatrixEvent | undefined => {
-  const state = room.getLiveTimeline?.()?.getState?.(EventTimeline.FORWARDS);
+  const state = room.getLiveTimeline?.()?.getState?.(EventTimeline.FORWARDS) ?? room.currentState;
   return state?.getStateEvents?.(type, stateKey) ?? undefined;
 };
 

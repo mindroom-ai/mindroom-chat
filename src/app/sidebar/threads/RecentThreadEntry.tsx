@@ -13,6 +13,10 @@ import { useRecentThreadViewModel } from '../../event-store/threads/recentThread
 import { useRoomViewMode } from '../../navigation/useRoomViewMode';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
 import * as css from './threadNav.css';
+import classNames from 'classnames';
+import { rowControlsShift } from '../../ui/nav/NavItem.css';
+import { useThreadRowMenu } from './ThreadRowMenu';
+import './threadNavReveal.css';
 
 type RecentThreadEntryProps = {
   room: Room;
@@ -54,22 +58,28 @@ export const RecentThreadEntry = memo(
       );
     }, [room.roomId, summaryText, viewModel.id.threadRootId, viewModel.persistableSummaryText]);
 
+    const open = () => {
+      if (viewMode === 'classic') navigateRoom(room.roomId, viewModel.id.threadRootId);
+      else navigateRoomThreadDirect(room.roomId, viewModel.id.threadRootId);
+    };
+    const { rowMenu, more, menu } = useThreadRowMenu({
+      room,
+      rootId: viewModel.id.threadRootId,
+      summaryText: viewModel.summaryText,
+      onOpenThread: open,
+    });
+
     return (
       <NavItem
-        className={css.RecentlyOpenedEntry}
+        className={classNames(css.RecentlyOpenedEntry, css.Entry)}
         data-scroll-anchor={`${room.roomId}|${threadId}`}
         variant="Background"
         radii="400"
       >
         <NavButton
           type="button"
-          onClick={() => {
-            if (viewMode === 'classic') {
-              navigateRoom(room.roomId, viewModel.id.threadRootId);
-              return;
-            }
-            navigateRoomThreadDirect(room.roomId, viewModel.id.threadRootId);
-          }}
+          {...rowMenu}
+          onClick={open}
           title={`${viewModel.roomName}: ${viewModel.summaryText}`}
           aria-label={ariaLabel}
         >
@@ -96,6 +106,14 @@ export const RecentThreadEntry = memo(
             </Box>
           </NavItemContent>
         </NavButton>
+        <Box
+          as="span"
+          alignItems="Center"
+          className={classNames(css.EntryActions, rowControlsShift)}
+        >
+          {more}
+        </Box>
+        {menu}
       </NavItem>
     );
   }

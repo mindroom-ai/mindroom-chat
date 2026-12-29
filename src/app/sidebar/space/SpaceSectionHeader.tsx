@@ -21,6 +21,7 @@ import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { useLongPress } from '../../lib/hooks/useLongPress';
+import { isComposingKey } from '../../lib/keyboard';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { useFocusSpace } from '../../navigation/useFocusSpace';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
@@ -283,9 +284,14 @@ export function SpaceSectionHeader({
     });
   }, [contextKind]);
 
-  const longPress = useLongPress(openAtHeader, () => hasActions);
+  const isHeadingTarget = ({ target, currentTarget }: React.SyntheticEvent<HTMLElement>) =>
+    target instanceof Element &&
+    currentTarget.contains(target) &&
+    (!target.closest('button') || headingButtonRef.current?.contains(target) === true);
+  const longPress = useLongPress(openAtHeader, (event) => hasActions && isHeadingTarget(event));
 
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    if (!isHeadingTarget(event)) return;
     event.preventDefault();
     if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') {
       openAtHeader();
@@ -324,6 +330,19 @@ export function SpaceSectionHeader({
         data-menu-open={menu ? 'true' : undefined}
         {...longPress}
         onContextMenu={hasActions ? handleContextMenu : undefined}
+        onKeyDown={(event) => {
+          if (
+            !hasActions ||
+            !isHeadingTarget(event) ||
+            event.defaultPrevented ||
+            isComposingKey(event) ||
+            (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          openAtHeader();
+        }}
       >
         <SectionHeaderButton
           buttonRef={headingButtonRef}

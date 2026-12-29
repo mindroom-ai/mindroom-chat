@@ -44,7 +44,10 @@ vi.mock('../event-store/threads/useThreadPinning', () => ({
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getSafeUserId: () => '@me:test' }),
 }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
+  usePowerLevels: () => ({}),
+}));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
 vi.mock('focus-trap-react', async (original) => {

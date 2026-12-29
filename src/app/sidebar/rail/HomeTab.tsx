@@ -1,13 +1,7 @@
-import { useMemo } from 'react';
 import { Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useHomeIndexSelected, useHomeSelected } from '../../routes/useHomeSelected';
-import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
-import { useHomeRooms } from '../../matrix/state/useHomeRooms';
-import { useRailButtons } from '../../settings/railButtons';
-import { MenuGroup } from '../../ui/MenuEntry';
-import { useDirectRoomIds } from '../direct/useDirectRooms';
-import { HiddenRailPages } from '../home/HiddenRailPages';
+import { HomeMenu, useHomeMenuRoomIds } from '../home/HomeMenu';
 import { SectionTab } from './SectionTab';
 
 type HomeTabProps = {
@@ -27,13 +21,7 @@ export function HomeTab({ onSelect }: HomeTabProps) {
   const { t } = useTranslation();
   const selected = useHomeSelected();
   const atRoot = useHomeIndexSelected();
-  const { direct: directTabShown } = useRailButtons();
-  const homeRoomIds = useHomeRooms();
-  const directRoomIds = useDirectRoomIds();
-  const roomIds = useMemo(
-    () => (directTabShown ? homeRoomIds : [...homeRoomIds, ...directRoomIds]),
-    [directTabShown, homeRoomIds, directRoomIds]
-  );
+  const roomIds = useHomeMenuRoomIds();
   return (
     <SectionTab
       section="home"
@@ -43,12 +31,7 @@ export function HomeTab({ onSelect }: HomeTabProps) {
       icon={Icons.Home}
       rooms={roomIds}
       menu={(close) => (
-        <>
-          <MenuGroup>
-            <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />
-          </MenuGroup>
-          <HiddenRailPages onClose={close} onOpenSection={() => onSelect?.(false)} />
-        </>
+        <HomeMenu roomIds={roomIds} onClose={close} onOpenSection={() => onSelect?.(false)} />
       )}
       onSelect={onSelect}
     />

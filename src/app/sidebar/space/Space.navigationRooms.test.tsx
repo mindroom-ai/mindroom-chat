@@ -234,15 +234,18 @@ vi.mock('../../ui/nav/NavOptionsMenu', () => ({
     label,
     buttonClassName,
     children,
+    wrapButton = (node) => node,
   }: {
     label: string;
     buttonClassName?: string;
     children: (close: () => void) => React.ReactNode;
-  }) => (
-    <div data-nav-options={label} aria-label={label} className={buttonClassName}>
-      {children(() => undefined)}
-    </div>
-  ),
+    wrapButton?: (node: React.ReactNode) => React.ReactNode;
+  }) =>
+    wrapButton(
+      <div data-nav-options={label} aria-label={label} className={buttonClassName}>
+        {children(() => undefined)}
+      </div>
+    ),
 }));
 vi.mock('../../ui/MenuEntry', async (original) => ({
   ...(await original<typeof import('../../ui/MenuEntry')>()),
@@ -1555,9 +1558,12 @@ describe('Space navigation', () => {
 
     // Right-clicking Design Team header opens its sub-space options menu.
     const preventDefault = vi.fn();
+    const target = document.createElement('div');
     act(() => {
       headers[1]!.props.onContextMenu({
         preventDefault,
+        target,
+        currentTarget: target,
         clientX: 40,
         clientY: 80,
         nativeEvent: { pointerType: 'mouse' },
@@ -1616,6 +1622,8 @@ describe('Space navigation', () => {
     act(() => {
       editableHeaders[0]!.props.onContextMenu({
         preventDefault: preventRoot,
+        target,
+        currentTarget: target,
         clientX: 20,
         clientY: 30,
         nativeEvent: { pointerType: 'mouse' },

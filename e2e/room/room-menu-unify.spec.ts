@@ -389,10 +389,18 @@ const checkSame = (room: Case, { seen, problems }: Read, tag: string) => {
   );
   expect(seen['row-button'], `${where}: row menu entries`).toEqual(expected);
   const { header } = seen;
-  const extra = header.slice(0, Math.max(0, header.length - expected.length));
-  expect(header.slice(extra.length), `${where}: header menu ends with the shared entries`).toEqual(
-    expected
+  const exit = expected.findIndex(
+    ({ name }) =>
+      name.startsWith('Remove from ') || name === 'Archive Room' || name === 'Leave Room'
   );
+  const beforeExit = expected.slice(0, exit);
+  const atExit = expected.slice(exit);
+  const extra = header.slice(beforeExit.length, header.length - atExit.length);
+  expect(
+    header.slice(0, beforeExit.length),
+    `${where}: header starts with the shared reading, room and preferences entries`
+  ).toEqual(beforeExit);
+  expect(header.slice(-atExit.length), `${where}: exit stays at the bottom`).toEqual(atExit);
   const unknown = extra.filter(({ name }) => !IN_ROOM.some((pattern) => pattern.test(name)));
   expect(unknown, `${where}: header-only entries depend on the open room`).toEqual([]);
   expect(

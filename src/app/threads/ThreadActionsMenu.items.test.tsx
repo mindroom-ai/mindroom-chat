@@ -50,10 +50,15 @@ const state = vi.hoisted(() => ({
   resolved: false,
   canEdit: true,
   canPin: true,
+  canSend: true,
   snoozedUntilTs: undefined as number | undefined,
   pinned: [] as string[],
   members: [] as { userId: string; membership: string }[],
   threadMode: undefined as 'room' | 'thread' | 'mixed' | undefined,
+}));
+vi.mock('../matrix/room', async (original) => ({
+  ...(await original<typeof import('../matrix/room')>()),
+  canSendMessageInRoom: () => state.canSend,
 }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => state.threadMode }));
 vi.mock('./tags/useThreadTags', () => ({
@@ -108,6 +113,7 @@ const rootEvent = new MatrixEvent({
 const room = {
   roomId: '!room:test',
   myUserId: '@me:test',
+  getMyMembership: () => 'join',
   getThread: () => undefined,
   findEventById: () => rootEvent,
 } as unknown as Room;
@@ -120,6 +126,7 @@ beforeEach(() => {
   state.resolved = false;
   state.canEdit = true;
   state.canPin = true;
+  state.canSend = true;
   state.snoozedUntilTs = undefined;
   state.pinned = [];
   mutations.snooze.mockReset();
@@ -204,7 +211,7 @@ describe('ThreadActionsMenu rows', () => {
     expect(rows(items)).toEqual([
       { action: 'resolve', label: 'Resolve', icon: glyph(Icons.CheckTwice) },
       { action: 'snooze', label: 'Snooze', icon: glyph(Icons.Clock) },
-      { action: 'pin', label: 'Pin thread', icon: glyph(Icons.Pin) },
+      { action: 'pin', label: 'Pin in room', icon: glyph(Icons.Pin) },
       { action: 'ignore', label: 'Not for me', icon: glyph(Icons.EyeBlind) },
       { action: 'tags', label: 'Edit tags', icon: glyph(Icons.Bookmark) },
       { action: 'editSummary', label: 'Edit summary', icon: glyph(Icons.Pencil) },
@@ -277,6 +284,8 @@ describe('ThreadActionsMenu rows', () => {
       'tags',
       'editSummary',
       'regenerate',
+      'fork',
+      'forkToRoom',
       'copy',
     ]);
     expect(items[0]?.icon).toBe(glyph(Icons.Thread));
@@ -295,7 +304,7 @@ describe('ThreadActionsMenu rows', () => {
 
     expect(rowOf(items, 'pin')).toBeUndefined();
     const personalPin = rowOf(items, 'sidebarPin');
-    expect(personalPin?.textContent).toBe('Unpin from Sidebar');
+    expect(personalPin?.textContent).toBe('Unpin from my sidebar');
     act(() => personalPin?.click());
     expect(onToggle).toHaveBeenCalledOnce();
   });
@@ -384,10 +393,21 @@ describe('ThreadActionsMenu rows', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('offers Fork thread only for the open thread, not on its card', () => {
-    const items = renderMenu({ onOpenThread: () => undefined });
+  it('forks a list card in its own room, but does not offer a same-room fork there without write access', () => {
+    startFork.mockClear();
+    const foreignRoom = {
+      ...room,
+      roomId: '!foreign:test',
+      findEventById: () => new MatrixEvent({ ...rootEvent.event, room_id: '!foreign:test' }),
+    } as unknown as Room;
+    const items = renderMenu({ room: foreignRoom, onOpenThread: vi.fn() });
+    act(() => rowOf(items, 'fork')?.click());
+    expect(startFork).toHaveBeenCalledWith({ threadId: '$root', eventId: '$root' });
 
-    expect(rowOf(items, 'fork')).toBeUndefined();
+    state.canSend = false;
+    const readOnly = renderMenu({ room: foreignRoom, onOpenThread: vi.fn() });
+    expect(rowOf(readOnly, 'fork')).toBeUndefined();
+    expect(rowOf(readOnly, 'forkToRoom')).toBeDefined();
   });
 
   it('offers no Fork thread in a room whose agents answer in the room, where a fork stays empty', () => {
@@ -445,8 +465,8 @@ describe('ThreadActionsMenu rows', () => {
     const menu = host.querySelector<HTMLElement>('[role="menu"]');
 
     // Narrower only on a screen without the room for it and a margin.
-    expect(menu?.style.minWidth).toBe('min(13.75rem, -1rem + 100vw)');
-    expect(menu?.style.maxWidth).toBe('calc(-1rem + 100vw)');
+    expect(menu?.style.minWidth).toContain('13.75rem');
+    expect(menu?.style.maxWidth).toContain('safe-area-inset-right');
     expect(menu?.style.borderRadius).toBe('');
     expect(menu?.classList.contains(menuSurface)).toBe(true);
   });
@@ -468,7 +488,7 @@ describe("ThreadActionsMenu's sections", () => {
     ]);
   });
 
-  it('groups card-menu open and triage unlabelled, labels Share without fork, and omits empty View', () => {
+  it('groups card-menu open and triage unlabelled, includes fork from the list, and omits empty View', () => {
     renderMenu({ onOpenThread: () => undefined }, { offers: () => true, open: vi.fn() });
 
     expect(menuLayout()).toEqual([
@@ -478,7 +498,7 @@ describe("ThreadActionsMenu's sections", () => {
       'line',
       ['Details', 'tags', 'editSummary', 'regenerate'],
       'line',
-      ['Share', 'copy'],
+      ['Fork & Share', 'fork', 'forkToRoom', 'copy'],
     ]);
   });
 

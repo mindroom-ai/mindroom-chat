@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "Er wordt nog een bijlage verzonden of deze heeft aandacht nodig. Wacht even of probeer mislukte bijlagen opnieuw of verwijder ze en verzend dit bericht daarna opnieuw."
   },
   "threadActions": {
+    "pinInRoom": "Vastmaken in de kamer",
+    "unpinInRoom": "Losmaken uit de kamer",
+    "pinToMySidebar": "Vastmaken in mijn zijbalk",
+    "unpinFromMySidebar": "Losmaken uit mijn zijbalk",
     "more": "Threadopties",
     "open": "Thread openen",
     "tags": "Tags bewerken",

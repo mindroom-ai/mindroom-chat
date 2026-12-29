@@ -333,6 +333,10 @@
     "voiceBundleBlocked": "Todavía se está enviando otro archivo adjunto o requiere atención. Espera o reintenta o elimina los archivos adjuntos fallidos antes de volver a enviar este mensaje."
   },
   "threadActions": {
+    "pinInRoom": "Fijar en la sala",
+    "unpinInRoom": "Desfijar de la sala",
+    "pinToMySidebar": "Fijar en mi barra lateral",
+    "unpinFromMySidebar": "Desfijar de mi barra lateral",
     "more": "Opciones del hilo",
     "open": "Abrir hilo",
     "tags": "Editar etiquetas",

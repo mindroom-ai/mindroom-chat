@@ -27,7 +27,10 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (original) => ({
+  ...(await original<typeof import('folds')>()),
+  Icons: { HorizontalDots: 'HorizontalDots' },
+  Icon: () => null,
   Box: ({
     children,
     direction,
@@ -74,7 +77,7 @@ vi.mock('folds', () => ({
 
 vi.mock('../../ui/nav/NavItem', () => ({
   NavButton: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
-    React.createElement('button', props, children),
+    React.createElement('button', { ...props, 'data-recent-nav': true }, children),
   NavItem: ({
     children,
     className,
@@ -138,6 +141,8 @@ vi.mock('../../event-store/threads/recentThreadViewModel', () => ({
 
 vi.mock('./threadNav.css', () => ({
   RecentlyOpenedEntry: 'RecentlyOpenedEntry',
+  Entry: 'Entry',
+  EntryActions: 'EntryActions',
 }));
 
 import { RecentThreadEntry } from './RecentThreadEntry';
@@ -168,7 +173,7 @@ describe('RecentThreadEntry', () => {
       );
     });
 
-    const button = renderer!.root.findByType('button');
+    const button = renderer!.root.findByProps({ 'data-recent-nav': true });
 
     act(() => {
       button.props.onClick();
@@ -207,7 +212,7 @@ describe('RecentThreadEntry', () => {
     });
 
     act(() => {
-      renderer!.root.findByType('button').props.onClick();
+      renderer!.root.findByProps({ 'data-recent-nav': true }).props.onClick();
     });
 
     expect(navigateRoomMock).toHaveBeenCalledWith('!room:example.org', '$resolved');
@@ -253,7 +258,7 @@ describe('RecentThreadEntry', () => {
     const title = textNodes.find((node) => node.children.join('') === '🧵 Thread summary')!;
     const roomName = textNodes.find((node) => node.children.join('') === 'Room Name')!;
     const timestamp = textNodes.find((node) => node.children.join('') === '1m ago')!;
-    const button = renderer!.root.findByType('button');
+    const button = renderer!.root.findByProps({ 'data-recent-nav': true });
     const navItem = renderer!.root.findByType('div');
 
     expect
@@ -276,7 +281,7 @@ describe('RecentThreadEntry', () => {
       'data-size': 'T200',
       'data-truncate': false,
     });
-    expect.soft(navItem.props.className).toBe('RecentlyOpenedEntry');
+    expect.soft(navItem.props.className.split(' ')).toContain('RecentlyOpenedEntry');
     expect(renderer!.root.findAllByType('span').map((node) => node.children.join(''))).toEqual(
       expect.arrayContaining(['🧵 Thread summary', 'Room Name', '1m ago'])
     );
@@ -296,7 +301,7 @@ describe('RecentThreadEntry', () => {
       );
     });
 
-    const button = renderer!.root.findByType('button');
+    const button = renderer!.root.findByProps({ 'data-recent-nav': true });
 
     expect(button.props['aria-label']).toBe(
       'Open thread: Thread summary. Room Name. Opened 1m ago'

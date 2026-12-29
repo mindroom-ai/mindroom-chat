@@ -20,7 +20,7 @@ import type { ThreadFilterState } from '../../event-store/threads/roomThreadOver
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
-import { useLongPress } from '../../lib/hooks/useLongPress';
+import { useObjectMenuTrigger } from '../../ui/useObjectMenuTrigger';
 import { MessageRowBoundary } from '../../messages/content/MessageRowBoundary';
 import { SecondThreadContext, setThreadDragData } from '../../navigation/secondThread';
 import { useToggleThreadIgnore } from '../ignore/useThreadIgnoreActions';
@@ -170,17 +170,24 @@ export const CompactThreadCardRow = React.memo(
       });
     };
 
-    const openMenuAt = (x: number, y: number, shell: HTMLElement) => {
-      onOpenMenu({
-        roomId,
-        rootId,
-        viewModel,
-        anchor: { x, y, width: 0, height: 0 },
-        trigger: shell.querySelector<HTMLButtonElement>('[data-thread-root-id]') ?? undefined,
-      });
-    };
-    const longPress = useLongPress(openMenuAt, (evt) =>
-      evt.currentTarget.contains(evt.target as Node)
+    const contextMenu = useObjectMenuTrigger(
+      (anchor, trigger) =>
+        onOpenMenu({
+          roomId,
+          rootId,
+          viewModel,
+          anchor,
+          trigger: trigger.matches('[data-thread-root-id], [data-compact-thread-more]')
+            ? trigger
+            : (trigger.querySelector<HTMLButtonElement>('[data-thread-root-id]') ?? undefined),
+        }),
+      {
+        enabled: confirmed,
+        accept: (target) => {
+          const control = target.closest('button, a[href], input, [contenteditable]');
+          return !control || control.matches('[data-thread-root-id], [data-compact-thread-more]');
+        },
+      }
     );
     // A card the room page could show in its second column drags there, pressed with a mouse (a
     // finger or a pen keeps its swipe and long press). A plain click still opens it: a drag needs
@@ -196,7 +203,7 @@ export const CompactThreadCardRow = React.memo(
 
     return (
       <div
-        {...longPress}
+        {...contextMenu}
         ref={setShellRef}
         className={css.CardShell}
         data-room-id={roomId}
@@ -210,23 +217,6 @@ export const CompactThreadCardRow = React.memo(
           if (event.target !== event.currentTarget) return;
           if (draggable) setThreadDragData(event.dataTransfer, { roomId, rootId });
           else if (offered) event.preventDefault();
-        }}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          openMenuAt(event.clientX, event.clientY, event.currentTarget);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-          event.preventDefault();
-          event.stopPropagation();
-          onOpenMenu({
-            roomId,
-            rootId,
-            viewModel,
-            anchor: event.currentTarget.getBoundingClientRect(),
-            trigger: event.target as HTMLElement,
-          });
         }}
       >
         {/* What moves when the list changes (`useListMotion`): the element around it stays put,

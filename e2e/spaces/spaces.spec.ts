@@ -1,6 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { addRoomToSpace, matrixFetch, setAccountData, type MatrixSession } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  matrixFetch,
+  sendStateEvent,
+  setAccountData,
+  type MatrixSession,
+} from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
 import { defined } from '../../src/test/utils/defined';
 import {
@@ -128,6 +134,8 @@ test('a space is created from the rail and filled from its lobby', async ({ page
 
   // A joined subspace can be pinned to the rail from its menu, and unpinned there again.
   await lobbyCard(page, 'Orchard').getByRole('button', { name: 'More Options' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Space overview' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Pin to Sidebar' }).click();
   const rail = page.getByRole('group', { name: 'Spaces' });
   await expect(rail.locator('button[data-id]')).toHaveCount(2);
@@ -138,11 +146,13 @@ test('a space is created from the rail and filled from its lobby', async ({ page
   // A room's menu marks it suggested, then takes it out of the space.
   const compost = lobbyCard(page, 'Compost');
   await compost.getByRole('button', { name: 'More Options' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Room Settings' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Set Suggested' }).click();
   await expect(compost.getByText('Suggested', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('lobby-filled.png') });
   await compost.getByRole('button', { name: 'More Options' }).click();
-  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await page.getByRole('menuitem', { name: 'Remove from Garden club', exact: true }).click();
   await expect(lobbyCard(page, 'Compost')).toHaveCount(0);
   await expect(nav.getByRole('link', { name: 'Compost', exact: true })).toHaveCount(0);
   const children = await matrixFetch<{ content: Record<string, unknown> }[]>(
@@ -186,15 +196,55 @@ test('a member opens a shared space from a link and joins its rooms from the lob
   });
   await expect(lobbyCard(page, 'Poetry corner')).toBeVisible();
   await expect(lobbyCard(page, 'Haiku')).toBeVisible();
+  await expect(reading.getByRole('button', { name: 'More Options' })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('lobby-hierarchy.png') });
   await reading.getByRole('button', { name: 'Join', exact: true }).click();
   await expect(reading.getByRole('button', { name: 'Open Room' })).toBeVisible({
     timeout: 30_000,
   });
+  await reading.getByRole('button', { name: 'More Options' }).press('Shift+F10');
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: 'Mark as Read' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^(Set Suggested|Remove from)/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(reading.getByRole('button', { name: 'More Options' })).toBeFocused();
   const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
   await expect(shortcut).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(shortcut).toBeVisible();
+});
+
+test('lobby menus edit only the exact listing and offer no room actions before joining', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const owner = await registerAndLogin('listings');
+  const parent = await createPublicRoom(owner.accessToken, 'North', true);
+  const child = await createPublicRoom(owner.accessToken, 'South', true);
+  const shared = await createPublicRoom(owner.accessToken, 'Shared notebook');
+  const other = await registerAndLogin('other');
+  const unjoined = await createPublicRoom(other.accessToken, 'Open notebook');
+  await addRoomToSpace(HOMESERVER, owner.accessToken, parent, child);
+  await addRoomToSpace(HOMESERVER, owner.accessToken, parent, shared);
+  await addRoomToSpace(HOMESERVER, owner.accessToken, child, shared);
+  await sendStateEvent(HOMESERVER, owner.accessToken, parent, 'm.space.child', unjoined, {
+    via: [SERVER_NAME],
+  });
+  await signIn(page, owner.username);
+  await page.goto(`/${encodeURIComponent(parent)}/lobby/`);
+  const sharedCards = lobbyCard(page, 'Shared notebook');
+  await expect(sharedCards).toHaveCount(2);
+  await sharedCards.last().getByRole('button', { name: 'More Options' }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: /^Remove from/ })).toHaveText(
+    'Remove from South'
+  );
+  await menu.getByRole('menuitem', { name: 'Remove from South' }).click();
+  await expect(sharedCards).toHaveCount(1);
+  await expect(sharedCards.getByRole('button', { name: 'Open Room' })).toBeVisible();
+
+  await lobbyCard(page, 'Open notebook').getByRole('button', { name: 'More Options' }).click();
+  await expect(menu.getByRole('menuitem')).toHaveText(['Set Suggested', 'Remove from North']);
 });
 
 test('an invited member accepts a space invite and lands in its lobby', async ({ page }) => {

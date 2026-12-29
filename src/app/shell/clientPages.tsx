@@ -51,7 +51,7 @@ export { Home } from '../sidebar/home/Home';
 export { Direct } from '../sidebar/direct/Direct';
 export { DirectCreate } from '../sidebar/direct/DirectCreate';
 export { SpaceRouteProvider } from '../sidebar/space/Space';
-export { Lobby } from '../spaces/lobby/Lobby';
+export { Lobby } from './SpaceLobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
 export { AccountUsagePage as UsagePage } from '../computer/AccountUsagePage';
@@ -139,7 +139,8 @@ export function SectionPage({
   const { collapsed } = useDesktopPageNav();
   const location = useLocation();
   const returning = useDestinationReturnActive();
-  const listIndex = indexPath === HOME_PATH || indexPath === DIRECT_PATH || indexPath === ACTIVITY_PATH;
+  const listIndex =
+    indexPath === HOME_PATH || indexPath === DIRECT_PATH || indexPath === ACTIVITY_PATH;
   const inline =
     matchesIndexPath(location.pathname, indexPath) &&
     (phone || (listIndex && collapsed)) &&

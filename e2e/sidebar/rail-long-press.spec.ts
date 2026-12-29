@@ -190,9 +190,10 @@ const checkLongPress = async (page: Page, target: RailButton, tag: string) => {
   await page.waitForTimeout(300);
   await save(page, `${tag}-${target.name}-long-press`);
   await expect(menu, `${where}: a long press opens the menu`).toBeVisible();
-  expect(await menuEntries(menu, target.name === 'space'), `${where}: the menu's entries`).toEqual(
-    entries
-  );
+  expect(
+    await menuEntries(menu, target.name !== 'direct-messages'),
+    `${where}: the menu's entries`
+  ).toEqual(entries);
   expect(press.liftAllowed, `${where}: the lift after the menu opens does not click`).toBe(false);
   expect(page.url(), `${where}: the long press opens nothing`).toBe(url);
   expect(await railOrder(page), `${where}: nothing moved`).toEqual(before);
@@ -331,6 +332,7 @@ const checkScheme = async (page: Page, tag: string, expectedOrder: string[]) => 
     page,
     sectionButton(page, 'Home', [
       'Mark as Read',
+      'Show activity times',
       'Threads',
       'Connections',
       'Explore Community',

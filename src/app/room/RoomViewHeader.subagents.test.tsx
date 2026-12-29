@@ -551,7 +551,9 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     expect(badgeOf(toggle())).toBe('1');
     expect(menuDots()).toHaveLength(0);
     openMenu();
-    const actionGroup = renderer?.root.findAllByType(MenuGroup)[0];
+    const actionGroup = renderer?.root
+      .findAllByType(MenuGroup)
+      .find((group) => group.props.label === 'View');
     expect(actionGroup?.findAllByType(MenuEntry).map((entry) => entry.props.label)).toEqual([
       'Compact view',
       'Thread filters',

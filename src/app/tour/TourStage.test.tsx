@@ -366,7 +366,7 @@ describe('TourStage', () => {
 
     // Phase 0 phone: Thread options menu open on unpinned budget with Pin, Resolve, Snooze.
     show('pinAndTag', 0, true);
-    expect(parts('menuPin')[0]?.textContent).toBe('Pin thread');
+    expect(parts('menuPin')[0]?.textContent).toBe('Pin in room');
     const unpinnedMenu = stage().querySelector('[data-tour-card-menu]');
     expect(unpinnedMenu?.querySelector('[data-thread-action="resolve"]')).toBeTruthy();
     expect(unpinnedMenu?.querySelector('[data-thread-action="snooze"]')).toBeTruthy();
@@ -384,7 +384,7 @@ describe('TourStage', () => {
     expect(parts('menuTags')[0]?.textContent).toBe('Edit tags');
     const pinnedMenu = stage().querySelector('[data-tour-card-menu]');
     expect(pinnedMenu?.querySelector('[data-thread-action="pin"]')?.textContent).toBe(
-      'Unpin thread'
+      'Unpin from room'
     );
     expect(pinnedMenu?.querySelector('[data-thread-action="resolve"]')).toBeNull();
     expect(pinnedMenu?.querySelector('[data-thread-action="snooze"]')).toBeNull();
@@ -399,7 +399,7 @@ describe('TourStage', () => {
     // Touch tablet (wide room chrome + touch card actions): desktop header with menuPin on Phase 0.
     show('pinAndTag', 0, false, true);
     expect(parts('pinButton')).toHaveLength(0);
-    expect(parts('menuPin')[0]?.textContent).toBe('Pin thread');
+    expect(parts('menuPin')[0]?.textContent).toBe('Pin in room');
     expect(stage().querySelector('[data-tour-header] [data-room-view-switch]')).toBeTruthy();
     cleanup();
 

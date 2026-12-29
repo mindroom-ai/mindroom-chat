@@ -22,7 +22,15 @@ import { useAtom, useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
-import { useAnchoredHeaderPopup, RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
+import {
+  useAnchoredHeaderPopup,
+  headerDismissTrap,
+  RestoreHeaderFocus,
+  useHeaderPopup,
+} from '../ui/useHeaderPopup';
+import { useObjectMenuState } from '../ui/useObjectMenuState';
+import { useObjectMenuTrigger } from '../ui/useObjectMenuTrigger';
+import { useLiveAnchor } from '../ui/useAnchoredCard';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
@@ -440,7 +448,33 @@ export function RoomViewHeader({
 
   const canvasesHere = showCanvases && canvases ? canvases : [];
   const needsCanvasChooser = canvasesHere.length > 1;
-  const menu = useHeaderPopup(restoreFocusAfterDismiss);
+  const roomMenu = useObjectMenuState(`${room.roomId}:${threadId ?? ''}:${passive}`);
+  const { opening, close: closeRoomMenu } = roomMenu;
+  const button = opening?.fromButton ? (opening.trigger as HTMLButtonElement) : undefined;
+  const onMenuButtonGone = useCallback(() => {
+    if (opening && closeRoomMenu(opening)) restoreFocusAfterDismiss();
+  }, [opening, closeRoomMenu, restoreFocusAfterDismiss]);
+  const buttonAnchor = useLiveAnchor(
+    button instanceof HTMLElement ? button : undefined,
+    onMenuButtonGone
+  );
+  const menuButton = () =>
+    headerRef.current?.querySelector<HTMLButtonElement>('[data-room-more-options]') ?? undefined;
+  const menu = {
+    anchor: opening?.fromButton ? (buttonAnchor ?? opening.anchor) : opening?.anchor,
+    opener: button ?? menuButton(),
+    open: (button?: HTMLButtonElement) => {
+      if (button) roomMenu.open(button.getBoundingClientRect(), button, true);
+    },
+    close: () => {
+      if (opening) roomMenu.close(opening);
+    },
+    trap: headerDismissTrap((dismissed) => {
+      if (opening && roomMenu.close(opening) && dismissed)
+        restoreFocusAfterDismiss(opening.trigger);
+    }),
+  };
+  const menuTrigger = useObjectMenuTrigger(roomMenu.open, { enabled: !passive });
   const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);
   const pinsHere = !passive && roomDialog?.roomId === room.roomId ? roomDialog : undefined;
   const closePins = useCallback(() => {
@@ -794,10 +828,8 @@ export function RoomViewHeader({
     ) : (
       <Fragment key={entry.id}>{entry.row}</Fragment>
     );
-  const menuEntries = entries.filter(
-    ({ placement, id }) => placement !== 'row' && (mobile || !promoted.has(id))
-  );
-  // What only works in the open room, before the room's own actions in the menu.
+  const menuEntries = entries.filter(({ placement }) => placement !== 'row');
+  // What only works in the open room remains reachable alongside promoted shortcuts.
   const roomEntries =
     menuEntries.length > 0 &&
     menuEntries.map((entry) =>
@@ -818,7 +850,7 @@ export function RoomViewHeader({
         label: t('mindroomUi.threads.mindroomRoomViewHeader.moreOptions'),
         icon: Icons.VerticalDots,
         popup: 'menu',
-        expanded: !!menu.opener,
+        expanded: !!opening,
         run: menu.open,
         marker: 'data-room-more-options',
         // A promoted button already shows its own badge.
@@ -842,6 +874,7 @@ export function RoomViewHeader({
         if (currentTarget.contains(target)) focusedAction.current = target;
       }}
       onBlur={forgetActionFocus}
+      {...menuTrigger}
     >
       {/* On phones the name leads: the top bar's menu button above it reaches the list. */}
       <Box grow="Yes" alignItems="Center" gap="300" style={{ minWidth: 0 }}>
@@ -865,7 +898,13 @@ export function RoomViewHeader({
           </Avatar>
         )}
         <Box direction="Column" style={{ minWidth: 0 }}>
-          <Text as="h1" size="H5" truncate={!linkRoomName} {...ownDirectionLine}>
+          <Text
+            as="h1"
+            size="H5"
+            tabIndex={linkRoomName ? undefined : 0}
+            truncate={!linkRoomName}
+            {...ownDirectionLine}
+          >
             {linkRoomName ? (
               <Link className={HeaderRoomLink} to={roomPath(room.roomId)}>
                 <Text as="span" size="Inherit" truncate style={{ display: 'block' }}>

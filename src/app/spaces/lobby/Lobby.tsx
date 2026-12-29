@@ -1,4 +1,13 @@
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentType,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Box, Text, config, toRem } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -27,7 +36,6 @@ import { useMembersDrawer } from '../../members/useMembersDrawer';
 import { LobbyHeader, SpaceAvatar, useSpaceAvatarSrc } from './LobbyHeader';
 import { RoomItemCard } from './RoomItem';
 import { AddToSpaceChips, SpaceItemCard } from './SpaceItem';
-import { HierarchyItemMenu } from './HierarchyItemMenu';
 import { canSendState } from './spaceChildren';
 import * as styleCss from './style.css';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -162,16 +170,25 @@ function EmptyLobby() {
   );
 }
 
+export type LobbyEntryProps = {
+  item: HierarchyItem;
+  parent?: Room;
+  joinedRoom?: Room;
+  children: (options?: ReactNode) => ReactNode;
+};
+
+type LobbyProps = { Entry: ComponentType<LobbyEntryProps> };
+
 /** A space's lobby: its header, the rooms and subspaces it lists, and the space's members. */
-export function Lobby() {
+export function Lobby(props: LobbyProps) {
   return (
     <PanelRow>
-      <LobbyContent />
+      <LobbyContent {...props} />
     </PanelRow>
   );
 }
 
-function LobbyContent() {
+function LobbyContent({ Entry }: LobbyProps) {
   const space = useSpace();
   const client = useMatrixClient();
   const navigate = useNavigate();
@@ -217,15 +234,7 @@ function LobbyContent() {
     return room?.getMyMembership() === 'join' ? room : undefined;
   };
 
-  const optionsFor = (item: HierarchyItem) => (
-    <HierarchyItemMenu
-      item={item}
-      parent={item.parentId ? joinedCopy(item.parentId) : undefined}
-      joinedRoom={joinedCopy(item.roomId)}
-    />
-  );
-
-  const renderRoom = (item: HierarchyItem) => {
+  const renderRoom = (item: HierarchyItem, options?: ReactNode) => {
     const local = getRoom(item.roomId);
     const card = (summary: CardSummary, cardLoading: boolean) => (
       <RoomItemCard
@@ -235,7 +244,7 @@ function LobbyContent() {
         summary={summary}
         onOpen={openRoom}
         getRoom={getRoom}
-        options={optionsFor(item)}
+        options={options}
       />
     );
     const known = summaries.get(item.roomId);
@@ -273,7 +282,7 @@ function LobbyContent() {
     );
   };
 
-  const renderSpace = (item: HierarchyItem) => {
+  const renderSpace = (item: HierarchyItem, options?: ReactNode) => {
     const joinedSpace = joinedCopy(item.roomId);
     const nestedParentId = (item.depth ?? 1) >= 2 ? item.parentId : undefined;
     return (
@@ -289,7 +298,7 @@ function LobbyContent() {
         handleClose={toggleCategory}
         canEditChild={!!joinedSpace && canSendState(client, joinedSpace, StateEvent.SpaceChild)}
         getRoom={getRoom}
-        options={optionsFor(item)}
+        options={options}
       />
     );
   };
@@ -326,7 +335,15 @@ function LobbyContent() {
                   direction="Column"
                   data-lobby-entry={item.roomId}
                 >
-                  {item.space ? renderSpace(item) : renderRoom(item)}
+                  <Entry
+                    item={item}
+                    parent={item.parentId ? joinedCopy(item.parentId) : undefined}
+                    joinedRoom={joinedCopy(item.roomId)}
+                  >
+                    {(options) =>
+                      item.space ? renderSpace(item, options) : renderRoom(item, options)
+                    }
+                  </Entry>
                 </Box>
               );
             })}

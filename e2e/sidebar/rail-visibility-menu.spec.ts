@@ -152,6 +152,22 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   await expect(threadsButton).toBeVisible();
   await expect(menu).toBeVisible();
 
+  const homeOptions = page.getByRole('button', { name: 'Home Options' });
+  await page.keyboard.press('Escape');
+  await homeOptions.focus();
+  await page.keyboard.press('Shift+F10');
+  const homeMenu = page.getByRole('menu', { name: 'Home Options' });
+  await expect(homeMenu.getByRole('menuitem').first()).toHaveText('Mark as Read');
+  await expect(
+    homeMenu.getByRole('menuitemcheckbox', { name: 'Show activity times' })
+  ).toBeVisible();
+  await expect(
+    homeMenu.getByRole('menuitem', { name: 'Direct Messages', exact: true })
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(homeOptions).toBeFocused();
+  await directButton.click({ button: 'right' });
+
   // 6. Hide Direct Messages, then open its list from Home with the panel collapsed.
   await menu.getByRole('menuitemcheckbox', { name: 'Direct Messages', exact: true }).click();
   await expect(directButton).toHaveCount(0);

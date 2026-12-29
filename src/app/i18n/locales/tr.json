@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "Başka bir ekin gönderimi sürüyor veya müdahale gerekiyor. Tamamlanmasını bekleyin ya da başarısız ekleri yeniden deneyin veya kaldırın, ardından bu mesajı tekrar gönderin."
   },
   "threadActions": {
+    "pinInRoom": "Odada sabitle",
+    "unpinInRoom": "Odadan sabitlemeyi kaldır",
+    "pinToMySidebar": "Kenar çubuğuma sabitle",
+    "unpinFromMySidebar": "Kenar çubuğumdan sabitlemeyi kaldır",
     "more": "Konu seçenekleri",
     "open": "Konuyu aç",
     "tags": "Etiketleri düzenle",

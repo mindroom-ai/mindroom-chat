@@ -203,7 +203,7 @@ describe('ThreadActionsMenu', () => {
       .findAllByType('button')
       .map((node) => node.props['data-thread-action']);
     // Ignoring and showing tool calls change only what this reader sees.
-    expect(actions).toEqual(['open', 'ignore', 'tags', 'copy', 'toolCalls']);
+    expect(actions).toEqual(['open', 'ignore', 'tags', 'forkToRoom', 'copy', 'toolCalls']);
     renderer.unmount();
   });
 

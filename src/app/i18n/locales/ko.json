@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "다른 첨부 파일을 전송 중이거나 확인이 필요합니다. 전송이 끝날 때까지 기다리거나 실패한 첨부 파일을 재시도 또는 제거한 후 이 메시지를 다시 보내세요."
   },
   "threadActions": {
+    "pinInRoom": "방에 고정",
+    "unpinInRoom": "방에서 고정 해제",
+    "pinToMySidebar": "내 사이드바에 고정",
+    "unpinFromMySidebar": "내 사이드바에서 고정 해제",
     "more": "스레드 옵션",
     "open": "스레드 열기",
     "tags": "태그 편집",

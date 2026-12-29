@@ -15,13 +15,15 @@ import * as scrollableMenuCss from '../ui/ScrollableMenu.css';
 type RoomActionsMenuProps = RoomActionProps & {
   /**
    * Actions specific to the open room's header, including those with row shortcuts on phones.
-   * A section of its own, before the room's actions.
+   * A section of its own after Preferences and before Exit.
    */
   roomEntries?: ReactNode;
+  /** A lobby lists one explicit parent; never offer other or inferred relationships there. */
+  listing?: { entries: ReactNode };
   ref?: Ref<HTMLDivElement>;
 };
 
-const menuStyle = { minWidth: toRem(200), maxWidth: toRem(280) } as const;
+const menuStyle = { width: scrollableMenuCss.anchoredMenuWidth, maxWidth: toRem(280) } as const;
 
 type PluginDialogProps = { dialog: PluginRoomDialog; close: () => void };
 
@@ -53,12 +55,17 @@ function PluginDialog({ tag, dialog, close }: PluginDialogProps & { tag: string 
 /**
  * A room's menu, the same wherever it opens: the room's actions (`ROOM_ACTIONS`), with the
  * entries client plugins add in a group of their own before Remove from, Archive and Leave, and
- * their critical ones at the end of the last group, after Leave; all of them after the open room's
- * own entries when the room header opens it. Its rows are as tall as a message menu's. The ref
+ * their critical ones at the end of the last group, after Leave. The header's View section
+ * follows Preferences. Its rows are as tall as a message menu's. The ref
  * reaches the menu element, which the focus trap around it needs to close on Escape and outside
  * clicks.
  */
-export function RoomActionsMenu({ roomEntries, ref, ...actionProps }: RoomActionsMenuProps) {
+export function RoomActionsMenu({
+  roomEntries,
+  listing,
+  ref,
+  ...actionProps
+}: RoomActionsMenuProps) {
   const { t } = useTranslation();
   const { room, close, showDialog } = actionProps;
   const pluginEntries = usePluginRoomActions(registeredPlugins, usePluginClientConfig(), room);
@@ -85,17 +92,19 @@ export function RoomActionsMenu({ roomEntries, ref, ...actionProps }: RoomAction
   return (
     <Menu ref={ref} className={scrollableMenuCss.ScrollableMenu} style={menuStyle}>
       <div className={scrollableMenuCss.ScrollableMenuRows}>
-        {roomEntries && (
-          <>
-            <MenuGroup label={t('featureUi.roomActions.viewSection')}>{roomEntries}</MenuGroup>
-            <Line variant="Surface" size="300" />
-          </>
-        )}
         {ROOM_ACTIONS.map((group, index) => {
           const isExit = group.id === 'exit';
           return (
             <Fragment key={group.id}>
               {index > 0 && <Line variant="Surface" size="300" />}
+              {isExit && roomEntries && (
+                <>
+                  <MenuGroup label={t('featureUi.roomActions.viewSection')}>
+                    {roomEntries}
+                  </MenuGroup>
+                  <Line variant="Surface" size="300" />
+                </>
+              )}
               {isExit && ordinaryRows.length > 0 && (
                 <>
                   <MenuGroup>{ordinaryRows}</MenuGroup>
@@ -103,9 +112,13 @@ export function RoomActionsMenu({ roomEntries, ref, ...actionProps }: RoomAction
                 </>
               )}
               <MenuGroup label={group.labelKey ? t(group.labelKey) : undefined}>
-                {group.actions.map(({ id, Entry }) => (
-                  <Entry key={id} {...actionProps} />
-                ))}
+                {group.actions.map(({ id, Entry }) =>
+                  id === 'takeOff' && listing ? (
+                    <Fragment key={id}>{listing.entries}</Fragment>
+                  ) : (
+                    <Entry key={id} {...actionProps} />
+                  )
+                )}
                 {isExit && criticalRows}
               </MenuGroup>
             </Fragment>

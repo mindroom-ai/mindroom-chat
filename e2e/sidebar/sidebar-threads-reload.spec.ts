@@ -187,7 +187,7 @@ test('startup finds Live and resolved threads without opening their room', async
   // A personal sidebar pin remains editable in All threads after the row leaves Live.
   await card(activeTitle).click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Thread options' });
-  await menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true }).click();
   await page.goBack();
   await expectListed();
 
@@ -221,12 +221,14 @@ test('startup finds Live and resolved threads without opening their room', async
   await allThreads.click();
   await expect(card(activeTitle)).toHaveAccessibleName(/\bresolved\b/i);
   await card(activeTitle).click({ button: 'right' });
-  const roomPin = menu.getByRole('menuitem', { name: 'Pin thread', exact: true });
-  const sidebarUnpin = menu.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
+  const roomPin = menu.getByRole('menuitem', { name: 'Pin in room', exact: true });
+  const sidebarUnpin = menu.getByRole('menuitem', { name: 'Unpin from my sidebar', exact: true });
   await expect(roomPin).toBeVisible();
   await expect(sidebarUnpin).toBeVisible();
   await sidebarUnpin.click();
   await expect(sidebarUnpin).toHaveCount(0);
-  await expect(menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true })).toHaveCount(
+    0
+  );
   await expect(roomPin).toBeVisible();
 });

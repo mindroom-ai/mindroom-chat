@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "Ein anderer Anhang wird noch gesendet oder benötigt deine Aufmerksamkeit. Warte oder versuche fehlgeschlagene Anhänge erneut oder entferne sie und sende diese Nachricht dann erneut."
   },
   "threadActions": {
+    "pinInRoom": "Im Raum anheften",
+    "unpinInRoom": "Anheftung im Raum lösen",
+    "pinToMySidebar": "In meiner Seitenleiste anheften",
+    "unpinFromMySidebar": "Anheftung in meiner Seitenleiste lösen",
     "more": "Thread-Optionen",
     "open": "Thread öffnen",
     "tags": "Tags bearbeiten",

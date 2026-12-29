@@ -5,7 +5,7 @@ import type { RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import * as scrollableMenuCss from '../../ui/ScrollableMenu.css';
-import { stopPropagation } from '../../lib/keyboard';
+import { isComposingKey, stopPropagation } from '../../lib/keyboard';
 import { useLongPress } from '../../lib/hooks/useLongPress';
 
 type SidebarContextMenuProps = {
@@ -59,6 +59,21 @@ export function SidebarContextMenu({
  */
 export function useSidebarContextMenu() {
   const [anchor, setAnchor] = useState<RectCords>();
+  const openFromKeyboard = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      isComposingKey(event) ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    setAnchor(event.currentTarget.getBoundingClientRect());
+  };
   const longPress = useLongPress(
     (_x, _y, button) => setAnchor(button.getBoundingClientRect()),
     () => true
@@ -76,6 +91,7 @@ export function useSidebarContextMenu() {
     buttonProps: {
       ...longPress,
       onContextMenu,
+      onKeyDown: openFromKeyboard,
       'data-menu-open': anchor ? 'true' : undefined,
     },
   };

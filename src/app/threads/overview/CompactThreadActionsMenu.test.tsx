@@ -12,7 +12,7 @@ import {
   emptyCrossRoomThreadIndexSnapshot,
 } from '../cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
-import { CompactThreadActionsMenu } from './CompactThreadActionsMenu';
+import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 
 vi.mock('../ThreadActionsMenu', () => ({
   ThreadActionsMenu: ({ sidebarPin }: ThreadActionsMenuProps) => (
@@ -30,6 +30,7 @@ afterEach(() => {
 it.each<{
   label: string;
   indexed?: boolean;
+  ownPower?: boolean;
   status?: Partial<ThreadStatusSnapshot>;
   pinned?: boolean;
   expected: string;
@@ -49,10 +50,11 @@ it.each<{
     expected: 'pin',
   },
   { label: 'a quiet thread', expected: 'pin' },
+  { label: 'an indexed Compact row', ownPower: false, expected: 'pin' },
   { label: 'an old pin without an index entry', indexed: false, pinned: true, expected: 'unpin' },
 ])(
   'offers $expected for $label in a visible ordinary room',
-  async ({ indexed = true, status, pinned, expected }) => {
+  async ({ indexed = true, ownPower = true, status, pinned, expected }) => {
     const userId = '@me:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room('!work:example.org', mx, userId);
@@ -73,8 +75,8 @@ it.each<{
       });
     render(
       <Provider store={store}>
-        <CompactThreadActionsMenu
-          crossRoom
+        <LazyThreadActionsMenu
+          ownPower={ownPower}
           room={room}
           rootId={entry.threadRootId}
           threadRecord={{

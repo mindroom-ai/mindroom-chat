@@ -43,6 +43,8 @@ import { copyToClipboard } from '../lib/dom';
 import { stopPropagation } from '../lib/keyboard';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { canSendMessageInRoom } from '../matrix/room';
+import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import {
   buildThreadActionMenuGroups,
@@ -144,7 +146,7 @@ export function ThreadActionsMenu({
   const [toolCallsShown, setToolCallsShown] = useToolCallsShown(room.roomId, rootId);
   const startFork = useStartThreadFork(room);
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
-  const forksAnswered = useRoomThreadMode(room.roomId, !onOpenThread) !== 'room';
+  const forksAnswered = useRoomThreadMode(room.roomId, true) !== 'room';
 
   const ignoredEntry = useRoomIgnoredThreads(room.roomId)[rootId];
   const ignored = isThreadCurrentlyIgnored({
@@ -473,14 +475,31 @@ export function ThreadActionsMenu({
     );
   }
 
+  const forkPoint = () => {
+    if (!room.getMyMembership || !isJoinedRoom(room)) return undefined;
+    const point = latestForkPoint(room, rootId);
+    // A list summary can know about a reply the SDK has not loaded yet. Don't fork at the root
+    // (or an older visible reply) just because that is all we currently have.
+    const latestKnown = threadRecord?.presentation.replySource?.eventId;
+    if (
+      onOpenThread &&
+      point &&
+      ((latestKnown && point.eventId !== latestKnown && !room.findEventById(latestKnown)) ||
+        (point.eventId === rootId &&
+          (threadRecord?.status.replyCount ?? room.getThread(rootId)?.length ?? 0) > 0))
+    )
+      return undefined;
+    return point;
+  };
+
   if (dialog === 'forkToRoom') {
-    const latestPoint = latestForkPoint(room, rootId);
-    if (latestPoint) {
+    if (forkPoint()) {
       return (
         <ForkToRoomDialog
           sourceRoom={room}
           onSelect={(targetRoomId) => {
-            startFork(latestPoint, targetRoomId);
+            const latestPoint = forkPoint();
+            if (latestPoint) startFork(latestPoint, targetRoomId);
             onClose();
           }}
           onClose={() => onClose()}
@@ -555,7 +574,7 @@ export function ThreadActionsMenu({
   // the trigger; while the trap still holds, it would pull that focus back into the menu.
   const closeMenu = () => {
     if (savingRef.current) return false;
-    queueMicrotask(() => onCloseRef.current());
+    queueMicrotask(onClose);
     return true;
   };
 
@@ -584,16 +603,17 @@ export function ThreadActionsMenu({
     });
   }
 
-  // The copy of the open thread (the card's has Open instead): a fork at its latest message.
-  const latestPoint = onOpenThread ? undefined : latestForkPoint(room, rootId);
+  const latestPoint = forkPoint();
+  const canForkHere = () => forksAnswered && canSendMessageInRoom(room, room.myUserId);
   const forkItems: ThreadActionMenuItem[] = [];
-  if (latestPoint && forksAnswered) {
+  if (latestPoint && canForkHere()) {
     forkItems.push({
       action: 'fork',
       label: t('threadFork.forkThread'),
       icon: ForkIcon,
       onSelect: () => {
-        startFork(latestPoint);
+        const point = forkPoint();
+        if (point && canForkHere()) startFork(point);
         onClose();
       },
     });

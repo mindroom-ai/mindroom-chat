@@ -1,89 +1,9 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { RectCords } from 'folds';
-import { useAtom, useAtomValue } from 'jotai';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { classifyThreadWorkflow } from '../../event-store/threads/threadWorkflow';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
-import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
-import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
-import { mDirectAtom } from '../../matrix/state/mDirectList';
-import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
-import {
-  crossRoomThreadIndexAtom,
-  getCrossRoomThreadIndexKey,
-} from '../cross-room/crossRoomThreadIndex';
-import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
-import { isLiveThreadBucket, isLiveThreadRoom } from '../page/liveThreadWorkflow';
 import { findCompactCard } from './compactCardKeys';
 import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
-
-const ThreadActionsMenu = lazy(() =>
-  import('../ThreadActionsMenu').then((module) => ({ default: module.ThreadActionsMenu }))
-);
-
-function LazyThreadActionsMenu(props: ThreadActionsMenuProps) {
-  return (
-    <Suspense fallback={null}>
-      <ThreadActionsMenu {...props} />
-    </Suspense>
-  );
-}
-
-/** Both global and space All threads use the card menu outside the room's providers. */
-function CrossRoomThreadActionsMenu(props: ThreadActionsMenuProps) {
-  const { room, rootId, threadRecord } = props;
-  const powerLevels = usePowerLevels(room);
-  const [{ pinnedThreadKeys }, updateSidebar] = useAtom(
-    makeThreadSidebarPreferencesAtom(room.myUserId)
-  );
-  const threadKey = getCrossRoomThreadIndexKey(room.roomId, rootId);
-  const directRoomIds = useAtomValue(mDirectAtom);
-  const navigationRoomIds = useAtomValue(navigationRoomsAtom);
-  const indexed = useAtomValue(crossRoomThreadIndexAtom).entries.has(threadKey);
-  const pinned = pinnedThreadKeys.includes(threadKey);
-  const status = threadRecord?.status;
-  // Use the displayed workflow (including waiting signals and triggers). Pinning revives Quiet.
-  // An old pin remains removable even if the room cannot appear in Live anymore.
-  const offerPin =
-    pinned ||
-    (indexed &&
-      status &&
-      !status.isIgnored &&
-      navigationRoomIds.includes(room.roomId) &&
-      isLiveThreadRoom(room, directRoomIds) &&
-      isLiveThreadBucket(classifyThreadWorkflow(status, Date.now())));
-  return (
-    <PowerLevelsContextProvider value={powerLevels}>
-      <LazyThreadActionsMenu
-        {...props}
-        sidebarPin={
-          offerPin
-            ? { pinned, onToggle: () => updateSidebar({ type: 'TOGGLE_PIN', threadKey }) }
-            : undefined
-        }
-      />
-    </PowerLevelsContextProvider>
-  );
-}
-
-export function CompactThreadActionsMenu({
-  crossRoom,
-  ...props
-}: Omit<ThreadActionsMenuProps, 'sidebarPin'> & { crossRoom: boolean }) {
-  return crossRoom ? (
-    <CrossRoomThreadActionsMenu {...props} />
-  ) : (
-    <LazyThreadActionsMenu {...props} />
-  );
-}
 
 export type ThreadActionsMenuState = {
   roomId: string;

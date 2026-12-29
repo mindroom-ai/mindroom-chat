@@ -422,6 +422,21 @@ export function RoomNavRow({
       style={pressableRow}
       data-menu-open={optionsAnchor ? 'true' : undefined}
       onContextMenu={openContextMenu}
+      onKeyDown={(event) => {
+        if (
+          !isRoomMenuTarget(event) ||
+          event.defaultPrevented ||
+          (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = event.target as HTMLElement;
+        setOptions({
+          anchor: target.getBoundingClientRect(),
+          opener: target instanceof HTMLButtonElement ? target : undefined,
+        });
+      }}
       highlight={Boolean(unread)}
       aria-selected={selected}
       variant="Background"

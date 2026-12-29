@@ -43,6 +43,7 @@ import { useToggleThreadIgnore } from '../../threads/ignore/useThreadIgnoreActio
 import { useToggleThreadResolution } from '../../threads/tags/useRoomThreadTags';
 import * as css from './threadNav.css';
 import './threadNavReveal.css';
+import { useThreadRowMenu } from './ThreadRowMenu';
 import { CompactTouchNavRows, rowControlsShift } from '../../ui/nav/NavItem.css';
 
 type ThreadNavItemProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
@@ -242,6 +243,15 @@ function ThreadNavItemRow({
   const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
   const StatusIcon = waitingCue?.Icon ?? (working ? IconActivity : IconMessageCircle);
 
+  const { rowMenu, more, menu } = useThreadRowMenu({
+    room,
+    rootId: entry.threadRootId,
+    threadRecord: entry.threadRecord,
+    summaryText: title,
+    onOpenThread: onOpen,
+    onIgnore: focusDockHeading,
+  });
+
   const details = (
     <Box direction="Column" gap="200">
       <Text size="T300">{title}</Text>
@@ -308,6 +318,7 @@ function ThreadNavItemRow({
           aria-selected={selected}
         >
           <NavButton
+            {...rowMenu}
             type="button"
             onClick={onOpen}
             aria-label={[
@@ -354,49 +365,49 @@ function ThreadNavItemRow({
               </Box>
             </NavItemContent>
           </NavButton>
-          {(confirmed || canResolve) && (
-            <Box
-              as="span"
-              alignItems="Center"
-              gap="100"
-              className={classNames(css.EntryActions, rowControlsShift)}
-            >
-              {confirmed && (
-                <IconButton
-                  type="button"
-                  size="300"
-                  radii="300"
-                  variant="Background"
-                  aria-label={t('threadActions.ignore')}
-                  onClick={({ currentTarget, detail }) =>
-                    toggleIgnore((nextIgnored) => {
-                      if (
-                        nextIgnored &&
-                        detail === 0 &&
-                        currentTarget.ownerDocument.activeElement === currentTarget
-                      ) {
-                        focusDockHeading();
-                      }
-                    })
-                  }
-                >
-                  <Icon size="100" src={Icons.EyeBlind} />
-                </IconButton>
-              )}
-              {canResolve && (
-                <IconButton
-                  size="300"
-                  radii="300"
-                  variant="Background"
-                  aria-label={t('thread.resolve')}
-                  disabled={updating}
-                  onClick={() => void setResolved(entry.threadRootId, true)}
-                >
-                  <Icon size="100" src={Icons.CheckTwice} />
-                </IconButton>
-              )}
-            </Box>
-          )}
+          <Box
+            as="span"
+            alignItems="Center"
+            gap="100"
+            className={classNames(css.EntryActions, rowControlsShift)}
+          >
+            {confirmed && (
+              <IconButton
+                type="button"
+                size="300"
+                radii="300"
+                variant="Background"
+                aria-label={t('threadActions.ignore')}
+                onClick={({ currentTarget, detail }) =>
+                  toggleIgnore((nextIgnored) => {
+                    if (
+                      nextIgnored &&
+                      detail === 0 &&
+                      currentTarget.ownerDocument.activeElement === currentTarget
+                    ) {
+                      focusDockHeading();
+                    }
+                  })
+                }
+              >
+                <Icon size="100" src={Icons.EyeBlind} />
+              </IconButton>
+            )}
+            {canResolve && (
+              <IconButton
+                size="300"
+                radii="300"
+                variant="Background"
+                aria-label={t('thread.resolve')}
+                disabled={updating}
+                onClick={() => void setResolved(entry.threadRootId, true)}
+              >
+                <Icon size="100" src={Icons.CheckTwice} />
+              </IconButton>
+            )}
+            {more}
+          </Box>
+          {menu}
         </NavItem>
       )}
     </TooltipProvider>
