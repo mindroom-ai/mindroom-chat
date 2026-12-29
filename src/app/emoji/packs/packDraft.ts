@@ -9,7 +9,7 @@ import {
 // Edits to an image pack before they are applied. Every function returns new content and keeps
 // the fields it does not touch, including ones this client does not know.
 
-const packJson = (pack: PackContent | PackImage): string =>
+const packJson = (pack: unknown): string | undefined =>
   JSON.stringify(pack, (_key, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     const fields = value as Record<string, unknown>;
@@ -21,7 +21,7 @@ const packJson = (pack: PackContent | PackImage): string =>
   });
 
 /** Compare a pack or image, including unknown fields, regardless of object key order. */
-export const packContentEqual = (a: PackContent | PackImage, b: PackContent | PackImage): boolean =>
+export const packContentEqual = (a: unknown, b: unknown): boolean =>
   a === b || packJson(a) === packJson(b);
 
 /** How images of a pack (or one image) are used; `both` is also what no `usage` means. */
@@ -130,6 +130,13 @@ export type PackMetaChanges = {
   attribution: string;
   avatarUrl: string | undefined;
 };
+
+/** Only the fields that the metadata form submits. */
+export const packMetaFields = ({ pack }: PackContent): PackMeta => ({
+  display_name: pack?.display_name,
+  attribution: pack?.attribution,
+  avatar_url: pack?.avatar_url,
+});
 
 /** The pack with its name, attribution and avatar set; its usage and other fields stay. */
 export const changePackMeta = (pack: PackContent, changes: PackMetaChanges): PackContent => {

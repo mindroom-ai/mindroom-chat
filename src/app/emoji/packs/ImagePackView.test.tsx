@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as dom from '../../lib/dom';
@@ -30,20 +30,21 @@ function openPack(kind: string, content: PackContent) {
       }),
     ]);
   }
-  let remoteCount = 0;
-  const sync = (next: PackContent, eventId = `$remote${++remoteCount}`) => {
-    if (address && room) {
-      room.currentState.setStateEvents([
-        new MatrixEvent({
-          type: StateEvent.PoniesRoomEmotes,
-          room_id: address.roomId,
-          event_id: eventId,
-          state_key: address.stateKey,
-          content: next,
-        }),
-      ]);
-    } else {
-      const event = new MatrixEvent({ type: AccountDataEvent.PoniesUserEmotes, content: next });
+  let sequence = 0;
+  const sync = (content: PackContent, event_id = `$remote${++sequence}`) => {
+    const event = new MatrixEvent({
+      content,
+      ...(address
+        ? {
+            event_id,
+            type: StateEvent.PoniesRoomEmotes,
+            room_id: address.roomId,
+            state_key: address.stateKey,
+          }
+        : { type: AccountDataEvent.PoniesUserEmotes }),
+    });
+    if (room) room.currentState.setStateEvents([event]);
+    else {
       client.store.storeAccountDataEvents([event]);
       client.emit(ClientEvent.AccountData, event);
     }
@@ -57,26 +58,34 @@ function openPack(kind: string, content: PackContent) {
     </MatrixClientProvider>
   );
   const expectWrite = (next: PackContent) => {
-    if (address) {
+    if (address)
       expect(send).toHaveBeenLastCalledWith(
         address.roomId,
         StateEvent.PoniesRoomEmotes,
         next,
         address.stateKey
       );
-    } else {
-      expect(set).toHaveBeenLastCalledWith(AccountDataEvent.PoniesUserEmotes, next);
-    }
+    else expect(set).toHaveBeenLastCalledWith(AccountDataEvent.PoniesUserEmotes, next);
   };
-  return { client, room, sync, send, set, expectWrite };
+  return { client, room, sync, send, set, write: address ? send : set, expectWrite };
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const apply = () => act(async () => click('Apply Changes'));
-const editBody = (body: string) => {
-  click('Edit :cat:');
-  fireEvent.change(screen.getByLabelText('Body:'), { target: { value: body } });
-  click('Save');
+const formField = (name: string, value: string) => {
+  const input = screen.getByLabelText(name);
+  fireEvent.change(input, { target: { value } });
+  return within(input.closest('form')!);
+};
+const editBody = (body: string, shortcode = 'cat') => {
+  click(`Edit :${shortcode}:`);
+  fireEvent.click(formField('Body:', body).getByRole('button', { name: 'Save' }));
+};
+const expectBlocked = async (write: { mock: { calls: unknown[] } }, recovery: string) => {
+  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+  await apply();
+  expect(write.mock.calls).toHaveLength(0);
+  expect(screen.getByRole('alert').textContent).toContain(recovery);
 };
 const cat = { url: 'mxc://example.org/cat', body: 'Original label' };
 const dog = { url: 'mxc://example.org/dog' };
@@ -115,15 +124,11 @@ it.each([
 });
 
 it.each(['room', 'personal'])('retains a %s draft across an addition or deletion', async (kind) => {
-  const { sync, send, set } = openPack(kind, base);
+  const { sync, write } = openPack(kind, base);
   for (const remote of [added, { ...base, images: { dog } }]) {
     editBody('Draft label');
     act(() => sync(remote));
-    await apply();
-    expect(send).not.toHaveBeenCalled();
-    expect(set).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
-    expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+    await expectBlocked(write, 'Reset');
     expect(screen.getByText('Draft label')).toBeTruthy();
     click('Reset');
     expect(screen.queryByRole('alert')).toBeNull();
@@ -132,38 +137,42 @@ it.each(['room', 'personal'])('retains a %s draft across an addition or deletion
   }
 });
 
-it('retains a personal shortcode edit when its description syncs before Save', async () => {
-  const { sync, set } = openPack('personal', base);
-  const remote = { ...base, images: { cat: { ...cat, body: 'Synced label' } } };
-  click('Edit :cat:');
-  fireEvent.change(screen.getByLabelText('Shortcode:'), { target: { value: 'kitten' } });
-  act(() => sync(remote));
-  click('Save');
-  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
-  await apply();
-  expect(set).not.toHaveBeenCalled();
-  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
-  expect(screen.getByText(':kitten:')).toBeTruthy();
-  click('Reset');
-  expect(screen.getByText('Synced label')).toBeTruthy();
-  expect(screen.queryByText(':kitten:')).toBeNull();
-});
+it.each([
+  ['personal', false],
+  ['room', false],
+  ['personal', true],
+  ['room', true],
+] as const)(
+  'retains conflicting %s form input across sync before Save (batched=%s)',
+  async (kind, batched) => {
+    const { sync, write } = openPack(kind, base);
+    const personal = kind === 'personal';
+    const [field, local, remote] = personal
+      ? ['Shortcode:', 'kitten', { ...base, images: { cat: { ...cat, body: 'Synced label' } } }]
+      : ['Name', 'Draft name', { ...base, pack: { ...base.pack, attribution: 'Synced credit' } }];
+    click(personal ? 'Edit :cat:' : 'Edit');
+    formField(field, local);
+    if (!batched) act(() => sync(remote));
+    await act(async () => {
+      if (batched) sync(remote);
+      click('Save');
+    });
+    await expectBlocked(write, 'Cancel');
+    expect(screen.getByLabelText(field)).toHaveProperty('value', local);
+    click('Cancel');
+    expect(screen.getByText(personal ? 'Synced label' : 'Synced credit')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+  }
+);
 
-it('retains a room pack name edit when attribution syncs before Save', async () => {
-  const { sync, send } = openPack('room', base);
-  const remote = { ...base, pack: { ...base.pack, attribution: 'Synced credit' } };
+it('does not recreate a deleted room pack from a metadata editor with empty opening fields', async () => {
+  const { sync, write } = openPack('room', { images: { cat } });
   click('Edit');
-  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } });
-  act(() => sync(remote));
+  formField('Name', 'Draft name');
+  act(() => sync({}));
   click('Save');
-  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
-  await apply();
-  expect(send).not.toHaveBeenCalled();
-  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
-  expect(screen.getByText('Draft name')).toBeTruthy();
-  click('Reset');
-  expect(screen.getByText('Synced credit')).toBeTruthy();
-  expect(screen.getByText('Animals')).toBeTruthy();
+  await expectBlocked(write, 'Cancel');
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
 });
 
 it('keeps an open image form if the image is deleted, then shows the latest pack on Cancel', () => {
@@ -216,19 +225,23 @@ it('applies a removal-only edit to the latest pack', async () => {
   expectWrite({ ...base, images: { dog } });
 });
 
-it.each([true, false])('refuses to remove a replaced image (rendered=%s)', async (rendered) => {
-  const { sync, send } = openPack('room', added);
+it.each(['visible', 'marked', 'batched'])('checks the %s removal identity', async (timing) => {
+  const { sync, send, expectWrite } = openPack('room', added);
   click('Edit');
   const replace = () => sync({ ...base, images: { cat: dog, kitten: cat } });
-  if (rendered) act(replace);
+  if (timing === 'visible') act(replace);
   click('Remove :cat:');
+  if (timing === 'marked') act(replace);
   await act(async () => {
-    if (!rendered) replace();
+    if (timing === 'batched') replace();
     click('Apply Changes');
   });
-  expect(send).not.toHaveBeenCalled();
-  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
-  click('Reset');
+  if (timing === 'visible') expectWrite({ ...base, images: { kitten: cat } });
+  else {
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere.*Reset/);
+    click('Reset');
+  }
   expect(screen.getByText(':kitten:')).toBeTruthy();
 });
 
@@ -295,7 +308,7 @@ it.each([
 ] as const)(
   'keeps a fresh %s upload apart from its open name form (Save=%s)',
   async (kind, save) => {
-    const { client, sync, send, set, expectWrite } = openPack(kind, base);
+    const { client, sync, write, expectWrite } = openPack(kind, base);
     click('Edit');
     const remote = { ...added, pack: { ...base.pack, attribution: 'Synced credit' } };
     act(() => sync(remote));
@@ -307,17 +320,46 @@ it.each([
       expect(screen.queryByRole('alert')?.textContent ?? '').toMatch(/Cancel.*pending pack/);
       expect(screen.queryByLabelText('Name')?.getAttribute('value')).toBe('Draft name');
     }
-    await apply();
-    expect(send).not.toHaveBeenCalled();
-    expect(set).not.toHaveBeenCalled();
+    await expectBlocked(write, 'Cancel');
     click('Cancel');
     expect(screen.queryByRole('alert')).toBeNull();
     await apply();
-    expect(send.mock.calls.length + set.mock.calls.length).toBe(1);
+    expect(write).toHaveBeenCalledTimes(1);
     expectWrite({ ...remote, images: { cat, dog, bird } });
     expect(client.uploadContent).toHaveBeenCalledTimes(1);
   }
 );
+
+it.each(['room', 'personal'])(
+  'opens a fresh %s image editor while old metadata is open',
+  async (kind) => {
+    const { sync, expectWrite } = openPack(kind, base);
+    click('Edit');
+    act(() => sync(added));
+    editBody('New label');
+    click('Cancel');
+    await apply();
+    expectWrite({ ...added, images: { dog, cat: { ...cat, body: 'New label' } } });
+  }
+);
+
+it('replaces a rejected row editor without carrying its conflict forward', async () => {
+  const { client, sync, expectWrite } = openPack('room', added);
+  click('Edit :cat:');
+  act(() => sync({ ...added, images: { cat: { ...cat, body: 'Synced label' }, dog } }));
+  await (
+    await beginUpload(client)
+  )();
+  click('Save');
+  expect(screen.queryByLabelText('Body:')?.getAttribute('value')).toBe('Original label');
+  editBody('New dog label', 'dog');
+  expect(screen.queryByRole('alert')).toBeNull();
+  await apply();
+  expectWrite({
+    ...added,
+    images: { cat: { ...cat, body: 'Synced label' }, dog: { ...dog, body: 'New dog label' }, bird },
+  });
+});
 
 it('saves form fields into an upload draft from the same base', async () => {
   const { client, expectWrite } = openPack('personal', base);
@@ -357,14 +399,12 @@ it.each(['personal', 'room'])('adds uploads to the latest live %s pack', async (
 });
 
 it.each([true, false])('keeps an upload stale after room deletion (form=%s)', async (form) => {
-  const { client, sync, send } = openPack('room', base);
+  const { client, sync, write } = openPack('room', base);
   const finish = await beginUpload(client);
   act(() => sync({}));
   if (form) click('Edit');
   await finish();
-  await apply();
-  expect(send).not.toHaveBeenCalled();
-  expect(screen.queryByRole('alert')?.textContent).toMatch(/changed elsewhere.*Reset/);
+  await expectBlocked(write, 'Reset');
   expect(screen.getByText(':bird:')).toBeTruthy();
   click('Reset');
   expect(screen.queryByText(':bird:')).toBeNull();

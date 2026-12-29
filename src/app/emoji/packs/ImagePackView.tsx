@@ -22,6 +22,7 @@ import {
   changePackMeta,
   optionToUsage,
   packContentEqual,
+  packMetaFields,
   removePackImages,
   type UsageOption,
   usageToOption,
@@ -45,14 +46,22 @@ import { getAccountData, getStateEvent } from '../../matrix/room';
 const EMPTY_PACK: PackContent = {};
 
 type PackEdit = { base: PackContent; content: PackContent };
-type OpenForms = { image?: PackEdit & { shortcode: string }; meta?: PackEdit };
-type PendingEdits = OpenForms & { draft?: PackEdit; blocked?: keyof OpenForms };
+type OpenForms = {
+  image?: { shortcode: string; occupant: PackImage };
+  meta?: { fields: ReturnType<typeof packMetaFields>; liveRoom: boolean };
+};
+type PendingEdits = OpenForms & { draft?: PackEdit };
 
-const withoutForm = (pending: PendingEdits, form: keyof OpenForms): PendingEdits => ({
-  ...pending,
-  [form]: undefined,
-  blocked: pending.blocked === form ? undefined : pending.blocked,
-});
+const formConflict = ({ image, meta }: OpenForms, pack: PackContent): boolean => {
+  if (image && !packContentEqual(image.occupant, ownImage(pack, image.shortcode))) return true;
+  return (
+    !!meta &&
+    ((meta.liveRoom && isDeletedPack(pack)) || !packContentEqual(meta.fields, packMetaFields(pack)))
+  );
+};
+
+const ownImage = (pack: PackContent, shortcode: string): PackImage | undefined =>
+  pack.images && Object.hasOwn(pack.images, shortcode) ? pack.images[shortcode] : undefined;
 
 type SavedPack = { id: string | undefined; content: PackContent };
 type AppliedPack = { base: SavedPack; content: PackContent; roomWrites: readonly string[] };
@@ -133,9 +142,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   useStateEvents(room, StateEvent.PoniesRoomEmotes);
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const alive = useAlive();
-  const [{ draft, image: imageForm, meta: metaForm, blocked }, setPending] = useState<PendingEdits>(
-    {}
-  );
+  const [{ draft, image: imageForm, meta: metaForm }, setPending] = useState<PendingEdits>({});
   const [removed, setRemoved] = useState<ReadonlyMap<string, PackImage>>(() => new Map());
   // An applied pack shows until sync brings the saved one back, so the view never reverts.
   const [applied, setApplied] = useState<AppliedPack>();
@@ -167,18 +174,15 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     return false;
   };
   const stale = conflicts(base);
-  const formConflict =
-    blocked !== undefined ||
-    [imageForm, metaForm].some((form) => form && draft && !packContentEqual(form.base, draft.base));
-  const current = draft?.content ?? imageForm?.content ?? metaForm?.content ?? base;
-  const editingRow = imageForm?.shortcode;
-  const openingImage =
-    editingRow === undefined ? undefined : imageForm?.content.images?.[editingRow];
+  const current = draft?.content ?? base;
+  const openForms = { image: imageForm, meta: metaForm };
+  const editorStale = formConflict(openForms, current);
   const images = Object.entries(current.images ?? {});
-  // The editor keeps its row and opening fields even if an independent draft lost that shortcode.
-  if (editingRow !== undefined && openingImage && !Object.hasOwn(current.images ?? {}, editingRow))
-    images.push([editingRow, openingImage]);
-  const changed = draft !== undefined || removed.size > 0 || blocked !== undefined;
+  const rows =
+    imageForm && !ownImage(current, imageForm.shortcode)
+      ? [...images, [imageForm.shortcode, imageForm.occupant] as const]
+      : images;
+  const changed = draft !== undefined || removed.size > 0;
   const meta = current.pack ?? {};
   // An unnamed personal pack is the Personal Pack, as the emoji board calls it.
   const packName =
@@ -187,14 +191,8 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   // Like the board's rail: the pack's avatar, else its first image.
   const avatarMxc = meta.avatar_url ?? images.find(([, image]) => image.url)?.[1].url;
 
-  // Forms keep their opening fields separate from the draft of saved edits.
-  const opening = {
-    base: draft?.base ?? imageForm?.base ?? metaForm?.base ?? base,
-    content: current,
-  };
   const openForm = (form: OpenForms) => setPending((previous) => ({ ...previous, ...form }));
-  const cancelForm = (form: keyof OpenForms) =>
-    setPending((previous) => withoutForm(previous, form));
+  const cancelForm = (form: keyof OpenForms) => openForm({ [form]: undefined });
 
   const edit = (
     change: (pack: PackContent) => PackContent,
@@ -213,18 +211,19 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const saveForm = (
     form: keyof OpenForms,
     change: (pack: PackContent) => PackContent | undefined
-  ) =>
+  ) => {
+    const latest = readLatest().content;
+    refresh();
     setPending((previous) => {
-      const open = previous[form];
-      if (!open) return previous;
-      const { draft: pending } = previous;
-      const content =
-        pending && !packContentEqual(pending.base, open.base)
-          ? undefined
-          : change(pending?.content ?? open.content);
-      if (!content) return { ...previous, blocked: form };
-      return { ...withoutForm(previous, form), draft: { base: open.base, content } };
+      const pending = previous.draft;
+      const currentPack = pending?.content ?? latest;
+      if (!previous[form] || formConflict({ [form]: previous[form] }, currentPack)) return previous;
+      const content = change(currentPack);
+      return content
+        ? { ...previous, [form]: undefined, draft: { base: pending?.base ?? latest, content } }
+        : previous;
     });
+  };
 
   const reset = () => {
     setPending({});
@@ -282,13 +281,13 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const handleApply = async () => {
     if (!changed) return;
     const latest = readLatest();
-    if (formConflict || conflicts(latest.content)) {
+    if (conflicts(latest.content) || formConflict(openForms, draft?.content ?? latest.content)) {
       refresh();
       return;
     }
     const content = removePackImages(draft?.content ?? latest.content, removed.keys());
     if (!draft && content === latest.content) {
-      reset();
+      setRemoved(new Map());
       return;
     }
     setSaving(true);
@@ -308,7 +307,8 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
       }
       if (!alive()) return;
       setApplied({ base: latest.saved, content, roomWrites });
-      reset();
+      setPending((previous) => ({ ...previous, draft: undefined }));
+      setRemoved(new Map());
     } catch {
       if (alive()) setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
     } finally {
@@ -339,14 +339,14 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
       <PageScroll header={header}>
         <PageContent style={CONTENT_INSET}>
           <Box direction="Column" gap="500">
-            {changed && (
+            {(changed || editorStale) && (
               <div style={PENDING_BAR_STYLE}>
                 <Box alignItems="Center" gap="200" wrap="Wrap">
                   <Box grow="Yes">
-                    <Text size="T300" role={stale || formConflict ? 'alert' : undefined}>
+                    <Text size="T300" role={stale || editorStale ? 'alert' : undefined}>
                       {stale
                         ? t('sharedUi.imagePackContent.staleDraft')
-                        : formConflict
+                        : editorStale
                           ? t('sharedUi.imagePackContent.staleForm')
                           : t('sharedUi.imagePackContent.changesSavedApplyWhenReady')}
                     </Text>
@@ -361,7 +361,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       fill="Solid"
                       type="button"
                       tone="success"
-                      disabled={saving || stale || formConflict}
+                      disabled={saving || !changed || stale || editorStale}
                       onClick={() => void handleApply()}
                       before={
                         saving ? <Spinner size="100" variant="Success" fill="Solid" /> : undefined
@@ -387,7 +387,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
               <SequenceCard direction="Column" gap="400" style={CARD_STYLE}>
                 {metaForm ? (
                   <PackMetaEditor
-                    meta={metaForm.content.pack ?? {}}
+                    meta={metaForm.fields}
                     onCancel={() => cancelForm('meta')}
                     onSave={(changes) => saveForm('meta', (pack) => changePackMeta(pack, changes))}
                   />
@@ -405,7 +405,17 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       )}
                     </Box>
                     {canEdit && (
-                      <KitButton type="button" onClick={() => openForm({ meta: opening })}>
+                      <KitButton
+                        type="button"
+                        onClick={() =>
+                          openForm({
+                            meta: {
+                              fields: packMetaFields(current),
+                              liveRoom: !!address && !isDeletedPack(current),
+                            },
+                          })
+                        }
+                      >
                         <Text as="span" size="B300">
                           {t('sharedUi.packMeta.edit')}
                         </Text>
@@ -454,21 +464,21 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                 {t('sharedUi.imagePackContent.images')}
               </Text>
               <SequenceCard direction="Column" gap="100" style={CARD_STYLE}>
-                {images.length === 0 && (
+                {rows.length === 0 && (
                   <Text size="T300" priority="300">
                     {t('sharedUi.imagePackContent.noImages')}
                   </Text>
                 )}
-                {images.map(([shortcode, image]) => (
+                {rows.map(([shortcode, image]) => (
                   <PackImageRow
                     key={shortcode}
                     shortcode={shortcode}
-                    image={shortcode === editingRow ? (openingImage ?? image) : image}
+                    image={imageForm?.shortcode === shortcode ? imageForm.occupant : image}
                     canEdit={canEdit}
                     removed={removed.has(shortcode)}
-                    editing={editingRow === shortcode}
+                    editing={imageForm?.shortcode === shortcode}
                     isTaken={isTaken}
-                    onEdit={() => openForm({ image: { ...opening, shortcode } })}
+                    onEdit={() => openForm({ image: { shortcode, occupant: image } })}
                     onCancelEdit={() => cancelForm('image')}
                     onSave={(changes) =>
                       saveForm('image', (pack) => changePackImage(pack, shortcode, changes))
