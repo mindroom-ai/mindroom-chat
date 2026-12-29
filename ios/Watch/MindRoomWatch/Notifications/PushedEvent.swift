@@ -13,13 +13,16 @@ enum PushedEvent {
 
     static let category = "MINDROOM_EVENT"
 
+    /// Keep the originating client even when the event cannot be read, so callers can distinguish stale work from a retry.
     @MainActor
     static func load(
-        userInfo: [AnyHashable: Any], session: MatrixSession, fallbackTitle: String? = nil
-    ) async -> PushedEvent? {
-        guard let roomId = userInfo["room_id"] as? String, let pushedId = userInfo["event_id"] as? String else { return nil }
+        userInfo: [AnyHashable: Any], session: MatrixSession?, fallbackTitle: String? = nil
+    ) async -> (event: PushedEvent?, client: Client?) {
+        guard let session, let roomId = userInfo["room_id"] as? String,
+              let pushedId = userInfo["event_id"] as? String else { return (nil, nil) }
         if session.client == nil { await session.restore() }
-        guard let client = session.client, let userId = try? client.userId() else { return nil }
+        guard let client = session.client else { return (nil, nil) }
+        guard let userId = try? client.userId() else { return (nil, client) }
         var trustContext: (RoomTrust, Task<Void, Never>)?
         func initialRead(in room: Room) async -> [String]? {
             // Read trust beside the event, just as the thread screen does; a failed read keeps the cached trust.
@@ -54,7 +57,7 @@ enum PushedEvent {
             }
         }
         guard !Task.isCancelled, session.client === client, let room, let (trust, trustRead) = trustContext,
-              var jsons = read, var event = jsons.first.flatMap(parse) else { return nil }
+              var jsons = read, var event = jsons.first.flatMap(parse) else { return (nil, client) }
         // A finished agent reply is pushed as the edit that finished it: the push is about the reply.
         var eventId = pushedId
         let subject = ThreadSnapshot.pushedEventId(of: event)
@@ -70,12 +73,12 @@ enum PushedEvent {
             }
             let pushed = threadSnapshot(events, accounts: trust.accounts, userId: userId).pushed(eventId: eventId)
             switch pushed {
-            case let .approval(card, actionable): return .approval(card, actionable: actionable, roomId: roomId)
-            case let .question(question): return .question(question, roomId: roomId, threadId: rootId)
+            case let .approval(card, actionable): return (.approval(card, actionable: actionable, roomId: roomId), client)
+            case let .question(question): return (.question(question, roomId: roomId, threadId: rootId), client)
             case .message: break
             }
         }
-        guard !ApprovalCard.isApprovalEvent(event) else { return nil }
+        guard !ApprovalCard.isApprovalEvent(event) else { return (nil, client) }
         // The message as its sender's newest edit that can be read says it.
         let sender = event["sender"] as? String
         let latestEdit = jsons.dropFirst().compactMap(parse)
@@ -93,6 +96,6 @@ enum PushedEvent {
         let senderName = NotificationSenderName.resolve(
             sender: trimmedSender, memberDisplayName: nil, userInfo: userInfo, fallbackTitle: fallbackTitle
         )
-        return .message(sender: trimmedSender, senderName: senderName, text: text, roomId: roomId, threadId: rootId)
+        return (.message(sender: trimmedSender, senderName: senderName, text: text, roomId: roomId, threadId: rootId), client)
     }
 }

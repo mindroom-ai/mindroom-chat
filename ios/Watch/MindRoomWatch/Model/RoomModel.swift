@@ -64,6 +64,7 @@ final class RoomModel: ObservableObject {
     /// The event ids of the messages this watch sent since the model started.
     private var sentHere: Set<String> = []
     private let client: Client
+    var isCurrentClient: Bool { MatrixSession.shared?.client === client }
 
     /// `persistsResolved`: whether the room's trust writes `ResolvedCache` from now on, with what it already
     /// read. The default room's model, which the app shows, asks for that, until another takes its place. The

@@ -17,7 +17,7 @@ public final class WatchSync {
     private var closing = false
     private var transition: Task<Void, Never>?
     public private(set) var isPaused = false
-    public var wantsSync: Bool { !closing && (inFront || !temporary.isEmpty) }
+    var wantsSync: Bool { !closing && (inFront || !temporary.isEmpty) }
 
     public init(start: @escaping @MainActor () async -> Void,
                 stop: @escaping @MainActor () async -> Void,
