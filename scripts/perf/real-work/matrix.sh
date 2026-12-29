@@ -25,7 +25,7 @@
 # slot lists so the host is not overloaded while measuring.
 #
 # Each remote job makes private scratch in /tmp (gce and gce-dev: encrypted /work/tmp).
-# Only the slot runner stops services; see docs/perf-and-testing.md for recovery.
+# Multi-agent workers request guarded down; the runner owns final slot cleanup (see docs/perf-and-testing.md).
 # Exits non-zero when any run failed or left no results, and lists which.
 set -euo pipefail
 

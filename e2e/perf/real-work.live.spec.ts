@@ -48,7 +48,7 @@ import { setRoomCompact } from '../helpers/roomViewSwitch';
  * `live.streams`) its live phase keeps that many replies streaming, the spec waits 60 s for the
  * ramp, over which the driver spreads the first replies' starts so the windows do not all meet them
  * at the same point, and the scenarios run. A profile with more than one agent starts the stack with
- * `--agents <agents>` and requests teardown at the end; the fresh slot runner does it when present.
+ * `--agents <agents>` and requests guarded `down` after each worker.
  *
  * Scenarios, in this order, each one measurement window of e2e/helpers/perfProbe.ts:
  *
