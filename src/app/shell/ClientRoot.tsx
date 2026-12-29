@@ -495,13 +495,14 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const getPrefetchConfig = useLivePrefetchConfig();
   const subscribePrefetchConfig = usePrefetchConfigSubscription();
   const { mx } = startup;
-  const keysLost =
-    !cancelling && startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
-  const recovery = useRecoveryActions(session, keysLost ? undefined : mx);
 
   useEffect(() => {
     latestSession.current = session;
   }, [session]);
+
+  const keysLost =
+    !cancelling && startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
+  const recovery = useRecoveryActions(session, keysLost ? undefined : mx);
 
   // Account teardown: keys unlocked for this account and its cached queries go with it. What its
   // pages kept in the app-wide store goes when they unmount (`ClientBindAtoms`, `accountState.ts`).
