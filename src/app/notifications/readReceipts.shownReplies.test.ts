@@ -55,7 +55,10 @@ const setup = (threads: ReturnType<typeof thread>[]) => {
     findEventById: vi.fn(),
     getEventReadUpTo: vi.fn(() => null),
     getLiveTimeline: vi.fn(() => ({ getEvents: (): MatrixEvent[] => [] })),
-    getThread: vi.fn((id: string) => threads.find((candidate) => candidate.id === id) ?? null),
+    getThread: vi.fn((id: string) => {
+      const held = threads.find((candidate) => candidate.id === id);
+      return held ? Object.assign(held, { room }) : null;
+    }),
     getThreads: vi.fn(() => threads),
   };
   return {

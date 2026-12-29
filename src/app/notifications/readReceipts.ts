@@ -13,6 +13,7 @@ import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
+import { isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
@@ -22,6 +23,7 @@ import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { untilAborted } from '../lib/mindroomRequestError';
 import { isClientClosed } from '../matrix/client/closeClient';
+import { getRetainedThreadSummaryReply } from '../matrix/client/unopenedThreadEdits';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
@@ -57,6 +59,9 @@ const newer = (
 
 const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
   isConfirmed(event) && isVisibleThreadReplyEvent(event, room);
+
+const isConfirmedUnreadReply: typeof isConfirmedReply = (event, room) =>
+  isConfirmed(event) && isUnreadWorthyReply(event, room);
 
 /**
  * The edit that finished a reply streamed in a thread. The server counts the finished reply as
@@ -106,12 +111,17 @@ const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
 };
 
 /** Add bundled receipt candidates without changing how any SDK copy contributes its own finish. */
-const wholeThreadTail = (room: Room, thread: Thread, knownTail = latestThreadReply(thread)) => {
+const wholeThreadTail = (
+  room: Room,
+  thread: Thread,
+  knownTail = latestThreadReply(thread),
+  isReply = isConfirmedReply
+) => {
   const { id: rootId, replyToEvent: summary } = thread;
   const root = resolveThreadRootRevision(room, rootId)?.event;
   const bundled = getBundledThreadPreviews(room, root).reply;
   const id = bundled?.getId();
-  if (!id || !bundled || !isConfirmedReply(bundled, room)) return { target: knownTail };
+  if (!id || !bundled || !isReply(bundled, room)) return { target: knownTail };
   const sdkCopy =
     thread.events?.find((event) => event.getId() === id) ??
     (summary?.getId() === id ? summary : undefined);
@@ -124,7 +134,7 @@ const wholeThreadTail = (room: Room, thread: Thread, knownTail = latestThreadRep
   for (const reply of [bundled, coldCopy]) {
     if (!reply || reply.threadRootId !== rootId || reply.getSender() !== bundled.getSender())
       continue;
-    if (!isConfirmedReply(reply, room)) continue;
+    if (!isReply(reply, room)) continue;
     if (!sdkCopy && newer(reply, target) === reply) {
       target = reply;
       parent = reply;
@@ -354,21 +364,29 @@ const threadReceiptReads = (
 const receiptReachesKnownTail = (
   thread: Thread,
   target: MatrixEvent,
-  loadedTail?: readonly MatrixEvent[]
+  loadedTail?: readonly MatrixEvent[],
+  source?: 'classic'
 ): boolean => {
   const { room } = thread;
+  const classic = source === 'classic';
+  const isReply = classic ? isConfirmedUnreadReply : isConfirmedReply;
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
-  const followsTarget = (event: MatrixEvent) =>
-    isConfirmedReply(event, room)
+  const followsTarget = (event: MatrixEvent | null | undefined) =>
+    !!event &&
+    (isReply(event, room)
       ? (event.getId() !== target.relationEventId && isLater(event)) ||
         isLater(finishingEditOf(event, thread))
-      : isConfirmedFinishingEdit(event) && isLater(event);
+      : isConfirmedFinishingEdit(event) && isLater(event));
   return (
     loadedTail !== undefined &&
     !loadedTail.some(followsTarget) &&
     !thread.events?.some(followsTarget) &&
-    !(thread.replyToEvent && followsTarget(thread.replyToEvent))
+    !followsTarget(thread.replyToEvent) &&
+    // Classic can know a finish even after the SDK summary moves on to a different reply.
+    (!classic ||
+      (!followsTarget(getRetainedThreadSummaryReply(thread)) &&
+        wholeThreadTail(room, thread, target, isReply).target === target))
   );
 };
 
@@ -536,13 +554,8 @@ const readShownThreadReplies = async (
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
       const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
-      // The room can be live before this thread's tail is shown or even loaded.
       const threadShown = shown.filter((event) => event.threadRootId === rootId);
-      // A title summary can hide a finishing edit on a separate bundled reply.
-      const reachesTail =
-        thread &&
-        receiptReachesKnownTail(thread, target, threadShown) &&
-        wholeThreadTail(room, thread, target).target === target;
+      const reachesTail = thread && receiptReachesKnownTail(thread, target, threadShown, 'classic');
       await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );
