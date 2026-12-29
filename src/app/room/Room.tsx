@@ -83,7 +83,12 @@ import {
 } from '../ui/panels/ResizablePanel';
 import { layoutParentOf, usePanelSlot } from '../ui/panels/panelPresence';
 import { type PanelFrame, PanelFrameProvider } from '../ui/panels/panelFrameContext';
-import { type PanelMode, type RoomPanel, useRoomPanels } from '../ui/panels/roomPanels';
+import {
+  makeRoomAmongRoomWidePanels,
+  type PanelMode,
+  type RoomPanel,
+  useRoomPanels,
+} from '../ui/panels/roomPanels';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
 import {
@@ -992,8 +997,10 @@ function RoomContent() {
     liveMain && !second.occupied
       ? (exit, target) => {
           if (!second.move(liveMain)) return;
-          // Keep exits this conversation, so only the destination makes room for the pin.
-          if (target.roomId === roomId) clearMembersForSecond.current();
+          if (target.roomId === roomId) {
+            makeRoomAmongRoomWidePanels(panels, 'thread');
+            clearMembersForSecond.current();
+          }
           if (target.roomId)
             closeConversationPanel(
               store,

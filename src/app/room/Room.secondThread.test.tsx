@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
 import { phoneSheetSlotAtom } from '../navigation/phoneNavDrawer';
+import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
@@ -280,6 +281,7 @@ vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
 vi.mock('../calls/CallPanel', () => ({ CallPanel: () => null }));
 vi.mock('../calls/transcription/LiveTranscriptPanel', () => ({ LiveTranscriptPanel: () => null }));
+vi.mock('../subagents/SubagentsPanelPart', () => ({ SubagentsPanelPart: () => null }));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
   useConversationCanvases: () => [],
@@ -475,6 +477,7 @@ afterEach(() => {
   cleanup();
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
+  store.set(subagentsPanelAtom, undefined);
   store.set(pendingRoomDestinationAtom, undefined);
   store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
@@ -612,6 +615,27 @@ describe('the second thread beside the open one', () => {
     state.pathname = '/home/!r';
     await renderRoom('$a');
     expect(state.view?.shownPanel).toBe('test-board/threads');
+  });
+
+  it('replaces room-wide Sub-agents with the kept thread when returning to its room', async () => {
+    await renderRoom('$a');
+    await act(async () => state.view?.onPanelToggle?.('subagents'));
+    expect(state.view?.shownPanel).toBe('subagents');
+
+    await act(async () =>
+      state.view?.onKeepThread?.(
+        () => {
+          state.thread = undefined;
+        },
+        { roomId: room.roomId }
+      )
+    );
+    await rerenderRoom?.();
+
+    expect(state.view?.threadId).toBeUndefined();
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+    expect(getDefaultStore().get(subagentsPanelAtom)).toBeUndefined();
   });
 
   it('closes the source thread’s panel, not the timeline’s, when keeping a shared-link thread', async () => {
