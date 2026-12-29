@@ -63,8 +63,11 @@ export const moveSpaceLinks = async (
   [...spaceIds].forEach((spaceId) => {
     const child = stateOf(client.getRoom(spaceId), StateEvent.SpaceChild, oldRoomId)?.getContent();
     if (!hasVia(child)) return;
-    tryToSend(spaceId, StateEvent.SpaceChild, child, newRoomId);
-    tryToSend(spaceId, StateEvent.SpaceChild, {}, oldRoomId);
+    writes.push(
+      send(spaceId, StateEvent.SpaceChild, child, newRoomId)
+        .then(() => send(spaceId, StateEvent.SpaceChild, {}, oldRoomId))
+        .catch(() => undefined)
+    );
   });
 
   const oldState = oldRoom?.getLiveTimeline().getState(EventTimeline.FORWARDS);

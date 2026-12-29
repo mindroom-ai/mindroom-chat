@@ -33,6 +33,7 @@ test('covers every route pattern of the app', async () => {
   assert.ok(routes.every((route) => route.startsWith('/') && !route.includes(':')));
   assert.ok(routes.includes('/explore/mindroom.chat'));
   assert.ok(routes.includes('/p/example'));
+  assert.ok(routes.includes('/p/example/files/a/b.txt'));
   assert.ok(routes.includes('/ui'));
   assert.ok(routes.includes('/ui/settings'));
   assert.ok(routes.includes('/ui/settings/appearance'));

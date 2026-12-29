@@ -116,6 +116,7 @@ type Query = {
   abort: AbortController;
   timer: ReturnType<typeof setTimeout>;
 };
+export type PendingThreadModelChange = { settled: Promise<void>; isApplied: () => boolean };
 type Command = {
   scope: Scope;
   runtime: ModelRuntime;
@@ -130,7 +131,7 @@ type Command = {
   generation: number;
   early: ModelSelectionResult[];
   outcome?: 'applied' | 'not-applied';
-  confirmation: { settled: Promise<void>; isApplied: () => boolean };
+  confirmation: PendingThreadModelChange;
   settleConfirmation: () => void;
   timer: ReturnType<typeof setTimeout>;
 };
@@ -1111,7 +1112,7 @@ export class ModelController {
   }
 
   /** Read only: captures the specific picker mutation, even while its preflight is running. */
-  pendingThreadChange(roomId: string, threadId: string): Command['confirmation'] | undefined {
+  pendingThreadChange(roomId: string, threadId: string): PendingThreadModelChange | undefined {
     const scope = this.scopes.get(JSON.stringify([roomId, threadId]));
     return (scope?.command ?? scope?.send)?.confirmation;
   }
@@ -1572,6 +1573,17 @@ export const getModelController = (mx: MatrixClient): ModelController => {
 /** Does not create a controller, subscribe, or start discovery on ordinary sends. */
 export const getPendingThreadModelChange = (mx: MatrixClient, roomId: string, threadId?: string) =>
   threadId ? controllers.get(mx)?.pendingThreadChange(roomId, threadId) : undefined;
+
+type ModelSendTarget = { roomId: string; threadId?: string };
+export const isConfirmedModelSendTarget = (
+  change: PendingThreadModelChange,
+  expected: ModelSendTarget,
+  actual: ModelSendTarget
+): boolean =>
+  change.isApplied() &&
+  expected.threadId !== undefined &&
+  actual.roomId === expected.roomId &&
+  actual.threadId === expected.threadId;
 
 export const disposeModelController = (mx: MatrixClient): void => controllers.get(mx)?.dispose();
 

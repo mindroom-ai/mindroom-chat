@@ -503,6 +503,71 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(withWarning.webContentFootprintAgeMs, 2_000)
     }
 
+    func testMemoryTrendPreservesPeaksAndWarningsThroughAReliefBurst() throws {
+        typealias Reading = MindRoomWebKitMemory.Reading
+        let category = "MemoryPressure"
+        func pressure(_ reason: String, _ metrics: String, at offset: TimeInterval, pid: Int = 123)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[\(pid)] WebKit memory usage statistics at time of \(reason):\n\(metrics)",
+                at: offset, category: category)
+        }
+        func relief(_ totals: String, at offset: TimeInterval, pid: Int = 123)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[\(pid)] Memory pressure relief: Total: res = 0/0/0, res+swap = \(totals)",
+                at: offset, category: category)
+        }
+        let olderAges = [590, 470, 350, 210]
+        let older = olderAges.map {
+            log("WebContent[123] Current memory footprint: 75 MB", at: -Double($0), category: category)
+        }
+        let observations = older + [
+            log("WebContent[123] Memory usage info dump\njavascript_gc_heap_capacity_mb: 32",
+                at: -116, category: "PerformanceLogging"),
+            pressure("warning memory pressure notification", "phys_footprint_mb: 280", at: -111),
+            pressure("out of memory death", "phys_footprint_mb: 510", at: -108),
+            pressure("warning memory pressure notification", "phys_footprint_mb: 420\ncompressed_mb: 12", at: -105),
+            pressure("critical memory pressure notification", "phys_footprint_mb: 520\ncompressed_mb: 18\n" +
+                "javascript_gc_heap_capacity_mb: 96\ndocument_count: 5", at: -100),
+            log("WebContent[123] Current memory footprint: 921 MB", at: -97, category: category),
+            relief("1500000001/800000003/-699999998", at: -94),
+            relief("1200000001/1100000007/-99999994", at: -91)
+        ] + (3...176).map { relief("600000001/400000003/-199999998", at: -Double($0) / 2) }
+        let last = relief("600000001/400000003/-199999998", at: -1)
+        let eligible = observations + [last, last]
+        let distractors = [
+            pressure("warning memory pressure notification", "phys_footprint_mb: 9999", at: -117, pid: 456),
+            relief("9999999999/9999999999/0", at: -90, pid: 456),
+            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash", at: -0.5),
+            relief("9999999999/9999999999/0", at: -0.25),
+            pressure("out of memory death", "phys_footprint_mb: 9999", at: -0.125)
+        ]
+        let state = details(eligible + distractors)
+        let trail = try XCTUnwrap(state.webContentMemory)
+        let latest = Reading(ageMs: 1_000, source: .relief,
+            metrics: ["res_swap_before_bytes": 600_000_001, "res_swap_after_bytes": 400_000_003])
+        let expected: [Reading] = olderAges.map {
+            .init(ageMs: $0 * 1_000, source: .current, metrics: ["phys_footprint_mb": 75])
+        } + [
+            .init(ageMs: 116_000, source: .performance, metrics: ["javascript_gc_heap_capacity_mb": 32]),
+            .init(ageMs: 111_000, source: .warning, metrics: ["phys_footprint_mb": 280]),
+            .init(ageMs: 108_000, source: .oom, metrics: ["phys_footprint_mb": 510]),
+            .init(ageMs: 100_000, source: .critical, metrics: ["phys_footprint_mb": 520, "compressed_mb": 18,
+                "javascript_gc_heap_capacity_mb": 96, "document_count": 5]),
+            .init(ageMs: 97_000, source: .current, metrics: ["phys_footprint_mb": 921]),
+            .init(ageMs: 94_000, source: .relief,
+                metrics: ["res_swap_before_bytes": 1_500_000_001, "res_swap_after_bytes": 800_000_003]),
+            .init(ageMs: 91_000, source: .relief,
+                metrics: ["res_swap_before_bytes": 1_200_000_001, "res_swap_after_bytes": 1_100_000_007]),
+            latest, latest // Separate observations with identical ages and metrics.
+        ]
+        XCTAssertEqual(trail.readings, expected)
+        XCTAssertEqual(trail.omittedCount, eligible.count - expected.count)
+        XCTAssertTrue(trail.isValid)
+        XCTAssertEqual(state.webContentFootprintMb, 381)
+        XCTAssertEqual(state.webContentFootprintAgeMs, 1_000)
+        XCTAssertNil(state.webContentJsHeapMb)
+    }
+
     func testMemoryTrendKeepsEarlierBreakdownThroughChurnAndDoesNotGuessPID() throws {
         let old = log("WebContent[123] Memory usage info dump at MainFrameLoadCompleted\n" +
                       "javascript_gc_heap_capacity_mb: 32\nphys_footprint_mb: 80", at: -550, category: "PerformanceLogging")
@@ -520,32 +585,70 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testOlderMemoryBucketsPreferBreakdownsToReliefAndKeepTheOldestOnTies() throws {
-        let relief = "WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 2097152/1048576/-1048576"
-        let recentSeconds = (1...8).reversed()
-        let samples = recentSeconds.map { log(relief, at: -Double($0), category: "MemoryPressure") }
+        let relief = "WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = "
+        let lowRelief = relief + "20/10/-10"
+        let recentSeconds = (1...14).reversed()
+        let samples = recentSeconds.map {
+            log(relief + "2097152/1048576/-1048576", at: -Double($0), category: "MemoryPressure")
+        }
+        let warning = "WebContent[123] WebKit memory usage statistics at time of warning memory pressure notification:\n" +
+            "phys_footprint_mb: "
         let dump = "WebContent[123] Memory usage info dump\nphys_footprint_mb: 4\njavascript_gc_heap_capacity_mb: "
-        let state = details([
-            log(relief, at: -282, category: "MemoryPressure"),
+        let older = [
+            log(warning + "1", at: -550, category: "MemoryPressure"),
+            log(lowRelief, at: -405, category: "MemoryPressure"),
+            log(warning + "2", at: -395, category: "MemoryPressure"),
+            log(warning + "3", at: -390, category: "MemoryPressure"),
+            log(lowRelief, at: -282, category: "MemoryPressure"),
             log("WebContent[123] Dirty memory per VM tag at time of warning memory pressure notification:\n" +
                 "  IOSurface: 2 MB in 1 regions", at: -272, category: "MemoryPressure"),
-            log(relief, at: -260, category: "MemoryPressure"),
-            log(relief, at: -172, category: "MemoryPressure"),
+            log(lowRelief, at: -260, category: "MemoryPressure"),
+            log(lowRelief, at: -172, category: "MemoryPressure"),
             log(dump + "2", at: -160, category: "PerformanceLogging"),
             log(dump + "3", at: -150, category: "PerformanceLogging")
-        ] + samples + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        ]
+        let state = details(older + samples + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
 
         let trail = try XCTUnwrap(state.webContentMemory)
-        XCTAssertEqual(Array(trail.readings.dropLast(8)), [
+        // The oldest relief peak and three highlights overlap bucket winners, leaving eight slots for the newest tail.
+        let expected: [MindRoomWebKitMemory.Reading] = [
+            .init(ageMs: 550_000, source: .warning, metrics: ["phys_footprint_mb": 1]),
+            .init(ageMs: 395_000, source: .warning, metrics: ["phys_footprint_mb": 2]),
             .init(ageMs: 272_000, source: .warning, metrics: ["dirty_iosurface_mb": 2]),
             .init(ageMs: 160_000, source: .performance, metrics: ["phys_footprint_mb": 4, "javascript_gc_heap_capacity_mb": 2])
-        ])
-        XCTAssertEqual(Array(trail.readings.suffix(8)), recentSeconds.map {
+        ] + ([14] + recentSeconds.suffix(8)).map {
             .init(ageMs: $0 * 1_000, source: .relief, metrics: ["res_swap_before_bytes": 2_097_152, "res_swap_after_bytes": 1_048_576])
-        })
-        XCTAssertEqual(trail.omittedCount, 4)
+        }
+        XCTAssertEqual(trail.readings, expected)
+        XCTAssertEqual(trail.omittedCount, older.count + samples.count - expected.count)
         XCTAssertEqual(state.webContentFootprintMb, 1)
         XCTAssertEqual(state.webContentFootprintAgeMs, 1_000)
         XCTAssertNil(state.webContentJsHeapMb)
+    }
+
+    func testOlderMemoryBucketKeepsCriticalPressureOverALaterWarningOnATie() throws {
+        func pressure(_ reason: String, footprint: Int, at offset: TimeInterval)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[123] WebKit memory usage statistics at time of \(reason):\nphys_footprint_mb: \(footprint)",
+                at: offset, category: "MemoryPressure")
+        }
+        let tail = (1...20).reversed().map {
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: -Double($0), category: "MemoryPressure")
+        }
+        let state = details([
+            pressure("warning memory pressure notification", footprint: 100, at: -420),
+            pressure("critical memory pressure notification", footprint: 150, at: -290),
+            pressure("warning memory pressure notification", footprint: 160, at: -270),
+            pressure("out of memory death", footprint: 200, at: -21)
+        ] + tail + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        let trail = try XCTUnwrap(state.webContentMemory)
+        // The early warning and OOM already win the pressure highlights; the critical reading needs its older bucket.
+        XCTAssertEqual(trail.readings.filter { $0.source != .relief }, [
+            .init(ageMs: 420_000, source: .warning, metrics: ["phys_footprint_mb": 100]),
+            .init(ageMs: 290_000, source: .critical, metrics: ["phys_footprint_mb": 150]),
+            .init(ageMs: 21_000, source: .oom, metrics: ["phys_footprint_mb": 200])
+        ])
     }
 
     func testDirtyDebugHeaderRecoversTheMissingStatsHeaderWithoutDisplacingRelief() throws {
@@ -589,7 +692,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(periodic.map(\.ageMs), ages.map { $0 * 1_000 })
         XCTAssertEqual(periodic.first?.metrics, ["javascript_gc_heap_size_mb": 40, "document_count": 2, "dirty_bmalloc_mb": 70])
         XCTAssertEqual(trail.readings.filter { $0.source != .debug }, baseline.readings)
-        XCTAssertEqual(trail.omittedCount, baseline.omittedCount)
+        XCTAssertEqual(trail.readings.count, 23)
+        XCTAssertEqual(trail.omittedCount, 0)
         XCTAssertTrue(trail.isValid)
     }
 

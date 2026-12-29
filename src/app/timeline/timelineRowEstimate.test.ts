@@ -11,6 +11,8 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import * as roomUtils from '../matrix/room';
 import { buildPollEditContent, buildPollStartContent } from '../event-store/polls/pollProtocol';
+import { findPollObserver } from '../event-store/polls/pollHydration';
+import { derivePollResults } from '../event-store/polls/pollTally';
 import type { PollDraft } from '../event-store/polls/pollTypes';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { INTERACTIVE_INSTRUCTION_TEXT } from '../matrix/protocol/interactiveQuestion';
@@ -212,22 +214,41 @@ describe('native poll row estimation', () => {
     expect(continuedH(poll, PHONE)).toBe(254 + 4 * 24 + 2 * (18 + 5 * 22 - 42));
   });
 
-  it('updates the hidden notice and footer for ends, votes, retractions, and redactions', async () => {
+  it('matches the tally when cached closes and ballots change, without fetching relations', async () => {
     const type = 'm.poll.start';
-    const content = buildPollStartContent({ ...pollDraft(), kind: 'undisclosed' }, type);
-    const poll = ev({ type, content });
-    const room = new Room('!r:x', {} as MatrixClient, USER);
+    const parsedStart = { ...pollDraft(), kind: 'undisclosed' } as const;
+    const poll = ev({ type, content: buildPollStartContent(parsedStart, type) });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
+    const fetchRelations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const room = new Room('!r:x', mx, USER);
     const moderator = '@moderator:example.org';
     vi.spyOn(room.currentState, 'maySendRedactionForEvent').mockImplementation(
       (event, sender) => event === poll && sender === moderator
     );
     const timelineSet = room.getUnfilteredTimelineSet();
     const opts = { ...FINE, timelineSet };
-    const height = () => continuedH(poll, opts);
-    const add = async (type: string, offset: number, answers?: string[], sender = USER) => {
+    const candidateEvents: MatrixEvent[] = [];
+    const check = (height: number, isEnded: boolean, myAnswers: string[] = []) => {
+      expect(continuedH(poll, opts)).toBe(height);
+      expect(
+        derivePollResults({ parsedStart, rootEvent: poll, room, candidateEvents, viewerId: USER })
+      ).toMatchObject({
+        isEnded,
+        myAnswers,
+        totalVoters: Number(!!myAnswers.length),
+        winnerIds: isEnded ? myAnswers : [],
+      });
+    };
+    const add = async (
+      id: string,
+      type: string,
+      offset: number,
+      answers?: string[],
+      sender = USER
+    ) => {
       const event = ev({
         type,
-        id: `$${type}-${offset}`,
+        id,
         sender,
         ts: BASE_TS + offset,
         content: {
@@ -235,6 +256,7 @@ describe('native poll row estimation', () => {
           'm.relates_to': { rel_type: 'm.reference', event_id: '$e' },
         },
       });
+      candidateEvents.push(event);
       await timelineSet.relations.aggregateChildEvent(event, timelineSet, poll);
       expect(threadH(event)).toBe(0);
       expect(roomH(event)).toBe(0);
@@ -242,28 +264,34 @@ describe('native poll row estimation', () => {
     };
 
     const openPx = 254 + 9 + 18;
-    const noVotesPx = 254 - 36;
-    expect(height()).toBe(openPx);
-    await add('m.poll.end', 2, undefined, '@bob:example.org');
-    expect(height()).toBe(openPx);
-    const laterEnd = await add('org.matrix.msc3381.poll.end', 6, undefined, moderator);
-    expect(height()).toBe(noVotesPx);
-    const end = await add('m.poll.end', 4);
-    await add('m.poll.response', 5, ['0']); // After the earliest end.
-    await add('m.poll.response', 1, ['0', 'unknown'], '@bob:example.org');
-    expect(height()).toBe(noVotesPx);
-    const vote = await add('org.matrix.msc3381.poll.response', 3, ['0']);
-    expect(height()).toBe(254);
-    const retraction = await add('m.poll.response', 4, []);
-    expect(height()).toBe(noVotesPx);
+    const noVotesPx = 218;
+    check(openPx, false);
+    await add('$unauthorized', 'm.poll.end', 2, undefined, '@bob:example.org');
+    check(openPx, false);
+    const laterEnd = await add('$later', 'org.matrix.msc3381.poll.end', 6, undefined, moderator);
+    const end = await add('$end', 'm.poll.end', 4);
+    await add('$late', 'm.poll.response', 5, ['1']);
+    const spoiled = await add('$z', 'org.matrix.msc3381.poll.response', 4, ['0', 'unknown']);
+    const vote = await add('$a', 'org.matrix.msc3381.poll.response', 4, ['0']);
+    check(noVotesPx, true);
+    redact(spoiled, '$redact-spoiled');
+    check(254, true, ['0']);
+    const retraction = await add('$zz', 'm.poll.response', 4, []);
+    check(noVotesPx, true);
     redact(retraction, '$redact-retraction');
-    expect(height()).toBe(254);
+    check(254, true, ['0']);
     redact(vote, '$redact-vote');
-    expect(height()).toBe(noVotesPx);
+    check(noVotesPx, true);
+    expect(
+      derivePollResults({ parsedStart, rootEvent: poll, room, candidateEvents, viewerId: USER })
+        .hasResponses
+    ).toBe(true); // The only remaining response is after the cutoff.
     redact(end, '$redact-end');
-    expect(height()).toBe(254); // The later end now includes the vote at timestamp +5.
+    check(254, true, ['1']);
     redact(laterEnd, '$redact-later-end');
-    expect(height()).toBe(openPx);
+    check(openPx, false, ['1']);
+    expect(findPollObserver(room, '$e')).toBeUndefined();
+    expect(fetchRelations).not.toHaveBeenCalled();
   });
 
   it('reprices edited questions, options and visibility using m.new_content', () => {

@@ -100,7 +100,12 @@ const MATRIX_ENDPOINTS = [
   ['event', /^\/rooms\/[^/]+\/(?:event|context)\/[^/]+\/?$/],
   ['room_state', /^\/rooms\/[^/]+\/state(?:\/[^/]+(?:\/[^/]*)?)?\/?$/],
   ['send', /^\/rooms\/[^/]+\/send\/[^/]+\/[^/]+\/?$/],
+  ['send_to_device', /^\/sendToDevice\/[^/]+\/[^/]+\/?$/],
   ['messages', /^\/rooms\/[^/]+\/messages\/?$/],
+  ['threads', /^\/rooms\/[^/]+\/threads\/?$/],
+  ['members', /^\/rooms\/[^/]+\/(?:members|joined_members)\/?$/],
+  ['typing', /^\/rooms\/[^/]+\/typing\/[^/]+\/?$/],
+  ['account_data', /^\/user\/[^/]+(?:\/rooms\/[^/]+)?\/account_data\/[^/]+\/?$/],
   ['relations', /^\/rooms\/[^/]+\/relations(?:\/[^/]+){1,3}\/?$/],
   ['sync', /^\/sync\/?$/],
   ['keys', /^\/(?:keys|room_keys)\//],
@@ -904,8 +909,11 @@ export const classifyDeepTraceNetworkRequest = (
       const path = versioned.exec(matrix[2] ?? '')?.[1] ?? '';
       const legacyMedia = matrix[1] === 'media';
       const route = legacyMedia ? `/media${path}` : path;
+      const msc3856Route = /^unstable\/org\.matrix\.msc3856(\/.*)$/.exec(matrix[2] ?? '')?.[1];
       const endpointKind =
-        MATRIX_ENDPOINTS.find(([, pattern]) => pattern.test(route))?.[0] ?? 'other';
+        MATRIX_ENDPOINTS.find(([kind, pattern]) =>
+          pattern.test(kind === 'threads' && !legacyMedia ? (msc3856Route ?? route) : route)
+        )?.[0] ?? 'other';
       if (legacyMedia || path.startsWith('/media/')) {
         return { category: 'matrix.media', endpointKind };
       }

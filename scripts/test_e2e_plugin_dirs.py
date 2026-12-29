@@ -1,9 +1,10 @@
-"""Tests of plugin directories in scripts/e2e-slot.sh --preview runs and in scripts/e2e-suite.sh: each runs from a
-throwaway repository that holds the scripts, with stand-ins for Docker, curl and the build."""
+"""Tests of E2E plugin directories and locking with throwaway repos and stand-ins for Docker, curl and the build."""
 
 from __future__ import annotations
 
+import fcntl
 import os
+import select
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+HAS_FLOCK = shutil.which("flock") is not None
 
 # Stands in for npx: `npx vite build --outDir <dir> ...` makes <dir>, with the plugins it was built with in plugins.
 FAKE_NPX = """#!/bin/sh
@@ -70,6 +72,15 @@ class PluginDirTestCase(unittest.TestCase):
         sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
         return repo, sha
 
+    def path_without_flock(self, *tools: str) -> str:
+        bin_dir = self.tmp / "no-flock"
+        bin_dir.mkdir()
+        for name in ("bash", "dirname", "find", "id", "mkdir", *tools):
+            tool = shutil.which(name, path=self.env["PATH"])
+            self.assertIsNotNone(tool, name)
+            (bin_dir / name).symlink_to(tool)
+        return str(bin_dir)
+
     def plugin(self, name: str, link_to: Path | None = None) -> Path:
         """A plugin directory with a lockfile, an installed package and a fixture page, linked to `link_to` as .mindroom-chat."""
         plugin = self.tmp / name
@@ -83,6 +94,46 @@ class PluginDirTestCase(unittest.TestCase):
         return plugin
 
 
+class SlotTokenTests(PluginDirTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        app, _ = self.repository({"scripts/e2e-slot.sh": "", "scripts/private-dir.sh": ""})
+        self.command = ["bash", str(app / "scripts/e2e-slot.sh"), "98", "bash", "-c", "echo ran"]
+        self.env["E2E_MAX_CONCURRENT"] = "1"
+
+    def test_missing_flock_stops_slot_without_waiting(self) -> None:
+        path = self.path_without_flock("curl", "date")
+        result = subprocess.run(self.command, capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=30)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        diagnostics = [line for line in result.stderr.splitlines() if line.startswith("e2e-slot 98:")]
+        self.assertEqual(len(diagnostics), 1, result.stderr)
+        self.assertIn("flock exit status 127", diagnostics[0])
+        self.assertIn("util-linux", diagnostics[0])
+        self.assertNotIn("waiting", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    @unittest.skipUnless(HAS_FLOCK, "flock is not installed")
+    def test_slot_waits_until_the_token_is_released(self) -> None:
+        token = self.snapshots / "tokens/token-1"
+        self.snapshots.mkdir(mode=0o700)
+        token.parent.mkdir()
+        with token.open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with subprocess.Popen(self.command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
+                try:
+                    self.assertTrue(select.select([run.stderr], [], [], 30)[0], "slot did not report waiting")
+                    self.assertIn(b"waiting: all 1 e2e runs", os.read(run.stderr.fileno(), 4096))
+                    self.assertIsNone(run.poll())
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    stdout, stderr = run.communicate(timeout=30)
+                    self.assertEqual(run.returncode, 0, stderr)
+                    self.assertEqual(stdout, b"ran\n")
+                finally:
+                    run.kill()
+                    run.wait(timeout=30)
+
+
+@unittest.skipUnless(HAS_FLOCK, "flock is not installed")
 class SlotPreviewTests(PluginDirTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -193,8 +244,21 @@ class SuiteTests(PluginDirTestCase):
         )
         self.log = self.tmp / "slot.log"
 
+    def test_missing_flock_stops_suite_before_creating_a_run(self) -> None:
+        path = self.path_without_flock("awk", "cut", "date", "git", "grep", "node", "sed", "sort")
+        # An empty slot list keeps the unfixed suite from probing ports.
+        result = subprocess.run(
+            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "", "e2e/a.spec.ts"],
+            capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=30,
+        )
+        self.assertFalse(self.snapshots.exists(), result.stderr)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertRegex(result.stderr, r"\Ae2e-suite: [^\n]*flock[^\n]*util-linux\n\Z")
+
     def runs(self, *options: str, **env: str) -> list[tuple[str, bool]]:
         """The suite's slot runs, as their Playwright filter and whether they are on the production build."""
+        if not HAS_FLOCK:
+            self.skipTest("flock is not installed")
         self.log.unlink(missing_ok=True)
         result = subprocess.run(
             ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", *options],

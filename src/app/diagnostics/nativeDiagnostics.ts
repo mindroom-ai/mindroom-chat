@@ -290,7 +290,7 @@ const normalizeWebContentMemory = (value: unknown): WebContentMemory => {
   if (!isRecord(value) || !isNonNegativeInteger(value.omittedCount)) {
     throw new Error('invalid WebContent memory history');
   }
-  // The native cap is eight recent, five older, and ten minute-spaced debug readings.
+  // The native cap is thirteen non-debug and ten minute-spaced debug readings.
   const readings = normalizeTrail(value.readings, 23, ({ source, metrics }, ageMs) => {
     if (ageMs > 600_000 || !hasValue(WEBKIT_MEMORY_SOURCES, source) || !isRecord(metrics)) {
       throw new Error('invalid WebContent memory reading');
