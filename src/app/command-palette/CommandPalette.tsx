@@ -913,7 +913,7 @@ export function CommandPalette({
           scrollRef={resultsRef}
           listed={[tab, pageId, chatStart?.person.id, query].join()}
           selectedItemId={selectedItem?.id}
-          selectedIndex={selectedIndex}
+          selectedIndex={cursor.interacted ? selectedIndex : undefined}
           onHighlight={(itemId) => {
             // The question's row must not take the person's highlight away.
             if (bridging || chatStart || (cursor.interacted && cursor.id === itemId)) return;

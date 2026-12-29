@@ -957,8 +957,9 @@ describe('CommandPalette', () => {
     });
     await type(view, 'walrus');
     expect(optionIds(view)).toEqual(['search-page']);
-    await press(view, 'ArrowDown');
     scrollIntoView.mockClear();
+    await press(view, 'ArrowDown');
+    expect(scrollIntoView).not.toHaveBeenCalled();
 
     items = [first];
     await act(async () => view.update(paletteElement(props)));
@@ -973,18 +974,24 @@ describe('CommandPalette', () => {
     expect(optionIds(view)).toEqual([first.id, second.id, 'search-page']);
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
 
+    items = [first];
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([first.id, 'search-page']);
+    expect(selectedId(view)).toBe('search-page');
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
+
     viewport.dispatchEvent(new Event('wheel'));
     const third = downloadedHit(3);
     items = [first, second, third];
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)).toEqual([first.id, second.id, third.id, 'search-page']);
     expect(selectedId(view)).toBe('search-page');
-    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
 
     await press(view, 'ArrowUp');
     await press(view, 'ArrowDown');
     expect(selectedId(view)).toBe('search-page');
-    expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    expect(scrollIntoView).toHaveBeenCalledTimes(4);
   });
 
   it.each([false, true])(
@@ -2161,12 +2168,20 @@ it('inserts a late whole phrase above a longer word without stealing Enter', asy
   };
   const props = { initialTab: 'messages' as const, useRecall: () => ({ items: [prefix] }) };
   setMessages({ status: 'loading' });
-  const view = renderPalette(props);
+  const scrollIntoView = vi.fn();
+  const view = renderPalette(props, {
+    createNodeMock: ({ props: nodeProps }) =>
+      (nodeProps as { 'data-item-id'?: string })['data-item-id'] === prefix.id
+        ? { scrollIntoView }
+        : null,
+  });
   await type(view, 'blue spark');
   expect(selectedId(view)).toBe(prefix.id);
+  expect(scrollIntoView).toHaveBeenCalledOnce();
   setMessages({ status: 'done', items: [whole] });
   await act(async () => view.update(paletteElement(props)));
   expect(optionIds(view)).toEqual([whole.id, prefix.id, 'search-page']);
+  expect(scrollIntoView).toHaveBeenCalledOnce();
   await press(view, 'Enter');
   expect(prefix.openRecall).toHaveBeenCalledOnce();
 });

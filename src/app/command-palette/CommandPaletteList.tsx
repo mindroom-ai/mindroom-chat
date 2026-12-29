@@ -410,7 +410,7 @@ export function CommandPaletteList({
   label,
   sections,
   selectedItemId,
-  selectedIndex = -1,
+  selectedIndex,
   scrollRef,
   listed,
   onSelect,
@@ -418,15 +418,18 @@ export function CommandPaletteList({
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
-  const follow = useRef<{ id?: string; index: number; manual: boolean }>({
-    index: -1,
-    manual: false,
-  });
+  const follow = useRef<{ id?: string; index?: number; manual: boolean }>({ manual: false });
   useEffect(() => {
     const previous = follow.current;
     const changed = previous.id !== selectedItemId;
     if (changed) previous.manual = false;
-    if (changed || (!previous.manual && selectedIndex > previous.index))
+    if (
+      changed ||
+      (!previous.manual &&
+        previous.index !== undefined &&
+        selectedIndex !== undefined &&
+        selectedIndex !== previous.index)
+    )
       selectedRef.current?.scrollIntoView({ block: 'nearest' });
     previous.id = selectedItemId;
     previous.index = selectedIndex;
