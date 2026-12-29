@@ -242,8 +242,19 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'ai-spending',
       'How much have I spent on AI this week or month, and what is left of my plan?',
-      `Open “${t('nav.usage')}” in the sidebar; if you hid that button, use “${t('featureUi.homeNav.options')}” (⋮) in “${t('nav.home')}”. The page shows the last 7 days for everyone using that MindRoom, not a monthly total or only your share: “${t('mindroomUi.usage.kpiSpend7d')}”, “${t('mindroomUi.usage.subscriptionQuotas')}”, and “${t('mindroomUi.usage.whereUsageGoes')}”. The button appears only when a connected MindRoom reports usage, and spending only when it has cost estimates.`,
-      ['cost', 'money', 'budget', 'bill', 'usage', 'limits', 'quota', 'tokens'],
+      `Open “${t('nav.usage')}” in the sidebar; if you hid that button, use “${t('featureUi.homeNav.options')}” (⋮) in “${t('nav.home')}”. Activity and spending there cover the last 7 days, so there is no monthly total. “${t('mindroomUi.personalCodex.title')}” shows the activity and quota of your own Codex connections; the rest is for everyone using that MindRoom, with “${t('mindroomUi.usage.kpiSpend7d')}” and, for plans with limits, “${t('mindroomUi.usage.subscriptionQuotas')}”. Each part appears only when a connected MindRoom reports it, and amounts are estimates, not bills.`,
+      [
+        'cost',
+        'money',
+        'budget',
+        'bill',
+        'usage',
+        'limits',
+        'quota',
+        'tokens',
+        'codex',
+        'subscription',
+      ],
       link('page/usage', t('nav.usage'))
     ),
     guide(
