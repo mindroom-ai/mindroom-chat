@@ -303,17 +303,16 @@ final class MindRoomDiagnosticsRecorder {
         for current in markers where current.date > evidenceCutoff && current.pid.map(stalePIDs.contains) != true {
             let (date, marker, pageID, pid, reason) = current
             if requiresAnchor {
-                guard let anchoredPID, pid == nil || pid == anchoredPID else { continue }
+                guard let anchoredPID, pid == anchoredPID else { continue }
             }
             if let previous = webKitExit,
                continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
                 webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
-            } else if (!requiresAnchor || pid != nil || webKitExit?.pid == nil) && (date <= terminatedAt || webKitExit == nil) {
-                // Prefer a pre-callback marker, without replacing an anchored PID with a PID-less marker.
+            } else if date <= terminatedAt || webKitExit == nil {
+                // Prefer a pre-callback marker.
                 webKitExit = current
             }
         }
-        if requiresAnchor && webKitExit?.pid != anchoredPID { webKitExit = nil }
         details.webkitTerminationReason = webKitExit?.reason
         // Only an isolated callback can fall back to the closest otherwise unclaimed ExtensionKit report.
         let terminatedPID = requiresAnchor ? anchoredPID : webKitExit?.pid ?? extensionExits.lazy

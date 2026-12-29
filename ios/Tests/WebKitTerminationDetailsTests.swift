@@ -347,6 +347,12 @@ final class WebKitTerminationDetailsTests: XCTestCase {
              .init(firstOwned: true)),
             ("prior RunningBoard exit when first scan fails", [firstAnchor, firstExtensionExit], .init(firstScanFails: true)),
             ("prior RunningBoard exit with late WebKit corroboration", [firstAnchor, lateFirstMarker], .init(firstOwned: true)),
+            ("same-page PID-less reason cannot label overlapping exits", [
+                firstAnchor, replacementExit,
+                log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 123)", at: 0.1),
+                log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 456)", at: 1.2),
+                log("[pageProxyID=1] WebPageProxy::dispatchProcessDidTerminate: reason=ExceededMemoryLimit", at: 1.21)
+            ], .init(firstOwned: true, secondOwned: true)),
             ("earliest report can be ExtensionKit", [earlyExtensionExit, firstExit, secondAnchor, replacementExit],
              .init(firstOwned: true, secondOwned: true)),
             ("unanchored replacement after an identified exit", [firstMarker, firstExit, replacementExit],
