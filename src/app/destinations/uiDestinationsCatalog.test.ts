@@ -1,23 +1,11 @@
 import { globSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
+import { agentGuides } from './agentGuides';
 import { buildDestinationsCatalog, serializeDestinationsCatalog } from './catalogBuilder';
 import { DESTINATION_DEFINITIONS, TOUR_STEP_IDS } from './destinationDefinitions';
 import { resolveDestination } from './destinationRegistry';
 import { parseDestinationHref } from './destinationUrl';
-
-const { exportedKeys } = vi.hoisted(() => ({ exportedKeys: new Set<string>() }));
-vi.mock(import('./agentGuides'), async (importOriginal) => {
-  const { agentGuides, destinationDescriptions } = await importOriginal();
-  return {
-    destinationDescriptions,
-    agentGuides: (t: Parameters<typeof agentGuides>[0], keys: Parameters<typeof agentGuides>[1]) =>
-      agentGuides((key) => {
-        exportedKeys.add(key);
-        return t(key);
-      }, keys),
-  };
-});
 
 it('publishes a fresh, unique catalog that roundtrips through the live client', () => {
   const { destinations, patterns } = buildDestinationsCatalog();
@@ -135,7 +123,14 @@ it('publishes unique guides with public links and covers every tour step', () =>
 });
 
 it('uses only translations still referenced by the app', () => {
-  buildDestinationsCatalog();
+  const guideKeys = new Set<string>();
+  agentGuides(
+    (key) => {
+      guideKeys.add(key);
+      return key;
+    },
+    (id) => id
+  );
   const root = new URL('../', import.meta.url);
   const source = globSync('**/*.{ts,tsx}', {
     cwd: fileURLToPath(root),
@@ -144,7 +139,7 @@ it('uses only translations still referenced by the app', () => {
     .map((path) => readFileSync(new URL(path, root), 'utf8'))
     .join('\n');
   const used = (text: string) => ["'", '"', '`'].some((q) => source.includes(q + text + q));
-  for (const key of exportedKeys) {
+  for (const key of guideKeys) {
     // The tour, shortcut and thread-state registries build these keys.
     if (/^(tour\.steps|shortcuts|thread\.status)\./.test(key)) continue;
     // Some components keep a prefix in a variable: `${KEY}.leave`.
