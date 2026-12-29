@@ -1,7 +1,7 @@
 import { englishCatalog, type LocaleTree } from '../i18n/englishResources';
 import { isRecord } from '../lib/isRecord';
 import { formatShortcut, type ShortcutId } from '../shortcuts/shortcuts';
-import { agentGuides, destinationDescriptions } from './agentGuides';
+import { agentGuideGroups, agentGuides, destinationDescriptions } from './agentGuides';
 import {
   DESTINATION_DEFINITIONS,
   DESTINATION_PLATFORMS,
@@ -151,6 +151,7 @@ export function buildDestinationsCatalog() {
     scheme: DESTINATION_SCHEME,
     destinations: destinations.sort((a, b) => compare(a.id, b.id)),
     patterns,
+    guide_groups: agentGuideGroups(lookup),
     guides: agentGuides(lookup, crossPlatformShortcut).sort((a, b) => compare(a.id, b.id)),
   };
 }
