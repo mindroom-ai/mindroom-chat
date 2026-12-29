@@ -1396,6 +1396,7 @@ describe('the second thread beside the open one', () => {
     editing = false;
     await act(async () => rerender(ui()));
     fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
     const pending = store.get(pendingRoomDestinationAtom);
     const visitId = pending && 'visitId' in pending ? pending.visitId : undefined;
     expect(visitId).toBeTruthy();

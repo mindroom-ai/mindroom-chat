@@ -91,6 +91,7 @@ export function useLocalRoomActionHandoff({
       store.set(destinationNoticeAtom, 'unfinishedWork');
       return;
     }
+    store.set(destinationNoticeAtom, undefined);
     const { roomId, threadId, id, request } = action;
     const visitId = randomUuid();
     store.set(pendingRoomDestinationAtom, { roomId, threadId, id, request, visitId });
