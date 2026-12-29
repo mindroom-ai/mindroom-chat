@@ -269,28 +269,28 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
     if (deleting || !writer.mayEdit()) return;
     setDeleting(true);
     setDeleteFailed(false);
-    Promise.all(
-      markedPacks.map(({ address, id, content }) => {
+    void Promise.allSettled(
+      markedPacks.map(async ({ address, id, content }) => {
         const submission = getPackSubmission(client, address);
         const selected = () => submission.event()?.getId() === id;
-        return (
+        const applied =
           selected() &&
-          submission.submit((fresh) =>
+          (await submission.submit((fresh) =>
             selected() && arePlainValuesEqual(fresh, content) ? {} : undefined
-          )
-        );
+          ));
+        return applied ? id : undefined;
       })
-    )
-      .then(
-        (applied) => {
-          if (!alive()) return;
-          if (applied.every(Boolean))
-            setMarked((previous) => new Set([...previous].filter((id) => !marked.has(id))));
-          else setDeleteFailed(true);
-        },
-        () => alive() && setDeleteFailed(true)
-      )
-      .finally(() => alive() && setDeleting(false));
+    ).then((results) => {
+      if (!alive()) return;
+      const acknowledged = new Set(
+        results.flatMap((result) =>
+          result.status === 'fulfilled' && result.value ? [result.value] : []
+        )
+      );
+      setMarked((previous) => new Set([...previous].filter((id) => !acknowledged.has(id))));
+      setDeleteFailed(acknowledged.size !== results.length);
+      setDeleting(false);
+    });
   };
 
   return (

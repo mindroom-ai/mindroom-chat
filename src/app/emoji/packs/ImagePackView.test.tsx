@@ -679,7 +679,7 @@ it('does not transfer a failed delete mark to a replacement at the first pack ke
   expect(send).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '');
 });
 
-it('keeps only unchanged selections after a partial delete and same-key replacement', async () => {
+it('retries only failed selections before delete sync and after a same-key replacement', async () => {
   const { client, room, send, showRoomPacks, sync } = openPack('room', added, '');
   const second = { ...base, pack: { display_name: 'Second' } };
   const third = { ...base, pack: { display_name: 'Third' } };
@@ -698,17 +698,43 @@ it('keeps only unchanged selections after a partial delete and same-key replacem
   ['Animals', 'Second', 'Third'].forEach((name) => click(`Delete ${name}`));
   await act(async () => click('Delete'));
   expect(send).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '2');
-  act(() => {
-    sync({}, '$deleted', '2');
-    sync(replacement, '$replacement');
-  });
-  expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
+  act(() => sync(replacement, '$replacement'));
   expect(screen.getByRole('button', { name: 'Delete Replacement' })).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
-  get.mockImplementation(read);
+  get
+    .mockClear()
+    .mockImplementation(async (roomId, type, key) => (key === '2' ? {} : read(roomId, type, key)));
   await act(async () => click('Delete'));
+  expect(get).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, '3');
   expect(send).toHaveBeenCalledTimes(2);
   expect(send).toHaveBeenLastCalledWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '3');
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('waits for sibling deletes after a rejection and preserves newly marked packs', async () => {
+  const { send, showRoomPacks, sync } = openPack('room', added, '');
+  act(() => {
+    sync({ ...base, pack: { display_name: 'Second' } }, '$second', '2');
+    sync({ ...base, pack: { display_name: 'Third' } }, '$third', '3');
+  });
+  const ack = deferred<{ event_id: string }>();
+  send.mockImplementation(async (_room, _type, _content, key) => {
+    if (key === '2') return ack.promise;
+    throw new Error('Offline');
+  });
+  showRoomPacks();
+  click('Delete Animals');
+  click('Delete Second');
+  await act(async () => click('Delete'));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(true);
+  click('Delete Third');
+  await act(async () => ack.finish({ event_id: '$deleted' }));
+  expect(screen.getByRole('button', { name: 'Delete Second' })).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(false);
+  expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
 });
 
 it('recognizes an identical-content replacement while Delete validation is held', async () => {
