@@ -542,8 +542,18 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
 
-  // 4. Right-clicking nested Research Group includes both Add and Remove from immediate parent.
-  await sectionButton(page, researchId).click({ button: 'right' });
+  // 4. The nested Research Group disclosure opens its menu without toggling its rooms.
+  const researchDisclosure = sectionButton(page, researchId);
+  const expanded = (await researchDisclosure.getAttribute('aria-expanded'))!;
+  await researchDisclosure.press('Shift+F10');
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(researchDisclosure).toBeFocused();
+  await expect(researchDisclosure).toHaveAttribute('aria-expanded', expanded);
+  // Right-click still includes both Add and Remove from the immediate parent.
+  await researchDisclosure.click({ button: 'right' });
   await expandAdd(page);
   await expect(menuItem(page, `Remove from ${ORGANIZER}`)).toBeVisible();
   await menuItem(page, `Remove from ${ORGANIZER}`).click();

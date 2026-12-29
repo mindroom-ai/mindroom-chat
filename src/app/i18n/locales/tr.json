@@ -1685,10 +1685,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Kaldır",
-        "invite": "Davet et",
-        "settings": "Ayarlar",
-        "leave": "Ayrıl",
         "pinToSidebar": "Kenar çubuğuna sabitle",
         "setSuggested": "Önerilen olarak ayarla",
         "unpinFromSidebar": "Kenar çubuğundan kaldır",

@@ -435,12 +435,8 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "invite": "आमंत्रित करें",
-        "leave": "छोड़ें",
         "pinToSidebar": "साइडबार पर पिन करें",
-        "remove": "हटाएँ",
         "setSuggested": "सुझाया गया चिह्नित करें",
-        "settings": "सेटिंग्स",
         "unpinFromSidebar": "साइडबार से अनपिन करें",
         "unsetSuggested": "सुझाया गया चिह्न हटाएँ"
       },

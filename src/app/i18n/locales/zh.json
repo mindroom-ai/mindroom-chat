@@ -1684,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "移除",
-        "invite": "邀请",
-        "settings": "设置",
-        "leave": "离开",
         "pinToSidebar": "固定到侧边栏",
         "setSuggested": "设置建议",
         "unpinFromSidebar": "从侧边栏取消固定",

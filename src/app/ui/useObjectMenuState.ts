@@ -1,12 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { RectCords } from 'folds';
 
-export type ObjectMenuOpening = { anchor: RectCords; trigger: HTMLElement; fromButton?: boolean };
+import { headerDismissTrap } from './useHeaderPopup';
+
+export type ObjectMenuOpening = { anchor: RectCords; trigger: HTMLElement };
 
 /** An opening owns its dismissal and focus return, even if another opening replaces it. */
 export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMenuOpening>(
   scope?: string,
-  fallbackFocus?: () => void
+  fallbackFocus?: () => void,
+  restoreFocus?: (trigger: HTMLElement) => void
 ) {
   const [opening, setOpening] = useState<Opening>();
   const current = useRef<Opening>(undefined);
@@ -38,5 +41,21 @@ export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMen
     },
     [fallbackFocus]
   );
-  return { opening, open, close };
+  const finish = () => {
+    if (opening) close(opening);
+  };
+  // FocusTrap keeps its mount-time options, so dispatch to the committed opening.
+  const dismiss = useRef<(restore?: boolean) => void>(undefined);
+  useLayoutEffect(() => {
+    dismiss.current = (restore) => {
+      if (opening && close(opening, restore && !restoreFocus) && restore) {
+        restoreFocus?.(opening.trigger);
+      }
+    };
+    return () => {
+      dismiss.current = undefined;
+    };
+  }, [opening, close, restoreFocus]);
+  const trap = headerDismissTrap((restore) => dismiss.current?.(restore));
+  return { opening, open, close, finish, trap };
 }

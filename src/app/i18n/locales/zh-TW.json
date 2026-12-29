@@ -1684,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "移除",
-        "invite": "邀請",
-        "settings": "設定",
-        "leave": "離開",
         "pinToSidebar": "固定到側邊欄",
         "setSuggested": "設定建議",
         "unpinFromSidebar": "從側邊欄取消固定",

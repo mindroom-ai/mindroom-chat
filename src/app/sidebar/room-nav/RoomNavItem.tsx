@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { useInCall } from '../../calls/callStore';
 import { useLongPress } from '../../lib/hooks/useLongPress';
+import { isContextMenuKey } from '../../lib/keyboard';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPreferences';
@@ -423,12 +424,7 @@ export function RoomNavRow({
       data-menu-open={optionsAnchor ? 'true' : undefined}
       onContextMenu={openContextMenu}
       onKeyDown={(event) => {
-        if (
-          !isRoomMenuTarget(event) ||
-          event.defaultPrevented ||
-          (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
-        )
-          return;
+        if (!isContextMenuKey(event) || !isRoomMenuTarget(event)) return;
         event.preventDefault();
         event.stopPropagation();
         const target = event.target as HTMLElement;

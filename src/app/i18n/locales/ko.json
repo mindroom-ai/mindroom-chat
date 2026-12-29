@@ -1684,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "제거",
-        "invite": "초대",
-        "settings": "설정",
-        "leave": "나가기",
         "pinToSidebar": "사이드바에 고정",
         "setSuggested": "추천으로 설정",
         "unpinFromSidebar": "사이드바에서 고정 해제",

@@ -435,12 +435,8 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "invite": "আমন্ত্রণ জানান",
-        "leave": "ছেড়ে দিন",
         "pinToSidebar": "সাইডবারে পিন করুন",
-        "remove": "সরান",
         "setSuggested": "প্রস্তাবিত হিসেবে চিহ্নিত করুন",
-        "settings": "সেটিংস",
         "unpinFromSidebar": "সাইডবার থেকে আনপিন করুন",
         "unsetSuggested": "প্রস্তাবিত চিহ্ন সরান"
       },

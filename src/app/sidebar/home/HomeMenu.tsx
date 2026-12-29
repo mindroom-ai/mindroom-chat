@@ -1,13 +1,11 @@
 import { useMemo } from 'react';
-import { Icons } from 'folds';
-import { useTranslation } from 'react-i18next';
 import { useHomeRooms } from '../../matrix/state/useHomeRooms';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { useRailButtons } from '../../settings/railButtons';
 import { Line } from '../../ui/glass/GlassPrimitives';
-import { MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
+import { MenuGroup } from '../../ui/MenuEntry';
 import { useDirectRoomIds } from '../direct/useDirectRooms';
-import { useRoomOrders } from '../room-nav/roomOrder';
+import { ActivityTimesMenuEntry } from '../room-nav/RoomSortMenuContent';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
@@ -29,8 +27,6 @@ export function HomeMenu({
   onClose: () => void;
   onOpenSection?: () => void;
 }) {
-  const { t } = useTranslation();
-  const { showTimes, setShowTimes } = useRoomOrders();
   return (
     <>
       <MenuGroup>
@@ -38,12 +34,7 @@ export function HomeMenu({
       </MenuGroup>
       <Line variant="Surface" size="300" />
       <MenuGroup>
-        <MenuSwitchEntry
-          label={t('featureUi.roomOrder.showActivityTimes')}
-          icon={Icons.Clock}
-          checked={showTimes}
-          onToggle={() => setShowTimes(!showTimes)}
-        />
+        <ActivityTimesMenuEntry />
       </MenuGroup>
       <HiddenRailPages onClose={onClose} onOpenSection={onOpenSection} />
       <MacAppMenuEntry onClose={onClose} />

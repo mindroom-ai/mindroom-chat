@@ -43,6 +43,7 @@ import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { StateEvent } from '../../matrix/types/room';
 import { revealDirectionControls } from '../../ui/directional';
+import type { useObjectMenuTrigger } from '../../ui/useObjectMenuTrigger';
 
 type CardSummary = (Omit<IHierarchyRoom, 'join_rule'> & { join_rule?: string }) | undefined;
 
@@ -174,7 +175,7 @@ export type LobbyEntryProps = {
   item: HierarchyItem;
   parent?: Room;
   joinedRoom?: Room;
-  children: (options?: ReactNode) => ReactNode;
+  children: (trigger: ReturnType<typeof useObjectMenuTrigger>, options: ReactNode) => ReactNode;
 };
 
 type LobbyProps = { Entry: ComponentType<LobbyEntryProps> };
@@ -329,22 +330,23 @@ function LobbyContent({ Entry }: LobbyProps) {
             {items.map((item) => {
               if (hidden.has(item)) return null;
               return (
-                <Box
+                <Entry
                   key={`${item.parentId}/${item.roomId}`}
-                  className={styleCss.LobbyEntry}
-                  direction="Column"
-                  data-lobby-entry={item.roomId}
+                  item={item}
+                  parent={item.parentId ? joinedCopy(item.parentId) : undefined}
+                  joinedRoom={joinedCopy(item.roomId)}
                 >
-                  <Entry
-                    item={item}
-                    parent={item.parentId ? joinedCopy(item.parentId) : undefined}
-                    joinedRoom={joinedCopy(item.roomId)}
-                  >
-                    {(options) =>
-                      item.space ? renderSpace(item, options) : renderRoom(item, options)
-                    }
-                  </Entry>
-                </Box>
+                  {(trigger, options) => (
+                    <Box
+                      className={styleCss.LobbyEntry}
+                      direction="Column"
+                      data-lobby-entry={item.roomId}
+                      {...trigger}
+                    >
+                      {item.space ? renderSpace(item, options) : renderRoom(item, options)}
+                    </Box>
+                  )}
+                </Entry>
               );
             })}
           </Box>

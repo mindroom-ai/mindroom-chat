@@ -1685,10 +1685,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Entfernen",
-        "invite": "Einladen",
-        "settings": "Einstellungen",
-        "leave": "Verlassen",
         "pinToSidebar": "An Seitenleiste anheften",
         "setSuggested": "Als empfohlen festlegen",
         "unpinFromSidebar": "Von Seitenleiste lösen",

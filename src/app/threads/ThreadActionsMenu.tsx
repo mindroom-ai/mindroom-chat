@@ -164,7 +164,9 @@ export function ThreadActionsMenu({
   });
 
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   // Deactivate the focus trap before calling the parent's onClose so it can return focus to the trigger.
   const [closing, setClosing] = useState<'close' | 'toggle-ignore'>();
   useEffect(() => {
@@ -581,7 +583,8 @@ export function ThreadActionsMenu({
   // the trigger; while the trap still holds, it would pull that focus back into the menu.
   const closeMenu = () => {
     if (savingRef.current) return false;
-    queueMicrotask(onClose);
+    const dismiss = onCloseRef.current;
+    queueMicrotask(dismiss);
     return true;
   };
 

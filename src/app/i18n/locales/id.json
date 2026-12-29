@@ -1684,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Hapus",
-        "invite": "Undang",
-        "settings": "Pengaturan",
-        "leave": "Tinggalkan",
         "pinToSidebar": "Sematkan ke bilah sisi",
         "setSuggested": "Jadikan disarankan",
         "unpinFromSidebar": "Lepas sematan dari bilah sisi",

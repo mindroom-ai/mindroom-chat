@@ -171,6 +171,13 @@ test('compact thread actions update tags, summaries and status without opening t
   await expect(bannerOptions).toBeFocused();
   await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+  // The keyboard can replace the opening while the same focus trap is still mounted.
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu', { name: 'Thread options' })).toHaveCount(0);
+  await expect(bannerOptions).toBeFocused();
+  await page.keyboard.press('Shift+F10');
   await page.getByRole('menuitem', { name: 'Regenerate summary', exact: true }).click();
   const regenerate = page.getByRole('dialog', { name: 'Regenerate summary', exact: true });
   await regenerate.getByRole('button', { name: 'Agent', exact: true }).click();

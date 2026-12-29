@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from 'react';
+import { type ComponentProps, type ReactElement, type ReactNode, type Ref, useRef } from 'react';
 import { Icon, Icons, toRem, type RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
@@ -8,15 +8,18 @@ import { RoomActionsMenu } from '../room/RoomActionsMenu';
 import { useRoomActionDialog } from '../room/useRoomActionDialog';
 import { SPACE_MENU_WIDTH, SpaceMenu } from '../sidebar/space/SpaceMenu';
 import { useSpaceRoomSections } from '../sidebar/space/SpaceRoomSection';
-import { useSpaceQuickDialogs, useSpaceQuickPermissions } from '../spaces/SpaceActions';
+import {
+  type SpaceQuickDialogHandlers,
+  useSpaceQuickDialogs,
+  useSpaceQuickPermissions,
+} from '../spaces/SpaceActions';
 import { Lobby as SpaceLobby, type LobbyEntryProps } from '../spaces/lobby/Lobby';
 import { RemoveSpaceListingEntry, SuggestedListingEntry } from '../spaces/lobby/HierarchyItemMenu';
 import { PopOut } from '../ui/directional';
-import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
+import { IconButton, Line, Menu } from '../ui/glass/GlassPrimitives';
 import { MenuGroup } from '../ui/MenuEntry';
 import * as css from '../ui/ScrollableMenu.css';
 import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
-import { headerDismissTrap } from '../ui/useHeaderPopup';
 import { useObjectMenuState } from '../ui/useObjectMenuState';
 import { useObjectMenuTrigger } from '../ui/useObjectMenuTrigger';
 
@@ -37,18 +40,20 @@ function ListedLobbyEntry(props: LobbyEntryProps & { parent: Room }) {
   return <LobbyEntryMenu {...props} editableParent={canAdd ? props.parent : undefined} />;
 }
 
+type Listing = { suggested: ReactNode; remove: ReactNode };
+
 function SpaceMenuSurface({
   space,
   parentId,
   listing,
-  close,
+  onClose,
   dialogs,
 }: {
   space: Room;
   parentId?: string;
-  listing: ReactNode;
-  close: () => void;
-  dialogs: ReturnType<typeof useSpaceQuickDialogs>;
+  listing: Listing;
+  onClose: () => void;
+  dialogs: SpaceQuickDialogHandlers;
 }) {
   const { sort } = useSpaceRoomSections(space.roomId, undefined, parentId);
   return (
@@ -56,8 +61,42 @@ function SpaceMenuSurface({
       space={space}
       sort={sort}
       dialogs={dialogs}
-      onClose={close}
-      listingEntries={listing}
+      onClose={onClose}
+      suggestedListing={listing.suggested}
+      removeListing={listing.remove}
+    />
+  );
+}
+
+function LobbyMenuSurface({ children, ref }: { children: ReactNode; ref?: Ref<HTMLDivElement> }) {
+  return (
+    <Menu
+      ref={ref}
+      className={css.ScrollableMenu}
+      style={{ width: css.anchoredMenuWidth, maxWidth: toRem(SPACE_MENU_WIDTH) }}
+    >
+      <div className={css.ScrollableMenuRows}>{children}</div>
+    </Menu>
+  );
+}
+
+function LobbyMenuPopOut({
+  anchor,
+  trap,
+  children,
+}: {
+  anchor?: RectCords;
+  trap: NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOptions']>;
+  children: ReactElement;
+}) {
+  if (!anchor) return null;
+  return (
+    <PopOut
+      anchor={anchor}
+      position="Bottom"
+      align="End"
+      offset={4}
+      content={<FocusTrap focusTrapOptions={trap}>{children}</FocusTrap>}
     />
   );
 }
@@ -73,40 +112,36 @@ function LobbyEntryMenu({
   const label = t('featureUi.lobby.lobbyHeader.moreOptions');
   const optionsRef = useRef<HTMLButtonElement>(null);
   const enabled = !!(joinedRoom || editableParent);
-  const { opening, open, close } = useObjectMenuState(
-    enabled ? (joinedRoom?.roomId ?? item.roomId) : undefined
-  );
+  const { opening, open, finish, trap } = useObjectMenuState(enabled ? item.roomId : undefined);
   const trigger = useObjectMenuTrigger(
-    (anchor, element) => open({ anchor, trigger: optionsRef.current ?? element }),
+    (anchor, element) =>
+      open({ anchor, trigger: element.tabIndex >= 0 ? element : (optionsRef.current ?? element) }),
     {
       enabled,
       allowControl: (control) =>
         control === optionsRef.current || control.hasAttribute('data-card-opener'),
     }
   );
-  const finish = () => {
-    if (opening) close(opening);
-  };
-  const trap = headerDismissTrap((dismissed) => {
-    if (opening) close(opening, dismissed);
-  });
   const { dialog, showDialog } = useRoomActionDialog(joinedRoom?.roomId);
-  const listing = editableParent && (
-    <>
+  const listing = {
+    suggested: editableParent && (
       <SuggestedListingEntry
         parent={editableParent}
         roomId={item.roomId}
         suggested={item.content.suggested === true}
         onClose={finish}
       />
+    ),
+    remove: editableParent && (
       <RemoveSpaceListingEntry parent={editableParent} roomId={item.roomId} onClose={finish} />
-    </>
-  );
+    ),
+  };
   const joinedSpace = item.space ? joinedRoom : undefined;
   const anchor = enabled ? opening?.anchor : undefined;
   return (
-    <div {...trigger}>
+    <>
       {children(
+        trigger,
         enabled && (
           <IconButton
             ref={optionsRef}
@@ -125,50 +160,38 @@ function LobbyEntryMenu({
           </IconButton>
         )
       )}
-      {anchor && !joinedSpace && (
-        <PopOut
-          anchor={anchor}
-          position="Bottom"
-          align="End"
-          offset={4}
-          content={
-            <FocusTrap focusTrapOptions={trap}>
-              {joinedRoom ? (
-                <RoomActionsMenu
-                  room={joinedRoom}
-                  spaceId={space.roomId}
-                  listing={{ entries: listing }}
-                  opener={optionsRef.current ?? undefined}
-                  submenuSide="Left"
-                  close={finish}
-                  showDialog={showDialog}
-                />
-              ) : (
-                <Menu
-                  className={css.ScrollableMenu}
-                  style={{ width: css.anchoredMenuWidth, maxWidth: toRem(SPACE_MENU_WIDTH) }}
-                >
-                  <div className={css.ScrollableMenuRows}>
-                    <MenuGroup>{listing}</MenuGroup>
-                  </div>
-                </Menu>
-              )}
-            </FocusTrap>
-          }
-        />
-      )}
-      {joinedSpace && (
+      {joinedSpace ? (
         <LobbySpaceOptions
           space={joinedSpace}
           parentId={item.parentId}
           anchor={anchor}
           listing={listing}
           trap={trap}
-          close={finish}
+          onClose={finish}
         />
+      ) : (
+        <LobbyMenuPopOut anchor={anchor} trap={trap}>
+          {joinedRoom ? (
+            <RoomActionsMenu
+              room={joinedRoom}
+              spaceId={space.roomId}
+              listing={listing}
+              opener={optionsRef.current ?? undefined}
+              submenuSide="Left"
+              close={finish}
+              showDialog={showDialog}
+            />
+          ) : (
+            <LobbyMenuSurface>
+              <MenuGroup>{listing.suggested}</MenuGroup>
+              <Line size="300" />
+              <MenuGroup>{listing.remove}</MenuGroup>
+            </LobbyMenuSurface>
+          )}
+        </LobbyMenuPopOut>
       )}
       {dialog}
-    </div>
+    </>
   );
 }
 
@@ -178,44 +201,27 @@ function LobbySpaceOptions({
   anchor,
   listing,
   trap,
-  close,
-}: {
+  onClose,
+}: Pick<ComponentProps<typeof LobbyMenuPopOut>, 'anchor' | 'trap'> & {
   space: Room;
   parentId?: string;
-  anchor?: RectCords;
-  listing: ReactNode;
-  trap: ReturnType<typeof headerDismissTrap>;
-  close: () => void;
+  listing: Listing;
+  onClose: () => void;
 }) {
   const dialogs = useSpaceQuickDialogs(space);
   return (
     <>
-      <PopOut
-        anchor={anchor}
-        position="Bottom"
-        align="End"
-        offset={4}
-        content={
-          anchor && (
-            <FocusTrap focusTrapOptions={trap}>
-              <Menu
-                className={css.ScrollableMenu}
-                style={{ width: css.anchoredMenuWidth, maxWidth: toRem(SPACE_MENU_WIDTH) }}
-              >
-                <div className={css.ScrollableMenuRows}>
-                  <SpaceMenuSurface
-                    space={space}
-                    parentId={parentId}
-                    listing={listing}
-                    close={close}
-                    dialogs={dialogs}
-                  />
-                </div>
-              </Menu>
-            </FocusTrap>
-          )
-        }
-      />
+      <LobbyMenuPopOut anchor={anchor} trap={trap}>
+        <LobbyMenuSurface>
+          <SpaceMenuSurface
+            space={space}
+            parentId={parentId}
+            listing={listing}
+            onClose={onClose}
+            dialogs={dialogs}
+          />
+        </LobbyMenuSurface>
+      </LobbyMenuPopOut>
       {dialogs.dialog}
     </>
   );

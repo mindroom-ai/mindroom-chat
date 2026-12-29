@@ -4,7 +4,6 @@ import { FocusTrap } from 'focus-trap-react';
 import { PopOut } from '../directional';
 import { IconButton, Menu } from '../glass/GlassPrimitives';
 import * as scrollableMenuCss from '../ScrollableMenu.css';
-import { stopPropagation } from '../../lib/keyboard';
 import { LoneTouchTarget } from '../styles/TouchTarget.css';
 import { useObjectMenuState } from '../useObjectMenuState';
 import { useObjectMenuTrigger } from '../useObjectMenuTrigger';
@@ -42,40 +41,25 @@ export function NavOptionsMenu({
   wrapButton = (button) => button,
   children,
 }: NavOptionsMenuProps) {
-  const { opening, open, close: closeOpening } = useObjectMenuState();
+  const { opening, open, finish, trap } = useObjectMenuState();
   const optionsRef = useRef<HTMLButtonElement>(null);
   const trigger = useObjectMenuTrigger(
     (anchor, element) =>
       open({ anchor, trigger: element.tabIndex >= 0 ? element : (optionsRef.current ?? element) }),
     { point: false }
   );
-  const close = () => {
-    if (opening) closeOpening(opening);
-  };
   const openButton = ({ currentTarget }: MouseEvent<HTMLButtonElement>) =>
     open({ anchor: currentTarget.getBoundingClientRect(), trigger: currentTarget });
 
   const menu = (
-    <FocusTrap
-      focusTrapOptions={{
-        onDeactivate: close,
-        escapeDeactivates: (event) => {
-          if (!stopPropagation(event)) return false;
-          if (opening) closeOpening(opening, true);
-          return true;
-        },
-        clickOutsideDeactivates: true,
-        initialFocus: false,
-        returnFocusOnDeactivate: false,
-      }}
-    >
+    <FocusTrap focusTrapOptions={trap}>
       <Menu
         role={menuRole}
         aria-label={menuRole ? label : undefined}
         className={scrollableMenuCss.ScrollableMenu}
         style={{ width: scrollableMenuCss.anchoredMenuWidth, maxWidth: toRem(width) }}
       >
-        <div className={scrollableMenuCss.ScrollableMenuRows}>{children(close)}</div>
+        <div className={scrollableMenuCss.ScrollableMenuRows}>{children(finish)}</div>
       </Menu>
     </FocusTrap>
   );

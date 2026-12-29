@@ -19,7 +19,7 @@ type RoomActionsMenuProps = RoomActionProps & {
    */
   roomEntries?: ReactNode;
   /** A lobby lists one explicit parent; never offer other or inferred relationships there. */
-  listing?: { entries: ReactNode };
+  listing?: { suggested: ReactNode; remove: ReactNode };
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -114,11 +114,12 @@ export function RoomActionsMenu({
               <MenuGroup label={group.labelKey ? t(group.labelKey) : undefined}>
                 {group.actions.map(({ id, Entry }) =>
                   id === 'takeOff' && listing ? (
-                    <Fragment key={id}>{listing.entries}</Fragment>
+                    <Fragment key={id}>{listing.remove}</Fragment>
                   ) : (
                     <Entry key={id} {...actionProps} />
                   )
                 )}
+                {group.id === 'room' && listing?.suggested}
                 {isExit && criticalRows}
               </MenuGroup>
             </Fragment>

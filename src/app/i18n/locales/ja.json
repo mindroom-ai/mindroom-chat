@@ -1684,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "削除",
-        "invite": "招待する",
-        "settings": "設定",
-        "leave": "退出",
         "pinToSidebar": "サイドバーにピン留め",
         "setSuggested": "おすすめに設定",
         "unpinFromSidebar": "サイドバーからピン留めを解除",

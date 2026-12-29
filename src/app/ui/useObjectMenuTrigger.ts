@@ -1,6 +1,6 @@
 import type { RectCords } from 'folds';
 import { useRef, type SyntheticEvent } from 'react';
-import { isComposingKey } from '../lib/keyboard';
+import { isContextMenuKey } from '../lib/keyboard';
 import { useLongPress } from '../lib/hooks/useLongPress';
 
 type OpenMenu = (anchor: RectCords, trigger: HTMLElement) => void;
@@ -66,16 +66,7 @@ export function useObjectMenuTrigger(
       open(at(event.clientX, event.clientY, surface), surface);
     },
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
-      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-      if (
-        !accepts(event) ||
-        isComposingKey(event) ||
-        event.repeat ||
-        event.metaKey ||
-        event.altKey ||
-        event.ctrlKey
-      )
-        return;
+      if (!isContextMenuKey(event) || !accepts(event)) return;
       event.preventDefault();
       event.stopPropagation();
       open(event.currentTarget.getBoundingClientRect(), event.target as HTMLElement);

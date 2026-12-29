@@ -1765,10 +1765,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "إزالة",
-        "invite": "دعوة",
-        "settings": "الإعدادات",
-        "leave": "مغادرة",
         "pinToSidebar": "تثبيت في الشريط الجانبي",
         "setSuggested": "تعيين كمقترحة",
         "unpinFromSidebar": "إلغاء التثبيت من الشريط الجانبي",

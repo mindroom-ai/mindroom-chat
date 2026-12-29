@@ -75,6 +75,7 @@ const {
         | {
             escapeDeactivates?: (event: KeyboardEvent) => boolean;
             onDeactivate?: () => void;
+            clickOutsideDeactivates?: () => boolean;
           }
         | undefined,
     },
@@ -1322,7 +1323,9 @@ describe('Home', () => {
       homeMenu.find(activitySwitch).props.onClick();
     });
     expect(sortState.setShowTimes).toHaveBeenCalledWith(true);
-    act(() => focusTrapState.options?.onDeactivate?.());
+    act(() => {
+      expect(focusTrapState.options?.clickOutsideDeactivates?.()).toBe(true);
+    });
 
     const openSort = () => {
       const button = renderer.root.find(
@@ -1506,7 +1509,9 @@ describe('Home', () => {
     expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
     selectTab(renderer, 'dms');
     expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(1);
-    act(() => focusTrapState.options?.onDeactivate?.());
+    act(() => {
+      expect(focusTrapState.options?.clickOutsideDeactivates?.()).toBe(true);
+    });
     const dmSection = renderer.root.findByProps({ 'data-testid': 'home-direct-section' });
     expect(
       dmSection

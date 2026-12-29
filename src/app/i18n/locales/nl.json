@@ -1685,10 +1685,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Verwijderen",
-        "invite": "Uitnodigen",
-        "settings": "Instellingen",
-        "leave": "Verlaten",
         "pinToSidebar": "Aan zijbalk vastmaken",
         "setSuggested": "Als voorgesteld instellen",
         "unpinFromSidebar": "Losmaken van zijbalk",

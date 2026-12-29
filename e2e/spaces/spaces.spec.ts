@@ -226,18 +226,36 @@ test('lobby menus edit only the exact listing and offer no room actions before j
   const shared = await createPublicRoom(owner.accessToken, 'Shared notebook');
   const other = await registerAndLogin('other');
   const unjoined = await createPublicRoom(other.accessToken, 'Open notebook');
+  const inaccessible = await createRoom(HOMESERVER, other.accessToken, {
+    name: 'Private notebook',
+  });
   await addRoomToSpace(HOMESERVER, owner.accessToken, parent, child);
   await addRoomToSpace(HOMESERVER, owner.accessToken, parent, shared);
   await addRoomToSpace(HOMESERVER, owner.accessToken, child, shared);
   await sendStateEvent(HOMESERVER, owner.accessToken, parent, 'm.space.child', unjoined, {
     via: [SERVER_NAME],
   });
+  await sendStateEvent(HOMESERVER, owner.accessToken, parent, 'm.space.child', inaccessible, {
+    via: [SERVER_NAME],
+  });
   await signIn(page, owner.username);
   await page.goto(`/${encodeURIComponent(parent)}/lobby/`);
+  const privateEntry = page.locator(`[data-lobby-entry="${inaccessible}"]`);
+  await expect(privateEntry).toBeAttached();
+  // An empty entry must not consume a gap in the card grid.
+  await expect.soft(privateEntry).toHaveCSS('display', 'none');
   const sharedCards = lobbyCard(page, 'Shared notebook');
   await expect(sharedCards).toHaveCount(2);
   await sharedCards.last().getByRole('button', { name: 'More Options' }).click();
   const menu = page.getByRole('menu');
+  const expectSeparateRemoval = async () => {
+    const suggested = menu.getByRole('menuitem', { name: 'Set Suggested', exact: true });
+    await expect(suggested).toBeVisible();
+    await expect
+      .soft(suggested.locator('..').getByRole('menuitem', { name: /^Remove from/ }))
+      .toHaveCount(0);
+  };
+  await expectSeparateRemoval();
   await expect(menu.getByRole('menuitem', { name: /^Remove from/ })).toHaveText(
     'Remove from South'
   );
@@ -247,6 +265,11 @@ test('lobby menus edit only the exact listing and offer no room actions before j
 
   await lobbyCard(page, 'Open notebook').getByRole('button', { name: 'More Options' }).click();
   await expect(menu.getByRole('menuitem')).toHaveText(['Set Suggested', 'Remove from North']);
+  await expectSeparateRemoval();
+  await page.keyboard.press('Escape');
+  await lobbyCard(page, 'South').getByRole('button', { name: 'More Options' }).click();
+  await expect(menu.getByRole('menuitem', { name: 'Remove from North' })).toBeVisible();
+  await expectSeparateRemoval();
 });
 
 test('context gestures reach phone Overview cards and the tablet room title', async ({
@@ -303,12 +326,21 @@ test('context gestures reach phone Overview cards and the tablet room title', as
     await page.keyboard.press('Escape');
     await subspaceTitle.press('Shift+F10');
     await expect(overview).toBeVisible();
+    await page.keyboard.press('Shift+F10');
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Escape');
+    await expect(overview).toHaveCount(0);
+    await expect(subspaceTitle).toBeFocused();
     await holdTitle(subspaceTitle, overview);
     const cardTitle = lobbyCard(page, roomName).getByRole('button', {
       name: roomName,
       exact: true,
     });
+    await cardTitle.press('Shift+F10');
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(cardTitle).toBeFocused();
     await holdTitle(cardTitle);
     await cardTitle.tap();
     await expect
@@ -323,7 +355,10 @@ test('context gestures reach phone Overview cards and the tablet room title', as
     await holdTitle(headerTitle);
     await headerTitle.press('Shift+F10');
     await expect(settings).toBeVisible();
+    await page.keyboard.press('Shift+F10');
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
     await expect(headerTitle).toBeFocused();
   } finally {
     await context.close();

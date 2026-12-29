@@ -1705,10 +1705,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Eliminar",
-        "invite": "Invitar",
-        "settings": "Ajustes",
-        "leave": "Salir",
         "pinToSidebar": "Fijar en la barra lateral",
         "setSuggested": "Marcar como sugerido",
         "unpinFromSidebar": "Desfijar de la barra lateral",

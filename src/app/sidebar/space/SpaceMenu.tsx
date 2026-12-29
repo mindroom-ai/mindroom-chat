@@ -11,7 +11,6 @@ import { useSpaceNavigationRooms } from '../../matrix/state/useSpaceSearchRooms'
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { getSpaceLobbyPath } from '../../routes/pathUtils';
-import { RemoveSpaceListingEntry } from '../../spaces/lobby/HierarchyItemMenu';
 import {
   getSpaceShareLink,
   SpaceAddMenuEntries,
@@ -22,9 +21,12 @@ import {
 import { SpaceOpeningPageMenu } from '../../spaces/SpaceOpeningPageMenu';
 import { CollapsibleMenuChoices } from '../../ui/CollapsibleMenuChoices';
 import { Line } from '../../ui/glass/GlassPrimitives';
-import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
-import { useRoomOrders } from '../room-nav/roomOrder';
-import { RoomSortDisclosure, type RoomSortOptions } from '../room-nav/RoomSortMenuContent';
+import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
+import {
+  ActivityTimesMenuEntry,
+  RoomSortDisclosure,
+  type RoomSortOptions,
+} from '../room-nav/RoomSortMenuContent';
 
 export const SPACE_MENU_WIDTH = 300;
 
@@ -36,15 +38,15 @@ export function SpaceMenu({
   sort,
   dialogs,
   onClose,
-  parentSpace,
-  listingEntries,
+  suggestedListing,
+  removeListing,
 }: {
   space: Room;
   sort: RoomSortOptions;
   dialogs: SpaceQuickDialogHandlers;
   onClose: () => void;
-  parentSpace?: Room;
-  listingEntries?: ReactNode;
+  suggestedListing?: ReactNode;
+  removeListing?: ReactNode;
 }) {
   const { t } = useTranslation();
   const client = useMatrixClient();
@@ -52,7 +54,6 @@ export function SpaceMenu({
   const openSpaceSettings = useOpenRoomSettings();
   const permissions = useSpaceQuickPermissions(space);
   const readRoomIds = useVisibleRooms(useSpaceNavigationRooms(space.roomId));
-  const { showTimes, setShowTimes } = useRoomOrders();
   const [openDisclosure, setOpenDisclosure] = useState<Disclosure | null>(null);
   const disclosure = (kind: Disclosure) => ({
     expanded: openDisclosure === kind,
@@ -116,12 +117,7 @@ export function SpaceMenu({
           {...disclosure('open')}
         />
         <RoomSortDisclosure {...sort} {...disclosure('sort')} icon={Icons.Sort} onClose={onClose} />
-        <MenuSwitchEntry
-          label={t('featureUi.roomOrder.showActivityTimes')}
-          icon={Icons.Clock}
-          checked={showTimes}
-          onToggle={() => setShowTimes(!showTimes)}
-        />
+        <ActivityTimesMenuEntry />
       </MenuGroup>
       <Line size="300" />
       <MenuGroup>
@@ -134,13 +130,11 @@ export function SpaceMenu({
             openSpaceSettings(space.roomId);
           }}
         />
+        {suggestedListing}
       </MenuGroup>
       <Line size="300" />
       <MenuGroup>
-        {listingEntries}
-        {parentSpace && (
-          <RemoveSpaceListingEntry roomId={space.roomId} parent={parentSpace} onClose={onClose} />
-        )}
+        {removeListing}
         <MenuEntry
           label={t('sharedUi.space.leaveSpace')}
           icon={Icons.ArrowGoLeft}
