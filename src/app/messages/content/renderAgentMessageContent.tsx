@@ -434,10 +434,9 @@ function AgentReplyBody({
       (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
     [plan, chronological, mentionBody]
   );
-  const compactionsForFold =
-    !foldCompactions || question
-      ? undefined
-      : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
+  const compactionsForFold = foldCompactions
+    ? (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY])
+    : undefined;
   const fold = useMemo(() => {
     if (!shouldFold || !displayDom || plan?.bodyEmpty) return undefined;
     const compactions = readReplyCompactions(compactionsForFold);
