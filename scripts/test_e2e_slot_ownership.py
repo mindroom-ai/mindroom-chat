@@ -662,6 +662,100 @@ esac
             self.assertEqual(self.journal()[-2:], ["matrix-down", "agent-down"])
             self.ready.unlink()
 
+    def test_cancel_stops_detached_vite_even_when_playwright_outlasts_int(self) -> None:
+        sibling = self.reserve(2)
+        vite = self.repo / "node_modules/vite/bin/vite.js"
+        vite.parent.mkdir(parents=True)
+        vite.write_text('''const fs = require('node:fs');
+const server = require('node:net').createServer(socket => socket.destroy());
+server.listen(0, '127.0.0.1', () => {
+  const ready = process.env.READY;
+  fs.writeFileSync(ready + '.tmp', JSON.stringify([process.pid, server.address().port]));
+  fs.renameSync(ready + '.tmp', ready);
+});
+setInterval(() => { if (fs.existsSync(process.env.READY + '.finish')) process.exit(); }, 20);
+''')
+        npx = self.tmp / "bin/npx"
+        npx.write_text('''#!/bin/sh
+if [ "$1" = vite ] && [ "$2" != build ]; then exec node node_modules/vite/bin/vite.js; fi
+''' + npx.read_text().split("\n", 1)[1])
+        playwright = self.tmp / "playwright.py"
+        playwright.write_text('''import os, signal, subprocess, sys, time
+from pathlib import Path
+command = os.environ.get("E2E_SERVER_COMMAND", "npx vite --port " + os.environ["E2E_APP_PORT"])
+Path(os.environ["READY"] + ".command").write_text(command)
+with open(os.environ["READY"] + ".vite-log", "w") as log:
+    web = subprocess.Popen(command, shell=True, start_new_session=True, stdout=log, stderr=log)
+def stop(*_):
+    os.killpg(web.pid, signal.SIGTERM)
+    web.wait(timeout=2)
+    sys.exit(130)
+signal.signal(signal.SIGINT, stop if sys.argv[1] == "normal" else signal.SIG_IGN)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path(os.environ["READY"] + ".group").write_text(str(os.getpgrp()))
+time.sleep(20)
+''')
+
+        def listening(port: int) -> bool:
+            with socket.socket() as probe:
+                probe.settimeout(.2)
+                return probe.connect_ex(("127.0.0.1", port)) == 0
+
+        for mode in ("normal", "forced", "stalled"):
+            with self.subTest(mode=mode):
+                opts = ("--fresh",) if mode == "normal" else ("--preview",)
+                run = self.start(SLOT, "1", *opts, sys.executable, str(playwright), mode)
+                self.started(run)
+                pid, port = json.loads(self.ready.read_text())
+                playwright_group = Path(f"{self.ready}.group")
+                paused = False
+                try:
+                    deadline = time.monotonic() + 2
+                    while not playwright_group.exists() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertNotEqual(os.getpgid(pid), int(playwright_group.read_text()))
+                    self.assertTrue(listening(port))
+                    if mode == "stalled":
+                        os.kill(pid, signal.SIGSTOP)
+                        paused = True
+                    run.send_signal(signal.SIGTERM)
+                    output = self.done(run, 130, timeout=14)
+                    if mode != "stalled":
+                        self.assertEqual(list(self.slots.iterdir()), [sibling])
+                        self.assertFalse(listening(port), "detached Vite still listens after claim release")
+                        continue
+                    live = self.slots / "1.live.json"
+                    claim, = self.slots.glob(".e2e-1.*")
+                    self.assertTrue(live.samefile(claim))
+                    self.assertTrue(listening(port))
+                    self.assertIn("cannot confirm managed Vite exited", output)
+                    self.assertIn("e2e-vite.py stop", output)
+                    os.kill(pid, signal.SIGCONT)
+                    paused = False
+                    deadline = time.monotonic() + 2
+                    while listening(port) and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertFalse(listening(port))
+                    late = subprocess.run(Path(f"{self.ready}.command").read_text(), shell=True, timeout=2,
+                                          cwd=self.snapshots / "slot-1", env=self.env, capture_output=True, text=True)
+                    self.assertNotEqual(late.returncode, 0)
+                    self.assertIn("managed Vite launch refused", late.stderr)
+                    self.assertTrue(live.samefile(claim))
+                finally:
+                    if paused:
+                        os.kill(pid, signal.SIGCONT)
+                    self.release.touch()
+                    deadline = time.monotonic() + 2
+                    while listening(port) and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.ready.unlink()
+                    self.release.unlink()
+                    playwright_group.unlink()
+
+    def test_slot_preserves_a_caller_supplied_dev_server_command(self) -> None:
+        self.done(self.start(SLOT, "1", "--fresh", "bash", "-c", 'test "$E2E_SERVER_COMMAND" = "caller server"',
+                             E2E_SERVER_COMMAND="caller server"))
+
     @requires_flock
     def test_duplicate_real_work_launch_cannot_teardown_the_winner(self) -> None:
         remote = self.tmp / "remote"
@@ -786,7 +880,8 @@ done
 git clone -q "$PWD" "$MATRIX_JOB"
 cd "$MATRIX_JOB"
 git checkout -q --detach "$2"
-mkdir node_modules
+mkdir -p node_modules/vite/bin
+printf '%s\n' 'if (process.argv[2] !== "preview") process.exit(95);' > node_modules/vite/bin/vite.js
 touch node_modules/pinned-deps
 shift 3
 "$@" || rc=$?
@@ -814,6 +909,7 @@ if [ "$1" = playwright ]; then
         unlink "$live"
         printf replacement > "$live"
     else
+        sh -c "$E2E_SERVER_COMMAND"
         python3 "$entry" 1 up --agents 2
     fi
     python3 "$entry" 1 down || echo historical-afterAll-failed >> "$EVENTS"

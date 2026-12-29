@@ -125,10 +125,10 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
   The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
   The standard agent helper uses the slot runner's guarded stack entry point in disposable snapshots; older helpers gain this override without changing the archived Python module.
-  A fresh runner owns stack teardown, while a standalone multi-agent benchmark still stops its own stack.
+  A fresh runner owns stack teardown; without it, a single-agent benchmark leaves its reusable stack running and a multi-agent benchmark stops the specialized stack it started.
   If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
   Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
-  Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic agent-stack teardown; a standalone run leaves its stack for the operator.
+  Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic teardown in either profile.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
   node scripts/perf/real-work/compare.mjs --base <dir>... --head <dir>... [--json]
@@ -221,6 +221,8 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   A relative `E2E_AGENT_STACK_ROOT` resolves from the checkout, not the snapshot.
   `--rtc` refuses an existing call service rather than adopting and stopping it.
   On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
+  The slot runner confirms its Vite dev or preview server has exited before releasing the claim, even if Playwright had to be killed.
+  A caller-supplied dev server command or a reused server remains the caller's responsibility.
   Direct terminal commands stay in the foreground for input and Ctrl-C; sending TERM only to the runner PID may not interrupt its foreground command.
 - **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
   Do not run either, or start or stop RTC or an agent stack by hand, on another active run or deployment.
@@ -231,6 +233,8 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   An older stack without scoped worker labels is reusable only after Docker confirms no workers remain for its slot.
   Have an operator verify ownership and stop any remaining legacy workers before reuse.
   If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
+  If the agent stack refuses teardown because state is missing or a launch was not recorded, keep the claim and the state directory in place while you verify processes, workers, and logs against the exact slot directory.
+  Stop only independently identified services, then have an operator reconcile the leftover state before retrying cleanup; do not invent PID or state records to make teardown proceed.
   For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log (via `/proc` on Linux or `lsof` on macOS); if the match cannot be verified, identify and stop only the slot's authorization process manually before retrying the reported RTC cleanup.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)

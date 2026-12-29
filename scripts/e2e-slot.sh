@@ -83,6 +83,7 @@ main() {
   rtc=0
   cleanup_matrix=0
   cleanup_rtc=0
+  vite_permit=
   while [ $# -gt 0 ]; do
     case "$1" in
       --snapshot) snapshot_rev=HEAD ;;
@@ -177,6 +178,14 @@ main() {
   export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || true)}"
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
+  if [[ "$preview" = 1 || ! -v E2E_SERVER_COMMAND ]]; then
+    local -a server=(--port "${E2E_PORT-$E2E_APP_PORT}" --strictPort)
+    if [[ "$preview" = 1 ]]; then server=(preview --host 127.0.0.1 --port "$E2E_APP_PORT" --strictPort --outDir "$build"); fi
+    vite_permit="$snapshots/${claim##*/}.vite"
+    : >"$vite_permit"
+    printf -v E2E_SERVER_COMMAND '%q ' python3 -B "$helpers/e2e-vite.py" vite "$slot" "$claim" "$vite_permit" "${server[@]}"
+    export E2E_SERVER_COMMAND
+  fi
   # Keep foreground input and terminal Ctrl-C without putting the command in a separate job.
   if [[ -t 0 || -t 1 || -t 2 ]]; then without_token "$@"; else run_child "$@"; fi
 }
@@ -209,9 +218,6 @@ snapshot() {
     copy_plugin_dirs MINDROOM_CLIENT_PLUGINS ,
   fi
   run_child build_preview
-  if [ "$slot" != build ]; then
-    export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
-  fi
 }
 
 guard_agent_fixture() {
@@ -328,6 +334,7 @@ stop_slot() {
       failed=1
     fi
   }
+  if [ -n "$vite_permit" ]; then step python3 -B "$helpers/e2e-vite.py" stop "$slot" "$claim" "$vite_permit"; fi
   # A refused or interrupted create must not stop RTC outside this claim.
   if [[ "$cleanup_rtc" = 1 ]]; then
     step env "E2E_CHECKOUT=$PWD" "E2E_SLOT_CLAIM=$claim" bash "$helpers/e2e-rtc.sh" "$slot" down "${claim##*/}"
@@ -361,6 +368,7 @@ cleanup_slot() {
     stop_slot recovery >&2
     printf 'Only after confirming cleanup, and only if these are still the same inode, unlink %q and %q.\n' "$live" "$claim" >&2
   else
+    if [ -n "$vite_permit" ]; then rm -f -- "$vite_permit"; fi
     unlink "$claim"
     echo "e2e-slot $slot: lost the slot claim ($live); leaving its replacement untouched; agent root: $agent_root" >&2
   fi

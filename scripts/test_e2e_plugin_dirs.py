@@ -62,7 +62,7 @@ exec "{shutil.which('python3')}" "$@"
             **{
                 name: value
                 for name, value in os.environ.items()
-                if name not in ("E2E_PLUGIN_DIRS", "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
+                if name not in ("E2E_PLUGIN_DIRS", "E2E_SERVER_COMMAND", "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
             },
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "E2E_SNAPSHOT_ROOT": str(self.snapshots),
@@ -74,7 +74,7 @@ exec "{shutil.which('python3')}" "$@"
     def repository(self, files: dict[str, str]) -> tuple[Path, str]:
         """A Git repository with these scripts of this one (or the text given) and other files, and its commit."""
         repo = self.tmp / "app"
-        for relative, text in {"scripts/e2e_slot_claim.py": "", **files}.items():
+        for relative, text in {"scripts/e2e_slot_claim.py": "", "scripts/e2e-vite.py": "", **files}.items():
             target = repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             if text:

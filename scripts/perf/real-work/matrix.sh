@@ -66,7 +66,7 @@ commit=$(git rev-parse --verify "$commit_ref^{commit}")
 # The remote helper provisions exactly one revision and its dependencies. Send only the current
 # lifecycle scripts in argv so both head and base run with those guards, not the target runner.
 helpers=$(cd "$(dirname "$0")/../.." && pwd)
-guards=$(tar -czf - -C "$helpers" e2e-slot.sh e2e-rtc.sh private-dir.sh e2e_slot_claim.py agent-stack/stack.py matrix_http.py | base64 | tr -d '\n')
+guards=$(tar -czf - -C "$helpers" e2e-slot.sh e2e-rtc.sh e2e-vite.py private-dir.sh e2e_slot_claim.py agent-stack/stack.py matrix_http.py | base64 | tr -d '\n')
 # The complete SSH command is one argv entry on the submitter. Leave room for the command and flags.
 if [ "${#guards}" -gt 90000 ]; then
   echo 'matrix: current lifecycle bundle is too large for remote-test exec' >&2
