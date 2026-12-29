@@ -126,7 +126,7 @@ export function useAllThreadsCheckpoint({
     const { roomById, searchRoomIds } = latest.current;
     return {
       visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
-      reads: new Map<Room, Map<string, string[]>>(),
+      reads: new WeakMap<Room, Map<string, string[]>>(),
       wake: undefined as (() => void) | undefined,
       loading: false,
     };
@@ -324,7 +324,7 @@ export function useAllThreadsCheckpoint({
         const room = roomById.get(roomId)!;
         const held = visit.rooms.get(roomId);
         const facts = page?.facts.get(roomId);
-        const valid = !space || isAllThreadsWriteLeaseCurrent(lease);
+        const valid = isAllThreadsWriteLeaseCurrent(lease);
         complete &&= valid;
         if (held?.room === room && held.current()) {
           if (valid) held.include(facts ?? [], mode, lease.version);

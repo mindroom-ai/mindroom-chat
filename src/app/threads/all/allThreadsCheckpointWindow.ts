@@ -100,7 +100,7 @@ export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: A
   );
 };
 
-type WindowReads = Map<Room, Map<string, string[]>>;
+type WindowReads = WeakMap<Room, Map<string, string[]>>;
 
 export const checkpointEventIds = (fact: AllThreadsFact, preview = true, encrypted = true) =>
   (fact.waitingIds ?? []).concat(
