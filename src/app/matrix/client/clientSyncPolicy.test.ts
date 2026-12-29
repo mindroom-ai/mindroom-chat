@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, SyncState } from 'matrix-js-sdk';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { buildSyncFilter, startClient, SYNC_EPHEMERAL_TYPES } from './clientSyncPolicy';
 import { closeClient, markClientDeactivated } from './closeClient';
 
@@ -34,7 +35,7 @@ describe('startClient', () => {
   it.each([markClientDeactivated, closeClient])(
     'does not install listeners or start during teardown while the installer loads (%s)',
     async (leave) => {
-      const chunk = Promise.withResolvers<{ keepEncryptedRoomCounts: () => () => void }>();
+      const chunk = deferred<{ keepEncryptedRoomCounts: () => () => void }>();
       const load = vi.fn(() => chunk.promise);
       const install = vi.fn(() => vi.fn());
       vi.doMock('./encryptedRoomCounts', load);
@@ -56,7 +57,7 @@ describe('startClient', () => {
   );
 
   it('waits for the installer and attaches it once before concurrent starts can replay sync', async () => {
-    const chunk = Promise.withResolvers<{ keepEncryptedRoomCounts: () => () => void }>();
+    const chunk = deferred<{ keepEncryptedRoomCounts: () => () => void }>();
     const load = vi.fn(() => chunk.promise);
     const stop = vi.fn();
     const install = vi.fn(() => stop);
