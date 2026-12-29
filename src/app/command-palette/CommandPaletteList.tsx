@@ -57,6 +57,7 @@ type CommandPaletteListProps = {
   label: string;
   sections: readonly CommandPaletteListSection[];
   selectedItemId?: string;
+  selectedIndex?: number;
   scrollRef?: RefObject<HTMLDivElement | null>;
   /** What the person asked to list; another one lets a resting mouse click its new row. */
   listed?: string;
@@ -409,6 +410,7 @@ export function CommandPaletteList({
   label,
   sections,
   selectedItemId,
+  selectedIndex = -1,
   scrollRef,
   listed,
   onSelect,
@@ -416,12 +418,19 @@ export function CommandPaletteList({
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
-  const firstItem = sections.find(({ items }) => items.length > 0)?.items[0];
-  const selectedSearchPageFirst =
-    firstItem?.kind === 'search-page' && firstItem.id === selectedItemId;
+  const follow = useRef<{ id?: string; index: number; manual: boolean }>({
+    index: -1,
+    manual: false,
+  });
   useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [selectedItemId, selectedSearchPageFirst]);
+    const previous = follow.current;
+    const changed = previous.id !== selectedItemId;
+    if (changed) previous.manual = false;
+    if (changed || (!previous.manual && selectedIndex > previous.index))
+      selectedRef.current?.scrollIntoView({ block: 'nearest' });
+    previous.id = selectedItemId;
+    previous.index = selectedIndex;
+  }, [selectedItemId, selectedIndex]);
   useEffect(() => {
     if (mouse.current) mouse.current.id = undefined;
   }, [listed]);
@@ -445,6 +454,8 @@ export function CommandPaletteList({
         !(event.target instanceof Element && event.target.closest('[role=scrollbar]'))
       )
         return;
+      // Only manual input opts out, not the scroll events from revealing a row.
+      if (event.type !== 'scroll' && event.type !== 'scrollend') follow.current.manual = true;
       end();
       if (event.type !== 'scrollend') timer = setTimeout(end, 150);
     };

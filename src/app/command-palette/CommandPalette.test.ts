@@ -941,34 +941,50 @@ describe('CommandPalette', () => {
     }
   );
 
-  it('keeps the pinned full search action in view when the first matches arrive above it', async () => {
+  it('follows a displaced selection until the user scrolls or selects another row', async () => {
     const first = downloadedHit(1);
     let items: (typeof first)[] = [];
     const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
     const scrollIntoView = vi.fn();
-    setMessages({ status: 'done' });
+    const viewport = new EventTarget();
+    setMessages({ status: 'done', refreshing: true });
     const view = renderPalette(props, {
-      createNodeMock: ({ props: nodeProps }) =>
-        (nodeProps as { 'data-kind'?: string })['data-kind'] === 'search-page'
-          ? { scrollIntoView }
-          : null,
+      createNodeMock: ({ props: nodeProps }) => {
+        const node = nodeProps as Record<string, unknown>;
+        if (node['data-kind'] === 'search-page') return { scrollIntoView };
+        return 'data-y-scrollbar-width' in node ? viewport : null;
+      },
     });
     await type(view, 'walrus');
     expect(optionIds(view)).toEqual(['search-page']);
     await press(view, 'ArrowDown');
     scrollIntoView.mockClear();
 
+    items = [first];
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual([first.id, 'search-page']);
+    expect(selectedId(view)).toBe('search-page');
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+
+    viewport.dispatchEvent(new Event('scroll'));
     const second = downloadedHit(2);
     items = [first, second];
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)).toEqual([first.id, second.id, 'search-page']);
-    expect(selectedId(view)).toBe('search-page');
-    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
 
-    items = [first];
+    viewport.dispatchEvent(new Event('wheel'));
+    const third = downloadedHit(3);
+    items = [first, second, third];
     await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual([first.id, 'search-page']);
-    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(optionIds(view)).toEqual([first.id, second.id, third.id, 'search-page']);
+    expect(selectedId(view)).toBe('search-page');
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+    await press(view, 'ArrowUp');
+    await press(view, 'ArrowDown');
+    expect(selectedId(view)).toBe('search-page');
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
   });
 
   it.each([false, true])(
