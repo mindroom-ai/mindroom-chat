@@ -8379,6 +8379,26 @@
       "question": "How do I record a voice message?"
     },
     {
+      "answer": "Go to Settings → Chats → Messages and turn “Url Preview” on and “Disable Media Auto Load” off. If your Chat administrator hasn’t turned them off, icons appear automatically beside visible links eligible for previews in unencrypted rooms when your homeserver can supply a supported icon.",
+      "id": "website-icons",
+      "keywords": [
+        "favicon",
+        "site icon",
+        "link icon",
+        "link preview"
+      ],
+      "links": [
+        {
+          "destination": "settings/chats",
+          "params": {
+            "setting": "urlPreview"
+          },
+          "title": "Url Preview"
+        }
+      ],
+      "question": "How do I show website icons beside links?"
+    },
+    {
       "answer": "A thread is a first message and all its replies, kept together inside a room. In Compact view, each card opens one thread.",
       "id": "what-is-a-thread",
       "keywords": [

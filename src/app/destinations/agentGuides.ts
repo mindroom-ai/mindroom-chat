@@ -186,6 +186,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['permalink', 'clipboard', 'url']
     ),
     guide(
+      'website-icons',
+      'How do I show website icons beside links?',
+      `Go to ${t('settings.title')} → ${t('nav.chats')} → ${t('settings.general.messages.sectionTitle')} and turn “${t('settings.general.messages.urlPreview')}” on and “${t('settings.general.messages.disableMediaAutoLoad')}” off. ` +
+        'If your Chat administrator hasn’t turned them off, icons appear automatically beside visible links eligible for previews in unencrypted rooms when your homeserver can supply a supported icon.',
+      ['favicon', 'site icon', 'link icon', 'link preview'],
+      link('settings/chats', t('settings.general.messages.urlPreview'), { setting: 'urlPreview' })
+    ),
+    guide(
       'mark-as-read',
       'How do I mark one room or all rooms as read?',
       `For one room and its threads, choose “${t('mindroomUi.notifications.mindroomMarkRoomReadMenuItem.markAsRead')}” in the ${roomMenu}. To mark the rooms listed across Home as read, choose “${t('mindroomUi.notifications.mindroomMarkRoomsReadMenuItem.markAsRead')}” in “${t('featureUi.homeNav.options')}” (⋮). Chat also marks an open conversation as read when you are at its latest messages and the app is in focus.`,
