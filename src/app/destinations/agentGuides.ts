@@ -1,5 +1,10 @@
 import type { ParseKeys } from 'i18next';
-import { SHORTCUT_IDS, SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
+import {
+  SHORTCUT_IDS,
+  SHORTCUTS,
+  type ShortcutGroup,
+  type ShortcutId,
+} from '../shortcuts/shortcuts';
 import { TOUR_STEP_IDS, type TourStepId } from './destinationDefinitions';
 import type { DestinationParams } from './destinationUrl';
 
@@ -119,20 +124,36 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('dialog/tour', t('tour.help.showHow'), { level: 'full', step })
     );
   });
-  const shortcutGuides = [...new Set(SHORTCUT_IDS.map((id) => SHORTCUTS[id].group))].map(
-    (group) => {
-      const shortcuts = SHORTCUT_IDS.filter((id) => SHORTCUTS[id].group === group).map((id) => ({
-        label: t(SHORTCUTS[id].labelKey),
-        keys: `${keys(id)}${SHORTCUTS[id].browserKey ? ' (native app only)' : ''}`,
-      }));
-      return guide(
-        `shortcuts-${group}`,
-        `What are the keyboard shortcuts for ${t(`shortcuts.groups.${group}`)}?`,
-        `${shortcuts.map((shortcut) => `${shortcut.label}: ${shortcut.keys}`).join('; ')}.${group === 'composer' ? ' On phones and tablets, or if your Enter setting differs, check the shortcuts dialog for the keys to send or insert a new line.' : ''}`,
-        ['keybind', 'hotkey', 'keypress', ...shortcuts.map(({ label }) => label)],
-        link('dialog/shortcuts', t('shortcuts.help.title'))
-      );
-    }
+  // Only words no everyday guide needs: "call" or "hide" here would outrank the guide that explains it.
+  const shortcutWords: Partial<Record<ShortcutGroup, string[]>> = {
+    general: ['zoom'],
+    rooms: ['next', 'previous', 'jump'],
+    composer: [
+      'bold',
+      'italic',
+      'underline',
+      'strikethrough',
+      'spoiler',
+      'formatting',
+      'newline',
+      'dictate',
+    ],
+  };
+  const shortcutGuides = [...new Set(SHORTCUT_IDS.map((id) => SHORTCUTS[id].group))].map((group) =>
+    guide(
+      `shortcuts-${group}`,
+      `What are the keyboard shortcuts for ${t(`shortcuts.groups.${group}`)}?`,
+      `${SHORTCUT_IDS.filter((id) => SHORTCUTS[id].group === group)
+        .map(
+          (id) =>
+            `${t(SHORTCUTS[id].labelKey)}: ${keys(id)}${SHORTCUTS[id].browserKey ? ' (native app only)' : ''}`
+        )
+        .join(
+          '; '
+        )}.${group === 'composer' ? ' On phones and tablets, or if your Enter setting differs, check the shortcuts dialog for the keys to send or insert a new line.' : ''}`,
+      ['keybind', 'hotkey', 'keypress', ...(shortcutWords[group] ?? [])],
+      link('dialog/shortcuts', t('shortcuts.help.title'))
+    )
   );
 
   return [
