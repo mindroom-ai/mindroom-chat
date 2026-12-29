@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { viewThreadTurnFolds } from './threadTurnFolds';
 import {
   foldMountedTimelineRowContexts,
   foldTimelineRowContexts,
   genuineReplyEventId,
+  timelineRow,
 } from './timelineRowFold';
 
 const MINUTE = 60_000;
@@ -63,7 +65,6 @@ const fold = (rows: Row[], groupStartIndex?: number) => {
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: () => false,
     groupStartIndex,
   });
   return rows.map((row, index) => [row.id, contexts.get(index)?.collapse]);
@@ -92,7 +93,6 @@ describe('foldTimelineRowContexts', () => {
       foldMountedTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        isSkipped: () => false,
         threadUnreadId: '$unread',
       });
     for (const indexes of [
@@ -155,7 +155,6 @@ describe('foldTimelineRowContexts', () => {
       const rows = foldMountedTimelineRowContexts({
         indexes: [0],
         getEvent: (index) => (index === 0 ? first : undefined),
-        isSkipped: () => false,
         getDatedRowBeforeWindow: () => before,
         getAbsoluteIndex: (index) => [9, 10][index + 1],
         readUptoAbsoluteIndex: 8,
@@ -182,7 +181,6 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes: [0, 1, 2],
         getEvent: (index) => events[windowStart + index],
-        isSkipped: () => false,
         getAbsoluteIndex: (index) => loaded[windowStart + index],
         readUptoAbsoluteIndex,
       });
@@ -216,7 +214,8 @@ describe('foldTimelineRowContexts', () => {
       foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        isSkipped: (event) => event.getId()?.startsWith('$hidden') ?? false,
+        getRow: (event) =>
+          timelineRow(event, { isMessageHidden: (_, id) => id.startsWith('$hidden') }),
         getAbsoluteIndex: (index) => index,
         readUptoAbsoluteIndex: 0,
       }).get(answer);
@@ -244,10 +243,12 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        isSkipped: () => false,
         getAbsoluteIndex: (index) => places[index],
         readUptoAbsoluteIndex,
-        getFoldRow: (event) => (event === events[1] ? { unread: true } : undefined),
+        getRow: (event) => ({
+          ...timelineRow(event),
+          fold: event === events[1] ? { unread: true } : undefined,
+        }),
       });
       return rows
         .slice(firstIndex)
@@ -291,8 +292,10 @@ describe('foldTimelineRowContexts', () => {
       foldTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        isSkipped: () => false,
-        getFoldRow: (row) => (row === events[1] ? { dated: true } : undefined),
+        getRow: (row) => ({
+          ...timelineRow(row),
+          fold: row === events[1] ? { dated: true } : undefined,
+        }),
         getAbsoluteIndex: (index) => index,
         readUptoAbsoluteIndex: 0,
       });
@@ -324,7 +327,6 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        isSkipped: () => false,
         getAbsoluteIndex: (index) => index,
         readUptoAbsoluteIndex,
       });
@@ -365,9 +367,11 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        isSkipped: () => false,
         isQuietMarker: (event) => quiet.has(event.getId() ?? ''),
-        getFoldRow: (event) => (event.getId() === foldBreakId ? { unread: true } : undefined),
+        getRow: (event) => ({
+          ...timelineRow(event),
+          fold: event.getId() === foldBreakId ? { unread: true } : undefined,
+        }),
       });
       return indexes.flatMap((index) => {
         const event = events[index];
@@ -453,7 +457,8 @@ describe('foldTimelineRowContexts', () => {
       const indexes = events.map((_, index) => index);
       const options = {
         getEvent: (index: number) => events[index],
-        isSkipped: (event: MatrixEvent) => event.getId() === '$caption',
+        getRow: (event: MatrixEvent) =>
+          timelineRow(event, { isMessageHidden: (_, id) => id === '$caption' }),
         isQuietMarker: (event: MatrixEvent) => event.getId() === '$title',
         resolveReplyTarget: (id: string) => (id === '$caption' ? '$file' : id),
       };
@@ -588,7 +593,6 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        isSkipped: () => false,
         getAbsoluteIndex: (index) => index,
         readUptoAbsoluteIndex,
         groupStartIndex,
@@ -685,7 +689,6 @@ it('folds sparse mounted runs without reading rows in the gap or changing visibl
       read.push(index);
       return events[index];
     },
-    isSkipped: () => false,
     indexes: [90, 91],
   };
   const viewport = foldTimelineRowContexts(options);
@@ -732,8 +735,10 @@ it('counts visible attachments across both edges of sparse mounted author groups
     getEvent: (index: number) => events[index],
     getAbsoluteIndex: (index: number) => index,
     readUptoAbsoluteIndex: 2,
-    isSkipped: (event: MatrixEvent) =>
-      ['$grouped-file', '$hidden-paste'].includes(event.getId() ?? ''),
+    getRow: (event: MatrixEvent) =>
+      timelineRow(event, {
+        isMessageHidden: (_, id) => id === '$grouped-file' || id === '$hidden-paste',
+      }),
     countAttachments: (event: MatrixEvent) => Number(visibleFiles.has(event.getId() ?? '')),
   };
   const whole = foldTimelineRowContexts({
@@ -752,4 +757,38 @@ it('counts visible attachments across both edges of sparse mounted author groups
     const mounted = foldMountedTimelineRowContexts({ ...foldOptions, indexes });
     for (const index of indexes) expect(mounted.get(index)).toEqual(whole.get(index));
   }
+});
+
+it('reads a scheduled break, its represented tail and the pre-fold messages independently', () => {
+  const event = (id: string, minute: number) =>
+    toEvent({ id, minute, sender: '@maya:x', type: 'm.room.message' });
+  const head = event('$schedule', 1);
+  const tail = event('$later-prompt', 2);
+  const scheduled = {
+    count: 2,
+    hiddenIds: ['$schedule', '$later-prompt'],
+    scheduled: { firstTs: head.getTs(), lastTs: tail.getTs() },
+  };
+  const turnFolds = viewThreadTurnFolds([scheduled], () => false);
+  const projection = { turnFolds, threadLoadOlderAt: 1 };
+  expect(timelineRow(head, projection, 0)).toMatchObject({
+    hasMessage: false,
+    skipsContext: false,
+    fold: { dated: true, unread: true, replyAnchorId: '$later-prompt' },
+    loadOlder: false,
+  });
+  expect(timelineRow(tail, projection, 1)).toMatchObject({
+    hasMessage: false,
+    skipsContext: true,
+    foldedInto: '$schedule',
+    loadOlder: true,
+  });
+  expect(
+    timelineRow(head, { turnFolds: viewThreadTurnFolds([scheduled], () => true) })
+  ).toMatchObject({
+    hasMessage: true,
+    turn: { open: true },
+  });
+  // Discovery has its own pre-turn projection; the mounted anchor is not the result ID.
+  expect(timelineRow(tail)).toMatchObject({ id: '$later-prompt', hasMessage: true });
 });

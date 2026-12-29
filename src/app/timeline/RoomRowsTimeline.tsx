@@ -1093,7 +1093,7 @@ export function RoomRowsTimeline({
       readHistoricalActivity,
       isSkipped: (event) =>
         isHiddenBeforeFolding(event) || hiddenCanvasIds.has(event.getId() ?? ''),
-      getFoldRow: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.row,
+      membershipFolds: membershipFolds.view,
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,

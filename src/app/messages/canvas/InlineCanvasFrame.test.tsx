@@ -174,7 +174,6 @@ function ThreadCanvasRow({ events, children }: { events: MatrixEvent[]; children
   const row = foldTimelineRowContexts({
     indexes: [2],
     getEvent: (index) => events[index],
-    isSkipped: () => false,
     continuesAfterMetadata: threadInlineCanvasGroup({
       events,
       room: fixture.room,
@@ -1493,10 +1492,14 @@ describe('InlineCanvasFrame as a host', () => {
     post(submit(true, 'Second'));
     await finish(new Error('File too large'));
     expect(status()).toBe('');
-    expect(container.querySelector('[data-canvas-staged-headline]')?.textContent).toContain('Second');
+    expect(container.querySelector('[data-canvas-staged-headline]')?.textContent).toContain(
+      'Second'
+    );
     act(() => discardButton()!.click());
     expect(status()).toBe('Could not send your response. Try again.');
-    expect(container.querySelector('[data-canvas-staged-headline]')?.textContent).toContain('First');
+    expect(container.querySelector('[data-canvas-staged-headline]')?.textContent).toContain(
+      'First'
+    );
     act(() => discardButton()!.click());
     renderRow(true, true, { panel: true });
     renderRow(true);

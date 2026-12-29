@@ -178,8 +178,10 @@ export const EMPTY_TURN_FOLD_VIEW: ThreadTurnFoldView = {
   closedAnchorById: new Map(),
 };
 
-export const closedTurnRow = (view: ThreadTurnFoldView | undefined, id: string) =>
-  view?.breaks.get(view.closedAnchorById.get(id) ?? '')?.row;
+export const closedTurnRow = (view: ThreadTurnFoldView | undefined, id: string) => {
+  const anchorId = view?.closedAnchorById.get(id);
+  return anchorId ? { anchorId, row: view?.breaks.get(anchorId)?.row } : undefined;
+};
 
 /** The rows `folds` hide and their breaks, a group open where `isOpen` says so. */
 export const viewThreadTurnFolds = (

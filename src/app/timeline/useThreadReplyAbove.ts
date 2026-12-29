@@ -75,8 +75,9 @@ export const threadReplyAboveCandidates = ({
     const event = events[index]!;
     const id = event.getId();
     if (!id || event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event)) continue;
-    const fold = folds.breaks.get(id);
-    if (fold && !fold.open) anchors.set(id, index + indexOffset);
+    const anchorId = folds.closedAnchorById.get(id);
+    const breakRow = anchorId === id ? folds.breaks.get(id)?.row : undefined;
+    if (anchorId === id) anchors.set(id, index + indexOffset);
     const senderId = event.getSender();
     if (senderId && id !== threadId && event.threadRootId === threadId) {
       const base = {
@@ -114,9 +115,9 @@ export const threadReplyAboveCandidates = ({
         if (newestBelow !== -Infinity) candidates.push({ ...base, kind: 'streaming' });
       }
     }
-    if (fold?.row) {
-      newestBelow = Math.max(newestBelow, fold.row.lastTs);
-    } else if (!folds.closedAnchorById.has(id)) {
+    if (breakRow) {
+      newestBelow = Math.max(newestBelow, breakRow.lastTs);
+    } else if (!anchorId) {
       newestBelow = Math.max(newestBelow, event.getTs());
     }
   }

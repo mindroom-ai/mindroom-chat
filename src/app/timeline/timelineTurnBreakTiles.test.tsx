@@ -45,9 +45,20 @@ const mounted = (
   open: boolean,
   sizes: number[],
   threadEvents = events,
-  loadOlder?: { threadLoadOlderAt: number; threadLoadOlderNode: ReactNode }
+  options?: {
+    threadLoadOlderAt?: number;
+    threadLoadOlderNode?: ReactNode;
+    threadUnreadId?: string;
+    scheduled?: ThreadTurnFold['scheduled'];
+  }
 ) => {
-  const turnFolds = { view: viewThreadTurnFolds([fold], () => open), toggle };
+  const turnFolds = {
+    view: viewThreadTurnFolds(
+      [options?.scheduled ? { ...fold, scheduled: options.scheduled } : fold],
+      () => open
+    ),
+    toggle,
+  };
   const tiles = renderTimelineTiles({
     virtualItems: sizes.map((size, index) => ({
       index,
@@ -73,7 +84,7 @@ const mounted = (
     renderEvent: ({ eventId }: TimelineMessageRow) => <p data-row="true">{eventId}</p>,
     isQuietMarkerRow: () => false,
     turnFolds,
-    ...loadOlder,
+    ...options,
     unreadMarkerRef: () => undefined,
     measureElement: () => undefined,
   });
@@ -91,10 +102,17 @@ const mounted = (
           (node) =>
             node.props['data-row'] === 'true' ||
             node.props['data-turn-break'] ||
+            node.props['data-scheduled-run-break'] !== undefined ||
             node.props.role === 'separator'
         )
         .map((node) =>
-          node.props['data-turn-break'] ? 'break' : node.props.role ? 'day' : text(node)
+          node.props['data-turn-break'] || node.props['data-scheduled-run-break'] !== undefined
+            ? 'break'
+            : node.props.role
+              ? /new ?messages/i.test(text(node))
+                ? 'unread'
+                : 'day'
+              : text(node)
         ),
     ]);
 };
@@ -150,6 +168,38 @@ describe('the tiles of a folded turn', () => {
     ]);
   });
 
+  it('keeps the date and unread line on the scheduled break and Load Older on the empty tail', () => {
+    const rows = [event(ROOT, 0), event('$a1', 1440), event('$a2', 1441), event('$a3', 1442)];
+    const scheduled = { firstTs: rows[1]!.getTs(), lastTs: rows[2]!.getTs() };
+    const turnFolds = viewThreadTurnFolds([{ ...fold, scheduled }], () => false);
+    const sizing = threadTimelineRowSizing({
+      compactLayout: false,
+      threadEvents: rows,
+      turnFolds,
+      threadLoadOlderAt: 2,
+      threadUnreadId: '$a1',
+    });
+    expect(sizing.estimateSize(2)).toBeGreaterThan(0);
+    expect(
+      mounted(
+        false,
+        rows.map((_, index) => sizing.estimateSize(index)),
+        rows,
+        {
+          scheduled,
+          threadUnreadId: '$a1',
+          threadLoadOlderAt: 2,
+          threadLoadOlderNode: <p data-row="true">line</p>,
+        }
+      )
+    ).toEqual([
+      [ROOT, [ROOT]],
+      ['$a1', ['day', 'unread', 'break']],
+      ['$a2', ['line']],
+      ['$a3', ['$a3']],
+    ]);
+  });
+
   it('show the break above the first row once open', () => {
     expect(mounted(true, [40, 80, 40, 40])).toEqual([
       [ROOT, [ROOT]],
@@ -175,12 +225,11 @@ describe('the estimates of a folded turn', () => {
     const options = { compact: false, compactRhythm: true };
     const rootPx = estimateThreadRowHeight(root!, undefined, options);
     const firstPx = estimateThreadRowHeight(first!, root, options);
-    // Without hiddenIds passed, $a2 is still priced while folded: skipping closed break $a1 shows ROOT above $a2; once open, $a2 follows $a1.
-    const secondFoldedPx = estimateThreadRowHeight(second!, root, options);
     const secondOpenPx = estimateThreadRowHeight(second!, first, options);
-    const answerPx = estimateThreadRowHeight(answer!, second, options);
-    expect(estimates(false)).toEqual([rootPx, 42, secondFoldedPx, answerPx]);
-    expect(estimates(true)).toEqual([rootPx, firstPx + 42, secondOpenPx, answerPx]);
+    const answerOpenPx = estimateThreadRowHeight(answer!, second, options);
+    const answerClosedPx = estimateThreadRowHeight(answer!, root, options);
+    expect(estimates(false)).toEqual([rootPx, 42, 0, answerClosedPx]);
+    expect(estimates(true)).toEqual([rootPx, firstPx + 42, secondOpenPx, answerOpenPx]);
   });
 });
 

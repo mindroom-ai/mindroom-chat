@@ -14,9 +14,10 @@ import { getReplyTiming } from '../../messages/replyTiming';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import {
   foldTimelineRowContexts,
-  type FoldBreakRow,
+  timelineRow,
   type ThreadAuthorContinuation,
 } from '../timelineRowFold';
+import type { MembershipFoldView } from '../membershipFolds';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
 type Options = {
@@ -27,7 +28,7 @@ type Options = {
   hasContentAfter?: (event: MatrixEvent) => boolean;
   readHistoricalActivity?: HistoricalActivityReader;
   isQuietMarker?: (event: MatrixEvent) => boolean;
-  getFoldRow?: (event: MatrixEvent) => FoldBreakRow | undefined;
+  membershipFolds?: MembershipFoldView;
   roomFor: (event: MatrixEvent) => Room;
   timelineSetFor: (event: MatrixEvent) => TimelineFindEntry['timelineSet'];
   voiceEchoes: ReadonlyMap<string, MatrixEvent>;
@@ -49,7 +50,7 @@ export function timelineFindEntries({
   hasContentAfter,
   readHistoricalActivity,
   isQuietMarker,
-  getFoldRow,
+  membershipFolds,
   roomFor,
   timelineSetFor,
   voiceEchoes,
@@ -61,19 +62,18 @@ export function timelineFindEntries({
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
+  // A silent audit is not searchable, but its break ends the preceding author group.
+  const projection = { membershipFolds, isMessageHidden: isSkipped };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    // A silent audit is not searchable, but its break ends the preceding author group.
-    isSkipped: (event) =>
-      isSkipped(event) && !(getFoldRow?.(event) && isSilentScheduledEvent(event, roomFor(event))),
+    getRow: (event) => timelineRow(event, projection),
     continuesAfterMetadata,
     hasContentAfter,
     breaksAuthorGroup:
       breaksAuthorGroup ??
       (readHistoricalActivity && ((event) => readHistoricalActivity(event) !== undefined)),
     isQuietMarker,
-    getFoldRow,
     groupStartIndex,
     getAbsoluteIndex,
     readUptoAbsoluteIndex,
