@@ -2700,6 +2700,136 @@ it.each([
   }
 );
 
+it.each(['visible', 'older download', 'capped', 'absent'] as const)(
+  'keeps the reply title across tab switches when quick is %s',
+  async (mode) => {
+    const old = historyTitle(1, 'Blue spark draft');
+    const summaryText = 'Blue spark approved';
+    const quick = {
+      ...old,
+      summaryText,
+      titleInfo: { eventId: '$quick', eventTs: 3, summaryText },
+      openRecall: undefined,
+      onSelect: vi.fn(),
+    };
+    const reply = {
+      ...downloadedHit(1),
+      snippet: 'Blue spark launch checklist',
+      highlights: ['blue', 'spark'],
+      threadName: 'Plan the waterfront exhibition.',
+      threadTitleKey: quick.id,
+    };
+    const titles =
+      mode === 'older download'
+        ? [{ ...old, titleInfo: { eventId: '$older', eventTs: 2, summaryText: old.summaryText } }]
+        : [];
+    const threads = mode === 'absent' ? [] : [quick];
+    if (mode === 'capped') {
+      threads.push(
+        ...Array.from({ length: 5 }, (_, i) => ({
+          ...quick,
+          ...historyTitle(i + 2, 'Blue spark'),
+          titleInfo: quick.titleInfo,
+          openRecall: undefined,
+        }))
+      );
+    }
+    setMessages({ status: 'done' });
+    const view = renderPalette({
+      source: { ...FIXTURE_SOURCE, threads },
+      useRecall: paletteHistory(titles, [reply]),
+    });
+    await type(view, '"blue spark"');
+    for (const tab of ['all', 'messages', 'all']) {
+      const button = getTabs(view).find(({ props }) => props['data-tab'] === tab);
+      await act(async () => button!.props.onClick());
+      expect(selectedTab(view)).toBe(tab);
+      if (tab === 'all' && mode === 'capped')
+        expect(sectionOptionIds(view, 'threads')).toHaveLength(5);
+      const allQuick = tab === 'all' && (mode === 'visible' || mode === 'older download');
+      expect(optionIds(view).includes(quick.id)).toBe(allQuick);
+      const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
+      expect(row.findAllByType('bdi').map(textOf)).toContain(
+        mode === 'absent' ? reply.threadName : summaryText
+      );
+      expect(row.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
+    }
+    await chooseHistoryRow(view, reply.id, 'arrow');
+    await press(view, 'Enter');
+    expect(reply.openRecall).toHaveBeenCalledOnce();
+    expect(quick.onSelect).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  ['all', 'downloaded newer'],
+  ['messages', 'downloaded newer'],
+  ['all', 'server newer'],
+  ['messages', 'server newer'],
+  ['all', 'equivalent copy'],
+  ['messages', 'equivalent copy'],
+] as const)(
+  'keeps only the verified current server title on %s with %s evidence',
+  async (initialTab, order) => {
+    const title = historyTitle(1, 'Budget approved');
+    const snippet = 'Blue spark draft';
+    const server = { ...messageHit(2), id: title.id, snippet, highlights: ['blue', 'spark'] };
+    const serverInfo = {
+      eventId: '$server-title',
+      replacingEventId: '$server-revision',
+      eventTs: 3,
+      summaryText: snippet,
+      openTitle: vi.fn(async () => true),
+    };
+    const titleInfo =
+      order === 'equivalent copy'
+        ? { ...serverInfo, messageCount: 5 }
+        : {
+            eventId: '$history',
+            eventTs: order === 'downloaded newer' ? 4 : 2,
+            summaryText: title.summaryText,
+          };
+    const reply = {
+      ...downloadedHit(1),
+      snippet: 'Blue spark launch checklist',
+      threadName: titleInfo.summaryText,
+      threadTitleKey: title.id,
+      titleInfo,
+    };
+    const ordinary = { ...messageHit(3), snippet: server.snippet, highlights: server.highlights };
+    const props = { initialTab, useRecall: paletteHistory([title], [reply]) };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, '"blue spark"');
+    await chooseHistoryRow(view, reply.id, 'arrow');
+
+    setMessages({
+      status: 'done',
+      items: [server, ordinary],
+      titles: new Map([[title.id, serverInfo]]),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    const withhold = order === 'downloaded newer';
+    expect(sectionOptionIds(view, 'messages')).toEqual([
+      reply.id,
+      ...(withhold ? [] : [server.id]),
+      ordinary.id,
+      'search-page',
+    ]);
+    expect(selectedId(view)).toBe(reply.id);
+    const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
+    expect(row.findAllByType('bdi').map(textOf)).toContain(withhold ? title.summaryText : snippet);
+    const ordinaryRow = view.root.findByProps({ role: 'option', 'data-item-id': ordinary.id });
+    expect(ordinaryRow.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
+    if (!withhold) await chooseHistoryRow(view, server.id, 'arrow');
+    await press(view, 'Enter');
+    expect(server.onSelect).toHaveBeenCalledTimes(withhold ? 0 : 1);
+    expect(reply.openRecall).toHaveBeenCalledTimes(withhold ? 1 : 0);
+    expect(serverInfo.openTitle).not.toHaveBeenCalled();
+    expect(ordinary.onSelect).not.toHaveBeenCalled();
+  }
+);
+
 it.each([true, false])(
   'shares the current quick title with a distinct reply (newer server: %s)',
   async (serverNewer) => {

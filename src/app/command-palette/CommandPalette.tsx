@@ -390,9 +390,9 @@ export function CommandPalette({
     }
     const evidence = new Map<string, Set<ThreadSummaryInfo>>();
     const addTitle = (info?: ThreadSummaryInfo, key?: string) => {
-      if (!key || !info?.summaryText) return;
+      if (!key) return;
       const versions = evidence.get(key) ?? new Set<ThreadSummaryInfo>();
-      versions.add(info);
+      if (info?.summaryText) versions.add(info);
       evidence.set(key, versions);
     };
     const addRowTitle = (row: ExecutableCommandPaletteItem) => {
@@ -402,7 +402,9 @@ export function CommandPalette({
     };
     recall?.items.forEach(addRowTitle);
     messages.titles?.forEach(addTitle);
-    for (const section of localSections) section.items.forEach(addRowTitle);
+    // A fallback breadcrumb still participates, even when quick rows are filtered or capped.
+    messages.items.forEach(({ threadTitleKey }) => addTitle(undefined, threadTitleKey));
+    if (evidence.size) for (const row of source.threads) if (evidence.has(row.id)) addRowTitle(row);
     messages.items.forEach(addRowTitle);
     const displayTitles = new Map(
       Array.from(evidence, ([key, versions]) => [key, pickLatestThreadSummaryInfo(...versions)])
@@ -498,6 +500,17 @@ export function CommandPalette({
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...lexical, ...messages.items]) {
       if (listed.has(row.id) || isRelated(row)) continue;
+      const server = row.kind === 'message' && messages.titles?.get(row.id);
+      const latest = server && displayTitles.get(row.id);
+      // A superseded direct hit cannot borrow the newer revision's label or action.
+      if (
+        server &&
+        latest &&
+        (server.eventId !== latest.eventId ||
+          server.replacingEventId !== latest.replacingEventId ||
+          server.summaryText !== latest.summaryText)
+      )
+        continue;
       const previous = ranked.get(row.id);
       if (!previous) {
         const title =
