@@ -36,6 +36,7 @@ const MEMORY_MAX_EVENTS = 1_000;
 const MEMORY_MAX_BYTES = 256 * 1024;
 const MAX_GLOBAL_ERROR_FRAMES = 10;
 const MAX_GLOBAL_ERROR_STACK_CHARS = 16 * 1024;
+const MAX_GLOBAL_ERROR_FRAME_CHARS = 2048;
 // Keep the generic metadata allowance and fit each declared thread metric plus trace_id.
 const MAX_DATA_FIELDS = Math.max(
   16,
@@ -1006,13 +1007,20 @@ const getSourceCode = (filename: string): number => {
   }
 };
 
-const parseStackFrame = (frame: string, directOnly = false): RegExpMatchArray | null =>
-  // For app callers, don't let nested parentheses in URLs or eval frames change the source.
-  frame.match(
-    directOnly ? /^\s*at\s+[^()]* \((.+):(\d+):(\d+)\)\s*$/ : /^\s*at\s+.*\((.+):(\d+):(\d+)\)\s*$/
-  ) ??
-  frame.match(/^\s*at\s+(?:async\s+)?(.+):(\d+):(\d+)\s*$/) ??
-  frame.match(/^(?:[^@\s:]+|(?:global|module|eval) code)?@(.+):(\d+):(\d+)\s*$/);
+const isV8Frame = (frame: string): boolean => /^\s*at\s+/.test(frame);
+const jscFrame =
+  /^(?:[^@\s:]+|(?:global|module|eval) code)?@(?:(.+):(\d+):(\d+)|\[native code\])\s*$/;
+
+const parseStackFrame = (frame: string, directOnly = false): RegExpMatchArray | null => {
+  const match =
+    // For app callers, don't let nested parentheses in URLs or eval frames change the source.
+    frame.match(
+      directOnly ? /^\s*at\s+[^()]* \((.+):(\d+):(\d+)\)\s*$/ : /^\s*at\s+.*\((.+):(\d+):(\d+)\)\s*$/
+    ) ??
+    frame.match(/^\s*at\s+(?:async\s+)?(.+):(\d+):(\d+)\s*$/) ??
+    jscFrame.exec(frame);
+  return match?.[1] ? match : null;
+};
 
 const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceData => {
   if (!stack) return {};
@@ -1034,31 +1042,46 @@ const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceD
 };
 
 // Stack order starts at the throw site. Script 1 is Vite's initial chunk, 0 any other.
-const getGlobalErrorCallSites = (error: unknown): DeepTraceData => {
+const getGlobalErrorCallSites = (
+  error: unknown,
+  { filename, lineno, colno }: ErrorEvent
+): DeepTraceData => {
   const data: DeepTraceData = {};
   if (!(error instanceof Error)) return data;
   try {
     const stack: unknown = error.stack;
-    if (typeof stack !== 'string') return data;
-    const prefix = stack.slice(0, MAX_GLOBAL_ERROR_STACK_CHARS);
-    // V8 prepends the error text, which can itself contain frame-shaped lines.
-    const name = error.name.slice(0, MAX_GLOBAL_ERROR_STACK_CHARS);
-    const message = error.message.slice(0, MAX_GLOBAL_ERROR_STACK_CHARS);
-    const header = `${name}${name && message ? ': ' : ''}${message}\n`;
-    const v8 = prefix.startsWith(header.slice(0, prefix.length));
-    const frames = prefix.slice(v8 ? header.length : 0).split('\n');
-    if (stack.length > prefix.length) frames.pop();
-    // A V8 header cached before the name or message changed cannot be told from its frames.
-    // Only JavaScriptCore stacks lack one: each line there is "name@location", natives included.
-    if (!v8 && !frames.every((frame) => !frame || /^[^@:]*@/.test(frame))) return data;
+    if (typeof stack !== 'string' || stack.length > MAX_GLOBAL_ERROR_STACK_CHARS) return data;
+    const frames = stack.trimEnd().split('\n');
+    let first = frames.length - 1;
+    if (isV8Frame(frames[first]!)) {
+      // A cached V8 message can contain fake frames, even a duplicate throw site.
+      // Start at the last exact event location in the trailing frame block.
+      const line = String(lineno);
+      const column = String(colno);
+      for (; first >= 0; first -= 1) {
+        const frame = frames[first]!;
+        if (!isV8Frame(frame)) return data;
+        if (frame.length > MAX_GLOBAL_ERROR_FRAME_CHARS) continue;
+        const match = parseStackFrame(frame, true);
+        if (match?.[1] === filename && match[2] === line && match[3] === column) break;
+      }
+    } else {
+      // JavaScriptCore has no header, and its event and stack positions can differ.
+      const isJscFrame = (frame: string) =>
+        frame.length <= MAX_GLOBAL_ERROR_FRAME_CHARS && jscFrame.test(frame);
+      if (!frames.every(isJscFrame)) return data;
+      first = 0;
+    }
+    if (first < 0) return data;
     const { protocol, host } = window.location;
     if (protocol !== 'https:' && protocol !== 'http:' && protocol !== 'capacitor:') return data;
     // Chunks load from the build's asset base, which can differ from the runtime router base.
     // Matching the URL prefix compares protocol and host even on a Capacitor opaque origin.
     const assets = new URL(`${protocol}//${host}${import.meta.env.BASE_URL}assets/`).href;
     let index = 0;
-    for (const frame of frames) {
-      if (frame.length > 2048 || (v8 && !/^\s*at\s+/.test(frame))) continue;
+    for (; first < frames.length; first += 1) {
+      const frame = frames[first]!;
+      if (frame.length > MAX_GLOBAL_ERROR_FRAME_CHARS) continue;
       const match = parseStackFrame(frame, true);
       const url = match?.[1];
       if (!match || !url?.startsWith(assets)) continue;
@@ -1128,7 +1151,7 @@ const startGlobalCapture = (target: Runtime): void => {
         source_code: getSourceCode(event.filename),
         line: event.lineno || 0,
         column: event.colno || 0,
-        ...getGlobalErrorCallSites(thrown),
+        ...getGlobalErrorCallSites(thrown, event),
       },
       { flush: true }
     );

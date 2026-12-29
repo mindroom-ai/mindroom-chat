@@ -548,17 +548,19 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(errors)).not.toContain('Example');
   });
 
-  it('keeps the first ten built V8 call sites in memory and persistence without retaining text', async () => {
+  it.each(['named', 'bare', 'async'] as const)('uses the last %s V8 anchor', async (form) => {
     await setDeepTraceEnabled(true, storage);
     const origin = window.location.origin;
     const initial = `${origin}/assets/initial-Canary01.js`;
     const lazy = `${origin}/assets/route-Canary02.js?example-query#example-fragment`;
+    const location = `${initial}:101:201`;
     const thrown = new TypeError(
-      `example message\nfake@${initial}:801:802\n    at fake (${initial}:803:804)`
+      `example message\nfake@${initial}:801:802\n    at ${location}\n    at ${initial}:803:804`
     );
+    const anchor = { named: `guard (${location})`, bare: location, async: `async ${location}` };
     const stack = [
       `${thrown.name}: ${thrown.message}`,
-      `    at exampleGuard (${initial}:101:201)`,
+      `    at ${anchor[form]}`,
       `    at https://external.example/assets/initial-Canary01.js:805:806`,
       `    at external (https://external.example/example.js?from=(${initial}:816:817)`,
       `    at chrome-extension://example/assets/initial-Canary01.js:807:808`,
@@ -574,6 +576,7 @@ describe('opt-in deep diagnostic trace', () => {
     ].join('\n');
     const readStack = vi.fn(() => stack);
     Object.defineProperty(thrown, 'stack', { get: readStack });
+    thrown.message = 'example message';
 
     const event = new ErrorEvent('error', {
       error: thrown,
@@ -625,7 +628,7 @@ describe('opt-in deep diagnostic trace', () => {
           `guard@${assets}/initial-Canary01.js:40:2`,
           `unrelated@${assets.replace('://', '://other.')}/initial-Canary01.js:99:9`,
           `wrongProtocol@${assets.replace(/^\w+:/, 'http:')}/initial-Canary01.js:98:9`,
-          `framework@${assets}/initial-Canary01.js:41:3`,
+          `@${assets}/initial-Canary01.js:41:3`,
           `global code@${assets}/index-Canary02.js:42:4`,
         ].join('\n');
         window.dispatchEvent(new ErrorEvent('error', { error: thrown, lineno: 9, colno: 1 }));
@@ -655,17 +658,17 @@ describe('opt-in deep diagnostic trace', () => {
   );
 
   it.each([false, true])(
-    'omits call sites when the cached V8 header is stale (truncated: %s)',
-    async (truncated) => {
+    'omits call sites when the cached V8 header is stale (oversize: %s)',
+    async (oversize) => {
       await setDeepTraceEnabled(true, storage);
       const filename = `${window.location.origin}/assets/initial-Canary01.js`;
-      const fakeFrame = truncated
+      const fakeFrame = oversize
         ? `fake@${filename}:803:804`
         : `    at fake (${filename}:803:804)`;
-      const padding = truncated ? `\n${'x'.repeat(16 * 1024)}` : '';
+      const padding = oversize ? `\n${'x'.repeat(16 * 1024)}` : '';
       const thrown = new TypeError(`example before rethrow\n${fakeFrame}${padding}`);
       expect(thrown.stack).toContain(fakeFrame);
-      thrown.message = 'example after rethrow';
+      thrown.message = oversize ? 'example after rethrow' : 'example before rethrow';
 
       window.dispatchEvent(
         new ErrorEvent('error', { error: thrown, filename, lineno: 9, colno: 1 })
@@ -675,6 +678,30 @@ describe('opt-in deep diagnostic trace', () => {
       ).toEqual({ error_code: 7, source_code: 1, line: 9, column: 1 });
     }
   );
+
+  it('keeps only the event location for nonmatching, mixed, or oversize stacks', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const filename = `${window.location.origin}/assets/initial-Canary01.js`;
+    const location = `${filename}:9:1`;
+    for (const stack of [
+      `TypeError\n    at https://external.example/?from=${location}\n    at ${filename}:20:30`,
+      `    at ${location}\n@${filename}:20:30`,
+      `TypeError\n    at ${location}\n    at ${'x'.repeat(16 * 1024)}`,
+    ]) {
+      const thrown = new TypeError();
+      thrown.stack = stack;
+      window.dispatchEvent(
+        new ErrorEvent('error', { error: thrown, filename, lineno: 9, colno: 1 })
+      );
+    }
+    const { events } = readDeepTraceMemorySnapshot();
+    const fallback = { error_code: 7, source_code: 1, line: 9, column: 1 };
+    expect(events.filter(({ name }) => name === 'error.global').map(({ data }) => data)).toEqual([
+      fallback,
+      fallback,
+      fallback,
+    ]);
+  });
 
   it('does not read stacks off or from non-Errors, and still records errors with unusable stacks', async () => {
     const readStack = vi.fn(() => {
