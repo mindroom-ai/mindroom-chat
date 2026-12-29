@@ -535,9 +535,11 @@ const readShownThreadReplies = async (
           : seen;
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
-      await send(
-        sendOwnReceipt(() => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent))
-      );
+      const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
+      // The room can be live before this thread's tail is shown or even loaded.
+      const threadShown = shown.filter((event) => event.threadRootId === rootId);
+      const reachesTail = thread && receiptReachesKnownTail(thread, target, threadShown);
+      await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );
 };

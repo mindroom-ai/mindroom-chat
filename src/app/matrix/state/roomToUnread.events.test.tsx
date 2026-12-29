@@ -15,6 +15,7 @@ import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   markRoomAndThreadsAsRead,
+  markShownThreadRepliesAsRead,
   markThreadAsRead,
   markThreadFinishAsRead,
 } from '../../notifications/readReceipts';
@@ -608,6 +609,48 @@ describe('useBindRoomToUnreadAtom', () => {
       });
       expect(entry()).toEqual(
         source === 'none' ? { total: 3, highlight: 0 } : { total: 5, highlight: 1 }
+      );
+    }
+  );
+
+  it.each(['full', 'SDK timeline', 'SDK summary', 'retained reply finish', 'missing thread'])(
+    'reads Classic rows without assuming full thread coverage (%s)',
+    async (coverage) => {
+      const room = makeRoom();
+      room.state.main = { total: 3, highlight: 0 };
+      room.state.thread = { total: 2, highlight: 1 };
+      const { mx, entry, emitReceipt } = setUp(room);
+      const bottom = threadReply('$bottom', room.roomId, '@writer:example.org', 200);
+      const later = threadReply('$later', room.roomId, '@writer:example.org', 300);
+      const finish = finishOf(bottom, '$shown-finish', 250);
+      if (coverage === 'SDK timeline') bottom.makeReplaced(finish);
+      const earlier = threadReply('$earlier', room.roomId, '@writer:example.org', 100);
+      earlier.makeReplaced(finishOf(earlier, '$finish', 400));
+      const thread = {
+        room,
+        id: THREAD_ID,
+        events: coverage === 'SDK timeline' ? [bottom, later] : [bottom],
+        replyToEvent: coverage === 'SDK summary' ? later : bottom,
+        getReadReceiptForUserId: () => undefined,
+      };
+      Object.assign(room, { getThread: () => (coverage === 'missing thread' ? null : thread) });
+      const client = Object.assign(mx, {
+        sendReceipt: vi.fn((target: MatrixEvent) => emitReceipt(target)),
+      });
+      const shown = coverage === 'retained reply finish' ? [earlier, bottom] : [bottom];
+
+      await markShownThreadRepliesAsRead(client as never, room.roomId, shown, false);
+
+      expect(client.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+        expect.any(MatrixEvent),
+        ReceiptType.Read,
+        { thread_id: THREAD_ID }
+      );
+      const target = client.sendReceipt.mock.calls[0]![0];
+      expect(target.getId()).toBe((coverage === 'SDK timeline' ? finish : bottom).getId());
+      expect(target.threadRootId).toBe(THREAD_ID);
+      expect(entry()).toEqual(
+        coverage === 'full' ? { total: 3, highlight: 0 } : { total: 5, highlight: 1 }
       );
     }
   );
