@@ -222,6 +222,29 @@ for (const scope of ['global', 'space'] as const) {
     await openBeside(b.root);
     await expect(row(side(page), b.ids[1]!)).toBeVisible();
     await expect(page).toHaveURL(listUrl);
+    if (scope === 'global') {
+      const reply = row(side(page), b.ids[1]!);
+      await reply.hover();
+      await reply.getByRole('button', { name: 'Edit Message', exact: true }).click();
+      const editor = reply.getByRole('textbox', { name: 'Edit Message', exact: true });
+      const marker = 'Try a cooler shade of blue';
+      await expect(editor).toBeFocused();
+      await editor.press('ControlOrMeta+a');
+      await page.keyboard.insertText(marker);
+      await expect(editor).toHaveText(marker);
+
+      const notice = page.getByText('Finish or cancel your current work, then try again.', {
+        exact: true,
+      });
+      await card(page, a.root).click({ modifiers: ['ControlOrMeta'] });
+      await expect(editor).toHaveText(marker);
+      await expect(notice).toBeVisible();
+      await expect(page).toHaveURL(listUrl);
+      await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await card(page, a.root).click({ modifiers: ['ControlOrMeta'] });
+      await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
+      await expect(notice).toHaveCount(0);
+    }
     await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
     await expect(side(page)).toHaveCount(0);
 

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef } from 'react';
 import { Box } from 'folds';
 import { useStore } from 'jotai';
 import { useLocation } from 'react-router-dom';
@@ -6,11 +6,17 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PanelRow } from '../members/PanelRow';
+import { destinationNoticeAtom } from '../navigation/destinationContext';
 import { KeptOverviewLinksContext, SecondThreadContext } from '../navigation/secondThread';
 import {
   threadOverviewIdentity,
   type ThreadOverviewIdentity,
 } from '../navigation/threadNavigation';
+import {
+  hasTransientWork,
+  UnsavedPanelContext,
+  useUnsavedAnswers,
+} from '../navigation/unsavedMessageAnswers';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { secondThreadWidthStorageKey } from '../preferences/accountStorageKeys';
 import { settingsAtom } from '../preferences/settings';
@@ -38,6 +44,7 @@ function OverviewContent({
 }) {
   const mx = useMatrixClient();
   const store = useStore();
+  const unsavedWork = useUnsavedAnswers();
   const location = useLocation();
   const { navigateRoomThread } = useRoomNavigate();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -62,7 +69,20 @@ function OverviewContent({
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   useOverviewEscapeReadReceipts(enabled && fits && !!thread, hideActivity);
 
-  const control = useSecondThreadControl(second);
+  const requestSecond = useCallback(
+    (id: string, show: () => void) => {
+      if (hasTransientWork(store.get(unsavedWork), (owner) => owner.panel === id)) {
+        store.set(destinationNoticeAtom, 'unfinishedWork');
+        return;
+      }
+      show();
+      store.set(destinationNoticeAtom, (notice) =>
+        notice === 'unfinishedWork' ? undefined : notice
+      );
+    },
+    [store, unsavedWork]
+  );
+  const control = useSecondThreadControl(second, undefined, requestSecond);
   useOpenThreadBesideShortcut(control, () => {
     const card = listRef.current?.ownerDocument.activeElement;
     return card instanceof HTMLElement &&
@@ -110,7 +130,9 @@ function OverviewContent({
       <Box ref={listRef} grow="Yes" style={{ minWidth: 0, minHeight: 0 }} tabIndex={-1}>
         {children}
       </Box>
-      <KeptOverviewLinksContext value={enabled}>{panel}</KeptOverviewLinksContext>
+      <KeptOverviewLinksContext value={enabled}>
+        <UnsavedPanelContext value="thread">{panel}</UnsavedPanelContext>
+      </KeptOverviewLinksContext>
       {thread && room && !fits && (
         <SecondThreadRecovery
           room={room}
