@@ -2044,9 +2044,14 @@ describe('timeline message feature', () => {
       false
     );
 
-    const roomView = await mountFeature([rows[0]!]);
+    const roomView = await mountFeature([rows[0]!], undefined, undefined, {
+      tilePlacement: { start: 0 },
+      scheduledTiles: true,
+    });
     expect(renderedContent(roomView.renderer)).toHaveLength(1);
-    expect(roomView.renderer.root.findAllByProps({ 'data-collapsed-turn': '' })).toHaveLength(0);
+    expect(roomView.renderer.root.findAllByProps({ 'data-scheduled-run-break': '' })).toHaveLength(
+      0
+    );
   });
 
   it('reveals a scheduled member for Find and a direct jump, without echoing hidden prompts', async () => {

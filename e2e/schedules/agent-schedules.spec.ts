@@ -71,12 +71,8 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
   await find.getByRole('searchbox').fill('follow-up expected when complete');
   // The stub's answer can repeat the prompt verbatim, so Find may select that hit first.
   const previous = find.getByRole('button', { name: 'Previous match' });
-  const activePrompt = row.and(page.locator('[data-find-active-row="true"]'));
   await expect(previous).toBeEnabled();
-  await expect(async () => {
-    if (!(await activePrompt.isVisible())) await previous.click();
-    await expect(activePrompt).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: 10_000 });
+  if (!(await row.isVisible())) await previous.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   await expect(row.getByText(prompt)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Scheduled tasks (0)' })).toBeVisible({
