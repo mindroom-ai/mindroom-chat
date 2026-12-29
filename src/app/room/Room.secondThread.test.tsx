@@ -4,11 +4,13 @@ import { type MutableRefObject, useContext, useEffect, useRef, useState } from '
 import { createPortal } from 'react-dom';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { ThreadEvent, type MatrixClient, type Room as MatrixRoom } from 'matrix-js-sdk';
+import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
+import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import { type WorkflowRunCard as WorkflowRunCardData } from '../matrix/protocol/workflowRunContent';
 import { parseWorkflowRunGraph } from '../matrix/protocol/workflowFrame';
 import { putSession } from '../matrix/session/sessions';
@@ -75,6 +77,7 @@ const { mx, room, state } = vi.hoisted(() => {
       inView: undefined as React.ReactNode,
       inSecond: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
+      roomJobs: [] as BackgroundJob[],
       readOnly: false,
       trackSideDraft: false,
       reportUnavailable: undefined as (() => void) | undefined,
@@ -89,9 +92,11 @@ const { mx, room, state } = vi.hoisted(() => {
       getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
       getHomeserverUrl: () => 'https://matrix.example.org',
+      getAccountData: () => undefined,
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
       on: () => undefined,
+      off: () => undefined,
       removeListener: () => undefined,
     },
     room: {
@@ -99,6 +104,8 @@ const { mx, room, state } = vi.hoisted(() => {
       name: 'Room',
       getMyMembership: (): 'join' | 'leave' => 'join',
       isSpaceRoom: () => false,
+      currentState: { getStateEvents: () => [] },
+      getJoinedMembers: () => members,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       findEventById: (eventId: string) =>
@@ -324,6 +331,14 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set<string>() }));
 vi.mock('../event-store/threads/useThreadPinning', () => ({ usePinnedEventIds: () => [] }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
+vi.mock('../matrix/hooks/useRoomBackgroundJobs', () => ({
+  useRoomBackgroundJobs: () => ({
+    jobs: state.roomJobs,
+    total: state.roomJobs.length,
+    passiveTotal: 0,
+    activeTotal: state.roomJobs.length,
+  }),
+}));
 vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
   ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -514,6 +529,7 @@ afterEach(() => {
   state.inView = undefined;
   state.inSecond = undefined;
   state.inMembers = undefined;
+  state.roomJobs = [];
   if (state.trackSideDraft) {
     for (const draft of store.get(appThreadDraftsAtom).values()) {
       if (Object.is(draft.client, activeClient)) draft.dispose();
@@ -1310,6 +1326,29 @@ describe('the second thread beside the open one', () => {
     state.thread = '$a';
     await rerenderRoom?.();
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+  });
+
+  it('opens an off-thread job from the room jobs bar without marking a destination visit', async () => {
+    state.roomJobs = [
+      {
+        jobId: 'job-workflow',
+        agentId: '@mindroom_workflow:example.org',
+        threadId: '$b',
+        kind: 'workflow',
+        tool: 'workflow',
+        status: 'running',
+        startedAt: '2026-12-28T00:00:00Z',
+        workflow: 'wf-room',
+      },
+    ];
+    state.inView = (
+      <BackgroundJobsBar room={room as unknown as MatrixRoom} threadId={null} canCancel={false} />
+    );
+    await renderRoom();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Workflow' }));
+
+    expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith('!r', '$b');
   });
 
   it.each([

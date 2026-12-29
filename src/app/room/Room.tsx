@@ -1,6 +1,5 @@
 import {
   destinationNoticeAtom,
-  LocalRoomActionContext,
   openLocalRoomAction,
   useLocalRoomActionHandoff,
   type LocalRoomAction,
@@ -913,7 +912,7 @@ function RoomContent() {
                 <SecondThreadPanel
                   room={secondRoom}
                   threadId={kept.rootId}
-                  hostRoomId={roomId}
+                  openInHost={kept.roomId === roomId ? openLocalAction : undefined}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
                   autoFocus={second.focus}
@@ -1690,7 +1689,7 @@ function RoomContent() {
           inlineSize: `min(${visibleWidthRef.current}px, 100%)`,
         };
 
-  const roomView = (
+  return (
     <PowerLevelsContextProvider value={powerLevels}>
       {destinationDialog}
       <ChatUiActionContext value={timelineUiActions}>
@@ -1788,5 +1787,4 @@ function RoomContent() {
       </ChatUiActionContext>
     </PowerLevelsContextProvider>
   );
-  return <LocalRoomActionContext value={openLocalAction}>{roomView}</LocalRoomActionContext>;
 }

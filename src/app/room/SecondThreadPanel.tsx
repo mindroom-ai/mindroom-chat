@@ -8,7 +8,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import {
   LocalRoomActionContext,
-  useLocalRoomAction,
   useLocalRoomActionHandoff,
   type LocalRoomAction,
 } from '../navigation/destinationContext';
@@ -85,7 +84,7 @@ export function SecondThreadPanel({
   autoFocus,
   verified,
   onClose,
-  hostRoomId,
+  openInHost,
   onSwap,
   onExpand,
   onGone,
@@ -96,7 +95,8 @@ export function SecondThreadPanel({
   autoFocus: boolean;
   verified: boolean;
   onClose: () => void;
-  hostRoomId?: string;
+  /** Handles actions when the kept thread belongs to the room hosting it. */
+  openInHost?: (action: LocalRoomAction) => void;
   onSwap?: () => void;
   onExpand: () => void;
   /** As B's view goes (closed, or no longer the room's second thread): whether it held the focus. */
@@ -106,7 +106,6 @@ export function SecondThreadPanel({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const handoff = useLocalRoomActionHandoff(useRoomNavigate());
-  const openHere = useLocalRoomAction();
   const direct = useAtomValue(mDirectAtom).has(room.roomId);
   const columnRef = useRef<HTMLDivElement>(null);
   const focusComposer = useRef<() => void>(undefined);
@@ -136,7 +135,7 @@ export function SecondThreadPanel({
 
   const openSource = (action: LocalRoomAction) => {
     if (action.roomId !== room.roomId) return;
-    if (hostRoomId === room.roomId) openHere(action);
+    if (openInHost) openInHost(action);
     else
       handoff(
         { ...action, threadId: action.id === 'triggers' ? threadId : action.threadId },
@@ -185,7 +184,7 @@ export function SecondThreadPanel({
                       threadId={threadId}
                       onExitThread={onClose}
                       onClose={onClose}
-                      sourceName={hostRoomId !== room.roomId ? room.name : undefined}
+                      sourceName={openInHost ? undefined : room.name}
                       onSwap={verified ? onSwap : undefined}
                       onExpand={verified ? onExpand : undefined}
                     />
