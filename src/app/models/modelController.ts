@@ -29,10 +29,10 @@ import {
   ModelInheritedEntry,
   ModelSelectionResult,
   MODEL_CONFIRMATION_TIMEOUT,
+  MODEL_DISCOVERY_TIMEOUT,
   MODEL_RESPONSE,
   MODEL_RESULT,
   MODEL_SELECTION,
-  MODEL_TIMEOUT,
   parseModelCatalogResponse,
   parseModelSelectionResult,
   ReasoningLevel,
@@ -654,7 +654,7 @@ export class ModelController {
       hydrating: !room.membersLoaded(),
       replies: new Map(),
       abort: new AbortController(),
-      timer: setTimeout(() => this.finishQuery(query), MODEL_TIMEOUT),
+      timer: setTimeout(() => this.finishQuery(query), MODEL_DISCOVERY_TIMEOUT),
     };
     scope.query = query;
     this.queries.set(query.id, query);

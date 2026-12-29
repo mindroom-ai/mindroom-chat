@@ -3,9 +3,9 @@ import { EventStatus, RelationType, type MatrixEvent, type Room } from 'matrix-j
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { isTrustedMindroomAgent, roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import {
+  MODEL_CONFIRMATION_TIMEOUT,
   MODEL_RESULT,
   MODEL_SELECTION,
-  MODEL_TIMEOUT,
   parseModelSelectionResult,
   type ModelSelectionResult,
 } from '../models/modelProtocol';
@@ -209,7 +209,7 @@ export const planModelChanges = (
         continue;
       const existingExpiry = pendingExpiries.get(command);
       if (existingExpiry === undefined && !command.status) continue;
-      const expiresAt = existingExpiry ?? now + MODEL_TIMEOUT;
+      const expiresAt = existingExpiry ?? now + MODEL_CONFIRMATION_TIMEOUT;
       if (expiresAt <= now) continue;
       const change = pendingChange(command, viewerId, getContent(command));
       if (!change) continue;

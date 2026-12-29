@@ -10,7 +10,7 @@ import {
   useModelChangePlan,
 } from './modelChanges';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
-import { MODEL_TIMEOUT } from '../models/modelProtocol';
+import { MODEL_CONFIRMATION_TIMEOUT } from '../models/modelProtocol';
 
 const ROOM = '!room:example.org';
 const ROOT = '$root';
@@ -164,7 +164,7 @@ describe('pending model changes', () => {
     expect([...confirmed.byMarkerId.keys()]).toEqual(['$command']);
     expect(confirmed.byMarkerId.get('$command')).toMatchObject({ pending: true });
     expect(confirmed.hiddenEventIds.size).toBe(0);
-    expect(confirmed.nextExpiry).toBe(now + MODEL_TIMEOUT);
+    expect(confirmed.nextExpiry).toBe(now + MODEL_CONFIRMATION_TIMEOUT);
 
     const applied = plan([command, ack()], own);
     expect([...applied.byMarkerId.keys()]).toEqual(['$ack']);
@@ -211,8 +211,10 @@ describe('pending model changes', () => {
   it('restores the original row on transport failure or when the result times out', () => {
     const command = localEcho(typed('!model fast'));
     const now = Date.now();
-    expect(plan([command], { ...own, now }).nextExpiry).toBe(now + MODEL_TIMEOUT);
-    expect(plan([command], { ...own, now: now + MODEL_TIMEOUT })).toBe(NO_MODEL_CHANGES);
+    // Pinned on its own: a pending change stays for 30 seconds.
+    expect(plan([command], { ...own, now }).nextExpiry).toBe(now + 30_000);
+    const expired = now + MODEL_CONFIRMATION_TIMEOUT;
+    expect(plan([command], { ...own, now: expired })).toBe(NO_MODEL_CHANGES);
     command.setStatus(EventStatus.NOT_SENT);
     expect(plan([command], own)).toBe(NO_MODEL_CHANGES);
   });
@@ -220,8 +222,9 @@ describe('pending model changes', () => {
   it('does not bring an expired marker back when the SDK receives the remote echo', () => {
     const command = localEcho(typed('!model fast', '~command'));
     const deadline = Date.now() - 1;
-    command.localTimestamp = deadline - MODEL_TIMEOUT;
-    expect(plan([command], { ...own, now: deadline - MODEL_TIMEOUT }).nextExpiry).toBe(deadline);
+    const sentAt = deadline - MODEL_CONFIRMATION_TIMEOUT;
+    command.localTimestamp = sentAt;
+    expect(plan([command], { ...own, now: sentAt }).nextExpiry).toBe(deadline);
     expect(plan([command], { ...own, now: deadline })).toBe(NO_MODEL_CHANGES);
 
     command.handleRemoteEcho({ ...command.event, event_id: '$command', unsigned: { age: 0 } });
@@ -237,12 +240,12 @@ describe('pending model changes', () => {
       const input = inputFor([localEcho(typed('!model fast'))], own);
       const { result: rendered, unmount } = renderHook(() => useModelChangePlan(input));
       act(() => {
-        clock.mockReturnValue(startedAt + MODEL_TIMEOUT - 3);
-        vi.advanceTimersByTime(MODEL_TIMEOUT);
+        clock.mockReturnValue(startedAt + MODEL_CONFIRMATION_TIMEOUT - 3);
+        vi.advanceTimersByTime(MODEL_CONFIRMATION_TIMEOUT);
       });
       expect(rendered.current.byMarkerId.size).toBe(1);
       act(() => {
-        clock.mockReturnValue(startedAt + MODEL_TIMEOUT);
+        clock.mockReturnValue(startedAt + MODEL_CONFIRMATION_TIMEOUT);
         vi.advanceTimersByTime(3);
       });
       expect(rendered.current).toBe(NO_MODEL_CHANGES);

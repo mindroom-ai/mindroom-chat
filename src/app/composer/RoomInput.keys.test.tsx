@@ -25,9 +25,9 @@ import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
 import {
   MODEL_CONFIRMATION_TIMEOUT,
+  MODEL_DISCOVERY_TIMEOUT,
   MODEL_RESPONSE,
   MODEL_RESULT,
-  MODEL_TIMEOUT,
 } from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import {
@@ -599,7 +599,7 @@ const setupModelChange = async (...otherThreads: string[]) => {
   }));
   const controller = getModelController(mx);
   for (const thread of [modelThread, ...otherThreads]) controller.subscribe(room, thread, () => {});
-  await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+  await vi.advanceTimersByTimeAsync(MODEL_DISCOVERY_TIMEOUT);
   expect(controller.getSnapshot(room, modelThread).canMutate).toBe(true);
   const ack = (changes: object = {}, threadId = modelThread): void => {
     mx.emit(
