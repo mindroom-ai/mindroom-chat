@@ -556,44 +556,62 @@ describe('the second thread beside the open one', () => {
     });
     const remembered = `mindroom.plugin:${encodeURIComponent(userId)}/:side-panel/conversations`;
     const timeline = conversationKey(room.roomId);
+    const outgoing = conversationKey(room.roomId, '$a');
+    const choice = { id: 'test-board/threads' };
+    const overviewPath = '/!workshop:example.org/threads/?needsYouOutside=1';
     await renderRoom();
     await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
     expect(state.view?.shownPanel).toBe('test-board/threads');
     const timelinePanel = () => getDefaultStore().get(conversationPanelsAtom)[timeline];
     const originalPanel = timelinePanel();
-    const saved = localStorage.getItem(remembered);
     expect(originalPanel).toMatchObject({ kind: 'plugin', id: 'test-board/threads' });
-    expect(JSON.parse(saved ?? '[]')).toEqual([[timeline, { id: 'test-board/threads' }]]);
+    expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual([[timeline, choice]]);
 
     if (overview)
       state.origin = withRoomThreadExitTargetState(undefined, {
         roomId: room.roomId,
         threadId: '$a',
-        exitPath: '/threads/',
+        exitPath: overviewPath,
         returnToOrigin: true,
       });
     state.thread = '$a';
     await rerenderRoom?.();
     expect(state.view?.shownPanel).toBeUndefined();
+    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    expect(state.view?.shownPanel).toBe('test-board/threads');
+    const outgoingPanel = getDefaultStore().get(conversationPanelsAtom)[outgoing];
     const exit = vi.fn(() => {
       state.thread = undefined;
-      if (overview) state.pathname = '/threads/';
+      if (overview) state.pathname = overviewPath;
     });
     await act(async () =>
       state.view?.onKeepThread?.(exit, overview ? {} : { roomId: room.roomId })
     );
     expect(exit).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$a')));
+    expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual(
+      overview
+        ? [
+            [outgoing, choice],
+            [timeline, choice],
+          ]
+        : [[outgoing, choice]]
+    );
+    expect(getDefaultStore().get(conversationPanelsAtom)[outgoing]).toBe(outgoingPanel);
     if (overview) {
       expect(timelinePanel()).toBe(originalPanel);
-      expect(localStorage.getItem(remembered)).toBe(saved);
-      return;
+    } else {
+      await rerenderRoom?.();
+      expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+      expect(state.view?.shownPanel).toBe('thread');
+      expect(timelinePanel()).toBeNull();
     }
-    await rerenderRoom?.();
 
-    expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
-    expect(state.view?.shownPanel).toBe('thread');
-    expect(timelinePanel()).toBeNull();
-    expect(localStorage.getItem(remembered)).toBeNull();
+    cleanup();
+    state.origin = undefined;
+    state.pathname = '/home/!r';
+    await renderRoom('$a');
+    expect(state.view?.shownPanel).toBe('test-board/threads');
   });
 
   it('closes the source thread’s panel, not the timeline’s, when keeping a shared-link thread', async () => {

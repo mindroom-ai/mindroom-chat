@@ -991,17 +991,16 @@ function RoomContent() {
   const keepMain: RoomViewProps['onKeepThread'] =
     liveMain && !second.occupied
       ? (exit, target) => {
-          if (!second.canMove(liveMain)) return;
-          requestSecond('thread', () => {
-            if (!second.move(liveMain)) return;
-            if (target.roomId)
-              closeConversationPanel(
-                store,
-                ownUserId,
-                conversationKey(target.roomId, target.threadId)
-              );
-            exit();
-          });
+          if (!second.move(liveMain)) return;
+          // Keep exits this conversation, so only the destination makes room for the pin.
+          if (target.roomId === roomId) clearMembersForSecond.current();
+          if (target.roomId)
+            closeConversationPanel(
+              store,
+              ownUserId,
+              conversationKey(target.roomId, target.threadId)
+            );
+          exit();
         }
       : undefined;
   const secondSurface = shown?.id === 'thread';
