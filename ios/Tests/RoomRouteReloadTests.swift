@@ -172,7 +172,8 @@ final class RoomRouteReloadTests: XCTestCase {
             "/!space%3Amindroom.chat/!room%3Amatrix.org",
             "/home/!room%3Amindroom.chat/%24event%3Amatrix.org",
             "/explore/mindroom.chat", "/login/mindroom.chat",
-            "/home/!room%3Aexample.mp4", "/home/!room%3Acordova.js"
+            "/home/!room%3Aexample.mp4", "/home/!room%3Acordova.js",
+            "/p/example/files/a/b.txt?view=raw#line-1"
         ]
         let webView = try await openFixture()
         for route in routes {
