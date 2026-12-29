@@ -43,20 +43,14 @@ import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { useConnectionsServerOrigins, useConnectionsTransport } from './useConnectionsTransport';
 import * as css from './ConnectionsRoute.css';
 
-const importWorkspace = () =>
+const loadWorkspace = () =>
   Promise.all([
     import('@mindroom/connections-ui'),
     import('@mindroom/connections-ui/style.css'),
   ]).then(([{ ConnectionsWorkspace: Workspace }]) => ({ default: Workspace }));
-let workspaceLoad: ReturnType<typeof importWorkspace> | undefined;
-const loadWorkspace = () => (workspaceLoad ??= importWorkspace());
 
 const ConnectionsWorkspace = lazyPart<ConnectionsWorkspaceProps>(
-  () =>
-    loadWorkspace().catch((cause: unknown) => {
-      workspaceLoad = undefined; // Let lazyPart's Retry start a fresh load.
-      throw cause;
-    }),
+  loadWorkspace,
   ({ onBack, serverPicker, retryLoad }) => (
     <HostStatus {...{ onBack, serverPicker }}>
       <PartUnavailable retryLoad={retryLoad} />
@@ -275,7 +269,7 @@ function ScopedConnections({ transport, serverPicker, serverLabel, ...props }: S
   const [attempt, setAttempt] = useState(0);
   const [browserFailed, setBrowserFailed] = useState(false);
   useEffect(() => {
-    // Start the assets with identity, but let lazyPart handle any failure once identity is valid.
+    // Warm the imports without keeping a failed preload for the next visit or Retry.
     void loadWorkspace().catch(() => undefined);
     const controller = new AbortController();
     const { signal } = controller;

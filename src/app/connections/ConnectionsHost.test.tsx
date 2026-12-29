@@ -236,7 +236,17 @@ function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage
           path="/settings/agents"
           element={<ConnectionsShortcutTile onOpen={() => undefined} />}
         />
-        <Route path="/home/" element={<p>Chat home</p>} />
+        <Route
+          path="/home/"
+          element={
+            <>
+              <p>Chat home</p>
+              <button type="button" onClick={() => openConnections()}>
+                Open overview
+              </button>
+            </>
+          }
+        />
         <Route path="/usage/" element={<h1>Usage</h1>} />
       </Routes>
     </>
@@ -342,9 +352,42 @@ it('starts loading the workspace stylesheet alongside identity and keeps Back an
     expectLoading();
     await act(async () => stylesheet.reject(new Error('Workspace stylesheet failed to load')));
     expect(await screen.findByText('sharedUi.partUnavailable.failed')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'sharedUi.partUnavailable.retry' })).toBeTruthy();
+    expect(backToChat().hasAttribute('data-page-back-owner')).toBe(true);
+    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
+    fireEvent.click(screen.getByRole('button', { name: 'sharedUi.partUnavailable.retry' }));
+    expect(await screen.findByRole('region', { name: 'Workspace' })).toBeTruthy();
+    expect(readMe).toHaveBeenCalledOnce();
+  } finally {
+    warn.mockRestore();
+    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
+  }
+});
+
+it('loads recovered workspace assets on return after leaving before identity', async () => {
+  origins = [first];
+  transports = {};
+  const identity = deferred<unknown>();
+  const stylesheet = deferred<Record<string, never>>();
+  const readMe = fixture(first, async () => me).mockReturnValueOnce(identity.promise);
+  const loadStylesheet = vi.fn(() => stylesheet.promise);
+  vi.resetModules();
+  vi.doMock('@mindroom/connections-ui/style.css', loadStylesheet);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const { ConnectionsHost } = await import('./ConnectionsHost');
+    visit('/manage-connections/', <ConnectionsHost />);
+    await waitFor(() => expect(loadStylesheet).toHaveBeenCalledOnce());
+    await act(async () => stylesheet.reject(new Error('Workspace stylesheet failed to load')));
+    expectLoading();
     fireEvent.click(backToChat());
     expect(screen.getByText('Chat home')).toBeTruthy();
+
+    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
+    fireEvent.click(screen.getByRole('button', { name: 'Open overview' }));
+    expect(readMe).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole('region', { name: 'Workspace' })).toBeTruthy();
+    expect(screen.queryByText('sharedUi.partUnavailable.failed')).toBeNull();
+    await act(async () => identity.resolve(me));
   } finally {
     warn.mockRestore();
     vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
