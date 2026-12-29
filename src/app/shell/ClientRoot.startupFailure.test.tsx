@@ -183,6 +183,18 @@ describe('ClientRoot when an account cannot start', () => {
     expect(initClient).toHaveBeenCalledTimes(1);
   });
 
+  it('reloads the page when the startup chunk cannot be loaded', async () => {
+    vi.mocked(initClient).mockResolvedValueOnce(createClient({ baseUrl: SESSION.baseUrl }));
+    vi.mocked(startClient).mockRejectedValueOnce(
+      new TypeError('Failed to fetch dynamically imported module')
+    );
+
+    await mount();
+    await clickButton('Reload page');
+    expect(leavePage).toHaveBeenCalledExactlyOnceWith();
+    expect(startClient).toHaveBeenCalledOnce();
+  });
+
   it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {
     const showPage = hidePage();
     vi.stubGlobal('WebAssembly', undefined);

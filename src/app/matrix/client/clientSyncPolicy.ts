@@ -4,7 +4,7 @@ import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { readCachedSpecVersions } from '../cachedSpecVersions';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { getSafeLocalStorage, removeStorageItemSafe } from '../../lib/safeLocalStorage';
-import { isClientClosed, onClientClose, onClientDeactivate } from './closeClient';
+import { isClientDeactivated, onClientClose, onClientDeactivate } from './closeClient';
 import { dropRoomsForgottenElsewhere } from './roomsForgottenElsewhere';
 import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
 import { keepNewerEditsOnMappedCopies } from './mappedCopyEdits';
@@ -13,7 +13,6 @@ import { keepThreadReplyCounts } from './threadReplyCounts';
 import { keepRoomMembersFresh } from './roomMemberGaps';
 import { relistThreadsAfterGaps } from './threadListGaps';
 import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
-import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { watchUnreadMentionThreads } from './unreadMentionThreads';
 import { keepSyncedEdits } from './syncedEdits';
 import { emptySupersededJobsState } from './supersededJobsState';
@@ -98,8 +97,13 @@ export const startClient = async (
   isNavigationMotionActive?: () => boolean,
   isInteractionActive?: () => boolean
 ): Promise<void> => {
-  await seedCachedServerVersions(mx);
-  if (isClientClosed(mx)) return;
+  if (isClientDeactivated(mx) || mx.clientRunning) return;
+  const [{ keepEncryptedRoomCounts }] = await Promise.all([
+    import('./encryptedRoomCounts'),
+    seedCachedServerVersions(mx),
+  ]);
+  // An account can leave, or another call start the SDK, while the chunk loads.
+  if (isClientDeactivated(mx) || mx.clientRunning) return;
   // Before the saved sync is replayed, which brings thread roots together with their replies
   // and edits, bundled ones among them. Only an SDK client has rooms whose threads count replies
   // and hold edits. A deleted message is saved at once, so the next replay does not bring it back.

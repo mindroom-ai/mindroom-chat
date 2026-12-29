@@ -991,23 +991,41 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
   });
 
-  it.each(['later reply', 'later edit', 'earlier reply', 'redacted reply'])(
-    'recounts a Classic receipt against a listed %s across a gap',
-    async (kind) => {
+  it.each([
+    { kind: 'later reply', partial: true },
+    { kind: 'tied reply', partial: true },
+    { kind: 'markerless finish', edit: true, partial: true },
+    { kind: 'terminal edit', edit: true, status: 'completed', partial: true },
+    { kind: 'streaming reply', status: 'pending', partial: false },
+    { kind: 'quiet reply', suppress: true, partial: false },
+    { kind: 'checkpoint edit', edit: true, status: 'streaming', partial: false },
+    { kind: 'quiet correction', edit: true, suppress: true, partial: false },
+    { kind: 'markerless correction', edit: true, partial: true },
+    { kind: 'earlier reply', partial: false },
+    { kind: 'redacted reply', partial: false },
+  ])(
+    'recounts a Classic receipt against a listed $kind across a gap',
+    async ({ kind, edit, status, suppress, partial }) => {
       const f = await fixture(true);
       const shown = encrypted(REPLY, AGENT, 20, inThread);
       const finish = encrypted('$shown-finish', AGENT, 30, editsReply);
-      const newer = encrypted('$later', AGENT, kind === 'earlier reply' ? 25 : 40, inThread);
+      const newer = encrypted(
+        '$later',
+        AGENT,
+        kind === 'earlier reply' ? 25 : kind === 'tied reply' ? 30 : 40,
+        inThread
+      );
       const held = encrypted('$prior', AGENT, 10, inThread);
       const laterEdit = encrypted('$later-edit', AGENT, 40, {
         rel_type: 'm.replace',
         event_id: '$prior',
       });
-      const missing = kind === 'later edit' ? laterEdit : newer;
-      const latest =
-        kind === 'later edit'
-          ? { ...held, unsigned: { 'm.relations': { 'm.replace': laterEdit } } }
-          : newer;
+      const missing = edit ? laterEdit : newer;
+      if (status) missing.content['io.mindroom.stream_status'] = status;
+      if (suppress) missing.content['io.mindroom.suppress_push'] = true;
+      const latest = edit
+        ? { ...held, unsigned: { 'm.relations': { 'm.replace': laterEdit } } }
+        : newer;
       const root = encrypted(ROOT, ME, 2);
       await f.deliver([root], [], { counts: { room: 0 } });
       const counts = { room: 0, threads: { [ROOT]: 2 } };
@@ -1030,7 +1048,6 @@ describe('unread counts of an encrypted room', () => {
       f.receipt.mockReturnValue(post.promise);
       const send = vi.spyOn(f.mx.http, 'authedRequest');
       const read = markShownThreadRepliesAsRead(f.mx, ROOM, [f.find(REPLY)], false);
-      const partial = kind.startsWith('later');
       try {
         await vi.waitFor(() =>
           expect(send).toHaveBeenCalledWith(
@@ -1047,20 +1064,35 @@ describe('unread counts of an encrypted room', () => {
         await read;
         send.mockRestore();
       }
-      if (!partial) return;
-      await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 1 } } });
-      expect(f.threadCount()).toBe(1);
+      if (!partial && !edit) return;
+      if (partial && kind !== 'markerless correction') {
+        await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 1 } } });
+        expect(f.threadCount()).toBe(1);
+      }
+      // With equal server timestamps and neither order nor a receipt on the missing event,
+      // the listing alone cannot distinguish earlier from later. Follow the server count.
+      if (kind === 'tied reply') {
+        await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 0 } } });
+        expect(f.threadCount()).toBe(0);
+        return;
+      }
       // Repair puts the unheld activity into the thread without a room sync.
       const repaired = f.mx.getEventMapper()(missing);
-      if (kind === 'later edit') {
+      const stillUnread = partial && kind !== 'markerless correction';
+      if (edit) {
         await f.decrypt(f.find(held.event_id), clear[REPLY]);
-        await f.decrypt(repaired, finishedContent(held.event_id));
+        await f.decrypt(
+          repaired,
+          stillUnread
+            ? finishedContent(held.event_id)
+            : { ...ordinaryEdit(false), 'm.relates_to': laterEdit.content['m.relates_to'] }
+        );
         f.find(held.event_id).makeReplaced(repaired);
       } else await f.decrypt(repaired, regularReply);
       thread.addEvents([repaired], false);
       thread.emit(ThreadEvent.Update, thread);
       await settle();
-      expect(f.threadCount()).toBe(1);
+      expect(f.threadCount()).toBe(stillUnread ? 1 : 0);
       await f.deliver([], [threadReceipt(missing.event_id)], {
         state: false,
         counts: { room: 0, threads: { [ROOT]: 0 } },

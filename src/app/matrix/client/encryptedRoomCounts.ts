@@ -282,7 +282,11 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
     // Crossing the back-pagination boundary does not fill a newer gap known to the listing.
     if (
       !fromServer ||
-      (readTs >= since && !(thread && hasUnheldThreadActivityAfter(thread, readTs, events)))
+      (readTs >= since &&
+        !(
+          thread &&
+          hasUnheldThreadActivityAfter(thread, readTs, events, undefined, state?.readPositions)
+        ))
     )
       return local;
     return {

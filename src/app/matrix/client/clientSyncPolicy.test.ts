@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, SyncState } from 'matrix-js-sdk';
 import { buildSyncFilter, startClient, SYNC_EPHEMERAL_TYPES } from './clientSyncPolicy';
-import { closeClient } from './closeClient';
+import { closeClient, markClientDeactivated } from './closeClient';
 
 const stateEvent = (eventId: string) =>
   new MatrixEvent({
@@ -15,6 +15,7 @@ const stateEvent = (eventId: string) =>
   });
 
 afterEach(() => {
+  vi.doUnmock('./encryptedRoomCounts');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -30,6 +31,79 @@ describe('sync filter', () => {
 });
 
 describe('startClient', () => {
+  it.each([markClientDeactivated, closeClient])(
+    'does not install listeners or start during teardown while the installer loads (%s)',
+    async (leave) => {
+      const chunk = Promise.withResolvers<{ keepEncryptedRoomCounts: () => () => void }>();
+      const load = vi.fn(() => chunk.promise);
+      const install = vi.fn(() => vi.fn());
+      vi.doMock('./encryptedRoomCounts', load);
+      const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
+      const listen = vi.spyOn(mx, 'on');
+      const start = vi.spyOn(mx, 'startClient').mockResolvedValue();
+      const starting = startClient(mx);
+      try {
+        await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+        leave(mx);
+      } finally {
+        chunk.resolve({ keepEncryptedRoomCounts: install });
+        await starting;
+      }
+      expect(install).not.toHaveBeenCalled();
+      expect(listen).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    }
+  );
+
+  it('waits for the installer and attaches it once before concurrent starts can replay sync', async () => {
+    const chunk = Promise.withResolvers<{ keepEncryptedRoomCounts: () => () => void }>();
+    const load = vi.fn(() => chunk.promise);
+    const stop = vi.fn();
+    const install = vi.fn(() => stop);
+    vi.doMock('./encryptedRoomCounts', load);
+    const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
+    const installCountAtStart: number[] = [];
+    const start = vi.spyOn(mx, 'startClient').mockImplementation(() => {
+      installCountAtStart.push(install.mock.calls.length);
+      mx.clientRunning = true;
+      return Promise.resolve();
+    });
+    const listen = vi.spyOn(mx, 'on');
+    const starts = Promise.all([startClient(mx), startClient(mx)]);
+    try {
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+      expect(listen).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      chunk.resolve({ keepEncryptedRoomCounts: install });
+      await starts;
+      closeClient(mx);
+    }
+    expect(start).toHaveBeenCalledOnce();
+    expect(install).toHaveBeenCalledExactlyOnceWith(mx);
+    expect(installCountAtStart).toEqual([1]);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it('fails startup without listeners on an import error and installs on retry', async () => {
+    vi.doMock('./encryptedRoomCounts', () => {
+      throw new Error('Installer chunk unavailable');
+    });
+    const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
+    const listen = vi.spyOn(mx, 'on');
+    const start = vi.spyOn(mx, 'startClient').mockResolvedValue();
+    await expect(startClient(mx)).rejects.toThrow();
+    expect(listen).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+
+    const install = vi.fn(() => vi.fn());
+    vi.doMock('./encryptedRoomCounts', () => ({ keepEncryptedRoomCounts: install }));
+    await startClient(mx);
+    expect(install).toHaveBeenCalledExactlyOnceWith(mx);
+    expect(start).toHaveBeenCalledOnce();
+    closeClient(mx);
+  });
+
   it('stops checking for uploads on beforeunload when the client closes', async () => {
     const page = new EventTarget();
     vi.stubGlobal('addEventListener', page.addEventListener.bind(page));

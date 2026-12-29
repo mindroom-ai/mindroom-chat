@@ -4,7 +4,7 @@ import { getRootThreadBundle, readPlaintextThreadBundleEvent } from './threadBun
 import { isVisibleThreadReplyEvent } from './threadReplyVisibility';
 import { isRecord } from '../lib/isRecord';
 import { isEventId } from '../lib/matrixIds';
-import { matchesEnum } from '../lib/matchesEnum';
+import { isFinishingEdit, isNonCountingWireActivity } from './client/syncedEdits';
 import { getRetainedThreadSummaryReply } from './client/unopenedThreadEdits';
 import { getSameSenderBundledEdit } from './editEvent';
 import { isKnownRedactedEventId } from './eventRevision';
@@ -22,11 +22,12 @@ export const hasUnheldThreadActivityAfter = (
   thread: Thread,
   ts: number,
   held: readonly MatrixEvent[],
-  target?: MatrixEvent
+  target?: MatrixEvent,
+  readPositions?: ReadonlyMap<string | undefined, number>
 ): boolean => {
   const { room, serverThreadSummary: listing } = thread;
   const covers = (id: string | undefined) =>
-    id === target?.getId() || held.some((event) => event.getId() === id);
+    id === target?.getId() || readPositions?.has(id) || held.some((event) => event.getId() === id);
   const follows = (event: MatrixEvent | undefined) =>
     event &&
     isEventId(event.getId()) &&
@@ -45,10 +46,20 @@ export const hasUnheldThreadActivityAfter = (
 
   // Only the standard slot on the actual listing can vouch for an opaque reply or edit.
   const latest = listing?.latest_event;
-  const opaqueTs = (event: Partial<IEvent>, relation: string, id: string) => {
-    const { event_id, sender, origin_server_ts: time, room_id, state_key, unsigned } = event;
-    const link: unknown = event.content?.['m.relates_to'];
-    return isEventId(event_id) &&
+  const isOpaqueRelation = (event: Partial<IEvent>, relation: string, id: string) => {
+    const {
+      event_id,
+      sender,
+      origin_server_ts: time,
+      room_id,
+      state_key,
+      unsigned,
+      content,
+    } = event;
+    const link: unknown = content?.['m.relates_to'];
+    return (
+      event.type === EventType.RoomMessageEncrypted &&
+      isEventId(event_id) &&
       event_id !== id &&
       typeof sender === 'string' &&
       !!sender &&
@@ -62,14 +73,23 @@ export const hasUnheldThreadActivityAfter = (
       link.rel_type === relation &&
       link.event_id === id &&
       !isSilentScheduledRawEvent(event, room)
-      ? time
-      : -Infinity;
+    );
   };
-  if (
-    latest &&
-    matchesEnum(latest.type, EventType.RoomMessageEncrypted) &&
-    opaqueTs(latest, 'm.thread', thread.id) > -Infinity
-  ) {
+  const sameOpaqueRelation = (
+    copy: MatrixEvent,
+    raw: Partial<IEvent>,
+    relation: string,
+    id: string
+  ) =>
+    copy.getSender() === raw.sender &&
+    copy.getTs() === raw.origin_server_ts &&
+    isOpaqueRelation(copy.event, relation, id);
+  // A distinct listed event at the same timestamp has no proven order relative to the read.
+  const opaqueFollows = (event: Partial<IEvent>) =>
+    (event.origin_server_ts ?? -Infinity) >= ts &&
+    !covers(event.event_id) &&
+    !isNonCountingWireActivity(event.content ?? {});
+  if (latest && isOpaqueRelation(latest, 'm.thread', thread.id)) {
     const id = latest.event_id;
     const copies = [
       thread.findEventById?.(id),
@@ -79,19 +99,24 @@ export const hasUnheldThreadActivityAfter = (
     ];
     const contradicts = (copy: MatrixEvent | null | undefined) =>
       copy?.getId() === id &&
-      (opaqueTs(copy.event, 'm.thread', thread.id) !== latest.origin_server_ts ||
-        copy.getWireType() !== latest.type ||
-        copy.getSender() !== latest.sender ||
+      (!sameOpaqueRelation(copy, latest, 'm.thread', thread.id) ||
         (!isUndecrypted(copy) && !isThreadTailReply(copy, thread)));
     if (!copies.some(contradicts)) {
-      if (latest.origin_server_ts > ts && id !== target?.relationEventId && !covers(id))
-        return true;
+      if (id !== target?.relationEventId && opaqueFollows(latest)) return true;
       const edit = getSameSenderBundledEdit(latest);
+      // Markerless ciphertext can be either a finish or a correction. Keep the fallback until
+      // the edit is held or can be classified; an opaque edit is never a readable finish.
+      const copy =
+        edit?.event_id &&
+        (thread.findEventById?.(edit.event_id) ?? room.findEventById?.(edit.event_id));
       if (
         edit &&
-        edit.type === latest.type &&
-        opaqueTs(edit, 'm.replace', id) > ts &&
-        !covers(edit.event_id) &&
+        isOpaqueRelation(edit, 'm.replace', id) &&
+        opaqueFollows(edit) &&
+        (!copy ||
+          (sameOpaqueRelation(copy, edit, 'm.replace', id) &&
+            !isNonCountingWireActivity(copy.getWireContent()) &&
+            (isUndecrypted(copy) || isFinishingEdit(copy)))) &&
         !held.some(
           (event) => event.getId() === id && event.replacingEvent()?.getId() === edit.event_id
         )

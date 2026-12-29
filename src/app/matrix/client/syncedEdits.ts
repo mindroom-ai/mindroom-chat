@@ -11,6 +11,7 @@ import {
   hasOwnTerminalStreamMetadata,
   readOwnReplyPhase,
   readReplyPhase,
+  SUPPRESS_PUSH_KEY,
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
@@ -133,6 +134,13 @@ const readSynced = <T>(
     ? read(event.getWireContent())
     : undefined);
 
+const isStreamingStatus = (status: string | undefined): boolean =>
+  !!status && !TERMINAL_STREAM_STATUSES.has(status);
+
+/** Wire evidence that the server will not count a reply or checkpoint. No marker proves nothing. */
+export const isNonCountingWireActivity = (content: Record<string, unknown>): boolean =>
+  content[SUPPRESS_PUSH_KEY] === true || isStreamingStatus(getStreamStatusFromContent(content));
+
 /** A reply's first event while MindRoom streams it; the server counts only its terminal edit. */
 export const isStreamedReply = (event: MatrixEvent): boolean => {
   const wire = getStreamStatusFromContent(event.getWireContent());
@@ -141,15 +149,15 @@ export const isStreamedReply = (event: MatrixEvent): boolean => {
     (event.isDecryptionFailure()
       ? undefined
       : getStreamStatusFromContent(event.getOriginalContent()));
-  return !!status && !TERMINAL_STREAM_STATUSES.has(status);
+  return isStreamingStatus(status);
 };
 
 /** Unread accounting follows the server's wire status regardless of the sender's UI trust. */
-const isFinishingEdit = (edit: MatrixEvent): boolean => {
+export const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const wire = edit.getWireContent?.() ?? {};
   const status = getStreamStatusFromContent(wire);
   if (status) {
-    return TERMINAL_STREAM_STATUSES.has(status) && readOwnReplyPhase(wire) === 'ended';
+    return !isStreamingStatus(status) && readOwnReplyPhase(wire) === 'ended';
   }
   if (edit.isDecryptionFailure?.()) return false;
   const content = edit.getContent();

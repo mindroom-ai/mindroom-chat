@@ -160,6 +160,13 @@ describe('buildInventory', () => {
 });
 
 describe('startupPrecache', () => {
+  it('keeps the deferred encrypted recount installer available offline', () => {
+    const config = readFileSync(new URL('../../vite.config.js', import.meta.url), 'utf8');
+    expect(config.match(/startupModules: \[([^\]]*)\]/)?.[1]).toContain(
+      "'src/app/matrix/client/encryptedRoomCounts.ts'"
+    );
+  });
+
   const plan = () => {
     const { plugin, manifestTransform, workerPlugin } = startupPrecache({
       startupModules: STARTUP,

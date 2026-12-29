@@ -57,7 +57,7 @@ import { SyncStatus } from './SyncStatus';
 import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 import { ReloadWouldLoseWorkContext } from '../ui/PartUnavailable';
 import type { TFunction } from 'i18next';
-import { describeKnownError } from '../lib/describeError';
+import { describeKnownError, isBuildFileLoadError } from '../lib/describeError';
 import { claimClientStartup, clientStartupMarks } from '../lib/startupTimeline';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import {
@@ -343,7 +343,8 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
   const recovery = useRecoveryActions(session, mx);
   const { busy } = recovery;
   const { reason, showDetail } = startupFailureReason(t, error);
-  const needsReload = isWasmTrap(error);
+  // A browser can remember a failed dynamic import for the lifetime of this page.
+  const needsReload = isWasmTrap(error) || isBuildFileLoadError(error);
   const retryOrReload = needsReload ? () => leavePage() : onRetry;
 
   return (
