@@ -132,7 +132,7 @@ main() {
   if [ -n "${E2E_AGENT_STACK_ROOT:-}" ] && [[ "$E2E_AGENT_STACK_ROOT" != /* ]]; then
     export E2E_AGENT_STACK_ROOT="$repo/$E2E_AGENT_STACK_ROOT"
   fi
-  if [ "$fresh" = 1 ]; then fresh_preflight; fi
+  if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then fresh_preflight; fi
 
   if [ -n "$snapshot_rev" ]; then
     tree="$snapshots/slot-$slot"
@@ -173,7 +173,7 @@ main() {
   export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || true)}"
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
-  # A direct terminal command stays in its foreground process group.
+  # Keep foreground input and terminal Ctrl-C without putting the command in a separate job.
   if [[ -t 0 || -t 1 || -t 2 ]]; then without_token "$@"; else run_child "$@"; fi
 }
 
@@ -277,14 +277,17 @@ require_slot() { owns_slot || fail "lost the slot claim ($live)"; }
 
 cleanup_slot() {
   trap '' INT TERM
-  if [ "${rtc_started:-0}" = 1 ] && owns_slot; then bash "$rtc_script" "$slot" down || true; fi
+  local stopped=1
+  if [ "${rtc_started:-0}" = 1 ] && owns_slot; then bash "$rtc_script" "$slot" down || stopped=0; fi
   if [ "${cleanup_matrix:-0}" = 1 ] && owns_slot; then
-    if [ "$fresh" = 1 ]; then
-      compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-      if owns_slot; then agent_stack down || true; fi
-    else
+    if [ "$fresh" = 0 ]; then
       # The homeserver outlives the run: it stops naming the call service that is gone.
       E2E_LIVEKIT_SERVICE_URL='' compose --progress quiet up -d --wait >/dev/null 2>&1 || true
+    else
+      compose down --volumes --remove-orphans >/dev/null 2>&1 || stopped=0
+      if owns_slot && agent_stack down && [ "$stopped" = 1 ] && [ "${E2E_REPORT_TEARDOWN:-0}" = 1 ] && owns_slot; then
+        mkdir "$snapshots/.stopped-$slot" || true
+      fi
     fi
   fi
   if owns_slot; then unlink "$live"; fi

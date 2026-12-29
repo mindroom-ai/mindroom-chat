@@ -20,6 +20,7 @@ from scripts.test_e2e_plugin_dirs import FAKE_NPX, REPOSITORY, PluginDirTestCase
 SLOT = "scripts/e2e-slot.sh"
 SUITE = "scripts/e2e-suite.sh"
 GATE = "scripts/push-gate.sh"
+MATRIX = "scripts/perf/real-work/matrix.sh"
 WAIT_FOR_RELEASE = 'while [ ! -f "$READY.finish" ]; do sleep .02; done'
 
 
@@ -31,7 +32,7 @@ class SlotOwnershipTests(PluginDirTestCase):
         rtc = rtc.replace('state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"')
         self.assertIn('state="$RTC_STATE"', rtc)
         self.repo, self.sha = self.repository({
-            **dict.fromkeys((SLOT, SUITE, GATE, "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs"), ""),
+            **dict.fromkeys((SLOT, SUITE, GATE, MATRIX, "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs"), ""),
             **dict.fromkeys(re.findall(r"^  (e2e/\S+\.spec\.ts) +#", gate, re.M), "// scripts/e2e-rtc.sh\n"),
             "scripts/e2e-rtc.sh": rtc + f'''  up|down)
     echo "rtc-$2" >> "$EVENTS"
@@ -39,7 +40,15 @@ class SlotOwnershipTests(PluginDirTestCase):
     ;;
 esac
 ''',
-            "scripts/agent-stack/stack.py": 'import os,sys\nif sys.argv[2] == "down": print("agent-down", file=open(os.environ["EVENTS"], "a"))\n',
+            "scripts/agent-stack/stack.py": '''import os, shutil, sys
+from pathlib import Path
+if sys.argv[2] == "down":
+    print("agent-down", file=open(os.environ["EVENTS"], "a"))
+    if os.environ.get("MATRIX_STOP_FAIL"):
+        sys.exit(7)
+    if os.environ.get("MATRIX_JOB"):
+        shutil.rmtree(Path(os.environ["E2E_AGENT_STACK_ROOT"]) / ("slot-" + sys.argv[1]), ignore_errors=True)
+''',
             "scripts/perf/bundle-report.mjs": "console.log('ok  initial JS');\n",
             "scripts/with-fhs-bin.sh": 'exec "$@"\n',
             "e2e/docker-compose.yaml": "services: {}\n",
@@ -157,7 +166,7 @@ time.sleep(12)
                 self.assertEqual(list(self.slots.iterdir()), [])
         self.done(self.start(SLOT, "1", "--fresh", "true", PROJECT_STATE="exited"))
         self.assertEqual((self.tmp / "projects").read_text().splitlines(),
-                         ["mindroom-client-e2e"] * 7 + ["mindroom-client-e2e-1"] * 2)
+                         ["mindroom-client-e2e"] * 7 + ["mindroom-client-e2e-1"])
 
     def test_gate_uses_its_own_orchestrators_for_older_checkout(self) -> None:
         # These stand in for old helpers without the build or preflight subcommands.
@@ -199,14 +208,16 @@ time.sleep(12)
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
 
-    def test_terminal_reads_foreground_input(self) -> None:
+    def test_terminal_reads_input_and_ctrl_c_releases_the_slot(self) -> None:
         pid, terminal = pty.fork()
         if pid == 0:
             os.chdir(self.repo)
-            check = "import os; assert os.tcgetpgrp(0)==os.getpgrp(); assert input()=='hello'"
+            check = ("import os,time; assert os.tcgetpgrp(0)==os.getpgrp(); "
+                     "assert input()=='hello'; print('foreground-ready', flush=True); time.sleep(12)")
             os.execvpe("bash", ["bash", SLOT, "1", "--fresh", "python3", "-c", check], self.env)
         waited = 0
         output = bytearray()
+        interrupted = False
         try:
             os.write(terminal, b"hello\n")
             os.set_blocking(terminal, False)
@@ -218,9 +229,16 @@ time.sleep(12)
                 except OSError as error:
                     if error.errno != errno.EIO:  # Linux reports EIO when the slave closes.
                         raise
+                if not interrupted and b"foreground-ready" in output:
+                    self.assertTrue((self.slots / "1.live.json").exists())
+                    os.write(terminal, b"\x03")
+                    interrupted = True
                 waited, status = os.waitpid(pid, os.WNOHANG)
                 if waited:
-                    self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
+                    self.assertTrue(interrupted, output)
+                    self.assertEqual(os.waitstatus_to_exitcode(status), 130, output)
+                    self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down"])
+                    self.assertEqual(list(self.slots.iterdir()), [])
                     return
                 time.sleep(.02)
             self.fail(output or "terminal command did not exit")
@@ -294,30 +312,140 @@ time.sleep(12)
             self.assertEqual(self.journal()[-2:], ["matrix-down", "agent-down"])
             self.ready.unlink()
 
+    def test_duplicate_real_work_launch_cannot_teardown_the_winner(self) -> None:
+        remote = self.tmp / "remote"
+        remote.write_text('''#!/bin/bash
+set -euo pipefail
+while [[ "$1" = --* ]]; do
+  case "$1" in
+    --env)
+      assignment=$2
+      case "$assignment" in
+        E2E_SNAPSHOT_ROOT=/tmp/*|E2E_AGENT_STACK_ROOT=/tmp/*)
+          assignment="${assignment%%=*}=$FIXTURE/${assignment#*=/tmp/}" ;;
+      esac
+      export "$assignment"
+      shift 2 ;;
+    --artifacts) shift ;;
+    --timeout) shift 2 ;;
+    *) exit 91 ;;
+  esac
+done
+git clone -q "$PWD" "$MATRIX_JOB"
+cd "$MATRIX_JOB"
+shift 3
+"$@" || rc=$?
+printf 'mrc: test results in %s/test-results\n' "$MATRIX_JOB"
+exit "${rc:-0}"
+''')
+        remote.chmod(0o755)
+        # Remap even the old launcher's fixed /tmp path into this test's private tree.
+        mktemp = self.tmp / "bin/mktemp"
+        mktemp.write_text(f'''#!/bin/bash
+if [[ "$1" = -d && "$2" = /tmp/rw-* ]]; then set -- -d "$FIXTURE/${{2#/tmp/}}"; fi
+exec "{shutil.which('mktemp')}" "$@"
+''')
+        mktemp.chmod(0o755)
+        npx = self.tmp / "bin/npx"
+        npx.write_text(f'''#!/bin/sh
+if [ "$1" = playwright ]; then
+  mkdir -p test-results/perf/real-work "$E2E_AGENT_STACK_ROOT/slot-1" "$E2E_SNAPSHOT_ROOT/builds/{self.sha}/assets"
+  printf 'fixture' >test-results/perf/real-work/score.json
+  printf 'asset' >"$E2E_SNAPSHOT_ROOT/builds/{self.sha}/assets/entry.js"
+  touch test-results/perf/real-work/not-a-result "$E2E_AGENT_STACK_ROOT/slot-1/state.json"
+  ln -s "$FIXTURE/outside.json" test-results/perf/real-work/link.json
+  printf '%s' "$E2E_AGENT_STACK_ROOT" >"$READY"
+  {WAIT_FOR_RELEASE}
+  exit 0
+fi
+''' + FAKE_NPX.split("\n", 1)[1])
+        (self.tmp / "outside.json").write_text("not a perf result")
+
+        def matrix(name: str, **overrides: str) -> subprocess.Popen[str]:
+            return self.start(MATRIX, self.sha, str(self.tmp / "matrix"), "dev:1", MRC_REMOTE_TEST=str(remote),
+                              MATRIX_JOB=str(self.tmp / f"job-{name}"), FIXTURE=str(self.tmp), **overrides)
+
+        out = self.tmp / "matrix"
+        winner = matrix("winner")
+        try:
+            self.started(winner)
+            agents = Path(self.ready.read_text())
+            failure = self.done(matrix("duplicate"), 1)
+            self.assertIn("exit 2, no perf results", failure)
+            logs = [log.read_text() for log in out.glob("logs.*/dev-1.log")]
+            self.assertEqual(len(logs), 2)
+            self.assertEqual(sum("claims the slot" in log for log in logs), 1)
+            with self.subTest(check="no loser cleanup"):
+                self.assertEqual(self.journal(), ["matrix-down", "matrix-up"])
+            with self.subTest(check="winner's tree intact"):
+                self.assertTrue((agents / "slot-1/state.json").exists())
+                self.assertTrue((agents.parent / "snap/slot-1/test-results/perf/real-work/score.json").exists())
+            with self.subTest(check="no borrowed results"):
+                self.assertFalse((out / "dev-1").exists())
+        finally:
+            self.release.touch()
+        self.done(winner)
+        self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down"])
+        self.assertEqual(list(self.slots.iterdir()), [])
+        self.assertFalse(agents.parent.exists())
+        results = out / "dev-1"
+        self.assertEqual(sorted(str(file.relative_to(results)) for file in results.rglob("*") if file.is_file()),
+                         ["score.json", "served-build/assets/entry.js"])
+
+        self.ready.unlink()
+        self.done(matrix("uncertain", MATRIX_STOP_FAIL="1"), 1)
+        retained = Path(self.ready.read_text())
+        self.assertNotEqual(agents, retained)
+        self.assertTrue((retained / "slot-1/state.json").exists())
+        self.assertEqual(self.journal()[-4:], ["matrix-down", "matrix-up", "matrix-down", "agent-down"])
+        self.assertEqual((results / "score.json").read_text(), "fixture")
+
     def test_backend_vacancy_is_checked_by_stack_owner(self) -> None:
         for script in ("agent-stack/stack.py", "matrix_http.py"):
             shutil.copy(REPOSITORY / "scripts" / script, self.repo / "scripts" / script)
-        root = self.repo / "relative-agents"
+        root = self.tmp / "relative-agents"
         state = root / "slot-1/state.json"
         state.parent.mkdir(parents=True)
         runner = (SLOT, "1", "--snapshot", "true")
-        env = {"E2E_AGENT_STACK_ROOT": "relative-agents"}
+        env = {"E2E_AGENT_STACK_ROOT": "../relative-agents"}
+        alias = self.repo / "../relative-agents/slot-1"
         invalid = self.repo / "unsafe-root"
         invalid.symlink_to(root, target_is_directory=True)
         self.assertIn("refusing", self.done(self.start(*runner, E2E_AGENT_STACK_ROOT=str(invalid)), 1))
+        linked_slot = self.tmp / "linked-slot"
+        linked_slot.mkdir(mode=0o700)
+        slot_link = linked_slot / "slot-1"
+        slot_link.symlink_to(state.parent, target_is_directory=True)
+        # A status/down through the slot leaf must never chmod or remove anything in its target.
+        state.parent.chmod(0o755)
+        self.done(self.start("-c", 'python3 scripts/agent-stack/stack.py 1 down',
+                             E2E_AGENT_STACK_ROOT=str(linked_slot)), 1)
+        self.assertTrue(slot_link.is_symlink())
+        self.assertEqual(state.parent.stat().st_mode & 0o777, 0o755)
         with (root / "slot-1.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.done(self.start(*runner, **env), 2)
-        with subprocess.Popen(["python3", "-c", "import time; time.sleep(20)", str(state.parent)],
-                              start_new_session=True) as owned, subprocess.Popen(["sleep", "20"]) as unrelated:
+        command = ["python3", "-c", "import time; time.sleep(20)", "--storage-path"]
+        with (subprocess.Popen([*command, str(state.parent / "storage")], start_new_session=True) as owned,
+              subprocess.Popen([*command, str(alias / "storage")], start_new_session=True) as legacy,
+              subprocess.Popen(["sleep", "20"]) as unrelated):
             try:
-                for pids in ({"backend": owned.pid}, {"backend": unrelated.pid, "stub": owned.pid},
-                             {"backend": unrelated.pid, "runner": owned.pid}):
-                    state.write_text(json.dumps({"ready": True, "pids": pids}))
-                    self.done(self.start(*runner, **env), 2)
-                    self.assertTrue(state.exists())
-                    self.assertIsNone(owned.poll())
-                    self.assertEqual(self.journal(), [])
+                for spelling, request, process in ((state.parent, env, owned),
+                                                    (alias, {"E2E_AGENT_STACK_ROOT": str(root)}, legacy)):
+                    with self.subTest(spelling=spelling):
+                        state.parent.mkdir(exist_ok=True)
+                        self.events.write_text("")
+                        self.assertTrue(spelling.samefile(state.parent))
+                        payload = {"ready": True, "dir": str(spelling), "pids": {"backend": process.pid}}
+                        for name in ("backend", "stub", "runner"):
+                            payload["pids"] = {"backend": unrelated.pid, name: process.pid}
+                            state.write_text(json.dumps(payload))
+                            self.done(self.start(SLOT, "1", "--fresh", "true", **request), 2)
+                            self.assertEqual(json.loads(state.read_text()), payload)
+                            self.assertIsNone(process.poll())
+                            self.assertEqual(self.journal(), [])
+                state.parent.mkdir(exist_ok=True)
+                self.events.write_text("")
                 for contents in ("{", json.dumps({"ready": False, "pids": {"stub": unrelated.pid}}),
                                  json.dumps({"ready": True, "pids": {"backend": "invalid"}})):
                     state.write_text(contents)
@@ -329,6 +457,7 @@ time.sleep(12)
                 self.assertIsNone(unrelated.poll())
             finally:
                 owned.terminate()
+                legacy.terminate()
                 unrelated.terminate()
         self.assertFalse(state.exists())
         self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down"])

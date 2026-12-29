@@ -123,6 +123,10 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   scripts/perf/real-work/matrix.sh <commit> <out-dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
   ```
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Each remote invocation prints its private scratch path in the local `logs.*` directory and retains that scratch if the slot runner cannot confirm teardown.
+  For recovery, first verify the slot is quiescent and that any remaining services belong to that invocation, then use `E2E_AGENT_STACK_ROOT=<scratch>/agents scripts/e2e-slot.sh <slot> down` before removing its scratch.
+  Historical runners without teardown confirmation leave scratch and report unconfirmed cleanup; never run them on a shared slot.
+  Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic agent-stack teardown; a standalone run leaves its stack for the operator.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
   node scripts/perf/real-work/compare.mjs --base <dir>... --head <dir>... [--json]
@@ -215,6 +219,7 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   A relative `E2E_AGENT_STACK_ROOT` resolves from the checkout, not the snapshot.
   `--rtc` refuses an existing call service rather than adopting and stopping it.
   On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
+  Direct terminal commands stay in the foreground for input and Ctrl-C; sending TERM only to the runner PID may not interrupt its foreground command.
 - **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
   Do not run either, or start or stop RTC or an agent stack by hand, on another active run or deployment.
   Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.

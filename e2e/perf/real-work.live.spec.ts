@@ -16,14 +16,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errors, type Browser, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import {
-  STACK_SCRIPT,
-  composer,
-  expect,
-  openLobby,
-  test,
-  type AgentStack,
-} from '../helpers/agentStack';
+import { composer, expect, openLobby, test, type AgentStack } from '../helpers/agentStack';
 import {
   installProbe,
   startProbe,
@@ -48,7 +41,7 @@ import { setRoomCompact } from '../helpers/roomViewSwitch';
  * `live.streams`) its live phase keeps that many replies streaming, the spec waits 60 s for the
  * ramp, over which the driver spreads the first replies' starts so the windows do not all meet them
  * at the same point, and the scenarios run. A profile with more than one agent starts the stack with
- * `--agents <agents>` and stops it at the end.
+ * `--agents <agents>`; the fresh slot runner owns teardown.
  *
  * Scenarios, in this order, each one measurement window of e2e/helpers/perfProbe.ts:
  *
@@ -1031,10 +1024,6 @@ test.describe('PERF: real work under the backend load', () => {
 
   test.afterAll(() => {
     if (directory) rmSync(directory, { recursive: true, force: true });
-    // A stack with more agents was started for this spec only.
-    if (stack && AGENTS > 1) {
-      spawnSync('python3', [STACK_SCRIPT, String(stack.slot), 'down'], { timeout: 120_000 });
-    }
   });
 
   const open = async (page: Page, running: AgentStack): Promise<void> => {

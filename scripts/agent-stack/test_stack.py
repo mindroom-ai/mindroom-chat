@@ -429,7 +429,7 @@ class CommandLineTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         self.slot_dir = self.root / "slot-7"
         # The usual umask, which lets other users read what a process writes; the tests after these get theirs back.
         self.addCleanup(os.umask, os.umask(0o022))
@@ -495,7 +495,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("--terminals and --computers", self.stderr.getvalue())
 
     def test_terminals_start_the_slot_runner_beside_the_backend_with_a_token_of_their_own(self) -> None:
-        with self.starting(), mock.patch.object(stack, "commit_has", return_value=True) as commit_has:
+        alias = self.root / "alias"
+        alias.mkdir()
+        with (self.starting(), mock.patch.object(stack, "commit_has", return_value=True) as commit_has,
+              mock.patch.dict(os.environ, {"E2E_AGENT_STACK_ROOT": str(alias / "..")})):
             self.assertEqual(self.main("7", "up", "--terminals"), 0)
         commit_has.assert_any_call(Path("/mindroom"), "a" * 40, "src/mindroom/tools/terminal.py")
         runner_call = next(call for call in self.start_process.call_args_list if "-c" in call.args[0])
@@ -519,6 +522,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("      - terminal\n", config)
         self.assertNotIn("match: run_shell_command", config)
         state = stack.read_state(self.slot_dir)
+        self.assertEqual(state["dir"], str(self.slot_dir))
         self.assertTrue(state["terminals"])
         self.assertEqual(state["logs"]["runner"], str(self.slot_dir / "runner.log"))
 
@@ -686,6 +690,30 @@ class CommandLineTests(unittest.TestCase):
         )
         self.assertFalse(self.slot_dir.exists())
 
+    def test_down_matches_verified_legacy_path_but_not_a_foreign_dir(self) -> None:
+        self.slot_dir.mkdir()
+        state = self.slot_dir / "state.json"
+        foreign = self.root / "foreign/slot-7"
+        foreign.mkdir(parents=True)
+        alias = foreign.parent / "../slot-7"
+        with mock.patch.object(stack, "process_matches") as inspect:
+            state.write_text(json.dumps({"dir": str(foreign), "pids": {"backend": 11}, "ready": True}))
+            self.assertEqual(self.main("7", "preflight"), 2)
+            self.assertEqual(self.main("7", "down"), 1)
+            inspect.assert_not_called()
+            self.assertTrue(state.exists())
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)", "--storage-path",
+                               str(alias / "storage")], start_new_session=True) as process:
+            state.write_text(json.dumps({"dir": str(alias), "pids": {"backend": process.pid}, "ready": True}))
+            try:
+                self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
+                self.assertEqual(process.wait(timeout=2), -signal.SIGTERM)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        self.assertFalse(state.exists())
+        self.assertTrue(foreign.is_dir())
+
     def mode(self, path: Path) -> int:
         return path.stat().st_mode & 0o777
 
@@ -708,7 +736,7 @@ class CommandLineTests(unittest.TestCase):
         account = {"user_id": TESTER, "access_token": "tester-token"}
         self.register = patches.enter_context(mock.patch.object(stack, "register", return_value=account))
         patches.enter_context(mock.patch.object(stack, "matrix", return_value=(200, {})))
-        stopped = mock.Mock(pid=0, returncode=1, **{"poll.return_value": 1})
+        stopped = mock.Mock(pid=None, returncode=1, **{"poll.return_value": 1})
         self.start_process = patches.enter_context(mock.patch.object(stack, "start_process", return_value=stopped))
         patches.enter_context(mock.patch.object(stack, "wait_until", return_value=backend_state))
         return patches
@@ -1224,13 +1252,13 @@ class AliveTests(unittest.TestCase):
         with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
             try:
                 with (
-                    mock.patch.object(Path, "read_bytes", return_value=b"") as read_bytes,
+                    mock.patch.object(Path, "read_bytes", side_effect=[b"", b"123 (python) R "]) as read_bytes,
                     mock.patch.object(stack.subprocess, "run") as run,
                 ):
                     self.assertTrue(stack.alive(process.pid, "marker", process=process))
                     # Without a handle (an external PID from state.json), /proc/<pid>/cmdline still decides.
                     self.assertFalse(stack.alive(process.pid, "marker"))
-                read_bytes.assert_called_once_with()
+                self.assertEqual(read_bytes.call_count, 2)
                 run.assert_not_called()
             finally:
                 process.kill()
@@ -1641,7 +1669,7 @@ class PluginDirTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         self.venv_bin = self.root / "bin"
         self.venv_bin.mkdir()
         (self.venv_bin / "mindroom").write_text(FAKE_MINDROOM)

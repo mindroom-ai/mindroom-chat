@@ -520,10 +520,17 @@ def check_plugin_dirs(venv_bin: Path, directories: list[Path]) -> list[dict]:
 # Processes
 
 
-def process_matches(pid: int, marker: str) -> bool | None:
+def process_matches(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> bool | None:
     """Match a process by its slot path, or return None when inspection is inconclusive."""
+    if process is not None:
+        return process.poll() is None
+    if not markers or type(pid) is not int or not 0 < pid <= 2**31 - 1:
+        return None
     try:
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        proc = Path(f"/proc/{pid}")
+        cmdline = (proc / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        if not cmdline.strip() and (proc / "stat").read_bytes().rsplit(b") ", 1)[-1].startswith(b"Z "):
+            return False  # An exited process awaiting reaping has no command line.
     except FileNotFoundError:
         try:
             ps = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
@@ -537,32 +544,35 @@ def process_matches(pid: int, marker: str) -> bool | None:
             return None
     except OSError:
         return None
-    return bool(re.search(rf"(?<!\S){re.escape(marker)}(?=/|\s|$)", cmdline)) if cmdline.strip() else None
+    paths = "|".join(map(re.escape, markers))
+    return bool(re.search(rf"(?<!\S)(?:{paths})(?=/|\s|$)", cmdline)) if cmdline.strip() else None
 
 
-def alive(pid: int | None, marker: str, *, process: subprocess.Popen[bytes] | None = None) -> bool:
-    if process is not None:
-        return process.poll() is None
-    return bool(pid and process_matches(pid, marker))
+def alive(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> bool:
+    return process_matches(pid, *markers, process=process) is True
 
 
-def stop_process(pid: int | None, marker: str, *, process: subprocess.Popen[bytes] | None = None) -> None:
+def stop_process(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> None:
     """Stop a process group this script started; a PID that now names another program is left alone."""
-    if not alive(pid, marker, process=process):
-        return
     pid = process.pid if process is not None else pid
-    if not pid:
+    if pid is None:
         return
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(pid, signal.SIGTERM)
-    deadline = time.monotonic() + 20
-    while alive(pid, marker, process=process) and time.monotonic() < deadline:
-        time.sleep(0.2)
-    if alive(pid, marker, process=process):
+    owned = process_matches(pid, *markers, process=process)
+    if owned is None:
+        raise StackError(f"cannot identify recorded PID {pid}; leaving slot state in place")
+    if not owned:
+        return
+    for sig, seconds in ((signal.SIGTERM, 20), (signal.SIGKILL, 2)):
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(pid, signal.SIGKILL)
-        if process is not None:
-            process.wait()
+            os.killpg(pid, sig)
+        deadline = time.monotonic() + seconds
+        while (owned := process_matches(pid, *markers, process=process)) is True and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if owned is False:
+            return
+        if owned is None:
+            break
+    raise StackError(f"PID {pid} did not confirm exit; leaving slot state in place")
 
 
 def start_process(command: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> subprocess.Popen[bytes]:
@@ -1098,22 +1108,41 @@ def read_state(slot_dir: Path) -> dict | None:
         return None
 
 
+def slot_path(root: Path, slot: int) -> Path:
+    path = root / f"slot-{slot}"
+    with contextlib.suppress(FileNotFoundError):
+        if not stat.S_ISDIR(path.lstat().st_mode) or not stat.S_ISREG((path / "state.json").lstat().st_mode):
+            raise StackError(f"refusing unknown slot ({path})")
+    return root.resolve(strict=True) / path.name  # Never resolve the slot leaf itself.
+
+
+def slot_markers(slot_dir: Path, state: dict) -> tuple[str, ...]:
+    """Allow the spelling a legacy start actually recorded, but never a different directory."""
+    marker = str(slot_dir)
+    legacy = state.get("dir", marker)
+    if legacy == marker:
+        return (marker,)
+    if isinstance(legacy, str) and legacy.startswith("/") and Path(legacy).name == slot_dir.name:
+        with contextlib.suppress(OSError, ValueError):
+            if os.path.samestat(Path(legacy).lstat(), slot_dir.lstat()):
+                return marker, legacy
+    raise StackError(f"cannot verify the recorded path for {slot_dir}")
+
+
 def vacant(slot_dir: Path, slot: int) -> bool:
     """A missing or idle slot is reusable; an interrupted start can have unrecorded processes."""
     try:
-        if not stat.S_ISDIR(slot_dir.lstat().st_mode) or (slot_dir / "state.json").is_symlink():
-            return False
+        if not any(slot_dir.iterdir()):
+            return True
     except FileNotFoundError:
-        return True
-    if not any(slot_dir.iterdir()):
         return True
     state = read_state(slot_dir)
     pids = state.get("pids") if isinstance(state, dict) else None
     if not isinstance(pids, dict) or state.get("ready") is not True or "backend" not in pids:
         return False
-    for pid in pids.values():
-        if type(pid) is not int or not 0 < pid <= 2**31 - 1 or process_matches(pid, str(slot_dir)) is not False:
-            return False
+    markers = slot_markers(slot_dir, state)
+    if any(process_matches(pid, *markers) is not False for pid in pids.values()):
+        return False
     if not state.get("computers"):
         return True
     return state.get("slot") == slot and not subprocess.check_output(
@@ -1125,21 +1154,11 @@ def running(state: dict | None, slot_dir: Path) -> bool:
     """A start that finished (`ready`) and whose processes still run."""
     if not state or not state.get("ready"):
         return False
-    marker = str(slot_dir)
+    markers = slot_markers(slot_dir, state)
     pids = state.get("pids") or {}
-    stub_ok = state.get("model") in ("real", "live") or alive(pids.get("stub"), marker)
-    runner_ok = not state.get("terminals") or alive(pids.get("runner"), marker)
-    return alive(pids.get("backend"), marker) and stub_ok and runner_ok
-
-
-def stop_processes(slot_dir: Path, processes: dict[str, subprocess.Popen[bytes]] | None = None) -> None:
-    state = read_state(slot_dir) or {}
-    for name in ("backend", "stub", "runner"):
-        process = (processes or {}).get(name)
-        if process is not None:
-            stop_process(process.pid, str(slot_dir), process=process)
-        else:
-            stop_process((state.get("pids") or {}).get(name), str(slot_dir))
+    stub_ok = state.get("model") in ("real", "live") or alive(pids.get("stub"), *markers)
+    runner_ok = not state.get("terminals") or alive(pids.get("runner"), *markers)
+    return alive(pids.get("backend"), *markers) and stub_ok and runner_ok
 
 
 def remove_workers(slot: int) -> None:
@@ -1155,12 +1174,18 @@ def remove_workers(slot: int) -> None:
 
 
 def stop(slot_dir: Path) -> None:
-    stop_processes(slot_dir)
     state = read_state(slot_dir)
+    if state is None and (slot_dir / "state.json").exists():
+        raise StackError(f"cannot read {slot_dir}/state.json; leaving slot state in place")
+    if state:
+        markers = slot_markers(slot_dir, state)
+        for name in ("backend", "stub", "runner"):
+            stop_process((state.get("pids") or {}).get(name), *markers)
     if state and state.get("computers"):
         remove_workers(state["slot"])
     save_usage(slot_dir)
-    shutil.rmtree(slot_dir, ignore_errors=True)
+    with contextlib.suppress(FileNotFoundError):
+        shutil.rmtree(slot_dir)
 
 
 # Model usage, from the `LLM usage` line the backend logs at the end of every provider request
@@ -1385,7 +1410,7 @@ def backend_bin(checkout: Path, sha: str, args: argparse.Namespace) -> Path:
     """The bin directory of the commit's environment, with the extras --calls (matrix_calls) and --computers (docker)
     need."""
     extras = (*((CALLS_EXTRA,) if args.calls else ()), *((DOCKER_EXTRA,) if args.computers else ()))
-    return prepare_source(checkout, sha, extras) / ".venv" / "bin"
+    return prepare_source(checkout, sha, extras).resolve() / ".venv" / "bin"
 
 
 def up(slot: int, args: argparse.Namespace) -> dict:
@@ -1408,7 +1433,7 @@ def up(slot: int, args: argparse.Namespace) -> dict:
     # a tool restarts it.
     directories = plugin_dir_paths()
     plugin_dirs = check_plugin_dirs(backend_bin(checkout, sha, args), directories) if directories else []
-    slot_dir = stack_root() / f"slot-{slot}"
+    slot_dir = slot_path(stack_root(), slot)
     state = read_state(slot_dir)
     if (
         running(state, slot_dir)
@@ -1451,7 +1476,8 @@ def up(slot: int, args: argparse.Namespace) -> dict:
         return start(slot, args, checkout, sha, homeserver, port, slot_dir, keys, plugin_dirs, transcription, processes)
     except BaseException:
         # Whatever this start launched stops; its logs stay in the slot directory until the next start.
-        stop_processes(slot_dir, processes)
+        for process in processes.values():
+            stop_process(process.pid, process=process)
         raise
 
 
@@ -1915,16 +1941,17 @@ def main() -> int:
     signal.signal(signal.SIGTERM, exit_on_sigterm)
     try:
         root = stack_root()
-        slot_dir = root / f"slot-{args.slot}"
         with locked(root / f"slot-{args.slot}.lock", blocking=args.command != "preflight"):
             if args.command == "preflight":
                 try:
+                    slot_dir = slot_path(root, args.slot)
                     available = vacant(slot_dir, args.slot)
-                except (OSError, UnicodeError, subprocess.SubprocessError):
+                except (StackError, OSError, UnicodeError, subprocess.SubprocessError):
                     available = False
                 if not available:
-                    raise StackError(f"slot is busy or has unknown state ({slot_dir}); stop it or pick another slot", 2)
+                    raise StackError(f"slot is busy or has unknown state ({root}/slot-{args.slot}); stop it or pick another slot", 2)
                 return 0
+            slot_dir = slot_path(root, args.slot)
             # Also a slot that an earlier version of this script left readable to others.
             if slot_dir.is_dir():
                 slot_dir.chmod(0o700)
