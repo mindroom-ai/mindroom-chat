@@ -1015,7 +1015,9 @@ const parseStackFrame = (frame: string, directOnly = false): RegExpMatchArray | 
   const match =
     // For app callers, don't let nested parentheses in URLs or eval frames change the source.
     frame.match(
-      directOnly ? /^\s*at\s+[^()]* \((.+):(\d+):(\d+)\)\s*$/ : /^\s*at\s+.*\((.+):(\d+):(\d+)\)\s*$/
+      directOnly
+        ? /^\s*at\s+[^()]* \((.+):(\d+):(\d+)\)\s*$/
+        : /^\s*at\s+.*\((.+):(\d+):(\d+)\)\s*$/
     ) ??
     frame.match(/^\s*at\s+(?:async\s+)?(.+):(\d+):(\d+)\s*$/) ??
     jscFrame.exec(frame);

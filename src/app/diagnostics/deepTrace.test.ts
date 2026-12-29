@@ -662,9 +662,7 @@ describe('opt-in deep diagnostic trace', () => {
     async (oversize) => {
       await setDeepTraceEnabled(true, storage);
       const filename = `${window.location.origin}/assets/initial-Canary01.js`;
-      const fakeFrame = oversize
-        ? `fake@${filename}:803:804`
-        : `    at fake (${filename}:803:804)`;
+      const fakeFrame = oversize ? `fake@${filename}:803:804` : `    at fake (${filename}:803:804)`;
       const padding = oversize ? `\n${'x'.repeat(16 * 1024)}` : '';
       const thrown = new TypeError(`example before rethrow\n${fakeFrame}${padding}`);
       expect(thrown.stack).toContain(fakeFrame);
