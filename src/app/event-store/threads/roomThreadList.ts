@@ -362,6 +362,33 @@ export const roomThreadListIsListed = (room: Room): boolean =>
 export const getThreadListRoot = (room: Room, id: string) =>
   room.threadsTimelineSets?.[0]?.findEventById(id);
 
+/** Index large listed timelines only for a synchronous projection pass. */
+export const createThreadListRootReader = (room: Room) => {
+  const indexes = new WeakMap<MatrixEvent[], { length: number; positions: Map<string, number> }>();
+  return (id: string) => {
+    const set = room.threadsTimelineSets?.[0];
+    if (!set) return;
+    const events = set.getTimelineForEvent(id)?.getEvents();
+    if (!events) return;
+    if (events.length < 64) return set.findEventById(id);
+    let index = indexes.get(events);
+    if (index?.length !== events.length) {
+      const positions = new Map<string, number>();
+      events.forEach((event, position) => {
+        const key = event.getId();
+        // Match the SDK's first hit, but only on the timeline it selected.
+        if (key !== undefined && !positions.has(key)) positions.set(key, position);
+      });
+      index = { length: events.length, positions };
+      indexes.set(events, index);
+    }
+    const position = index.positions.get(id);
+    const event = position === undefined ? undefined : events[position];
+    // A replaced ID can leave a stale slot. Let the SDK resolve that lookup.
+    return event?.getId() === id ? event : set.findEventById(id);
+  };
+};
+
 export const hasCompleteServerThreadList = (room: Room) =>
   Thread.hasServerSideListSupport &&
   !!getAllThreadsLiveTimeline(room) &&
