@@ -145,7 +145,7 @@ describe('SpecVersions authenticated cold start', () => {
       renderer = create(
         React.createElement(
           SpecVersions,
-          { baseUrl: session.baseUrl, mx, cacheRecovery },
+          { baseUrl: session.baseUrl, cacheRecovery },
           React.createElement(Shell)
         )
       );

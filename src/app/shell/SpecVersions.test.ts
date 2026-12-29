@@ -1,8 +1,6 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
-import { cancelConnectingSession } from '../account/lifecycle/initMatrix';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { SpecVersions as SpecVersionsView } from './SpecVersions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -36,10 +34,6 @@ vi.mock('../matrix/cs-api', () => ({
   specVersions: vi.fn(),
 }));
 
-vi.mock('../account/lifecycle/initMatrix', () => ({
-  cancelConnectingSession: vi.fn(() => Promise.resolve()),
-}));
-
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: vi.fn(),
 }));
@@ -60,7 +54,6 @@ describe('SpecVersions', () => {
   beforeEach(() => {
     storageState.clear();
     vi.mocked(specVersions).mockImplementation(() => new Promise(() => {}));
-    vi.mocked(cancelConnectingSession).mockResolvedValue(undefined);
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => storageState.get(key) ?? null),
       removeItem: vi.fn((key: string) => {
@@ -724,7 +717,8 @@ describe('SpecVersions', () => {
   ])(
     'cancels to the homeserver login URL (other account: $withOtherAccount)',
     async ({ withOtherAccount, expectedHref }) => {
-      const session = seedConnectingSession();
+      seedConnectingSession();
+      const onCancel = vi.fn();
       if (withOtherAccount) {
         putSession(
           {
@@ -742,7 +736,7 @@ describe('SpecVersions', () => {
         renderer = create(
           React.createElement(
             SpecVersions,
-            { baseUrl: 'https://example.com' },
+            { baseUrl: 'https://example.com', onCancel },
             React.createElement('div', null, 'child')
           )
         );
@@ -755,109 +749,30 @@ describe('SpecVersions', () => {
         cancelButton?.props.onClick();
       });
 
-      expect(cancelConnectingSession).toHaveBeenCalledTimes(1);
-      expect(cancelConnectingSession).toHaveBeenCalledWith(session, expectedHref, undefined);
+      expect(onCancel).toHaveBeenCalledExactlyOnceWith(expectedHref);
       act(() => {
         renderer.unmount();
       });
     }
   );
 
-  it('uses the hash router prefix and forwards mx when canceling', async () => {
-    const session = seedConnectingSession();
-    const mx = { stopClient: vi.fn(), http: { abort: vi.fn() } } as unknown as MatrixClient;
-
+  it('uses the hash router prefix when canceling', async () => {
+    seedConnectingSession();
+    const onCancel = vi.fn();
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
         React.createElement(
           ClientConfigProvider,
           { value: { hashRouter: { enabled: true } } },
-          React.createElement(
-            SpecVersions,
-            { baseUrl: 'https://example.com', mx },
-            React.createElement('div', null, 'child')
-          )
+          React.createElement(SpecVersions, { baseUrl: 'https://example.com', onCancel })
         )
       );
     });
 
-    await act(async () => {
-      findCancelButton(renderer)?.props.onClick();
-    });
-
-    expect(cancelConnectingSession).toHaveBeenCalledWith(
-      session,
-      '/#/login/https%3A%2F%2Fexample.com',
-      mx
-    );
-    act(() => {
-      renderer.unmount();
-    });
-  });
-
-  it('disables cancel with a spinner while pending and re-enables on rejection', async () => {
-    seedConnectingSession();
-    let rejectCancel: ((error: Error) => void) | undefined;
-    vi.mocked(cancelConnectingSession).mockImplementationOnce(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          rejectCancel = reject;
-        })
-    );
-
-    const onCancellingChange = vi.fn();
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(
-          SpecVersions,
-          { baseUrl: 'https://example.com', onCancellingChange },
-          React.createElement('div', null, 'child')
-        )
-      );
-    });
-
-    const initialButton = findCancelButton(renderer);
-    expect(initialButton?.props.disabled).toBe(false);
-    expect(initialButton?.findAllByType('div')).toHaveLength(0);
-
-    act(() => {
-      initialButton?.props.onClick();
-    });
-
-    const cancellingButton = findCancelButton(renderer);
-    expect(cancelConnectingSession).toHaveBeenCalledTimes(1);
-    expect(onCancellingChange).toHaveBeenLastCalledWith(true);
-    expect(cancellingButton?.props.disabled).toBe(true);
-    expect(cancellingButton?.findAllByType('div').map((node) => node.children.join(''))).toEqual([
-      'spinner',
-    ]);
-
-    act(() => {
-      cancellingButton?.props.onClick();
-    });
-    expect(cancelConnectingSession).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      rejectCancel?.(new Error('cancel failed'));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    const recoveredButton = findCancelButton(renderer);
-    expect(onCancellingChange).toHaveBeenLastCalledWith(false);
-    expect(recoveredButton?.props.disabled).toBe(false);
-    expect(recoveredButton?.findAllByType('div')).toHaveLength(0);
-
-    await act(async () => {
-      recoveredButton?.props.onClick();
-    });
-    expect(cancelConnectingSession).toHaveBeenCalledTimes(2);
-
-    act(() => {
-      renderer.unmount();
-    });
+    await act(async () => findCancelButton(renderer)?.props.onClick());
+    expect(onCancel).toHaveBeenCalledExactlyOnceWith('/#/login/https%3A%2F%2Fexample.com');
+    act(() => renderer.unmount());
   });
 
   it.each([
@@ -877,12 +792,16 @@ describe('SpecVersions', () => {
             rejectProbe = reject;
           })
       );
-      vi.mocked(cancelConnectingSession).mockReturnValueOnce(new Promise<void>(() => undefined));
 
-      const render = (cached = false) =>
+      const render = (cached = false, cancelling = false) =>
         React.createElement(
           SpecVersions,
-          { baseUrl: 'https://example.com', allowCachedContent: cached },
+          {
+            baseUrl: 'https://example.com',
+            allowCachedContent: cached,
+            onCancel: vi.fn(),
+            cancelling,
+          },
           React.createElement('main', null, 'app shell')
         );
 
@@ -892,12 +811,12 @@ describe('SpecVersions', () => {
       });
 
       act(() => {
-        findCancelButton(renderer)?.props.onClick();
+        renderer.update(render(false, true));
       });
 
       expect(vi.mocked(specVersions).mock.calls[0]?.[3]?.aborted).toBe(true);
       await act(async () => {
-        renderer.update(render(allowCachedContent));
+        renderer.update(render(allowCachedContent, true));
         if (outcome === 'success') resolveProbe({ versions: ['v1.11'] });
         if (outcome === 'error') rejectProbe(new Error('offline'));
       });

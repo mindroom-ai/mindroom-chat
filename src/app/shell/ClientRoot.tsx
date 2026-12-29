@@ -30,12 +30,16 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClient } from '../matrix/client/closeClient';
+import { closeClient, isClientDeactivated } from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
-import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
+import {
+  cancelConnectingSession,
+  initClient,
+  logoutSessionWithoutStores,
+} from '../account/lifecycle/initMatrix';
 import { leavePage } from '../../boot/inviteFragment';
 import {
   clearAllCacheAndReload,
@@ -118,19 +122,28 @@ const noteStoreRestored = (known: SyncProgress, hasRooms: boolean): SyncProgress
     ? known
     : { ...known, restoredRooms: hasRooms };
 
-type RecoveryAction = 'reload' | 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again';
+type RecoveryAction =
+  'reload' | 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again' | 'cancel-connection';
 
 /**
  * The ways out of a start that hangs or fails: sign out (with a client), clear the cache, remove
  * the account, sign in again as a new device, or reload. One runs at a time, across startup
  * screens. A plain reload may return without leaving the page.
  */
-function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined) {
+function useRecoveryActions(
+  session: StoredSession,
+  mx: MatrixClient | undefined,
+  takeClientForRecovery: () => MatrixClient | undefined,
+  resumeStartup: () => void
+) {
   const { t } = useTranslation();
   const runningRef = useRef(false);
   const [running, setRunning] = useState<RecoveryAction>();
 
-  const run = (action: RecoveryAction, perform: () => Promise<void>) => {
+  const run = (
+    action: RecoveryAction,
+    perform: (take: () => MatrixClient | undefined) => Promise<void>
+  ) => {
     if (runningRef.current) return;
     runningRef.current = true;
     setRunning(action);
@@ -138,13 +151,22 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
       runningRef.current = false;
       setRunning(undefined);
     };
-    void perform().then(action === 'reload' ? release : undefined, release);
+    let accepted = false;
+    const take = () => {
+      accepted = true;
+      return takeClientForRecovery();
+    };
+    void perform(take).then(action === 'reload' ? release : undefined, () => {
+      if (accepted) resumeStartup();
+      release();
+    });
   };
 
   const clearing = running === 'clear-cache';
   return {
     busy: running !== undefined,
     clearing,
+    cancelling: running === 'cancel-connection',
     signingInAgain: running === 'sign-in-again',
     clearCacheLabel: clearing
       ? t('sharedUi.clientRoot.clearing')
@@ -155,8 +177,10 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
         else leavePage();
       }),
     logout: mx && (() => run('logout', () => logoutClient(mx))),
-    clearCache: () => run('clear-cache', () => clearAllCacheAndReload(mx)),
-    removeAccount: () => run('remove-account', () => removeSessionAndReload(session, mx)),
+    clearCache: () => run('clear-cache', clearAllCacheAndReload),
+    removeAccount: () => run('remove-account', (take) => removeSessionAndReload(session, take())),
+    cancelConnection: (loginHref: string) =>
+      run('cancel-connection', (take) => cancelConnectingSession(session, loginHref, take())),
     signInAgain: (loginHref: string) =>
       run('sign-in-again', () => logoutSessionWithoutStores(session, loginHref)),
   };
@@ -247,7 +271,12 @@ function StartupRecoveryMenu({ recovery }: RecoveryProps) {
 function StartupSplash({ recovery }: RecoveryProps) {
   const loadingMessages = useClientConfig().splash?.loadingMessages;
   return (
-    <MindRoomSplashScreen loadingMessages={loadingMessages}>
+    <MindRoomSplashScreen
+      loadingMessages={loadingMessages}
+      message={
+        recovery.clearing ? <span role="status">{recovery.clearCacheLabel}</span> : undefined
+      }
+    >
       <StartupRecoveryMenu recovery={recovery} />
     </MindRoomSplashScreen>
   );
@@ -459,6 +488,8 @@ function AccountProviders({ mx, engine, sync, children }: AccountProvidersProps)
 
 type ClientSessionProps = { session: StoredSession; children: ReactNode };
 
+type Opening = { client?: MatrixClient; published?: boolean };
+
 /** Clients whose account is being removed after the server ended its session. */
 const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 
@@ -487,10 +518,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const latestSession = useRef(session);
   const [attempt, setAttempt] = useState(0);
   const autoRetriedHiddenFailureRef = useRef(false);
+  // null means recovery revoked this opening; only a rejected recovery may reopen.
+  const opening = useRef<Opening | null>(undefined);
   const [startup, setStartup] = useState<StartupState>({ status: 'loading' });
   const [engine, setEngine] = useState<SyncEngine>();
   const [sync, setSync] = useState<SyncProgress>(NO_SYNC_YET);
-  const [cancelling, setCancelling] = useState(false);
   const [queryClient] = useState(() => new QueryClient());
   const getPrefetchConfig = useLivePrefetchConfig();
   const subscribePrefetchConfig = usePrefetchConfigSubscription();
@@ -500,9 +532,31 @@ function ClientSession({ session, children }: ClientSessionProps) {
     latestSession.current = session;
   }, [session]);
 
-  const keysLost =
-    !cancelling && startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
-  const recovery = useRecoveryActions(session, keysLost ? undefined : mx);
+  const takeClientForRecovery = () => {
+    const current = opening.current;
+    if (!current) return undefined;
+    if (current.published) return current.client;
+    opening.current = null;
+    // Store opening can finish before React commits the client to an activation effect.
+    const client = current.client;
+    current.client = undefined;
+    setStartup({ status: 'loading' });
+    if (client) closeClient(client);
+    return undefined;
+  };
+  const resumeStartup = () => {
+    const current = opening.current;
+    if (current !== null && !(current?.client && isClientDeactivated(current.client))) return;
+    opening.current = undefined;
+    setAttempt((count) => count + 1);
+  };
+  const keysLost = startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
+  const recovery = useRecoveryActions(
+    session,
+    keysLost ? undefined : mx,
+    takeClientForRecovery,
+    resumeStartup
+  );
 
   // Account teardown: keys unlocked for this account and its cached queries go with it. What its
   // pages kept in the app-wide store goes when they unmount (`ClientBindAtoms`, `accountState.ts`).
@@ -516,8 +570,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   // Opening the stores; a retry opens a fresh client with the latest credentials.
   useEffect(() => {
-    let abandoned = false;
-    let opened: MatrixClient | undefined;
+    if (opening.current === null) return undefined;
+    const current: Opening = {};
+    opening.current = current;
+    const isCurrent = () => opening.current === current;
     const page = typeof document === 'undefined' ? undefined : document;
     let hiddenDuringAttempt = page?.visibilityState === 'hidden';
     const noteVisibility = () => {
@@ -526,30 +582,30 @@ function ClientSession({ session, children }: ClientSessionProps) {
     const retryWhenVisible = () => {
       if (page?.visibilityState !== 'visible') return;
       page.removeEventListener('visibilitychange', retryWhenVisible);
-      setAttempt((count) => count + 1);
+      if (isCurrent()) setAttempt((count) => count + 1);
     };
     page?.addEventListener('visibilitychange', noteVisibility);
     setStartup({ status: 'loading' });
     setSync(NO_SYNC_YET);
-    const markStartup = claimClientStartup(() => !abandoned);
+    const markStartup = claimClientStartup(isCurrent);
     const closing = closingSessions.get(session.sessionId);
     const open = () => initClient(latestSession.current, markStartup);
-    const opening = closing ? closing.then(() => (abandoned ? undefined : open())) : open();
-    opening.then(
+    const pending = closing ? closing.then(() => (isCurrent() ? open() : undefined)) : open();
+    pending.then(
       (client) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (!client) return;
-        if (abandoned) {
+        if (!isCurrent()) {
           closeClient(client);
           return;
         }
-        opened = client;
+        current.client = client;
         if (markStartup) clientStartupMarks.set(client, markStartup);
         setStartup({ status: 'loading', mx: client });
       },
       (error: unknown) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
-        if (abandoned) return;
+        if (!isCurrent()) return;
         if (
           hiddenDuringAttempt &&
           !autoRetriedHiddenFailureRef.current &&
@@ -564,22 +620,25 @@ function ClientSession({ session, children }: ClientSessionProps) {
             setAttempt((count) => count + 1);
           }
         } else {
+          opening.current = undefined;
           setStartup({ status: 'error', error });
         }
       }
     );
     return () => {
-      abandoned = true;
+      if (isCurrent()) opening.current = undefined;
       page?.removeEventListener('visibilitychange', noteVisibility);
       page?.removeEventListener('visibilitychange', retryWhenVisible);
-      if (opened) closeSessionClient(session.sessionId, opened);
+      if (current.client) closeSessionClient(session.sessionId, current.client);
     };
   }, [session.sessionId, attempt]);
 
   // The effects below are declared in the order they must subscribe: the engine
   // first, then the startup listeners, and only then the sync loop starts.
   useEffect(() => {
-    if (!mx) return undefined;
+    const current = opening.current;
+    if (!mx || current?.client !== mx || isClientDeactivated(mx)) return undefined;
+    current.published = true;
     const stopThreadLinks = observeThreadLinks(mx);
     const stopForkLinks = observeNewForkLinks(mx);
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
@@ -594,7 +653,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
   }, [mx, getPrefetchConfig, subscribePrefetchConfig]);
 
   useEffect(() => {
-    if (!mx) return undefined;
+    if (!mx || isClientDeactivated(mx)) return undefined;
     const markStartup = clientStartupMarks.get(mx);
     const noteSync = (state: SyncState | null, _prev?: SyncState | null, data?: ISyncStateData) => {
       // The SDK emits Prepared again after applying the first live response, before
@@ -624,24 +683,33 @@ function ClientSession({ session, children }: ClientSessionProps) {
   }, [mx]);
 
   // The deep trace's memory samples count this client's rooms and events while it runs.
-  useEffect(() => (mx ? registerMatrixMemoryGauges(mx) : undefined), [mx]);
-  useEffect(() => (mx ? registerThreadSeedMemoryGauge(() => mx.getRooms()) : undefined), [mx]);
+  useEffect(
+    () => (mx && !isClientDeactivated(mx) ? registerMatrixMemoryGauges(mx) : undefined),
+    [mx]
+  );
+  useEffect(
+    () =>
+      mx && !isClientDeactivated(mx)
+        ? registerThreadSeedMemoryGauge(() => mx.getRooms())
+        : undefined,
+    [mx]
+  );
 
   useEffect(() => observeUserInteraction(), []);
 
   useEffect(() => {
-    if (!mx) return undefined;
+    if (!mx || isClientDeactivated(mx)) return undefined;
     let abandoned = false;
     startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
-        if (abandoned) return;
+        if (abandoned || isClientDeactivated(mx)) return;
         clientStartupMarks.get(mx)?.('sync.started');
         const hasRooms = hasCachedClientShell(mx);
         setSync((known) => noteStoreRestored(known, hasRooms));
         setStartup({ status: 'started', mx });
       },
       (error: unknown) => {
-        if (!abandoned) setStartup({ status: 'error', mx, error });
+        if (!abandoned && !isClientDeactivated(mx)) setStartup({ status: 'error', mx, error });
       }
     );
     return () => {
@@ -654,7 +722,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     setAttempt((count) => count + 1);
   }, []);
 
-  if (!cancelling && startup.status === 'error') {
+  if (!recovery.cancelling && startup.status === 'error') {
     if (keysLost) {
       return <EncryptionKeysLost session={session} recovery={recovery} />;
     }
@@ -671,8 +739,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
       <SpecVersions
         baseUrl={session.baseUrl}
         allowCachedContent={sync.restoredRooms}
-        mx={mx}
-        onCancellingChange={setCancelling}
+        cancelling={recovery.cancelling}
+        onCancel={recovery.cancelConnection}
         cacheRecovery={{
           busy: recovery.busy,
           clearing: recovery.clearing,

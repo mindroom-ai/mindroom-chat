@@ -43,6 +43,7 @@ describe('SpecVersions while connecting', () => {
       renderer = create(
         <SpecVersions
           baseUrl="https://matrix.example.org"
+          onCancel={vi.fn()}
           cacheRecovery={{ busy: false, clearing: false, clearCache: vi.fn() }}
         >
           app

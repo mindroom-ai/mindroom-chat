@@ -1,17 +1,8 @@
-import {
-  ReactNode,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Box, Spinner, Text, config } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
-import type { MatrixClient } from 'matrix-js-sdk';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SpecVersionsProvider } from '../matrix/hooks/useSpecVersions';
@@ -22,7 +13,6 @@ import { readCachedSpecVersions, writeCachedSpecVersions } from '../matrix/cache
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import { getLoginPath, getOriginBaseUrl } from '../routes/pathUtils';
 import { withAddAccountSearchIf } from '../navigation/addAccount';
-import { cancelConnectingSession } from '../account/lifecycle/initMatrix';
 
 const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
 
@@ -41,8 +31,8 @@ type SpecVersionsProps = {
    * cache miss the children then render without capabilities until it does.
    */
   allowCachedContent?: boolean;
-  mx?: MatrixClient;
-  onCancellingChange?: (cancelling: boolean) => void;
+  cancelling?: boolean;
+  onCancel?: (loginHref: string) => void;
   cacheRecovery: CacheRecovery;
   children?: ReactNode;
 };
@@ -155,8 +145,8 @@ function ConnectionError({ baseUrl, onRetry, onContinue, cacheRecovery }: Connec
 export function SpecVersions({
   baseUrl,
   allowCachedContent = false,
-  mx,
-  onCancellingChange,
+  cancelling = false,
+  onCancel,
   cacheRecovery,
   children,
 }: SpecVersionsProps) {
@@ -164,8 +154,6 @@ export function SpecVersions({
   const hashRouter = useOptionalClientConfig()?.hashRouter;
   const userId = session?.userId;
   const request = useSessionRequest(session?.accessToken);
-  const [cancelling, setCancelling] = useState(false);
-  const cancellingRef = useRef(false);
 
   const cachedVersions = useMemo(
     () => (userId ? readCachedSpecVersions(baseUrl, userId) : undefined),
@@ -233,26 +221,20 @@ export function SpecVersions({
     return () => controller.abort();
   }, [baseUrl, probeReason, request, userId]);
 
-  const handleCancel = session
-    ? () => {
-        if (cancellingRef.current || cacheRecovery.busy) return;
-        cancellingRef.current = true;
-        setCancelling(true);
-        onCancellingChange?.(true);
-        const otherAccounts = listSessions().some(
-          (stored) => stored.sessionId !== session.sessionId
-        );
-        const loginHref = `${getOriginBaseUrl(hashRouter)}${withAddAccountSearchIf(
-          getLoginPath(session.baseUrl),
-          otherAccounts
-        )}`;
-        cancelConnectingSession(session, loginHref, mx).catch(() => {
-          cancellingRef.current = false;
-          setCancelling(false);
-          onCancellingChange?.(false);
-        });
-      }
-    : undefined;
+  const handleCancel =
+    session && onCancel
+      ? () => {
+          if (cancelling || cacheRecovery.busy) return;
+          const otherAccounts = listSessions().some(
+            (stored) => stored.sessionId !== session.sessionId
+          );
+          const loginHref = `${getOriginBaseUrl(hashRouter)}${withAddAccountSearchIf(
+            getLoginPath(session.baseUrl),
+            otherAccounts
+          )}`;
+          onCancel(loginHref);
+        }
+      : undefined;
 
   if (cancelling) {
     return <ConnectingSplash onCancel={handleCancel} cancelling />;

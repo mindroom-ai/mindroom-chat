@@ -157,19 +157,24 @@ it.each(['logout', 'remove', 'clear cache'] as const)(
         steps.push('leave');
       }
     );
+    const takeClient = vi.fn(() => mx);
     if (teardown !== 'remove') {
       const release = vi.fn(async () => true).mockResolvedValueOnce(false);
       vi.stubGlobal('mindroomDesktop', { releaseMeetingCapture: release });
       await expect(
-        teardown === 'logout' ? logoutClient(mx, false) : clearAllCacheAndReload(mx)
+        teardown === 'logout' ? logoutClient(mx, false) : clearAllCacheAndReload(takeClient)
       ).rejects.toBeInstanceOf(MeetingCaptureInProgress);
       expect(release).toHaveBeenCalledExactlyOnceWith('if-idle');
       expect(steps).toEqual([]);
+      expect(takeClient).not.toHaveBeenCalled();
       release.mockImplementationOnce(async () => steps.length === 0);
     }
     if (teardown === 'logout') await logoutClient(mx, false);
     else if (teardown === 'remove') await removeCurrentClientSessionAndReload(mx, alice);
-    else await clearAllCacheAndReload(mx);
+    else {
+      await clearAllCacheAndReload(takeClient);
+      expect(takeClient).toHaveBeenCalledOnce();
+    }
     expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);
     if (teardown === 'logout') expect(steps[2]).toBe('logout');
     expect(steps.filter((step) => step === 'leave')).toHaveLength(1);

@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
 import { createClient, MatrixError } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
-import { SpecVersions } from './SpecVersions';
 import { specVersions, type SpecVersions as ServerVersions } from '../matrix/cs-api';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import type { StoredSession } from '../matrix/session/sessions';
@@ -13,8 +12,13 @@ import {
   DeviceIdentityVerificationError,
   MissingCryptoStoreError,
 } from '../matrix/client/cryptoStoreContinuity';
-import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
+import {
+  cancelConnectingSession,
+  initClient,
+  logoutSessionWithoutStores,
+} from '../account/lifecycle/initMatrix';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { createSyncEngine } from '../event-store/engine';
 import {
   clearAllCacheAndReload,
   removeSessionAndReload,
@@ -65,6 +69,7 @@ vi.mock('matrix-js-sdk/lib/http-api/interface', () => ({
   HttpApiEvent: { SessionLoggedOut: 'Session.logged_out' },
 }));
 vi.mock('../account/lifecycle/initMatrix', () => ({
+  cancelConnectingSession: vi.fn(),
   initClient: vi.fn(),
   logoutSessionWithoutStores: vi.fn(),
 }));
@@ -82,7 +87,18 @@ vi.mock('../ui/splash/SplashScreen', () => ({
   SplashScreen: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
 vi.mock('../ui/splash/BrandedSplashScreen', () => ({
-  MindRoomSplashScreen: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  MindRoomSplashScreen: ({
+    children,
+    message,
+  }: {
+    children?: React.ReactNode;
+    message?: React.ReactNode;
+  }) => (
+    <>
+      {message}
+      {children}
+    </>
+  ),
 }));
 vi.mock('../matrix/ServerConfigsLoader', () => ({
   ServerConfigsLoader: ({ children }: { children: (configs: object) => React.ReactNode }) =>
@@ -94,7 +110,7 @@ vi.mock('../matrix/cs-api', async (importOriginal) => ({
 }));
 vi.mock('./SyncStatus', () => ({ SyncStatus: () => null }));
 vi.mock('../event-store/engine', () => ({
-  createSyncEngine: ({ mx }: { mx: unknown }) => ({ mx, start: vi.fn(), stop: vi.fn() }),
+  createSyncEngine: vi.fn(({ mx }: { mx: unknown }) => ({ mx, start: vi.fn(), stop: vi.fn() })),
   SyncEngineProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('../matrix/session/useSessionStore', () => ({
@@ -130,7 +146,9 @@ describe('ClientRoot when an account cannot start', () => {
   let renderer: ReactTestRenderer | undefined;
 
   beforeEach(() => {
+    vi.mocked(initClient).mockReset();
     vi.mocked(specVersions).mockResolvedValue({ versions: ['v1.11'] });
+    vi.mocked(startClient).mockResolvedValue(undefined);
     vi.mocked(useActiveSession).mockReturnValue(SESSION);
     vi.mocked(useStoredSessions).mockReturnValue([SESSION]);
   });
@@ -177,6 +195,31 @@ describe('ClientRoot when an account cannot start', () => {
     const button = renderer?.root.findAllByType('button').find((node) => textOf(node) === label);
     if (!button) throw new Error(`${label} was not shown`);
     await act(async () => button.props.onClick());
+  };
+
+  const menuButton = () => renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
+  // A native button uses the same click handler for pointer and Enter/Space activation.
+  const activateMenu = async () =>
+    act(async () =>
+      menuButton().props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
+    );
+  const menuItem = (label: string) => {
+    const item = renderer!.root
+      .findAllByType('div')
+      .find((node) => node.props.onClick && textOf(node) === label);
+    if (!item) throw new Error(`${label} was not shown`);
+    return item;
+  };
+
+  // The real cleanup asks for the current client only after its meeting capture preflight.
+  const holdCacheCleanup = (work: Promise<void>, preflight = Promise.resolve()) => {
+    const acceptedWith = vi.fn();
+    vi.mocked(clearAllCacheAndReload).mockImplementationOnce(async (client) => {
+      await preflight;
+      acceptedWith(typeof client === 'function' ? client() : client);
+      return work;
+    });
+    return acceptedWith;
   };
 
   const actionsDisabled = () =>
@@ -248,26 +291,15 @@ describe('ClientRoot when an account cannot start', () => {
       let cleanup = deferred<void>();
       vi.mocked(initClient).mockResolvedValueOnce(mx);
       vi.mocked(startClient).mockReturnValueOnce(startup.promise);
-      vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
+      const acceptedWith = holdCacheCleanup(cleanup.promise);
       const probe = deferred<ServerVersions>();
       if (screen === 'connection error') vi.mocked(specVersions).mockReturnValueOnce(probe.promise);
       await mount();
 
-      const menuButton = () =>
-        renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
-      // A native button uses the same click handler for pointer and Enter/Space activation.
-      const activateMenu = async () =>
-        act(async () =>
-          menuButton().props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
-        );
       const startSplashCleanup = async () => {
         await activateMenu();
         expect(menuButton().props['aria-expanded']).toBe(true);
-        const clearCache = renderer!.root
-          .findAllByType('div')
-          .find((item) => item.props.onClick && textOf(item) === 'Clear Cache and Reload');
-        if (!clearCache) throw new Error('Clear Cache and Reload was not shown');
-        await act(async () => clearCache.props.onClick());
+        await act(async () => menuItem('Clear Cache and Reload').props.onClick());
       };
 
       if (screen === 'connection error') {
@@ -275,7 +307,7 @@ describe('ClientRoot when an account cannot start', () => {
         expect(startClient).toHaveBeenCalledOnce();
         await clickButton('Clear Cache and Reload');
         await clickButton('Clearing...');
-        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(mx);
+        expect(acceptedWith).toHaveBeenCalledExactlyOnceWith(mx);
         await clickButton('Continue');
       } else {
         await startSplashCleanup();
@@ -284,10 +316,10 @@ describe('ClientRoot when an account cannot start', () => {
         expect(menuButton().props.disabled).toBe(false);
         expect(menuButton().props['aria-expanded']).toBe(false);
         cleanup = deferred<void>();
-        vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
+        const nextAcceptedWith = holdCacheCleanup(cleanup.promise);
         await startSplashCleanup();
-        expect(clearAllCacheAndReload).toHaveBeenNthCalledWith(1, mx);
-        expect(clearAllCacheAndReload).toHaveBeenNthCalledWith(2, mx);
+        expect(acceptedWith).toHaveBeenCalledExactlyOnceWith(mx);
+        expect(nextAcceptedWith).toHaveBeenCalledExactlyOnceWith(mx);
       }
       expect(menuButton().props.disabled).toBe(true);
       // Even a direct activation cannot mount a menu with no tabbable actions.
@@ -311,19 +343,94 @@ describe('ClientRoot when an account cannot start', () => {
     }
   );
 
-  it('clears the cache from ConnectionError before the client opens', async () => {
-    const opening = deferred<ReturnType<typeof createClient>>();
-    vi.mocked(initClient).mockReturnValueOnce(opening.promise);
-    vi.mocked(specVersions).mockRejectedValueOnce(new Error('Offline'));
-    vi.mocked(clearAllCacheAndReload).mockResolvedValueOnce(undefined);
-    await mount();
+  it.each(['connection error', 'splash', 'open before commit'])(
+    'does not publish a client during cache cleanup from %s',
+    async (screen) => {
+      const opening = deferred<ReturnType<typeof createClient>>();
+      const cleanup = deferred<void>();
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const reopened = createClient({ baseUrl: SESSION.baseUrl });
+      const stop = vi.spyOn(mx, 'stopClient');
+      const subscribe = vi.spyOn(mx, 'on');
+      vi.mocked(initClient).mockReturnValueOnce(opening.promise);
+      if (screen !== 'splash') vi.mocked(initClient).mockResolvedValueOnce(reopened);
+      if (screen === 'connection error') {
+        vi.mocked(specVersions).mockRejectedValueOnce(new Error('Offline'));
+      }
+      const acceptedWith = holdCacheCleanup(cleanup.promise);
+      await mount();
 
-    await clickButton('Clear Cache and Reload');
+      if (screen === 'connection error') {
+        await clickButton('Clear Cache and Reload');
+        await clickButton('Continue');
+      } else {
+        await activateMenu();
+        const clearCache = menuItem('Clear Cache and Reload').props.onClick;
+        await act(async () => {
+          if (screen === 'open before commit') {
+            opening.resolve(mx);
+            await Promise.resolve();
+          }
+          clearCache();
+        });
+      }
+      expect(clearAllCacheAndReload).toHaveBeenCalledOnce();
+      expect(acceptedWith).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(menuButton().props.disabled).toBe(true);
+      expect(textOf(renderer!.root)).toContain('Clearing...');
+      expect(startClient).not.toHaveBeenCalled();
 
-    expect(startClient).not.toHaveBeenCalled();
-    expect(clearAllCacheAndReload).toHaveBeenCalledOnce();
-    expect(vi.mocked(clearAllCacheAndReload).mock.calls[0]?.[0]).toBeUndefined();
-  });
+      await act(async () => opening.resolve(mx));
+      expect(createSyncEngine).not.toHaveBeenCalled();
+      expect(subscribe).not.toHaveBeenCalled();
+      expect(startClient).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(initClient).toHaveBeenCalledOnce();
+
+      if (screen === 'splash') {
+        await act(async () => cleanup.resolve());
+        expect(initClient).toHaveBeenCalledOnce();
+        expect(menuButton().props.disabled).toBe(true);
+        return;
+      }
+      await act(async () => cleanup.reject(new Error('Cleanup failed')));
+      expect(initClient).toHaveBeenCalledTimes(2);
+      expect(startClient).toHaveBeenCalledExactlyOnceWith(
+        reopened,
+        expect.any(Function),
+        expect.any(Function)
+      );
+      expect(menuButton().props.disabled).toBe(false);
+    }
+  );
+
+  it.each(['opening', 'open'])(
+    'keeps a viable %s client when cache preflight refuses',
+    async (stage) => {
+      const preflight = deferred<void>();
+      const opening = deferred<ReturnType<typeof createClient>>();
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const stop = vi.spyOn(mx, 'stopClient');
+      vi.mocked(initClient).mockReturnValueOnce(opening.promise);
+      const acceptedWith = holdCacheCleanup(Promise.resolve(), preflight.promise);
+      if (stage === 'open') opening.resolve(mx);
+      await mount();
+      await activateMenu();
+      await act(async () => menuItem('Clear Cache and Reload').props.onClick());
+      expect(menuButton().props.disabled).toBe(true);
+      await act(async () => preflight.reject(new Error('Meeting capture in progress')));
+      await act(async () => opening.resolve(mx));
+      expect(acceptedWith).not.toHaveBeenCalled();
+      expect(initClient).toHaveBeenCalledOnce();
+      expect(startClient).toHaveBeenCalledExactlyOnceWith(
+        mx,
+        expect.any(Function),
+        expect.any(Function)
+      );
+      expect(stop).not.toHaveBeenCalled();
+      expect(menuButton().props.disabled).toBe(false);
+    }
+  );
 
   it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {
     const showPage = hidePage();
@@ -399,36 +506,49 @@ describe('ClientRoot when an account cannot start', () => {
     expect(detail).toBe('IndexedDB open failed');
   });
 
-  it('keeps SpecVersions mounted when initClient fails while cancel is in flight', async () => {
-    let rejectInit: ((error: Error) => void) | undefined;
-    vi.mocked(initClient).mockReturnValue(
-      new Promise((_resolve, reject) => {
-        rejectInit = reject;
-      })
-    );
+  it.each(['remove', 'cancel'])(
+    'does not mount a client while %s is in flight and opens once on rejection',
+    async (action) => {
+      const opening = deferred<ReturnType<typeof createClient>>();
+      const cleanup = deferred<void>();
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const stop = vi.spyOn(mx, 'stopClient');
+      vi.mocked(initClient)
+        .mockReturnValueOnce(opening.promise)
+        .mockRejectedValueOnce(new DeviceIdentityVerificationError(SESSION.userId));
+      if (action === 'cancel') {
+        vi.mocked(specVersions).mockReturnValue(new Promise(() => undefined));
+        vi.mocked(cancelConnectingSession).mockReturnValueOnce(cleanup.promise);
+      } else {
+        vi.mocked(removeSessionAndReload).mockReturnValueOnce(cleanup.promise);
+      }
+      await mount();
 
-    await mount();
+      if (action === 'cancel') {
+        await clickButton('Cancel and return to sign in');
+        await clickButton('Cancel and return to sign in');
+        expect(actionsDisabled()).toEqual([true]);
+        expect(cancelConnectingSession).toHaveBeenCalledExactlyOnceWith(
+          SESSION,
+          '/login/https%3A%2F%2Fexample.org',
+          undefined
+        );
+      } else {
+        await activateMenu();
+        await act(async () => menuItem('Remove Account').props.onClick());
+        expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, undefined);
+      }
 
-    if (!renderer) throw new Error('not rendered');
-    const mounted = renderer;
-    act(() => {
-      mounted.root.findByType(SpecVersions).props.onCancellingChange?.(true);
-    });
-
-    await act(async () => {
-      rejectInit?.(new DeviceIdentityVerificationError(SESSION.userId));
-    });
-
-    expect(mounted.root.findAllByType(SpecVersions)).toHaveLength(1);
-    expect(mounted.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
-    expect(mounted.root.findAllByType('button').map(textOf)).not.toContain('Retry');
-
-    act(() => {
-      mounted.root.findByType(SpecVersions).props.onCancellingChange?.(false);
-    });
-
-    expect(mounted.root.findAllByType(SpecVersions)).toHaveLength(0);
-    expect(mounted.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
-    expect(mounted.root.findAllByType('button').map(textOf)).toContain('Retry');
-  });
+      await act(async () => opening.resolve(mx));
+      expect(createSyncEngine).not.toHaveBeenCalled();
+      expect(startClient).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(initClient).toHaveBeenCalledOnce();
+      expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+      await act(async () => cleanup.reject(new Error('Cleanup failed')));
+      expect(initClient).toHaveBeenCalledTimes(2);
+      expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
+      expect(renderer!.root.findAllByType('button').map(textOf)).toContain('Retry');
+    }
+  );
 });
