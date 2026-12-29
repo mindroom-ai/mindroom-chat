@@ -7,7 +7,11 @@ import WebKit
 
 final class MindRoomDiagnosticsRecorder {
     typealias WebKitLogEntry = (date: Date, subsystem: String, category: String, message: String)
-    typealias WebContentExit = (date: Date, pid: Int?)
+    struct WebContentExit {
+        let date: Date
+        let pid: Int?
+        var overlapped = false
+    }
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
 
@@ -124,20 +128,21 @@ final class MindRoomDiagnosticsRecorder {
     }
 
     private func enrichTerminationReason(sequence: Int, since: Date, terminatedAt: Date, generation: Int) {
+        let capture = Result { try webKitLogReader(since) }
+        // A newer callback during capture makes late-only exit evidence ambiguous.
+        let overlapped = terminationGeneration.withLock { $0 != generation }
         let details: MindRoomDiagnosticState
         let pid: Int?
-        do {
-            let entries = try webKitLogReader(since)
-            // A newer callback during capture makes late-only exit evidence ambiguous.
-            let allowLateExitFallback = terminationGeneration.withLock { $0 == generation }
+        switch capture {
+        case .success(let entries):
             (details, pid) = Self.parseTerminationDetails(
-                entries, terminatedAt: terminatedAt, after: previousWebContentExit, allowLateExitFallback: allowLateExitFallback
+                entries, terminatedAt: terminatedAt, after: previousWebContentExit, allowLateExitFallback: !overlapped
             )
-        } catch {
+        case .failure:
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
             pid = nil
         }
-        previousWebContentExit = (terminatedAt, pid)
+        previousWebContentExit = WebContentExit(date: terminatedAt, pid: pid, overlapped: overlapped)
         store.update(sequence: sequence) { data in
             data.osLogStatus = details.osLogStatus
             data.webkitTerminationReason = details.webkitTerminationReason
@@ -297,11 +302,15 @@ final class MindRoomDiagnosticsRecorder {
         }
         details.webkitTerminationReason = webKitExit?.reason
         // Do not borrow another eligible WebKit marker's PID via ExtensionKit.
-        let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
-            .filter {
-                $0.date <= identityCutoff && (firstWebKitExitByPID[$0.pid] ?? .distantFuture) > identityCutoff
-            }
+        let extensionCandidates = extensionExits.lazy.filter {
+            (firstWebKitExitByPID[$0.pid] ?? .distantFuture) > identityCutoff
+        }
+        let closestExtensionPID = extensionCandidates.filter { $0.date <= identityCutoff }
             .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
+        // If the previous overlapping callback left no PID, proximity cannot resolve competing exits.
+        let ambiguousExtensionExit = prior?.overlapped == true && prior?.pid == nil &&
+            Set(extensionCandidates.map(\.pid)).count > 1
+        let terminatedPID = webKitExit?.pid ?? (ambiguousExtensionExit ? nil : closestExtensionPID)
 
         // Dispatch can refine the reason without moving the process exit boundary forward.
         let processExitDate = terminatedPID.flatMap { firstWebKitExitByPID[$0] }
@@ -338,7 +347,7 @@ final class MindRoomDiagnosticsRecorder {
         // Only a resolved PID gets the full lookback and a trend. Legacy fallback is fresh and non-vetoed.
         let evidence: MindRoomWebKitMemory.Evidence = terminatedPID.map { .attributed(pid: $0) }
             ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys)
-                .union(extensionExits.lazy.filter { $0.date > identityCutoff }.map(\.pid)))
+                .union(extensionExits.lazy.filter { ambiguousExtensionExit || $0.date > identityCutoff }.map(\.pid)))
         let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, evidence: evidence)
         details.webContentMemory = memory.history
         if let summary = memory.summary {

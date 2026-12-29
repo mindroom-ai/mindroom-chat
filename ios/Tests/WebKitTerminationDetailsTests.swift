@@ -245,7 +245,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testUncorrelatedMemoryUsesOnlyFreshNonVetoedReadings() {
-        let prior: MindRoomDiagnosticsRecorder.WebContentExit = (terminatedAt.addingTimeInterval(-4), 123)
+        let prior = MindRoomDiagnosticsRecorder.WebContentExit(date: terminatedAt.addingTimeInterval(-4), pid: 123)
         let logs = [
             log("WebContent[789] phys_footprint_mb: 16", at: -4, category: "PerformanceLogging"),
             log("[PID=456] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash", at: -2),
@@ -284,7 +284,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ))
 
         let second = MindRoomDiagnosticsRecorder.parseTerminationDetails(
-            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: (terminatedAt, first.pid)
+            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: .init(date: terminatedAt, pid: first.pid)
         )
         XCTAssertEqual(second.pid, 456)
         XCTAssertEqual(second.details, MindRoomDiagnosticState(
@@ -302,6 +302,9 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     func testOverlappingCallbacksDoNotClaimLaterOnlyWebContentExits() async {
         let secondMarker = log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2)
         let replacementExit = extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        let laterReplacementExit = extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.9)
+        let repeatedReplacementExit = extensionExit(456, "domain:runningboard(15) code:0", at: 1.6)
+        let firstExtensionExit = extensionExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8)
         let firstMarker = log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.01)
         let firstExit = runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8)
         let samples = [
@@ -309,15 +312,18 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             log("WebContent[456] phys_footprint_mb: 48", at: -0.25, category: "PerformanceLogging"),
             log("WebContent[456] phys_footprint_mb: 64", at: 1, category: "PerformanceLogging")
         ]
-        let cases: [(String, [MindRoomDiagnosticsRecorder.WebKitLogEntry], MindRoomWebKitTerminationReason?, Bool)] = [
-            ("later WebKit marker", [secondMarker], .exceededMemoryLimit, false),
-            ("later ExtensionKit only", [], nil, false),
-            ("earlier WebKit marker", [firstMarker, firstExit, secondMarker], .exceededMemoryLimit, true)
+        let cases: [(label: String, exits: [MindRoomDiagnosticsRecorder.WebKitLogEntry],
+                     secondReason: MindRoomWebKitTerminationReason?, firstIdentified: Bool, ambiguous: Bool)] = [
+            ("later WebKit marker", [secondMarker, replacementExit], .exceededMemoryLimit, false, false),
+            ("later ExtensionKit only", [replacementExit], nil, false, false),
+            ("repeated ExtensionKit PID", [repeatedReplacementExit, laterReplacementExit], nil, false, false),
+            ("two later ExtensionKit PIDs", [firstExtensionExit, laterReplacementExit], nil, false, true),
+            ("earlier WebKit marker", [firstMarker, firstExit, secondMarker, replacementExit], .exceededMemoryLimit, true, false)
         ]
         let webView = WKWebView(frame: .zero)
-        for (label, markers, secondReason, hasFirstPID) in cases {
+        for (label, exits, secondReason, firstIdentified, ambiguous) in cases {
             let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
-            let entries = samples + markers + [replacementExit]
+            let entries = samples + exits
             let readerEntered = DispatchSemaphore(value: 0)
             let releaseReader = DispatchSemaphore(value: 0)
             var scans = 0 // Only accessed on the serial OSLog queue.
@@ -346,17 +352,17 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 XCTAssertEqual(snapshot.events.map { $0.data?.terminationReason }, ["crash", "memory"], label)
                 XCTAssertEqual(snapshot.events.map { $0.data?.osLogStatus }, [.available, .available], label)
                 let first = snapshot.events.first?.data
-                XCTAssertEqual(first?.webkitTerminationReason, hasFirstPID ? .crash : nil, label)
-                XCTAssertEqual(first?.webContentExitDomain, hasFirstPID ? "signal" : nil, label)
-                XCTAssertEqual(first?.webContentExitCode, hasFirstPID ? 11 : nil, label)
-                XCTAssertEqual(first?.webContentFootprintMb, 42, label)
-                XCTAssertEqual(first?.webContentMemory?.readings.map(\.footprint), hasFirstPID ? [42] : nil, label)
+                XCTAssertEqual(first?.webkitTerminationReason, firstIdentified ? .crash : nil, label)
+                XCTAssertEqual(first?.webContentExitDomain, firstIdentified ? "signal" : nil, label)
+                XCTAssertEqual(first?.webContentExitCode, firstIdentified ? 11 : nil, label)
+                XCTAssertEqual(first?.webContentFootprintMb, ambiguous ? nil : 42, label)
+                XCTAssertEqual(first?.webContentMemory?.readings.map(\.footprint), firstIdentified ? [42] : nil, label)
                 let second = snapshot.events.last?.data
                 XCTAssertEqual(second?.webkitTerminationReason, secondReason, label)
-                XCTAssertEqual(second?.webContentExitDomain, "jetsam", label)
-                XCTAssertEqual(second?.webContentExitCode, 7, label)
-                XCTAssertEqual(second?.webContentFootprintMb, 64, label)
-                XCTAssertEqual(second?.webContentMemory, .init(readings: [
+                XCTAssertEqual(second?.webContentExitDomain, ambiguous ? nil : "jetsam", label)
+                XCTAssertEqual(second?.webContentExitCode, ambiguous ? nil : 7, label)
+                XCTAssertEqual(second?.webContentFootprintMb, ambiguous ? nil : 64, label)
+                XCTAssertEqual(second?.webContentMemory, ambiguous ? nil : .init(readings: [
                     .init(ageMs: 1_500, source: .performance, metrics: ["phys_footprint_mb": 48]),
                     .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
                 ], omittedCount: 0), label)
