@@ -155,6 +155,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   forkTargetRoom?: Room;
   editor: Editor;
   threadId?: string;
+  ownThreadEvents?: readonly MatrixEvent[];
   onOpenThread?: (threadId: string) => void;
   showThreadRepliesInRoom: boolean;
   onStartEdit?: () => void;
@@ -462,6 +463,7 @@ export const useTimelineMessageFeature = ({
   forkTargetRoom,
   editor,
   threadId,
+  ownThreadEvents,
   onOpenThread,
   showThreadRepliesInRoom,
   onStartEdit,
@@ -476,7 +478,10 @@ export const useTimelineMessageFeature = ({
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(room);
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(
+    room,
+    ownThreadEvents
+  );
   const onEditId = useCallback(
     (eventId: string) => {
       onStartEdit?.();

@@ -97,7 +97,7 @@ const room = new Room(
 );
 
 function EditRows({ events, hidden }: { events: MatrixEvent[]; hidden?: boolean }) {
-  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(room);
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(room, events);
   const active = events.find((event) => event.getId() === editingEventId);
   return (
     <>
@@ -267,21 +267,22 @@ it('restores the draft on editor remount and retries with unchanged source conte
   expect(state.sendMessage.mock.calls[1]).toEqual(state.sendMessage.mock.calls[0]);
 });
 
+const redact = (event: MatrixEvent, id: string) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: room.roomId,
+    type: EventType.RoomRedaction,
+    sender: userId,
+    redacts: event.getId()!,
+    content: {},
+  });
+
 it('keeps a virtualized edit through a failed deletion, but ends it on a confirmed redaction', async () => {
   const reply = makeEvent('Before edit', undefined, '$reply');
   const other = makeEvent('Other reply', undefined, '$other');
   const unrelated = makeEvent('Unrelated message', undefined, '$unrelated');
   room.addKnownEvent(reply);
   room.addKnownEvent(unrelated);
-  const redact = (event: MatrixEvent, id: string) =>
-    new MatrixEvent({
-      event_id: id,
-      room_id: room.roomId,
-      type: EventType.RoomRedaction,
-      sender: userId,
-      redacts: event.getId()!,
-      content: {},
-    });
   const { rerender } = render(<EditRows events={[reply, other]} />);
   try {
     openEdit(reply);
@@ -308,6 +309,36 @@ it('keeps a virtualized edit through a failed deletion, but ends it on a confirm
   } finally {
     room.forgetKnownEvent('$reply');
     room.forgetKnownEvent('$unrelated');
+  }
+});
+
+it('ends a virtualized edit when sync confirms the deletion of its indexed copy', async () => {
+  const reply = makeEvent('Before edit', undefined, '$echoed-reply');
+  const indexedReply = new MatrixEvent({ ...reply.event });
+  const { rerender } = render(<EditRows events={[reply]} />);
+  openEdit(reply);
+  rerender(<EditRows events={[reply]} hidden />);
+  await act(async () => room.addLiveEvents([indexedReply], { addToState: false }));
+  expect(room.findEventById('$echoed-reply')).toBe(indexedReply);
+  try {
+    const pending = redact(reply, '~echoed-delete');
+    pending.setStatus(EventStatus.SENDING);
+    act(() => room.addPendingEvent(pending, 'echoed-delete'));
+    act(() => room.updatePendingEvent(pending, EventStatus.SENT, '$echoed-delete'));
+    expect(indexedReply.localRedactionEvent()).toBe(pending);
+    expect(screen.getByText('$echoed-reply', { selector: 'output' })).toBeTruthy();
+
+    const echo = redact(reply, '$echoed-delete');
+    echo.setUnsigned({ transaction_id: 'echoed-delete' });
+    await act(async () => room.addLiveEvents([echo], { addToState: false }));
+    expect(pending.status).toBeNull();
+    expect(indexedReply.isRedacted()).toBe(true);
+    expect(indexedReply.localRedactionEvent()).toBeNull();
+    expect(reply.isRedacted()).toBe(false);
+    expect(screen.queryByText('$echoed-reply', { selector: 'output' })).toBeNull();
+  } finally {
+    room.removeEvent('$echoed-reply');
+    room.removeEvent('$echoed-delete');
   }
 });
 
