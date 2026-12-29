@@ -68,9 +68,16 @@ const ownImage = (pack: PackContent, shortcode: string): PackImage | undefined =
 type SavedPack = { id: string | undefined; content: PackContent };
 type AppliedPack = { base: SavedPack; content: PackContent; roomWrites: readonly string[] };
 
-const resolvePack = (event: MatrixEvent | undefined, applied: AppliedPack | undefined) => {
+const resolvePack = (
+  event: MatrixEvent | undefined,
+  applied: AppliedPack | undefined,
+  personal: boolean
+) => {
   const saved = { id: event?.getId(), content: event?.getContent<PackContent>() ?? EMPTY_PACK };
-  if (
+  if (personal) {
+    // The SDK waits for a same-type event, not necessarily the echo of our write.
+    if (applied && arePlainValuesEqual(saved.content, applied.content)) applied = undefined;
+  } else if (
     applied &&
     (saved.id !== applied.base.id ||
       (saved.content !== applied.base.content &&
@@ -186,12 +193,13 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     const event = address
       ? latestRoom && getStateEvent(latestRoom, StateEvent.PoniesRoomEmotes, address.stateKey)
       : getAccountData(client, AccountDataEvent.PoniesUserEmotes);
-    return resolvePack(event ?? undefined, appliedRef.current);
+    return resolvePack(event ?? undefined, appliedRef.current, !address);
   };
   const snapshot = readLatest();
   // Stop tracking acknowledged writes, and do not revive them after unrelated state wins.
   if (snapshot.applied !== applied) setApplied(snapshot.applied);
   const base = snapshot.content;
+  const awaitingPersonalEcho = !address && !!snapshot.applied;
   const conflicts = (latest: PackContent) => {
     if (draft && !arePlainValuesEqual(draft.base, latest)) return true;
     const images = (draft?.content ?? latest).images;
@@ -202,7 +210,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     }
     return false;
   };
-  const stale = conflicts(base);
+  const stale = awaitingPersonalEcho || conflicts(base);
   const current = draft?.content ?? base;
   const openForms = { image: imageForm, meta: metaForm };
   const editorStale = formConflict(openForms, current);
@@ -269,7 +277,8 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
 
   const reset = () => {
     if (isSaving()) return;
-    abandonAvatar();
+    if (active.current) release(active.current);
+    if (!address) setApplied(undefined);
     setPending({});
     setRemoved(new Map());
   };
@@ -291,12 +300,12 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     Object.prototype.hasOwnProperty.call(current.images ?? {}, shortcode);
 
   const handleUpload = () =>
-    runExclusive('images', async () => {
+    runExclusive('images', async (isCurrent) => {
       setError(undefined);
       try {
         const start = readLatest().content;
         const files = await selectFile('image/*', true);
-        if (files.length === 0 || !alive()) return;
+        if (files.length === 0 || !isCurrent()) return;
         const uploaded = await Promise.all(
           files.map(async (file) => {
             const { content_uri: mxc } = await client.uploadContent(file, {
@@ -306,7 +315,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
             return readImagePackUpload({ file, mxc, status: UploadStatus.Success });
           })
         );
-        if (!alive()) return;
+        if (!isCurrent()) return;
         const entries = uploaded.flatMap((image) => {
           if (!image) return [];
           const { shortcode, ...content } = image;
@@ -318,7 +327,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
           address && !isDeletedPack(start) && isDeletedPack(latest) ? start : undefined;
         edit((pack) => addPackImages(pack, entries), latest, beforeDeletion);
       } catch {
-        if (alive()) setError(t('sharedUi.imagePackContent.uploadFailed'));
+        if (isCurrent()) setError(t('sharedUi.imagePackContent.uploadFailed'));
       }
     });
 
@@ -328,6 +337,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
       try {
         const latest = readLatest();
         if (
+          (!address && latest.applied) ||
           conflicts(latest.content) ||
           formConflict(openForms, draft?.content ?? latest.content)
         ) {
@@ -390,7 +400,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
             gap="500"
             style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
           >
-            {(changed || editorStale) && (
+            {(changed || awaitingPersonalEcho || editorStale) && (
               <div style={PENDING_BAR_STYLE}>
                 <Box alignItems="Center" gap="200" wrap="Wrap">
                   <Box grow="Yes">

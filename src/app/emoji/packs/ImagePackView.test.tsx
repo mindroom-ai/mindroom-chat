@@ -340,6 +340,55 @@ it('accepts a personal echo before the setter resolves and yields to later sync'
   expectWrite({ ...remote, images: { cat: { ...cat, body: 'Second label' } } });
 });
 
+it.each(['echo', 'Reset'])(
+  'guards a personal write after a mismatching sync until %s',
+  async (recovery) => {
+    const { set, sync, expectWrite } = openPack('personal', added);
+    const pending = deferred<Record<string, never>>();
+    set.mockReturnValueOnce(pending.promise);
+    const submitted = {
+      ...added,
+      images: { ...added.images, cat: { ...cat, body: 'First label' } },
+    };
+    editBody('First label');
+    await apply();
+    expectWrite(submitted);
+    // The SDK setter can resolve after another device's queued event, not our own echo.
+    const remote = { ...added, pack: { display_name: 'Remote pack' } };
+    act(() => sync(remote));
+    await act(async () => pending.finish({}));
+    expect(screen.getByText('First label')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Reset');
+    editBody('Dog label', 'dog');
+    await apply();
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('First label')).toBeTruthy();
+    expect(screen.getByText('Dog label')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Reset');
+
+    let baseForRetry = submitted;
+    if (recovery === 'Reset') {
+      click('Reset');
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Remote pack')).toBeTruthy();
+      expect(screen.queryByText('First label')).toBeNull();
+      expect(screen.queryByText('Dog label')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+      baseForRetry = remote;
+      editBody('Dog label', 'dog');
+    } else {
+      act(() => sync(submitted));
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+    await apply();
+    expect(set).toHaveBeenCalledTimes(2);
+    expectWrite({
+      ...baseForRetry,
+      images: { ...baseForRetry.images, dog: { ...dog, body: 'Dog label' } },
+    });
+  }
+);
+
 it.each([
   ['room', false],
   ['personal', false],
@@ -587,10 +636,41 @@ it('serializes an avatar upload without closing the metadata editor', async () =
   });
 });
 
+it.each([
+  ['personal', 'picker'],
+  ['room', 'picker'],
+  ['personal', 'media'],
+  ['room', 'media'],
+  ['room', 'media error'],
+])('does not restage a %s image after Reset during %s', async (kind, stage) => {
+  const { client, write, expectWrite } = openPack(kind, base);
+  const picker = deferred<File[]>();
+  vi.spyOn(dom, 'selectFile').mockReturnValueOnce(picker.promise);
+  const media = mockMedia(client);
+  editBody('Discarded label');
+  await act(async () => click('Select'));
+  if (stage !== 'picker') await act(async () => picker.finish([birdFile()]));
+  click('Reset');
+  expect(screen.getByText('Original label')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Select' }).matches(':disabled')).toBe(false);
+  if (stage === 'picker') await act(async () => picker.finish([birdFile()]));
+  else if (stage === 'media error')
+    await act(async () => media.fail(new Error('discarded upload')));
+  else await act(async () => media.finish({ content_uri: bird.url }));
+  expect(client.uploadContent).toHaveBeenCalledTimes(stage === 'picker' ? 0 : 1);
+  expect(screen.queryByText(':bird:')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  editBody('Kept label');
+  await apply();
+  expect(write).toHaveBeenCalledTimes(1);
+  expectWrite({ ...base, images: { cat: { ...cat, body: 'Kept label' } } });
+});
+
 it.each(['Cancel', 'Reset'])(
   'releases an abandoned avatar on %s without unlocking newer Apply',
   async (action) => {
-    const { client, set, expectWrite } = openPack('personal', base);
+    const { client, set, sync, expectWrite } = openPack('personal', base);
     const pending = deferred<Record<string, never>>();
     set.mockReturnValueOnce(pending.promise);
     const select = vi.spyOn(dom, 'selectFile').mockResolvedValueOnce(birdFile());
@@ -616,8 +696,10 @@ it.each(['Cancel', 'Reset'])(
     expect(set).toHaveBeenCalledTimes(1);
     expect(select).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
+    const submitted = { ...base, images: { cat: { ...cat, body: 'Draft label' } } };
+    act(() => sync(submitted));
     await act(async () => pending.finish({}));
-    expectWrite({ ...base, images: { cat: { ...cat, body: 'Draft label' } } });
+    expectWrite(submitted);
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
   }
 );
