@@ -2,7 +2,6 @@ import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from '
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { APP_BUILD_VERSION } from '../config/appVersion';
-import { appUrl } from '../lib/basePath';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { isTextEditor } from '../lib/textEditor';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
@@ -1046,14 +1045,17 @@ const getGlobalErrorCallSites = (error: unknown): DeepTraceData => {
     const name = error.name.slice(0, MAX_GLOBAL_ERROR_STACK_CHARS);
     const message = error.message.slice(0, MAX_GLOBAL_ERROR_STACK_CHARS);
     const header = `${name}${name && message ? ': ' : ''}${message}\n`;
-    const hasHeader = prefix.startsWith(header.slice(0, prefix.length));
-    const frames = prefix.slice(hasHeader ? header.length : 0).split('\n');
+    const v8 = prefix.startsWith(header.slice(0, prefix.length));
+    const frames = prefix.slice(v8 ? header.length : 0).split('\n');
     if (stack.length > prefix.length) frames.pop();
-    const v8 = hasHeader || frames.some((frame) => /^\s*at\s+/.test(frame));
+    // A V8 header cached before the name or message changed cannot be told from its frames.
+    // Only JavaScriptCore stacks lack one: each line there is "name@location", natives included.
+    if (!v8 && !frames.every((frame) => !frame || /^[^@:]*@/.test(frame))) return data;
     const { protocol, host } = window.location;
     if (protocol !== 'https:' && protocol !== 'http:' && protocol !== 'capacitor:') return data;
+    // Chunks load from the build's asset base, which can differ from the runtime router base.
     // Matching the URL prefix compares protocol and host even on a Capacitor opaque origin.
-    const assets = new URL(`${protocol}//${host}${appUrl('assets/')}`).href;
+    const assets = new URL(`${protocol}//${host}${import.meta.env.BASE_URL}assets/`).href;
     let index = 0;
     for (const frame of frames) {
       if (frame.length > 2048 || (v8 && !/^\s*at\s+/.test(frame))) continue;
