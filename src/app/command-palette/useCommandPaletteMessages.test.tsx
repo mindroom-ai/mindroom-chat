@@ -822,12 +822,16 @@ it('selects a verified cold edit after it collapses into an earlier title result
   expect(result.current.items[0]?.id).toBe(recallTargetKey('title', ROOM, '$root'));
 });
 
-it.each(['removed', 'retitled'] as const)(
-  'opens a visible root’s matching title until it is %s',
-  async (change) => {
-    const rootId = `$root-title-${change}`;
+it.each([
+  ['removed', false],
+  ['retitled', false],
+  ['retitled', true],
+] as const)(
+  'opens a visible root’s matching title until it is %s (direct hit: %s)',
+  async (change, direct) => {
+    const rootId = `$root-title-${change}-${direct}`;
     const title = hitOf(
-      `$current-title-${change}`,
+      `$current-title-${change}-${direct}`,
       'Blue spark approved',
       titleContent('Blue spark approved', rootId)
     );
@@ -839,20 +843,25 @@ it.each(['removed', 'retitled'] as const)(
         'm.relations': { 'm.thread': { 'io.mindroom.title': title.result } },
       }
     );
-    const { result } = await searchHits(responseOf(root), undefined, '"blue spark"');
+    const { result } = await searchHits(
+      responseOf(...(direct ? [title, root] : [root])),
+      undefined,
+      '"blue spark"'
+    );
     await waitFor(() => expect(result.current.status).toBe('done'));
     const id = recallTargetKey('title', ROOM, rootId);
     expect(result.current.items.map((row) => row.id)).toEqual([
+      ...(direct ? [id] : []),
       recallTargetKey('message', ROOM, rootId),
     ]);
-    const current = result.current.titles?.get(id) as
-      { replacement?: { openRecall: () => Promise<boolean> } } | undefined;
+    const current = result.current.titles?.get(id);
     expect(current).toMatchObject({
-      replacement: { id, summaryText: 'Blue spark approved', openRecall: expect.any(Function) },
+      summaryText: 'Blue spark approved',
+      openTitle: expect.any(Function),
     });
     openResult.mockImplementation((_roomId, _target, options) => options.authorize());
     try {
-      const open = current!.replacement!.openRecall;
+      const open = current!.openTitle!;
       expect(await open()).toBe(true);
       expect(openResult).toHaveBeenCalledWith(
         ROOM,
@@ -874,6 +883,24 @@ it.each(['removed', 'retitled'] as const)(
     }
   }
 );
+
+it('passes a root’s current title and direction controls to lexical projection', async () => {
+  const title = titleHit('$direction-title', 'Blue \u200f spark approved');
+  const root = hitOf(
+    '$root',
+    'Blue spark launch checklist',
+    {},
+    {
+      'm.relations': { 'm.thread': { 'io.mindroom.title': title.result } },
+    }
+  );
+  const { result } = await searchHits(responseOf(root), undefined, '"blue spark"');
+  await waitFor(() => expect(result.current.status).toBe('done'));
+  expect(result.current.titles?.get(recallTargetKey('title', ROOM, '$root'))).toMatchObject({
+    summaryText: 'Blue \u200f spark approved',
+    openTitle: expect.any(Function),
+  });
+});
 
 it('isolates legacy grouped search pages and keeps prefix invalidation working', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

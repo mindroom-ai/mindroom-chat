@@ -1,5 +1,5 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
-import { recallTextTier, type RecallQuery } from '../search/recallIndex';
+import type { RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -46,12 +46,7 @@ import {
 import { useOpenSearchResult, useSearchSelection } from '../search/useOpenSearchResult';
 import { useSearchOriginalQueries } from '../search/useSearchOriginalQueries';
 import { useOpenDestination } from '../navigation/destinationContext';
-import { revealDirectionControls } from '../ui/directional';
-import type {
-  CommandPaletteMessageItem,
-  CommandPaletteThreadItem,
-  Executable,
-} from './commandPaletteTypes';
+import type { CommandPaletteMessageItem } from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
 
 /** How long typing has to pause before the server is asked. */
@@ -63,7 +58,7 @@ const SNIPPET_CHARS = 120;
 const PLAIN_SOURCE_CHARS = 2000;
 const PLAIN_TEXT_TYPES: readonly unknown[] = [MsgType.Text, MsgType.Notice, MsgType.Emote];
 
-type ServerTitle = ThreadSummaryInfo & { replacement?: Executable<CommandPaletteThreadItem> };
+type ServerTitle = ThreadSummaryInfo & { openTitle?: () => Promise<boolean> };
 const EMPTY_TITLES = new Map<string, ServerTitle>();
 
 const getRootPreview = (room: Room | null | undefined, rootId: string, fallback?: string) => {
@@ -307,56 +302,33 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       if (!room || !rootId || (!threadTitle && rootId !== mainEventId)) continue;
       const roomId = event.room_id;
       const id = recallTargetKey('title', roomId, rootId);
-      if (titles.get(id)?.replacement) continue;
+      if (titles.has(id)) continue;
       const title = getSummary(roomId, rootId);
       if (!title?.summaryText) continue;
-      const summaryText = revealDirectionControls(title.summaryText);
-      const tier = !threadTitle && !candidates.has(id) && recallTextTier(query, summaryText, true);
-      if (!tier) {
-        titles.set(id, title);
-        continue;
-      }
-      // Only the palette's lexical merge may use this action, not the ordinary message list.
       titles.set(id, {
         ...title,
-        replacement: {
-          id,
-          kind: 'thread',
-          roomId,
-          threadId: rootId,
-          roomName: room.name,
-          summaryText,
-          recallRank: {
-            key: id,
-            ts: title.eventTs ?? event.origin_server_ts,
-            tier,
-            start: 0,
-            score: 0,
-          },
-          openRecall: () =>
-            open(
-              roomId,
-              { mainEventId: title.eventId ?? rootId, threadRootId: rootId, threadTitle: true },
-              {
-                authorize: () => {
-                  if (
-                    !recallRoomVisible(client, room) ||
-                    client.isUserIgnored(event.sender) ||
-                    !hit.authorize(title)
-                  )
-                    return false;
-                  const current = project().getSummary(roomId, rootId);
-                  return (
-                    !!current &&
-                    current.summaryText === title.summaryText &&
-                    current.eventId === title.eventId &&
-                    current.replacingEventId === title.replacingEventId &&
-                    current.eventTs === title.eventTs
-                  );
-                },
-              }
-            ),
-        },
+        openTitle: () =>
+          open(
+            roomId,
+            { mainEventId: title.eventId ?? rootId, threadRootId: rootId, threadTitle: true },
+            {
+              authorize: () => {
+                if (
+                  !recallRoomVisible(client, room) ||
+                  client.isUserIgnored(event.sender) ||
+                  !hit.authorize(title)
+                )
+                  return false;
+                const current = project().getSummary(roomId, rootId);
+                return (
+                  current?.summaryText === title.summaryText &&
+                  current?.eventId === title.eventId &&
+                  current?.replacingEventId === title.replacingEventId &&
+                  current?.eventTs === title.eventTs
+                );
+              },
+            }
+          ),
       });
     }
     return { items: [...candidates.values()], titles: titles.size ? titles : EMPTY_TITLES };

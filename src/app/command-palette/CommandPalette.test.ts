@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecallIndex, type RecallQuery } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';
@@ -2245,12 +2246,12 @@ const historyTitle = (n: number, summaryText: string) => {
 };
 
 const paletteHistory = (
-  titles: ReturnType<typeof historyTitle>[],
+  titles: (ReturnType<typeof historyTitle> & { titleInfo?: ThreadSummaryInfo })[],
   replies: ReturnType<typeof downloadedHit>[] = [],
   meaning: (ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>)[] = []
 ) => {
   const index = new RecallIndex();
-  type Hit = ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>;
+  type Hit = (typeof titles)[number] | ReturnType<typeof downloadedHit>;
   const rows = new Map<string, Hit>();
   let ts = 0;
   const add = (hits: Hit[]) => {
@@ -2625,38 +2626,87 @@ it('keeps an equally current verified title when only the ordinary root matched 
   expect(title.openRecall).toHaveBeenCalledOnce();
 });
 
-it.each([true, false])(
+it.each([
+  ['Blue spark approved', 'Blue spark approved'],
+  ['Blue \u200f spark approved', 'Blue <U+200F> spark approved'],
+  ['New budget', undefined],
+] as const)(
   'replaces a stale lexical title only with an eligible executable revision (%s)',
-  async (matches) => {
+  async (summaryText, displayed) => {
     const title = historyTitle(1, 'Blue spark draft');
     const titleInfo = { eventId: '$older', eventTs: 2, summaryText: title.summaryText };
     const props = {
       initialTab: 'messages' as const,
-      useRecall: () => ({ items: [{ ...title, titleInfo }] }),
+      useRecall: paletteHistory([{ ...title, titleInfo }]),
     };
     const view = renderPalette(props);
     await type(view, '"blue spark"');
     expect(optionIds(view)).toContain(title.id);
-    const summaryText = matches ? 'Blue spark approved' : 'New budget';
-    const newer = { eventId: '$newer', eventTs: 3, summaryText };
-    const openRecall = vi.fn(async () => true);
-    const replacement = { ...title, summaryText, titleInfo: newer, openRecall };
+    const openTitle = vi.fn(async () => true);
+    const newer = { eventId: '$newer', eventTs: 3, summaryText, openTitle };
     setMessages({
       status: 'done',
       items: [{ ...messageHit(1), snippet: 'Blue spark release checklist' }],
-      titles: new Map([[title.id, { ...newer, ...(matches && { replacement }) }]]),
+      titles: new Map([[title.id, newer]]),
     });
     await act(async () => view.update(paletteElement(props)));
-    if (matches) {
+    if (displayed) {
       expect(optionIds(view)).toContain(title.id);
       expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
-        summaryText
+        displayed
       );
       await chooseHistoryRow(view, title.id, 'arrow');
       await press(view, 'Enter');
-      expect(openRecall).toHaveBeenCalledOnce();
-    } else expect(optionIds(view)).not.toContain(title.id);
+      expect(openTitle).toHaveBeenCalledOnce();
+    } else {
+      expect(optionIds(view)).not.toContain(title.id);
+      expect(openTitle).not.toHaveBeenCalled();
+    }
     expect(title.openRecall).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  ['threads', 'Photo lighting notes', 'Photo lighting checklist', 'arrow', false],
+  ['threads', 'Photo lighting notes', 'Pho lighting checklist', 'hover', false],
+  ['messages', 'Pho lighting notes', 'Photo lighting checklist', 'arrow', false],
+  ['threads', 'Photo lighting notes', 'Photo lighting checklist', 'hover', true],
+] as const)(
+  'keeps a selected title in %s when %s becomes %s by %s (direct hit: %s)',
+  async (section, before, after, method, direct) => {
+    const title = historyTitle(1, before);
+    const titleInfo = { eventId: '$old-photo-title', eventTs: 2, summaryText: before };
+    const props = { useRecall: paletteHistory([{ ...title, titleInfo }]) };
+    const replies = Array.from({ length: section === 'threads' ? 3 : 2 }, (_, n) => ({
+      ...messageHit(n),
+      snippet: `Photography reference ${n}`,
+    }));
+    setMessages({ status: 'done', items: replies });
+    const view = renderPalette(props);
+    await type(view, 'photography');
+    expect(sectionOptionIds(view, 'messages')).toHaveLength(4);
+    expect(sectionOptionIds(view, section)).toContain(title.id);
+    await chooseHistoryRow(view, title.id, method);
+    const shown = optionIds(view);
+
+    const openTitle = vi.fn(async () => true);
+    const newer = { eventId: '$new-photo-title', eventTs: 3, summaryText: after, openTitle };
+    const directHit = { ...messageHit(5), id: title.id, snippet: after };
+    setMessages({
+      titles: new Map([[title.id, newer]]),
+      ...(direct && { items: [...replies, directHit] }),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual(shown);
+    expect(sectionOptionIds(view, section)).toContain(title.id);
+    expect(selectedId(view)).toBe(title.id);
+    expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
+      after
+    );
+    await press(view, 'Enter');
+    expect(openTitle).toHaveBeenCalledOnce();
+    expect(title.openRecall).not.toHaveBeenCalled();
+    expect(directHit.onSelect).not.toHaveBeenCalled();
   }
 );
 

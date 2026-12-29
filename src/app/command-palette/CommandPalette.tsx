@@ -4,8 +4,10 @@ import {
   compareRecallWords,
   parseRecallQuery,
   PHRASE_TIER,
+  recallTitleMatch,
   type RecallQuery,
 } from '../search/recallIndex';
+import { recallPlainText } from '../search/recallSources';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
@@ -434,8 +436,21 @@ export function CommandPalette({
       if (row.kind !== 'thread' || row.related || !row.titleInfo) return [row];
       const server = messages.titles?.get(row.id);
       if (!server || pickLatestThreadSummaryInfo(row.titleInfo, server) !== server) return [row];
-      // A newer title replaces the whole action or invalidates the stale lexical match.
-      return server.replacement ? [server.replacement] : [];
+      const { openTitle } = server;
+      const rank = row.recallRank;
+      if (!openTitle || !rank || !server.summaryText) return [];
+      const text = recallPlainText(server.summaryText);
+      const match = recallTitleMatch(parsed, text);
+      if (!match.tier) return [];
+      return [
+        {
+          ...row,
+          titleInfo: server,
+          summaryText: revealDirectionControls(text),
+          recallRank: { ...rank, ...match, ts: server.eventTs ?? rank.ts, start: 0, score: 0 },
+          openRecall: openTitle,
+        },
+      ];
     });
     if (tab === 'threads') {
       const rows = hold('threads', extra, 20);
@@ -452,7 +467,9 @@ export function CommandPalette({
       const threads = sections[at];
       const limit = getCommandPaletteSectionLimit('threads', tab) - (threads?.items.length ?? 0);
       const titles = lexical.filter(
-        ({ id, recallRank }) => recallRank?.promoteTitle && !snapshot.orders.messages?.includes(id)
+        ({ id, recallRank }) =>
+          snapshot.orders.threads?.includes(id) ||
+          (recallRank?.promoteTitle && !snapshot.orders.messages?.includes(id))
       );
       const rows = hold('threads', titles, limit, !cursor.interacted);
       if (rows.length) {
