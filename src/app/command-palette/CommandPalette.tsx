@@ -348,14 +348,6 @@ export function CommandPalette({
     () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
     [pageId, source, tab, parsed]
   );
-  const mergeTitle = (row: ExecutableCommandPaletteItem): ExecutableCommandPaletteItem => {
-    if (row.kind !== 'thread' || row.openRecall) return row;
-    const summary = messages.titles?.get(row.id);
-    const title = summary?.summaryText;
-    return title && title !== row.summaryText
-      ? { ...row, titleInfo: summary, summaryText: title, isFallbackSummary: false }
-      : row;
-  };
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
   const hold = (
@@ -396,6 +388,25 @@ export function CommandPalette({
         },
       ];
     }
+    const evidence = new Map<string, Set<ThreadSummaryInfo>>();
+    const addTitle = (info?: ThreadSummaryInfo, key?: string) => {
+      if (!key || !info?.summaryText) return;
+      const versions = evidence.get(key) ?? new Set<ThreadSummaryInfo>();
+      versions.add(info);
+      evidence.set(key, versions);
+    };
+    const addRowTitle = (row: ExecutableCommandPaletteItem) => {
+      if (isRelated(row)) return;
+      if (row.kind === 'thread') addTitle(row.titleInfo, row.id);
+      if (row.kind === 'message') addTitle(row.titleInfo, row.threadTitleKey);
+    };
+    recall?.items.forEach(addRowTitle);
+    messages.titles?.forEach(addTitle);
+    for (const section of localSections) section.items.forEach(addRowTitle);
+    messages.items.forEach(addRowTitle);
+    const displayTitles = new Map(
+      Array.from(evidence, ([key, versions]) => [key, pickLatestThreadSummaryInfo(...versions)])
+    );
     const directoryLast = tab === 'all' && !!searchText;
     let directory: CommandPaletteListSection | undefined;
     const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
@@ -409,8 +420,11 @@ export function CommandPalette({
       // Merge by the canonical title key, after local section grading and before deduplication.
       const marks = new Map(section.marks);
       const items = section.items.flatMap((row) => {
-        const updated = mergeTitle(row);
-        if (updated === row || updated.kind !== 'thread') return [row];
+        if (row.kind !== 'thread' || row.openRecall) return [row];
+        const titleInfo = displayTitles.get(row.id);
+        const title = titleInfo?.summaryText;
+        if (!title || titleInfo === row.titleInfo || title === row.summaryText) return [row];
+        const updated = { ...row, titleInfo, summaryText: title, isFallbackSummary: false };
         const [match] = matchCommandPaletteSection({
           items: [updated],
           query: parsed,
@@ -433,16 +447,10 @@ export function CommandPalette({
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
-    const breadcrumbTitles = new Map<string, ThreadSummaryInfo>();
-    for (const { threadTitleKey, titleInfo } of messages.items) {
-      if (threadTitleKey && titleInfo) breadcrumbTitles.set(threadTitleKey, titleInfo);
-    }
-    const latestTitle = (key: string, local?: ThreadSummaryInfo) =>
-      pickLatestThreadSummaryInfo(local, messages.titles?.get(key), breadcrumbTitles.get(key));
     const extra = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
       if (listed.has(row.id)) return [];
       if (row.kind !== 'thread' || row.related || !row.titleInfo) return [row];
-      const latest = latestTitle(row.id, row.titleInfo);
+      const latest = displayTitles.get(row.id);
       if (!latest || latest === row.titleInfo) return [row];
       const server = messages.titles?.get(row.id);
       const rank = row.recallRank;
@@ -494,7 +502,7 @@ export function CommandPalette({
       if (!previous) {
         const title =
           row.kind === 'message' && row.threadTitleKey
-            ? latestTitle(row.threadTitleKey, row.titleInfo)
+            ? displayTitles.get(row.threadTitleKey)
             : undefined;
         ranked.set(
           row.id,

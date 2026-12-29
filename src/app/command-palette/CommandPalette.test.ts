@@ -2665,9 +2665,14 @@ it.each([
       titleInfo: serverInfo,
       snippet: 'Server reply',
     };
+    const distinct = { ...serverReply, ...messageHit(3), snippet: 'Blue spark server-only reply' };
     setMessages({
       status: 'done',
-      items: replyOnly ? [serverReply] : page ? [serverTitle, serverReply] : [serverTitle],
+      items: replyOnly
+        ? [serverReply, distinct]
+        : page
+          ? [serverTitle, serverReply, distinct]
+          : [serverTitle],
       titles: replyOnly
         ? new Map()
         : new Map([[title.id, { ...serverInfo, openTitle: vi.fn(async () => true) }]]),
@@ -2679,6 +2684,11 @@ it.each([
     expect(row.findAllByType('bdi').map(textOf)).toContain(approved);
     expect(textOf(row)).not.toContain(draft);
     expect(textOf(row)).toContain(reply.snippet);
+    if (page) {
+      const item = view.root.findByProps({ role: 'option', 'data-item-id': distinct.id });
+      expect(item.findAllByType('bdi').map(textOf)).toContain(approved);
+      expect(textOf(item)).toContain(distinct.snippet);
+    }
     if (replyOnly && serverNewer) expect(optionIds(view)).not.toContain(title.id);
     else
       expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
@@ -2687,6 +2697,47 @@ it.each([
     await press(view, 'Enter');
     expect(reply.openRecall).toHaveBeenCalledOnce();
     expect(serverReply.onSelect).not.toHaveBeenCalled();
+  }
+);
+
+it.each([true, false])(
+  'shares the current quick title with a distinct reply (newer server: %s)',
+  async (serverNewer) => {
+    const draft = 'Blue spark draft';
+    const approved = 'Blue \u200f spark approved';
+    const summaryText = serverNewer ? draft : approved;
+    const quick = {
+      ...historyTitle(1, summaryText),
+      titleInfo: { eventId: '$quick', eventTs: serverNewer ? 2 : 3, summaryText },
+      openRecall: undefined,
+      onSelect: vi.fn(),
+    };
+    const props = { source: { ...FIXTURE_SOURCE, threads: [quick] } };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, '"blue spark"');
+    await chooseHistoryRow(view, quick.id, 'arrow');
+    const serverText = serverNewer ? approved : draft;
+    const reply = {
+      ...messageHit(1),
+      snippet: 'Blue spark server-only reply',
+      threadName: serverText,
+      threadTitleKey: quick.id,
+      titleInfo: { eventId: '$server', eventTs: serverNewer ? 3 : 2, summaryText: serverText },
+    };
+    setMessages({ status: 'done', items: [reply], titles: new Map() });
+    await act(async () => view.update(paletteElement(props)));
+    expect(sectionOptionIds(view, 'threads')).toEqual([quick.id]);
+    expect(selectedId(view)).toBe(quick.id);
+    const title = view.root.findByProps({ role: 'option', 'data-item-id': quick.id });
+    expect(textOf(title).replace(/\s+/g, ' ')).toContain('Blue <U+200F> spark approved');
+    expect(title.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
+    const item = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
+    expect(item.findAllByType('bdi').map(textOf)).toContain('Blue <U+200F> spark approved');
+    expect(textOf(item)).toContain(reply.snippet);
+    await press(view, 'Enter');
+    expect(quick.onSelect).toHaveBeenCalledOnce();
+    expect(reply.onSelect).not.toHaveBeenCalled();
   }
 );
 
@@ -2822,11 +2873,18 @@ it.each([
 it('keeps the indexed label, rank and verified open together in Related', async () => {
   const title = historyTitle(1, 'River sampling');
   const recallRank = { key: title.id, start: 0, tier: 0, ts: 1, score: 0.81 };
-  const related = { ...title, related: true, recallRank };
+  const related = {
+    ...title,
+    related: true,
+    recallRank,
+    titleInfo: { summaryText: title.summaryText, eventTs: 9 },
+  };
+  const reply = { ...messageHit(1), threadTitleKey: title.id, threadName: 'Payroll' };
   const view = renderPalette({ initialTab: 'messages', useRecall: () => ({ items: [related] }) });
   await type(view, 'water quality');
   setMessages({
     status: 'done',
+    items: [reply],
     titles: new Map([[title.id, { summaryText: 'Payroll', eventTs: 5 }]]),
   });
   await act(async () =>
@@ -2839,6 +2897,8 @@ it('keeps the indexed label, rank and verified open together in Related', async 
     recallRank,
     openRecall: title.openRecall,
   });
+  const replyRow = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
+  expect(replyRow.findAllByType('bdi').map(textOf)).toContain('Payroll');
   await chooseHistoryRow(view, title.id, 'arrow');
   await press(view, 'Enter');
   expect(title.openRecall).toHaveBeenCalledOnce();

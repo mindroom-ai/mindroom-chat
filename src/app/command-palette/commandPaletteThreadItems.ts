@@ -85,13 +85,18 @@ export function useCommandPaletteRecentThreadTitles(items: Executable<CommandPal
         for (const { item, index } of visits) {
           const info = getThreadSummaryStateSnapshot(sessionId, item.roomId).get(item.threadId);
           const title = info?.summaryText;
-          const summaryText = title
-            ? revealDirectionControls(truncateRecentThreadSummaryText(title))
-            : item.summaryText;
-          if (snapshot[index]?.summaryText === summaryText) continue;
+          const summaryText = title ? truncateRecentThreadSummaryText(title) : item.summaryText;
+          const titleInfo = title ? info : item.titleInfo;
+          if (
+            snapshot[index]?.summaryText === summaryText &&
+            snapshot[index]?.titleInfo === titleInfo
+          )
+            continue;
           // Leave ranking and the search index alone when an unrelated title changes.
           if (next === snapshot) next = [...snapshot];
-          next[index] = title ? { ...item, summaryText, isFallbackSummary: false } : item;
+          next[index] = title
+            ? { ...item, summaryText, titleInfo, isFallbackSummary: false }
+            : item;
         }
         snapshot = next;
         return snapshot;
@@ -123,12 +128,14 @@ export function buildCommandPaletteThreadItems({
     selectedThreadId
   )) {
     const id = threadItemId(entry.roomId, entry.threadRootId);
+    const titleInfo = entry.threadRecord.presentation.summaryInfo;
     items.set(id, {
       id,
       kind: 'thread',
       roomId: entry.roomId,
       threadId: entry.threadRootId,
-      summaryText: threadTitleText(entry, t),
+      summaryText: titleInfo?.summaryText ?? threadTitleText(entry, t),
+      titleInfo,
       isFallbackSummary: !entry.summaryText,
       roomName: entry.roomName,
       tags: entry.tags,

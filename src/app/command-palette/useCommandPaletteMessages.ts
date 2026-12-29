@@ -292,7 +292,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
                 : getRootPreview(room, rootId, entryFor(roomId, rootId)?.rootPreviewText))
             : undefined,
         ...(rootId &&
-          breadcrumbTitle?.summaryText && {
+          !isTitle && {
             threadTitleKey: recallTargetKey('title', roomId, rootId),
             titleInfo: breadcrumbTitle,
           }),
