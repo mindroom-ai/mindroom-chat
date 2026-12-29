@@ -2,7 +2,7 @@ import { atom, type createStore, useStore } from 'jotai';
 import { createContext, useContext } from 'react';
 import type { PanelMode } from '../ui/panels/roomPanels';
 import { openRoomDestinationDialog } from './roomDestinationDialogs';
-import { hasTransientWork, type UnsavedAnswers, useUnsavedAnswers } from './unsavedMessageAnswers';
+import { hasTransientWork, useUnsavedAnswers } from './unsavedMessageAnswers';
 import { randomUuid } from '../lib/randomUuid';
 import type { useRoomNavigate } from './useRoomNavigate';
 import { destinationVisitState, readDestinationVisit } from '../routes/historyStack';
@@ -27,7 +27,7 @@ export const destinationNoticeAtom = atom<DestinationError | undefined>(undefine
 
 export function blockTransientDeparture(
   store: ReturnType<typeof createStore>,
-  unsaved: UnsavedAnswers,
+  unsaved: ReturnType<typeof useUnsavedAnswers>,
   { clearStaleNotice = false } = {}
 ) {
   if (hasTransientWork(store.get(unsaved))) {
