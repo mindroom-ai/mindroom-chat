@@ -1,7 +1,7 @@
-import { CSSProperties, useReducer, useRef, useState } from 'react';
+import { CSSProperties, useEffect, useEffectEvent, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
-import { EventTimeline, type MatrixEvent } from 'matrix-js-sdk';
+import { EventTimeline, Method, type MatrixEvent } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
@@ -65,33 +65,7 @@ const formConflict = ({ image, meta }: OpenForms, pack: PackContent): boolean =>
 const ownImage = (pack: PackContent, shortcode: string): PackImage | undefined =>
   pack.images && Object.hasOwn(pack.images, shortcode) ? pack.images[shortcode] : undefined;
 
-type SavedPack = { id: string | undefined; content: PackContent };
-type AppliedPack = { base: SavedPack; content: PackContent; roomWrites: readonly string[] };
-
-const resolvePack = (
-  event: MatrixEvent | undefined,
-  applied: AppliedPack | undefined,
-  personal: boolean
-) => {
-  const saved = { id: event?.getId(), content: event?.getContent<PackContent>() ?? EMPTY_PACK };
-  if (personal) {
-    // The SDK waits for a same-type event, not necessarily the echo of our write.
-    if (applied && arePlainValuesEqual(saved.content, applied.content)) applied = undefined;
-  } else if (
-    applied &&
-    (saved.id !== applied.base.id ||
-      (saved.content !== applied.base.content &&
-        (!saved.id || !arePlainValuesEqual(saved.content, applied.base.content))))
-  ) {
-    // An earlier room echo acknowledges only the writes up to that echo.
-    const index = applied.roomWrites.findIndex((id) => id === saved.id);
-    applied =
-      index >= 0 && index < applied.roomWrites.length - 1
-        ? { ...applied, base: saved, roomWrites: applied.roomWrites.slice(index + 1) }
-        : undefined;
-  }
-  return { saved, applied, content: applied?.content ?? saved.content };
-};
+type SubmittedPack = { before?: MatrixEvent; content: PackContent; eventId?: string };
 
 type ImagePackViewProps = {
   /** A room pack, or undefined for the user's personal pack. */
@@ -153,8 +127,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const alive = useAlive();
   const [{ draft, image: imageForm, meta: metaForm }, setPending] = useState<PendingEdits>({});
   const [removed, setRemoved] = useState<ReadonlyMap<string, PackImage>>(() => new Map());
-  // An applied pack shows until sync brings the saved one back, so the view never reverts.
-  const [applied, setApplied] = useState<AppliedPack>();
+  const [submitted, setSubmitted] = useState<SubmittedPack>();
   const [operation, setOperation] = useState<Operation>();
   const active = useRef<{ kind: Operation }>(undefined);
   const saving = operation === 'apply';
@@ -186,20 +159,63 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     }
   };
 
-  const appliedRef = useLatestRef(applied);
+  const submittedRef = useLatestRef(submitted);
   // The subscriptions prompt a render; Apply and upload completion read the SDK directly.
   const readLatest = () => {
-    const latestRoom = address && client.getRoom(address.roomId);
+    const latestRoom = address && (client.getRoom(address.roomId) ?? undefined);
     const event = address
       ? latestRoom && getStateEvent(latestRoom, StateEvent.PoniesRoomEmotes, address.stateKey)
       : getAccountData(client, AccountDataEvent.PoniesUserEmotes);
-    return resolvePack(event ?? undefined, appliedRef.current, !address);
+    const saved = event?.getContent<PackContent>() ?? EMPTY_PACK;
+    const write = submittedRef.current;
+    const matched =
+      write &&
+      (address
+        ? !!write.eventId && write.eventId === event?.getId()
+        : arePlainValuesEqual(write.content, saved));
+    const waiting = matched ? undefined : write;
+    return { event, saved, waiting, content: waiting?.content ?? saved };
   };
   const snapshot = readLatest();
-  // Stop tracking acknowledged writes, and do not revive them after unrelated state wins.
-  if (snapshot.applied !== applied) setApplied(snapshot.applied);
+  if (submitted && !snapshot.waiting) setSubmitted(undefined);
+  // An unrelated event can be queued before the PUT or replace its echo entirely.
+  const candidate =
+    snapshot.waiting && snapshot.waiting.before !== snapshot.event ? snapshot.event : undefined;
+  const readCurrent = useEffectEvent(readLatest);
+  useEffect(() => {
+    if (!candidate || !submitted) return undefined;
+    let discarded = false;
+    const confirm = async () => {
+      try {
+        // The SDK's getAccountDataFromServer can serve the sync cache.
+        const fresh = address
+          ? await client.getStateEvent(
+              address.roomId,
+              StateEvent.PoniesRoomEmotes,
+              address.stateKey
+            )
+          : await client.http.authedRequest<PackContent>(
+              Method.Get,
+              `/user/${encodeURIComponent(client.getSafeUserId())}/account_data/${AccountDataEvent.PoniesUserEmotes}`
+            );
+        if (discarded) return;
+        const latest = readCurrent();
+        if (
+          latest.waiting === submitted &&
+          latest.event === candidate &&
+          arePlainValuesEqual(fresh, latest.saved)
+        )
+          setSubmitted(undefined);
+      } catch {
+        // Keep the accepted payload and let the user wait for sync or explicitly Reset.
+      }
+    };
+    void confirm();
+    return () => {
+      discarded = true;
+    };
+  }, [address, candidate, client, submitted]);
   const base = snapshot.content;
-  const awaitingPersonalEcho = !address && !!snapshot.applied;
   const conflicts = (latest: PackContent) => {
     if (draft && !arePlainValuesEqual(draft.base, latest)) return true;
     const images = (draft?.content ?? latest).images;
@@ -210,7 +226,8 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     }
     return false;
   };
-  const stale = awaitingPersonalEcho || conflicts(base);
+  const stale = conflicts(base);
+  const waiting = !!snapshot.waiting;
   const current = draft?.content ?? base;
   const openForms = { image: imageForm, meta: metaForm };
   const editorStale = formConflict(openForms, current);
@@ -278,7 +295,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const reset = () => {
     if (isSaving()) return;
     if (active.current) release(active.current);
-    if (!address) setApplied(undefined);
+    setSubmitted(undefined);
     setPending({});
     setRemoved(new Map());
   };
@@ -332,12 +349,12 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     });
 
   const handleApply = () =>
-    runExclusive('apply', async () => {
+    runExclusive('apply', async (isCurrent) => {
       if (!changed) return;
       try {
         const latest = readLatest();
         if (
-          (!address && latest.applied) ||
+          latest.waiting ||
           conflicts(latest.content) ||
           formConflict(openForms, draft?.content ?? latest.content)
         ) {
@@ -350,24 +367,25 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
           return;
         }
         setError(undefined);
-        const roomWrites = [...(latest.applied?.roomWrites ?? [])];
+        let eventId: string | undefined;
         if (address) {
-          const { event_id } = await client.sendStateEvent(
+          const response = await client.sendStateEvent(
             address.roomId,
             StateEvent.PoniesRoomEmotes as never,
             content as never,
             address.stateKey
           );
-          roomWrites.push(event_id);
+          eventId = response.event_id;
         } else {
           await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, content as never);
         }
-        if (!alive()) return;
-        setApplied({ base: latest.saved, content, roomWrites });
+        if (!isCurrent()) return;
+        setSubmitted({ before: latest.event, content, eventId });
         setPending((previous) => ({ ...previous, draft: undefined }));
         setRemoved(new Map());
       } catch {
-        if (alive()) setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
+        if (isCurrent())
+          setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
       }
     });
 
@@ -400,16 +418,18 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
             gap="500"
             style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
           >
-            {(changed || awaitingPersonalEcho || editorStale) && (
+            {(changed || waiting || editorStale) && (
               <div style={PENDING_BAR_STYLE}>
                 <Box alignItems="Center" gap="200" wrap="Wrap">
                   <Box grow="Yes">
-                    <Text size="T300" role={stale || editorStale ? 'alert' : undefined}>
-                      {stale
-                        ? t('sharedUi.imagePackContent.staleDraft')
-                        : editorStale
-                          ? t('sharedUi.imagePackContent.staleForm')
-                          : t('sharedUi.imagePackContent.changesSavedApplyWhenReady')}
+                    <Text size="T300" role={waiting || stale || editorStale ? 'alert' : undefined}>
+                      {waiting
+                        ? t('featureUi.settings.storage.waitingForSync')
+                        : stale
+                          ? t('sharedUi.imagePackContent.staleDraft')
+                          : editorStale
+                            ? t('sharedUi.imagePackContent.staleForm')
+                            : t('sharedUi.imagePackContent.changesSavedApplyWhenReady')}
                     </Text>
                   </Box>
                   <Box gap="200">
@@ -423,7 +443,12 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       type="button"
                       tone="success"
                       disabled={
-                        uploading || operation === 'avatar' || !changed || stale || editorStale
+                        uploading ||
+                        operation === 'avatar' ||
+                        !changed ||
+                        waiting ||
+                        stale ||
+                        editorStale
                       }
                       onClick={() => void handleApply()}
                       before={
