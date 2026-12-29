@@ -14,6 +14,10 @@ import {
 } from '../matrix/client/cryptoStoreContinuity';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import {
+  clearAllCacheAndReload,
+  removeSessionAndReload,
+} from '../account/lifecycle/sessionLifecycle';
 import { reloadForNewVersion } from '../config/appUpdate';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { leavePage } from '../../boot/inviteFragment';
@@ -36,6 +40,22 @@ vi.mock('../ui/glass/GlassPrimitives', async (importOriginal) => ({
   Dialog: 'div',
   Menu: 'div',
   MenuItem: 'div',
+}));
+vi.mock('../ui/directional', () => ({
+  PopOut: ({
+    anchor,
+    children,
+    content,
+  }: {
+    anchor?: object;
+    children: React.ReactNode;
+    content: React.ReactNode;
+  }) => (
+    <>
+      {children}
+      {anchor && content}
+    </>
+  ),
 }));
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,
@@ -153,6 +173,9 @@ describe('ClientRoot when an account cannot start', () => {
     await act(async () => button.props.onClick());
   };
 
+  const actionsDisabled = () =>
+    renderer?.root.findAllByType('button').map((button) => button.props.disabled);
+
   const hidePage = () => {
     const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
     vi.stubGlobal('document', page);
@@ -183,6 +206,8 @@ describe('ClientRoot when an account cannot start', () => {
     expect(renderer?.root.findAllByType('button').map(textOf)).not.toContain('Retry');
     await clickButton('Reload page');
     expect(leavePage).toHaveBeenCalledExactlyOnceWith();
+    // A navigation attempt that leaves this document open must not disable recovery.
+    expect(actionsDisabled()).toEqual([false, false, false]);
     expect(initClient).toHaveBeenCalledTimes(1);
   });
 
@@ -198,14 +223,51 @@ describe('ClientRoot when an account cannot start', () => {
     await mount();
     await clickButton('Reload page');
     expect(reloadForNewVersion).toHaveBeenCalledOnce();
-    const buttons = () => renderer?.root.findAllByType('button');
-    expect(buttons()?.map((button) => button.props.disabled)).toEqual([true, true, true]);
+    expect(actionsDisabled()).toEqual([true, true, true]);
     await act(async () => attempt.reject(new Error('Navigation cancelled')));
-    expect(buttons()?.map((button) => button.props.disabled)).toEqual([false, false, false]);
+    expect(actionsDisabled()).toEqual([false, false, false]);
     await clickButton('Reload page');
     expect(reloadForNewVersion).toHaveBeenCalledTimes(2);
+    // A bundled renderer's refresh can return normally without leaving the page.
+    expect(actionsDisabled()).toEqual([false, false, false]);
     expect(leavePage).not.toHaveBeenCalled();
     expect(startClient).toHaveBeenCalledOnce();
+  });
+
+  it('keeps recovery locked when the splash fails during deferred cache cleanup', async () => {
+    const mx = createClient({ baseUrl: SESSION.baseUrl });
+    const startup = deferred<void>();
+    const cleanup = deferred<void>();
+    vi.mocked(initClient).mockResolvedValueOnce(mx);
+    vi.mocked(startClient).mockReturnValueOnce(startup.promise);
+    vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
+    await mount();
+
+    const menu = renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
+    await act(async () =>
+      menu.props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
+    );
+    const clearCache = renderer!.root
+      .findAllByType('div')
+      .find((item) => item.props.onClick && textOf(item) === 'Clear Cache and Reload');
+    if (!clearCache) throw new Error('Clear Cache and Reload was not shown');
+    await act(async () => clearCache.props.onClick());
+    expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(mx);
+
+    await act(async () =>
+      startup.reject(new TypeError('Failed to fetch dynamically imported module'))
+    );
+    const controls = renderer!.root.findAllByType('button');
+    expect(controls.map(textOf)).toContain('Reload page');
+    expect(actionsDisabled()).toEqual([true, true, true]);
+    await act(async () => {
+      controls[0]?.props.onClick();
+      controls[2]?.props.onClick();
+    });
+    expect(reloadForNewVersion).not.toHaveBeenCalled();
+    expect(removeSessionAndReload).not.toHaveBeenCalled();
+    await act(async () => cleanup.reject(new Error('Cleanup failed')));
+    expect(actionsDisabled()).toEqual([false, false, false]);
   });
 
   it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {

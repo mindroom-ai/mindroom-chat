@@ -636,6 +636,7 @@ describe('useBindRoomToUnreadAtom', () => {
     ['SDK timeline', '$shown-finish', 5],
     ['SDK summary', '$shown-finish', 5],
     ['SDK summary with an opaque reply', '$shown-finish', 5],
+    ['SDK summary with an opaque pending parent finish', '$shown-finish', 5],
     ['SDK timeline with an opaque pending reply', '$shown-finish', 3],
     ['listing ahead of repair', '$shown-finish', 5],
     ['listing with an opaque reply', '$shown-finish', 5],
@@ -654,6 +655,7 @@ describe('useBindRoomToUnreadAtom', () => {
     ['shown quiet title', '$title', 3],
     ['retained finish behind approval', '$approval', 5],
     ['opaque retained finish behind approval', '$approval', 5],
+    ['opaque parent retained finish behind approval', '$approval', 5],
     ['redacted opaque retained finish behind approval', '$approval', 3],
     ['resumed opaque retained finish behind approval', '$approval', 3],
     ['wrong-room opaque retained finish behind approval', '$approval', 3],
@@ -683,7 +685,19 @@ describe('useBindRoomToUnreadAtom', () => {
       threadReply(id, room.roomId, '@writer:example.org', ts);
     const shown = reply('$shown', 200);
     if (coverage !== 'missing thread') shown.makeReplaced(finishOf(shown, '$shown-finish', 250));
-    const detached = reply('$other', 210);
+    const plainDetached = reply('$other', 210);
+    const opaqueParent = coverage.includes('opaque parent');
+    const detached = opaqueParent
+      ? new MatrixEvent({
+          ...plainDetached.event,
+          type: 'm.room.encrypted',
+          content: {
+            'm.relates_to': plainDetached.getWireContent()['m.relates_to'],
+            'io.mindroom.stream_status': 'pending',
+            ciphertext: 'opaque',
+          },
+        })
+      : plainDetached;
     const earlier = reply('$earlier', 180);
     const later = reply('$later', 300);
     const opaqueReply = {
@@ -708,6 +722,24 @@ describe('useBindRoomToUnreadAtom', () => {
         'io.mindroom.thread_summary': true,
       },
     });
+    const syncOpaqueFinish = (parent: MatrixEvent, roomId = room.roomId) => {
+      onTestFinished(keepSyncedEdits(mx));
+      const finish = finishOf(parent, '$retained-finish', 400);
+      const opaque = new MatrixEvent({
+        ...finish.event,
+        room_id: roomId,
+        type: 'm.room.encrypted',
+        content: {
+          'm.relates_to': finish.getWireContent()['m.relates_to'],
+          'io.mindroom.stream_status': 'completed',
+          ciphertext: 'opaque',
+        },
+      });
+      mx.emit(ClientEvent.Event, opaque);
+      expect(getSyncedFinish(parent)).toBe(opaque);
+      expect(opaque.getClearContent()).toBeNull();
+      return opaque;
+    };
     const withBundle = coverage.endsWith('bundled finish') || coverage === 'later quiet title';
     if (withBundle) {
       const ts = coverage === 'later bundled finish' ? 400 : 240;
@@ -739,6 +771,10 @@ describe('useBindRoomToUnreadAtom', () => {
         expect(thread.serverThreadSummary).toBeUndefined();
         expect(thread.replyToEvent?.isEncrypted()).toBe(true);
         expect(thread.findEventById('$later')).toBeUndefined();
+        if (coverage.endsWith('parent finish')) {
+          syncOpaqueFinish(later);
+          expect(thread.findEventById('$retained-finish')).toBeUndefined();
+        }
       }
       const opaque = coverage.includes('opaque');
       // Isolate Chat's optimistic subtraction from the SDK's encrypted highlight recount.
@@ -813,6 +849,7 @@ describe('useBindRoomToUnreadAtom', () => {
         await vi.waitFor(() =>
           expect(thread.serverThreadSummary?.latest_event).toEqual(latestEvent)
         );
+        if (extension) syncOpaqueFinish(later);
         if (!redacted) expect(repair).toHaveBeenCalledOnce();
         expect(thread.initialEventsFetched).toBe(true);
         expect(thread.replyToEvent?.getId()).not.toBe('$later');
@@ -840,20 +877,11 @@ describe('useBindRoomToUnreadAtom', () => {
         });
         const finish = finishOf(detached, '$retained-finish', 400);
         if (coverage.includes('opaque')) {
-          onTestFinished(keepSyncedEdits(mx));
           thread.addEvents([approval], false);
-          const opaque = new MatrixEvent({
-            ...finish.event,
-            room_id: coverage.startsWith('wrong-room') ? '!other:example.org' : room.roomId,
-            type: 'm.room.encrypted',
-            content: {
-              'm.relates_to': finish.getWireContent()['m.relates_to'],
-              'io.mindroom.stream_status': 'completed',
-              ciphertext: 'opaque',
-            },
-          });
-          mx.emit(ClientEvent.Event, opaque);
-          expect(getSyncedFinish(detached)).toBe(opaque);
+          const opaque = syncOpaqueFinish(
+            detached,
+            coverage.startsWith('wrong-room') ? '!other:example.org' : room.roomId
+          );
           if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$retained-finish');
           if (coverage.startsWith('resumed')) {
             mx.emit(
@@ -866,12 +894,17 @@ describe('useBindRoomToUnreadAtom', () => {
               })
             );
           }
-          expect(opaque.getClearContent()).toBeNull();
         } else thread.addEvents([approval, finish], false);
         await vi.waitFor(() => expect(thread.replyToEvent).toBe(approval));
         expect(getRetainedThreadSummaryReply(thread)?.replacingEvent()).toBe(
           coverage.includes('opaque') ? null : finish
         );
+        if (opaqueParent) {
+          const retained = getRetainedThreadSummaryReply(thread);
+          expect(retained?.isEncrypted()).toBe(true);
+          expect(retained?.getClearContent()).toBeNull();
+          expect(retained?.getUnsigned()['m.relations']).toBeUndefined();
+        }
         expect(thread.findEventById('$other')).toBeUndefined();
         expect(thread.findEventById('$retained-finish')).toBeUndefined();
         if (coverage === 'redacted retained finish behind approval')

@@ -122,8 +122,8 @@ type RecoveryAction = 'reload' | 'logout' | 'remove-account' | 'clear-cache' | '
 
 /**
  * The ways out of a start that hangs or fails: sign out (with a client), clear the cache, remove
- * the account, or sign in again as a new device. One runs at a time; each ends in a reload, so
- * only a failure hands the controls back.
+ * the account, sign in again as a new device, or reload. One runs at a time, across startup
+ * screens. A plain reload may return without leaving the page.
  */
 function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined) {
   const { t } = useTranslation();
@@ -134,10 +134,11 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
     if (runningRef.current) return;
     runningRef.current = true;
     setRunning(action);
-    perform().catch(() => {
+    const release = () => {
       runningRef.current = false;
       setRunning(undefined);
-    });
+    };
+    void perform().then(action === 'reload' ? release : undefined, release);
   };
 
   const clearing = running === 'clear-cache';
@@ -169,11 +170,10 @@ const MENU_FOCUS_TRAP = {
   initialFocus: false,
 } as const;
 
-type StartupScreenProps = { session: StoredSession; mx?: MatrixClient };
+type RecoveryProps = { recovery: ReturnType<typeof useRecoveryActions> };
 
-function StartupRecoveryMenu({ session, mx }: StartupScreenProps) {
+function StartupRecoveryMenu({ recovery }: RecoveryProps) {
   const { t } = useTranslation();
-  const recovery = useRecoveryActions(session, mx);
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
 
   const hideMenu = () => setMenuAnchor(undefined);
@@ -245,16 +245,20 @@ function StartupRecoveryMenu({ session, mx }: StartupScreenProps) {
 }
 
 /** The particle splash while the client opens its stores and starts syncing. */
-function StartupSplash({ session, mx }: StartupScreenProps) {
+function StartupSplash({ recovery }: RecoveryProps) {
   const loadingMessages = useClientConfig().splash?.loadingMessages;
   return (
     <MindRoomSplashScreen loadingMessages={loadingMessages}>
-      <StartupRecoveryMenu session={session} mx={mx} />
+      <StartupRecoveryMenu recovery={recovery} />
     </MindRoomSplashScreen>
   );
 }
 
-type StartupFailureProps = StartupScreenProps & { error: unknown; onRetry: () => void };
+type StartupFailureProps = RecoveryProps & {
+  session: StoredSession;
+  error: unknown;
+  onRetry: () => void;
+};
 
 /**
  * Why startup failed, translated: the device identity check says what to do (its own text is
@@ -275,10 +279,9 @@ const startupFailureReason = (
  * The device's encryption keys are gone from this browser, and its homeserver keeps the old ones:
  * no retry can help, so the way on is a new sign-in (a new device) on the same homeserver.
  */
-function EncryptionKeysLost({ session }: { session: StoredSession }) {
+function EncryptionKeysLost({ session, recovery }: RecoveryProps & { session: StoredSession }) {
   const { t } = useTranslation();
   const { hashRouter } = useClientConfig();
-  const recovery = useRecoveryActions(session, undefined);
   const { busy } = recovery;
   const otherAccounts = useStoredSessions().some(
     (stored) => stored.sessionId !== session.sessionId
@@ -344,9 +347,8 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
 }
 
 /** Startup threw: say why, and offer another try or a way out. */
-function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
+function StartupFailure({ session, recovery, error, onRetry }: StartupFailureProps) {
   const { t } = useTranslation();
-  const recovery = useRecoveryActions(session, mx);
   const { busy } = recovery;
   const { reason, showDetail } = startupFailureReason(t, error);
   // A browser can remember a failed dynamic import for the lifetime of this page.
@@ -494,6 +496,9 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const getPrefetchConfig = useLivePrefetchConfig();
   const subscribePrefetchConfig = usePrefetchConfigSubscription();
   const { mx } = startup;
+  const keysLost =
+    !cancelling && startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
+  const recovery = useRecoveryActions(session, keysLost ? undefined : mx);
 
   useEffect(() => {
     latestSession.current = session;
@@ -650,11 +655,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
   }, []);
 
   if (!cancelling && startup.status === 'error') {
-    if (startup.error instanceof MissingCryptoStoreError) {
-      return <EncryptionKeysLost session={session} />;
+    if (keysLost) {
+      return <EncryptionKeysLost session={session} recovery={recovery} />;
     }
     return (
-      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={retry} />
+      <StartupFailure session={session} recovery={recovery} error={startup.error} onRetry={retry} />
     );
   }
 
@@ -671,13 +676,13 @@ function ClientSession({ session, children }: ClientSessionProps) {
       >
         {mx && shellEngine && shellReady ? (
           // The signed-in pages load as their own chunk (Router.tsx); the splash stays until then.
-          <Suspense fallback={<StartupSplash session={session} mx={mx} />}>
+          <Suspense fallback={<StartupSplash recovery={recovery} />}>
             <AccountProviders mx={mx} engine={shellEngine} sync={sync}>
               {children}
             </AccountProviders>
           </Suspense>
         ) : (
-          <StartupSplash session={session} mx={mx} />
+          <StartupSplash recovery={recovery} />
         )}
       </SpecVersions>
     </QueryClientProvider>

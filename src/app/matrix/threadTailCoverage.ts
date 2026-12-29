@@ -77,21 +77,24 @@ export const hasThreadActivity = (
     !event.isRedacted() &&
     !isThreadLinkMarker(event) &&
     !isSilentScheduledEvent(event, room);
+  const syncedFinishCovers = (parent: MatrixEvent) => {
+    const finish = getOpaqueSyncedFinish(room, parent);
+    const id = finish?.getId();
+    return (
+      !!finish &&
+      !!id &&
+      !isKnownRedactedEventId(room, id) &&
+      confirmed(finish) &&
+      follows(finish.event, parent.getId())
+    );
+  };
   const placedActivity = (event: MatrixEvent) => {
     if (!confirmed(event)) return false;
     if (visibleReply(event)) {
       if (follows(event.event)) return true;
       const finish = getFinishingEdit(event, thread);
       if (finish && confirmed(finish) && follows(finish.event, event.getId())) return true;
-      const opaque = getOpaqueSyncedFinish(room, event);
-      const opaqueId = opaque?.getId();
-      return (
-        !!opaque &&
-        !!opaqueId &&
-        !isKnownRedactedEventId(room, opaqueId) &&
-        confirmed(opaque) &&
-        follows(opaque.event, event.getId())
-      );
+      return syncedFinishCovers(event);
     }
     return (
       event.threadRootId === thread.id &&
@@ -132,19 +135,34 @@ export const hasThreadActivity = (
     copy.getSender() === raw.sender &&
     copy.getTs() === raw.origin_server_ts &&
     isOpaque(copy.event, relation, parent);
+  const opaqueReplyCopies = (raw: Partial<IEvent> & { event_id: string }) => {
+    const id = raw.event_id;
+    const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
+    return copies.some(
+      (copy) =>
+        copy?.getId() === id &&
+        (!agrees(copy, raw, 'm.thread', thread.id) || (!isUndecrypted(copy) && !visibleReply(copy)))
+    )
+      ? undefined
+      : copies;
+  };
+  const summaryActivity = (reply: MatrixEvent | null | undefined) => {
+    if (!reply) return false;
+    if (!isUndecrypted(reply)) return placedActivity(reply);
+    // The SDK accepted this parent, but it cannot contribute a readable reply or target.
+    return (
+      reply.getRoomId() === room.roomId &&
+      confirmed(reply) &&
+      isOpaque(reply.event, 'm.thread', thread.id) &&
+      !!opaqueReplyCopies(reply.event) &&
+      syncedFinishCovers(reply)
+    );
+  };
   const opaqueTail = (raw: Partial<IEvent> | undefined) => {
     if (!raw || !isOpaque(raw, 'm.thread', thread.id)) return false;
     const id = raw.event_id;
-    const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
-    if (
-      copies.some(
-        (copy) =>
-          copy?.getId() === id &&
-          (!agrees(copy, raw, 'm.thread', thread.id) ||
-            (!isUndecrypted(copy) && !visibleReply(copy)))
-      )
-    )
-      return false;
+    const copies = opaqueReplyCopies(raw);
+    if (!copies) return false;
     if (follows(raw)) return true;
     const edit = getSameSenderBundledEdit(raw);
     if (!edit || !isOpaque(edit, 'm.replace', id) || !follows(edit, id)) return false;
@@ -174,8 +192,8 @@ export const hasThreadActivity = (
   )
     return true;
   return (
-    (!!summary && !isUndecrypted(summary) && placedActivity(summary)) ||
-    (!!retained && !isUndecrypted(retained) && placedActivity(retained)) ||
+    summaryActivity(summary) ||
+    summaryActivity(retained) ||
     [listing, root].some((bundle) =>
       (['latest_event', 'io.mindroom.latest_reply'] as const).some((key) => {
         const reply = readPlaintextThreadBundleEvent(room, thread.id, bundle, key);
