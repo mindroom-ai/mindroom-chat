@@ -131,6 +131,46 @@ const room = {
   findEventById: () => rootEvent,
 } as unknown as Room;
 
+const listForkEvidence = (knownTs: number, type = 'm.room.message') => {
+  const reply = (id: string, ts: number, eventType: string) =>
+    new MatrixEvent({
+      ...rootEvent.event,
+      event_id: id,
+      type: eventType,
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body: id,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+  const loaded = reply('$loaded', 2, 'm.room.message');
+  const known = reply('$known', knownTs, type);
+  const testRoom = {
+    ...room,
+    findEventById: (id: string) => [rootEvent, loaded, known].find((event) => event.getId() === id),
+    getThread: () => ({
+      rootEvent,
+      events: [loaded],
+      getUnfilteredTimelineSet: () => ({
+        getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+      }),
+    }),
+  } as unknown as Room;
+  const entry = makeSpaceThreadEntry({ roomId: testRoom.roomId, threadRootId: '$root' });
+  const withReply = (event: MatrixEvent) => ({
+    ...entry,
+    threadRecord: {
+      ...entry.threadRecord,
+      presentation: {
+        ...entry.threadRecord.presentation,
+        replySource: { eventId: event.getId()!, ts: event.getTs() },
+      },
+    },
+  });
+  return { testRoom, loaded: withReply(loaded), known: withReply(known) };
+};
+
 let host: HTMLDivElement;
 let root: Root;
 
@@ -565,6 +605,50 @@ describe('ThreadActionsMenu rows', () => {
     expect(rowOf(items, 'fork')).toBeUndefined();
     expect(rowOf(items, 'forkToRoom')).toBeUndefined();
   });
+
+  it.each([
+    { label: 'newer', ts: 3, type: 'm.room.message', offersFork: false },
+    { label: 'older', ts: 1, type: 'm.room.message', offersFork: true },
+    { label: 'not forkable', ts: 3, type: 'm.reaction', offersFork: true },
+  ])('handles a detached latest reply that is $label', ({ ts, type, offersFork }) => {
+    const { testRoom, known, loaded } = listForkEvidence(ts, type);
+    const store = createStore();
+    const index = emptyCrossRoomThreadIndexSnapshot();
+    index.entries.set(loaded.key, loaded);
+    store.set(crossRoomThreadIndexAtom, index);
+    const items = renderMenu(
+      { room: testRoom, threadRecord: known.threadRecord, onOpenThread: vi.fn() },
+      undefined,
+      store
+    );
+    expect(!!rowOf(items, 'fork')).toBe(offersFork);
+    expect(!!rowOf(items, 'forkToRoom')).toBe(offersFork);
+  });
+
+  it.each(['fork', 'forkToRoom'] as const)(
+    'does not draft %s when its reply was superseded while the menu was open',
+    (action) => {
+      startFork.mockClear();
+      const { testRoom, known, loaded } = listForkEvidence(3);
+      const store = createStore();
+      const items = renderMenu(
+        { room: testRoom, threadRecord: loaded.threadRecord, onOpenThread: vi.fn() },
+        undefined,
+        store
+      );
+      const fork = rowOf(items, action)!;
+      if (action === 'forkToRoom') act(() => fork.click());
+      const select =
+        action === 'fork' ? fork : host.querySelector<HTMLButtonElement>('[data-pick-beta]')!;
+      const index = emptyCrossRoomThreadIndexSnapshot();
+      index.entries.set(known.key, known);
+      act(() => {
+        store.set(crossRoomThreadIndexAtom, index);
+        select.click();
+      });
+      expect(startFork).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not resurrect the room picker when the fork source becomes usable again', () => {
     const lookup = vi.spyOn(room, 'findEventById');

@@ -16,7 +16,7 @@ import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { eventBelongsToThread } from './threadUtils';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
-import { isThreadEventRemoved } from './threadRevision';
+import { isThreadEventRemoved, type ThreadSource } from './threadRevision';
 
 export { parseThreadForkRef, type ThreadForkRef } from '../../matrix/protocol/threadFork';
 
@@ -117,7 +117,11 @@ export const forkTargetFor = (
  * "Fork thread": the latest message of the thread the room holds, the fork point of its copy. A
  * title notice is the thread's title, not part of the conversation, and often hidden in it.
  */
-export const latestForkPoint = (room: Room, threadId: string): ThreadForkRef | undefined => {
+export const latestForkPoint = (
+  room: Room,
+  threadId: string,
+  knownReplies: readonly (ThreadSource | undefined)[] = []
+): ThreadForkRef | undefined => {
   const thread = room.getThread(threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId);
   const rootRoomId = root?.getRoomId();
@@ -134,12 +138,27 @@ export const latestForkPoint = (room: Room, threadId: string): ThreadForkRef | u
     ...(summary ? [summary] : []),
     ...(thread ? getThreadTimelineEvents(thread) : []),
   ];
+  const eligible = (event: MatrixEvent) => {
+    const ref = isThreadSummaryEvent(event) ? undefined : forkTargetFor(event, room.roomId);
+    return ref?.threadId === threadId && !ref.roomId && !isThreadEventRemoved(room, ref.eventId)
+      ? ref
+      : undefined;
+  };
   events.sort((a, b) => compareThreadRenderOrder(a, b, threadId));
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
-    const ref = isThreadSummaryEvent(event) ? undefined : forkTargetFor(event, room.roomId);
-    if (ref?.threadId === threadId && !ref.roomId && !isThreadEventRemoved(room, ref.eventId))
-      return ref;
+    const ref = eligible(event);
+    if (!ref) continue;
+    // A detached or unlinked reply can rule out an older point, but cannot be a point itself.
+    const couldBeNewer = knownReplies.some((reply) => {
+      if (!reply || isThreadEventRemoved(room, reply.eventId)) return false;
+      if (events.some((candidate) => candidate.getId() === reply.eventId)) return false;
+      const known = room.findEventById(reply.eventId);
+      if (known?.getId() === reply.eventId)
+        return !!eligible(known) && compareThreadRenderOrder(known, event, threadId) > 0;
+      return reply.ts === undefined || reply.ts >= event.getTs();
+    });
+    return couldBeNewer ? undefined : ref;
   }
   return undefined;
 };

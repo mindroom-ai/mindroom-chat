@@ -231,19 +231,21 @@ export function ThreadActionsMenu({
   const saving = tagsUpdating || !!pinning.updating;
   const savingRef = useLatestRef((tagsUpdating && !tagWrite) || !!pinning.updating);
 
+  const getIndexedRecord = () =>
+    store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, rootId))
+      ?.threadRecord;
+
   const openDialog = (next: OpenDialog) => {
     setRequestError(undefined);
     setRequested(false);
     if (next === 'editSummary') {
       const sessionId = getActiveSession()?.sessionId;
-      const key = getCrossRoomThreadIndexKey(room.roomId, rootId);
-      const indexed = store.get(crossRoomThreadIndexAtom).entries.get(key);
       const current = resolveThreadSummaryInfo({
         room,
         thread: room.getThread(rootId),
         preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, room.roomId).get(rootId),
         fallbackSummaryInfo:
-          indexed?.threadRecord.presentation.summaryInfo ?? threadRecord?.presentation.summaryInfo,
+          getIndexedRecord()?.presentation.summaryInfo ?? threadRecord?.presentation.summaryInfo,
       });
       setDraft(current?.summaryText ?? summaryText ?? '');
     }
@@ -326,20 +328,20 @@ export function ThreadActionsMenu({
 
   const forkPoint = () => {
     if (!room.getMyMembership || !isJoinedRoom(room)) return undefined;
-    const point = latestForkPoint(room, rootId);
-    // A list summary can know about a reply the SDK has not loaded yet. Don't fork at the root
-    // (or an older visible reply) just because that is all we currently have.
-    const thread = room.getThread(rootId);
-    const latestKnown = threadRecord?.presentation.replySource?.eventId;
-    if (
-      onOpenThread &&
-      point &&
-      ((latestKnown && point.eventId !== latestKnown && !room.findEventById(latestKnown)) ||
-        (point.eventId === rootId &&
-          (threadRecord?.status.replyCount ?? thread?.length ?? 0) > 0 &&
-          !hasLoadedEveryThreadReply(thread)))
-    )
-      return undefined;
+    if (!onOpenThread) return latestForkPoint(room, rootId);
+    const indexed = getIndexedRecord();
+    const point = latestForkPoint(room, rootId, [
+      threadRecord?.presentation.replySource,
+      indexed?.presentation.replySource,
+    ]);
+    if (point?.eventId === rootId) {
+      const thread = room.getThread(rootId);
+      const replyCount = Math.max(
+        threadRecord?.status.replyCount ?? thread?.length ?? 0,
+        indexed?.status.replyCount ?? 0
+      );
+      if (replyCount > 0 && !hasLoadedEveryThreadReply(thread)) return undefined;
+    }
     return point;
   };
 
