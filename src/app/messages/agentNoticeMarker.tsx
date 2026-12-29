@@ -7,9 +7,9 @@ import { TriggerWakeMarker } from './TriggerWakeMarker';
 import { TodoPokeMarker } from './TodoPokeMarker';
 
 /**
- * The quiet line of a MindRoom agent's snooze-ended, skill review, compaction, trigger wake or
- * todo wake notice, or null for other content. A compaction, trigger wake or todo wake uses when
- * it was sent (`originTs`). The caller checks that an agent sent it.
+ * The quiet line of a MindRoom agent's snooze-ended, skill review, compaction, trigger wake,
+ * scheduled wake or todo wake notice, or null for other content. A compaction or wake uses when it
+ * was sent (`originTs`). The caller checks that an agent sent it.
  */
 export const readAgentNoticeMarker = (
   content: Record<string, unknown>,
@@ -25,6 +25,7 @@ export const readAgentNoticeMarker = (
     case 'skill-review':
       return <SkillReviewMarker review={notice.review} />;
     case 'trigger-wake':
+    case 'scheduled-wake':
       return <TriggerWakeMarker wake={notice.wake} ts={originTs} roomId={roomId} />;
     case 'todo-poke':
       return (

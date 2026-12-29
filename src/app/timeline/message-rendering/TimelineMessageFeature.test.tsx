@@ -1913,6 +1913,51 @@ describe('timeline message feature', () => {
     expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
   });
 
+  it('draws repeated scheduled wakes in their own quiet rows while an answer streams', async () => {
+    const { TriggerWakeMarker } = await import('../../messages/TriggerWakeMarker');
+    const agent = '@mindroom_helper:example.org';
+    const body = `${agent} Check the weather.\n${'Use the invented data. '.repeat(45)}`;
+    const wake = {
+      msgtype: 'm.text',
+      body,
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'task-weather',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+    };
+    const reply = (id: string, content: Record<string, unknown>, ts = 0, sender = agent) =>
+      makeEvent(id, { sender, ts, threadRootId: '$thread', content }) as unknown as MatrixEvent;
+    const wakes = [1, 2].map((n) => reply(`$wake${n}`, wake, 60_000 * n));
+    const events = [
+      reply('$answer', {
+        msgtype: 'm.text',
+        body: 'Live',
+        'io.mindroom.stream_status': 'streaming',
+      }),
+      ...wakes,
+      reply('$lookalike', wake, 0, '@mindroom_helper:other.example'),
+    ];
+    const { renderer, feature, data } = await mountFeature(
+      events.map((event, i) => rowFor(event, i)),
+      '$thread'
+    );
+    const live = renderer.root.findByProps({ 'data-message-id': '$answer' });
+    expect(live.props.replyTiming?.streaming).toBe(true);
+    expect(
+      renderer.root.findAllByType(TriggerWakeMarker).map((marker) => marker.props)
+    ).toMatchObject(
+      [1, 2].map((n) => ({
+        wake: { sourceKind: 'scheduled', prompt: body, rawBody: body },
+        ts: 60_000 * n,
+      }))
+    );
+    for (const event of wakes) {
+      expect(feature().joinsQuietMarkerRun(event, data as never, {} as EventTimelineSet)).toBe(
+        false
+      );
+    }
+    expect(renderedContent(renderer)).toHaveLength(2);
+  });
+
   it('keeps a trigger health notice in a full message row rather than a quiet marker', async () => {
     const { Message } = await import('../../messages/Message');
     const notice = makeEvent('$health', {

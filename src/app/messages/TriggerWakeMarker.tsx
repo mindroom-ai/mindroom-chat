@@ -16,7 +16,7 @@ import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-reac
 import Linkify from 'linkify-react';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Icon, Icons, Text } from 'folds';
-import { IconBolt } from '@tabler/icons-react';
+import { IconBolt, IconClock } from '@tabler/icons-react';
 import { copyToClipboard } from '../lib/dom';
 import { ownDirectionBlock, revealDirectionControls } from '../ui/directional';
 import { useHour24Clock } from '../preferences/useHour24Clock';
@@ -302,9 +302,7 @@ export function TriggerWakeDetails({
           className={css.MetaLink}
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
-          onClick={(event) =>
-            openTriggers(roomId, event.currentTarget, triggerId)
-          }
+          onClick={(event) => openTriggers(roomId, event.currentTarget, triggerId)}
         >
           {label}
         </InlineAction>
@@ -388,8 +386,11 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
-  const nameKey = triggerWakeNameKey(wake);
+  // A scheduled wake is its task's whole prompt: it has no trigger to name or summarize.
+  const scheduled = wake.sourceKind === 'scheduled';
+  const nameKey = scheduled ? 'staleThreads.reasons.scheduled' : triggerWakeNameKey(wake);
   const summary = nameKey ? [] : summaryParts(wake);
+  const WakeIcon = scheduled ? IconClock : IconBolt;
   return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>
       {/* eslint-disable-next-line mindroom/no-raw-button -- The quiet-marker fold stays above the independent metadata and copy targets. */}
@@ -401,7 +402,7 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
         aria-controls={expanded ? panelId : undefined}
         onClick={() => setExpanded((value) => !value)}
       >
-        <IconBolt size={14} aria-hidden />
+        <WakeIcon size={14} aria-hidden />
         <Text as="span" size="T200" className={css.Title}>
           {nameKey
             ? t(nameKey)
