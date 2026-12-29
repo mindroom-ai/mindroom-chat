@@ -119,7 +119,6 @@ main() {
   commits="$(git -C "$checkout" rev-list --count "$base_sha..$sha")"
   echo "push-gate: ${sha:0:12}, $commits commits after ${base_sha:0:12}; logs in $logs" >&2
 
-  # The checks run asynchronously so a signal can interrupt the gate while it waits.
   run_check build check_build &
   local build_pid=$!
   run_check vitest check_vitest &
@@ -158,11 +157,7 @@ interrupted() {
   trap '' INT TERM
   local pid
   for pid in $(jobs -p); do
-    if [ "$pid" = "${e2e_pid:-}" ]; then
-      kill -TERM "$pid" 2>/dev/null || true
-    else
-      kill_tree "$pid"
-    fi
+    if [ "$pid" = "${e2e_pid:-}" ]; then kill -TERM "$pid" 2>/dev/null || true; else kill_tree "$pid"; fi
   done
   wait || true
   exit 130

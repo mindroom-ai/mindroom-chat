@@ -210,10 +210,12 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 - **Slot ownership:** Command runs and throwaway live deployments (`live.py` in `mindroom-ai/dev`) claim `/tmp/mindroom-slots/<n>.live.json` exclusively, independently of the snapshot root.
   `E2E_LIVE_SLOTS_DIR` overrides that directory for isolated tests; relative paths are relative to the checkout.
   Suite preflight checks the claim and app and homeserver ports without acquiring the slot; each fresh runner claims and checks again before startup.
+  Fresh runs also check the agent stack under its slot lock before resetting Matrix, using the same stack root as the test and its cleanup.
+  A relative `E2E_AGENT_STACK_ROOT` resolves from the checkout, not the snapshot.
   `--rtc` refuses an existing call service rather than adopting and stopping it.
   On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
 - **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
-  Do not run either, or start or stop RTC by hand, on another active run or deployment.
+  Do not run either, or start or stop RTC or an agent stack by hand, on another active run or deployment.
   Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
@@ -230,7 +232,9 @@ just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts> --slots 25-28
 ### Homeserver and RTC helpers
 
 - **`scripts/e2e-matrix-up.sh` & `scripts/e2e-matrix-down.sh`**: manage standalone Tuwunel via `e2e/docker-compose.matrix.yaml` (`E2E_MATRIX_COMPOSE_FILE` override), using the default image from `e2e/docker-compose.yaml` (override with `MINDROOM_TUWUNEL_IMAGE`) and waiting on `/_matrix/client/versions`. Use `just hs-up` / `just hs-down` instead for the default `e2e/docker-compose.yaml` workflow (`docker compose up -d --wait` and `down --volumes --remove-orphans`).
-- **`scripts/e2e-rtc.sh <slot> up|down|env`**: starts LiveKit (`livekit/livekit-server:latest`) and `e2e/rtc/authorization-service.mjs` on loopback ports `29200+n` (LiveKit signalling), `29300+n` (WebRTC TCP), `29400+n` (WebRTC UDP), and `29500+n` (auth service). `env` prints `E2E_LIVEKIT_SERVICE_URL` and `E2E_LIVEKIT_URL`. Used automatically by `e2e-slot.sh --rtc`.
+- **`scripts/e2e-rtc.sh <slot> up|down|env|preflight`**: manages LiveKit (`livekit/livekit-server:latest`) and `e2e/rtc/authorization-service.mjs` on loopback ports `29200+n` (LiveKit signalling), `29300+n` (WebRTC TCP), `29400+n` (WebRTC UDP), and `29500+n` (auth service).
+  `env` prints `E2E_LIVEKIT_SERVICE_URL` and `E2E_LIVEKIT_URL`.
+  `preflight` checks for an existing LiveKit container or live authorization process without starting or stopping either.
 
 ### MindRoom backend stack (`scripts/agent-stack/stack.py`)
 

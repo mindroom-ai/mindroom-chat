@@ -261,10 +261,15 @@ def stack_root() -> Path:
 
 
 @contextlib.contextmanager
-def locked(path: Path):
+def locked(path: Path, *, blocking: bool = True):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    if not blocking and path.is_symlink():
+        raise StackError(f"refusing unknown lock ({path})", 2)
+    with path.open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError as error:
+            raise StackError(f"slot is busy ({path})", 2) from error
         try:
             yield
         finally:
@@ -1086,6 +1091,32 @@ def read_state(slot_dir: Path) -> dict | None:
         return None
 
 
+def vacant(slot_dir: Path, slot: int) -> bool:
+    """A missing or idle slot is reusable; an interrupted start can have unrecorded processes."""
+    try:
+        if not stat.S_ISDIR(slot_dir.lstat().st_mode) or (slot_dir / "state.json").is_symlink():
+            return False
+    except FileNotFoundError:
+        return True
+    if not any(slot_dir.iterdir()):
+        return True
+    state = read_state(slot_dir)
+    pids = state.get("pids") if isinstance(state, dict) else None
+    if not isinstance(pids, dict) or "backend" not in pids or state.get("ready") is not True:
+        return False
+    for pid in pids.values():
+        if type(pid) is not int or not 0 < pid <= 2**31 - 1:
+            return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        return False
+    return not state.get("computers") or not subprocess.check_output(
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={SLOT_LABEL}={slot}"], text=True, timeout=5,
+    ).strip()
+
+
 def running(state: dict | None, slot_dir: Path) -> bool:
     """A start that finished (`ready`) and whose processes still run."""
     if not state or not state.get("ready"):
@@ -1771,7 +1802,7 @@ def exit_on_sigterm(_signum, _frame) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("slot", type=int)
-    parser.add_argument("command", choices=["up", "down", "status", "usage"])
+    parser.add_argument("command", choices=["up", "down", "status", "usage", "preflight"])
     parser.add_argument(
         "--model",
         choices=MODES,
@@ -1881,7 +1912,15 @@ def main() -> int:
     try:
         root = stack_root()
         slot_dir = root / f"slot-{args.slot}"
-        with locked(root / f"slot-{args.slot}.lock"):
+        with locked(root / f"slot-{args.slot}.lock", blocking=args.command != "preflight"):
+            if args.command == "preflight":
+                try:
+                    available = vacant(slot_dir, args.slot)
+                except (OSError, UnicodeError, subprocess.SubprocessError):
+                    available = False
+                if not available:
+                    raise StackError(f"slot is busy or has unknown state ({slot_dir}); stop it or pick another slot", 2)
+                return 0
             # Also a slot that an earlier version of this script left readable to others.
             if slot_dir.is_dir():
                 slot_dir.chmod(0o700)

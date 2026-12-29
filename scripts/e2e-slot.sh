@@ -58,21 +58,16 @@ main() {
   shift
   cd "$(dirname "$0")/.."
   repo="$PWD"
+  trap interrupt_slot INT TERM
   if [ "$slot" = build ]; then
     setup_snapshots
+    unset E2E_PLUGIN_DIRS MINDROOM_CLIENT_PLUGINS
     tree="$(mktemp -d "$snapshots/build-source.XXXXXXXX")"
     trap 'rm -rf "$tree"' EXIT
-    trap interrupt_slot INT TERM
-    unset E2E_PLUGIN_DIRS MINDROOM_CLIENT_PLUGINS
-    archive_snapshot "${1:-HEAD}"
-    build="$snapshots/builds/$sha"
-    run_child build_preview
+    snapshot "${1:-HEAD}" 1
     exit
   fi
-  if ! [[ "$slot" =~ ^[0-9]{1,2}$ ]]; then
-    echo "e2e-slot: invalid slot $slot" >&2
-    exit 2
-  fi
+  [[ "$slot" =~ ^[0-9]{1,2}$ ]] || fail "invalid slot"
   slot=$((10#$slot))
   if [ "$slot" = 0 ]; then
     export E2E_MATRIX_PORT=28008 E2E_APP_PORT=4200 COMPOSE_PROJECT_NAME=mindroom-client-e2e
@@ -91,88 +86,51 @@ main() {
       --preview) preview=1 ;;
       --fresh) fresh=1 ;;
       --rtc) rtc=1 ;;
-      --*)
-        echo "e2e-slot: unknown option $1" >&2
-        exit 2
-        ;;
+      --*) fail "unknown option $1" ;;
       *) break ;;
     esac
     shift
   done
-  [ $# -gt 0 ] || {
-    echo 'e2e-slot: no command given' >&2
-    exit 2
-  }
+  [ $# -gt 0 ] || fail "no command given"
   if [ "$preview" = 1 ] && [ -z "$snapshot_rev" ]; then snapshot_rev=HEAD; fi
   if [ -n "$snapshot_rev" ]; then fresh=1; fi
 
   live_dir="${E2E_LIVE_SLOTS_DIR:-/tmp/mindroom-slots}"
   [[ "$live_dir" = /* ]] || live_dir="$repo/$live_dir"
   live="$live_dir/$slot.live.json"
-  if [ "$1" = preflight ]; then
-    refuse_reserved
-    check_ports
-    exit
-  fi
-
-  # The homeserver definition: the checkout's, or after `cd "$tree"` below the snapshot's own, so
-  # uncommitted edits to it never reach a snapshot run either.
+  agent_stack() { python3 "$repo/scripts/agent-stack/stack.py" "$slot" "$@"; }
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
-  if [ "$1" = down ]; then
-    # Each part is tried; the exit status says whether all stopped.
-    status=0
-    compose down --volumes --remove-orphans || status=1
-    python3 "$repo/scripts/agent-stack/stack.py" "$slot" down || status=1
-    bash "$repo/scripts/e2e-rtc.sh" "$slot" down || status=1
-    exit "$status"
-  fi
-  if [ "$1" = up ]; then
-    compose --progress quiet down --volumes --remove-orphans
-    compose --progress quiet up -d --wait
-    exit
-  fi
+  case "$1" in
+    preflight) refuse_reserved; check_ports; exit ;;
+    down)
+      status=0
+      compose down --volumes --remove-orphans || status=1
+      agent_stack down || status=1
+      bash "$repo/scripts/e2e-rtc.sh" "$slot" down || status=1
+      exit "$status"
+      ;;
+    up) compose --progress quiet down --volumes --remove-orphans; compose --progress quiet up -d --wait; exit ;;
+  esac
 
   refuse_reserved
   setup_snapshots
   take_run_token "$@"
   private_dir "$live_dir"
   trap cleanup_slot EXIT
-  trap interrupt_slot INT TERM
   claim="$(mktemp "$live_dir/.e2e-$slot.XXXXXXXX")"
   # Link to the exact path live.py claims with O_EXCL; its deployment listing skips empty files.
-  if ! python3 -c 'import os, sys; os.link(*sys.argv[1:])' "$claim" "$live"; then
-    refuse_reserved
-    exit 2
+  python3 -c 'import os, sys; os.link(*sys.argv[1:])' "$claim" "$live" || fail "cannot claim $live"
+  if [ -n "${E2E_AGENT_STACK_ROOT:-}" ] && [[ "$E2E_AGENT_STACK_ROOT" != /* ]]; then
+    export E2E_AGENT_STACK_ROOT="$repo/$E2E_AGENT_STACK_ROOT"
   fi
-  if [ "$fresh" = 1 ]; then check_ports; fi
+  if [ "$fresh" = 1 ]; then fresh_preflight; fi
 
   if [ -n "$snapshot_rev" ]; then
     tree="$snapshots/slot-$slot"
-    archive_snapshot "$snapshot_rev"
-    # A server already listening on the slot port serves other code: fail instead of reusing it.
+    snapshot "$snapshot_rev" "$preview"
     export E2E_REUSE_EXISTING_SERVER=0
-    echo "e2e-slot $slot: snapshot of ${sha:0:12} in $tree" >&2
-
-    if [ "$preview" = 1 ]; then
-      build="$snapshots/builds/$sha"
-      # The plugin directories (E2E_PLUGIN_DIRS) and client plugins (MINDROOM_CLIENT_PLUGINS) are
-      # copied into the snapshot's e2e-plugins/, where the fixture page build finds the pages of
-      # each copy (scripts/e2e-plugin-pages.mjs). No commit pins them, so such a build is this run's own.
-      if [ -n "${E2E_PLUGIN_DIRS:-}${MINDROOM_CLIENT_PLUGINS:-}" ]; then
-        require_slot
-        build="$snapshots/builds/slot-$slot"
-        rm -rf "$build"
-        mkdir -p "$tree/e2e-plugins"
-        declare -A plugin_copies=()
-        copy_plugin_dirs E2E_PLUGIN_DIRS :
-        copy_plugin_dirs MINDROOM_CLIENT_PLUGINS ,
-      fi
-      require_slot
-      run_child build_preview
-      export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
-    fi
     cd "$tree"
     compose_file="$tree/e2e/docker-compose.yaml"
   fi
@@ -183,7 +141,6 @@ main() {
   # The snapshot supplies the call service, but host RTC occupancy is checked by this checkout
   # so snapshots of older commits also work.
   rtc_script="$PWD/scripts/e2e-rtc.sh"
-  if [ "$fresh" = 1 ]; then check_ports; fi
   if [ "$rtc" = 1 ]; then
     rtc_vars="$(bash "$rtc_script" "$slot" env)"
     eval "$rtc_vars"
@@ -191,20 +148,17 @@ main() {
     require_slot
     rtc_started=1
     run_child bash "$rtc_script" "$slot" up
-    require_slot
-    if [ "$fresh" = 1 ]; then check_ports; fi
   fi
   if [ "$fresh" = 1 ]; then
-    require_slot
-    # Quiet, not silenced: a Docker failure here must say why the run stopped.
-    matrix_touched=1
+    fresh_preflight
+    cleanup_matrix=1
     run_child compose --progress quiet down --volumes --remove-orphans
   fi
   # With --rtc, `up` also recreates a running homeserver that does not announce the call service yet.
-  if [ "$rtc" = 1 ] ||
+  if [ "$fresh" = 1 ] || [ "$rtc" = 1 ] ||
     ! curl -fsS -o /dev/null "http://127.0.0.1:$E2E_MATRIX_PORT/_matrix/client/versions" 2>/dev/null; then
     require_slot
-    matrix_touched=1
+    [ "$rtc" = 0 ] || cleanup_matrix=1
     run_child compose --progress quiet up -d --wait
   fi
   # Dev servers started for this slot do not watch files (see vite.config.js); set E2E_NO_WATCH=0 to watch.
@@ -212,12 +166,8 @@ main() {
   export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || true)}"
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
-  if [[ -t 0 || -t 1 || -t 2 ]]; then
-    # Keep direct terminal commands in the terminal's foreground process group.
-    without_token "$@"
-  else
-    run_child "$@"
-  fi
+  # A direct terminal command stays in its foreground process group.
+  if [[ -t 0 || -t 1 || -t 2 ]]; then without_token "$@"; else run_child "$@"; fi
 }
 
 setup_snapshots() {
@@ -227,20 +177,28 @@ setup_snapshots() {
   private_dir "$snapshots"
 }
 
-archive_snapshot() {
-  sha="$(git rev-parse --verify --quiet "$1^{commit}")" || {
-    echo "e2e-slot: $1 is not a commit" >&2
-    exit 2
-  }
-  if [ "$slot" != build ]; then
-    require_slot
-    rm -rf "$tree"
-  fi
+snapshot() {
+  sha="$(git rev-parse --verify --quiet "$1^{commit}")" || fail "$1 is not a commit"
+  if [ "$slot" != build ]; then require_slot; rm -rf "$tree"; fi
   mkdir -p "$tree"
   git archive "$sha" | tar -x -C "$tree"
   ln -s "$repo/node_modules" "$tree/node_modules"
   # The copy has no .git, so give the build the version the checkout would report.
   export MINDROOM_BUILD_VERSION="$sha"
+  [ "$2" = 1 ] || return 0
+  build="$snapshots/builds/$sha"
+  if [ -n "${E2E_PLUGIN_DIRS:-}${MINDROOM_CLIENT_PLUGINS:-}" ]; then
+    # Plugins are not pinned by the commit, so build from private copies each run.
+    build="$snapshots/builds/slot-$slot"
+    mkdir -p "$tree/e2e-plugins"
+    declare -A plugin_copies=()
+    copy_plugin_dirs E2E_PLUGIN_DIRS :
+    copy_plugin_dirs MINDROOM_CLIENT_PLUGINS ,
+  fi
+  run_child build_preview
+  if [ "$slot" != build ]; then
+    export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
+  fi
 }
 
 build_preview() {
@@ -248,7 +206,8 @@ build_preview() {
   (
     # One build per commit (per run with plugin directories); slots that start together wait for the first one.
     flock 9
-    if [ ! -e "$build/.complete" ]; then
+    if [[ "$build" = "$snapshots/builds/slot-$slot" || ! -e "$build/.complete" ]]; then
+      if [ "$slot" != build ]; then require_slot; fi
       echo "e2e-slot: building ${sha:0:12} into $build" >&2
       partial="$build.partial"
       rm -rf "$partial"
@@ -262,6 +221,7 @@ build_preview() {
         exit 1
       fi
       touch "$partial/.complete"
+      if [ "$slot" != build ]; then require_slot; fi
       rm -rf "$build"
       mv "$partial" "$build"
     fi
@@ -271,11 +231,10 @@ build_preview() {
   ) 9>"$build.lock"
 }
 
+fail() { echo "e2e-slot $slot: $*" >&2; exit 2; }
+
 refuse_reserved() {
-  if [ -e "$live" ] || [ -L "$live" ]; then
-    echo "e2e-slot $slot: a live deployment or E2E run claims the slot ($live); pick another slot" >&2
-    exit 2
-  fi
+  if [[ -e "$live" || -L "$live" ]]; then fail "a live deployment or E2E run claims the slot ($live)"; fi
 }
 
 check_ports() {
@@ -292,25 +251,20 @@ for port in map(int, sys.argv[2:]):
 PYTHON
 }
 
+fresh_preflight() { require_slot; check_ports; agent_stack preflight; require_slot; }
+
 owns_slot() { [[ -n "${claim:-}" && ! -L "$live" && "$claim" -ef "$live" ]]; }
 
-require_slot() {
-  owns_slot || {
-    echo "e2e-slot $slot: lost the slot claim ($live)" >&2
-    exit 2
-  }
-}
+require_slot() { owns_slot || fail "lost the slot claim ($live)"; }
 
 cleanup_slot() {
   trap '' INT TERM
-  if [ "${rtc_started:-0}" = 1 ] && owns_slot; then
-    bash "$rtc_script" "$slot" down || true
-  fi
-  if [ "${matrix_touched:-0}" = 1 ] && owns_slot; then
+  if [ "${rtc_started:-0}" = 1 ] && owns_slot; then bash "$rtc_script" "$slot" down || true; fi
+  if [ "${cleanup_matrix:-0}" = 1 ] && owns_slot; then
     if [ "$fresh" = 1 ]; then
       compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-      if owns_slot; then python3 "$repo/scripts/agent-stack/stack.py" "$slot" down || true; fi
-    elif [ "$rtc" = 1 ]; then
+      if owns_slot; then agent_stack down || true; fi
+    else
       # The homeserver outlives the run: it stops naming the call service that is gone.
       E2E_LIVEKIT_SERVICE_URL='' compose --progress quiet up -d --wait >/dev/null 2>&1 || true
     fi
@@ -323,17 +277,27 @@ cleanup_slot() {
 run_child() {
   set -m
   # Keep the wrapper alive until the foreground child has handled SIGINT.
-  (set +m; trap : INT; without_token "$@") &
+  (set +m; trap : INT TERM; without_token "$@") &
   set +m
   wait "$!"
 }
 
 interrupt_slot() {
   trap '' INT TERM
-  local pid
-  # Playwright handles INT, reaping its detached web server before it exits.
-  for pid in $(jobs -p); do kill -INT -- "-$pid" 2>/dev/null || true; done
-  wait || true
+  local pid sig i
+  pid=$(jobs -p) # Only one headless job is active at a time.
+  if [ -n "$pid" ]; then
+    # Give Playwright time to stop its detached web server; inherited ignored INT is possible.
+    for sig in INT TERM KILL; do
+      kill "-$sig" -- "-$pid" 2>/dev/null || break
+      [ "$sig" != KILL ] || break
+      for ((i = 0; i < 20; i++)); do
+        kill -0 -- "-$pid" 2>/dev/null || break 2
+        sleep 0.1
+      done
+    done
+    wait "$pid" || true
+  fi
   exit 130
 }
 

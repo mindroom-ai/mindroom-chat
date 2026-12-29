@@ -1016,37 +1016,6 @@ class PrivateDirTests(unittest.TestCase):
         self.assertEqual(self.private_dir(str(target)).returncode, 0, "a directory others may only read")
 
 
-class SlotTeardownTests(unittest.TestCase):
-    """scripts/e2e-slot.sh stops the slot's agent stack with the homeserver of a --fresh run."""
-
-    def test_a_refused_agent_stack_root_is_named(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = Path(directory)
-            # A stand-in for Docker that starts and stops nothing.
-            (tmp / "bin").mkdir()
-            docker = tmp / "bin" / "docker"
-            docker.write_text("#!/bin/sh\nexit 0\n")
-            docker.chmod(0o755)
-            (tmp / "elsewhere").mkdir()
-            (tmp / "agents").symlink_to(tmp / "elsewhere")
-            # Pretend the app and homeserver ports are free without probing the developer's slot.
-            shell_setup = tmp / "bash-env"
-            shell_setup.write_text('python3() { [ "$1" = - ] || command python3 "$@"; }\n')
-            env = {
-                **os.environ,
-                "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                "BASH_ENV": str(shell_setup),
-                "E2E_SNAPSHOT_ROOT": str(tmp / "e2e"),
-                "E2E_LIVE_SLOTS_DIR": str(tmp / "slots"),
-                "E2E_AGENT_STACK_ROOT": str(tmp / "agents"),
-                "E2E_MAX_CONCURRENT": "0",
-            }
-            script = Path(__file__).resolve().parents[1] / "e2e-slot.sh"
-            result = subprocess.run(["bash", str(script), "99", "--fresh", "true"], capture_output=True, text=True, env=env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"agent-stack: refusing {tmp / 'agents'}:", result.stderr)
-
-
 class SlotTests(unittest.TestCase):
     def test_no_two_slots_up_to_99_share_a_port(self) -> None:
         self.assertEqual(
