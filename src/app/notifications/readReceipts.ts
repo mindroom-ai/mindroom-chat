@@ -15,7 +15,10 @@ import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
-import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  getRootThreadBundle,
+} from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -110,31 +113,26 @@ const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
   return latest;
 };
 
-/** Add bundled receipt candidates without changing how any SDK copy contributes its own finish. */
-const wholeThreadTail = (
-  room: Room,
-  thread: Thread,
-  knownTail = latestThreadReply(thread),
-  isReply = isConfirmedReply
-) => {
+/** Add receipt candidates without changing how any SDK copy contributes its own finish. */
+const wholeThreadTail = (room: Room, thread: Thread, sdkTail = latestThreadReply(thread)) => {
   const { id: rootId, replyToEvent: summary } = thread;
   const root = resolveThreadRootRevision(room, rootId)?.event;
   const bundled = getBundledThreadPreviews(room, root).reply;
   const id = bundled?.getId();
-  if (!id || !bundled || !isReply(bundled, room)) return { target: knownTail };
+  if (!id || !bundled || !isConfirmedReply(bundled, room)) return { target: sdkTail };
   const sdkCopy =
     thread.events?.find((event) => event.getId() === id) ??
     (summary?.getId() === id ? summary : undefined);
   if (sdkCopy ? sdkCopy.getSender() !== bundled.getSender() : hasLoadedFirstThreadPage(thread))
-    return { target: knownTail };
+    return { target: sdkTail };
 
-  let target = knownTail;
+  let target = sdkTail;
   let parent: MatrixEvent | undefined;
   const coldCopy = sdkCopy ? undefined : room.findEventById(id);
   for (const reply of [bundled, coldCopy]) {
     if (!reply || reply.threadRootId !== rootId || reply.getSender() !== bundled.getSender())
       continue;
-    if (!isReply(reply, room)) continue;
+    if (!isConfirmedReply(reply, room)) continue;
     if (!sdkCopy && newer(reply, target) === reply) {
       target = reply;
       parent = reply;
@@ -372,22 +370,46 @@ const receiptReachesKnownTail = (
   const isReply = classic ? isConfirmedUnreadReply : isConfirmedReply;
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
-  const followsTarget = (event: MatrixEvent | null | undefined) =>
-    !!event &&
-    (isReply(event, room)
-      ? (event.getId() !== target.relationEventId && isLater(event)) ||
-        isLater(finishingEditOf(event, thread))
-      : isConfirmedFinishingEdit(event) && isLater(event));
-  return (
-    loadedTail !== undefined &&
-    !loadedTail.some(followsTarget) &&
-    !thread.events?.some(followsTarget) &&
-    !followsTarget(thread.replyToEvent) &&
-    // Classic can know a finish even after the SDK summary moves on to a different reply.
-    (!classic ||
-      (!followsTarget(getRetainedThreadSummaryReply(thread)) &&
-        wholeThreadTail(room, thread, target, isReply).target === target))
-  );
+  const follows = (event: MatrixEvent | null | undefined, bundled = false) => {
+    if (!event) return false;
+    if (!isReply(event, room)) return isConfirmedFinishingEdit(event) && isLater(event);
+    const id = event.getId();
+    if (bundled && id) {
+      const held =
+        thread.findEventById?.(id) ??
+        (thread.replyToEvent?.getId() === id ? thread.replyToEvent : undefined);
+      if (held && held.getSender() !== event.getSender()) return false;
+    }
+    if (id !== target.relationEventId && isLater(event)) return true;
+    const finish = finishingEditOf(event, thread);
+    return (
+      !!finish &&
+      isLater(finish) &&
+      (!bundled ||
+        (!!id && !!threadEditRevision(room, id, event.getSender(), finish, event.getType())))
+    );
+  };
+  if (
+    !loadedTail ||
+    loadedTail.some((event) => follows(event)) ||
+    thread.events?.some((event) => follows(event)) ||
+    follows(thread.replyToEvent)
+  )
+    return false;
+  if (!classic) return true;
+  if (follows(getRetainedThreadSummaryReply(thread))) return false;
+  // A fresh listing can know replies before repair puts them in an already initialized thread.
+  const root = resolveThreadRootRevision(room, thread.id)?.event;
+  const rootBundle = getRootThreadBundle(root);
+  const listing = thread.serverThreadSummary;
+  return ![listing, rootBundle === listing ? undefined : rootBundle].some((bundle) => {
+    if (!bundle) return false;
+    const { reply, latestReply } = getBundledThreadPreviews(room, root, {
+      bundle,
+      includeLatestReply: true,
+    });
+    return follows(reply, true) || follows(latestReply, true);
+  });
 };
 
 /** Read exactly the finish the reader saw, without picking a different reply from the tail. */
@@ -536,16 +558,19 @@ const readShownThreadReplies = async (
 ): Promise<void> => {
   const room = mx.getRoom(roomId);
   if (!room) return;
-  const newestByThread = new Map<string, MatrixEvent>();
+  const byThread = new Map<string, { rows: MatrixEvent[]; seen: MatrixEvent }>();
   shown.forEach((event) => {
     const rootId = event.threadRootId;
     if (!rootId || !isConfirmedMatrixEventId(rootId)) return;
     if (!isConfirmedReply(event, room) && !isConfirmedFinishingEdit(event)) return;
-    newestByThread.set(rootId, newer(newestByThread.get(rootId), event) ?? event);
+    const group = byThread.get(rootId) ?? { rows: [], seen: event };
+    byThread.set(rootId, group);
+    group.rows.push(event);
+    group.seen = newer(group.seen, event) ?? event;
   });
   const userId = mx.getUserId();
   await Promise.all(
-    [...newestByThread].map(async ([rootId, seen]) => {
+    [...byThread].map(async ([rootId, { rows, seen }]) => {
       const thread = room.getThread(rootId);
       const target =
         thread && !seen.isRelation(RelationType.Replace)
@@ -554,8 +579,7 @@ const readShownThreadReplies = async (
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
       const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
-      const threadShown = shown.filter((event) => event.threadRootId === rootId);
-      const reachesTail = thread && receiptReachesKnownTail(thread, target, threadShown, 'classic');
+      const reachesTail = thread && receiptReachesKnownTail(thread, target, rows, 'classic');
       await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );

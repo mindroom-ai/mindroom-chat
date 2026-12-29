@@ -31,6 +31,7 @@ import {
   unignoreThread,
 } from '../../preferences/roamingIgnoredThreads';
 import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '../seenThreadRoots';
+import { relistThreadsAfterGaps } from '../client/threadListGaps';
 import {
   getRetainedThreadSummaryReply,
   keepUnopenedThreadEditsShown,
@@ -633,6 +634,9 @@ describe('useBindRoomToUnreadAtom', () => {
     ['full', '$shown-finish', 3],
     ['SDK timeline', '$shown-finish', 5],
     ['SDK summary', '$shown-finish', 5],
+    ['listing ahead of repair', '$shown-finish', 5],
+    ['listing with two distinct reply slots', '$shown-finish', 5],
+    ['listing with a redacted reply', '$shown-finish', 3],
     ['earlier shown reply finishes later', '$shown-finish', 5],
     ['later bundled finish', '$shown-finish', 5],
     ['earlier bundled finish', '$shown-finish', 3],
@@ -642,9 +646,12 @@ describe('useBindRoomToUnreadAtom', () => {
     ['missing thread', '$shown', 5],
   ])('reads Classic rows with %s', async (coverage, expectedTarget, expectedTotal) => {
     const previousSupport = Thread.hasServerSideSupport;
+    const previousListSupport = Thread.hasServerSideListSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
     onTestFinished(() => {
       Thread.hasServerSideSupport = previousSupport;
+      Thread.hasServerSideListSupport = previousListSupport;
       vi.restoreAllMocks();
     });
     const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
@@ -655,7 +662,7 @@ describe('useBindRoomToUnreadAtom', () => {
     room.updateMyMembership('join');
     onTestFinished(keepUnopenedThreadEditsShown(mx));
     const post = deferred<object>();
-    const requests = vi.spyOn(mx.http, 'authedRequest').mockReturnValue(post.promise);
+    const transport = vi.spyOn(mx.http, 'authedRequest').mockReturnValue(post.promise);
 
     const reply = (id: string, ts: number) =>
       threadReply(id, room.roomId, '@writer:example.org', ts);
@@ -700,6 +707,64 @@ describe('useBindRoomToUnreadAtom', () => {
     if (coverage !== 'missing thread') {
       const thread = room.createThread(THREAD_ID, root, [], false);
       await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(summary.getId()));
+      if (coverage.startsWith('listing ')) {
+        thread.initialEventsFetched = true;
+        thread.addEvents([shown], false);
+        if (coverage === 'listing with a redacted reply')
+          later.setUnsigned({
+            redacted_because: {
+              event_id: '$redaction',
+              type: 'm.room.redaction',
+              sender: '@writer:example.org',
+              origin_server_ts: 500,
+              content: { redacts: '$later' },
+              unsigned: {},
+            },
+          });
+        const listed = {
+          ...root.event,
+          event_id: THREAD_ID,
+          room_id: room.roomId,
+          type: root.getType(),
+          sender: '@writer:example.org',
+          origin_server_ts: root.getTs(),
+          content: root.getContent(),
+          unsigned: {
+            'm.relations': {
+              'm.thread': {
+                count: 3,
+                latest_event: later.event,
+                ...(coverage === 'listing with two distinct reply slots' && {
+                  'io.mindroom.latest_reply': detached.event,
+                }),
+              },
+            },
+          },
+        };
+        vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
+          start: 'listing',
+          chunk: [listed],
+        });
+        vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+          chunk: [],
+          start: 'fwd',
+          end: 'back',
+        });
+        const page = deferred<{ chunk: never[] }>();
+        const repair = vi.spyOn(mx, 'fetchRelations').mockReturnValue(page.promise);
+        const stop = relistThreadsAfterGaps(mx);
+        onTestFinished(() => {
+          stop();
+          page.resolve({ chunk: [] });
+        });
+        room.resetLiveTimeline('sync-back', 'sync-forward');
+        await vi.waitFor(() =>
+          expect(thread.serverThreadSummary?.latest_event?.event_id).toBe('$later')
+        );
+        if (coverage !== 'listing with a redacted reply') expect(repair).toHaveBeenCalledOnce();
+        expect(thread.replyToEvent?.getId()).not.toBe('$later');
+        expect(thread.findEventById('$later')).toBeUndefined();
+      }
       if (coverage === 'SDK timeline') thread.addEvents([later], false);
       if (coverage === 'shown quiet title') rows.push(title);
       if (coverage === 'earlier shown reply finishes later') {
@@ -733,7 +798,7 @@ describe('useBindRoomToUnreadAtom', () => {
     const read = markShownThreadRepliesAsRead(mx, room.roomId, rows, false);
     try {
       await vi.waitFor(() =>
-        expect(requests).toHaveBeenCalledExactlyOnceWith(
+        expect(transport).toHaveBeenCalledExactlyOnceWith(
           'POST',
           `/rooms/${encodeURIComponent(room.roomId)}/receipt/m.read/${encodeURIComponent(expectedTarget)}`,
           undefined,
