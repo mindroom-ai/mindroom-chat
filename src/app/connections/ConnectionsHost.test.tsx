@@ -259,6 +259,14 @@ const visit = (
   return render(store ? <Provider store={store}>{app}</Provider> : app);
 };
 const picker = () => screen.getByRole('combobox', { name: 'sharedUi.serverPicker.server' });
+const backToChat = () =>
+  screen.getByRole('button', { name: 'mindroomUi.local-mindroom.connect.backToChat' });
+const expectLoading = () => {
+  expect(screen.getByRole('status').textContent).toBe('mindroomUi.connectionsHost.loading');
+  expect(screen.queryByRole('heading')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
+  expect(backToChat().hasAttribute('data-page-back-owner')).toBe(true);
+};
 
 afterEach(() => {
   cleanup();
@@ -313,23 +321,29 @@ it.each([
   }
 );
 
-it('keeps Back to chat and Retry available when the workspace stylesheet fails to load', async () => {
+it('starts loading the workspace stylesheet alongside identity and keeps Back and Retry on failure', async () => {
   origins = [first];
   transports = {};
-  fixture(first, async () => me);
+  const identity = deferred<unknown>();
+  const stylesheet = deferred<Record<string, never>>();
+  const readMe = fixture(first, () => identity.promise);
+  const loadStylesheet = vi.fn(() => stylesheet.promise);
   vi.resetModules(); // The shared lazy component may already have loaded in another test.
-  vi.doMock('@mindroom/connections-ui/style.css', () => {
-    throw new Error('Workspace stylesheet failed to load');
-  });
+  vi.doMock('@mindroom/connections-ui/style.css', loadStylesheet);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
     const { ConnectionsHost } = await import('./ConnectionsHost');
+    expect(loadStylesheet).not.toHaveBeenCalled();
     visit('/manage-connections/', <ConnectionsHost />);
+    expect(readMe).toHaveBeenCalledOnce();
+    await waitFor(() => expect(loadStylesheet).toHaveBeenCalledOnce());
+    expectLoading();
+    await act(async () => identity.resolve(me));
+    expectLoading();
+    await act(async () => stylesheet.reject(new Error('Workspace stylesheet failed to load')));
     expect(await screen.findByText('sharedUi.partUnavailable.failed')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'sharedUi.partUnavailable.retry' })).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'mindroomUi.local-mindroom.connect.backToChat' })
-    );
+    fireEvent.click(backToChat());
     expect(screen.getByText('Chat home')).toBeTruthy();
   } finally {
     warn.mockRestore();
@@ -389,6 +403,23 @@ it('opens a scoped agent view from a conversation, changes section, and returns 
   });
   fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
   expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
+});
+
+it('lets Back return to the conversation without waiting for a single server identity', async () => {
+  origins = [first];
+  transports = {};
+  const identity = deferred<unknown>();
+  const readMe = fixture(first, () => identity.promise);
+  visit('/room/example');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Connections' }));
+  expect(readMe).toHaveBeenCalledOnce();
+  expectLoading();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByText(first)).toBeNull();
+  fireEvent.click(backToChat());
+  await act(async () => identity.resolve(me));
+  expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
 });
 
 it('returns to the scoped Agents entry after following a Models link', async () => {
@@ -452,6 +483,7 @@ it('does not latch a workspace default from the partial list', async () => {
   const readFirst = fixture(first, async () => me);
   fixture(second, async () => me, 2);
   const { rerender } = visit('/manage-connections/');
+  expectLoading();
   expect(readFirst).not.toHaveBeenCalled();
 
   pending = false;
@@ -464,6 +496,33 @@ it('does not latch a workspace default from the partial list', async () => {
   expect(readFirst).not.toHaveBeenCalled();
   fireEvent.change(picker(), { target: { value: second } });
   expect(await screen.findByText(`Example Owner ${second} overview`)).toBeTruthy();
+});
+
+it('keeps the server picker usable before a transport and while its identity is pending', async () => {
+  origins = [first, second];
+  transports = {};
+  const entry = `/manage-connections/?view=agents&agent=demo&server=${encodeURIComponent(first)}`;
+  const page = () => (
+    <MemoryRouter initialEntries={[entry]}>
+      <App />
+    </MemoryRouter>
+  );
+  const { rerender } = render(page());
+  expectLoading();
+  expect(picker()).toHaveProperty('value', first);
+
+  const identity = deferred<unknown>();
+  const readFirst = fixture(first, () => identity.promise);
+  const readSecond = fixture(second, async () => me, 2);
+  rerender(page());
+  expectLoading();
+  expect(readFirst).toHaveBeenCalledOnce();
+  expect(readSecond).not.toHaveBeenCalled();
+  fireEvent.change(picker(), { target: { value: second } });
+  expect(await screen.findByText(`Example Owner ${second} agents`)).toBeTruthy();
+  await act(async () => identity.resolve(me));
+  expect(picker()).toHaveProperty('value', second);
+  expect(screen.queryByText(`Example Owner ${first} agents demo`)).toBeNull();
 });
 
 it('requires a trusted choice for an unmatched hint, and does not substitute a removed server', async () => {

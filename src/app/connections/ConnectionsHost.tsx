@@ -1,7 +1,8 @@
 import { useOpenConnections } from '../destinations/useOpenConnections';
 import { useOpenSettings } from '../navigation/useOpenSettings';
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Box, Spinner, Text } from 'folds';
+import { IconArrowLeft, IconPlug } from '@tabler/icons-react';
+import { Box, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -42,12 +43,20 @@ import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { useConnectionsServerOrigins, useConnectionsTransport } from './useConnectionsTransport';
 import * as css from './ConnectionsRoute.css';
 
+const importWorkspace = () =>
+  Promise.all([
+    import('@mindroom/connections-ui'),
+    import('@mindroom/connections-ui/style.css'),
+  ]).then(([{ ConnectionsWorkspace: Workspace }]) => ({ default: Workspace }));
+let workspaceLoad: ReturnType<typeof importWorkspace> | undefined;
+const loadWorkspace = () => (workspaceLoad ??= importWorkspace());
+
 const ConnectionsWorkspace = lazyPart<ConnectionsWorkspaceProps>(
-  async () => {
-    const { ConnectionsWorkspace: Workspace } = await import('@mindroom/connections-ui');
-    await import('@mindroom/connections-ui/style.css');
-    return { default: Workspace };
-  },
+  () =>
+    loadWorkspace().catch((cause: unknown) => {
+      workspaceLoad = undefined; // Let lazyPart's Retry start a fresh load.
+      throw cause;
+    }),
   ({ onBack, serverPicker, retryLoad }) => (
     <HostStatus {...{ onBack, serverPicker }}>
       <PartUnavailable retryLoad={retryLoad} />
@@ -143,10 +152,16 @@ function SignedInConnections() {
           </option>
         ))}
       </NativeSelect>
-    ) : selected ? (
+    ) : null;
+  const serverLabel =
+    !serverPicker && selected ? (
       <Text size="T200" className={css.ServerOrigin}>
         {selected}
       </Text>
+    ) : null;
+  const browserFallback =
+    selected && !origin ? (
+      <ConnectionsBrowserFallback key={selected} origin={selected} {...{ view, agentName }} />
     ) : null;
   const selectionMessage =
     choices.length === 0
@@ -166,22 +181,22 @@ function SignedInConnections() {
         {transport ? (
           <ScopedConnections
             key={transport.scopeKey}
-            {...{ transport, view, agentName, navigate, onBack, serverPicker }}
+            {...{ transport, view, agentName, navigate, onBack, serverPicker, serverLabel }}
           />
+        ) : pending || (origin && !retry) ? (
+          <HostLoading
+            onBack={onBack}
+            serverPicker={serverPicker ?? (browserFallback && serverLabel)}
+          >
+            {browserFallback}
+          </HostLoading>
         ) : (
-          <HostStatus {...{ onBack, serverPicker }}>
-            {origin && !pending && <LoadingConnections />}
-            <ConnectionsConfigStatus {...{ pending, retry }}>
+          <HostStatus onBack={onBack} serverPicker={serverPicker ?? serverLabel}>
+            <ConnectionsConfigStatus pending={false} retry={retry}>
               {!selected && <Text size="T300">{t(selectionMessage)}</Text>}
             </ConnectionsConfigStatus>
-            {selected && !origin && (
-              <ConnectionsBrowserFallback
-                key={selected}
-                origin={selected}
-                {...{ view, agentName }}
-              />
-            )}
-            {!pending && !retry && origins.length === 0 && (
+            {browserFallback}
+            {!retry && origins.length === 0 && (
               <KitButton onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}>
                 {t('commandPalette.actions.openSettings')}
               </KitButton>
@@ -237,9 +252,10 @@ type ScopedProps = Pick<
   'view' | 'agentName' | 'navigate' | 'onBack' | 'serverPicker'
 > & {
   transport: ConnectionsTransport;
+  serverLabel: ReactNode;
 };
 
-function ScopedConnections({ transport, ...props }: ScopedProps) {
+function ScopedConnections({ transport, serverPicker, serverLabel, ...props }: ScopedProps) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const mx = useMatrixClient();
@@ -259,6 +275,8 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   const [attempt, setAttempt] = useState(0);
   const [browserFailed, setBrowserFailed] = useState(false);
   useEffect(() => {
+    // Start the assets with identity, but let lazyPart handle any failure once identity is valid.
+    void loadWorkspace().catch(() => undefined);
     const controller = new AbortController();
     const { signal } = controller;
     void transport
@@ -274,11 +292,8 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
     return () => controller.abort();
   }, [transport, attempt]);
 
-  const loading = (
-    <HostStatus {...props}>
-      <LoadingConnections />
-    </HostStatus>
-  );
+  const loading = <HostLoading onBack={props.onBack} serverPicker={serverPicker} />;
+  const statusProps = { onBack: props.onBack, serverPicker: serverPicker ?? serverLabel };
   if (!state) return loading;
   const { view, agentName } = props;
   const browserFallback = (
@@ -287,7 +302,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   if ('failure' in state) {
     const { failure } = state;
     return (
-      <HostStatus {...props}>
+      <HostStatus {...statusProps}>
         <Text as="p" size="T300" role="alert">
           {t(`mindroomUi.connectionsHost.${failure}`)}
         </Text>
@@ -314,6 +329,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
       )}
       <ConnectionsWorkspace
         {...props}
+        serverPicker={statusProps.serverPicker}
         backendOrigin={transport.origin}
         request={transport.request}
         agentDevice={agentDevice}
@@ -358,11 +374,9 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   );
 }
 
-function HostStatus({
-  onBack,
-  serverPicker,
-  children,
-}: Pick<ScopedProps, 'onBack' | 'serverPicker'> & { children: ReactNode }) {
+type HostChromeProps = Pick<ScopedProps, 'onBack' | 'serverPicker'> & { children?: ReactNode };
+
+function HostStatus({ onBack, serverPicker, children }: HostChromeProps) {
   const { t } = useTranslation();
   return (
     <div className={css.HostStatus}>
@@ -385,12 +399,28 @@ function HostStatus({
   );
 }
 
-function LoadingConnections() {
+function HostLoading({ onBack, serverPicker, children }: HostChromeProps) {
   const { t } = useTranslation();
   return (
-    <Box gap="200" alignItems="Center" role="status">
-      <Spinner size="100" variant="Secondary" />
-      <Text size="T300">{t('mindroomUi.connectionsHost.loading')}</Text>
-    </Box>
+    <div className={css.Opening}>
+      <Box gap="300" wrap="Wrap" alignItems="Center">
+        <KitButton
+          className={css.OpeningBack}
+          fill="None"
+          onClick={onBack}
+          data-page-back-owner=""
+          before={<IconArrowLeft size={16} aria-hidden data-directional="" />}
+        >
+          {t('mindroomUi.local-mindroom.connect.backToChat')}
+        </KitButton>
+        {serverPicker}
+        {children}
+      </Box>
+      <div className={css.OpeningStatus} role="status">
+        <IconPlug className={css.OpeningIcon} size="1.625rem" stroke={1.5} aria-hidden />
+        <Text size="T300">{t('mindroomUi.connectionsHost.loading')}</Text>
+        <span className={css.OpeningProgress} aria-hidden />
+      </div>
+    </div>
   );
 }
