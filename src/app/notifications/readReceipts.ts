@@ -105,20 +105,20 @@ const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
   return latest;
 };
 
-/** Add receipt candidates without changing how any SDK copy contributes its own finish. */
-const wholeThreadTail = (room: Room, thread: Thread, sdkTail = latestThreadReply(thread)) => {
+/** Add bundled receipt candidates without changing how any SDK copy contributes its own finish. */
+const wholeThreadTail = (room: Room, thread: Thread, knownTail = latestThreadReply(thread)) => {
   const { id: rootId, replyToEvent: summary } = thread;
   const root = resolveThreadRootRevision(room, rootId)?.event;
   const bundled = getBundledThreadPreviews(room, root).reply;
   const id = bundled?.getId();
-  if (!id || !bundled || !isConfirmedReply(bundled, room)) return { target: sdkTail };
+  if (!id || !bundled || !isConfirmedReply(bundled, room)) return { target: knownTail };
   const sdkCopy =
     thread.events?.find((event) => event.getId() === id) ??
     (summary?.getId() === id ? summary : undefined);
   if (sdkCopy ? sdkCopy.getSender() !== bundled.getSender() : hasLoadedFirstThreadPage(thread))
-    return { target: sdkTail };
+    return { target: knownTail };
 
-  let target = sdkTail;
+  let target = knownTail;
   let parent: MatrixEvent | undefined;
   const coldCopy = sdkCopy ? undefined : room.findEventById(id);
   for (const reply of [bundled, coldCopy]) {
@@ -538,7 +538,11 @@ const readShownThreadReplies = async (
       const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
       // The room can be live before this thread's tail is shown or even loaded.
       const threadShown = shown.filter((event) => event.threadRootId === rootId);
-      const reachesTail = thread && receiptReachesKnownTail(thread, target, threadShown);
+      // A title summary can hide a finishing edit on a separate bundled reply.
+      const reachesTail =
+        thread &&
+        receiptReachesKnownTail(thread, target, threadShown) &&
+        wholeThreadTail(room, thread, target).target === target;
       await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );

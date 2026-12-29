@@ -117,7 +117,7 @@ const makeRoom = (roomId = '!desk:example.org') => {
     getReadReceiptForUserId: () =>
       state.read && { eventId: state.read.getId(), data: { ts: state.read.getTs() } },
     getThreads: () => state.threads,
-    threadsTimelineSets: [{}],
+    threadsTimelineSets: [{ findEventById: () => undefined }],
     hasThreadUnreadNotification: () => state.thread.total > 0,
   });
 };
@@ -651,6 +651,70 @@ describe('useBindRoomToUnreadAtom', () => {
       expect(target.threadRootId).toBe(THREAD_ID);
       expect(entry()).toEqual(
         coverage === 'full' ? { total: 3, highlight: 0 } : { total: 5, highlight: 1 }
+      );
+    }
+  );
+
+  it.each([240, 400])(
+    'reads the Classic finish with a title summary and a bundled finish at %s',
+    async (bundledFinishTs) => {
+      const room = makeRoom();
+      room.state.main = { total: 3, highlight: 0 };
+      room.state.thread = { total: 2, highlight: 1 };
+      const { mx, entry, emitReceipt } = setUp(room);
+      const sender = '@writer:example.org';
+      const shown = threadReply('$shown', room.roomId, sender, 200);
+      const finish = finishOf(shown, '$shown-finish', 250);
+      shown.makeReplaced(finish);
+      const bundled = threadReply('$bundled', room.roomId, sender, 210);
+      bundled.setUnsigned({
+        'm.relations': { 'm.replace': finishOf(bundled, '$bundled-finish', bundledFinishTs).event },
+      });
+      const rawTitle = threadReply('$title', room.roomId, sender, 225);
+      const title = new MatrixEvent({
+        ...rawTitle.event,
+        content: {
+          ...rawTitle.getContent(),
+          msgtype: 'm.notice',
+          'io.mindroom.thread_summary': { summary: 'Summary' },
+        },
+      });
+      const root = message(THREAD_ID, room.roomId);
+      root.setUnsigned({
+        'm.relations': {
+          'm.thread': {
+            count: 3,
+            latest_event: title.event,
+            'io.mindroom.latest_reply': bundled.event,
+          },
+        },
+      });
+      const thread = {
+        room,
+        id: THREAD_ID,
+        rootEvent: root,
+        events: [shown],
+        replyToEvent: title,
+        findEventById: () => undefined,
+        getReadReceiptForUserId: () => undefined,
+      };
+      Object.assign(room, { getThread: () => thread });
+      const client = Object.assign(mx, {
+        sendReceipt: vi.fn((target: MatrixEvent) => emitReceipt(target)),
+      });
+
+      await markShownThreadRepliesAsRead(client as never, room.roomId, [shown], false);
+
+      expect(client.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+        expect.any(MatrixEvent),
+        ReceiptType.Read,
+        { thread_id: THREAD_ID }
+      );
+      const target = client.sendReceipt.mock.calls[0]![0];
+      expect(target.getId()).toBe(finish.getId());
+      expect(target.threadRootId).toBe(THREAD_ID);
+      expect(entry()).toEqual(
+        bundledFinishTs > finish.getTs() ? { total: 5, highlight: 1 } : { total: 3, highlight: 0 }
       );
     }
   );
