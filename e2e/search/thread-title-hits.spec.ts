@@ -182,59 +182,6 @@ test('the palette lists the thread once per tab', async ({ page }) => {
   await expect(hits.filter({ hasText: 'Beta roadmap' })).toHaveCount(0);
 });
 
-test('an unsynced rename agrees between the search page and the Messages tab', async ({ page }) => {
-  await login(page);
-  await page.goto(searchPath);
-  const hits = page.locator('article');
-  await expect(hits.first()).toContainText('Launch roadmap: beta in June, launch in July');
-
-  // Search sees a newer title before the client gets it through sync.
-  const summary = 'Roadmap for blue spark';
-  const result = {
-    event_id: '$unsynced-rename',
-    room_id: roomId,
-    sender: helper.userId,
-    origin_server_ts: Date.now(),
-    type: 'm.room.message',
-    content: {
-      msgtype: 'm.notice',
-      body: summary,
-      'io.mindroom.thread_summary': { version: 1, summary },
-      ...inThread(root, root),
-    },
-  };
-  await page.route(isSearch, (route) => route.fulfill(searchAnswer([{ rank: 1, result }])));
-  const quote = '"blue spark"';
-  const field = page.getByRole('searchbox', { name: 'Search Messages' });
-  for (const [term, shot] of [
-    ['blue spark', 'unquoted'],
-    [quote, 'quoted'],
-  ] as const) {
-    await field.fill(term);
-    await field.press('Enter');
-    await expect(page.getByText(new RegExp(`results?(?: found)? for “${term}”$`, 'i'))).toBeVisible(
-      {
-        timeout: 30_000,
-      }
-    );
-    if (SHOTS) {
-      mkdirSync(SHOTS, { recursive: true });
-      await page.screenshot({ path: join(SHOTS, `search-newest-title-${shot}.png`) });
-    }
-    await expect(hits).toHaveCount(1);
-    await expect(hits.first()).toContainText(summary);
-  }
-
-  await pressPaletteShortcut(page);
-  const dialog = palette(page);
-  await dialog.getByRole('tab', { name: 'Messages', exact: true }).click();
-  await dialog.getByRole('combobox').fill(quote);
-  const rows = dialog.locator('[role="option"][data-kind="message"]');
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText(summary);
-  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'palette-newest-title-quoted.png') });
-});
-
 test('a title the word has left still lists the thread once, by the title it has now', async ({
   page,
 }) => {

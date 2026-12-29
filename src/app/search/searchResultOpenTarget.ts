@@ -144,7 +144,7 @@ export const isSearchHitRemoved = (
   );
 };
 
-export const getSearchHitSummary = (event: IEventWithRoomId, mainEventId = event.event_id) => {
+const getSearchHitSummary = (event: IEventWithRoomId, mainEventId: string) => {
   const { content, edit } = getSearchResultRevision(event);
   const replacement = mainEventId !== event.event_id ? event : edit;
   return getThreadSummaryEventInfo({
@@ -161,30 +161,55 @@ export const getSearchHitSummary = (event: IEventWithRoomId, mainEventId = event
   });
 };
 
-export const resolveSearchThreadSummary = (
-  room: MaybeRoom,
-  roomId: string,
-  rootHitEvent: IEventWithRoomId | undefined,
-  rootId: string,
-  summaries: ReadonlyMap<string, ThreadSummaryInfo> | undefined,
+export const searchThreadKey = (roomId: string, rootId: string) => `${roomId}\u0000${rootId}`;
+
+type PlacedSearchHit = { event: IEventWithRoomId; target: SearchResultOpenTarget };
+
+/** Use eligible detached evidence as a batch, independent of which hit supplies the row. */
+export const searchThreadTitles = (
+  hits: Iterable<PlacedSearchHit>,
   sessionId: string | undefined,
-  ...searchInfos: (ThreadSummaryInfo | undefined)[]
-): ThreadSummaryInfo | undefined => {
-  const removed = (id?: string) => isSearchEventRemoved(room, sessionId, roomId, id);
-  if (removed(rootId)) return undefined;
-  const thread = room?.getThread?.(rootId);
-  const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
-  const hitRoot =
-    rootHitEvent?.event_id === rootId && !rootHitEvent.unsigned?.redacted_because
-      ? new MatrixEvent(rootHitEvent)
-      : undefined;
-  return pickLatestThreadSummaryInfo(
-    ...[
-      ...searchInfos,
-      summaries?.get(rootId),
-      resolveThreadSummaryInfo({ thread }),
-      getBundledTitle(room, localRoot),
-      getBundledTitle(room, hitRoot),
-    ].filter((info) => !removed(info?.eventId) && !removed(info?.replacingEventId))
-  );
+  getRoom: (roomId: string) => MaybeRoom,
+  localTitles: (roomId: string, rootId: string) => (ThreadSummaryInfo | undefined)[]
+) => {
+  const evidence = new Map<string, PlacedSearchHit[]>();
+  for (const hit of hits) {
+    const { event, target } = hit;
+    const root = target.threadTitle
+      ? target.threadRootId
+      : hasBundledThread(event.unsigned)
+        ? event.event_id
+        : undefined;
+    if (!root || isSearchHitRemoved(getRoom(event.room_id), sessionId, event, target)) continue;
+    const key = searchThreadKey(event.room_id, root);
+    const batch = evidence.get(key) ?? [];
+    batch.push(hit);
+    evidence.set(key, batch);
+  }
+  const selected = new Map<string, ThreadSummaryInfo | undefined>();
+  return (roomId: string, rootId: string) => {
+    const key = searchThreadKey(roomId, rootId);
+    if (selected.has(key)) return selected.get(key);
+    const room = getRoom(roomId);
+    const removed = (id?: string) => isSearchEventRemoved(room, sessionId, roomId, id);
+    if (removed(rootId)) return undefined;
+    const thread = room?.getThread?.(rootId);
+    const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
+    const hits = evidence.get(key) ?? [];
+    const info = pickLatestThreadSummaryInfo(
+      ...[
+        ...hits
+          .filter(({ target }) => target.threadTitle)
+          .map(({ event, target }) => getSearchHitSummary(event, target.mainEventId)),
+        ...localTitles(roomId, rootId),
+        resolveThreadSummaryInfo({ thread }),
+        getBundledTitle(room, localRoot),
+        ...hits
+          .filter(({ target }) => !target.threadTitle)
+          .map(({ event }) => getBundledTitle(room, new MatrixEvent(event))),
+      ].filter((title) => !removed(title?.eventId) && !removed(title?.replacingEventId))
+    );
+    selected.set(key, info);
+    return info;
+  };
 };

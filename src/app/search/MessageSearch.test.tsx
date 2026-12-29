@@ -44,6 +44,25 @@ const response = (results: ISearchResult[] = [], next?: string): ISearchResponse
   },
 });
 
+const hit = (
+  id: string,
+  roomId: string,
+  body: string,
+  ts: number,
+  extra?: object
+): ISearchResult => ({
+  rank: 1,
+  context: { events_before: [], events_after: [], profile_info: {} },
+  result: {
+    event_id: id,
+    room_id: roomId,
+    sender: USER,
+    origin_server_ts: ts,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body, ...extra },
+  },
+});
+
 const mount = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const rooms = ['Kitchen', 'Launch'].map((name) => {
@@ -74,9 +93,9 @@ const mount = () => {
   return { container, roomIds, scroll: scrollRef.current!, search, redraw: () => rerender(view()) };
 };
 
-const submit = (term = 'orbit') => {
+const submit = () => {
   const input = screen.getByRole('searchbox', { name: 'Search Messages' });
-  fireEvent.change(input, { target: { value: term } });
+  fireEvent.change(input, { target: { value: 'orbit' } });
   fireEvent.submit(input.closest('form')!);
 };
 
@@ -113,18 +132,7 @@ it('shows loading only for a submitted term, then shows an empty result', async 
 it('keeps 24 fallback rows including headers after a page error and replaces them when measured', async () => {
   const { container, roomIds, scroll, search, redraw } = mount();
   const ids = Array.from({ length: 26 }, (_, i) => `$hit-${i}`);
-  const results = ids.map((id, i): ISearchResult => ({
-    rank: 1,
-    context: { events_before: [], events_after: [], profile_info: {} },
-    result: {
-      event_id: id,
-      room_id: roomIds[i < 12 ? 0 : 1]!,
-      sender: USER,
-      origin_server_ts: i + 1,
-      type: 'm.room.message',
-      content: { msgtype: 'm.text', body: `orbit ${i}` },
-    },
-  }));
+  const results = ids.map((id, i) => hit(id, roomIds[i < 12 ? 0 : 1]!, `orbit ${i}`, i + 1));
   search
     .mockResolvedValueOnce(response(results, 'next'))
     .mockRejectedValueOnce(new Error('offline'));
@@ -164,51 +172,33 @@ it.each(['notice', 'edit', 'root', 'fallback'] as const)(
     const { roomIds, search } = mount();
     const roomId = roomIds[0]!;
     const rootId = `$root-${kind}`;
-    const title = (id: string, body: string, ts: number): ISearchResult => ({
-      rank: ts,
-      context: { events_before: [], events_after: [], profile_info: {} },
-      result: {
-        event_id: id,
-        room_id: roomId,
-        sender: USER,
-        origin_server_ts: ts,
-        type: 'm.room.message',
-        content: {
-          msgtype: 'm.notice',
-          body,
-          'io.mindroom.thread_summary': { version: 1, summary: body },
-          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-        },
-      },
-    });
-    const old = title(`$old-${kind}`, 'Orbit plan', 1);
+    const title = (id: string, body: string, ts: number) =>
+      hit(id, roomId, body, ts, {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary':
+          kind === 'fallback' ? { version: 1, generated_at: '+010000-01-01' } : true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      });
     const last = title(`$notice-${kind}`, 'Orbit checklist', 2);
-    const editId = `$edit-${kind}`;
-    if (kind === 'edit') {
+    if (kind === 'edit')
       last.result.unsigned = {
         'm.relations': {
           'm.replace': {
-            event_id: editId,
+            event_id: '$edit',
             sender: USER,
             origin_server_ts: 3,
-            content: { 'm.new_content': title(editId, 'Orbit updated', 3).result.content },
+            content: { 'm.new_content': title('$edit', 'Orbit updated', 3).result.content },
           },
         },
       };
-    }
-    if (kind === 'fallback') {
-      // The text still matches, but a summary with unsupported metadata cannot be selected.
-      last.result.content['io.mindroom.thread_summary'] = {
-        version: 1,
-        generated_at: '+010000-01-01',
-      };
-    }
     const freshText = kind === 'edit' ? 'updated' : 'checklist';
-    search.mockResolvedValueOnce(response(kind === 'fallback' ? [last] : [last, old]));
+    search.mockResolvedValueOnce(
+      response(kind === 'fallback' ? [last] : [last, title(`$old-${kind}`, 'Orbit plan', 1)])
+    );
     submit();
     expect(await screen.findByText(freshText, { exact: false })).toBeTruthy();
 
-    const removed = kind === 'root' ? rootId : kind === 'edit' ? editId : last.result.event_id;
+    const removed = kind === 'root' ? rootId : kind === 'edit' ? '$edit' : last.result.event_id;
     act(() =>
       recordAllThreadsRemovals(
         captureCacheStoreWriteLease('message-search-test', roomId),

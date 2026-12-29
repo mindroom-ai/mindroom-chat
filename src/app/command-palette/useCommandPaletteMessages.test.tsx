@@ -401,6 +401,25 @@ describe('useCommandPaletteMessages', () => {
     ]);
   });
 
+  it('selects the newest of two eligible title hits without local summary evidence', async () => {
+    const { result } = renderMessages('"blue spark"');
+    const notice = (id: string, body: string) =>
+      hitOf(id, body, {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1 },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+    const old = notice('$old', 'Blue spark draft');
+    const newest = notice('$new', 'Blue spark approved');
+    newest.result.origin_server_ts++;
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(old, newest)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ snippet, timestamp }) => [snippet, timestamp])).toEqual([
+      ['Blue spark approved', old.result.origin_server_ts],
+    ]);
+  });
+
   it.each(['blue spark', 'blue sparkle'])(
     'matches and ranks a title now named %s',
     async (name) => {
@@ -438,7 +457,7 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
   });
 
-  it.each(['Blue spark', 'New harbor'])(
+  it.each(['Blue spark', '"Blue spark"', '"New harbor"'])(
     'matches %s against the newest title revision',
     async (query) => {
       const titleContent = (summary: string) => ({
@@ -463,14 +482,14 @@ describe('useCommandPaletteMessages', () => {
           },
         },
       });
-      const { result } = renderMessages(`"${query}"`);
+      const { result } = renderMessages(query);
       await waitFor(() => expect(pending).toHaveLength(1));
       await act(async () => pending.shift()?.resolve(responseOf(edited)));
       await waitFor(() => expect(result.current.status).toBe('done'));
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
-        query === 'New harbor' ? [query] : []
+        query === '"New harbor"' ? ['New harbor'] : []
       );
-      if (query === 'New harbor') {
+      if (query === '"New harbor"') {
         result.current.items[0]?.onSelect();
         expect(openResult).toHaveBeenCalledWith(
           ROOM,

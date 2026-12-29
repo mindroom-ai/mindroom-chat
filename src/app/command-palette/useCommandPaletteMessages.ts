@@ -27,11 +27,9 @@ import {
 import { findFirstHighlight } from '../search/highlightRegex';
 import {
   fetchSearchHitThread,
-  getSearchHitSummary,
   getSearchResultOpenTarget,
-  hasBundledThread,
   isSearchHitRemoved,
-  resolveSearchThreadSummary,
+  searchThreadTitles,
   resolveSyncSearchHitThread,
   type SearchResultOpenTarget,
 } from '../search/searchResultOpenTarget';
@@ -40,7 +38,11 @@ import {
   getSearchResultRevision,
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
-import { useMessageSearch, useSearchRemovalRevision } from '../search/useMessageSearch';
+import {
+  matchesEditedSearchTitle,
+  useMessageSearch,
+  useSearchRemovalRevision,
+} from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { useOpenDestination } from '../navigation/destinationContext';
 import type { CommandPaletteMessageItem } from './commandPaletteTypes';
@@ -202,7 +204,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         return {
           roomId,
           room,
-          summaries,
           event,
           target,
           sync,
@@ -229,52 +230,40 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   useSearchRemovalRevision(sessionId, pageRoomIds);
   const items = (() => {
     const highlights = page?.highlights ?? [];
-    const rootHits = new Map<string, IEventWithRoomId>();
-    syncHits.forEach(({ roomId, event }) => {
-      if (hasBundledThread(event.unsigned)) {
-        rootHits.set(getCrossRoomThreadIndexKey(roomId, event.event_id), event);
-      }
-    });
-    const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const {
-      roomId,
-      room,
-      summaries,
-      event,
-      target,
-      sync,
-      fetchIdx,
-      editedAway,
-      preview,
-    } of syncHits) {
-      if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) continue;
+    const hits = syncHits.flatMap(({ roomId, room, event, target, sync, fetchIdx, ...hit }) => {
+      if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) return [];
       const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
       const rootId = sync.threadRootId ?? placement?.threadRootId;
       const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
-      const { mainEventId: id } = target;
       const openTarget: SearchResultOpenTarget = rootId
-        ? { mainEventId: id, threadRootId: rootId, ...(isTitle ? { threadTitle: true } : {}) }
+        ? {
+            mainEventId: target.mainEventId,
+            threadRootId: rootId,
+            ...(isTitle ? { threadTitle: true } : {}),
+          }
         : target;
       const authorize = () =>
         recallRoomVisible(client, room) &&
         !client.isUserIgnored(event.sender) &&
         !isSearchHitRemoved(room, sessionId, event, openTarget);
-      if ((editedAway && !isTitle) || !authorize()) continue;
-      const key = rootId && getCrossRoomThreadIndexKey(roomId, rootId);
-      const entry = key ? threadIndex.entries.get(key) : undefined;
-      const title =
-        rootId && key
-          ? resolveSearchThreadSummary(
-              room,
-              roomId,
-              rootHits.get(key),
-              rootId,
-              summaries,
-              sessionId,
-              isTitle ? getSearchHitSummary(event, id) : undefined,
-              entry?.threadRecord.presentation.summaryInfo
-            )?.summaryText
-          : '';
+      return authorize() ? [{ ...hit, roomId, room, event, target: openTarget, authorize }] : [];
+    });
+    const entryFor = (roomId: string, rootId: string) =>
+      threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
+    const getSummary = searchThreadTitles(
+      hits,
+      sessionId,
+      (roomId) => client.getRoom(roomId),
+      (roomId, rootId) => [
+        entryFor(roomId, rootId)?.threadRecord.presentation.summaryInfo,
+        (summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId)).get(rootId),
+      ]
+    );
+    const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
+    for (const { roomId, room, event, target, editedAway, preview, authorize } of hits) {
+      const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
+      const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
+      if (editedAway && (!isTitle || !matchesEditedSearchTitle(query, title))) continue;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)
@@ -286,7 +275,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         id: rowId,
         kind: 'message',
         recallRank: { key: rowId, start: 0, ts: event.origin_server_ts, tier, score: 0 },
-        onSelect: () => void open(roomId, openTarget, { authorize }),
+        onSelect: () => void open(roomId, target, { authorize }),
         senderName:
           getMemberDisplayName(room, event.sender) ??
           getMxIdLocalPart(event.sender) ??
@@ -294,7 +283,10 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         roomName: room.name,
         threadName:
           rootId && !isTitle
-            ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
+            ? title ||
+              (rootId === id
+                ? ''
+                : getRootPreview(room, rootId, entryFor(roomId, rootId)?.rootPreviewText))
             : undefined,
         snippet,
         highlights,

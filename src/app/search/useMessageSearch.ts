@@ -22,11 +22,10 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
 import {
-  getSearchHitSummary,
   getSearchResultOpenTarget,
-  hasBundledThread,
   isSearchHitRemoved,
-  resolveSearchThreadSummary,
+  searchThreadKey,
+  searchThreadTitles,
 } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { recallTextTier, type RecallQuery } from './recallIndex';
@@ -184,47 +183,35 @@ export const collapseThreadTitleHits = (
   getRoom?: (roomId: string) => Room | null,
   sessionId?: string
 ): MessageSearchPage[] => {
-  const keyOf = (roomId: string, id: string) => `${roomId}\u0000${id}`;
-  const roots = new Map<string, IEventWithRoomId>();
-  const threads = new Map<string, { rootId: string; hits: ResultItem[] }>();
-  const projected = new Map<ResultItem, ResultItem | undefined>();
-  const matches = ({ event, editedAway }: ResultItem, title?: string) =>
-    (!!title || !editedAway) &&
-    (!query.strict || !!recallTextTier(query, title ?? searchHitText(event)));
-
-  for (const { roomId, items } of pages.flatMap((page) => page.groups)) {
-    for (const item of items) {
-      const { event } = item;
-      if (hasBundledThread(event.unsigned)) roots.set(keyOf(roomId, event.event_id), event);
-      const target = getSearchResultOpenTarget(event);
-      if (!target.threadTitle || !target.threadRootId) continue;
-      projected.set(item, undefined);
-      if (isSearchHitRemoved(getRoom?.(roomId), sessionId, event, target)) continue;
-      const key = keyOf(roomId, target.threadRootId);
-      const thread = threads.get(key) ?? { rootId: target.threadRootId, hits: [] };
-      thread.hits.push(item);
-      threads.set(key, thread);
-    }
-  }
-  for (const [key, { rootId, hits }] of threads) {
-    const roomId = hits[0]!.event.room_id;
-    const summary = resolveSearchThreadSummary(
-      getRoom?.(roomId),
-      roomId,
-      roots.get(key),
-      rootId,
-      titles.get(roomId),
-      sessionId,
-      ...hits.map(({ event }) => getSearchHitSummary(event))
-    );
-    const first = hits.find((hit) => matches(hit, summary?.summaryText));
-    if (first) projected.set(first, summary ? { ...first, threadSummary: summary } : first);
-  }
+  const targetOf = ({ event }: ResultItem) => ({ event, target: getSearchResultOpenTarget(event) });
+  const getSummary = searchThreadTitles(
+    pages.flatMap((page) => page.groups.flatMap(({ items }) => items.map(targetOf))),
+    sessionId,
+    (roomId) => getRoom?.(roomId),
+    (roomId, rootId) => [titles.get(roomId)?.get(rootId)]
+  );
+  const listed = new Set<string>();
   return pages.map((page) => {
     const items = page.groups.flatMap((group) => group.items);
     const kept = items.flatMap((item) => {
-      const row = projected.has(item) ? projected.get(item) : matches(item) ? item : undefined;
-      return row ? [row] : [];
+      const { event, target } = targetOf(item);
+      const roomId = event.room_id;
+      const rootId = target.threadTitle ? target.threadRootId : undefined;
+      const key = rootId && searchThreadKey(roomId, rootId);
+      if (
+        key &&
+        (listed.has(key) || isSearchHitRemoved(getRoom?.(roomId), sessionId, event, target))
+      )
+        return [];
+      const threadSummary = rootId ? getSummary(roomId, rootId) : undefined;
+      const title = threadSummary?.summaryText;
+      if (
+        (item.editedAway && !matchesEditedSearchTitle(query, title)) ||
+        (query.strict && !recallTextTier(query, title ?? searchHitText(event)))
+      )
+        return [];
+      if (key) listed.add(key);
+      return [threadSummary ? { ...item, threadSummary } : item];
     });
     const dropped = items.length - kept.length;
     return dropped || kept.some((item, index) => item !== items[index])
@@ -232,6 +219,10 @@ export const collapseThreadTitleHits = (
       : page;
   });
 };
+
+/** An edited-away hit needs a positive match in the resolved title, even without quotes. */
+export const matchesEditedSearchTitle = (query: RecallQuery, title?: string) =>
+  !!title && findFirstHighlight(title, splitSearchTerms(query.text)) >= 0;
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
   useSyncExternalStore(
