@@ -1046,11 +1046,7 @@ describe('CommandPalette', () => {
     const messages = renderer.root.findByProps({ 'data-section': 'messages' });
     expect(messages.findAllByProps({ 'data-spinner': true })).toHaveLength(0);
     expect(optionIds(renderer)).toEqual([]);
-    expect(
-      messages
-        .findAll((node) => typeof node.type === 'string' && node.props['data-note'])
-        .map(textOf)
-    ).toEqual(["Couldn't reach the server. Check your connection and try again."]);
+    expect(messages.findAllByProps({ 'data-note': 'messages-note' })).toHaveLength(0);
     expect(textOf(renderer.root.findByProps({ role: 'status' }))).toBe(
       "Couldn't reach the server. Check your connection and try again."
     );
@@ -2467,8 +2463,9 @@ it('fills vacated preview slots offline without retargeting Enter and keeps Show
   setMessages({ status: 'offline', items: [] });
   await act(async () => view.update(paletteElement(props)));
   expect(sectionOptionIds(view, 'messages')).toEqual([...ids.slice(0, 5), more]);
-  expect(textOf(view.root.findByProps({ 'data-note': 'messages-note' }))).toBe(
-    'Showing downloaded history'
+  expect(view.root.findAllByProps({ 'data-note': 'messages-note' })).toHaveLength(0);
+  expect(textOf(view.root.findByProps({ role: 'status' }))).toMatch(
+    /^Showing downloaded history\s+·\s+5 results$/
   );
   expect(selectedId(view)).toBeUndefined();
   await press(view, 'Enter');
@@ -2588,9 +2585,7 @@ it.each([false, true])('lists a late word hit once after interaction=%s', async 
   if (interacted) await chooseHistoryRow(view, row.id, 'hover');
   props.useRecall.add([row]);
   await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)).toEqual(
-    interacted ? ['show-more-messages', 'search-page', row.id] : [row.id, 'search-page']
-  );
+  expect(optionIds(view)).toEqual(interacted ? ['search-page', row.id] : [row.id, 'search-page']);
   expect(sectionOptionIds(view, 'related')).toEqual(interacted ? [row.id] : []);
 });
 
@@ -2833,6 +2828,7 @@ it.each([
     );
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)).toEqual([...before.slice(0, -1), 'show-more-messages', 'search-page']);
+    expect(textOf(view.root)).not.toContain('No results found');
     expect(selectedId(view)).toBe(title.id);
     await press(view, 'Enter');
     expect(title.openRecall).toHaveBeenCalledOnce();

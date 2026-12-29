@@ -116,19 +116,16 @@ const messageNotes = (
   query: RecallQuery,
   recall: ReturnType<UseCommandPaletteRecall>,
   count: number,
-  nothingElse: boolean,
+  noMatches: boolean,
   t: TFunction
 ) => {
   if (!query.text) return [t('commandPalette.messageSearch.hint')];
   if (messages.status === 'offline')
-    return [
-      ...(recall?.note === 'recall.messageUnavailable' ? [t(recall.note)] : []),
-      offlineMessageNote(recall, t),
-    ];
+    return recall?.note === 'recall.messageUnavailable' ? [t(recall.note)] : [];
   if (messages.status === 'error')
     return [t('mindroomUi.message-search.messageSearch.searchFailed')];
   const notes = [];
-  if (nothingElse && !count && !recall?.busy)
+  if (noMatches && !recall?.busy)
     notes.push(
       query.strict
         ? t('commandPalette.messageSearch.noExact')
@@ -232,10 +229,10 @@ const getSectionRecentVisits = (
 const getResultCountLabel = (
   sections: readonly CommandPaletteListSection[],
   t: TFunction,
-  emptyNote?: string
+  showEmpty: boolean
 ) => {
   const count = sections.reduce((total, section) => total + countPaletteMatches(section), 0);
-  if (count === 0) return emptyNote ?? t('commandPalette.noResults');
+  if (count === 0) return showEmpty ? t('commandPalette.noResults') : undefined;
   return t('commandPalette.resultCount', { count });
 };
 
@@ -465,9 +462,10 @@ export function CommandPalette({
         else if (row.threadName) ranked.set(row.id, { ...previous, threadName: row.threadName });
       }
     }
+    const rankedRows = [...ranked.values()].sort(compareHits);
     const items = hold(
       'messages',
-      [...ranked.values()].sort(compareHits),
+      rankedRows,
       getCommandPaletteSectionLimit('messages', tab),
       offline ||
         !cursor.interacted ||
@@ -477,14 +475,19 @@ export function CommandPalette({
     const relatedCandidates = complete
       ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
       : [];
-    const nothingElse = finalized && !relatedCandidates.length;
-    const notes = messageNotes(messages, parsed, recall, items.length, nothingElse, t);
+    const related = hold(
+      'related',
+      tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [],
+      tab === 'all' ? 3 : 20
+    );
+    for (const { id } of related) listed.add(id);
+    const noMatches = finalized && !ranked.size && !relatedCandidates.length;
+    const notes = messageNotes(messages, parsed, recall, items.length, noMatches, t);
     if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
       messagesFirst =
         Math.max(0, ...items.map(phraseTier)) >
         Math.max(0, ...localSections.map(({ phrase }) => phrase));
-    // Late leads can leave more than the preview limit on screen; count only hidden hits.
-    if (tab === 'all' && ranked.size > items.length)
+    if (tab === 'all' && rankedRows.some(({ id }) => !listed.has(id)))
       items.push({ id: 'show-more-messages', kind: 'more-messages' });
     if (!offline && searchText && (complete || messagesFirst))
       items.push({
@@ -506,11 +509,6 @@ export function CommandPalette({
     if (messagesFirst) sections.unshift(messageSection);
     else sections.push(messageSection);
     if (directory && (frozen || complete)) sections.push(directory);
-    const related = hold(
-      'related',
-      tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [],
-      tab === 'all' ? 3 : 20
-    );
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
     return sections;
@@ -522,6 +520,8 @@ export function CommandPalette({
   const canBridge = !offline && pin && recall?.ready === false && previousSections.length > 0;
   const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
+  const offlineNote = offline && searchText ? offlineMessageNote(recall, t) : undefined;
+  const countLabel = getResultCountLabel(displayedSections, t, !offlineNote);
   const visibleItems = bridging ? [] : items;
   const rowIds = visibleItems.map((item) => item.id);
   const firstMatch = visibleItems.findIndex((item) => !isMessageSearchAction(item));
@@ -929,11 +929,9 @@ export function CommandPalette({
           </span>
         </div>
         <span role="status" aria-live="polite">
-          {getResultCountLabel(
-            displayedSections,
-            t,
-            offline && searchText ? offlineMessageNote(recall, t) : undefined
-          )}
+          {offlineNote && <span>{offlineNote}</span>}
+          {offlineNote && countLabel && ' · '}
+          {countLabel}
         </span>
       </div>
     </div>
