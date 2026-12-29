@@ -5,6 +5,7 @@ import {
   createClient,
   MatrixEvent,
   Room,
+  SearchOrderBy,
   type ISearchResponse,
   type ISearchResult,
 } from 'matrix-js-sdk';
@@ -76,7 +77,7 @@ const hit = (
   },
 });
 
-const mount = () => {
+const mount = (seed?: (query: QueryClient, roomIds: string[]) => void) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const rooms = ['Kitchen', 'Launch'].map((name) => {
     const room = new Room(`!${name.toLowerCase()}:example.org`, mx, USER);
@@ -91,6 +92,7 @@ const mount = () => {
     .spyOn(mx, 'fetchRoomEvent')
     .mockRejectedValue(new Error('Unexpected event fetch'));
   const query = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  seed?.(query, roomIds);
   const scrollRef = createRef<HTMLDivElement>();
   const view = () => (
     <MemoryRouter initialEntries={['/home/search']}>
@@ -154,6 +156,21 @@ it('shows loading only for a submitted term, then shows an empty result', async 
   await act(async () => request.resolve(response()));
   expect(await screen.findByText('No results found for “orbit”')).toBeTruthy();
   expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
+it('does not read a legacy grouped page from the warm scoped search cache', async () => {
+  const { search, roomIds } = mount((query, rooms) => {
+    const key = ['mindroom-message-search', USER, 'orbit', SearchOrderBy.Recent, rooms, undefined];
+    query.setQueryData(key, {
+      pages: [{ highlights: [], groups: [], hidden: 0 }],
+      pageParams: [undefined],
+    });
+  });
+  search.mockResolvedValueOnce(response([hit('$fresh-page', roomIds[0]!, 'Fresh orbit', 1)]));
+  submit();
+  const open = await screen.findByRole('button', { name: 'Open' });
+  expect(open.getAttribute('data-event-id')).toBe('$fresh-page');
+  expect(search).toHaveBeenCalledOnce();
 });
 
 it('keeps 24 fallback rows including headers after a page error and replaces them when measured', async () => {

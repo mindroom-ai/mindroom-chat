@@ -429,12 +429,13 @@ export function CommandPalette({
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
-    const extra = (recall?.items ?? []).filter((row) => {
-      if (listed.has(row.id)) return false;
-      if (row.kind !== 'thread' || row.related || !row.titleInfo) return true;
+    const extra = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
+      if (listed.has(row.id)) return [];
+      if (row.kind !== 'thread' || row.related || !row.titleInfo) return [row];
       const server = messages.titles?.get(row.id);
-      // Equal evidence does not displace a verified row; an ordinary root can carry the title.
-      return !server || pickLatestThreadSummaryInfo(row.titleInfo, server) !== server;
+      if (!server || pickLatestThreadSummaryInfo(row.titleInfo, server) !== server) return [row];
+      // A newer title replaces the whole action or invalidates the stale lexical match.
+      return server.replacement ? [server.replacement] : [];
     });
     if (tab === 'threads') {
       const rows = hold('threads', extra, 20);

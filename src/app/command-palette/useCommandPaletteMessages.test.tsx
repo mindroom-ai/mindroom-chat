@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
-import type { ISearchResponse } from 'matrix-js-sdk';
+import { SearchOrderBy, type ISearchResponse } from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -820,6 +820,82 @@ it('selects a verified cold edit after it collapses into an earlier title result
   });
   await waitFor(() => expect(result.current.items).toHaveLength(1));
   expect(result.current.items[0]?.id).toBe(recallTargetKey('title', ROOM, '$root'));
+});
+
+it.each(['removed', 'retitled'] as const)(
+  'opens a visible root’s matching title until it is %s',
+  async (change) => {
+    const rootId = `$root-title-${change}`;
+    const title = hitOf(
+      `$current-title-${change}`,
+      'Blue spark approved',
+      titleContent('Blue spark approved', rootId)
+    );
+    const root = hitOf(
+      rootId,
+      'Blue spark launch checklist',
+      {},
+      {
+        'm.relations': { 'm.thread': { 'io.mindroom.title': title.result } },
+      }
+    );
+    const { result } = await searchHits(responseOf(root), undefined, '"blue spark"');
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    const id = recallTargetKey('title', ROOM, rootId);
+    expect(result.current.items.map((row) => row.id)).toEqual([
+      recallTargetKey('message', ROOM, rootId),
+    ]);
+    const current = result.current.titles?.get(id) as
+      { replacement?: { openRecall: () => Promise<boolean> } } | undefined;
+    expect(current).toMatchObject({
+      replacement: { id, summaryText: 'Blue spark approved', openRecall: expect.any(Function) },
+    });
+    openResult.mockImplementation((_roomId, _target, options) => options.authorize());
+    try {
+      const open = current!.replacement!.openRecall;
+      expect(await open()).toBe(true);
+      expect(openResult).toHaveBeenCalledWith(
+        ROOM,
+        { mainEventId: title.result.event_id, threadRootId: rootId, threadTitle: true },
+        expect.anything()
+      );
+      act(() => {
+        if (change === 'removed') recordRedaction(title.result.event_id);
+        else
+          storeThreadSummaryInState('test-session', ROOM, rootId, {
+            eventId: '$retitled',
+            eventTs: title.result.origin_server_ts + 1,
+            summaryText: 'Blue spark after sync',
+          });
+      });
+      expect(await open()).toBe(false);
+    } finally {
+      openResult.mockReset();
+    }
+  }
+);
+
+it('isolates legacy grouped search pages and keeps prefix invalidation working', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const legacyKey = [
+    'mindroom-message-search',
+    client.getUserId(),
+    'walrus',
+    SearchOrderBy.Recent,
+    undefined,
+    undefined,
+  ];
+  qc.setQueryData(legacyKey, {
+    pages: [{ highlights: [], groups: [], hidden: 0 }],
+    pageParams: [undefined],
+  });
+  const { result } = await searchHits(responseWith('$fresh-shape', 'Fresh walrus'), qc);
+  await waitFor(() => expect(result.current.items[0]?.snippet).toBe('Fresh walrus'));
+  void qc.invalidateQueries({ queryKey: ['mindroom-message-search'] });
+  await waitFor(() => expect(pending).toHaveLength(1));
+  await act(async () => pending.shift()?.resolve(responseWith('$refetched', 'Refetched walrus')));
+  await waitFor(() => expect(result.current.items[0]?.snippet).toBe('Refetched walrus'));
+  expect(qc.getQueryData(legacyKey)).toMatchObject({ pages: [{ groups: [] }] });
 });
 
 it('starts opening a server hit without waiting for the event fetch', async () => {

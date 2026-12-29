@@ -1,5 +1,5 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
-import { type RecallQuery } from '../search/recallIndex';
+import { recallTextTier, type RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +46,12 @@ import {
 import { useOpenSearchResult, useSearchSelection } from '../search/useOpenSearchResult';
 import { useSearchOriginalQueries } from '../search/useSearchOriginalQueries';
 import { useOpenDestination } from '../navigation/destinationContext';
-import type { CommandPaletteMessageItem } from './commandPaletteTypes';
+import { revealDirectionControls } from '../ui/directional';
+import type {
+  CommandPaletteMessageItem,
+  CommandPaletteThreadItem,
+  Executable,
+} from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
 
 /** How long typing has to pause before the server is asked. */
@@ -58,7 +63,8 @@ const SNIPPET_CHARS = 120;
 const PLAIN_SOURCE_CHARS = 2000;
 const PLAIN_TEXT_TYPES: readonly unknown[] = [MsgType.Text, MsgType.Notice, MsgType.Emote];
 
-const EMPTY_TITLES = new Map<string, ThreadSummaryInfo>();
+type ServerTitle = ThreadSummaryInfo & { replacement?: Executable<CommandPaletteThreadItem> };
+const EMPTY_TITLES = new Map<string, ServerTitle>();
 
 const getRootPreview = (room: Room | null | undefined, rootId: string, fallback?: string) => {
   const root = room?.getThread?.(rootId)?.rootEvent ?? room?.findEventById?.(rootId);
@@ -111,7 +117,7 @@ export type CommandPaletteMessages = {
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
   /** Resolved titles for roots named by server hits, even if the old text alone matched. */
-  titles?: ReadonlyMap<string, ThreadSummaryInfo>;
+  titles?: ReadonlyMap<string, ServerTitle>;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
@@ -241,16 +247,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     const highlights = page?.highlights ?? [];
     const { matches, hits, getSummary } = project();
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    const titles = new Map<string, ThreadSummaryInfo>();
-    for (const {
-      event: { room_id: roomId },
-      target,
-    } of hits) {
-      const rootId = target.threadRootId;
-      if (!rootId || (!target.threadTitle && rootId !== target.mainEventId)) continue;
-      const title = getSummary(roomId, rootId);
-      if (title?.summaryText) titles.set(recallTargetKey('title', roomId, rootId), title);
-    }
     for (const { hit, title, tier } of matches[0] ?? []) {
       const { room, event, target, content } = hit;
       if (!room) continue;
@@ -302,6 +298,65 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         snippet,
         highlights,
         timestamp: event.origin_server_ts,
+      });
+    }
+    const titles = new Map<string, ServerTitle>();
+    for (const hit of hits) {
+      const { room, event, target } = hit;
+      const { threadRootId: rootId, mainEventId, threadTitle } = target;
+      if (!room || !rootId || (!threadTitle && rootId !== mainEventId)) continue;
+      const roomId = event.room_id;
+      const id = recallTargetKey('title', roomId, rootId);
+      if (titles.get(id)?.replacement) continue;
+      const title = getSummary(roomId, rootId);
+      if (!title?.summaryText) continue;
+      const summaryText = revealDirectionControls(title.summaryText);
+      const tier = !threadTitle && !candidates.has(id) && recallTextTier(query, summaryText, true);
+      if (!tier) {
+        titles.set(id, title);
+        continue;
+      }
+      // Only the palette's lexical merge may use this action, not the ordinary message list.
+      titles.set(id, {
+        ...title,
+        replacement: {
+          id,
+          kind: 'thread',
+          roomId,
+          threadId: rootId,
+          roomName: room.name,
+          summaryText,
+          recallRank: {
+            key: id,
+            ts: title.eventTs ?? event.origin_server_ts,
+            tier,
+            start: 0,
+            score: 0,
+          },
+          openRecall: () =>
+            open(
+              roomId,
+              { mainEventId: title.eventId ?? rootId, threadRootId: rootId, threadTitle: true },
+              {
+                authorize: () => {
+                  if (
+                    !recallRoomVisible(client, room) ||
+                    client.isUserIgnored(event.sender) ||
+                    !hit.authorize(title)
+                  )
+                    return false;
+                  const current = project().getSummary(roomId, rootId);
+                  return (
+                    !!current &&
+                    current.summaryText === title.summaryText &&
+                    current.eventId === title.eventId &&
+                    current.replacingEventId === title.replacingEventId &&
+                    current.eventTs === title.eventTs
+                  );
+                },
+              }
+            ),
+        },
       });
     }
     return { items: [...candidates.values()], titles: titles.size ? titles : EMPTY_TITLES };

@@ -281,7 +281,8 @@ export const useMessageSearch = ({
   const searchTerm = term?.trim() ?? '';
 
   return useInfiniteQuery({
-    queryKey: ['mindroom-message-search', mx.getUserId(), searchTerm, order, rooms, senders],
+    // Flat items replace cached grouped pages across a hot reload.
+    queryKey: ['mindroom-message-search', 2, mx.getUserId(), searchTerm, order, rooms, senders],
     enabled: searchTerm.length > 0,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: MessageSearchPage) => lastPage.nextToken,

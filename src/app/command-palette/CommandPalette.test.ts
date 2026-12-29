@@ -2625,6 +2625,41 @@ it('keeps an equally current verified title when only the ordinary root matched 
   expect(title.openRecall).toHaveBeenCalledOnce();
 });
 
+it.each([true, false])(
+  'replaces a stale lexical title only with an eligible executable revision (%s)',
+  async (matches) => {
+    const title = historyTitle(1, 'Blue spark draft');
+    const titleInfo = { eventId: '$older', eventTs: 2, summaryText: title.summaryText };
+    const props = {
+      initialTab: 'messages' as const,
+      useRecall: () => ({ items: [{ ...title, titleInfo }] }),
+    };
+    const view = renderPalette(props);
+    await type(view, '"blue spark"');
+    expect(optionIds(view)).toContain(title.id);
+    const summaryText = matches ? 'Blue spark approved' : 'New budget';
+    const newer = { eventId: '$newer', eventTs: 3, summaryText };
+    const openRecall = vi.fn(async () => true);
+    const replacement = { ...title, summaryText, titleInfo: newer, openRecall };
+    setMessages({
+      status: 'done',
+      items: [{ ...messageHit(1), snippet: 'Blue spark release checklist' }],
+      titles: new Map([[title.id, { ...newer, ...(matches && { replacement }) }]]),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    if (matches) {
+      expect(optionIds(view)).toContain(title.id);
+      expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
+        summaryText
+      );
+      await chooseHistoryRow(view, title.id, 'arrow');
+      await press(view, 'Enter');
+      expect(openRecall).toHaveBeenCalledOnce();
+    } else expect(optionIds(view)).not.toContain(title.id);
+    expect(title.openRecall).not.toHaveBeenCalled();
+  }
+);
+
 it('keeps the indexed label, rank and verified open together in Related', async () => {
   const title = historyTitle(1, 'River sampling');
   const recallRank = { key: title.id, start: 0, tier: 0, ts: 1, score: 0.81 };
