@@ -444,7 +444,6 @@ function RoomContent() {
     main,
     locationKey: entryKey,
     enabled: !mobile && !panePaused,
-    retainDrafts: !panePaused,
   });
   const { thread: kept, room: secondRoom, close: closeSecond } = second;
   const secondFits = useSecondThreadFits();
@@ -546,7 +545,7 @@ function RoomContent() {
     const choice = readRememberedPanel(ownUserId, conversation, routedConversation);
     return choice && { ...choice, kind: 'plugin' };
   }, [ownUserId, conversation, routedConversation]);
-  const pluginChoice = panel === undefined && !kept ? savedPluginPanel : panel;
+  const pluginChoice = panel === undefined ? savedPluginPanel : panel;
   const pluginPanel =
     pluginChoice?.kind === 'plugin' &&
     pluginPanels.some(
@@ -988,7 +987,7 @@ function RoomContent() {
   const navigateKept = () => promoteKept();
   const swapThreads = liveMain && kept ? () => promoteKept(liveMain) : undefined;
   const keepMain: RoomViewProps['onKeepThread'] =
-    liveMain && !second.selected
+    liveMain && !second.occupied
       ? (exit, target) => {
           if (!second.canMove(liveMain)) return;
           requestSecond('thread', () => {

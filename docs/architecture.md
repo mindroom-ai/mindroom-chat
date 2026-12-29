@@ -270,13 +270,15 @@ Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-
 The URL names the main conversation.
 `useSecondThread` keeps one account-local side selection across desktop rooms and thread lists, including All Threads and Space Threads.
 Only its source room and confirmed root persist across reload, and old scoped selections are ignored.
+The client forgets a pin on confirmed membership loss or room deletion, including during startup reconciliation.
+A saved pin whose room has not loaded can still restore, but does not block keeping another thread.
 Opening the pinned thread as the main conversation hides the duplicate without forgetting it.
 Rooms arbitrate the column with their other panels, which can temporarily hide but not forget the pin.
 The overview pages compose the same panel and drop target inside their own row.
 
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
-App-owned thread slots share event-relative reading state while a live view or the active side selection holds it.
+App-owned thread slots share event-relative reading state while a live view or the account’s active pin holds it, including across Home and Space lobbies.
 Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
 These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
 Preparation still blocks Full steps.
@@ -293,6 +295,7 @@ Plugin, workflow, attachment and canvas panels share an account-scoped record in
 Until the root is known, the routed address holds the record, and on resolution it replaces the root’s record if there is one.
 Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
 Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
+Ordinary navigation restores the current conversation’s panel ahead of the pin, whether it was in memory or on disk.
 Keep on side and Swap close only the incoming conversation’s panel, so the requested second column can show.
 The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs and canvases from every conversation, and evicts room records on loss of membership.
 Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.

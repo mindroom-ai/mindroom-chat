@@ -1,16 +1,14 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
-import { atom, useAtomValue, useStore, type PrimitiveAtom } from 'jotai';
-import { ClientEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { useAtomValue, useStore } from 'jotai';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
-  isConfirmedMatrixEventId,
   isPendingLocalEchoThreadRoot,
   isThreadRouteReady,
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
-import { isRecord } from '../lib/isRecord';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { useShortcut } from '../shortcuts/useShortcut';
-import { getLocalStorageItem, setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
+import { setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import {
@@ -21,35 +19,23 @@ import {
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
+import { secondThreadPick, validSecondThreadRootId } from './secondThreadSelection';
 import { saveThreadReadingPlace, useRetainKeptThread } from './threadHandoff';
 
-type Picked = {
-  thread: ThreadDragData;
-  focus?: boolean;
-  movingFrom?: string;
-  previous?: ThreadDragData;
-};
-const validRootId = (id: unknown): id is string => isConfirmedMatrixEventId(id) && id.length > 1;
 const secondThreadRootStatus = (room: Room, id: string) => {
-  if (!validRootId(id)) return 'invalid';
+  if (!validSecondThreadRootId(id)) return 'invalid';
   if (!isThreadRouteReady(room, id)) return 'loading';
   return resolveCanonicalThreadRootId(room, id) === id && !isPendingLocalEchoThreadRoot(room, id)
     ? 'ready'
     : 'invalid';
 };
-const sessionPicks = new WeakMap<MatrixClient, PrimitiveAtom<Picked | undefined>>();
-const picksFor = (mx: MatrixClient, key: string) => {
-  const existing = sessionPicks.get(mx);
-  if (existing) return existing;
-  // Old room and overview maps give us no single pick to restore.
-  const saved = getLocalStorageItem<unknown>(key, undefined);
-  const pick = atom<Picked | undefined>(
-    isRecord(saved) && typeof saved.roomId === 'string' && validRootId(saved.rootId)
-      ? { thread: { roomId: saved.roomId, rootId: saved.rootId } }
-      : undefined
-  );
-  sessionPicks.set(mx, pick);
-  return pick;
+
+/** The signed-in account holds the reading place even while no host is rendered. */
+export const useRetainSecondThread = (mx: MatrixClient) => {
+  const pick = useAtomValue(secondThreadPick(mx, secondThreadStorageKey(mx.getSafeUserId())));
+  useRetainKeptThread(mx, pick?.thread);
+  // Keep the promoted thread's handle until the new address mounts its main view.
+  useRetainKeptThread(mx, pick?.previous);
 };
 
 /** One live pick across conversation hosts, even if identity storage is unavailable. */
@@ -58,17 +44,15 @@ export const useSecondThread = ({
   main,
   locationKey,
   enabled = true,
-  retainDrafts = enabled,
 }: {
   mx: MatrixClient;
   main?: ThreadDragData;
   locationKey: string;
   enabled?: boolean;
-  retainDrafts?: boolean;
 }) => {
   const key = secondThreadStorageKey(mx.getSafeUserId());
   const store = useStore();
-  const pickAtom = picksFor(mx, key);
+  const pickAtom = secondThreadPick(mx, key);
   const picked = useAtomValue(pickAtom);
   const selected = picked?.thread;
   const joined = useJoinedRoom(mx, enabled ? selected?.roomId : undefined);
@@ -86,15 +70,6 @@ export const useSecondThread = ({
   const inTransit = picked?.movingFrom === locationKey;
   const rootId = selected?.rootId;
   const sourceRoomId = selected?.roomId;
-  useLayoutEffect(() => {
-    if (!sourceRoomId) return undefined;
-    // A forgotten room can disappear from the SDK without a membership event.
-    const forget = (roomId: string) => {
-      if (roomId === sourceRoomId) close();
-    };
-    mx.on(ClientEvent.DeleteRoom, forget);
-    return () => void mx.removeListener(ClientEvent.DeleteRoom, forget);
-  }, [close, mx, sourceRoomId]);
   useThreadRootEvent(joined, rootId);
   const rootStatus = joined && rootId ? secondThreadRootStatus(joined, rootId) : 'loading';
   const verified = rootStatus === 'ready';
@@ -104,13 +79,6 @@ export const useSecondThread = ({
     ((source && source.getMyMembership() && !isJoinedRoom(source)) ||
       (joined && (joined.isSpaceRoom() || rootStatus === 'invalid')));
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
-  // In transit the new pick is still the mounted main view. Lease the outgoing side until the
-  // address changes, then lease the new side. The promoted view claims its draft in that commit.
-  useRetainKeptThread(
-    mx,
-    retainDrafts && !invalid ? (inTransit && isMain ? picked?.previous : selected) : undefined
-  );
-
   useLayoutEffect(() => {
     if (!enabled || !picked || store.get(pickAtom) !== picked) return;
     if (invalid) close();
@@ -168,13 +136,13 @@ export const useSecondThread = ({
     if (!canMove(target)) return false;
     persist(target);
     saveThreadReadingPlace(mx, store, target);
-    if (selected) saveThreadReadingPlace(mx, store, selected);
-    store.set(pickAtom, { thread: target, movingFrom: locationKey, previous: selected });
+    if (thread) saveThreadReadingPlace(mx, store, thread);
+    store.set(pickAtom, { thread: target, movingFrom: locationKey, previous: thread });
     return true;
   };
   return {
     controlEnabled: enabled,
-    selected,
+    occupied: !!joined && !invalid,
     thread,
     room: thread ? joined : undefined,
     verified,

@@ -45,6 +45,7 @@ import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { useAppThreadDraft } from './threadHandoff';
+import { useRetainSecondThread } from './useSecondThread';
 
 // The second thread (B) beside the one the room page shows (A): a side panel of the room, which
 // the thread menu's Open in second column opens through the page's SecondThreadContext.
@@ -381,13 +382,15 @@ function SideDraftProbe({ threadId }: { threadId: string }) {
   return (
     <button
       type="button"
-      onClick={() =>
+      data-reading-place={JSON.stringify(draft?.reading?.place)}
+      onClick={() => {
+        if (draft?.reading) draft.reading.place = { eventId: '$earlier', offset: -12 };
         getDefaultStore().set(reply, {
           userId: mx.getUserId(),
           eventId: '$reply',
           body: 'Unsent side reply',
-        })
-      }
+        });
+      }}
     >
       {value?.body ?? 'Stage side reply'}
     </button>
@@ -685,44 +688,35 @@ describe('the second thread beside the open one', () => {
     expect(localStorage.getItem(remembered)).toBeNull();
   });
 
-  it('prefers a restored pick to a remembered plugin default, but allows opening the plugin', async () => {
-    putSession({
-      baseUrl: 'https://example.org',
-      userId: mx.getUserId(),
-      deviceId: 'ROOMTEST',
-      accessToken: 'room-test',
-    });
-    await renderRoom('$a');
-    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
-    expect(state.view?.shownPanel).toBe('test-board/threads');
-    cleanup();
-    getDefaultStore().set(conversationPanelsAtom, {});
-    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
-    activeClient = makeClient();
-    await renderRoom('$a');
-    expect(state.view?.shownPanel).toBe('thread');
-    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
-    expect(state.view?.shownPanel).toBe('test-board/threads');
-    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
-    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
-  });
+  it.each(['in memory', 'on disk'])(
+    'restores a returning conversation panel ahead of the pin (%s)',
+    async (remembered) => {
+      putSession({
+        baseUrl: 'https://example.org',
+        userId: mx.getUserId(),
+        deviceId: 'ROOMTEST',
+        accessToken: 'room-test',
+      });
+      await renderRoom('$c');
+      await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+      expect(state.view?.shownPanel).toBe('test-board/threads');
+      state.thread = '$a';
+      await rerenderRoom?.();
+      await openBeside('$b');
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+      if (remembered === 'on disk') {
+        await act(async () => getDefaultStore().set(conversationPanelsAtom, {}));
+      }
 
-  it('keeps a returning conversation panel ahead of the second column on ordinary navigation', async () => {
-    await renderRoom('$c');
-    await act(async () => state.view?.onPanelToggle?.('test-board/threads'));
-    state.thread = '$a';
-    await rerenderRoom?.();
-    await openBeside('$b');
-    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
-
-    state.thread = '$c';
-    await rerenderRoom?.();
-    expect(state.view?.shownPanel).toBe('test-board/threads');
-    expect(panel()).toBeNull();
-    state.thread = '$a';
-    await rerenderRoom?.();
-    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
-  });
+      state.thread = '$c';
+      await rerenderRoom?.();
+      expect(state.view?.shownPanel).toBe('test-board/threads');
+      expect(panel()).toBeNull();
+      state.thread = '$a';
+      await rerenderRoom?.();
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    }
+  );
 
   it('shows the cross-room pick over default Members without widening room-card actions', async () => {
     setMembersPreferences(true);
@@ -1242,6 +1236,39 @@ describe('the second thread beside the open one', () => {
     expect(localStorage.getItem(storageKey)).toBe(saved);
   });
 
+  it('retains the pinned reading place and unsent reply through a Space lobby', async () => {
+    const { Room } = await import('./Room');
+    state.trackSideDraft = true;
+    state.thread = '$a';
+    const lobby = '/!workshop:example.org/lobby';
+    function Account() {
+      useRetainSecondThread(activeClient as unknown as MatrixClient);
+      return (
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          {state.pathname === lobby ? <div>Workshop lobby</div> : <Room />}
+        </ScreenSizeProvider>
+      );
+    }
+    const { rerender } = await act(async () => render(<Account />));
+    await openBeside('$b');
+    fireEvent.click(screen.getByRole('button', { name: 'Stage side reply' }));
+    const place = screen.getByRole('button', { name: 'Unsent side reply' }).dataset.readingPlace;
+    expect(JSON.parse(place ?? 'null')).toEqual({ eventId: '$earlier', offset: -12 });
+
+    state.pathname = lobby;
+    await act(async () => rerender(<Account />));
+    expect(screen.getByText('Workshop lobby')).toBeTruthy();
+    expect(panel()).toBeNull();
+
+    state.pathname = '/!workshop:example.org/!r';
+    state.thread = '$c';
+    await act(async () => rerender(<Account />));
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Unsent side reply' }).dataset.readingPlace).toBe(
+      place
+    );
+  });
+
   it('drops a saved side pick when history is forbidden and never composes into an unknown root', async () => {
     const rootId = '$forbidden';
     localStorage.setItem(storageKey, JSON.stringify(storedPick(rootId)));
@@ -1415,6 +1442,19 @@ describe('the second thread beside the open one', () => {
     expect(state.view?.onSwapThreads).toBeTypeOf('function');
     await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
     expect(state.view?.onKeepThread).toBeTypeOf('function');
+  });
+
+  it('can Keep over a saved pin whose room has not loaded', async () => {
+    localStorage.setItem(storageKey, JSON.stringify(storedPick('$b', '!cold:example.org')));
+    await renderRoom('$a');
+    expect(panel()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? 'null')).toEqual(
+      storedPick('$b', '!cold:example.org')
+    );
+    const exit = vi.fn();
+    await act(async () => state.view?.onKeepThread?.(exit, { roomId: room.roomId }));
+    expect(exit).toHaveBeenCalledOnce();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? 'null')).toEqual(storedPick('$a'));
   });
 
   it("a letter typed in B's column goes to B's composer", async () => {

@@ -38,7 +38,6 @@ function OverviewContent({ children }: { children: ReactNode }) {
     mx,
     locationKey: location.key,
     enabled,
-    retainDrafts: active,
   });
   const { thread, room, close } = second;
   const fits = useSecondThreadFits();

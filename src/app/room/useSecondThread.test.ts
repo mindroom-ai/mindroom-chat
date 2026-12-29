@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { EventEmitter } from 'node:events';
 import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountStorageKeys, secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import { useSecondThread } from './useSecondThread';
+import { observeSecondThreadRoom } from './secondThreadSelection';
 
 const user = '@u:x';
 const key = secondThreadStorageKey(user);
@@ -100,19 +102,23 @@ describe('useSecondThread', () => {
     expect(stored()).toBeNull();
   });
 
-  it('does not restore a pin when a forgotten room is later joined again', () => {
+  it('does not restore a pin forgotten while no host was open, even after rejoining', () => {
     const { mx, rooms, makeRoom, events } = fixture();
     localStorage.setItem(key, JSON.stringify(r1));
-    const { result } = renderHook(() => useSecondThread({ mx, locationKey: 'room' }));
-    expect(result.current.thread).toEqual(r1);
-    act(() => {
+    const stop = observeSecondThreadRoom(mx, getDefaultStore(), user);
+    try {
+      const { result, unmount } = renderHook(() => useSecondThread({ mx, locationKey: 'room' }));
+      expect(result.current.thread).toEqual(r1);
+      unmount();
       rooms.delete(r1.roomId);
       events.emit(ClientEvent.DeleteRoom, r1.roomId);
-    });
-    expect(result.current.thread).toBeUndefined();
-    expect(stored()).toBeNull();
-    act(() => void events.emit(ClientEvent.Room, makeRoom(r1.roomId)));
-    expect(result.current.thread).toBeUndefined();
+      expect(stored()).toBeNull();
+      events.emit(ClientEvent.Room, makeRoom(r1.roomId));
+      const returned = renderHook(() => useSecondThread({ mx, locationKey: 'room' }));
+      expect(returned.result.current.thread).toBeUndefined();
+    } finally {
+      stop();
+    }
   });
 
   it('rejects an unconfirmed root; a Keep does not clear itself before the route leaves', () => {
