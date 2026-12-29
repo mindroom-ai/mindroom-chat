@@ -222,17 +222,18 @@ const removeSessionRecordAndLocalData = async (target: SessionRemoval): Promise<
     ];
 
     if (failOnStoreError) {
-      // Without a device, skip UI cleanup and let the caller surface a store failure.
+      // Without a device, let the caller surface a store failure.
       await Promise.all(tasks);
-      await clearUi();
     } else {
       await Promise.allSettled(tasks);
     }
   } finally {
-    // Await native removal before reload, and evict avatars after the other cleanup.
+    // Await native removal before evicting avatars, even when store cleanup failed.
     await clearSessionScopedNativeState(sessionId);
     await clearFetchedAvatars(userId);
   }
+  // Only clear UI after successful store cleanup when the device is unknown.
+  if (failOnStoreError) await clearUi();
 };
 
 export const removeSessionAndReload = async (

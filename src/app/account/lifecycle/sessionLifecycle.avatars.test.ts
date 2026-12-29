@@ -22,12 +22,15 @@ vi.mock('../../native/nativeNotifications', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../native/nativeNotifications')>()),
   clearNativeNotificationAvatarCache: () => native.clearAvatarCache(),
 }));
-vi.mock('../../composer/capture/captureJournal', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../composer/capture/captureJournal')>()),
-  clearCaptureJournal: async (owner: string) => {
+const clearJournal = vi.hoisted(() =>
+  vi.fn(async (owner: string) => {
     await Promise.resolve();
     steps.push(`journal ${owner}`);
-  },
+  })
+);
+vi.mock('../../composer/capture/captureJournal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../composer/capture/captureJournal')>()),
+  clearCaptureJournal: clearJournal,
 }));
 vi.mock('../../notifications/push/iosPush', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../notifications/push/iosPush')>()),
@@ -96,12 +99,36 @@ describe('removing an account deletes the avatars before the page reloads', () =
     expect(steps).toEqual([...accountCleanupSteps(alice), 'reload']);
   });
 
-  it('of a client without its device', async () => {
+  it('before a blocked UI journal can stall removal of a client without its device', async () => {
     const alice = signIn(ALICE);
+    let finishJournal: () => void = () => undefined;
+    const blockedJournal = new Promise<void>((resolve) => {
+      finishJournal = resolve;
+    });
+    const journalStarted = `journal started ${ALICE}`;
+    clearJournal.mockImplementationOnce(async (owner) => {
+      steps.push(journalStarted);
+      await blockedJournal;
+      steps.push(`journal ${owner}`);
+    });
 
-    await removeCurrentClientSessionAndReload(clientOf(ALICE, null));
+    const removal = removeCurrentClientSessionAndReload(clientOf(ALICE, null));
+    try {
+      await vi.waitFor(() => expect(steps).toContain(journalStarted));
+      expect(steps).toEqual(['native', `avatars ${ALICE}`, journalStarted]);
+    } finally {
+      finishJournal();
+      await removal;
+    }
 
-    expect(steps).toEqual([...accountCleanupSteps(alice), 'reload']);
+    expect(steps).toEqual([
+      'native',
+      `avatars ${ALICE}`,
+      journalStarted,
+      `journal ${ALICE}`,
+      `journal ${alice.sessionId}`,
+      'reload',
+    ]);
   });
 
   it('settles a rejected SDK clear and reloads when the device is known', async () => {
