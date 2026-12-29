@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
@@ -7,6 +8,7 @@ import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePan
 import { TimelineRowsPositioning } from '../url-preview/TimelineRowsPositioning';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { settingsAtom } from '../../preferences/settings';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import {
   factoryRenderLinkifyWithMention,
@@ -51,7 +53,7 @@ const pngHeader = (width: number, height: number) => {
 const fetch = vi.fn<typeof globalThis.fetch>();
 const createObjectURL = vi.fn<typeof URL.createObjectURL>();
 const revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
-const decode = vi.fn<() => Promise<void>>();
+const decode = vi.fn<(src: string) => Promise<void>>();
 const observers = new Map<Element, IntersectionObserverCallback>();
 let afterObserve: ((target: Element) => void) | undefined;
 
@@ -155,8 +157,9 @@ beforeEach(() => {
   vi.stubGlobal(
     'Image',
     class {
+      src = '';
       decode() {
-        return decode();
+        return decode(this.src);
       }
     }
   );
@@ -180,14 +183,21 @@ it('coalesces pending and resolved lookups for visible links with the same canon
   expect(previewCalls()).toHaveLength(0);
   for (const link of screen.getAllByRole('link')) intersects(link);
   await waitFor(() => {
-    expect(container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-1');
-    expect(second.container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-2');
+    expect(container.querySelector('a img')).not.toBeNull();
+    expect(second.container.querySelector('a img')).not.toBeNull();
   });
   const third = render(
     message(mx, { formatted_body: '<a href="https://github.com/guide">Guide</a>' })
   );
   intersects(screen.getByRole('link', { name: 'Guide' }));
   await waitFor(() => expect(third.container.querySelector('a img')).not.toBeNull());
+  expect(decode).toHaveBeenCalledOnce();
+  expect(revokeObjectURL).toHaveBeenCalledWith(decode.mock.calls[0]?.[0]);
+  const displayed = [container, second.container, third.container].map((root) =>
+    root.querySelector('a img')?.getAttribute('src')
+  );
+  expect(new Set(displayed).size).toBe(displayed.length);
+  for (const src of displayed) expect(revokeObjectURL).not.toHaveBeenCalledWith(src);
   expect(previewUrls()).toEqual([iconPreview]);
   expect(downloadCalls()).toHaveLength(1);
   for (const [, init] of fetch.mock.calls) {
@@ -258,6 +268,40 @@ it('aborts a pending preview on deactivation, refusing late media and new previe
   expect(downloadCalls()).toHaveLength(0);
   expect(previewUrls()).toEqual([iconPreview]);
 });
+
+it.each(['mediaAutoLoad', 'urlPreview'] as const)(
+  'skips pending icon media when %s turns off and retries on re-enable',
+  async (setting) => {
+    // Change only the rendering store, not the persisted defaults.
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});
+    const store = createStore();
+    const mx = client();
+    let resolvePreview!: (response: Response) => void;
+    fetch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePreview = resolve;
+      })
+    );
+    const frame = (enabled: boolean) => (
+      <Provider store={store}>{message(mx, { [setting]: enabled })}</Provider>
+    );
+    const setEnabled = (enabled: boolean) => {
+      act(() => store.set(settingsAtom, { ...store.get(settingsAtom), [setting]: enabled }));
+      rerender(frame(enabled));
+    };
+    const { container, rerender } = render(frame(true));
+    intersects(screen.getByRole('link'));
+    expect(previewUrls()).toEqual([iconPreview]);
+    setEnabled(false);
+    await act(async () => resolvePreview(Response.json(icon)));
+    expect(downloadCalls()).toHaveLength(0);
+
+    setEnabled(true);
+    intersects(screen.getByRole('link'));
+    await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
+    expect(previewUrls()).toEqual([iconPreview, iconPreview]);
+  }
+);
 
 it('keeps same-origin Matrix cookies on both icon requests without allowing redirects', async () => {
   const origin = window.location.origin;
@@ -424,13 +468,15 @@ it.each([
   expect(downloadCalls()).toHaveLength(['no token', 'preview redirect'].includes(problem) ? 0 : 1);
 });
 
-it.each(['401', 'network rejection'] as const)(
+it.each(['401', 'network rejection', 'decode error'] as const)(
   'can load an icon on remount after a five-minute cooldown for %s',
   async (problem) => {
     const now = problem === '401' ? Date.UTC(2026, 0, 1, 12) : Date.UTC(2026, 0, 1, 23, 59);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     if (problem === '401') fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
-    else fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    if (problem === 'network rejection')
+      fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    if (problem === 'decode error') decode.mockRejectedValueOnce(new Error('invalid image'));
     const mx = client();
 
     const sample = async () => {
@@ -469,19 +515,22 @@ it('drops a pending old link after an edit and revokes displayed icons when the 
   intersects(screen.getByRole('link'));
   await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
   await act(async () => resolvePreview(Response.json(icon)));
-  expect(createObjectURL).toHaveBeenCalledOnce();
+  const oldSrc = container.querySelector('a img')?.getAttribute('src');
+  for (const [src] of decode.mock.calls) expect(revokeObjectURL).toHaveBeenCalledWith(src);
+  expect(revokeObjectURL).not.toHaveBeenCalledWith(oldSrc);
   rerender(message(next, { body: 'https://www.python.org/another' }));
   expect(container.querySelector('a img')).toBeNull();
-  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:site-icon-1');
+  expect(revokeObjectURL).toHaveBeenCalledWith(oldSrc);
   intersects(screen.getByRole('link'));
-  await waitFor(() =>
-    expect(container.querySelector('a img')?.getAttribute('src')).toBe('blob:site-icon-2')
-  );
+  await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
+  const nextSrc = container.querySelector('a img')?.getAttribute('src');
+  expect(nextSrc).not.toBe(oldSrc);
+  expect(revokeObjectURL).not.toHaveBeenCalledWith(nextSrc);
   expect(previewUrls()).toEqual([
     iconPreview,
     'https://www.python.org/favicon.ico',
     'https://www.python.org/favicon.ico',
   ]);
   unmount();
-  expect(revokeObjectURL).toHaveBeenLastCalledWith('blob:site-icon-2');
+  expect(revokeObjectURL).toHaveBeenCalledWith(nextSrc);
 });

@@ -7,6 +7,8 @@ export type UrlPreviewClient = {
 const MAX_URL_PREVIEW_CACHE_ENTRIES = 500;
 const FAVICON_FAILURE_COOLDOWN_MS = 5 * 60_000;
 const MS_PER_DAY = 86_400_000;
+// A null result means policy skipped the lookup, not that the icon failed to load.
+type IconLoader = () => Promise<Blob | null | undefined>;
 type FaviconEntry = { request: Promise<Blob | undefined>; expiresAt: number };
 const faviconEntries = new WeakMap<object, Map<string, FaviconEntry>>();
 const resolved = new WeakMap<object, Map<string, IPreviewUrlResponse>>();
@@ -69,11 +71,7 @@ export function fetchUrlPreview(mx: UrlPreviewClient, url: string, ts: number) {
 }
 
 /** Icons cannot reuse card responses: their preview and media requests must not follow redirects. */
-export function fetchPreviewIcon(
-  owner: object,
-  url: string,
-  load: () => Promise<Blob | undefined>
-) {
+export function fetchPreviewIcon(owner: object, url: string, load: IconLoader) {
   let entries = faviconEntries.get(owner);
   if (!entries) {
     entries = new Map();
@@ -81,7 +79,7 @@ export function fetchPreviewIcon(
   }
   const now = Date.now();
   const known = entries.get(url);
-  const entry = known && known.expiresAt > now ? known : startIconLookup(load, now);
+  const entry = known && known.expiresAt > now ? known : startIconLookup(owner, url, load, now);
   entries.delete(url);
   if (entries.size >= 128) {
     const oldest = entries.keys().next();
@@ -91,12 +89,17 @@ export function fetchPreviewIcon(
   return entry.request;
 }
 
-function startIconLookup(load: () => Promise<Blob | undefined>, now: number): FaviconEntry {
+function startIconLookup(owner: object, url: string, load: IconLoader, now: number): FaviconEntry {
   const entry: FaviconEntry = {
     expiresAt: Infinity,
     request: load()
       .catch(() => undefined)
       .then((blob) => {
+        if (blob === null) {
+          const entries = faviconEntries.get(owner);
+          if (entries?.get(url) === entry) entries.delete(url);
+          return undefined;
+        }
         // A settled request updates only its own entry, even if it was evicted or cleared.
         entry.expiresAt = blob
           ? (Math.floor(now / MS_PER_DAY) + 1) * MS_PER_DAY

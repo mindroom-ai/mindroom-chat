@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { useStore } from 'jotai';
 import { ClientPrefix, type MatrixClient } from 'matrix-js-sdk';
 import { useAuthoritativeClientConfig } from '../../config/useClientConfig';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -10,7 +11,10 @@ import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { observeElementVisibility } from '../../lib/hooks/usePauseWhenHidden';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
 import { isRecord } from '../../lib/isRecord';
+import { untilAborted } from '../../lib/mindroomRequestError';
 import { readBounded } from '../../lib/readBounded';
+import { settingsAtom } from '../../preferences/settings';
+import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import { TimelineRowsPositioning } from './TimelineRowsPositioning';
 import { fetchPreviewIcon } from './urlPreviewCache';
 import * as css from './MessageFavicon.css';
@@ -56,7 +60,13 @@ async function fetchIconResponse(mx: MatrixClient, url: URL, signal: AbortSignal
   return undefined;
 }
 
-async function loadIcon(mx: MatrixClient, iconUrl: string, signal: AbortSignal) {
+async function loadIcon(
+  mx: MatrixClient,
+  iconUrl: string,
+  signal: AbortSignal,
+  allowedBySettings: () => boolean
+) {
+  if (!allowedBySettings()) return null;
   // The SDK's card-preview method follows redirects. Use only the authenticated endpoint here.
   const previewUrl = mx.http.getUrl('/media/preview_url', { url: iconUrl }, ClientPrefix.V1);
   const preview = await fetchIconResponse(mx, previewUrl, signal);
@@ -84,6 +94,7 @@ async function loadIcon(mx: MatrixClient, iconUrl: string, signal: AbortSignal) 
   // The SDK implies allow_redirect for authenticated media; neither side should follow one.
   const target = new URL(url);
   target.searchParams.set('allow_redirect', 'false');
+  if (!allowedBySettings()) return null;
   const response = await fetchIconResponse(mx, target, signal);
   if (!response) return undefined;
   const mime = getMimeTypeBase(response.headers.get('content-type') ?? '');
@@ -94,16 +105,31 @@ async function loadIcon(mx: MatrixClient, iconUrl: string, signal: AbortSignal) 
   }
   const bytes = await readBounded(response.body, size, signal);
   signal.throwIfAborted();
-  return hasIconHeader(bytes, type) ? new Blob([bytes], { type }) : undefined;
+  if (!hasIconHeader(bytes, type)) return undefined;
+  const blob = new Blob([bytes], { type });
+  const src = URL.createObjectURL(blob);
+  try {
+    const probe = new Image();
+    probe.src = src;
+    await untilAborted(probe.decode(), signal);
+    signal.throwIfAborted();
+    return blob;
+  } finally {
+    URL.revokeObjectURL(src);
+  }
 }
 
-async function loadActiveClientIcon(mx: MatrixClient, url: string) {
+async function loadActiveClientIcon(
+  mx: MatrixClient,
+  url: string,
+  allowedBySettings: () => boolean
+) {
   // One lifetime for the shared lookup, independent of the links that join it.
   const controller = new AbortController();
   const deadline = abortDeadline(15_000, controller.signal);
   const unsubscribe = onClientDeactivate(mx, () => controller.abort());
   try {
-    return await loadIcon(mx, url, deadline.signal);
+    return await loadIcon(mx, url, deadline.signal, allowedBySettings);
   } finally {
     unsubscribe();
     deadline.stop();
@@ -111,6 +137,7 @@ async function loadActiveClientIcon(mx: MatrixClient, url: string) {
 }
 
 function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
+  const store = useStore();
   const marker = useRef<HTMLSpanElement>(null);
   const [image, setImage] = useState<{ mx: MatrixClient; url: string; src: string }>();
   if (image && (image.mx !== mx || image.url !== url)) setImage(undefined);
@@ -123,6 +150,8 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
       typeof Image.prototype.decode !== 'function'
     )
       return undefined;
+    // Callers already exclude encrypted rooms. Read live preferences without subscribing per link.
+    const allowedBySettings = () => shouldShowLinkFavicons(store.get(settingsAtom), false);
     let cancelled = false;
     let src: string | undefined;
     let reveal: MutationObserver | undefined;
@@ -147,19 +176,13 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
         return;
       stop();
       reveal?.disconnect();
-      void fetchPreviewIcon(mx, url, () => loadActiveClientIcon(mx, url))
-        .then(async (blob) => {
+      void fetchPreviewIcon(mx, url, () => loadActiveClientIcon(mx, url, allowedBySettings))
+        .then((blob) => {
           if (cancelled || !blob) return;
           src = URL.createObjectURL(blob);
-          const probe = new Image();
-          probe.src = src;
-          await probe.decode();
-          if (!cancelled) setImage({ mx, url, src });
+          setImage({ mx, url, src });
         })
-        .catch(() => {
-          if (!cancelled && src) URL.revokeObjectURL(src);
-          src = undefined;
-        });
+        .catch(() => undefined);
     };
     let stop = observeElementVisibility(link, onVisibility);
     return () => {
@@ -168,7 +191,7 @@ function VisibleFavicon({ mx, url }: { mx: MatrixClient; url: string }) {
       stop();
       if (src) URL.revokeObjectURL(src);
     };
-  }, [mx, url]);
+  }, [mx, store, url]);
 
   return (
     <>
