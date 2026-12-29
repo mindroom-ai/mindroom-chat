@@ -183,6 +183,7 @@ import {
   useOpenThreadBesideShortcut,
   useSecondThread,
   useSecondThreadControl,
+  useSecondThreadOrigin,
 } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
@@ -439,6 +440,7 @@ function RoomContent() {
 
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
+  const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
   const second = useSecondThread({
     mx: client,
     main,
@@ -1717,6 +1719,7 @@ function RoomContent() {
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
                     hasKeptThread={!!kept}
+                    keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
                     onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
                     {...headerPanels}

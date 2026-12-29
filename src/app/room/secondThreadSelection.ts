@@ -8,6 +8,8 @@ import { isJoinedRoom } from '../navigation/routeVisibility';
 import type { ThreadDragData } from '../navigation/secondThread';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
+type Store = ReturnType<typeof useStore>;
+
 type Picked = {
   thread: ThreadDragData;
   focus?: boolean;
@@ -32,18 +34,22 @@ export const secondThreadPick = (mx: MatrixClient, key: string) => {
   return pick;
 };
 
-/** Before sync: a confirmed loss can arrive before any pages, or without a membership event. */
-export const observeSecondThreadRoom = (
-  mx: MatrixClient,
-  store: ReturnType<typeof useStore>,
-  userId: string
+export const clearSecondThread = (
+  store: Store,
+  pick: PrimitiveAtom<Picked | undefined>,
+  key: string
 ) => {
+  setLocalStorageItem(key, undefined);
+  store.set(pick, undefined);
+};
+
+/** Before sync: a confirmed loss can arrive before any pages, or without a membership event. */
+export const observeSecondThreadRoom = (mx: MatrixClient, store: Store, userId: string) => {
   const key = secondThreadStorageKey(userId);
   const pick = secondThreadPick(mx, key);
   const forget = (roomId: string) => {
     if (store.get(pick)?.thread.roomId !== roomId) return;
-    setLocalStorageItem(key, undefined);
-    store.set(pick, undefined);
+    clearSecondThread(store, pick, key);
   };
   const membership = (room: Room) => {
     if (!isJoinedRoom(room)) forget(room.roomId);

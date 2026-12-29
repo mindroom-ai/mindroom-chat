@@ -1596,7 +1596,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
     }
   );
 
-  it('offers Keep and returns to Needs you outside', async () => {
+  it('can Keep when Back returns to Needs you outside', async () => {
     const room = makeRoom(nextRoomId('outside-room'));
     const exitPath = '/!space:example.org/threads?needsYouOutside=1';
     historyStub.state = {
@@ -1796,17 +1796,31 @@ describe('RoomView', { timeout: 30_000 }, () => {
       });
       navigationRoom.current = room as unknown as Room;
       const { useMatrixClient } = await import('../../matrix/hooks/useMatrixClient');
+      const { roomToParentsAtom } = await import('../../matrix/state/roomToParents');
+      const { useSecondThreadOrigin } = await import('../useSecondThread');
       const { navigateToRoomThread } = await import('../../navigation/threadNavigation');
       const { useLocation } = await import('react-router-dom');
       const { RoomView } = await import('../RoomView');
+      const spaceId = '!space:example.org';
       const outside = label === 'in Needs you outside';
+      const inheritsSide = !outside && steps !== undefined;
+      const store = createStore();
+      store.set(roomToParentsAtom, {
+        type: 'PUT',
+        parent: spaceId,
+        children: [room.roomId],
+        chatRoom: false,
+      });
+      const seen = vi.fn();
       const onKeepThread = vi.fn();
       const navigateRoomThreadDirect = vi.fn();
       let promote: (() => void) | undefined;
       function Reply() {
         const location = useLocation();
         const mx = useMatrixClient();
+        const scope = useSecondThreadOrigin(mx, room.roomId);
         if (!location.pathname.endsWith('%24reply')) return null;
+        seen(scope);
         promote = () =>
           navigateToRoomThread({
             roomId: room.roomId,
@@ -1815,6 +1829,8 @@ describe('RoomView', { timeout: 30_000 }, () => {
             overviewRoute: {
               mx,
               location,
+              roomToParents: store.get(roomToParentsAtom),
+              directRooms: new Set(),
             },
             navigateRoomThreadDirect,
             getSessionId: () => undefined,
@@ -1824,6 +1840,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
           room: room as unknown as Room,
           threadId: '$thread',
           onKeepThread,
+          keepThreadOverview: scope,
         });
       }
       const spaceThreadsPath = `/%21space%3Aexample.org/threads/?filter=open${outside ? '&needsYouOutside=1' : ''}`;
@@ -1859,16 +1876,20 @@ describe('RoomView', { timeout: 30_000 }, () => {
             : []),
           `${roomPath}%24reply?threadId=%24thread`,
         ],
-        React.createElement(Reply)
+        React.createElement(Provider, { store }, React.createElement(Reply))
       );
 
+      expect(seen.mock.calls).not.toHaveLength(0);
+      for (const [scope] of seen.mock.calls) {
+        expect(scope).toEqual(inheritsSide ? { kind: 'space', spaceId } : undefined);
+      }
       expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
       promote?.();
       expect(navigateRoomThreadDirect).toHaveBeenCalledExactlyOnceWith(
         room.roomId,
         '$kept',
         undefined,
-        steps === undefined
+        !inheritsSide
           ? { replace: true }
           : expect.objectContaining({
               replace: true,

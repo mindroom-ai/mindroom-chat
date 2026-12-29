@@ -275,10 +275,11 @@ A saved pin whose room has not loaded can still restore, but does not block keep
 Opening the pinned thread as the main conversation hides the duplicate without forgetting it.
 Rooms arbitrate the column with their other panels, which can temporarily hide but not forget the pin.
 The overview pages compose the same panel and drop target inside their own row.
+The pin does not change the history or Space scope used for ordinary links and Back.
 
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
-App-owned thread slots share event-relative reading state while a live view or the account’s active pin holds it, including across Home and Space lobbies.
+App-owned thread slots remember the reading event across Home and Space lobbies while the account holds the pin, though the offset can change when the text wraps differently.
 Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
 These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
 Preparation still blocks Full steps.

@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import {
   isPendingLocalEchoThreadRoot,
   isThreadRouteReady,
@@ -10,16 +11,24 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
+import { useActiveSession } from '../matrix/session/useSessionStore';
+import { mDirectAtom } from '../matrix/state/mDirectList';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import {
   sameThread,
   type SecondThreadControl,
   type ThreadDragData,
 } from '../navigation/secondThread';
+import { resolveOverviewOrigin } from '../navigation/threadNavigation';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
-import { secondThreadPick, validSecondThreadRootId } from './secondThreadSelection';
+import {
+  clearSecondThread,
+  secondThreadPick,
+  validSecondThreadRootId,
+} from './secondThreadSelection';
 import { saveThreadReadingPlace, useRetainKeptThread } from './threadHandoff';
 
 const secondThreadRootStatus = (room: Room, id: string) => {
@@ -28,6 +37,25 @@ const secondThreadRootStatus = (room: Room, id: string) => {
   return resolveCanonicalThreadRootId(room, id) === id && !isPendingLocalEchoThreadRoot(room, id)
     ? 'ready'
     : 'invalid';
+};
+
+/** The existing navigation scope, not a condition for showing or keeping the pin. */
+export const useSecondThreadOrigin = (
+  mx: MatrixClient,
+  roomId: string,
+  currentThreadId?: string
+) => {
+  const location = useLocation();
+  const roomToParents = useAtomValue(roomToParentsAtom);
+  const directRooms = useAtomValue(mDirectAtom);
+  const sessionId = useActiveSession()?.sessionId;
+  const action = useNavigationType();
+  return resolveOverviewOrigin(
+    { mx, location, roomToParents, directRooms, currentThreadId },
+    roomId,
+    sessionId,
+    { action, replace: true }
+  )?.overview;
 };
 
 /** The signed-in account holds the reading place even while no host is rendered. */
@@ -63,9 +91,8 @@ export const useSecondThread = ({
   );
   const close = useCallback(() => {
     if (!selected || store.get(pickAtom)?.thread !== selected) return;
-    store.set(pickAtom, undefined);
-    persist(undefined);
-  }, [persist, pickAtom, selected, store]);
+    clearSecondThread(store, pickAtom, key);
+  }, [key, pickAtom, selected, store]);
   const isMain = sameThread(main, selected);
   const inTransit = picked?.movingFrom === locationKey;
   const rootId = selected?.rootId;
