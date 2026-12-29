@@ -53,6 +53,7 @@ public final class WatchSync {
         guard !closing, !Task.isCancelled else { return }
         let id = UUID()
         temporary.insert(id)
+        recover = true
         if needsRestart { restart = true }
         let starting = reconcile()
         await withTaskCancellationHandler {
