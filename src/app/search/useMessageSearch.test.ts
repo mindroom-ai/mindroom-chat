@@ -4,7 +4,7 @@ import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { parseRecallQuery } from './recallIndex';
 import {
   collapseThreadTitleHits,
-  deduplicateResults,
+  deduplicateSearchHits,
   projectMessageSearchPage,
   type MessageSearchPage,
   type ResultItem,
@@ -56,6 +56,9 @@ const makeSearchResult = ({
 
 const getEventIds = (results: ISearchResult[]): string[] =>
   results.map((result) => result.result.event_id);
+
+const deduplicateResults = (results: ISearchResult[]) =>
+  deduplicateSearchHits(results, (hit) => hit.result);
 
 describe('deduplicateResults', () => {
   it('passes through results without edits', () => {
@@ -208,7 +211,7 @@ describe('edits in the message search page', () => {
 
   const visible = (results: ISearchResult[], term: string) =>
     collapseThreadTitleHits(
-      [projectMessageSearchPage({ results, count: results.length }, term)],
+      [projectMessageSearchPage({ results, count: results.length })],
       parseRecallQuery(term),
       new Map()
     ).flatMap(({ groups }) =>
@@ -232,11 +235,14 @@ describe('edits in the message search page', () => {
     const approval = makeSearchResult({ eventId: '$card', ts: 150, content: notice });
     const edit = makeSearchResult({ eventId: '$edit', ts: 200, editTargetId: '$original' });
     edit.result.content['m.new_content'] = notice;
-    const page = projectMessageSearchPage(
-      { results: [original, approval, edit], count: 20, next_batch: 'older' },
-      'approval'
-    );
-    expect(page.groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))).toEqual([
+    const input = projectMessageSearchPage({
+      results: [original, approval, edit],
+      count: 20,
+      next_batch: 'older',
+    });
+    const [page] = collapseThreadTitleHits([input], parseRecallQuery('approval'), new Map());
+    expect(page).toBeDefined();
+    expect(page?.groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))).toEqual([
       '$original',
     ]);
     expect(page).toMatchObject({ count: 20, nextToken: 'older', hidden: 2 });
@@ -482,8 +488,7 @@ describe('collapseThreadTitleHits', () => {
           },
         },
       };
-      const input = projectMessageSearchPage({ results: [{ result: event, rank, context }] }, term);
-      expect(input.groups[0]?.items[0]?.editedAway).toBe(true);
+      const input = projectMessageSearchPage({ results: [{ result: event, rank, context }] });
       const titles = snapshot
         ? new Map([[event.room_id, new Map([['$root', { summaryText: snapshot, eventTs: 4 }]])]])
         : new Map();

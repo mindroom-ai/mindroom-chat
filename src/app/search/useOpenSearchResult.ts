@@ -2,7 +2,11 @@ import { useCallback } from 'react';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { revealHomeRoomOptions } from '../routes/roomNavigateState';
-import { fetchSearchHitThread, type SearchResultOpenTarget } from './searchResultOpenTarget';
+import {
+  fetchSearchHitThread,
+  type SearchHitAuthorization,
+  type SearchResultOpenTarget,
+} from './searchResultOpenTarget';
 
 /** Opens a search hit at its message: in its thread when it has one, else in its room. */
 export const useOpenSearchResult = () => {
@@ -13,15 +17,19 @@ export const useOpenSearchResult = () => {
     async (
       roomId: string,
       target: SearchResultOpenTarget,
-      options?: { knownTarget?: boolean; authorize?: () => boolean }
+      options?: {
+        knownTarget?: boolean;
+        authorize?: SearchHitAuthorization;
+      }
     ) => {
       if (options?.authorize && !options.authorize()) return false;
       const { mainEventId: id } = target;
-      const resolved =
+      const fetched =
         options?.knownTarget || target.threadRootId
-          ? target
+          ? undefined
           : await fetchSearchHitThread(client, roomId, id).catch(() => null);
-      if (options?.authorize && !options.authorize()) return false;
+      if (options?.authorize && !options.authorize(fetched)) return false;
+      const resolved = fetched ?? target;
       if (resolved?.threadRootId) {
         navigateRoomThread(
           roomId,

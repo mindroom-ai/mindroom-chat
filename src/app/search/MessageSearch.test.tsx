@@ -233,46 +233,110 @@ it.each(['notice', 'edit', 'root', 'fallback'] as const)(
   }
 );
 
-it.each(['superseded', 'newest', 'wrong-sender', 'unknown'])(
-  'places a standalone title edit before matching (%s)',
-  async (kind) => {
-    const { rooms, search, fetchRoomEvent } = mount();
-    const room = rooms[0]!;
-    const root = '$blue-root';
-    const notice = (text: string) => ({
-      msgtype: 'm.notice',
-      body: text,
-      'io.mindroom.thread_summary': { version: 1, summary: text },
-      'm.relates_to': { rel_type: 'm.thread', event_id: root },
-    });
-    const original = hit('$blue-plan', room.roomId, 'Blue plan', 1, notice('Blue plan'));
-    if (kind !== 'unknown')
-      vi.spyOn(room, 'findEventById').mockImplementation((id) =>
-        id === original.result.event_id ? new MatrixEvent(original.result) : undefined
-      );
-    const title = kind === 'wrong-sender' ? 'Walrus updated' : 'Blue spark';
-    const edit = hit('$blue-edit', room.roomId, `* ${title}`, kind === 'superseded' ? 2 : 4, {
+it.each([
+  'superseded',
+  'newest',
+  'wrong-sender',
+  'unknown',
+  'removed-edit',
+  'removed-original',
+  'resurrection',
+  'cold-pair',
+  'cold-duplicate',
+  'cold-edited-away',
+  'cold-newest',
+])('places a standalone title edit before matching (%s)', async (kind) => {
+  const { rooms, search, fetchRoomEvent } = mount();
+  const room = rooms[0]!;
+  const root = `$blue-root-${kind}`;
+  const notice = (text: string) => ({
+    msgtype: 'm.notice',
+    body: text,
+    'io.mindroom.thread_summary': { version: 1, summary: text },
+    'm.relates_to': { rel_type: 'm.thread', event_id: root },
+  });
+  const original = hit(`$blue-plan-${kind}`, room.roomId, 'Blue plan', 1, notice('Blue plan'));
+  const cold = kind.startsWith('cold');
+  let loaded = ['superseded', 'newest', 'wrong-sender', 'removed-original'].includes(kind);
+  vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+    loaded && id === original.result.event_id ? new MatrixEvent(original.result) : undefined
+  );
+  const title =
+    kind === 'wrong-sender'
+      ? 'Walrus updated'
+      : kind === 'cold-edited-away'
+        ? 'Budget approved'
+        : 'Blue spark';
+  const edit = hit(
+    `$blue-edit-${kind}`,
+    room.roomId,
+    `* ${title}`,
+    ['superseded', 'cold-pair', 'cold-duplicate', 'resurrection'].includes(kind) ? 2 : 4,
+    {
       'm.new_content': notice(title),
       'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
-    });
-    if (kind === 'wrong-sender') edit.result.sender = '@bob:example.org';
+    }
+  );
+  if (kind === 'wrong-sender') edit.result.sender = '@bob:example.org';
+  const later = hit(`$blue-glass-${kind}`, room.roomId, 'Blue glass', 3, notice('Blue glass'));
+  const publishLater = () =>
     storeThreadSummaryInState(SESSION, room.roomId, root, {
-      eventId: '$blue-glass',
+      eventId: later.result.event_id,
       eventTs: 3,
       summaryText: 'Blue glass',
     });
-    search.mockResolvedValueOnce(response([edit]));
-    submit(`"${title.toLowerCase()}"`);
-    if (kind === 'superseded' || kind === 'wrong-sender') {
-      expect(await screen.findByText(/No results found/)).toBeTruthy();
-    } else {
-      const open = await screen.findByRole('button', { name: 'Open' });
-      expect(open.closest('article')?.textContent).toContain(title);
-      expect(open.getAttribute('data-thread-root-id')).toBe(kind === 'newest' ? root : null);
-      expect(open.getAttribute('data-event-id')).toBe(original.result.event_id);
-      const summary = screen.queryByRole('group', { name: 'AI thread summary' });
-      expect(!!summary).toBe(kind === 'newest');
-    }
-    expect(fetchRoomEvent).not.toHaveBeenCalled();
+  if (!cold && kind !== 'resurrection') publishLater();
+  search.mockResolvedValueOnce(
+    response(
+      kind === 'cold-edited-away' ? [original, edit] : cold ? [original, edit, later] : [edit]
+    )
+  );
+  submit(
+    kind === 'cold-duplicate' || kind === 'cold-edited-away' ? 'blue' : `"${title.toLowerCase()}"`
+  );
+  if (kind === 'resurrection') {
+    const oldOpen = await screen.findByRole('button', { name: 'Open' });
+    expect(oldOpen.getAttribute('data-thread-root-id')).toBeNull();
+    expect(oldOpen.closest('article')?.textContent).toContain('Blue spark');
+    act(() => {
+      loaded = true;
+      publishLater();
+    });
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    act(() => {
+      loaded = false;
+      recordAllThreadsRemovals(
+        captureCacheStoreWriteLease(SESSION, room.roomId),
+        new Set([original.result.event_id])
+      );
+    });
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    expect(screen.queryByText('Blue spark')).toBeNull();
+  } else if (kind.startsWith('removed')) {
+    await screen.findByRole('button', { name: 'Open' });
+    const removed = kind === 'removed-edit' ? edit : original;
+    act(() =>
+      recordAllThreadsRemovals(
+        captureCacheStoreWriteLease(SESSION, room.roomId),
+        new Set([removed.result.event_id])
+      )
+    );
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    expect(screen.queryByText('Blue spark')).toBeNull();
+    expect(screen.getByText(/No results found/)).toBeTruthy();
+  } else if (['superseded', 'wrong-sender', 'cold-pair', 'cold-edited-away'].includes(kind)) {
+    expect(await screen.findByText(/No results found/)).toBeTruthy();
+  } else {
+    const open = await screen.findByRole('button', { name: 'Open' });
+    expect(open.closest('article')?.textContent).toContain(
+      kind === 'cold-duplicate' ? 'Blue glass' : title
+    );
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
+    expect(open.getAttribute('data-thread-root-id')).toBe(kind === 'unknown' ? null : root);
+    expect(open.getAttribute('data-event-id')).toBe(original.result.event_id);
+    const summary = screen.queryByRole('group', { name: 'AI thread summary' });
+    expect(!!summary).toBe(kind !== 'unknown');
   }
-);
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(fetchRoomEvent).not.toHaveBeenCalled();
+});

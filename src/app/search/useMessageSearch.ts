@@ -6,7 +6,6 @@ import {
   type IResultContext,
   type ISearchRequestBody,
   type ISearchResponse,
-  type ISearchResult,
   RelationType,
   type Room,
   SearchOrderBy,
@@ -22,12 +21,15 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
 import {
+  getSearchResultOpenTarget,
   projectSearchHit,
+  type SearchHitAuthorization,
+  resolveSyncSearchHitThread,
+  searchOriginals,
   searchThreadKey,
   searchThreadTitles,
   type SearchResultOpenTarget,
 } from './searchResultOpenTarget';
-import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { recallTextTier, type RecallQuery } from './recallIndex';
 import { trimReplyFromBody } from '../matrix/room';
 import { splitSearchTerms } from './searchWords';
@@ -38,10 +40,9 @@ export type ResultItem = {
   context: IResultContext;
   /** The server's relevance score for this hit. */
   rank: number;
-  editedAway?: boolean;
   threadSummary?: ThreadSummaryInfo;
   target?: SearchResultOpenTarget;
-  authorize?: () => boolean;
+  authorize?: SearchHitAuthorization;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -68,65 +69,41 @@ export type MessageSearchPage = {
 
 const PAGE_LIMIT = 20;
 
-const editTarget = (result: ISearchResult): string | undefined => {
-  const relation = result.result.content?.['m.relates_to'];
-  return relation?.rel_type === RelationType.Replace && typeof relation.event_id === 'string'
-    ? relation.event_id
+const editTarget = (event: IEventWithRoomId) =>
+  event.content?.['m.relates_to']?.rel_type === RelationType.Replace
+    ? event.content['m.relates_to'].event_id
     : undefined;
-};
 
-/**
- * How well a hit shows its message's latest text: the original with its latest edit bundled
- * knows it for sure, an edit is at least newer than the original, and a bare original may be
- * outdated.
- */
-const freshness = (result: ISearchResult): number => {
-  if (editTarget(result) !== undefined) return 1;
-  return getSameSenderBundledEdit(result.result) ? 2 : 0;
-};
+const freshness = (event: IEventWithRoomId) =>
+  editTarget(event) ? 1 : getSameSenderBundledEdit(event) ? 2 : 0;
 
-/**
- * One result per message: a message and the edits its sender made to it collapse into the hit
- * that shows its latest text, kept where the server ranked it. An edit by someone else is not
- * that message's text, so it stays a result of its own.
- */
-export const deduplicateResults = (results: ISearchResult[]): ISearchResult[] => {
-  const keyOf = (result: ISearchResult) =>
-    [
-      result.result.room_id,
-      editTarget(result) ?? result.result.event_id,
-      result.result.sender,
-    ].join('\u0000');
-  const winners = new Map<string, ISearchResult>();
-  results.forEach((result) => {
-    const key = keyOf(result);
-    const current = winners.get(key);
+/** Ordinary messages retain their existing ranked deduplication; titles use the title picker. */
+export const deduplicateSearchHits = <T>(
+  hits: T[],
+  eventOf: (hit: T) => IEventWithRoomId,
+  isTitle?: (hit: T) => boolean
+) => {
+  const winners = new Map<string, T>();
+  for (const hit of hits) {
+    if (isTitle?.(hit)) continue;
+    const event = eventOf(hit);
+    const key = [event.room_id, editTarget(event) ?? event.event_id, event.sender].join('\u0000');
+    const prior = winners.get(key);
+    const current = prior && eventOf(prior);
     if (
       !current ||
-      freshness(result) > freshness(current) ||
-      (freshness(result) === freshness(current) &&
-        result.result.origin_server_ts > current.result.origin_server_ts)
-    ) {
-      winners.set(key, result);
-    }
-  });
+      freshness(event) > freshness(current) ||
+      (freshness(event) === freshness(current) && event.origin_server_ts > current.origin_server_ts)
+    )
+      winners.set(key, hit);
+  }
   const kept = new Set(winners.values());
-  return results.filter((result) => kept.has(result));
+  return hits.filter((hit) => isTitle?.(hit) || kept.has(hit));
 };
 
 const bodyOf = (content: unknown): string => {
   const body = (content as { body?: unknown } | undefined)?.body;
   return typeof body === 'string' ? body : '';
-};
-
-// Servers can index a message's first text even after an edit changes it.
-const wasEditedAway = (result: ISearchResult, words: string[]) => {
-  const event = result.result;
-  if (!getSameSenderBundledEdit(event) || editTarget(result) !== undefined) return false;
-  return (
-    findFirstHighlight(bodyOf(event.content), words) >= 0 &&
-    findFirstHighlight(bodyOf(getSearchResultEffectiveContent(event)), words) < 0
-  );
 };
 
 /** Starts a new group whenever the room changes, so the order of the results is kept. */
@@ -142,14 +119,12 @@ const groupByRoom = (items: readonly ResultItem[]): ResultGroup[] => {
 };
 
 export const projectMessageSearchPage = (
-  roomEvents: ISearchResponse['search_categories']['room_events'],
-  searchTerm: string
+  roomEvents: ISearchResponse['search_categories']['room_events']
 ): MessageSearchPage => {
   const results = roomEvents.results ?? [];
-  const shown = deduplicateResults(
-    results.filter(({ result }) => !isToolApprovalContent(result.type, result.content ?? {}))
+  const shown = results.filter(
+    ({ result }) => !isToolApprovalContent(result.type, result.content ?? {})
   );
-  const words = splitSearchTerms(searchTerm);
   return {
     highlights: roomEvents.highlights ?? [],
     groups: groupByRoom(
@@ -157,7 +132,6 @@ export const projectMessageSearchPage = (
         rank: hit.rank,
         event: hit.result,
         context: hit.context,
-        editedAway: wasEditedAway(hit, words),
       }))
     ),
     count: roomEvents.count,
@@ -181,72 +155,100 @@ export const collapseThreadTitleHits = (
   sessionId?: string
 ): MessageSearchPage[] => {
   const itemsOn = (page: MessageSearchPage) => page.groups.flatMap(({ items }) => items);
-  const placed = new Map(
-    pages
-      .flatMap(itemsOn)
-      .map((item) => [item, projectSearchHit(item.event, getRoom(item.event.room_id), sessionId)])
+  const originalFor = searchOriginals(
+    pages.flatMap((page) => itemsOn(page).map(({ event }) => event))
   );
-  const getSummary = searchThreadTitles(placed.values(), sessionId, getRoom, (roomId, rootId) => [
+  const projected = pages.map((page) =>
+    itemsOn(page).flatMap((item) => {
+      const { event } = item;
+      const room = getRoom(event.room_id);
+      const target = getSearchResultOpenTarget(event);
+      const original = originalFor(event.room_id, target.mainEventId);
+      const placement = resolveSyncSearchHitThread(event, target, room, false, original);
+      const hit = projectSearchHit(event, room, sessionId, placement, original);
+      return hit ? [{ ...hit, item }] : [];
+    })
+  );
+  const getSummary = searchThreadTitles(projected.flat(), sessionId, getRoom, (roomId, rootId) => [
     titles.get(roomId)?.get(rootId),
   ]);
   const listed = new Set<string>();
-  return pages.map((page) => {
-    const items = itemsOn(page);
-    const kept = items.flatMap((item) => {
-      const hit = placed.get(item);
-      if (!hit) return [];
-      const { event, target } = hit;
-      const root = target.threadTitle ? target.threadRootId : undefined;
-      const key = root && searchThreadKey(event.room_id, root);
-      if (key && listed.has(key)) return [];
-      const threadSummary = root ? getSummary(event.room_id, root) : undefined;
-      if (
-        searchHitTier(
-          query,
-          hit,
-          item.editedAway && event === item.event,
-          threadSummary?.summaryText,
-          'page'
-        ) === undefined
-      )
-        return [];
-      if (key) listed.add(key);
-      if (!target.threadRootId && event === item.event) return [item];
-      return [
-        {
-          ...item,
-          event,
-          target,
-          threadSummary,
-          ...(root && { authorize: () => !hit.isRemoved() }),
-        },
-      ];
-    });
-    const dropped = items.length - kept.length;
-    return dropped || kept.some((item, index) => item !== items[index])
-      ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped }
-      : page;
+  return pages.map((page, index) => {
+    const kept = matchRankedSearchHits(
+      projected[index] ?? [],
+      query,
+      'page',
+      getSummary,
+      listed
+    ).map(({ hit: { item, event, target }, title, authorize }): ResultItem => ({
+      ...item,
+      event,
+      target,
+      threadSummary: title,
+      authorize,
+    }));
+    return {
+      ...page,
+      groups: groupByRoom(kept),
+      hidden: page.hidden + itemsOn(page).length - kept.length,
+    };
   });
 };
 
-/** Undefined hides the hit; zero is still a valid unquoted server result. */
-export const searchHitTier = (
+type PlacedHit = NonNullable<ReturnType<typeof projectSearchHit>>;
+
+/** Match and display the same title while retaining the ranked hit and its open guard. */
+export const matchRankedSearchHits = <T extends PlacedHit>(
+  hits: T[],
   query: RecallQuery,
-  { event, target, content }: NonNullable<ReturnType<typeof projectSearchHit>>,
-  editedAway: boolean | undefined,
-  title: string | undefined,
+  surface: 'page' | 'palette',
+  getSummary: ReturnType<typeof searchThreadTitles>,
+  listed = new Set<string>()
+) =>
+  deduplicateSearchHits(
+    hits,
+    (hit) => hit.event,
+    (hit) => !!hit.target.threadTitle
+  ).flatMap((hit) => {
+    const { event, target } = hit;
+    const root = target.threadTitle ? target.threadRootId : undefined;
+    const key = root && searchThreadKey(event.room_id, root);
+    if (key && listed.has(key)) return [];
+    const title = root ? getSummary(event.room_id, root) : undefined;
+    const tier = searchHitTier(query, hit, title, surface);
+    if (tier === undefined) return [];
+    if (key) listed.add(key);
+    const authorize: SearchHitAuthorization = (resolved) => hit.authorize(resolved, title);
+    return [{ hit, title, tier, authorize }];
+  });
+
+/** Undefined hides the hit; zero is still a valid unquoted server result. */
+const searchHitTier = (
+  query: RecallQuery,
+  { event, target, content, original }: PlacedHit,
+  title: ThreadSummaryInfo | undefined,
   surface: 'page' | 'palette'
 ) => {
-  const body = event.unsigned?.redacted_because ? '' : trimReplyFromBody(bodyOf(content));
-  const tier = recallTextTier(query, title ?? body, !!target.threadTitle);
-  if (query.strict) return tier && (!editedAway || title) ? tier : undefined;
-  if (!editedAway) return tier;
-  if (!title) return undefined;
-  return (
-    surface === 'palette' ? tier : findFirstHighlight(title, splitSearchTerms(query.text)) >= 0
+  const words = splitSearchTerms(query.text);
+  const latest = title?.summaryText;
+  const replacesThisNotice = title?.eventId === target.mainEventId && !!title.replacingEventId;
+  const before = replacesThisNotice
+    ? (original?.content ?? (!editTarget(event) ? event.content : undefined))
+    : !editTarget(event) && getSameSenderBundledEdit(event)
+      ? event.content
+      : undefined;
+  const body = trimReplyFromBody(bodyOf(content));
+  const editedAway =
+    before &&
+    findFirstHighlight(bodyOf(before), words) >= 0 &&
+    findFirstHighlight(replacesThisNotice ? (latest ?? body) : body, words) < 0;
+  const tier = recallTextTier(query, latest ?? body, !!target.threadTitle);
+  if (
+    editedAway &&
+    (!latest || (surface === 'page' && !query.strict && findFirstHighlight(latest, words) < 0))
   )
-    ? tier
-    : undefined;
+    return undefined;
+  return (query.strict || (editedAway && surface === 'palette')) && !tier ? undefined : tier;
 };
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
@@ -289,7 +291,7 @@ export const useMessageSearch = ({
         },
       };
       const response = await mx.search({ body, next_batch: pageParam }, signal);
-      return projectMessageSearchPage(response.search_categories.room_events, searchTerm);
+      return projectMessageSearchPage(response.search_categories.room_events);
     },
   });
 };

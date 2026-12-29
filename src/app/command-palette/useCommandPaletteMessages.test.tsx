@@ -133,12 +133,14 @@ const responseOf = (...results: ReturnType<typeof hitOf>[]) =>
 const responseWith = (eventId: string, body: string) => responseOf(hitOf(eventId, body));
 
 const store = createStore();
-const makeEntry = (rootId: string, title?: string, rootPreviewText = '') =>
+const makeEntry = (rootId: string, title?: string, rootPreviewText = '', eventTs?: number) =>
   ({
     key: getCrossRoomThreadIndexKey(ROOM, rootId),
     summaryText: title ?? rootPreviewText,
     rootPreviewText,
-    threadRecord: { presentation: { summaryInfo: title ? { summaryText: title } : undefined } },
+    threadRecord: {
+      presentation: { summaryInfo: title ? { summaryText: title, eventTs } : undefined },
+    },
   }) as unknown as CrossRoomThreadIndexEntry;
 const setIndex = (entries: CrossRoomThreadIndexEntry[], rev?: [string, string][]) =>
   store.set(crossRoomThreadIndexAtom, {
@@ -482,7 +484,9 @@ describe('useCommandPaletteMessages', () => {
     'matches %s against the newest title revision',
     async (query, original, updated, expected) => {
       const title = titleHit('$notice', original);
-      if (query !== 'roadmap')
+      if (query === 'roadmap')
+        setIndex([makeEntry('$root', original, '', title.result.origin_server_ts)]);
+      else
         storeThreadSummaryInState('test-session', ROOM, '$root', {
           summaryText: 'Old harbor',
           eventId: '$known',
@@ -502,6 +506,7 @@ describe('useCommandPaletteMessages', () => {
       const { result } = await searchHits(responseOf(edited), undefined, query);
       await waitFor(() => expect(result.current.status).toBe('done'));
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(expected);
+      expect(result.current.titles?.get(recallTargetKey('title', ROOM, '$root'))).toBe(updated);
       if (query === '"New harbor"') {
         result.current.items[0]?.onSelect();
         expect(openResult).toHaveBeenCalledWith(

@@ -29,7 +29,9 @@ import {
   fetchSearchHitThread,
   getSearchResultOpenTarget,
   projectSearchHit,
+  searchOriginals,
   searchThreadTitles,
+  type SearchHitAuthorization,
   resolveSyncSearchHitThread,
 } from '../search/searchResultOpenTarget';
 import {
@@ -37,7 +39,7 @@ import {
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
 import {
-  searchHitTier,
+  matchRankedSearchHits,
   useMessageSearch,
   useSearchRemovalRevision,
 } from '../search/useMessageSearch';
@@ -55,6 +57,7 @@ const SNIPPET_CHARS = 120;
 const PLAIN_SOURCE_CHARS = 2000;
 const PLAIN_TEXT_TYPES: readonly unknown[] = [MsgType.Text, MsgType.Notice, MsgType.Emote];
 
+const EMPTY_TITLES = new Map<string, string>();
 const collectQueryData = <T>(results: UseQueryResult<T>[]) => results.map((r) => r.data);
 
 const getRootPreview = (room: Room | null | undefined, rootId: string, fallback?: string) => {
@@ -104,6 +107,8 @@ export type CommandPaletteMessages = {
   items: (CommandPaletteMessageItem & { onSelect: () => void })[];
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
+  /** Resolved titles for roots named by server hits, even if the old text alone matched. */
+  titles?: ReadonlyMap<string, string>;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
@@ -163,19 +168,30 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   useLoadedRoomMembers(client, pageRoomIds);
   const summaryMaps = useThreadSummaryStateMaps(sessionId, pageRoomIds);
 
-  const { syncHits, editFetches } = useMemo(() => {
+  useSearchRemovalRevision(sessionId, pageRoomIds);
+  const { syncHits, editFetches } = (() => {
     const seen = new Map<string, number>();
     const fetches: [string, string][] = [];
     if (!page) return { syncHits: [], editFetches: fetches };
+    const originalFor = searchOriginals(
+      page.groups.flatMap(({ items }) => items.map(({ event }) => event))
+    );
+    const visible = (room: Room | null, roomId: string, event: IEventWithRoomId) =>
+      room &&
+      roomIds.includes(roomId) &&
+      !ignored.includes(event.sender) &&
+      recallRoomVisible(client, room);
     const hits = page.groups.flatMap(({ roomId, items: groupHits }) => {
       const room = client.getRoom(roomId);
       const summaries = summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId);
-      return groupHits.map(({ event, editedAway }) => {
+      return groupHits.flatMap(({ event }) => {
+        if (!room || !visible(room, roomId, event)) return [];
         const target = getSearchResultOpenTarget(event);
         const { mainEventId: id } = target;
         const editKey = getCrossRoomThreadIndexKey(roomId, id);
         const isRoot = threadIndex.entries.has(editKey) || summaries.has(id);
-        let sync = resolveSyncSearchHitThread(event, target, room, isRoot);
+        const original = originalFor(roomId, id);
+        let sync = resolveSyncSearchHitThread(event, target, room, isRoot, original);
         let fetchIdx: number | undefined;
         if (sync.needsFetch) {
           const [rev] = getCrossRoomThreadRootsForEvent(threadIndex, roomId, id);
@@ -187,11 +203,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
             if (rev) sync = { threadRootId: rev, threadTitle: true };
           }
         }
-        return { roomId, room, event, sync, fetchIdx, editedAway };
+        return [{ roomId, room, event, sync, fetchIdx, original }];
       });
     });
     return { syncHits: hits, editFetches: fetches };
-  }, [client, page, sessionId, summaryMaps, threadIndex]);
+  })();
 
   const editData = useQueries({
     queries: editFetches.map(([roomId, eventId]) => ({
@@ -204,18 +220,12 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     combine: collectQueryData,
   });
 
-  useSearchRemovalRevision(sessionId, pageRoomIds);
-  const items = (() => {
+  const { items, titles } = (() => {
     const highlights = page?.highlights ?? [];
-    const hits = syncHits.flatMap(({ roomId, room, event, sync, fetchIdx, editedAway }) => {
-      if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) return [];
+    const hits = syncHits.flatMap(({ roomId, room, event, sync, fetchIdx, original }) => {
       const place = (fetchIdx === undefined ? undefined : editData[fetchIdx]) ?? sync;
-      const hit = projectSearchHit(event, room, sessionId, place);
-      if (!hit) return [];
-      const authorize = () =>
-        recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !hit.isRemoved();
-      if (!authorize()) return [];
-      return [{ ...hit, roomId, room, editedAway: hit.event === event && editedAway, authorize }];
+      const hit = projectSearchHit(event, room, sessionId, place, original);
+      return hit ? [{ ...hit, roomId, room }] : [];
     });
     const entryFor = (roomId: string, rootId: string) =>
       threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
@@ -229,21 +239,33 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       ]
     );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const hit of hits) {
-      const { roomId, room, event, target, content, editedAway, authorize } = hit;
+    const titles = new Map<string, string>();
+    for (const { roomId, event, target } of hits) {
+      const rootId = target.threadRootId;
+      if (!rootId || (!target.threadTitle && rootId !== event.event_id)) continue;
+      const title = getSummary(roomId, rootId)?.summaryText;
+      if (title) titles.set(recallTargetKey('title', roomId, rootId), title);
+    }
+    for (const { hit, title, tier, authorize: hitCurrent } of matchRankedSearchHits(
+      hits,
+      query,
+      'palette',
+      getSummary
+    )) {
+      const { roomId, room, event, target, content } = hit;
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
-      const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
-      const titleText = isTitle ? title : undefined;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-      const tier = searchHitTier(query, hit, editedAway, titleText, 'palette');
-      if (tier === undefined) continue;
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
-      const snippet = titleText ?? getPlainSnippet(event, content, body, anchors, t);
+      const snippet = title?.summaryText ?? getPlainSnippet(event, content, body, anchors, t);
+      const authorize: SearchHitAuthorization = (resolved) =>
+        recallRoomVisible(client, room) &&
+        !client.isUserIgnored(event.sender) &&
+        hitCurrent(resolved);
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',
@@ -256,7 +278,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         roomName: room.name,
         threadName:
           rootId && !isTitle
-            ? title ||
+            ? getSummary(roomId, rootId)?.summaryText ||
               (rootId === id
                 ? ''
                 : getRootPreview(room, rootId, entryFor(roomId, rootId)?.rootPreviewText))
@@ -266,7 +288,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         timestamp: event.origin_server_ts,
       });
     }
-    return [...candidates.values()];
+    return { items: [...candidates.values()], titles: titles.size ? titles : EMPTY_TITLES };
   })();
 
   const encryptedRooms = useMemo(
@@ -277,6 +299,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   return {
     status,
     items,
+    titles,
     encryptedRooms,
     openSearchPage: (searchTerm) =>
       openDestination({

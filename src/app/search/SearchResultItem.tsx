@@ -19,7 +19,11 @@ function SearchResultTime({ ts }: { ts: number }) {
 }
 
 type SearchResultItemProps = SearchResultBodyProps & {
-  onOpen: (roomId: string, target: SearchResultOpenTarget, authorize?: () => boolean) => void;
+  onOpen: (
+    roomId: string,
+    target: SearchResultOpenTarget,
+    authorize?: SearchResultBodyProps['item']['authorize']
+  ) => void;
 };
 
 /** One hit: who sent it, when, its body, and a way to jump to it. */

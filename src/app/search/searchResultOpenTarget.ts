@@ -10,7 +10,6 @@ import {
   getReplacementRevision,
   isKnownRedactedEventId,
   withoutRawReplacement,
-  type ReplacementRevision,
 } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
@@ -30,6 +29,7 @@ export type SearchResultOpenTarget = {
 };
 
 export type SearchHitThread = { threadRootId: string; threadTitle?: true; titleSender?: string };
+export type SearchHitAuthorization = (resolved?: SearchHitThread | null) => boolean;
 type MaybeRoom = Room | null | undefined;
 
 export const getSearchResultOpenTarget = (
@@ -107,7 +107,8 @@ export const resolveSyncSearchHitThread = (
   event: IEventWithRoomId,
   target: SearchResultOpenTarget,
   room: MaybeRoom,
-  isKnownRoot = false
+  isKnownRoot = false,
+  original?: IEventWithRoomId
 ): Partial<SearchHitThread> & { needsFetch?: true } => {
   const { mainEventId: id, threadRootId, threadTitle } = target;
   if (threadRootId) return { threadRootId, threadTitle };
@@ -115,7 +116,12 @@ export const resolveSyncSearchHitThread = (
   if (id === event.event_id)
     return knownRoot || hasBundledThread(event.unsigned) ? { threadRootId: id } : {};
   const loaded = inspectLoaded(room, id, knownRoot);
-  return loaded ?? (knownRoot ? { threadRootId: id } : loaded === null ? {} : { needsFetch: true });
+  if (loaded) return loaded;
+  if (original)
+    return (
+      toThread(id, original.content, original.unsigned, knownRoot, undefined, original.sender) ?? {}
+    );
+  return knownRoot ? { threadRootId: id } : loaded === null ? {} : { needsFetch: true };
 };
 
 export const fetchSearchHitThread = async (
@@ -156,35 +162,63 @@ const isSearchEventRemoved = (
   ((!!room && isKnownRedactedEventId(room, id)) ||
     (!!sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)));
 
-/** Project title evidence once; the same removal check can be repeated when opening a row. */
+/** Retain originals before collapsing editions of the same search hit. */
+export const searchOriginals = (events: Iterable<IEventWithRoomId>) => {
+  const originals = new Map<string, IEventWithRoomId>();
+  for (const event of events) {
+    if (event.content?.['m.relates_to']?.rel_type === RelationType.Replace) continue;
+    const key = searchThreadKey(event.room_id, event.event_id);
+    if (!originals.has(key) || event.unsigned?.redacted_because) originals.set(key, event);
+  }
+  return (roomId: string, id: string) => originals.get(searchThreadKey(roomId, id));
+};
+
+/** One detached observation, authorized against the same evidence at display and open time. */
 export const projectSearchHit = (
   event: IEventWithRoomId,
   room: MaybeRoom,
-  sessionId?: string,
-  placement?: Partial<SearchHitThread>
+  sessionId: string | undefined,
+  placement: Partial<SearchHitThread>,
+  original?: IEventWithRoomId
 ) => {
   const raw = getSearchResultOpenTarget(event);
-  const { threadRootId, threadTitle, titleSender } =
-    placement ?? resolveSyncSearchHitThread(event, raw, room);
+  const { threadRootId, threadTitle } = placement;
   const target = threadRootId ? { ...raw, threadRootId, ...(threadTitle && { threadTitle }) } : raw;
   const id = target.mainEventId;
-  const { content, edit } = getSearchResultRevision(event);
+  const standalone = id !== event.event_id;
   const removed = (eventId?: string) =>
     isSearchEventRemoved(room, sessionId, event.room_id, eventId);
+  const { content, edit } = getSearchResultRevision(event);
   const editRemoved = () => !!edit?.unsigned?.redacted_because || removed(edit?.event_id);
-  const strip = threadTitle && edit && editRemoved();
+  const strip = !!(threadTitle && edit && editRemoved());
   const current = strip ? { ...event, unsigned: withoutRawReplacement(event).unsigned } : event;
-  const isRemoved = () =>
-    !!event.unsigned?.redacted_because ||
-    [event.event_id, id, threadTitle && threadRootId].some(removed) ||
-    (!strip && editRemoved());
-  const standalone = threadTitle && id !== event.event_id;
+  const titleEdit = (place: Partial<SearchHitThread>) =>
+    room && place.titleSender
+      ? threadEditRevision(room, id, place.titleSender, new MatrixEvent(event))
+      : undefined;
   const revision = standalone
-    ? room && titleSender
-      ? threadEditRevision(room, id, titleSender, new MatrixEvent(event))
+    ? threadTitle
+      ? titleEdit(placement)
       : undefined
     : getReplacementRevision(event.sender, strip ? undefined : edit);
-  if (threadTitle && (isRemoved() || (standalone && !revision))) return undefined;
+  const authorize = (resolved?: SearchHitThread | null, shown?: ThreadSummaryInfo) => {
+    const place = resolved ?? placement;
+    return (
+      !event.unsigned?.redacted_because &&
+      !original?.unsigned?.redacted_because &&
+      !removed(event.event_id) &&
+      !removed(id) &&
+      (strip || !editRemoved()) &&
+      !(
+        place.threadTitle &&
+        (removed(place.threadRootId) ||
+          (standalone && !(resolved ? titleEdit(resolved) : revision)))
+      ) &&
+      !removed(shown?.eventId) &&
+      !removed(shown?.replacingEventId)
+    );
+  };
+  if (!authorize()) return undefined;
   const effective = strip ? getSearchResultRevision(current).content : content;
   const summary = threadTitle
     ? getThreadSummaryEventInfo({
@@ -193,33 +227,30 @@ export const projectSearchHit = (
         getTs: () => revision?.ts ?? event.origin_server_ts,
         replacingEvent: () => (revision ? { getId: () => revision.eventId } : null),
       })
-    : undefined;
-  return { event: current, target, content: effective, summary, isRemoved };
+    : threadRootId === event.event_id && hasBundledThread(current.unsigned)
+      ? getBundledTitle(room, new MatrixEvent(current), removed)
+      : undefined;
+  return { event: current, target, content: effective, summary, authorize, original };
 };
 
 type PlacedSearchHit = NonNullable<ReturnType<typeof projectSearchHit>>;
 
 export const searchThreadKey = (roomId: string, rootId: string) => `${roomId}\u0000${rootId}`;
 
-/** Use eligible detached evidence as a batch, independent of which hit supplies the row. */
+/** An edit replaces its own notice; independent notices compete in the shared title picker. */
 export const searchThreadTitles = (
-  hits: Iterable<PlacedSearchHit | undefined>,
+  hits: Iterable<PlacedSearchHit>,
   sessionId: string | undefined,
   getRoom: (roomId: string) => MaybeRoom,
   localTitles: (roomId: string, rootId: string) => (ThreadSummaryInfo | undefined)[]
 ) => {
-  const evidence = new Map<string, PlacedSearchHit[]>();
-  for (const hit of hits) {
-    if (!hit) continue;
-    const { event, target } = hit;
-    const root = target.threadTitle
-      ? target.threadRootId
-      : hasBundledThread(event.unsigned) && event.event_id;
-    if (!root) continue;
-    const key = searchThreadKey(event.room_id, root);
+  const evidence = new Map<string, ThreadSummaryInfo[]>();
+  for (const { event, target, summary } of hits) {
+    if (!target.threadRootId || !summary) continue;
+    const key = searchThreadKey(event.room_id, target.threadRootId);
     const batch = evidence.get(key);
-    if (batch) batch.push(hit);
-    else evidence.set(key, [hit]);
+    if (batch) batch.push(summary);
+    else evidence.set(key, [summary]);
   }
   const selected = new Map<string, ThreadSummaryInfo | undefined>();
   return (roomId: string, rootId: string) => {
@@ -229,36 +260,26 @@ export const searchThreadTitles = (
     const removed = (id?: string) => isSearchEventRemoved(room, sessionId, roomId, id);
     if (removed(rootId)) return undefined;
     const thread = room?.getThread?.(rootId);
-    const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
-    const batch = evidence.get(key) ?? [];
-    const candidates = [
-      ...batch.map(({ summary }) => summary),
+    const root = thread?.rootEvent ?? room?.findEventById?.(rootId);
+    const byNotice = new Map<string | ThreadSummaryInfo, ThreadSummaryInfo>();
+    const revision = ({ replacingEventId, eventTs }: ThreadSummaryInfo = {}) =>
+      replacingEventId && eventTs !== undefined
+        ? { eventId: replacingEventId, ts: eventTs }
+        : undefined;
+    for (const info of [
+      ...(evidence.get(key) ?? []),
       ...localTitles(roomId, rootId),
       resolveThreadSummaryInfo({ thread }),
-      getBundledTitle(room, localRoot, removed),
-      ...batch.map(({ event, target, isRemoved }) =>
-        !target.threadTitle && !isRemoved()
-          ? getBundledTitle(room, new MatrixEvent(event), removed)
-          : undefined
-      ),
-    ].filter(
-      (title): title is ThreadSummaryInfo =>
-        !!title && !removed(title.eventId) && !removed(title.replacingEventId)
-    );
-    // An edit supersedes only its own notice; independent notices still compete as a batch.
-    const edits = new Map<string, ReplacementRevision>();
-    for (const { eventId, replacingEventId, eventTs } of candidates) {
-      if (!eventId || !replacingEventId || eventTs === undefined) continue;
-      const revision = { eventId: replacingEventId, ts: eventTs };
-      if (compareReplacementRevision(revision, edits.get(eventId)) > 0)
-        edits.set(eventId, revision);
+      getBundledTitle(room, root, removed),
+    ]) {
+      if (!info?.summaryText || removed(info.eventId) || removed(info.replacingEventId)) continue;
+      const notice = info.eventId ?? info;
+      const prior = byNotice.get(notice);
+      const order = compareReplacementRevision(revision(info), revision(prior));
+      if (order >= 0)
+        byNotice.set(notice, order ? info : (pickLatestThreadSummaryInfo(prior, info) ?? info));
     }
-    const info = pickLatestThreadSummaryInfo(
-      ...candidates.filter(
-        ({ eventId, replacingEventId }) =>
-          !eventId || edits.get(eventId)?.eventId === replacingEventId
-      )
-    );
+    const info = pickLatestThreadSummaryInfo(...byNotice.values());
     selected.set(key, info);
     return info;
   };

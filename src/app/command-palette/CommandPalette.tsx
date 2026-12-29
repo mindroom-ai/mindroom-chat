@@ -2,6 +2,7 @@ import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import {
   compareRecallWords,
   parseRecallQuery,
+  recallTextTier,
   PHRASE_TIER,
   type RecallQuery,
 } from '../search/recallIndex';
@@ -338,10 +339,22 @@ export function CommandPalette({
   const ready = waited || (settled && recall?.ready !== false);
   const complete = settled && ready;
   const frozen = snapshot.settled || complete;
-  const localSections = useMemo(
-    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
-    [pageId, source, tab, parsed]
-  );
+  const localSections = useMemo(() => {
+    if (pageId) return [];
+    const threads = messages.titles?.size
+      ? source.threads.map((row) => {
+          const title = messages.titles?.get(row.id);
+          return title && title !== row.summaryText
+            ? { ...row, summaryText: title, isFallbackSummary: false }
+            : row;
+        })
+      : source.threads;
+    return getCommandPaletteLocalSections({
+      source: threads === source.threads ? source : { ...source, threads },
+      tab,
+      query: parsed,
+    });
+  }, [pageId, source, tab, parsed, messages.titles]);
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
   const hold = (
@@ -402,7 +415,14 @@ export function CommandPalette({
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
-    const extra = (recall?.items ?? []).filter(({ id }) => !listed.has(id));
+    const extra = (recall?.items ?? []).flatMap((row) => {
+      if (listed.has(row.id)) return [];
+      const title = messages.titles?.get(row.id);
+      if (row.kind !== 'thread' || !title || title === row.summaryText || !row.recallRank)
+        return [row];
+      const tier = recallTextTier(parsed, title, true);
+      return tier ? [{ ...row, summaryText: title, recallRank: { ...row.recallRank, tier } }] : [];
+    });
     if (tab === 'threads') {
       const rows = hold('threads', extra, 20);
       if (!rows.length) return sections;
