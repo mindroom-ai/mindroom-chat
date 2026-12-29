@@ -114,7 +114,9 @@ export const threadReplyAboveCandidates = ({
         if (newestBelow !== -Infinity) candidates.push({ ...base, kind: 'streaming' });
       }
     }
-    if (!folds.hiddenIds.has(id) && fold?.open !== false) {
+    if (fold?.open === false && fold.fold.scheduled) {
+      newestBelow = Math.max(newestBelow, fold.fold.scheduled.lastTs);
+    } else if (!folds.hiddenIds.has(id) && fold?.open !== false) {
       newestBelow = Math.max(newestBelow, event.getTs());
     }
   }

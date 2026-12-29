@@ -16,6 +16,9 @@ type ThreadOpeningRevealOptions = {
   opensAtLatest: boolean;
   /** The rows of the thread's virtual list. */
   rows: readonly MatrixEvent[];
+  hiddenIds?: ReadonlySet<string>;
+  /** Event index carrying the inline history control, even when the event has no row. */
+  loadOlderAt?: number;
   /** Leading non-event virtual items before the thread's rows. */
   indexOffset?: number;
   scrollRef: RefObject<HTMLElement | null>;
@@ -37,15 +40,16 @@ type ThreadOpeningRevealOptions = {
  * The rows stay hidden until the view first rests at the end of its scroll range with the list's
  * last tile mounted (the virtual list can still hold the rows of the scroll position before the
  * pin), checked after changes to rows or scroll geometry, after the pins; or the reader takes over; or
- * THREAD_REVEAL_AFTER_MS pass. Once shown, they stay shown for the view. The last tile is the last
- * row's that is not an edit or a reaction: those have no tile once they measure to no height
- * (renderTimelineTiles), and a streamed reply leaves its edits at the end of the list.
+ * THREAD_REVEAL_AFTER_MS pass. Once shown, they stay shown for the view. Edits, reactions and
+ * hidden turn rows have no tile once they measure to no height, unless they carry the history control.
  */
 export const useThreadOpeningReveal = ({
   viewKey,
   trace,
   opensAtLatest,
   rows,
+  hiddenIds,
+  loadOlderAt,
   indexOffset = 0,
   scrollRef,
   readerTookOver,
@@ -73,8 +77,15 @@ export const useThreadOpeningReveal = ({
   const didReveal = useViewScopedFlag(viewKey);
   const [revealed, setRevealed] = useViewScopedState(viewKey, () => !opensAtLatest);
   const lastTileIndex = useMemo(
-    () => (revealed ? -1 : rows.findLastIndex((row) => !reactionOrEditEvent(row))),
-    [revealed, rows]
+    () =>
+      revealed
+        ? -1
+        : rows.findLastIndex(
+            (row, index) =>
+              index === loadOlderAt ||
+              (!reactionOrEditEvent(row) && !hiddenIds?.has(row.getId() ?? ''))
+          ),
+    [revealed, rows, hiddenIds, loadOlderAt]
   );
   useLayoutEffect(() => {
     if (revealed || didReveal.current.value || rows.length === 0) return;

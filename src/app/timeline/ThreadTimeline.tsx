@@ -1471,6 +1471,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewKey,
     opensAtLatest: openingAtLatest,
     rows: threadEvents,
+    hiddenIds: turnFolds.view.hiddenIds,
+    loadOlderAt: threadLoadOlderAt,
     indexOffset: threadLeadingOffset,
     scrollRef,
     readerTookOver,
