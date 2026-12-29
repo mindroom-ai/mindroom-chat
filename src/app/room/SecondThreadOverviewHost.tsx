@@ -72,7 +72,6 @@ function OverviewContent({ children }: { children: ReactNode }) {
         key="thread"
         room={room}
         threadId={thread.rootId}
-        showRoomName
         widthKey={widthKey}
         autoFocus={second.focus}
         verified={second.verified}

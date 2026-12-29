@@ -900,7 +900,7 @@ function RoomContent() {
                 <SecondThreadPanel
                   room={secondRoom}
                   threadId={kept.rootId}
-                  showRoomName={kept.roomId !== roomId}
+                  hostRoomId={roomId}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
                   autoFocus={second.focus}

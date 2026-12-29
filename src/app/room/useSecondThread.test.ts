@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { EventEmitter } from 'node:events';
-import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountStorageKeys, secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import { useSecondThread } from './useSecondThread';
@@ -82,24 +82,33 @@ describe('useSecondThread', () => {
     }
   });
 
-  it('waits for an unresolved room but removes its pick after membership loss', () => {
+  it('waits for known membership and only forgets the pick after confirmed loss', () => {
     const { mx, rooms, makeRoom, events } = fixture();
     rooms.delete(r1.roomId);
     localStorage.setItem(key, JSON.stringify(r1));
-    const { result } = renderHook(() => useSecondThread({ mx, locationKey: 'room' }));
-    expect(result.current.thread).toBeUndefined();
-    expect(stored()).toEqual(r1);
-    const source = makeRoom(r1.roomId);
-    act(() => {
-      events.emit('Room', source);
-    });
-    expect(result.current.thread).toEqual(r1);
-    source.getMyMembership.mockReturnValue('leave');
-    act(() => {
-      events.emit('Room.myMembership', source);
-    });
-    expect(result.current.thread).toBeUndefined();
-    expect(stored()).toBeNull();
+    const stop = observeSecondThreadRoom(mx, getDefaultStore(), user);
+    try {
+      const { result } = renderHook(() => useSecondThread({ mx, locationKey: 'room' }));
+      expect(result.current.thread).toBeUndefined();
+      expect(stored()).toEqual(r1);
+
+      const source = makeRoom(r1.roomId);
+      // The SDK's default before it learns our membership is Leave, not a membership event.
+      source.getMyMembership.mockReturnValue('leave');
+      act(() => void events.emit(ClientEvent.Room, source));
+      expect(result.current.thread).toBeUndefined();
+      expect(stored()).toEqual(r1);
+
+      source.getMyMembership.mockReturnValue('join');
+      act(() => void events.emit(RoomEvent.MyMembership, source));
+      expect(result.current.thread).toEqual(r1);
+      source.getMyMembership.mockReturnValue('leave');
+      act(() => void events.emit(RoomEvent.MyMembership, source));
+      expect(result.current.thread).toBeUndefined();
+      expect(stored()).toBeNull();
+    } finally {
+      stop();
+    }
   });
 
   it('does not restore a pin forgotten while no host was open, even after rejoining', () => {

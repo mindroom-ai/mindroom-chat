@@ -1,4 +1,5 @@
-import { atom, type createStore } from 'jotai';
+import { atom, type createStore, useStore } from 'jotai';
+import { createContext, useContext } from 'react';
 import type { PanelMode } from '../ui/panels/roomPanels';
 import { readDestinationVisit } from '../routes/historyStack';
 import type {
@@ -20,14 +21,30 @@ export type PendingRoomDestination = { roomId: string } & (
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
 export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
 
+type JobPanelId = 'subagents' | 'workflow';
+
 export const openJobPanel = (
   store: ReturnType<typeof createStore>,
-  id: 'subagents' | 'workflow',
+  id: JobPanelId,
   roomId: string,
   threadId?: string | null,
   request?: string,
   mode?: PanelMode
 ) => store.set(pendingRoomDestinationAtom, { roomId, id, threadId, request, mode });
+
+// Only a visible job action in a retained thread needs to bring its room on screen.
+export const JobPanelNavigationContext = createContext<
+  ((roomId: string, threadId: string | null) => void) | undefined
+>(undefined);
+
+export function useOpenJobPanel() {
+  const store = useStore();
+  const navigateToJob = useContext(JobPanelNavigationContext);
+  return (id: JobPanelId, roomId: string, threadId: string | null, run: string) => {
+    openJobPanel(store, id, roomId, threadId, run);
+    navigateToJob?.(roomId, threadId);
+  };
+}
 
 export function bindRoomDestinationAlias(
   store: ReturnType<typeof createStore>,

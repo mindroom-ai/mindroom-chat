@@ -104,11 +104,7 @@ export const useSecondThread = ({
   useThreadRootEvent(joined, rootId);
   const rootStatus = joined && rootId ? secondThreadRootStatus(joined, rootId) : 'loading';
   const verified = rootStatus === 'ready';
-  const source = picked && enabled ? mx.getRoom(picked.thread.roomId) : undefined;
-  const invalid =
-    picked &&
-    ((source && source.getMyMembership() && !isJoinedRoom(source)) ||
-      (joined && (joined.isSpaceRoom() || rootStatus === 'invalid')));
+  const invalid = joined && (joined.isSpaceRoom() || rootStatus === 'invalid');
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
   useLayoutEffect(() => {
     if (!enabled || !picked || store.get(pickAtom) !== picked) return;

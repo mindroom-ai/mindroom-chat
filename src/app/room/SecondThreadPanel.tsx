@@ -6,6 +6,9 @@ import { useAtomValue } from 'jotai';
 import { RoomProvider, IsDirectRoomProvider } from '../matrix/hooks/useRoom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
+import { JobPanelNavigationContext } from '../navigation/destinationContext';
+import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { destinationVisitState } from '../routes/historyStack';
 import { SecondThreadContext } from '../navigation/secondThread';
 import { RoomMessageAnnouncer } from '../timeline/RoomMessageAnnouncer';
 import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
@@ -78,7 +81,7 @@ export function SecondThreadPanel({
   autoFocus,
   verified,
   onClose,
-  showRoomName,
+  hostRoomId,
   onSwap,
   onExpand,
   onGone,
@@ -89,7 +92,7 @@ export function SecondThreadPanel({
   autoFocus: boolean;
   verified: boolean;
   onClose: () => void;
-  showRoomName?: boolean;
+  hostRoomId?: string;
   onSwap?: () => void;
   onExpand: () => void;
   /** As B's view goes (closed, or no longer the room's second thread): whether it held the focus. */
@@ -98,6 +101,7 @@ export function SecondThreadPanel({
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const direct = useAtomValue(mDirectAtom).has(room.roomId);
   const columnRef = useRef<HTMLDivElement>(null);
   const focusComposer = useRef<() => void>(undefined);
@@ -125,7 +129,14 @@ export function SecondThreadPanel({
     focusComposer.current?.();
   };
 
-  return (
+  const navigateToJob = (roomId: string, target: string | null) => {
+    if (roomId !== room.roomId) return;
+    const options = { state: destinationVisitState('room', 'return') };
+    if (target === null) navigateRoom(roomId, undefined, options);
+    else navigateRoomThread(roomId, target, undefined, options);
+  };
+
+  const panel = (
     <ResizablePanel
       side="end"
       storageKey={widthKey}
@@ -166,7 +177,7 @@ export function SecondThreadPanel({
                       threadId={threadId}
                       onExitThread={onClose}
                       onClose={onClose}
-                      sourceName={showRoomName ? room.name : undefined}
+                      sourceName={hostRoomId !== room.roomId ? room.name : undefined}
                       onSwap={verified ? onSwap : undefined}
                       onExpand={verified ? onExpand : undefined}
                     />
@@ -183,5 +194,10 @@ export function SecondThreadPanel({
         )}
       </div>
     </ResizablePanel>
+  );
+  return (
+    <JobPanelNavigationContext value={hostRoomId === room.roomId ? undefined : navigateToJob}>
+      {panel}
+    </JobPanelNavigationContext>
   );
 }

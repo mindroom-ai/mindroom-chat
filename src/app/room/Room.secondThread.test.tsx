@@ -9,6 +9,8 @@ import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
+import { type WorkflowRunCard as WorkflowRunCardData } from '../matrix/protocol/workflowRunContent';
+import { parseWorkflowRunGraph } from '../matrix/protocol/workflowFrame';
 import { putSession } from '../matrix/session/sessions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -36,6 +38,7 @@ import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
 import {
+  openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
@@ -65,6 +68,7 @@ const { mx, room, state } = vi.hoisted(() => {
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
+      inSecond: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
       readOnly: false,
       trackSideDraft: false,
@@ -227,6 +231,7 @@ vi.mock('./ThreadView', () => ({
     return (
       <div data-thread-view={threadId} data-auto-focus={String(focusOnMount)}>
         {header}
+        {state.inSecond}
         {state.trackSideDraft && !loadingRoot && <SideDraftProbe threadId={threadId} />}
         {!loadingRoot && (
           <div
@@ -283,6 +288,11 @@ vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
 vi.mock('../calls/CallPanel', () => ({ CallPanel: () => null }));
 vi.mock('../calls/transcription/LiveTranscriptPanel', () => ({ LiveTranscriptPanel: () => null }));
 vi.mock('../subagents/SubagentsPanelPart', () => ({ SubagentsPanelPart: () => null }));
+vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
+  WorkflowPanelPart: ({ run, threadId }: { run: string; threadId?: string }) => (
+    <div data-testid="workflow-panel" data-run={run} data-thread={threadId} />
+  ),
+}));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
   useConversationCanvases: () => [],
@@ -488,6 +498,7 @@ afterEach(() => {
   store.set(conversationUnderThreadAtom, false);
   store.set(conversationCoveredAtom, false);
   state.inView = undefined;
+  state.inSecond = undefined;
   state.inMembers = undefined;
   if (state.trackSideDraft) {
     for (const draft of store.get(appThreadDraftsAtom).values()) {
@@ -1286,6 +1297,98 @@ describe('the second thread beside the open one', () => {
     await rerenderRoom?.();
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
+
+  it.each(['/home/!other', '/threads/', '/!workshop:example.org/threads/?needsYouOutside=1'])(
+    'opens a kept workflow from %s in its original thread and restores the pin on Back',
+    async (source) => {
+      const { Room } = await import('./Room');
+      const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+      const { WorkflowRunCard } = await import('../messages/workflow-run/WorkflowRunCard');
+      const card: WorkflowRunCardData = {
+        run: 'wf-kept',
+        title: 'Kept workflow',
+        status: 'completed',
+        attempt: 1,
+        counts: {
+          queued: 0,
+          running: 0,
+          waiting: 0,
+          completed: 1,
+          failed: 0,
+          indeterminate: 0,
+          cached: 0,
+        },
+        usage: { inputTokens: 0, outputTokens: 0, toolCalls: 0, costUnknown: false },
+        phases: [],
+        startedAt: null,
+        endedAt: null,
+        large: false,
+        jobId: null,
+        requester: null,
+        error: null,
+        graph: parseWorkflowRunGraph({ phases: ['Audit'] })!,
+      };
+      state.inSecond = <WorkflowRunCard card={card} roomId={room.roomId} threadId="$b" readOnly />;
+      const pin = JSON.stringify(storedPick('$b'));
+      localStorage.setItem(storageKey, pin);
+      const overview = source !== '/home/!other';
+      const showSource = () => {
+        state.pathname = source;
+        state.thread = overview ? undefined : '$a';
+        state.origin = undefined;
+      };
+      showSource();
+      const ui = () => (
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <DestinationTestProvider>
+            {overview && state.pathname === source ? (
+              <SecondThreadOverviewHost>Threads overview</SecondThreadOverviewHost>
+            ) : (
+              <Room />
+            )}
+          </DestinationTestProvider>
+        </ScreenSizeProvider>
+      );
+      const { rerender } = await act(async () => render(ui()));
+      const store = getDefaultStore();
+      // Even a matching payload does not navigate unless it came from an explicit side action.
+      await act(async () => openJobPanel(store, 'subagents', room.roomId, '$b', 'unrelated'));
+      expect(state.navigateRoomThread).not.toHaveBeenCalled();
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+      expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
+        room.roomId,
+        '$b',
+        undefined,
+        {
+          state: destinationVisitState('room', 'return'),
+        }
+      );
+      expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
+        id: 'workflow',
+        roomId: room.roomId,
+        threadId: '$b',
+        request: card.run,
+      });
+      state.origin = destinationVisitState('room', 'return');
+      state.pathname = '/home/!r';
+      state.thread = '$b';
+      await act(async () => rerender(ui()));
+      expect(state.view?.shownPanel).toBe('workflow');
+      expect(screen.getByTestId('workflow-panel').dataset).toMatchObject({
+        run: card.run,
+        thread: '$b',
+      });
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      expect(panel()).toBeNull();
+
+      showSource();
+      await act(async () => rerender(ui()));
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+      expect(localStorage.getItem(storageKey)).toBe(pin);
+    }
+  );
 
   it('restores the saved side thread and draft after Back from a destination visit', async () => {
     state.trackSideDraft = true;

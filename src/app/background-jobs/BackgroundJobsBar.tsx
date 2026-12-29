@@ -1,4 +1,4 @@
-import { openJobPanel } from '../navigation/destinationContext';
+import { useOpenJobPanel } from '../navigation/destinationContext';
 import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Spinner, Text } from 'folds';
 import { IconPlayerStopFilled } from '@tabler/icons-react';
@@ -13,7 +13,6 @@ import React, {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from 'jotai';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { usePaneCollapsed } from '../lib/hooks/usePaneCollapsed';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -78,7 +77,7 @@ function BackgroundJobsBarActive({
   const details = useSettingValue(settingsAtom, 'showUsageDetails');
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
-  const store = useStore();
+  const openPanel = useOpenJobPanel();
   const {
     jobs: roomJobs,
     total: roomTotal,
@@ -316,12 +315,10 @@ function BackgroundJobsBarActive({
   const openRun = (item: BackgroundJobsBarItem) => {
     if (item.workflow !== undefined) {
       const runId = item.workflowRun?.run || item.workflow;
-      return runId
-        ? () => openJobPanel(store, 'workflow', room.roomId, item.threadId, runId)
-        : undefined;
+      return runId ? () => openPanel('workflow', room.roomId, item.threadId, runId) : undefined;
     }
     const run = item.run?.run;
-    return run && (() => openJobPanel(store, 'subagents', room.roomId, item.threadId, run));
+    return run && (() => openPanel('subagents', room.roomId, item.threadId, run));
   };
   const openSecretThread = (item: BackgroundJobsBarItem) => {
     const target = item.threadId;
