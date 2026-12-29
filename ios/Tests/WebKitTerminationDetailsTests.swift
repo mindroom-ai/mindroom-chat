@@ -298,6 +298,74 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ))
     }
 
+    @MainActor
+    func testOverlappingCallbacksDoNotClaimLaterOnlyWebContentExits() async {
+        let secondMarker = log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2)
+        let replacementExit = extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        let firstMarker = log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.01)
+        let firstExit = runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8)
+        let samples = [
+            log("WebContent[123] phys_footprint_mb: 42", at: -1, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 48", at: -0.25, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 64", at: 1, category: "PerformanceLogging")
+        ]
+        let cases: [(String, [MindRoomDiagnosticsRecorder.WebKitLogEntry], MindRoomWebKitTerminationReason?, Bool)] = [
+            ("later WebKit marker", [secondMarker], .exceededMemoryLimit, false),
+            ("later ExtensionKit only", [], nil, false),
+            ("earlier WebKit marker", [firstMarker, firstExit, secondMarker], .exceededMemoryLimit, true)
+        ]
+        let webView = WKWebView(frame: .zero)
+        for (label, markers, secondReason, hasFirstPID) in cases {
+            let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
+            let entries = samples + markers + [replacementExit]
+            let readerEntered = DispatchSemaphore(value: 0)
+            let releaseReader = DispatchSemaphore(value: 0)
+            var scans = 0 // Only accessed on the serial OSLog queue.
+            var clock = terminatedAt
+            let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
+                scans += 1
+                if scans == 1 {
+                    readerEntered.signal()
+                    guard releaseReader.wait(timeout: .now() + 6) == .success else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                return entries
+            }, now: { clock }, enrichmentDelay: 0)
+            defer { withExtendedLifetime(recorder) {} }
+            recorder.recordTerminationReason(3, webView: webView)
+            let firstRead = readerEntered.wait(timeout: .now() + 2)
+            clock = terminatedAt.addingTimeInterval(1.25)
+            recorder.recordTerminationReason(0, webView: webView)
+            XCTAssertEqual(store.read().events.map { $0.data?.osLogStatus }, [.pending, .pending], label)
+            releaseReader.signal()
+            XCTAssertEqual(firstRead, .success, label)
+
+            let read = expectation(description: "Read both enriched exits: \(label)")
+            recorder.read { snapshot in
+                XCTAssertEqual(snapshot.events.map { $0.data?.terminationReason }, ["crash", "memory"], label)
+                XCTAssertEqual(snapshot.events.map { $0.data?.osLogStatus }, [.available, .available], label)
+                let first = snapshot.events.first?.data
+                XCTAssertEqual(first?.webkitTerminationReason, hasFirstPID ? .crash : nil, label)
+                XCTAssertEqual(first?.webContentExitDomain, hasFirstPID ? "signal" : nil, label)
+                XCTAssertEqual(first?.webContentExitCode, hasFirstPID ? 11 : nil, label)
+                XCTAssertEqual(first?.webContentFootprintMb, 42, label)
+                XCTAssertEqual(first?.webContentMemory?.readings.map(\.footprint), hasFirstPID ? [42] : nil, label)
+                let second = snapshot.events.last?.data
+                XCTAssertEqual(second?.webkitTerminationReason, secondReason, label)
+                XCTAssertEqual(second?.webContentExitDomain, "jetsam", label)
+                XCTAssertEqual(second?.webContentExitCode, 7, label)
+                XCTAssertEqual(second?.webContentFootprintMb, 64, label)
+                XCTAssertEqual(second?.webContentMemory, .init(readings: [
+                    .init(ageMs: 1_500, source: .performance, metrics: ["phys_footprint_mb": 48]),
+                    .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
+                ], omittedCount: 0), label)
+                read.fulfill()
+            }
+            await fulfillment(of: [read], timeout: 2)
+        }
+    }
+
     func testExtensionKitFallbackSelectsOnlyWebContentAndCorrelatesEarlierRunningBoardExit() {
         let status = "domain:jetsam(1) code:per-process-limit(7)"
         let exits = [extensionExit(123, status, at: 1.5),
@@ -828,7 +896,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     func testDefaultEnrichmentDelayCapturesLateRunningBoardExit() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
         let termination = terminatedAt
-        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive"),
+        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive", at: 0.1),
                        runningboardExit(123, "domain:signal(2) code:SIGKILL(9)", at: 2)]
         var startedAt = DispatchTime.now()
         let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
@@ -841,10 +909,11 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         }, readWaitTimeout: 8)
         recorder.recordTerminationReason(3, webView: WKWebView(frame: .zero))
 
-        let read = expectation(description: "Read includes the RunningBoard exit that arrives at +2 s")
+        let read = expectation(description: "Read includes the late WebKit marker and the RunningBoard exit at +2 s")
         recorder.read { snapshot in
             let data = snapshot.events.last?.data
             XCTAssertEqual(data?.osLogStatus, .available)
+            XCTAssertEqual(data?.webkitTerminationReason, .unresponsive)
             XCTAssertEqual(data?.webContentExitDomain, "signal")
             XCTAssertEqual(data?.webContentExitCode, 9)
             read.fulfill()

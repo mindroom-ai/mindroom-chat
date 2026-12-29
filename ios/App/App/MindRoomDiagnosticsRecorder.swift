@@ -22,6 +22,7 @@ final class MindRoomDiagnosticsRecorder {
     private let webKitLogReader: (Date) throws -> [WebKitLogEntry]
     private let now: () -> Date
     private let launchedAt: Date
+    private let terminationGeneration = OSAllocatedUnfairLock(initialState: 0)
     private var previousWebContentExit: WebContentExit? // Only accessed on the serial OSLog queue.
     let resourceHistory = MindRoomDiagnosticsResourceHistory()
     private var notificationTokens: [NSObjectProtocol] = []
@@ -87,6 +88,10 @@ final class MindRoomDiagnosticsRecorder {
     // WebKit invokes _webView:webContentProcessDidTerminateWithReason: on the main thread,
     // matching recordMemoryWarning's access to lastMemoryWarningUptime.
     func recordTerminationReason(_ reason: Int, webView: WKWebView) {
+        let generation = terminationGeneration.withLock {
+            $0 &+= 1
+            return $0
+        }
         let names = ["memory", "cpu", "client", "crash", "shared_process_crash_limit"]
         var data = webViewState(webView)
         data.terminationReason = names.indices.contains(reason) ? names[reason] : "unknown(\(reason))"
@@ -112,17 +117,21 @@ final class MindRoomDiagnosticsRecorder {
             osLogQueue.asyncAfter(deadline: scanDeadline) { [weak self] in
                 // Leave even if the recorder is gone; otherwise leave only after update is enqueued.
                 defer { group.leave() }
-                self?.enrichTerminationReason(sequence: sequence, since: since, terminatedAt: terminatedAt)
+                self?.enrichTerminationReason(sequence: sequence, since: since, terminatedAt: terminatedAt,
+                                              generation: generation)
             }
         }
     }
 
-    private func enrichTerminationReason(sequence: Int, since: Date, terminatedAt: Date) {
+    private func enrichTerminationReason(sequence: Int, since: Date, terminatedAt: Date, generation: Int) {
         let details: MindRoomDiagnosticState
         let pid: Int?
         do {
+            let entries = try webKitLogReader(since)
+            // A newer callback during capture makes late-only exit evidence ambiguous.
+            let allowLateExitFallback = terminationGeneration.withLock { $0 == generation }
             (details, pid) = Self.parseTerminationDetails(
-                try webKitLogReader(since), terminatedAt: terminatedAt, after: previousWebContentExit
+                entries, terminatedAt: terminatedAt, after: previousWebContentExit, allowLateExitFallback: allowLateExitFallback
             )
         } catch {
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
@@ -225,10 +234,12 @@ final class MindRoomDiagnosticsRecorder {
     ]
 
     static func parseTerminationDetails(
-        _ entries: [WebKitLogEntry], terminatedAt: Date, after previousExit: WebContentExit? = nil
+        _ entries: [WebKitLogEntry], terminatedAt: Date, after previousExit: WebContentExit? = nil,
+        allowLateExitFallback: Bool = true
     ) -> (details: MindRoomDiagnosticState, pid: Int?) {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
+        let identityCutoff = allowLateExitFallback ? windowEnd : terminatedAt
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
         var webKitExit: TerminationMarker?
         var firstWebKitExitByPID: [Int: Date] = [:]
@@ -272,10 +283,12 @@ final class MindRoomDiagnosticsRecorder {
                 let reason = logTerminationReason(line)
                 let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
                 let current: TerminationMarker = (date, marker, pageID, pid, reason)
+                // Dispatch can refine an anchored marker without introducing a late-only PID.
                 if let previous = webKitExit,
+                   date <= identityCutoff || pid == nil || pid == previous.pid,
                    continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
                     webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
-                } else if date <= terminatedAt || webKitExit == nil {
+                } else if date <= identityCutoff && (date <= terminatedAt || webKitExit == nil) {
                     // Prefer the last marker before the delegate callback. A later
                     // marker is only a fallback, not a replacement for an identified exit.
                     webKitExit = current
@@ -283,9 +296,11 @@ final class MindRoomDiagnosticsRecorder {
             }
         }
         details.webkitTerminationReason = webKitExit?.reason
-        // If the chosen marker lacks a PID, do not borrow another marker's PID via ExtensionKit.
+        // Do not borrow another eligible WebKit marker's PID via ExtensionKit.
         let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
-            .filter { firstWebKitExitByPID[$0.pid] == nil }
+            .filter {
+                $0.date <= identityCutoff && (firstWebKitExitByPID[$0.pid] ?? .distantFuture) > identityCutoff
+            }
             .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
 
         // Dispatch can refine the reason without moving the process exit boundary forward.
@@ -322,7 +337,8 @@ final class MindRoomDiagnosticsRecorder {
         }
         // Only a resolved PID gets the full lookback and a trend. Legacy fallback is fresh and non-vetoed.
         let evidence: MindRoomWebKitMemory.Evidence = terminatedPID.map { .attributed(pid: $0) }
-            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
+            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys)
+                .union(extensionExits.lazy.filter { $0.date > identityCutoff }.map(\.pid)))
         let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, evidence: evidence)
         details.webContentMemory = memory.history
         if let summary = memory.summary {
