@@ -43,12 +43,14 @@ export function NavOptionsMenu({
   children,
 }: NavOptionsMenuProps) {
   const { opening, open, close: closeOpening } = useObjectMenuState();
-  const trigger = useObjectMenuTrigger(open, { point: false });
+  const trigger = useObjectMenuTrigger((anchor, element) => open({ anchor, trigger: element }), {
+    point: false,
+  });
   const close = () => {
     if (opening) closeOpening(opening);
   };
   const openButton = ({ currentTarget }: MouseEvent<HTMLButtonElement>) =>
-    open(currentTarget.getBoundingClientRect(), currentTarget);
+    open({ anchor: currentTarget.getBoundingClientRect(), trigger: currentTarget });
 
   const menu = (
     <FocusTrap

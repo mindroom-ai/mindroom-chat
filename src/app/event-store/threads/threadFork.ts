@@ -120,9 +120,11 @@ export const forkTargetFor = (
 export const latestForkPoint = (room: Room, threadId: string): ThreadForkRef | undefined => {
   const thread = room.getThread(threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId);
+  const rootRoomId = root?.getRoomId();
   if (
     root?.getId() !== threadId ||
-    !forkTargetFor(root, room.roomId) ||
+    !isConfirmedMatrixEventId(threadId) ||
+    (rootRoomId && rootRoomId !== room.roomId) ||
     (root.threadRootId && root.threadRootId !== threadId)
   )
     return undefined;

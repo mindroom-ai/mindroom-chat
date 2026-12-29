@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { PageNavHeader } from '../../ui/page/Page';
 import { HomeOptionsAction } from './HomeSections.css';
-import { HomeMenu, useHomeMenuRoomIds } from './HomeMenu';
+import { HOME_MENU_WIDTH, HomeMenu, useHomeMenuRoomIds } from './HomeMenu';
 
 /** Home sidebar header and global controls for the room lists and hidden rail pages. */
 export function HomeHeader() {
@@ -14,7 +14,7 @@ export function HomeHeader() {
       <Box gap="300" grow="Yes" alignItems="Center">
         <NavOptionsMenu
           label={t('featureUi.homeNav.options')}
-          width={220}
+          width={HOME_MENU_WIDTH}
           menuRole="menu"
           buttonClassName={HomeOptionsAction}
           contextTarget={(trigger) => (

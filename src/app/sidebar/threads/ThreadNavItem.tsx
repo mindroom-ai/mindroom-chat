@@ -43,15 +43,21 @@ import { useToggleThreadIgnore } from '../../threads/ignore/useThreadIgnoreActio
 import { useToggleThreadResolution } from '../../threads/tags/useRoomThreadTags';
 import * as css from './threadNav.css';
 import './threadNavReveal.css';
-import { useThreadRowMenu } from './ThreadRowMenu';
+import { useThreadRowMenu, type ThreadRowMenuControl } from './ThreadRowMenu';
 import { CompactTouchNavRows, rowControlsShift } from '../../ui/nav/NavItem.css';
 
-type ThreadNavItemProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
-  focusDockHeading: () => void;
-  selected: boolean;
-  /** Hint-only rows may display a saved root but must not give it to the SDK. */
-  rootFallback?: 'adopt' | 'display' | 'none';
+type RowMenuProps = {
+  menuExpanded: boolean;
+  openMenu: ThreadRowMenuControl['open'];
 };
+
+type ThreadNavItemProps = RowMenuProps &
+  Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
+    focusDockHeading: () => void;
+    selected: boolean;
+    /** Hint-only rows may display a saved root but must not give it to the SDK. */
+    rootFallback?: 'adopt' | 'display' | 'none';
+  };
 
 /**
  * What a row of one thread shows and does, in the sidebar and on Home: its room, its card's model,
@@ -147,6 +153,8 @@ export const ThreadNavItem = memo(
     section,
     waitingKind,
     focusDockHeading,
+    menuExpanded,
+    openMenu,
     selected,
     rootFallback = 'adopt',
   }: ThreadNavItemProps) => {
@@ -187,6 +195,8 @@ export const ThreadNavItem = memo(
         relativeTime={relativeTime}
         shownRef={shownRef}
         focusDockHeading={focusDockHeading}
+        menuExpanded={menuExpanded}
+        openMenu={openMenu}
         selected={selected}
         onOpen={open}
         t={t}
@@ -197,22 +207,23 @@ export const ThreadNavItem = memo(
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-type RowProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
-  room: Room;
-  title: string;
-  /** An agent streams a reply in the thread, which its Compact card shows too. */
-  streaming: boolean;
-  triggerLabel?: string;
-  agentNames: string[];
-  messageCountLabel?: string;
-  activityTitle?: string;
-  relativeTime?: string;
-  shownRef: ReturnType<typeof useInitializeShownThread>;
-  focusDockHeading: () => void;
-  selected: boolean;
-  onOpen: () => void;
-  t: TFunction;
-};
+type RowProps = RowMenuProps &
+  Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
+    room: Room;
+    title: string;
+    /** An agent streams a reply in the thread, which its Compact card shows too. */
+    streaming: boolean;
+    triggerLabel?: string;
+    agentNames: string[];
+    messageCountLabel?: string;
+    activityTitle?: string;
+    relativeTime?: string;
+    shownRef: ReturnType<typeof useInitializeShownThread>;
+    focusDockHeading: () => void;
+    selected: boolean;
+    onOpen: () => void;
+    t: TFunction;
+  };
 
 function ThreadNavItemRow({
   entry,
@@ -228,6 +239,8 @@ function ThreadNavItemRow({
   relativeTime,
   shownRef,
   focusDockHeading,
+  menuExpanded,
+  openMenu,
   selected,
   onOpen,
   t,
@@ -243,14 +256,16 @@ function ThreadNavItemRow({
   const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
   const StatusIcon = waitingCue?.Icon ?? (working ? IconActivity : IconMessageCircle);
 
-  const { rowMenu, more, menu } = useThreadRowMenu({
-    room,
-    rootId: entry.threadRootId,
-    threadRecord: entry.threadRecord,
-    summaryText: title,
-    onOpenThread: onOpen,
-    onIgnore: focusDockHeading,
-  });
+  const { rowMenu, more } = useThreadRowMenu(
+    {
+      room,
+      rootId: entry.threadRootId,
+      threadRecord: entry.threadRecord,
+      summaryText: title,
+      onOpenThread: onOpen,
+    },
+    { expanded: menuExpanded, open: openMenu }
+  );
 
   const details = (
     <Box direction="Column" gap="200">
@@ -407,7 +422,6 @@ function ThreadNavItemRow({
             )}
             {more}
           </Box>
-          {menu}
         </NavItem>
       )}
     </TooltipProvider>

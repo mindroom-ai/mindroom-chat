@@ -4,23 +4,47 @@ import { LazyThreadActionsMenu } from '../../threads/LazyThreadActionsMenu';
 import type { ThreadActionsMenuProps } from '../../threads/ThreadActionsMenu';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { LoneTouchTarget } from '../../ui/styles/TouchTarget.css';
-import { useObjectMenuState } from '../../ui/useObjectMenuState';
+import { useObjectMenuState, type ObjectMenuOpening } from '../../ui/useObjectMenuState';
 import { useObjectMenuTrigger } from '../../ui/useObjectMenuTrigger';
 
-export function useThreadRowMenu({
-  room,
-  rootId,
-  threadRecord,
-  summaryText,
-  onOpenThread,
-  onIgnore,
-}: Pick<
+type ThreadRowTarget = Pick<
   ThreadActionsMenuProps,
   'room' | 'rootId' | 'threadRecord' | 'summaryText' | 'onOpenThread'
-> & { onIgnore?: () => void }) {
+>;
+type ThreadRowOpening = ObjectMenuOpening & { thread: ThreadRowTarget };
+export type ThreadRowMenuControl = {
+  expanded: boolean;
+  open: (opening: ThreadRowOpening) => void;
+};
+
+/** The Live dock keeps this owner above its changing list, including during optimistic writes. */
+export function useThreadRowMenuOwner(scope: string, fallbackFocus?: () => void) {
+  const { opening, open, close } = useObjectMenuState<ThreadRowOpening>(scope, fallbackFocus);
+  return {
+    opening,
+    open,
+    menu: opening && (
+      <LazyThreadActionsMenu
+        key={`${opening.thread.room.roomId}:${opening.thread.rootId}`}
+        {...opening.thread}
+        ownPower
+        shortcutless
+        anchor={opening.anchor}
+        onOpenThread={() => {
+          if (close(opening)) opening.thread.onOpenThread?.();
+        }}
+        onClose={(ignored) => close(opening, true, ignored)}
+      />
+    ),
+  };
+}
+
+export function useThreadRowMenu(
+  thread: ThreadRowTarget,
+  { expanded, open }: ThreadRowMenuControl
+) {
   const { t } = useTranslation();
-  const { opening, open, close } = useObjectMenuState(`${room.roomId}:${rootId}`);
-  const rowMenu = useObjectMenuTrigger(open);
+  const rowMenu = useObjectMenuTrigger((anchor, trigger) => open({ anchor, trigger, thread }));
   const more = (
     <IconButton
       type="button"
@@ -29,32 +53,15 @@ export function useThreadRowMenu({
       radii="300"
       className={LoneTouchTarget}
       aria-label={t('threadActions.more')}
+      {...rowMenu}
       aria-haspopup="menu"
-      aria-expanded={!!opening}
-      onClick={({ currentTarget }) => open(currentTarget.getBoundingClientRect(), currentTarget)}
+      aria-expanded={expanded}
+      onClick={({ currentTarget }) =>
+        open({ anchor: currentTarget.getBoundingClientRect(), trigger: currentTarget, thread })
+      }
     >
       <Icon size="100" src={Icons.HorizontalDots} />
     </IconButton>
   );
-  return {
-    rowMenu,
-    more,
-    menu: opening && (
-      <LazyThreadActionsMenu
-        room={room}
-        rootId={rootId}
-        summaryText={summaryText}
-        threadRecord={threadRecord}
-        ownPower
-        shortcutless
-        anchor={opening.anchor}
-        onOpenThread={() => {
-          if (close(opening)) onOpenThread?.();
-        }}
-        onClose={(ignored) => {
-          if (close(opening, !ignored || !onIgnore) && ignored) onIgnore?.();
-        }}
-      />
-    ),
-  };
+  return { rowMenu, more };
 }

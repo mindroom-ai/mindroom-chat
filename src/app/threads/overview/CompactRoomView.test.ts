@@ -219,6 +219,22 @@ const makeRoom = (loadedRootIds: readonly string[] = []) => {
   } as unknown as Room;
 };
 
+const contextMenuEvent = (x: number, y: number, trigger?: { focus: () => void }) => {
+  const target = { closest: () => null };
+  return {
+    target,
+    currentTarget: {
+      contains: (node: typeof target) => node === target,
+      matches: () => false,
+      querySelector: () => trigger ?? null,
+    },
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+    clientX: x,
+    clientY: y,
+  };
+};
+
 describe('CompactRoomView', () => {
   it('opens thread actions on right click and navigates only after Open thread is chosen', async () => {
     useCompactThreadCardViewModelsMock.mockReturnValue([makeViewModel('$context')]);
@@ -236,13 +252,7 @@ describe('CompactRoomView', () => {
       );
     });
     const shell = renderer.root.findByProps({ className: 'CardShell' });
-    const event = {
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
-      clientX: 123,
-      clientY: 234,
-      currentTarget: { querySelector: () => null },
-    };
+    const event = contextMenuEvent(123, 234);
     await act(async () => {
       shell.props.onContextMenu(event);
     });
@@ -300,24 +310,12 @@ describe('CompactRoomView', () => {
     const [firstShell, secondShell] = renderer.root.findAllByProps({ className: 'CardShell' });
 
     await act(async () => {
-      firstShell!.props.onContextMenu({
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        clientX: 10,
-        clientY: 20,
-        currentTarget: { querySelector: () => firstTrigger },
-      });
+      firstShell!.props.onContextMenu(contextMenuEvent(10, 20, firstTrigger));
     });
     const firstMenu = menuProps.mock.calls.at(-1)![0];
 
     act(() => {
-      secondShell!.props.onContextMenu({
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        clientX: 30,
-        clientY: 40,
-        currentTarget: { querySelector: () => secondTrigger },
-      });
+      secondShell!.props.onContextMenu(contextMenuEvent(30, 40, secondTrigger));
     });
     const secondMenu = menuProps.mock.calls.at(-1)![0];
 

@@ -11,6 +11,8 @@ import { useRoomOrders } from '../room-nav/roomOrder';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
+export const HOME_MENU_WIDTH = 256;
+
 export function useHomeMenuRoomIds(): string[] {
   const { direct } = useRailButtons();
   const rooms = useHomeRooms();

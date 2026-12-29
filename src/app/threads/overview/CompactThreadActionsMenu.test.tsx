@@ -42,7 +42,6 @@ it.each<{
     status: { snoozedUntilTs: Number.MAX_SAFE_INTEGER },
     expected: 'none',
   },
-  { label: 'an ignored thread', status: { isIgnored: true }, expected: 'none' },
   { label: 'a resting scheduled thread', status: { activeTriggerCount: 1 }, expected: 'none' },
   {
     label: 'a thread waiting for approval',

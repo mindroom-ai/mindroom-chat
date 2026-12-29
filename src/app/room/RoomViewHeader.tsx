@@ -464,7 +464,12 @@ export function RoomViewHeader({
     anchor: opening?.fromButton ? (buttonAnchor ?? opening.anchor) : opening?.anchor,
     opener: button ?? menuButton(),
     open: (button?: HTMLButtonElement) => {
-      if (button) roomMenu.open(button.getBoundingClientRect(), button, true);
+      if (button)
+        roomMenu.open({
+          anchor: button.getBoundingClientRect(),
+          trigger: button,
+          fromButton: true,
+        });
     },
     close: () => {
       if (opening) roomMenu.close(opening);
@@ -474,7 +479,10 @@ export function RoomViewHeader({
         restoreFocusAfterDismiss(opening.trigger);
     }),
   };
-  const menuTrigger = useObjectMenuTrigger(roomMenu.open, { enabled: !passive });
+  const menuTrigger = useObjectMenuTrigger(
+    (anchor, trigger) => roomMenu.open({ anchor, trigger }),
+    { enabled: !passive, allowControl: (control) => control.hasAttribute('data-room-header-title') }
+  );
   const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);
   const pinsHere = !passive && roomDialog?.roomId === room.roomId ? roomDialog : undefined;
   const closePins = useCallback(() => {
@@ -906,7 +914,7 @@ export function RoomViewHeader({
             {...ownDirectionLine}
           >
             {linkRoomName ? (
-              <Link className={HeaderRoomLink} to={roomPath(room.roomId)}>
+              <Link className={HeaderRoomLink} to={roomPath(room.roomId)} data-room-header-title>
                 <Text as="span" size="Inherit" truncate style={{ display: 'block' }}>
                   {roomName}
                 </Text>

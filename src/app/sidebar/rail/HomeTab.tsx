@@ -1,7 +1,7 @@
 import { Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useHomeIndexSelected, useHomeSelected } from '../../routes/useHomeSelected';
-import { HomeMenu, useHomeMenuRoomIds } from '../home/HomeMenu';
+import { HOME_MENU_WIDTH, HomeMenu, useHomeMenuRoomIds } from '../home/HomeMenu';
 import { SectionTab } from './SectionTab';
 
 type HomeTabProps = {
@@ -30,6 +30,7 @@ export function HomeTab({ onSelect }: HomeTabProps) {
       label={t('nav.home')}
       icon={Icons.Home}
       rooms={roomIds}
+      menuWidth={HOME_MENU_WIDTH}
       menu={(close) => (
         <HomeMenu roomIds={roomIds} onClose={close} onOpenSection={() => onSelect?.(false)} />
       )}

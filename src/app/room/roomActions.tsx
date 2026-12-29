@@ -128,17 +128,23 @@ function NotificationsEntry({ room, close, submenuSide }: RoomActionProps) {
       {(handleOpen, opened, changing) => (
         <MenuEntry
           label={t('mindroomUi.threads.mindroomRoomViewHeader.notifications')}
-          after={
-            changing ? (
-              <Spinner size="100" variant="Secondary" />
-            ) : (
-              <Box as="span" alignItems="Center" gap="200">
+          icon={getRoomNotificationModeIcon(mode)}
+          trailing={
+            <Box as="span" alignItems="Center" gap="200">
+              {changing ? (
+                <Spinner size="100" variant="Secondary" />
+              ) : (
                 <Text id={modeId} as="span" size="T200" priority="300" aria-hidden="true">
                   {modeLabel}
                 </Text>
-                <Icon size="100" src={getRoomNotificationModeIcon(mode)} aria-hidden="true" />
-              </Box>
-            )
+              )}
+              <Icon
+                size="100"
+                src={submenuSide === 'Left' ? Icons.ChevronLeft : Icons.ChevronRight}
+                aria-hidden
+                data-directional
+              />
+            </Box>
           }
           aria-describedby={changing ? undefined : modeId}
           fill={opened ? 'Soft' : 'None'}
@@ -162,6 +168,7 @@ function ToolCallsEntry({ room }: RoomActionProps) {
   return (
     <MenuSwitchEntry
       label={t('mindroomUi.messages.showToolCalls')}
+      icon={Icons.Terminal}
       checked={showToolCalls}
       onToggle={() => setShowToolCalls(!showToolCalls)}
       data-tool-calls-toggle=""

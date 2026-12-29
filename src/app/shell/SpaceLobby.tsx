@@ -77,8 +77,12 @@ function LobbyEntryMenu({
     enabled ? (joinedRoom?.roomId ?? item.roomId) : undefined
   );
   const trigger = useObjectMenuTrigger(
-    (anchor, element) => open(anchor, optionsRef.current ?? element),
-    { enabled }
+    (anchor, element) => open({ anchor, trigger: optionsRef.current ?? element }),
+    {
+      enabled,
+      allowControl: (control) =>
+        control === optionsRef.current || control.hasAttribute('data-card-opener'),
+    }
   );
   const finish = () => {
     if (opening) close(opening);
@@ -113,9 +117,8 @@ function LobbyEntryMenu({
             aria-label={label}
             aria-haspopup="menu"
             aria-expanded={!!anchor}
-            {...trigger}
             onClick={({ currentTarget }) =>
-              open(currentTarget.getBoundingClientRect(), currentTarget)
+              open({ anchor: currentTarget.getBoundingClientRect(), trigger: currentTarget })
             }
           >
             <Icon size="100" src={Icons.VerticalDots} />

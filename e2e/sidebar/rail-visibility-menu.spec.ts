@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { activeAccountButton, loginWithPassword } from '../helpers/auth';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -158,9 +158,12 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   await page.keyboard.press('Shift+F10');
   const homeMenu = page.getByRole('menu', { name: 'Home Options' });
   await expect(homeMenu.getByRole('menuitem').first()).toHaveText('Mark as Read');
-  await expect(
-    homeMenu.getByRole('menuitemcheckbox', { name: 'Show activity times' })
-  ).toBeVisible();
+  const expectFullActivityLabel = async (parent: Locator) => {
+    const label = parent.getByText('Show activity times', { exact: true });
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true);
+  };
+  await expectFullActivityLabel(homeMenu);
   await expect(
     homeMenu.getByRole('menuitem', { name: 'Direct Messages', exact: true })
   ).toHaveCount(0);
@@ -176,6 +179,7 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   await rail(page).getByRole('button', { name: 'Collapse navigation panel' }).click();
   await expect(rail(page).getByRole('button', { name: 'Expand navigation panel' })).toBeVisible();
   await rail(page).getByRole('button', { name: 'Home', exact: true }).click({ button: 'right' });
+  await expectFullActivityLabel(menu);
   await menu.getByRole('menuitem', { name: 'Direct Messages', exact: true }).click();
   await expect(page).toHaveURL(/\/direct\/$/);
   await expect(page.getByRole('navigation', { name: 'Direct Messages', exact: true })).toBeVisible({

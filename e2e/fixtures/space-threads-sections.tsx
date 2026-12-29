@@ -82,6 +82,7 @@ const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name)
     room: {
       roomId,
       name,
+      myUserId: mx.getSafeUserId(),
       client: mx,
       getMyMembership: () => 'join',
       isSpaceRoom: () => false,
@@ -95,14 +96,22 @@ const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name)
       getThread: (id: string) => {
         const rootEvent = rootEventsByRoom.get(roomId)?.get(id);
         return rootEvent
-          ? { rootEvent, findEventById: () => rootEvent, initialize: () => Promise.resolve() }
+          ? {
+              rootEvent,
+              events: [],
+              findEventById: () => rootEvent,
+              initialize: () => Promise.resolve(),
+              getUnfilteredTimelineSet: () => ({
+                getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+              }),
+            }
           : undefined;
       },
       findEventById: (id: string) => rootEventsByRoom.get(roomId)?.get(id),
       getOldestThreadedReceiptTs: () => Infinity,
       getThreadUnreadNotificationCount: () => 0,
       getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-      getLiveTimeline: () => ({ getState: () => roomState }),
+      getLiveTimeline: () => ({ getState: () => roomState, getEvents: () => [] }),
       currentState: roomState,
       on: () => undefined,
       off: () => undefined,

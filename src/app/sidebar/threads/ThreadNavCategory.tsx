@@ -4,6 +4,7 @@ import { localDigits } from '../../lib/localDigits';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Scroll, Text } from 'folds';
+import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../../threads/cross-room/threadSidebarPreferences';
 import {
   matchesSidebarThreadInvolvement,
@@ -30,6 +31,7 @@ import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { buildLiveThreadDockRows } from './threadNavCategoryUtils';
 import { ThreadNavItem } from './ThreadNavItem';
+import { useThreadRowMenuOwner } from './ThreadRowMenu';
 import * as css from './threadNav.css';
 
 export const THREAD_NAV_CATEGORY_ID = makeNavCategoryId('mindroom', 'threads');
@@ -157,6 +159,9 @@ export function ThreadNavCategory({
     () => headingRef.current?.focus({ preventScroll: true }),
     []
   );
+  const { opening, open, menu } = useThreadRowMenuOwner(spaceId ?? '', focusDockHeading);
+  const activeKey =
+    opening && getCrossRoomThreadIndexKey(opening.thread.room.roomId, opening.thread.rootId);
   const selected =
     !closed && selectedThreadId && selectedRoomId
       ? flat.find(
@@ -176,6 +181,8 @@ export function ThreadNavCategory({
         waitingKind={row.waitingKind}
         selected={row === visibleSelected}
         focusDockHeading={focusDockHeading}
+        menuExpanded={activeKey === row.entry.key}
+        openMenu={open}
         rootFallback={
           matchesSidebarThreadInvolvement(row.entry, involvedOnly, pinned)
             ? 'adopt'
@@ -286,6 +293,7 @@ export function ThreadNavCategory({
             : renderRows(flat)}
         </LiveThreadList>
       )}
+      {menu}
       {spaceId && outsideCount > 0 && (
         <NavItem
           variant="Background"

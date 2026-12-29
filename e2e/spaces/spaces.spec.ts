@@ -4,10 +4,12 @@ import {
   addRoomToSpace,
   matrixFetch,
   sendStateEvent,
+  sendThreadInRoom,
   setAccountData,
   type MatrixSession,
 } from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
+import { fingersOn } from '../helpers/fingers';
 import { defined } from '../../src/test/utils/defined';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -245,6 +247,75 @@ test('lobby menus edit only the exact listing and offer no room actions before j
 
   await lobbyCard(page, 'Open notebook').getByRole('button', { name: 'More Options' }).click();
   await expect(menu.getByRole('menuitem')).toHaveText(['Set Suggested', 'Remove from North']);
+});
+
+test('long presses open room options on a phone Overview card and a tablet room title', async ({
+  browser,
+  browserName,
+  baseURL,
+}) => {
+  test.skip(browserName !== 'chromium', 'Raw touch events use Chromium CDP');
+  const owner = await registerAndLogin('room_title_touch');
+  const roomName = 'Orchard notes';
+  const spaceId = await createPublicRoom(owner.accessToken, 'Orchard group', true);
+  const roomId = await createPublicRoom(owner.accessToken, roomName);
+  await addRoomToSpace(HOMESERVER, owner.accessToken, spaceId, roomId);
+  const { rootId } = await sendThreadInRoom(HOMESERVER, owner.accessToken, roomId, {
+    rootBody: 'Order the garden supplies',
+    replyBody: 'The list is ready.',
+  });
+  const spacePath = `/${encodeURIComponent(spaceId)}`;
+  const roomPath = `${spacePath}/${encodeURIComponent(roomId)}`;
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 360, height: 740 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+  try {
+    const page = await context.newPage();
+    await signIn(page, owner.username);
+    const fingers = await fingersOn(page);
+    const settings = page.getByRole('menuitem', { name: 'Room Settings', exact: true });
+    const holdTitle = async (title: Locator) => {
+      await expect(title).toBeVisible();
+      const { x, y, width, height } = defined(await title.boundingBox(), 'room name bounds');
+      const url = page.url();
+      await fingers('touchStart', [[1, x + width / 2, y + height / 2]]);
+      try {
+        await expect(settings).toBeVisible();
+      } finally {
+        await fingers('touchEnd', []);
+      }
+      expect(page.url()).toBe(url);
+      await page.keyboard.press('Escape');
+      await expect(settings).toHaveCount(0);
+    };
+    await page.goto(`${spacePath}/lobby/`);
+    const cardTitle = lobbyCard(page, roomName).getByRole('button', {
+      name: roomName,
+      exact: true,
+    });
+    await holdTitle(cardTitle);
+    await cardTitle.tap();
+    await expect
+      .poll(() => decodeURIComponent(new URL(page.url()).pathname).replace(/\/$/, ''))
+      .toBe(decodeURIComponent(roomPath));
+
+    await page.setViewportSize({ width: 800, height: 950 });
+    await page.goto(`${roomPath}/?threadId=${encodeURIComponent(rootId)}`);
+    const headerTitle = page
+      .getByRole('heading', { name: roomName, exact: true })
+      .getByRole('link');
+    await holdTitle(headerTitle);
+    await headerTitle.press('Shift+F10');
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(headerTitle).toBeFocused();
+  } finally {
+    await context.close();
+  }
 });
 
 test('an invited member accepts a space invite and lands in its lobby', async ({ page }) => {

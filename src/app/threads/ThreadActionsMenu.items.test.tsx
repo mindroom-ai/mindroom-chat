@@ -12,6 +12,7 @@ import { ForkIcon } from '../messages/ForkIcon';
 import * as threadLinkActions from './links/threadLinkActions';
 import { getDefaultStore } from 'jotai';
 import { getSettings, settingsAtom } from '../preferences/settings';
+import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetail } from '../plugins/threadDetails';
 import { clearToolCallOverrides } from '../messages/toolCallVisibility';
@@ -308,6 +309,23 @@ describe('ThreadActionsMenu rows', () => {
     act(() => personalPin?.click());
     expect(onToggle).toHaveBeenCalledOnce();
   });
+
+  it.each([false, true])(
+    'only offers a stale sidebar unpin for an ignored thread (pinned: %s)',
+    (pinned) => {
+      const store = getDefaultStore();
+      store.set(ignoredThreadsAccountAtom, {
+        userId: room.myUserId,
+        rooms: { [room.roomId]: { $root: { ignored_at: 2, watermark_ts: 1 } } },
+      });
+      onTestFinished(() => store.set(ignoredThreadsAccountAtom, undefined));
+      const items = renderMenu({ sidebarPin: { pinned, onToggle: vi.fn() } });
+      expect(rowOf(items, 'ignore')?.textContent).toBe('Stop ignoring');
+      expect(rowOf(items, 'sidebarPin')?.textContent).toBe(
+        pinned ? 'Unpin from my sidebar' : undefined
+      );
+    }
+  );
 
   it('advertises no resolve shortcut in the menu of a view the keys do not act on', () => {
     const items = renderMenu({ shortcutless: true });

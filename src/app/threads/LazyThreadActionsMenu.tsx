@@ -37,7 +37,6 @@ export function LazyThreadActionsMenu({
     pinned ||
     (indexed &&
       status &&
-      !status.isIgnored &&
       navigationRoomIds.includes(room.roomId) &&
       isLiveThreadRoom(room, directRoomIds) &&
       isLiveThreadBucket(classifyThreadWorkflow(status, Date.now())));

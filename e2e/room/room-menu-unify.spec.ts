@@ -243,6 +243,7 @@ const oddRows = (menu: Locator) =>
     return rows
       .filter((row) => {
         const { height } = row.getBoundingClientRect();
+        if (row.getAttribute('role') === 'menuitemcheckbox') return height < 44;
         return row.hasAttribute('aria-describedby')
           ? height < rowHeight - 0.5
           : Math.abs(height - rowHeight) > 0.5;
@@ -405,7 +406,7 @@ const checkSame = (room: Case, { seen, problems }: Read, tag: string) => {
   expect(unknown, `${where}: header-only entries depend on the open room`).toEqual([]);
   expect(
     problems,
-    `${where}: rows shorter than their text, rows not ${MENU_ROW} px tall on a touch screen, menus Escape left open`
+    `${where}: rows shorter than their text, ordinary rows not ${MENU_ROW} px or switches below 44 px on a touch screen, menus Escape left open`
   ).toEqual([]);
 };
 

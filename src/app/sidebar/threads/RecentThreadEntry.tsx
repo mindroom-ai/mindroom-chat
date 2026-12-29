@@ -15,7 +15,7 @@ import { useInitializeShownThread } from '../../threads/useInitializeShownThread
 import * as css from './threadNav.css';
 import classNames from 'classnames';
 import { rowControlsShift } from '../../ui/nav/NavItem.css';
-import { useThreadRowMenu } from './ThreadRowMenu';
+import { useThreadRowMenu, useThreadRowMenuOwner } from './ThreadRowMenu';
 import './threadNavReveal.css';
 
 type RecentThreadEntryProps = {
@@ -62,12 +62,20 @@ export const RecentThreadEntry = memo(
       if (viewMode === 'classic') navigateRoom(room.roomId, viewModel.id.threadRootId);
       else navigateRoomThreadDirect(room.roomId, viewModel.id.threadRootId);
     };
-    const { rowMenu, more, menu } = useThreadRowMenu({
-      room,
-      rootId: viewModel.id.threadRootId,
-      summaryText: viewModel.summaryText,
-      onOpenThread: open,
-    });
+    const {
+      menu,
+      opening,
+      open: openMenu,
+    } = useThreadRowMenuOwner(`${room.roomId}:${viewModel.id.threadRootId}`);
+    const { rowMenu, more } = useThreadRowMenu(
+      {
+        room,
+        rootId: viewModel.id.threadRootId,
+        summaryText: viewModel.summaryText,
+        onOpenThread: open,
+      },
+      { expanded: !!opening, open: openMenu }
+    );
 
     return (
       <NavItem

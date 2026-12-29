@@ -316,9 +316,7 @@ test.describe.serial('keyboard and accessibility', () => {
     const homeMenu = page.getByRole('menu', { name: 'Home Options', exact: true });
     await homeOptions.focus();
     await page.keyboard.press('Enter');
-    await expect(
-      homeMenu.getByRole('menuitemcheckbox', { name: 'Show activity times' })
-    ).toBeFocused();
+    await expect(homeMenu.getByRole('menuitem', { name: 'Mark as Read' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(homeMenu).toHaveCount(0);
     await expect(homeOptions).toBeFocused();
