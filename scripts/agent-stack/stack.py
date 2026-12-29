@@ -1190,6 +1190,20 @@ def slot_markers(slot_dir: Path, state: dict) -> tuple[str, ...]:
     raise StackError(f"cannot verify the recorded path for {slot_dir}")
 
 
+def worker_ids(slot: int, scope: str | None = None) -> list[str]:
+    label = f"{STACK_LABEL}={scope}" if scope else f"{SLOT_LABEL}={slot}"
+    require_slot_claim(slot)
+    try:
+        found = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"],
+                               capture_output=True, text=True, timeout=5)
+    except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+        raise StackError(f"inspecting worker containers of slot {slot} failed: {error}") from error
+    require_slot_claim(slot)
+    if found.returncode != 0:
+        raise StackError(f"inspecting worker containers of slot {slot} failed: {found.stderr.strip()[-3000:]}")
+    return found.stdout.split()
+
+
 def vacant(slot_dir: Path, slot: int) -> bool:
     """A missing or idle slot is reusable; an interrupted start can have unrecorded processes."""
     try:
@@ -1211,9 +1225,7 @@ def vacant(slot_dir: Path, slot: int) -> bool:
         return False
     if not state.get("computers"):
         return True
-    return state.get("slot") == slot and not subprocess.check_output(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"label={SLOT_LABEL}={slot}"], text=True, timeout=5,
-    ).strip()
+    return state.get("slot") == slot and not worker_ids(slot)
 
 
 def running(state: dict | None, slot_dir: Path) -> bool:
@@ -1230,16 +1242,12 @@ def running(state: dict | None, slot_dir: Path) -> bool:
 def remove_workers(slot: int, scope: str | None) -> None:
     """Removes the slot's worker containers, which a backend that was killed or crashed leaves behind. A failure stops
     before the slot's state is deleted, so the next `down` tries again."""
+    ids = worker_ids(slot, scope)
+    if not ids:
+        return
     if not scope and os.environ.get("E2E_SLOT_CLAIM"):
         raise StackError(f"slot {slot} has legacy workers; verify ownership and use operator down", 2)
-    label = f"{STACK_LABEL}={scope}" if scope else f"{SLOT_LABEL}={slot}"
-    require_slot_claim(slot)
-    found = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"],
-                           capture_output=True, text=True)
-    require_slot_claim(slot)
-    ids = found.stdout.split()
-    removed = (subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True)
-               if found.returncode == 0 and ids else found)
+    removed = subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True)
     if removed.returncode != 0:
         raise StackError(f"removing the worker containers of slot {slot} failed: {removed.stderr.strip()[-3000:]}")
 

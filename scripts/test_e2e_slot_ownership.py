@@ -360,7 +360,7 @@ fi
         self.done(owner)
         self.done(self.start(SUITE, "--resume", str(run), "--slots", "2"))
 
-    def test_standalone_perf_owns_its_specialized_stack_teardown(self) -> None:
+    def test_perf_requests_teardown_in_both_standalone_and_managed_runs(self) -> None:
         source = (REPOSITORY / "e2e/perf/real-work.live.spec.ts").read_text()
         hook = re.search(r"(?ms)^  test\.afterAll\((\(\) => \{.*?^  \})\);", source)
         self.assertIsNotNone(hook)
@@ -371,10 +371,10 @@ const calls = [];
 const spawnSync = (command, args) => calls.push([command, ...args]);
 process.env.E2E_SLOT_TEARDOWN_AGENT = '1';
 afterAll();
-assert.deepEqual(calls, []);
 delete process.env.E2E_SLOT_TEARDOWN_AGENT;
 afterAll();
-assert.deepEqual(calls, [['python3', 'stack.py', '3', 'down']]);
+const down = ['python3', 'stack.py', '3', 'down'];
+assert.deepEqual(calls, [down, down]);
 '''], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 

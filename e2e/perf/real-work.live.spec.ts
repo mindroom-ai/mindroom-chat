@@ -48,7 +48,7 @@ import { setRoomCompact } from '../helpers/roomViewSwitch';
  * `live.streams`) its live phase keeps that many replies streaming, the spec waits 60 s for the
  * ramp, over which the driver spreads the first replies' starts so the windows do not all meet them
  * at the same point, and the scenarios run. A profile with more than one agent starts the stack with
- * `--agents <agents>`; the fresh slot runner owns teardown.
+ * `--agents <agents>` and requests teardown at the end; the fresh slot runner does it when present.
  *
  * Scenarios, in this order, each one measurement window of e2e/helpers/perfProbe.ts:
  *
@@ -1031,7 +1031,8 @@ test.describe('PERF: real work under the backend load', () => {
 
   test.afterAll(() => {
     if (directory) rmSync(directory, { recursive: true, force: true });
-    if (stack && AGENTS > 1 && process.env.E2E_SLOT_TEARDOWN_AGENT !== '1') {
+    // A stack with more agents was started for this spec only.
+    if (stack && AGENTS > 1) {
       spawnSync('python3', [STACK_SCRIPT, String(stack.slot), 'down'], { timeout: 120_000 });
     }
   });

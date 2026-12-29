@@ -227,7 +227,9 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
   If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
   Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
-  Managed cleanup removes only worker containers labelled for the recorded backend start; have an operator inspect and stop any older stack with unscoped workers before reuse.
+  Managed cleanup removes only worker containers labelled for the recorded backend start.
+  An older stack without scoped worker labels is reusable only after Docker confirms no workers remain for its slot.
+  Have an operator verify ownership and stop any remaining legacy workers before reuse.
   If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
   For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log (via `/proc` on Linux or `lsof` on macOS); if the match cannot be verified, identify and stop only the slot's authorization process manually before retrying the reported RTC cleanup.
 

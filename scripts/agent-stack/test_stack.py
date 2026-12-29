@@ -1041,14 +1041,14 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], "worker:given")
         self.assertEqual(state["computers"], {"image": "worker:given", "tools": ["browser_mcp"]})
 
-    def fake_docker(self, rm_error: str = "") -> Path:
-        """A docker CLI on PATH that logs each call, lists two containers and fails `rm` with `rm_error`; returns its
-        log."""
+    def fake_docker(self, rm_error: str = "", *, workers: str = "c1\\nc2\\n", ps_error: bool = False) -> Path:
+        """A docker CLI on PATH that logs each call and simulates listing and removing workers."""
         bin_dir = self.root / "bin"
         bin_dir.mkdir(exist_ok=True)
         docker = bin_dir / "docker"
         fail = f'[ "$1" = rm ] && echo "{rm_error}" >&2 && exit 1\n' if rm_error else ""
-        docker.write_text(f'#!/bin/sh\necho "$*" >> "$0.log"\n{fail}[ "$1" = ps ] && printf \'c1\\nc2\\n\'\nexit 0\n')
+        listing = 'echo "inspection failed" >&2; exit 1' if ps_error else f"printf '{workers}'"
+        docker.write_text(f'#!/bin/sh\necho "$*" >> "$0.log"\n{fail}[ "$1" = ps ] && {{ {listing}; }}\nexit 0\n')
         docker.chmod(0o755)
         patcher = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
         patcher.start()
@@ -1066,6 +1066,26 @@ class CommandLineTests(unittest.TestCase):
             ["ps --all --quiet --filter label=mindroom-client-e2e.slot=7", "rm --force c1 c2"],
         )
         self.assertFalse(self.slot_dir.exists())
+
+    def test_managed_legacy_stack_requires_a_successful_empty_worker_list(self) -> None:
+        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
+        claim.touch()
+        os.link(claim, live)
+        self.slot_dir.mkdir()
+        state = self.slot_dir / "state.json"
+        state.write_text(json.dumps({"slot": 7, "ready": True, "pids": {"backend": 123}, "computers": {"image": "legacy"}}))
+        listing = "ps --all --quiet --filter label=mindroom-client-e2e.slot=7"
+        with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}), mock.patch.object(
+            stack, "process_matches", return_value=False,
+        ):
+            for workers, failed, preflight, down in (("c1\\n", False, 2, 2), ("", True, 2, 1), ("", False, 0, 0)):
+                with self.subTest(workers=workers, failed=failed):
+                    calls = self.fake_docker(workers=workers, ps_error=failed)
+                    calls.unlink(missing_ok=True)
+                    self.assertEqual(self.main("7", "preflight"), preflight, self.stderr.getvalue())
+                    self.assertEqual(self.main("7", "down"), down, self.stderr.getvalue())
+                    self.assertEqual(calls.read_text().splitlines(), [listing, listing])
+                    self.assertEqual(state.is_file(), down != 0)
 
     def test_managed_down_rechecks_claim_after_listing_its_workers(self) -> None:
         claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
@@ -1088,7 +1108,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(self.main("7", "down"), 2, self.stderr.getvalue())
         run.assert_called_once_with(
             ["docker", "ps", "--all", "--quiet", "--filter", "label=mindroom-client-e2e.stack=tdeadbeef"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=5,
         )
         self.assertTrue(path.is_file())
         self.assertEqual(live.read_text(), "replacement")
