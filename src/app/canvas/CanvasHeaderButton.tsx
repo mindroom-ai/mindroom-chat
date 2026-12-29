@@ -2,7 +2,8 @@ import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Options as FocusTrapOptions } from 'focus-trap';
-import { Box, Icon, Icons, RectCords, Scroll, Text, Tooltip, config } from 'folds';
+import { Box, Icon, RectCords, Scroll, Text, Tooltip, config } from 'folds';
+import { CanvasIcon } from '../ui/CanvasIcon';
 import { PopOut, TooltipProvider, ownDirectionLine } from '../ui/directional';
 import { Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -157,7 +158,7 @@ export function CanvasHeaderButton({
           aria-expanded={several ? chooser.open : undefined}
           onClick={handleClick}
         >
-          <Icon size="400" src={Icons.Category} filled={openHere} />
+          <Icon size="400" src={CanvasIcon} filled={openHere} />
         </IconButton>
       )}
     </TooltipProvider>
