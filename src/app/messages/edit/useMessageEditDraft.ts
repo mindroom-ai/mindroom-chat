@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from 'react';
+import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Descendant } from 'slate';
 
 type MessageEditStatus = 'editing' | 'saving' | 'failed';
@@ -11,7 +12,7 @@ export type MessageEditDraft = {
 };
 
 /** Keep the active edit in the timeline, independent of which row draws its editor. */
-export function useMessageEditDraft() {
+export function useMessageEditDraft(room: Room) {
   const [edit, setEdit] = useState<
     Pick<MessageEditDraft, 'document' | 'status'> & { eventId: string }
   >();
@@ -35,5 +36,16 @@ export function useMessageEditDraft() {
       onDone: () => setEdit((current) => (current?.document === document ? undefined : current)),
     };
   }, [edit]);
-  return { editingEventId: edit?.eventId, setEditingEventId, editDraft };
+  const editingEventId = edit?.eventId;
+  useEffect(() => {
+    if (!editingEventId || !editDraft) return undefined;
+    const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (redaction) => {
+      if (!redaction.status && redaction.getAssociatedId() === editingEventId) editDraft.onDone();
+    };
+    room.on(RoomEvent.Redaction, onRedaction);
+    return () => {
+      room.removeListener(RoomEvent.Redaction, onRedaction);
+    };
+  }, [editDraft, editingEventId, room]);
+  return { editingEventId, setEditingEventId, editDraft };
 }

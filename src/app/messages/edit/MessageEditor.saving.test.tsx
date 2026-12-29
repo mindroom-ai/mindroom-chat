@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  EventType,
+  MatrixEvent,
+  PendingEventOrdering,
+  Room,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { useRef } from 'react';
 import { Transforms, type Editor } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -78,13 +86,22 @@ const makeEvent = (body: string, formatted_body?: string, eventId = '$msg') => {
   });
 };
 
-const room = { roomId: '!room:example.org' } as Room;
+const userId = '@me:example.org';
+const room = new Room(
+  '!room:example.org',
+  createClient({ baseUrl: 'https://example.org', userId }),
+  userId,
+  {
+    pendingEventOrdering: PendingEventOrdering.Detached,
+  }
+);
 
 function EditRows({ events, hidden }: { events: MatrixEvent[]; hidden?: boolean }) {
-  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(room);
   const active = events.find((event) => event.getId() === editingEventId);
   return (
     <>
+      {editingEventId && <output>{editingEventId}</output>}
       {events.map((event) => {
         const eventId = event.getId()!;
         return (
@@ -93,7 +110,7 @@ function EditRows({ events, hidden }: { events: MatrixEvent[]; hidden?: boolean 
           </button>
         );
       })}
-      {!hidden && active && editDraft && (
+      {!hidden && active && !active.isRedacted() && editDraft && (
         <MessageEditor key={editingEventId} room={room} mEvent={active} draft={editDraft} />
       )}
     </>
@@ -248,6 +265,50 @@ it('restores the draft on editor remount and retries with unchanged source conte
   await waitFor(() => expect(queryEditable()).toBeNull());
   expect(state.sendMessage).toHaveBeenCalledTimes(2);
   expect(state.sendMessage.mock.calls[1]).toEqual(state.sendMessage.mock.calls[0]);
+});
+
+it('keeps a virtualized edit through a failed deletion, but ends it on a confirmed redaction', async () => {
+  const reply = makeEvent('Before edit', undefined, '$reply');
+  const other = makeEvent('Other reply', undefined, '$other');
+  const unrelated = makeEvent('Unrelated message', undefined, '$unrelated');
+  room.addKnownEvent(reply);
+  room.addKnownEvent(unrelated);
+  const redact = (event: MatrixEvent, id: string) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: room.roomId,
+      type: EventType.RoomRedaction,
+      sender: userId,
+      redacts: event.getId()!,
+      content: {},
+    });
+  const { rerender } = render(<EditRows events={[reply, other]} />);
+  try {
+    openEdit(reply);
+    await typeEdit(' updated');
+    const pending = redact(reply, '~delete');
+    pending.setStatus(EventStatus.SENDING);
+    act(() => room.addPendingEvent(pending, 'delete'));
+    expect(reply.isRedacted()).toBe(true);
+    rerender(<EditRows events={[reply, other]} hidden />);
+    expect(queryEditable()).toBeNull();
+    expect(screen.getByText('$reply', { selector: 'output' })).toBeTruthy();
+    act(() => room.updatePendingEvent(pending, EventStatus.NOT_SENT));
+    act(() => room.updatePendingEvent(pending, EventStatus.CANCELLED));
+    expect(reply.isRedacted()).toBe(false);
+    rerender(<EditRows events={[reply, other]} />);
+    expect(editable().textContent).toBe('Before edit updated');
+
+    act(() => room.tryApplyRedaction(redact(unrelated, '$unrelated-redaction')));
+    expect(editable().textContent).toBe('Before edit updated');
+    act(() => room.tryApplyRedaction(redact(reply, '$confirmed-redaction')));
+    expect(screen.queryByText('$reply', { selector: 'output' })).toBeNull();
+    expect(queryEditable()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit $other' })).toBeTruthy();
+  } finally {
+    room.forgetKnownEvent('$reply');
+    room.forgetKnownEvent('$unrelated');
+  }
 });
 
 const adaLink = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';

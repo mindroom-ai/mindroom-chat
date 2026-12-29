@@ -476,7 +476,7 @@ export const useTimelineMessageFeature = ({
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(room);
   const onEditId = useCallback(
     (eventId: string) => {
       onStartEdit?.();
