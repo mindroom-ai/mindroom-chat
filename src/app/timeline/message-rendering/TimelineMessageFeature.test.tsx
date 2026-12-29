@@ -1913,49 +1913,84 @@ describe('timeline message feature', () => {
     expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
   });
 
-  it('draws repeated scheduled wakes in their own quiet rows while an answer streams', async () => {
-    const { TriggerWakeMarker } = await import('../../messages/TriggerWakeMarker');
+  it('folds each scheduled prompt while a result streams, then reveals the ordinary message', async () => {
     const agent = '@mindroom_helper:example.org';
-    const body = `${agent} Check the weather.\n${'Use the invented data. '.repeat(45)}`;
-    const wake = {
+    const body = 'Check the forecast.';
+    const formattedBody = '<strong>Check the forecast.</strong>';
+    const scheduled = {
       msgtype: 'm.text',
       body,
+      format: 'org.matrix.custom.html',
+      formatted_body: formattedBody,
       'com.mindroom.source_kind': 'scheduled',
-      'io.mindroom.scheduled_task_id': 'task-weather',
-      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+      'io.mindroom.scheduled_task_id': 'task-forecast',
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: '$thread',
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: '$thread' },
+      },
     };
-    const reply = (id: string, content: Record<string, unknown>, ts = 0, sender = agent) =>
-      makeEvent(id, { sender, ts, threadRootId: '$thread', content }) as unknown as MatrixEvent;
-    const wakes = [1, 2].map((n) => reply(`$wake${n}`, wake, 60_000 * n));
+    const message = (id: string, overrides = {}, sender = agent) =>
+      new MatrixEvent({
+        event_id: id,
+        type: 'm.room.message',
+        room_id: '!room:example.org',
+        sender,
+        origin_server_ts: Date.now(),
+        content: { ...scheduled, ...overrides },
+      });
     const events = [
-      reply('$answer', {
-        msgtype: 'm.text',
-        body: 'Live',
-        'io.mindroom.stream_status': 'streaming',
+      message('$prompt-one'),
+      message('$prompt-two'),
+      message('$stream', { body: 'Still running', 'io.mindroom.stream_status': 'streaming' }),
+      message('$result', {
+        body: 'Sunny',
+        'io.mindroom.ai_run': { version: 1, status: 'completed' },
       }),
-      ...wakes,
-      reply('$lookalike', wake, 0, '@mindroom_helper:other.example'),
+      message('$lookalike', {}, '@mindroom_helper:other.example'),
+      message('$reply', {
+        'm.relates_to': { ...scheduled['m.relates_to'], is_falling_back: false },
+      }),
+      message('$thread'),
+      message('$no-task', { 'io.mindroom.scheduled_task_id': ' ' }),
+      message('$sidecar', { msgtype: 'm.file', url: 'mxc://example.org/forecast' }),
+      message('$failed'),
     ];
-    const { renderer, feature, data } = await mountFeature(
-      events.map((event, i) => rowFor(event, i)),
-      '$thread'
+    events.at(-1)!.setStatus(EventStatus.NOT_SENT);
+    const rows = events.map((event, index) => rowFor(event, index));
+    const { renderer } = await mountFeature(rows, '$thread');
+    const toggle = (id: string) =>
+      renderer.root
+        .findByProps({ 'data-collapsed-turn': '', 'data-message-id': id })
+        .findByProps({ 'data-message-disclosure-toggle': '' });
+    const first = toggle('$prompt-one');
+    expect(first.props['aria-label']).toBe('Scheduled task');
+    expect(first.props['aria-expanded']).toBe(false);
+    expect(toggle('$prompt-two').props['aria-expanded']).toBe(false);
+    expect(renderer.root.findAllByProps({ 'data-collapsed-turn': '' })).toHaveLength(2);
+    expect(renderedContent(renderer).map(({ props }) => props.eventId)).toEqual(
+      events.slice(2).map((event) => event.getId())
     );
-    const live = renderer.root.findByProps({ 'data-message-id': '$answer' });
-    expect(live.props.replyTiming?.streaming).toBe(true);
+
+    act(() => {
+      first.props.onClick();
+    });
+    expect(first.props['aria-expanded']).toBe(true);
+    expect(toggle('$prompt-two').props['aria-expanded']).toBe(false);
     expect(
-      renderer.root.findAllByType(TriggerWakeMarker).map((marker) => marker.props)
-    ).toMatchObject(
-      [1, 2].map((n) => ({
-        wake: { sourceKind: 'scheduled', prompt: body, rawBody: body },
-        ts: 60_000 * n,
-      }))
-    );
-    for (const event of wakes) {
-      expect(feature().joinsQuietMarkerRun(event, data as never, {} as EventTimelineSet)).toBe(
-        false
-      );
-    }
-    expect(renderedContent(renderer)).toHaveLength(2);
+      renderedContent(renderer)
+        .find(({ props }) => props.eventId === '$prompt-one')
+        ?.props.getContent()
+    ).toMatchObject({ body, formatted_body: formattedBody });
+    act(() => {
+      first.props.onClick();
+    });
+    expect(toggle('$prompt-one').props['aria-expanded']).toBe(false);
+
+    const roomView = await mountFeature([rows[0]!]);
+    expect(renderedContent(roomView.renderer)).toHaveLength(1);
+    expect(roomView.renderer.root.findAllByProps({ 'data-collapsed-turn': '' })).toHaveLength(0);
   });
 
   it('keeps a trigger health notice in a full message row rather than a quiet marker', async () => {

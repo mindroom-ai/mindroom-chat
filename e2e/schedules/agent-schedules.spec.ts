@@ -48,10 +48,27 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
       String(event.content.body ?? '').includes('[Automated Task]'),
     { timeout: 120_000, description: 'the automated task' }
   );
-  await expect(page.locator(`[data-message-id="${fired.event_id}"]`)).toContainText(
-    stack.model === 'stub' ? 'remind me to stretch' : /stretch/i,
-    { timeout: 30_000 }
-  );
+  const row = page.locator(`[data-message-id="${fired.event_id}"]`);
+  const disclosure = page.getByRole('button', { name: 'Scheduled task', exact: true });
+  const prompt = stack.model === 'stub' ? 'remind me to stretch' : /stretch/i;
+  await expect(row.getByRole('button', { name: 'Scheduled task', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.getByText(prompt)).toBeHidden();
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await expect(row.getByText(prompt)).toBeVisible();
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(row.getByText(prompt)).toBeHidden();
+
+  // Find matches the scheduled message even when closed and reveals the row again.
+  await page.keyboard.press('ControlOrMeta+f');
+  const find = page.getByRole('search', { name: 'Find in conversation' });
+  await find.getByRole('searchbox').fill('follow-up expected when complete');
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await expect(row.getByText(prompt)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Scheduled tasks (0)' })).toBeVisible({
     timeout: 60_000,
   });

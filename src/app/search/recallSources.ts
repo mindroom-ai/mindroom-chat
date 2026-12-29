@@ -188,13 +188,8 @@ const visibleProse = (content: Record<string, unknown>, mode: ProseMode, fromAge
   const html = getFormattedMessageBody(display);
   return clean(html ? visibleHtml(parseHtml(html), fromAgent) : body);
 };
-// A scheduled wake folds to a quiet row in its thread, but its prompt is still prose to recall.
-const isQuietNotice = (content: Record<string, unknown>, ts: number) => {
-  const kind = readAgentNotice(content, ts)?.kind;
-  return kind !== undefined && kind !== 'scheduled-wake';
-};
 const eligibleText = (content: Record<string, unknown>, ts: number) =>
-  !isThreadSummaryContent(content) && !isAiRunStreaming(content) && !isQuietNotice(content, ts);
+  !isThreadSummaryContent(content) && !isAiRunStreaming(content) && !readAgentNotice(content, ts);
 const textType = (content: Record<string, unknown>) =>
   typeof content.msgtype === 'string' && TEXT_MSGTYPES.has(content.msgtype);
 const mediaCaption = (content: Record<string, unknown>) =>
@@ -267,7 +262,7 @@ export function projectRecallMessage(
   if (
     originalMode === 'omit' ||
     isThreadSummaryContent(original) ||
-    isQuietNotice(original, event.getTs())
+    readAgentNotice(original, event.getTs())
   )
     return undefined;
   const resolved = resolveRecallEdits(room, event, edits, mx);

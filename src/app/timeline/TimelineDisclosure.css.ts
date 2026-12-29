@@ -86,7 +86,11 @@ export const Working = style({
   verticalAlign: 'top',
   fontWeight: config.fontWeight.W600,
 });
-export const LiveMeta = style({
+export const ScheduledIcon = style({
+  marginInlineEnd: config.space.S200,
+  verticalAlign: 'text-bottom',
+});
+export const DisclosureMeta = style({
   flexShrink: 0,
   whiteSpace: 'pre',
   color: color.SurfaceVariant.OnContainer,

@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { Text, color, config, toRem } from 'folds';
 import {
   EventStatus,
+  RelationType,
   RoomStateEvent,
   type EventTimelineSet,
   type MatrixClient,
@@ -70,8 +71,9 @@ import {
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
-import { getAiRunInfo, readReplyPhase } from '../../matrix/protocol/aiRun';
+import { getAiRunInfo, readReplyPhase, readStreamStatus } from '../../matrix/protocol/aiRun';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
+import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
 import { useMessageEditDraft } from '../../messages/edit/useMessageEditDraft';
@@ -1176,29 +1178,51 @@ export const useTimelineMessageFeature = ({
         </React.Fragment>
       );
       const hint = 'io.mindroom.start_collapsed';
-      const disclose = content[hint] === true && readReplyPhase(content) === 'live';
-      // The writer removes the hint on settlement; keep the original parent's message mounted.
+      const liveDisclosure = content[hint] === true && readReplyPhase(content) === 'live';
       if (
         !options &&
         !historicalActivity &&
         contentProps.eventType === 'm.room.message' &&
-        isAgentReply &&
-        (disclose || event.getOriginalContent()[hint] === true)
+        isAgentReply
       ) {
-        return (
-          <CollapsedTurn
-            key={`${eventRoom.roomId}:${eventId}`}
-            roomId={eventRoom.roomId}
-            eventId={eventId}
-            rowIndex={row.index}
-            displayName={contentProps.displayName}
-            timing={replyTiming}
-            toolCount={disclose ? getAiRunInfo(content)?.toolCount : undefined}
-            disclose={disclose}
-          >
-            {message}
-          </CollapsedTurn>
-        );
+        // Use the event's thread relation: edits may omit it and encrypted events keep it on the wire.
+        const taskId = content['io.mindroom.scheduled_task_id'];
+        const relation =
+          threadId && content[SOURCE_KIND_KEY] === 'scheduled' ? event.getRelation() : undefined;
+        const scheduled =
+          rowThreadId !== undefined &&
+          eventId !== rowThreadId &&
+          msgType === 'm.text' &&
+          relation?.rel_type === RelationType.Thread &&
+          relation.event_id === rowThreadId &&
+          typeof taskId === 'string' &&
+          taskId.trim() !== '' &&
+          typeof content.body === 'string' &&
+          content.body.trim() !== '' &&
+          !failedSend &&
+          !pendingSend &&
+          !getLongTextMxcUri(content) &&
+          !genuineReplyEventId(event) &&
+          !readStreamStatus(content) &&
+          !getAiRunInfo(content);
+        // The writer removes the live hint on settlement; keep the original message mounted.
+        if (scheduled || liveDisclosure || event.getOriginalContent()[hint] === true) {
+          return (
+            <CollapsedTurn
+              key={`${eventRoom.roomId}:${eventId}`}
+              roomId={eventRoom.roomId}
+              eventId={eventId}
+              rowIndex={row.index}
+              displayName={contentProps.displayName}
+              timing={replyTiming}
+              toolCount={liveDisclosure ? getAiRunInfo(content)?.toolCount : undefined}
+              scheduled={scheduled ? { ts: contentProps.ts, hour24Clock } : undefined}
+              disclose={scheduled || liveDisclosure}
+            >
+              {message}
+            </CollapsedTurn>
+          );
+        }
       }
       return message();
     },

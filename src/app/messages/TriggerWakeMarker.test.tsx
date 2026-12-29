@@ -47,10 +47,7 @@ vi.mock('./TriggerWakeMarker.css', () => ({
   Payload: 'Payload',
 }));
 vi.mock('./Time.css', () => ({}));
-vi.mock('@tabler/icons-react', () => ({
-  IconBolt: () => <svg />,
-  IconClock: () => <svg data-testid="clock" />,
-}));
+vi.mock('@tabler/icons-react', () => ({ IconBolt: () => <svg /> }));
 vi.mock('../preferences/useHour24Clock', () => ({ useHour24Clock: () => [true, () => {}] }));
 vi.mock('../preferences/useSettingValue', () => ({ useSettingValue: () => 'D MMM YYYY' }));
 
@@ -75,35 +72,6 @@ afterEach(() => {
 });
 
 describe('TriggerWakeMarker', () => {
-  it('opens one scheduled row among others to its time, whole prompt and copy', async () => {
-    copyMocks.copyToClipboard.mockResolvedValue(true);
-    translated.templates['staleThreads.reasons.scheduled'] = ar.staleThreads.reasons.scheduled;
-    const rawBody = '  @mindroom_helper:example.org Check the weather.\n<script>unsafe</script>\n';
-    const wake: TriggerWakeInfo = { sourceKind: 'scheduled', prompt: rawBody, rawBody };
-    const { container } = render(
-      <>
-        <TriggerWakeMarker wake={wake} ts={TS} />
-        <TriggerWakeMarker wake={wake} ts={TS + 60_000} />
-      </>
-    );
-    const [first, second] = screen.getAllByRole('button', {
-      name: ar.staleThreads.reasons.scheduled,
-      expanded: false,
-    });
-    expect(screen.getAllByTestId('clock')).toHaveLength(2);
-    expect(container.textContent).not.toContain('Check the weather');
-    fireEvent.click(second!);
-    expect(first?.getAttribute('aria-expanded')).toBe('false');
-    expect(container.querySelector('time')?.getAttribute('datetime')).toBe(
-      new Date(TS + 60_000).toISOString()
-    );
-    expect(container.textContent).toContain(rawBody);
-    expect(container.querySelector('script')).toBeNull();
-    const copy = screen.getByRole('button', { name: 'Copy Text' });
-    fireEvent.click(copy);
-    await waitFor(() => expect(copyMocks.copyToClipboard).toHaveBeenCalledWith(rawBody, copy));
-  });
-
   it('renders a collapsed reactive wake pill and expands details in place', () => {
     const { container } = render(<TriggerWakeMarker wake={reactiveWake()} ts={TS} />);
     expect(container.querySelector('[data-trigger-wake="reactive"]')).not.toBeNull();

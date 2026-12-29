@@ -20,12 +20,18 @@ export function TimelineDisclosure({
   controlsId?: string;
   open?: boolean;
   onToggle?: () => void;
-  kind?: 'turn' | 'membership' | 'silent' | 'live';
+  kind?: 'turn' | 'membership' | 'silent' | 'live' | 'scheduled';
 }) {
   const capsule = (
     <span className={css.Capsule}>
       <span className={css.LabelGroup}>
-        <span className={kind === 'silent' || kind === 'live' ? css.TruncatedLabel : css.Label}>
+        <span
+          className={
+            kind === 'silent' || kind === 'live' || kind === 'scheduled'
+              ? css.TruncatedLabel
+              : css.Label
+          }
+        >
           {label}
         </span>
         {suffix}

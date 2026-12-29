@@ -1,8 +1,9 @@
 import { Activity, useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { IconClock } from '@tabler/icons-react';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
-import { formatWorkDuration } from '../../lib/time';
+import { formatWorkDuration, timeHourMinute } from '../../lib/time';
 import { ShimmerText } from '../../messages/agent-run/ShimmerText';
 import { useFindReveal } from '../../messages/findReveal';
 import { STREAM_IDLE_LIMIT_MS, type ReplyTiming } from '../../messages/replyTiming';
@@ -10,7 +11,7 @@ import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualEx
 import { TimelineDisclosure } from '../TimelineDisclosure';
 import * as css from '../TimelineDisclosure.css';
 
-/** Mount the ordinary reply on first reveal, then preserve it through hiding and settlement. */
+/** Mount the ordinary message on first reveal, then preserve it through hiding and settlement. */
 export function CollapsedTurn({
   roomId,
   eventId,
@@ -18,6 +19,7 @@ export function CollapsedTurn({
   displayName,
   timing,
   toolCount,
+  scheduled,
   disclose,
   children,
 }: {
@@ -27,6 +29,7 @@ export function CollapsedTurn({
   displayName: string;
   timing?: ReplyTiming;
   toolCount?: number;
+  scheduled?: { ts: number; hour24Clock: boolean };
   disclose: boolean;
   children: (hidden: boolean) => ReactNode;
 }) {
@@ -51,15 +54,18 @@ export function CollapsedTurn({
   const descriptionId = `${panelId}-meta`;
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
-  const working = t('thread.workflow.working');
+  const label = scheduled ? t('staleThreads.reasons.scheduled') : t('thread.workflow.working');
   const ticking =
+    !scheduled &&
     hidden &&
     timing?.streaming === true &&
     Date.now() - (timing.revisionTs ?? timing.startTs) <= STREAM_IDLE_LIMIT_MS;
   const now = useLiveClock(ticking);
   const elapsed = ticking ? formatWorkDuration(now - timing.startTs, locale) : undefined;
   const tools = toolCount ? t('activity.toolCount', { count: toolCount }) : undefined;
-  const meta = [elapsed, tools].filter(Boolean).join(' · ');
+  const meta = scheduled
+    ? timeHourMinute(scheduled.ts, scheduled.hour24Clock, locale)
+    : [elapsed, tools].filter(Boolean).join(' · ');
   const shellStyle = disclose ? undefined : ({ display: 'contents' } as const);
 
   return (
@@ -71,24 +77,31 @@ export function CollapsedTurn({
     >
       {disclose && (
         <TimelineDisclosure
-          kind="live"
+          kind={scheduled ? 'scheduled' : 'live'}
           open={open}
           onToggle={() => setOpen((expanded) => !expanded)}
           controlsId={panelId}
           descriptionId={meta ? descriptionId : undefined}
-          accessibleLabel={`${working} · ${displayName}`}
+          accessibleLabel={scheduled ? label : `${label} · ${displayName}`}
           label={
-            <>
-              <span className={css.Working}>
-                <ShimmerText>{working}</ShimmerText>
-              </span>
-              {' · '}
-              <bdi>{displayName}</bdi>
-            </>
+            scheduled ? (
+              <>
+                <IconClock size={14} className={css.ScheduledIcon} aria-hidden />
+                {label}
+              </>
+            ) : (
+              <>
+                <span className={css.Working}>
+                  <ShimmerText>{label}</ShimmerText>
+                </span>
+                {' · '}
+                <bdi>{displayName}</bdi>
+              </>
+            )
           }
           suffix={
             meta && (
-              <span className={css.LiveMeta}>
+              <span className={css.DisclosureMeta}>
                 {' · '}
                 <span id={descriptionId}>{meta}</span>
               </span>

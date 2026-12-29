@@ -906,6 +906,7 @@ vi.mock('../../lib/time', () => ({
   inSameDay: inSameDayMock,
   minuteDifference: () => 0,
   timeDayMonthYear: timeDayMonthYearMock,
+  timeHourMinute: () => '10:00 AM',
   today: () => false,
   yesterday: () => false,
 }));

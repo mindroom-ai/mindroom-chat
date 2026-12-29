@@ -18,7 +18,7 @@ export const TRIGGER_WAKE_METADATA_KEYS: readonly string[] = [
   EXTERNAL_TRIGGER_EVENT_ID_KEY,
 ];
 
-export type TriggerWakeSourceKind = 'reactive' | 'external' | 'scheduled';
+export type TriggerWakeSourceKind = 'reactive' | 'external';
 
 export type TriggerWakeInfo = {
   sourceKind: TriggerWakeSourceKind;
