@@ -95,9 +95,31 @@ describe('timeline row sizing', () => {
           activeRangeRef: { current: { start: 1, end: 2 } },
           hiddenIds: hidden ? new Set(['$earlier']) : undefined,
         }).estimateSize(0);
-      expect(estimate(true)).toBe(estimate(false) + 26 + (compactLayout ? 0 : 34));
+      expect(estimate(true)).toBe(estimate(false) + 26);
     }
   );
+
+  it('skips a hidden row for authors without grouping past the room slice', () => {
+    const hidden = new MatrixEvent({
+      ...message('Hidden', '$hidden').event,
+      sender: '@bob:example.org',
+    });
+    const rows = [message('Earlier', '$earlier'), hidden, message('Visible', '$visible')];
+    const estimate = (start: number) =>
+      roomTimelineRowSizing({
+        compactLayout: false,
+        chronologicalRoom: true,
+        hasRoomLeadingTile: true,
+        roomRowsRef: { current: rows },
+        roomWindowRows: rows.slice(start),
+        activeRangeRef: { current: { start, end: rows.length } },
+        hiddenIds: new Set(['$hidden']),
+      }).estimateSize(rows.length - start);
+
+    // In both slices the prior visible row seeds the date. Only the wider slice groups with it.
+    expect(estimate(0)).toBe(26.5);
+    expect(estimate(1)).toBe(60.5);
+  });
 
   it.each(['room', 'thread'])('honors the live manual fold override in the %s list', (list) => {
     const rows = [message('line\n'.repeat(11) + 'last line')];

@@ -63,7 +63,6 @@ import {
   rowOwnsDate,
   rowOwnsUnread,
   startsTimelineDay,
-  timelineAuthorRow,
   timelineRow,
   type ThreadAuthorContinuation,
 } from './timelineRowFold';
@@ -267,10 +266,9 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
     const rows = o.roomRowsRef.current;
     const rowIndex = index === undefined ? undefined : index - leadingOffset;
-    const position =
-      rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
-    const event = position === undefined ? undefined : rows[position];
-    if (!event || position === undefined) {
+    const windowStart = o.activeRangeRef?.current.start ?? 0;
+    const event = rowIndex === undefined ? undefined : rows[windowStart + rowIndex];
+    if (!event || rowIndex === undefined) {
       return o.compactLayout
         ? ROOM_ROW_ESTIMATE_PX.compact
         : ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
@@ -280,7 +278,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const dayPx = () =>
       estimateDayDivider(
         event,
-        previousTimelineRow(getEvent, position, getRow, rowOwnsDate)?.event,
+        previousTimelineRow(getEvent, windowStart + rowIndex, getRow, rowOwnsDate)?.event,
         o.chronologicalRoom
       );
     if (membership?.open === false) {
@@ -301,11 +299,18 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       (o.chronologicalRoom && rowOwnsDate(row) ? dayPx() : 0);
     const historicalActivityBody = historicalActivityText(o.readHistoricalActivity?.(event));
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
-    const prior = previousTimelineRow(getEvent, position, getRow, (row) => !row.skipsContext);
+    // Only date context may reach back before the room's active slice.
+    const prior = previousTimelineRow(
+      (i) => rows[windowStart + i],
+      rowIndex,
+      getRow,
+      (row) => !row.skipsContext
+    );
     const above = prior?.event;
     const collapse = continuesTimelineAuthor(
-      prior && timelineAuthorRow(prior.index, prior.event, prior.row.hasMessage, authorOptions),
-      timelineAuthorRow(position, event, hasMessage, authorOptions),
+      prior?.row.hasMessage ? above : undefined,
+      event,
+      rowIndex,
       authorOptions
     );
     const threadBadge =
@@ -381,8 +386,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       !unread &&
       !dayPx &&
       continuesTimelineAuthor(
-        prior && timelineAuthorRow(prior.index, prior.event, prior.row.hasMessage, authorOptions),
-        timelineAuthorRow(eventIndex, event, hasMessage, authorOptions),
+        prior?.row.hasMessage ? prior.event : undefined,
+        event,
+        eventIndex,
         authorOptions
       );
     return (
@@ -392,7 +398,6 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         ...estimateOpts,
         ...contentOpts,
         collapse,
-        replyAboveId: prior?.row.fold?.replyAnchorId,
       })
     );
   };

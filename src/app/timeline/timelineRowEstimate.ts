@@ -129,11 +129,12 @@ export const resolveTimelineLayoutMetrics = (
   const coarse =
     typeof window === 'undefined' ? undefined : window.matchMedia?.(coarseDisclosureQuery)?.matches;
   const width = scrollWidth || (phone ? 390 : 960);
+  const rootFontPx = options?.rootFontPx ?? 16;
   // Tiles span the scroll content, but the disclosure queries inside its two padded rails.
-  const narrow =
-    width - 2 * disclosure.railPaddingRem * (options?.rootFontPx ?? 16) <= disclosure.narrow;
+  const narrow = width - 2 * disclosure.railPaddingRem * rootFontPx <= disclosure.narrow;
+  const controlMinPx = (coarse ?? phone) || narrow ? disclosure.touch : disclosure.fine;
   return {
-    disclosureMinPx: (coarse ?? phone) || narrow ? disclosure.touch : disclosure.fine,
+    disclosureMinPx: Math.max(controlMinPx, disclosure.capsuleMinRem * rootFontPx),
     coarsePointer: phone || !!coarse,
     wrapChars: columnWrapCharsForWidth(width, options),
   };
@@ -354,7 +355,6 @@ export type MessageRowEstimateOptions = {
   chronologicalRoom?: boolean;
   collapse?: boolean;
   dayDivider?: boolean;
-  replyAboveId?: string;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
@@ -749,7 +749,7 @@ export const estimateThreadRowHeight = (
     const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
     bodyPx = memberPx(caption) + filePx;
   }
-  if (replyId && replyId !== (opts.replyAboveId ?? above?.getId())) bodyPx += ROW.reply;
+  if (replyId && replyId !== above?.getId()) bodyPx += ROW.reply;
   // Chronological rooms price dividers separately: a day can also start with a notice or fold.
   const dayPx =
     (opts.dayDivider ?? (!opts.chronologicalRoom && startsTimelineDay(event, above)))

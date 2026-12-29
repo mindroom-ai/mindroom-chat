@@ -1,7 +1,13 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
-export const disclosure = { fine: 34, touch: 44, narrow: 520, railPaddingRem: 1 } as const;
+export const disclosure = {
+  fine: 34,
+  touch: 44,
+  narrow: 520,
+  capsuleMinRem: 1.75,
+  railPaddingRem: 1, // Folds config.space.S400.
+} as const;
 export const coarseDisclosureQuery = '(pointer: coarse)';
 
 const accentLine = createVar();
@@ -13,7 +19,7 @@ export const Divider = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(6px, 1fr) minmax(0, auto) minmax(6px, 1fr)',
   alignItems: 'center',
-  paddingInline: `${disclosure.railPaddingRem}rem`,
+  paddingInline: config.space.S400,
   containerType: 'inline-size',
   color: `color-mix(in srgb, ${color.Surface.OnContainer} 86%, transparent)`,
   selectors: {
@@ -59,7 +65,7 @@ export const Capsule = style({
   justifyContent: 'center',
   gap: config.space.S200,
   minInlineSize: 0,
-  minBlockSize: toRem(28),
+  minBlockSize: `${disclosure.capsuleMinRem}rem`,
   paddingBlock: toRem(4),
   paddingInline: toRem(14),
   border: `1px solid ${fallbackVar(accentLine, outline(92))}`,

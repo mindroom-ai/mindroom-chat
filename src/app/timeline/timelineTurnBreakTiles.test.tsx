@@ -222,28 +222,35 @@ describe('the estimates of a folded turn', () => {
   };
 
   it.each([
-    { width: 900, phone: false, disclosure: 34 },
-    { width: 552, phone: false, disclosure: 44 }, // The query measures inside the padded rails.
-    { width: 553, phone: false, disclosure: 34 },
-    { width: 900, phone: true, disclosure: 44 },
+    { width: 900, phone: false, rootFontPx: 16, disclosure: 34 },
+    { width: 552, phone: false, rootFontPx: 16, disclosure: 44 }, // Inside the padded rails.
+    { width: 553, phone: false, rootFontPx: 16, disclosure: 34 },
+    { width: 900, phone: true, rootFontPx: 16, disclosure: 44 },
+    { width: 900, phone: false, rootFontPx: 24, disclosure: 42 }, // 150% page zoom.
+    { width: 568, phone: false, rootFontPx: 24, disclosure: 44 },
   ])(
-    'prices the disclosure and inline history independently at $width px (phone=$phone)',
-    ({ width, phone, disclosure }) => {
-      const closed = threadTimelineRowSizing({
-        ...resolveTimelineLayoutMetrics(width, phone),
+    'prices the disclosure and inline history at $width px (phone=$phone, root=$rootFontPx px)',
+    ({ width, phone, rootFontPx, disclosure }) => {
+      const baseline = {
+        ...resolveTimelineLayoutMetrics(width, phone, { rootFontPx }),
         compactLayout: false,
         threadEvents: events,
-        turnFolds: viewThreadTurnFolds([fold], () => false),
-      }).estimateSize;
+      };
+      const closedTurn = viewThreadTurnFolds([fold], () => false);
+      const closed = threadTimelineRowSizing({ ...baseline, turnFolds: closedTurn }).estimateSize;
       const withControl = threadTimelineRowSizing({
-        ...resolveTimelineLayoutMetrics(width, phone),
-        compactLayout: false,
-        threadEvents: events,
+        ...baseline,
         threadLoadOlderAt: 1,
-        turnFolds: viewThreadTurnFolds([fold], () => false),
+        turnFolds: closedTurn,
+      }).estimateSize;
+      const withoutFold = threadTimelineRowSizing(baseline).estimateSize;
+      const open = threadTimelineRowSizing({
+        ...baseline,
+        turnFolds: viewThreadTurnFolds([fold], () => true),
       }).estimateSize;
       expect.soft(closed(1)).toBe(disclosure);
-      expect(withControl(1)).toBe(disclosure + 40);
+      expect.soft(withControl(1)).toBe(disclosure + 40);
+      expect(open(1) - withoutFold(1)).toBe(disclosure);
     }
   );
 
@@ -279,6 +286,32 @@ describe('the estimates of a folded turn', () => {
       expect(closed(1)).toBe(34);
     }
   );
+
+  it('includes a quote for a human reply to the last member of a closed scheduled run', () => {
+    const [root, first, last] = events;
+    const scheduled = { firstTs: first!.getTs(), lastTs: last!.getTs() };
+    const human = new MatrixEvent({ ...event('$a3', 3).event, sender: root!.getSender()! });
+    const reply = new MatrixEvent({
+      ...human.event,
+      content: {
+        ...human.getContent(),
+        'm.relates_to': {
+          rel_type: 'm.thread',
+          event_id: ROOT,
+          is_falling_back: false,
+          'm.in_reply_to': { event_id: '$a2' },
+        },
+      },
+    });
+    const size = (after: MatrixEvent) =>
+      threadTimelineRowSizing({
+        compactLayout: false,
+        threadEvents: [root!, first!, last!, after],
+        turnFolds: viewThreadTurnFolds([{ ...fold, scheduled }], () => false),
+      }).estimateSize(3);
+
+    expect(size(reply) - size(human)).toBe(24);
+  });
 
   it('price the break alone while folded and above its row once open', () => {
     const [root, first, second, answer] = events;
