@@ -3,7 +3,13 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
-import { MatrixEvent, SearchOrderBy, type ISearchResponse } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  Room,
+  SearchOrderBy,
+  type ISearchResponse,
+} from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +18,7 @@ import {
   storeThreadSummaryInState,
 } from '../event-store/threads/threadSummaryState';
 import {
+  buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
   getCrossRoomThreadIndexKey,
@@ -144,7 +151,10 @@ const makeEntry = (rootId: string, title?: string, rootPreviewText = '', eventTs
     summaryText: title ?? rootPreviewText,
     rootPreviewText,
     threadRecord: {
-      presentation: { summaryInfo: title ? { summaryText: title, eventTs } : undefined },
+      presentation: {
+        rootPreviewText,
+        summaryInfo: title ? { summaryText: title, eventTs } : undefined,
+      },
     },
   }) as unknown as CrossRoomThreadIndexEntry;
 const setIndex = (entries: CrossRoomThreadIndexEntry[], rev?: [string, string][]) =>
@@ -645,6 +655,68 @@ describe('useCommandPaletteMessages', () => {
       { authorize: expect.any(Function) }
     );
   });
+
+  it.each([
+    [undefined, ''],
+    [{ msgtype: 'm.text', body: 'Plan the harbor exhibit.' }, 'Plan the harbor exhibit.'],
+    [{ msgtype: 'm.file', body: 'notes.txt', url: 'mxc://example.org/file' }, 'notes.txt'],
+  ] as const)(
+    'uses only the unloaded root preview after a title is withdrawn: %j',
+    async (content, preview) => {
+      const title = 'Invoices plan';
+      const edited = hitOf('$notice', title, titleContent(title), {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$ordinary-edit',
+            sender: '@alice:example.org',
+            origin_server_ts: 1_700_000_000_001,
+            content: { 'm.new_content': { msgtype: 'm.text', body: 'Invoices are ready' } },
+          },
+        },
+      });
+      const indexRoom = new Room(
+        ROOM,
+        createClient({ baseUrl: 'https://example.org' }),
+        '@me:example.org'
+      );
+      const entry = buildCrossRoomThreadIndexEntry({
+        room: indexRoom,
+        threadRootId: '$root',
+        threadRootEvent: content
+          ? new MatrixEvent(hitOf('$root', content.body, content).result)
+          : null,
+        summaryInfo: {
+          eventId: '$notice',
+          eventTs: edited.result.origin_server_ts,
+          summaryText: title,
+        },
+        evidence: {},
+      });
+      expect(entry?.threadRecord.presentation.summaryInfo?.summaryText).toBe(title);
+      expect(entry?.threadRecord.presentation.rootPreviewText).toBe(content ? preview : undefined);
+      // The SDK status preview may fall back to the summary; the search breadcrumb must not.
+      expect(entry?.rootPreviewText).toBe(content ? preview : title);
+      setIndex([entry!]);
+      expect(client.getRoom(ROOM).findEventById('$root')).toBeUndefined();
+      const reply = hitOf('$reply', 'Invoices were sent', { 'm.relates_to': threadRelation() });
+      const { result } = await searchHits(responseOf(edited, reply), undefined, 'invoices');
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(result.current.titles?.size).toBe(0);
+      expect(
+        result.current.items.map(({ id, snippet, threadName }) => [id, snippet, threadName])
+      ).toEqual([
+        [recallTargetKey('message', ROOM, '$notice'), 'Invoices are ready', preview],
+        [recallTargetKey('message', ROOM, '$reply'), 'Invoices were sent', preview],
+      ]);
+      result.current.items[0]?.onSelect();
+      result.current.items[1]?.onSelect();
+      expect(openResult.mock.calls.map(([, target]) => target)).toEqual([
+        { mainEventId: '$notice', threadRootId: '$root' },
+        { mainEventId: '$reply', threadRootId: '$root' },
+      ]);
+      expect(client.fetchRoomEvent).not.toHaveBeenCalled();
+    }
+  );
 
   it('resolves titles from threadSummaryState and drops them cleanly on redaction', async () => {
     setIndex([makeEntry('$rS', undefined, 'Plain root fallback')]);

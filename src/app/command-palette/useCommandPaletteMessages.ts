@@ -291,7 +291,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
             ? breadcrumbTitle?.summaryText ||
               (rootId === id
                 ? ''
-                : getRootPreview(room, rootId, entryFor(roomId, rootId)?.rootPreviewText))
+                : getRootPreview(
+                    room,
+                    rootId,
+                    entryFor(roomId, rootId)?.threadRecord.presentation.rootPreviewText
+                  ))
             : undefined,
         ...(rootId &&
           !isTitle && {
