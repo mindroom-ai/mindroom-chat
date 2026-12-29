@@ -714,6 +714,34 @@ class CommandLineTests(unittest.TestCase):
         self.assertFalse(state.exists())
         self.assertTrue(foreign.is_dir())
 
+    def test_down_polls_a_real_pid_and_keeps_state_if_its_identity_stays_unknown(self) -> None:
+        self.slot_dir.mkdir()
+        state = self.slot_dir / "state.json"
+        marker = str(self.slot_dir)
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", marker],
+                              start_new_session=True) as process:
+            try:
+                state.write_text(json.dumps({"pids": {"backend": process.pid}}))
+                inspect = stack.process_matches
+                deadline = time.monotonic() + 5
+                while inspect(process.pid, marker) is not True and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertIs(inspect(process.pid, marker), True)
+                clock = iter((0, 1, 22))
+                with (
+                    mock.patch.object(stack, "process_matches", side_effect=[True, None, None, None]),
+                    mock.patch.object(stack.os, "killpg") as send,
+                    mock.patch.object(stack.time, "monotonic", side_effect=clock),
+                    mock.patch.object(stack.time, "sleep") as wait,
+                ):
+                    self.assertEqual(self.main("7", "down"), 1, self.stderr.getvalue())
+                    send.assert_called_once_with(process.pid, signal.SIGTERM)
+                    wait.assert_called_once()
+                self.assertTrue(state.exists())
+                self.assertIsNone(process.poll())
+            finally:
+                process.terminate()
+
     def mode(self, path: Path) -> int:
         return path.stat().st_mode & 0o777
 

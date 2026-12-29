@@ -134,7 +134,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from matrix_http import http_json, register
 
 HERE = Path(__file__).resolve().parent
-REPOSITORY = HERE.parents[1]
+REPOSITORY = Path(os.environ.get("E2E_AGENT_STACK_CHECKOUT") or HERE.parents[1])
 # The first of these that exists is the default MindRoom checkout.
 CHECKOUT_CANDIDATES = ("~/repos/dev/mindroom", "~/Work/dev/mindroom")
 SERVER_NAME = "matrix.localhost"
@@ -552,26 +552,29 @@ def alive(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | Non
     return process_matches(pid, *markers, process=process) is True
 
 
-def stop_process(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> None:
+def stop_process(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None,
+                 group: bool = True) -> None:
     """Stop a process group this script started; a PID that now names another program is left alone."""
     pid = process.pid if process is not None else pid
     if pid is None:
         return
-    owned = process_matches(pid, *markers, process=process)
-    if owned is None:
-        raise StackError(f"cannot identify recorded PID {pid}; leaving slot state in place")
-    if not owned:
-        return
+    send = os.killpg if group else os.kill
     for sig, seconds in ((signal.SIGTERM, 20), (signal.SIGKILL, 2)):
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(pid, sig)
-        deadline = time.monotonic() + seconds
-        while (owned := process_matches(pid, *markers, process=process)) is True and time.monotonic() < deadline:
-            time.sleep(0.2)
+        owned = process_matches(pid, *markers, process=process)
         if owned is False:
             return
         if owned is None:
-            break
+            break  # No signal on an ambiguous identity, including after a deadline.
+        with contextlib.suppress(ProcessLookupError):
+            send(pid, sig)
+        deadline = time.monotonic() + seconds
+        while True:
+            if process_matches(pid, *markers, process=process) is False:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
     raise StackError(f"PID {pid} did not confirm exit; leaving slot state in place")
 
 
@@ -1168,21 +1171,25 @@ def remove_workers(slot: int) -> None:
         ["docker", "ps", "--all", "--quiet", "--filter", f"label={SLOT_LABEL}={slot}"], capture_output=True, text=True
     )
     ids = found.stdout.split()
-    removed = subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True) if ids else found
+    removed = (subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True)
+               if found.returncode == 0 and ids else found)
     if removed.returncode != 0:
         raise StackError(f"removing the worker containers of slot {slot} failed: {removed.stderr.strip()[-3000:]}")
 
 
 def stop(slot_dir: Path) -> None:
     state = read_state(slot_dir)
-    if state is None and (slot_dir / "state.json").exists():
+    if state is None and slot_dir.exists() and any(slot_dir.iterdir()):
         raise StackError(f"cannot read {slot_dir}/state.json; leaving slot state in place")
     if state:
         markers = slot_markers(slot_dir, state)
         for name in ("backend", "stub", "runner"):
             stop_process((state.get("pids") or {}).get(name), *markers)
     if state and state.get("computers"):
-        remove_workers(state["slot"])
+        slot = int(slot_dir.name.removeprefix("slot-"))
+        if state.get("slot") != slot:
+            raise StackError(f"cannot verify worker ownership for {slot_dir}")
+        remove_workers(slot)
     save_usage(slot_dir)
     with contextlib.suppress(FileNotFoundError):
         shutil.rmtree(slot_dir)
@@ -1633,7 +1640,7 @@ def start(
         processes["stub"] = start_process(
             [
                 str(venv_bin / "python"),
-                str(HERE / "stub_model.py"),
+                str(REPOSITORY / "scripts/agent-stack/stub_model.py"),
                 "--port",
                 str(port["stub"]),
                 "--log",

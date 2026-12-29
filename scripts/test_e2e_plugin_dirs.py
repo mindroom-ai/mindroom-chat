@@ -1,4 +1,4 @@
-"""Exercise E2E plugin snapshots in throwaway repositories without Docker."""
+"""Tests of E2E plugin directories and locking with throwaway repos and stand-ins for Docker, curl and the build."""
 
 from __future__ import annotations
 

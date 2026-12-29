@@ -131,6 +131,17 @@ const skippedBecause = (type, description) => ({
   results: [result('skipped', 0)],
 });
 
+test('a passing report still records a failed slot runner', () => {
+  const report = write('passed.json', {
+    suites: [{ specs: [spec('live/pass.spec.ts', [{ status: 'expected', results: [] }])] }],
+  });
+  const log = write('cleanup.log', 'e2e-slot 3: teardown failed, slot is still reserved\n');
+  const manifest = write('cleanup.tsv', ['e2e/live/pass.spec.ts', report, log, 'preview', '1'].join('\t'));
+  const { rows } = run(['--manifest', manifest]);
+  assert.deepEqual(rows[0].slice(1, 3), ['1', '1']);
+  assert.match(rows[0][4], /exit code 1.*still reserved/);
+});
+
 test('skips for a missing service get their own column, other skips stay in skipped', () => {
   const report = write('skips.json', {
     suites: [

@@ -18,8 +18,9 @@
 set -euo pipefail
 slot="${1:?slot number}"
 action="${2:?up, down, env or preflight}"
-cd "$(dirname "$0")/.."
-. scripts/private-dir.sh
+helpers="$(cd "$(dirname "$0")" && pwd)"
+cd "${E2E_CHECKOUT:-$helpers/..}"
+. "$helpers/private-dir.sh"
 
 livekit_port=$((29200 + slot))
 tcp_port=$((29300 + slot))
@@ -32,34 +33,68 @@ state="/tmp/mindroom-client-e2e-rtc-$slot"
 key=devkey
 secret=mindroom-client-e2e-livekit-secret-0123456789
 
-auth_running() { [ -s "$state/auth.pid" ] && kill -0 "$(cat "$state/auth.pid")" 2>/dev/null; }
+fail() { echo "e2e-rtc $slot: $*" >&2; exit 1; }
+livekit_id() { docker ps --all --quiet --filter "name=^/$container\$"; }
+
+authorization() {
+  if [[ -e "$state" || -L "$state" ]]; then private_dir "$state"; fi
+  PYTHONPATH="$helpers/agent-stack" python3 -B - "$state" "$auth_port" "$1" <<'PY'
+import errno
+import socket
+import sys
+from pathlib import Path
+
+from stack import StackError, process_matches, stop_process
+
+state, port, action = sys.argv[1:]
+pid_file = Path(state) / "auth.pid"
+marker = f"--e2e-rtc-auth={state}"
+try:
+    if pid_file.is_symlink() or (pid_file.exists() and not pid_file.is_file()):
+        raise StackError(f"refusing unknown PID file {pid_file}")
+    if pid_file.is_file():
+        pid = int(pid_file.read_text().strip())
+        owned = process_matches(pid, marker)
+        if owned is None or (owned is False and process_matches(pid, "e2e/rtc/authorization-service.mjs") is not False):
+            raise StackError(f"cannot verify RTC authorization PID {pid}; inspect and stop it before retrying")
+        if action == "preflight" and owned:
+            raise StackError(f"RTC authorization service already exists (PID {pid})")
+        if action == "down" and owned:
+            stop_process(pid, marker, group=False)
+    with socket.socket() as probe:
+        probe.settimeout(0.5)
+        if probe.connect_ex(("127.0.0.1", int(port))) != errno.ECONNREFUSED:
+            raise StackError(f"RTC authorization port {port} is not confirmed free")
+except (StackError, OSError, ValueError) as error:
+    sys.exit(f"e2e-rtc: {error}")
+PY
+}
 
 case "$action" in
-  preflight)
-    if docker inspect "$container" >/dev/null 2>&1 || auth_running; then
-      echo "e2e-rtc $slot: RTC service already exists; stop it or pick another slot" >&2
-      exit 2
-    fi
-    ;;
   env)
     echo "export E2E_LIVEKIT_SERVICE_URL=http://127.0.0.1:$auth_port"
     echo "export E2E_LIVEKIT_URL=ws://127.0.0.1:$livekit_port"
     ;;
-  up)
+  preflight | up)
+    id=$(livekit_id) || fail "cannot inspect LiveKit container $container"
+    if [ -n "$id" ]; then
+      echo "e2e-rtc $slot: RTC LiveKit container already exists; stop it or pick another slot" >&2
+      exit 2
+    fi
+    authorization preflight || exit 2
+    [ "$action" = up ] || exit 0
     private_dir "$state"
-    if ! docker inspect "$container" >/dev/null 2>&1; then
-      docker run -d --rm --name "$container" --network host livekit/livekit-server:latest \
-        --bind 127.0.0.1 --port "$livekit_port" --node-ip 127.0.0.1 \
-        --rtc.tcp_port "$tcp_port" --rtc.udp_port.start "$udp_port" --rtc.udp_port.end "$udp_port" \
-        --keys "$key: $secret" >/dev/null
-    fi
-    if ! auth_running; then
-      RTC_AUTH_PORT="$auth_port" RTC_HOMESERVER_URL="http://127.0.0.1:$matrix_port" \
-        RTC_LIVEKIT_URL="ws://127.0.0.1:$livekit_port" RTC_LIVEKIT_KEY="$key" \
-        RTC_LIVEKIT_SECRET="$secret" \
-        nohup node e2e/rtc/authorization-service.mjs >"$state/auth.log" 2>&1 &
-      echo $! >"$state/auth.pid"
-    fi
+    docker run -d --rm --name "$container" --network host livekit/livekit-server:latest \
+      --bind 127.0.0.1 --port "$livekit_port" --node-ip 127.0.0.1 \
+      --rtc.tcp_port "$tcp_port" --rtc.udp_port.start "$udp_port" --rtc.udp_port.end "$udp_port" \
+      --keys "$key: $secret" >/dev/null
+    # An interrupt after launch but before recording the PID must not look like absence.
+    : >"$state/auth.pid"
+    RTC_AUTH_PORT="$auth_port" RTC_HOMESERVER_URL="http://127.0.0.1:$matrix_port" \
+      RTC_LIVEKIT_URL="ws://127.0.0.1:$livekit_port" RTC_LIVEKIT_KEY="$key" \
+      RTC_LIVEKIT_SECRET="$secret" \
+      nohup bash -c 'echo "$$" >"$1/auth.pid" && exec node e2e/rtc/authorization-service.mjs "$2"' \
+        rtc-auth "$state" "--e2e-rtc-auth=$state" >"$state/auth.log" 2>&1 &
     for _ in $(seq 1 60); do
       if curl -fsS -o /dev/null "http://127.0.0.1:$livekit_port" 2>/dev/null &&
         curl -fsS -o /dev/null "http://127.0.0.1:$auth_port/healthz" 2>/dev/null; then
@@ -72,9 +107,12 @@ case "$action" in
     exit 1
     ;;
   down)
-    docker rm -f "$container" >/dev/null 2>&1 || true
-    private_dir "$state"
-    if [ -s "$state/auth.pid" ]; then kill "$(cat "$state/auth.pid")" 2>/dev/null || true; fi
+    id=$(livekit_id) || fail "cannot inspect LiveKit container $container"
+    if [ -n "$id" ] && ! docker rm -f "$id" >/dev/null; then
+      id=$(livekit_id) || fail "cannot confirm that LiveKit stopped ($container)"
+      [ -z "$id" ] || fail "could not stop LiveKit container $container"
+    fi
+    authorization down
     rm -rf "$state"
     ;;
   *)

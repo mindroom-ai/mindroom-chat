@@ -10,8 +10,7 @@
 #          two runs on one host need different slots, and a slot must not be in use by another session
 #   NAME=VALUE  environment for the spec, passed with --env: PERF_WORKLOAD, PERF_STREAMS,
 #          PERF_CPU_THROTTLE, PERF_SCENARIOS, PERF_PROFILE, ... (see the spec's header);
-#          PERF_REAL_WORK=1 is always set; E2E_SNAPSHOT_ROOT, E2E_AGENT_STACK_ROOT and TMPDIR are
-#          the script's own and refused here
+#          PERF_REAL_WORK=1 is always set; slot ownership and scratch settings are managed here
 #
 # Example:
 #   scripts/perf/real-work/matrix.sh "$(git rev-parse HEAD)" /tmp/rw gce:81,gce:82 -- \
@@ -53,7 +52,7 @@ if [ "$#" -gt 0 ]; then
         echo "matrix: ${assignment%%=*} belongs to the spec's real-data mode; this script runs the synthetic load only (run real-data jobs on the M5 directly)" >&2
         exit 2
         ;;
-      E2E_SNAPSHOT_ROOT=* | E2E_AGENT_STACK_ROOT=* | TMPDIR=*)
+      E2E_SNAPSHOT_ROOT=* | E2E_AGENT_STACK_ROOT=* | E2E_AGENT_STACK_CHECKOUT=* | E2E_CHECKOUT=* | E2E_LIVE_SLOTS_DIR=* | TMPDIR=*)
         echo "matrix: ${assignment%%=*} is set by this script; it cannot be given" >&2
         exit 2
         ;;
@@ -64,6 +63,15 @@ if [ "$#" -gt 0 ]; then
 fi
 
 commit=$(git rev-parse --verify "$commit_ref^{commit}")
+# The remote helper provisions exactly one revision and its dependencies. Send only the current
+# lifecycle scripts in argv so both head and base run with those guards, not the target runner.
+helpers=$(cd "$(dirname "$0")/../.." && pwd)
+guards=$(tar -czf - -C "$helpers" e2e-slot.sh e2e-rtc.sh private-dir.sh agent-stack/stack.py matrix_http.py | base64 | tr -d '\n')
+# The complete SSH command is one argv entry on the submitter. Leave room for the command and flags.
+if [ "${#guards}" -gt 90000 ]; then
+  echo 'matrix: current lifecycle bundle is too large for remote-test exec' >&2
+  exit 2
+fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
@@ -95,14 +103,16 @@ run_one() {
   esac
   # --artifacts picks up test-results/ in the job's worktree, not in the slot snapshot.
   local inner
-  inner='set -eu
+  inner='set -euo pipefail
 run_dir=$(mktemp -d "$1")
 run_dir=$(cd "$run_dir" && pwd -P)
 echo "matrix: scratch in $run_dir" >&2
 export E2E_SNAPSHOT_ROOT="$run_dir/snap" E2E_AGENT_STACK_ROOT="$run_dir/agents"
-export E2E_REPORT_TEARDOWN=1
 slot=$2 commit=$3
 tree="$E2E_SNAPSHOT_ROOT/slot-$slot"
+helpers="$run_dir/scripts"
+mkdir "$helpers"
+python3 -c "import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.argv[1], validate=True))" "$4" | tar -xzf - -C "$helpers"
 [[ ! -e test-results && ! -L test-results ]] || exit 2
 dest=test-results/perf/real-work
 physical_dir() { [[ -d "$1" && $(cd "$1" && pwd -P) = "$1" ]]; }
@@ -119,19 +129,39 @@ collect() {
     done
   done
 }
+benchmark() {
+  local slot=$1 helpers=$2 stack=scripts/agent-stack/stack.py
+  if ! grep -Fq "../../scripts/agent-stack/stack.py" e2e/helpers/agentStack.ts || ! physical_dir "$PWD/scripts/agent-stack" ||
+     [[ ! -f "$stack" || -L "$stack" || ! -f scripts/agent-stack/stub_model.py || ! -f e2e/perf/real-work.live.spec.ts ]]; then
+    echo "matrix: incompatible real-work fixture in $MINDROOM_BUILD_VERSION; use a revision with the real-work spec and standard agentStack helper" >&2
+    return 2
+  fi
+  # Historical multi-agent afterAll calls this path with down. Only e2e-slot may tear down.
+  cat >"$stack" <<PY || return 2
+import os, sys
+if sys.argv[1:3] == ["$slot", "down"]:
+    sys.exit(0)
+if sys.argv[1:3] != ["$slot", "up"]:
+    sys.exit("matrix: expected the benchmark to start its own agent stack")
+os.environ["E2E_AGENT_STACK_CHECKOUT"] = os.getcwd()
+os.execv(sys.executable, [sys.executable, os.environ.pop("MATRIX_AGENT_GUARD"), *sys.argv[1:]])
+PY
+  MATRIX_AGENT_GUARD="$helpers/agent-stack/stack.py" npx playwright test e2e/perf/real-work.live.spec.ts
+}
+export -f benchmark physical_dir
 rc=0
-scripts/e2e-slot.sh "$slot" --snapshot --preview npx playwright test e2e/perf/real-work.live.spec.ts || rc=$?
+E2E_CHECKOUT="$PWD" bash "$helpers/e2e-slot.sh" "$slot" --snapshot="$commit" --preview \
+  bash -c '\''benchmark "$@"'\'' benchmark "$slot" "$helpers" || rc=$?
 collect "$tree/$dest" "$dest" "*.json" "*.jsonl" "*.cpuprofile"
 if [ -d "$dest" ]; then collect "$E2E_SNAPSHOT_ROOT/builds/$commit/assets" "$dest/served-build/assets" "*.js"; fi
-if physical_dir "$E2E_SNAPSHOT_ROOT/.stopped-$slot"; then
+if [ "$rc" = 0 ]; then
   rm -rf "$run_dir"
 else
-  echo "matrix: teardown not confirmed, retaining $run_dir" >&2
-  [ "$rc" != 0 ] || rc=1
+  echo "matrix: run failed, retaining $run_dir (see slot runner diagnostics before any recovery)" >&2
 fi
 exit "$rc"'
   "$runner" --artifacts --timeout "$timeout_s" "${run_env[@]}" "${env_args[@]}" \
-    "$host" "$commit" exec bash -c "$inner" matrix "$base/$run.XXXXXXXX" "$slot" "$commit" \
+    "$host" "$commit" exec bash -c "$inner" matrix "$base/$run.XXXXXXXX" "$slot" "$commit" "$guards" \
     >"$logs/$name.log" 2>&1
 }
 

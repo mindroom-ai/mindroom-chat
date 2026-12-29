@@ -220,6 +220,8 @@ main() {
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
       printf "\n" }' "$run/results.tsv" >&2
   echo "e2e-suite: results in $run/results.tsv" >&2
+  # A failed runner is an infrastructure failure even if Playwright wrote a passing report.
+  awk -F'\t' '$5 != "0" { failed=1 } END { exit failed }' "$run/manifest.tsv"
 }
 
 # The suite signals its workers; a worker only signals its active slot runner, then exits.

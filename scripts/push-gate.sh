@@ -333,7 +333,7 @@ check_e2e() {
     echo "not in ${sha:0:12}: ${missing[*]}"
     return 1
   fi
-  # e2e-suite.sh writes one row per spec and exits 0 whatever the specs did, so the rows decide.
+  # The suite reports runner failures in its status and writes one TSV row per spec.
   # The suite handles TERM and gives its own workers a usable SIGINT.
   local cancelled=0
   trap 'cancelled=1' INT TERM

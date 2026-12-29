@@ -123,9 +123,10 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   scripts/perf/real-work/matrix.sh <commit> <out-dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
   ```
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
-  Each remote invocation prints its private scratch path in the local `logs.*` directory and retains that scratch if the slot runner cannot confirm teardown.
-  For recovery, first verify the slot is quiescent and that any remaining services belong to that invocation, then use `E2E_AGENT_STACK_ROOT=<scratch>/agents scripts/e2e-slot.sh <slot> down` before removing its scratch.
-  Historical runners without teardown confirmation leave scratch and report unconfirmed cleanup; never run them on a shared slot.
+  The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
+  The matrix only adapts the standard agent helper's stack entry point in the private test snapshot, so a historical multi-agent `afterAll` cannot stop the stack itself.
+  If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
+  Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
   Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic agent-stack teardown; a standalone run leaves its stack for the operator.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
@@ -223,6 +224,9 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 - **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
   Do not run either, or start or stop RTC or an agent stack by hand, on another active run or deployment.
   Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
+  If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
+  Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
+  If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 
@@ -234,6 +238,7 @@ just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts> --slots 25-28
 - Runs each spec in its own `e2e-slot --snapshot=<rev>` run, adding `--preview` by default (specs importing `/src/` use the dev server, and `--dev` switches non-plugin specs to the dev server; excludes `e2e/electron/` by default; call specs automatically add `--rtc`). Playwright options default to `--retries 1`.
 - Records the 1-minute load average at each spec start via `node:os` `loadavg()` (note: `e2e-suite.sh` and `e2e-slot.sh` require `flock` and Bash 4.4+ for `mapfile -d`, standard on Linux).
 - `scripts/e2e-results-tsv.mjs` (`--manifest <manifest.tsv>` or `<report.json>...`) emits columns: `spec`, `passed`, `failed`, `skipped`, `first error`, `flaky`, `seconds`, `server`, `load`, `skipped (no service)`. Skips caused by a missing service, fixture, account, or setting are broken out into `skipped (no service)` rather than `skipped`.
+- A nonzero slot runner status fails the suite, and adds a failure to the TSV if the row recorded none, even when Playwright wrote a passing report.
 
 ### Homeserver and RTC helpers
 

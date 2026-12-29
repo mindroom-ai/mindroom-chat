@@ -46,8 +46,8 @@
 # /tmp/mindroom-slots/<N>.live.json is the contract with a live deployment (the dev repo's
 # `scripts/live.py`, mindroom-ai/dev): the wrapper creates it to claim slot N, starts the slot's
 # homeserver with `up`, and deletes the file once `down` has stopped every part. A command run
-# links an empty file there so live.py cannot acquire the slot either. Before manually recovering
-# a slot, wait for the old runner and its commands to stop, then stop any leftover services.
+# links an empty file there so live.py cannot acquire the slot either. Unconfirmed cleanup leaves
+# the claim in place and fails the run. See docs/perf-and-testing.md for recovery.
 # E2E_LIVE_SLOTS_DIR overrides the directory for isolated tests, independently of E2E_SNAPSHOT_ROOT.
 set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
@@ -81,6 +81,8 @@ main() {
   preview=0
   fresh=0
   rtc=0
+  cleanup_matrix=0
+  cleanup_rtc=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --snapshot) snapshot_rev=HEAD ;;
@@ -100,18 +102,19 @@ main() {
   live_dir="${E2E_LIVE_SLOTS_DIR:-/tmp/mindroom-slots}"
   [[ "$live_dir" = /* ]] || live_dir="$repo/$live_dir"
   live="$live_dir/$slot.live.json"
+  agent_root="${E2E_AGENT_STACK_ROOT:-/tmp/mindroom-client-agents}"
+  [[ "$agent_root" = /* ]] || agent_root="$repo/$agent_root"
+  export E2E_AGENT_STACK_ROOT="$agent_root"
   agent_stack() { python3 "$helpers/agent-stack/stack.py" "$slot" "$@"; }
+  rtc_service() { E2E_CHECKOUT="$PWD" bash "$helpers/e2e-rtc.sh" "$slot" "$@"; }
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
   case "$1" in
     preflight) refuse_reserved; check_ports; exit ;;
     down)
-      status=0
-      compose down --volumes --remove-orphans || status=1
-      agent_stack down || status=1
-      bash "$helpers/e2e-rtc.sh" "$slot" down || status=1
-      exit "$status"
+      stop_slot operator
+      exit
       ;;
   esac
   # The external live.py uses this conditional to detect support for operator up.
@@ -128,9 +131,10 @@ main() {
   trap cleanup_slot EXIT
   claim="$(mktemp "$live_dir/.e2e-$slot.XXXXXXXX")"
   # Link to the exact path live.py claims with O_EXCL; its deployment listing skips empty files.
-  python3 -c 'import os, sys; os.link(*sys.argv[1:])' "$claim" "$live" || fail "cannot claim $live"
-  if [ -n "${E2E_AGENT_STACK_ROOT:-}" ] && [[ "$E2E_AGENT_STACK_ROOT" != /* ]]; then
-    export E2E_AGENT_STACK_ROOT="$repo/$E2E_AGENT_STACK_ROOT"
+  if ! python3 -c 'import os, sys; os.link(*sys.argv[1:])' "$claim" "$live"; then
+    unlink "$claim"
+    claim=
+    fail "cannot claim $live"
   fi
   if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then fresh_preflight; fi
 
@@ -145,16 +149,14 @@ main() {
   # The imported scripts start their homeserver from E2E_MATRIX_COMPOSE_FILE (scripts/e2e-matrix-up.sh,
   # which scripts/appstore-fixture-up.sh calls); point them at this slot's server.
   export E2E_MATRIX_COMPOSE_FILE="${E2E_MATRIX_COMPOSE_FILE:-$compose_file}"
-  # The snapshot supplies the call service, but host RTC occupancy is checked by this checkout
-  # so snapshots of older commits also work.
-  rtc_script="$PWD/scripts/e2e-rtc.sh"
+  # Use current lifecycle helpers around the snapshot's authorization service.
   if [ "$rtc" = 1 ]; then
-    rtc_vars="$(bash "$rtc_script" "$slot" env)"
+    rtc_vars="$(rtc_service env)"
     eval "$rtc_vars"
-    bash "$helpers/e2e-rtc.sh" "$slot" preflight
+    rtc_service preflight
     require_slot
-    rtc_started=1
-    run_child bash "$rtc_script" "$slot" up
+    cleanup_rtc=1
+    run_child rtc_service up
   fi
   if [ "$fresh" = 1 ]; then
     fresh_preflight
@@ -271,27 +273,61 @@ fresh_preflight() {
   require_slot
 }
 
-owns_slot() { [[ -n "${claim:-}" && ! -L "$live" && "$claim" -ef "$live" ]]; }
+owns_slot() { [[ -n "${claim:-}" && ! -L "$claim" && ! -L "$live" && "$claim" -ef "$live" ]]; }
 
 require_slot() { owns_slot || fail "lost the slot claim ($live)"; }
 
-cleanup_slot() {
-  trap '' INT TERM
-  local stopped=1
-  if [ "${rtc_started:-0}" = 1 ] && owns_slot; then bash "$rtc_script" "$slot" down || stopped=0; fi
-  if [ "${cleanup_matrix:-0}" = 1 ] && owns_slot; then
-    if [ "$fresh" = 0 ]; then
+stop_slot() {
+  local mode=$1 failed=0
+  stop_owned() {
+    [[ "$mode" = operator ]] || owns_slot || return 1
+    without_token "$@"
+  }
+  # An interrupted up may have left its container or authorization process behind.
+  if [[ "$cleanup_rtc" = 1 ]]; then
+    stop_owned rtc_service down || failed=1
+  fi
+  if [[ "$mode" = operator || "$cleanup_matrix" = 1 ]]; then
+    if [[ "$mode" != operator && "$fresh" = 0 ]]; then
       # The homeserver outlives the run: it stops naming the call service that is gone.
-      E2E_LIVEKIT_SERVICE_URL='' compose --progress quiet up -d --wait >/dev/null 2>&1 || true
+      E2E_LIVEKIT_SERVICE_URL='' stop_owned compose --progress quiet up -d --wait || failed=1
     else
-      compose down --volumes --remove-orphans >/dev/null 2>&1 || stopped=0
-      if owns_slot && agent_stack down && [ "$stopped" = 1 ] && [ "${E2E_REPORT_TEARDOWN:-0}" = 1 ] && owns_slot; then
-        mkdir "$snapshots/.stopped-$slot" || true
-      fi
+      stop_owned compose down --volumes --remove-orphans || failed=1
+      stop_owned agent_stack down || failed=1
     fi
   fi
-  if owns_slot; then unlink "$live"; fi
-  if [ -n "${claim:-}" ]; then unlink "$claim"; fi
+  if [[ "$mode" = operator ]]; then stop_owned rtc_service down || failed=1; fi
+  [ "$failed" = 0 ]
+}
+
+cleanup_slot() {
+  local status=$?
+  trap '' INT TERM
+  [ -n "${claim:-}" ] || return "$status"
+  if owns_slot && stop_slot owned && owns_slot && unlink "$live"; then
+    unlink "$claim"
+    return "$status"
+  fi
+  if owns_slot; then
+    echo "e2e-slot $slot: teardown failed; slot is still reserved ($live); agent root: $agent_root" >&2
+    echo 'Wait for the old runner and its commands to exit; verify ownership of any surviving services. Keep the claim in place during recovery.' >&2
+    if [[ "$fresh" = 1 && "$cleanup_matrix" = 1 ]]; then
+      printf '  E2E_AGENT_STACK_ROOT=%q E2E_CHECKOUT=%q bash %q %q down\n' \
+        "$agent_root" "$PWD" "$helpers/e2e-slot.sh" "$slot" >&2
+    elif [[ "$cleanup_rtc" = 1 ]]; then
+      printf '  bash %q %q down\n' "$helpers/e2e-rtc.sh" "$slot" >&2
+      if [[ "$cleanup_matrix" = 1 ]]; then
+        printf "  E2E_LIVEKIT_SERVICE_URL='' E2E_MATRIX_PORT=%q COMPOSE_PROJECT_NAME=%q docker compose -f %q up -d --wait\n" \
+          "$E2E_MATRIX_PORT" "$COMPOSE_PROJECT_NAME" "$compose_file" >&2
+      fi
+    fi
+    printf 'Only after confirming cleanup, and only if these are still the same inode, unlink %q and %q.\n' "$live" "$claim" >&2
+  else
+    unlink "$claim"
+    echo "e2e-slot $slot: lost the slot claim ($live); leaving its replacement untouched; agent root: $agent_root" >&2
+  fi
+  [ "$status" != 0 ] || status=1
+  exit "$status"
 }
 
 # Give only this child tree its own process group, using Bash job control on Linux and macOS.

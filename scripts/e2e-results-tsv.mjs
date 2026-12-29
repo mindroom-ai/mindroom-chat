@@ -8,7 +8,7 @@
 //
 // A manifest (written by scripts/e2e-suite.sh) has one line per spec run: spec path, report path,
 // log path, server (preview or dev), exit code, load average at its start. A run that left no
-// report counts as one failure whose error is the last line of its log that names an error.
+// report, or a nonzero runner exit with no failing tests, counts as one failure.
 //
 // Columns: spec (relative to e2e/), passed (on the first attempt), failed (on every attempt),
 // skipped, first error (message line and spec location), flaky (passed on a retry), seconds (all
@@ -200,8 +200,9 @@ if (args[0] === '--manifest') {
     if (row.passed + row.failed + row.flaky + row.skipped + row.noService === 0) {
       row.failed = 1;
       row.error ||= lastLogError(logPath);
-    } else if (exitCode !== '0' && row.failed === 0 && !row.error) {
-      row.error = `exit code ${exitCode}: ${lastLogError(logPath).replace(
+    } else if (exitCode && exitCode !== '0' && row.failed === 0) {
+      row.failed = 1;
+      row.error ||= `exit code ${exitCode}: ${lastLogError(logPath).replace(
         /^no Playwright report: /,
         ''
       )}`;

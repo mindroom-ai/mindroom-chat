@@ -28,15 +28,20 @@ class SlotOwnershipTests(PluginDirTestCase):
     def setUp(self) -> None:
         super().setUp()
         gate = (REPOSITORY / GATE).read_text()
-        rtc, _, _ = (REPOSITORY / "scripts/e2e-rtc.sh").read_text().partition("  up)\n")
-        rtc = rtc.replace('state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"')
-        self.assertIn('state="$RTC_STATE"', rtc)
         self.repo, self.sha = self.repository({
-            **dict.fromkeys((SLOT, SUITE, GATE, MATRIX, "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs"), ""),
+            **dict.fromkeys((SLOT, SUITE, GATE, MATRIX, "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs",
+                             "scripts/matrix_http.py", "e2e/perf/real-work.live.spec.ts", "e2e/helpers/agentStack.ts"), ""),
+            "scripts/agent-stack/stub_model.py": "# fixture\n",
             **dict.fromkeys(re.findall(r"^  (e2e/\S+\.spec\.ts) +#", gate, re.M), "// scripts/e2e-rtc.sh\n"),
-            "scripts/e2e-rtc.sh": rtc + f'''  up|down)
+            "scripts/e2e-rtc.sh": f'''#!/bin/bash
+case "$2" in
+  env) echo 'export E2E_LIVEKIT_SERVICE_URL=http://127.0.0.1:29501' ;;
+  preflight)
+    if [ "${{LIVEKIT:-}}" = 1 ] || [ -s "$RTC_STATE/auth.pid" ]; then echo 'RTC fixture busy' >&2; exit 2; fi ;;
+  up|down)
     echo "rtc-$2" >> "$EVENTS"
     if [ "$2:${{BLOCK:-}}" = up:rtc ]; then touch "$READY"; {WAIT_FOR_RELEASE}; fi
+    if [ "$2:${{STOP_FAIL:-}}" = down:rtc ]; then exit 7; fi
     ;;
 esac
 ''',
@@ -62,14 +67,14 @@ if sys.argv[2] == "down":
                         NPM_CONFIG_OFFLINE="true", NPM_CONFIG_USERCONFIG=str(self.tmp / "npmrc"))
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
 case "$1" in
-    inspect) [ "${LIVEKIT:-}" = 1 ]; exit ;;
     ps)
         test "$*" = "ps --all --filter label=com.docker.compose.project=$COMPOSE_PROJECT_NAME --format state={{.State}}" || exit 99
         printf '%s\\n' "$COMPOSE_PROJECT_NAME" >> "$PROJECTS_LOG"
         [ "${PROJECT_STATE:-}" != error ] || exit 1
         [ -z "${PROJECT_STATE:-}" ] || printf 'state=%s\\n' "$PROJECT_STATE"
         ;;
-    compose) for arg; do case "$arg" in up|down) echo "matrix-$arg:$COMPOSE_PROJECT_NAME" >> "$EVENTS";; esac; done ;;
+    compose) for arg; do case "$arg" in up|down) echo "matrix-$arg:$COMPOSE_PROJECT_NAME" >> "$EVENTS";; esac; done
+        if [ "${STOP_FAIL:-}" = compose ] && [ -e "$READY" ]; then exit 7; fi ;;
     *) exit 99 ;;
 esac
 ''')
@@ -103,23 +108,26 @@ time.sleep(12)
         def clean() -> None:
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGTERM)
-            proc.communicate(timeout=16)
+            proc.communicate(timeout=30)
         self.addCleanup(clean)
         return proc
 
-    def done(self, proc: subprocess.Popen[str], expected: int = 0, timeout: int = 16) -> str:
+    def done(self, proc: subprocess.Popen[str], expected: int = 0, timeout: int = 30) -> str:
         out, _ = proc.communicate(timeout=timeout)
         self.assertEqual(proc.returncode, expected, out)
         return out
 
     def started(self, proc: subprocess.Popen[str]) -> None:
-        for _ in range(500):
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
             if self.ready.exists():
                 return
             if proc.poll() is not None:
                 self.fail(proc.communicate()[0])
             time.sleep(.02)
-        self.fail("fixture did not start")
+        logs = '\n'.join(f'{log.name}: {log.read_text()}' for root in (self.tmp / 'gate', self.snapshots)
+                         for log in sorted(root.glob('*/logs/*.log')))
+        self.fail(f"fixture did not start\n{logs}")
 
     def reserve(self, slot: int = 1) -> Path:
         claim = self.slots / f"{slot}.live.json"
@@ -176,16 +184,19 @@ time.sleep(12)
             (target / script).write_text('echo "incompatible target helper" >&2; exit 92\n')
         git = ["git", "-C", str(target), "-c", "user.name=fixture", "-c", "user.email=fixture@example.org"]
         subprocess.run([*git, "commit", "-aqm", "Old helpers", "--no-gpg-sign"], check=True, timeout=10)
-        # Real npm must find the spec executable through the target checkout, not our own.
+        # The snapshot must resolve the spec executable through the target checkout, not our own.
         (target / "node_modules").mkdir()
         (self.repo / "node_modules/.bin").rename(target / "node_modules/.bin")
+        npx = self.tmp / "bin/npx"
+        npx.write_text(re.sub(r'playwright\) exec .*', 'playwright) exec node_modules/.bin/playwright "$@" ;;',
+                              npx.read_text(), count=1))
         run = self.start(GATE, str(target), "--base", "HEAD^", "--slot", "1")
         self.started(run)
         run.send_signal(signal.SIGTERM)
         self.done(run, 130)
         target_sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, timeout=10).strip()
         self.assertTrue((self.snapshots / "builds" / target_sha / ".complete").is_file())
-        self.assertIn("playwright-reaped", self.journal())
+        self.assertEqual(self.journal()[-3:], ["rtc-down", "matrix-down", "agent-down"])
         self.assertEqual(list(self.slots.iterdir()), [])
 
     def test_operator_up_is_discoverable_while_reserved(self) -> None:
@@ -197,16 +208,73 @@ time.sleep(12)
             self.assertTrue(claim.exists())
         self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down", "rtc-down"])
 
+    def test_owned_stop_failure_retains_claim_and_blocks_the_next_run(self) -> None:
+        for service in ("compose", "agent", "rtc"):
+            with self.subTest(service=service):
+                self.ready.unlink(missing_ok=True)
+                out = self.done(self.start(SLOT, "1", "--fresh", "--rtc", "bash", "-c", 'touch "$READY"',
+                                           STOP_FAIL=service, MATRIX_STOP_FAIL="1" if service == "agent" else ""), 1)
+                claim = self.slots / "1.live.json"
+                private, = self.slots.glob(".e2e-1.*")
+                self.assertTrue(claim.samefile(private))
+                self.assertIn(self.env["E2E_AGENT_STACK_ROOT"], out)
+                self.assertIn("still reserved", out)
+                before = self.journal()
+                self.done(self.start(SLOT, "1", "--fresh", "true"), 2)
+                self.assertEqual(self.journal(), before)
+                self.done(self.start(SLOT, "1", "down"))
+                self.assertTrue(claim.samefile(private))
+                claim.unlink()
+                private.unlink()
+
+    def test_passing_playwright_report_does_not_hide_suite_or_gate_stop_failure(self) -> None:
+        npx = self.tmp / "bin/npx"
+        npx.write_text('''#!/bin/sh
+if [ "$1" = playwright ]; then
+    printf '%s\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+    exit 0
+fi
+''' + FAKE_NPX.split("\n", 1)[1])
+        tsv = self.tmp / "results.tsv"
+        self.done(self.start(SUITE, "--slots", "1", "--out", str(tsv), "e2e/shell/smoke.live.spec.ts",
+                             MATRIX_STOP_FAIL="1"), 1)
+        self.assertEqual(tsv.read_text().splitlines()[1].split("\t")[1:3], ["1", "1"])
+        for claim in self.slots.iterdir():
+            claim.unlink()  # The fixture intercepts all mutations and has no services to recover.
+        out = self.done(self.start(GATE, ".", "--base", "HEAD", "--slot", "1", MATRIX_STOP_FAIL="1"), 1, timeout=90)
+        self.assertRegex(out, r"(?m)^e2e\s+FAIL.*1 passed, [1-9]\d* failed")
+
     def test_fresh_refuses_existing_rtc(self) -> None:
         rtc = Path(self.env["RTC_STATE"])
         rtc.mkdir()
         for livekit in ("1", "0"):
             if livekit == "0":
-                (rtc / "auth.pid").write_text(str(os.getpid()))
+                (rtc / "auth.pid").write_text("invalid PID")
             self.assertIn("RTC", self.done(self.start(SLOT, "1", "--fresh", "--rtc", "true",
                                                       LIVEKIT=livekit), 2))
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_rtc_down_distinguishes_absence_from_a_failed_probe_or_removal(self) -> None:
+        rtc = self.repo / "scripts/e2e-rtc.sh"
+        rtc.write_text((REPOSITORY / "scripts/e2e-rtc.sh").read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"'))
+        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        (self.tmp / "bin/docker").write_text('''#!/bin/sh
+case "$1" in
+    ps) [ "${RTC_DOCKER:-}" != probe-failed ] || exit 7
+        [ "${RTC_DOCKER:-}" != stop-failed ] || echo container-id ;;
+    rm) exit 8 ;;
+    *) exit 99 ;;
+esac
+''')
+        state = Path(self.env["RTC_STATE"])
+        for mode in ("probe-failed", "stop-failed", "absent"):
+            with self.subTest(mode=mode):
+                state.mkdir(exist_ok=True)
+                (state / "auth.log").touch()
+                self.done(self.start("scripts/e2e-rtc.sh", "1", "down", RTC_DOCKER=mode), int(mode != "absent"))
+                self.assertEqual(state.exists(), mode != "absent")
 
     def test_terminal_reads_input_and_ctrl_c_releases_the_slot(self) -> None:
         pid, terminal = pty.fork()
@@ -271,7 +339,7 @@ time.sleep(12)
                 self.done(self.start(SLOT, "1", "up"))
                 before = self.journal()
                 self.release.touch()
-                self.done(run, 2 if during_rtc else 0)
+                self.done(run, 2 if during_rtc else 1)
                 self.assertEqual(self.journal(), before)
                 self.assertEqual(list(self.slots.iterdir()), [claim])
                 self.assertEqual(claim.read_text(), '{"status":"ready"}')
@@ -333,6 +401,8 @@ while [[ "$1" = --* ]]; do
 done
 git clone -q "$PWD" "$MATRIX_JOB"
 cd "$MATRIX_JOB"
+git checkout -q --detach "$2"
+mkdir node_modules
 shift 3
 "$@" || rc=$?
 printf 'mrc: test results in %s/test-results\n' "$MATRIX_JOB"
@@ -400,6 +470,74 @@ fi
         self.assertEqual(self.journal()[-4:], ["matrix-down", "matrix-up", "matrix-down", "agent-down"])
         self.assertEqual((results / "score.json").read_text(), "fixture")
 
+    def test_historical_perf_uses_pinned_workload_but_not_historical_teardown(self) -> None:
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+        for relative, content in {
+            "e2e/perf/real-work.live.spec.ts": "pinned benchmark, including an old afterAll\n",
+            "e2e/helpers/agentStack.ts": "new URL('../../scripts/agent-stack/stack.py', import.meta.url)\n",
+            "scripts/agent-stack/stub_model.py": "pinned workload model\n",
+            "scripts/matrix_http.py": "# fixture\n",
+        }.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        subprocess.run([*git, "add", ".", ":!node_modules"], cwd=self.repo, check=True, timeout=10)
+        subprocess.run([*git, "commit", "-qm", "pinned benchmark"], cwd=self.repo, check=True, timeout=10)
+        # Only the remote target commit has these historical destructive entry points.
+        historical = 'echo historical-runner >> "$EVENTS"; exit 77\n'
+        slot, agent = self.repo / SLOT, self.repo / "scripts/agent-stack/stack.py"
+        guarded = slot.read_text(), agent.read_text()
+        slot.write_text(historical)
+        agent.write_text('raise SystemExit("historical stack invoked")\n')
+        subprocess.run([*git, "commit", "-qam", "old lifecycle"], cwd=self.repo, check=True, timeout=10)
+        pinned = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=self.repo, text=True, timeout=10).strip()
+        slot.write_text(guarded[0])
+        agent.write_text(guarded[1])
+        remote = self.tmp / "remote"
+        remote.write_text('''#!/bin/bash
+set -eu
+while [[ "$1" = --* ]]; do
+    case "$1" in --artifacts) shift ;; --env) export "$2"; shift 2 ;; --timeout) shift 2 ;; *) exit 90 ;; esac
+done
+git clone -q "$PWD" "$MATRIX_JOB"
+cd "$MATRIX_JOB"
+git checkout -q --detach "$2"
+mkdir node_modules
+touch node_modules/pinned-deps
+shift 3
+"$@" || rc=$?
+printf 'mrc: test results in %s/test-results\n' "$MATRIX_JOB"
+exit "${rc:-0}"
+''')
+        remote.chmod(0o755)
+        mktemp = self.tmp / "bin/mktemp"
+        mktemp.write_text(f'''#!/bin/bash
+if [[ "$1" = -d && "$2" = /tmp/rw-* ]]; then set -- -d "$FIXTURE/${{2#/tmp/}}"; fi
+exec "{shutil.which('mktemp')}" "$@"
+''')
+        mktemp.chmod(0o755)
+        (self.tmp / "bin/npx").write_text('''#!/bin/sh
+set -eu
+test -f node_modules/pinned-deps
+test "$MINDROOM_BUILD_VERSION" = "$PINNED"
+grep -q 'pinned workload model' scripts/agent-stack/stub_model.py
+if [ "$1" = playwright ]; then
+    grep -q 'pinned benchmark' "$3"
+    python3 scripts/agent-stack/stack.py 1 up --agents 2
+    python3 scripts/agent-stack/stack.py 1 down
+    printf 'benchmark-ended\\n' >> "$EVENTS"
+    mkdir -p test-results/perf/real-work
+    printf '{}' >test-results/perf/real-work/score.json
+    exit 0
+fi
+''' + FAKE_NPX.split("\n", 1)[1])
+        out = self.tmp / "matrix"
+        self.done(self.start(MATRIX, pinned, str(out), "dev:1", MRC_REMOTE_TEST=str(remote),
+                             PINNED=pinned, MATRIX_JOB=str(self.tmp / "historical-job"), FIXTURE=str(self.tmp)))
+        self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "benchmark-ended", "matrix-down", "agent-down"])
+        self.assertTrue((out / "dev-1/score.json").is_file())
+        self.assertEqual(list(self.slots.iterdir()), [])
+
     def test_backend_vacancy_is_checked_by_stack_owner(self) -> None:
         for script in ("agent-stack/stack.py", "matrix_http.py"):
             shutil.copy(REPOSITORY / "scripts" / script, self.repo / "scripts" / script)
@@ -425,14 +563,16 @@ fi
         with (root / "slot-1.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.done(self.start(*runner, **env), 2)
-        command = ["python3", "-c", "import time; time.sleep(20)", "--storage-path"]
+        command = ["python3", "-c", "import time; time.sleep(90)", "--storage-path"]
         with (subprocess.Popen([*command, str(state.parent / "storage")], start_new_session=True) as owned,
               subprocess.Popen([*command, str(alias / "storage")], start_new_session=True) as legacy,
-              subprocess.Popen(["sleep", "20"]) as unrelated):
+              subprocess.Popen(["sleep", "90"]) as unrelated):
             try:
                 for spelling, request, process in ((state.parent, env, owned),
                                                     (alias, {"E2E_AGENT_STACK_ROOT": str(root)}, legacy)):
                     with self.subTest(spelling=spelling):
+                        # Do not probe a child still between fork and exec, or expired by fixture load.
+                        self.assertIsNone(process.poll())
                         state.parent.mkdir(exist_ok=True)
                         self.events.write_text("")
                         self.assertTrue(spelling.samefile(state.parent))
