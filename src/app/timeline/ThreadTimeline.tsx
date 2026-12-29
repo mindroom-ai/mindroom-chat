@@ -63,6 +63,7 @@ import type {
 } from '../threads/open/threadSessionTypes';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
 import { useThreadOpenLifecycleController } from '../threads/open/threadOpenLifecycleController';
+import { threadSeedMayMissReplies } from '../threads/open/threadOpenFirstPaint';
 import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
@@ -1189,14 +1190,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     committedAlignment === undefined &&
     opensAtLatest &&
     ownReplies.some((event) => !isOpeningReplyHidden(event, event.getId() ?? ''));
-  const endAlignOpeningTail =
-    hasOpeningReply &&
-    !threadState.canPaginateThreadFront &&
-    ((showThreadLoadOlder && !matchesServerThreadSummary(threadState.thread, ownThreadEvents)) ||
-      // A terminal replies page does not rule out a root still arriving from the cache.
-      ((!history.backwardBoundaryConfirmed || !session.snapshot.open.initialCacheHydrated) &&
-        !ownThreadEvents.some((event) => event.getId() === threadId)));
-  const startAligned = committedAlignment ?? !endAlignOpeningTail;
+  const { initialCacheHydrated } = session.snapshot.open;
+  const choosingTailAlignment = hasOpeningReply && !threadState.canPaginateThreadFront;
+  const missingOpeningReplies =
+    choosingTailAlignment &&
+    !history.backwardBoundaryConfirmed &&
+    (showThreadLoadOlder ||
+      threadSeedMayMissReplies(
+        threadState.thread,
+        initialCacheHydrated ? (history.cacheCoverage ?? null) : undefined,
+        threadState.loadedReplyCount
+      )) &&
+    !matchesServerThreadSummary(threadState.thread, ownThreadEvents);
+  // A terminal replies page does not rule out a root still arriving from the cache.
+  const missingOpeningRoot =
+    choosingTailAlignment &&
+    (!history.backwardBoundaryConfirmed || !initialCacheHydrated) &&
+    !ownThreadEvents.some((event) => event.getId() === threadId);
+  const startAligned = committedAlignment ?? !(missingOpeningReplies || missingOpeningRoot);
   const unreadAtOpen = useMemo(
     () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, isClosedTurnRow),
     [openingUnread, isHiddenOutsideTurn, isClosedTurnRow]
