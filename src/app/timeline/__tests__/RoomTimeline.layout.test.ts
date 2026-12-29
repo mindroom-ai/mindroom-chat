@@ -224,7 +224,10 @@ describe('RoomTimeline layout', () => {
     const gap = reply('$gap', 2);
     const latest = reply('$latest', 3);
     const thread = Object.assign(makeThread('$root', root, [latest]), {
-      serverThreadSummary: { count: 2, latest_event: (summary === 'matching' ? latest : seed).event },
+      serverThreadSummary: {
+        count: 2,
+        latest_event: (summary === 'matching' ? latest : seed).event,
+      },
       initialize: vi.fn(() => new Promise<void>(() => {})),
     });
     const room = makeRoom({ liveEvents: [root], threads: [thread] });

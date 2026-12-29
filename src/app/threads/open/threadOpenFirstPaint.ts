@@ -65,7 +65,9 @@ export const threadSeedMayMissReplies = (
   if (!hasLoadedFirstThreadPage(thread)) return sdkReplies > 0 && loadedReplies > sdkReplies;
   if (sdkReplies >= SCREEN_REPLIES) return false;
   const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
-  return getFirstLinkedTimeline(live, Direction.Backward).getBackwardPaginationTokenForCache() !== null;
+  return (
+    getFirstLinkedTimeline(live, Direction.Backward).getBackwardPaginationTokenForCache() !== null
+  );
 };
 
 /**
