@@ -12,6 +12,11 @@ final class MindRoomDiagnosticsRecorder {
         let pid: Int?
         var overlapped = false
         var evidenceCutoff: Date? = nil
+
+        func validated(at callback: Date) -> Self? {
+            // The cutoff can legitimately be later than the next callback; validate the exit's own time.
+            (0...MindRoomWebKitMemory.windowSeconds).contains(callback.timeIntervalSince(date)) ? self : nil
+        }
     }
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
@@ -132,23 +137,24 @@ final class MindRoomDiagnosticsRecorder {
         let capture = Result { try webKitLogReader(since) }
         // A newer callback during capture makes late-only exit evidence ambiguous.
         let overlapped = terminationGeneration.withLock { $0 != generation }
+        let prior = previousWebContentExit?.validated(at: terminatedAt)
         let details: MindRoomDiagnosticState
         let pid: Int?
         switch capture {
         case .success(let entries):
             (details, pid) = Self.parseTerminationDetails(
-                entries, terminatedAt: terminatedAt, after: previousWebContentExit, overlapped: overlapped
+                entries, terminatedAt: terminatedAt, after: prior, overlapped: overlapped
             )
         case .failure:
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
             pid = nil
         }
         // Closing an unresolved overlap retires its entire capture window, even if the reader failed.
-        let closesUnresolvedOverlap = !overlapped && pid == nil && previousWebContentExit?.overlapped == true
+        let closesUnresolvedOverlap = !overlapped && pid == nil && prior?.overlapped == true
         let cutoff = terminatedAt.addingTimeInterval(closesUnresolvedOverlap ? Self.postTerminationWindow : 0)
         previousWebContentExit = WebContentExit(
             date: terminatedAt, pid: pid, overlapped: overlapped,
-            evidenceCutoff: max(cutoff, previousWebContentExit?.evidenceCutoff ?? .distantPast)
+            evidenceCutoff: max(cutoff, prior?.evidenceCutoff ?? .distantPast)
         )
         store.update(sequence: sequence) { data in
             data.osLogStatus = details.osLogStatus
@@ -253,10 +259,8 @@ final class MindRoomDiagnosticsRecorder {
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
         let ordered = entries.sorted { $0.date < $1.date }
-        let prior: WebContentExit? = previousExit.flatMap {
-            (0...MindRoomWebKitMemory.windowSeconds).contains(terminatedAt.timeIntervalSince($0.date)) ? $0 : nil
-        }
-        let evidenceCutoff = previousExit?.evidenceCutoff ?? prior?.date ?? .distantPast
+        let prior = previousExit?.validated(at: terminatedAt)
+        let evidenceCutoff = prior?.evidenceCutoff ?? prior?.date ?? .distantPast
         let requiresAnchor = overlapped || prior?.overlapped == true
 
         var markers: [TerminationMarker] = []

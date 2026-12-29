@@ -1109,6 +1109,33 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     @MainActor
+    func testBackwardClockStepDoesNotKeepFutureEvidenceCutoff() async {
+        let callbacks = [(offset: 30.0, pid: 123, footprint: 32), (0, 456, 64), (4, 789, 96)]
+        let entries = callbacks.flatMap { offset, pid, footprint in
+            [
+                log("WebContent[\(pid)] phys_footprint_mb: \(footprint)", at: offset - 1, category: "PerformanceLogging"),
+                log("WebPageProxy::processDidTerminate: (pid \(pid)), reason=Crash", at: offset - 0.1),
+                runningboardExit(pid, "domain:signal(2) code:SIGSEGV(11)", at: offset + 0.1)
+            ]
+        }
+        var clock = terminatedAt
+        let recorder = MindRoomDiagnosticsRecorder(store: MindRoomDiagnosticsStore(directoryURL: temporaryDirectory()),
+                                                   webKitLogReader: { _ in entries }, now: { clock }, enrichmentDelay: 0)
+        let webView = WKWebView(frame: .zero)
+        var states: [MindRoomDiagnosticState] = []
+        for (offset, _, _) in callbacks {
+            clock = terminatedAt.addingTimeInterval(offset)
+            recorder.recordTerminationReason(3, webView: webView)
+            states = await readAfterEnrichment(recorder).events.compactMap(\.data)
+        }
+
+        XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, .crash, .crash])
+        XCTAssertEqual(states.map(\.webContentExitCode), [11, 11, 11])
+        XCTAssertEqual(states.map(\.webContentFootprintMb), [32, 64, 96])
+        XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, 64, 96])
+    }
+
+    @MainActor
     func testConsecutiveExitDoesNotReuseThePreviousProcessLogs() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
         let oldLogs = [
