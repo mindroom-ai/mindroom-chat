@@ -267,11 +267,24 @@ vi.mock('./ThreadView', () => ({
   },
 }));
 vi.mock('../threads/ThreadContextBanner', () => ({
-  ThreadContextBanner: ({ onClose, onExpand }: { onClose?: () => void; onExpand?: () => void }) => (
+  ThreadContextBanner: ({
+    onClose,
+    onExpand,
+    onSwap,
+  }: {
+    onClose?: () => void;
+    onExpand?: () => void;
+    onSwap?: () => void;
+  }) => (
     <>
       <button type="button" onClick={onClose}>
         Close thread
       </button>
+      {onSwap && (
+        <button type="button" onClick={onSwap}>
+          Swap sides
+        </button>
+      )}
       {onExpand && (
         <button type="button" onClick={onExpand}>
           Expand
@@ -1437,6 +1450,99 @@ describe('the second thread beside the open one', () => {
       await act(async () => openTranscriptPanel(store, room.roomId));
       expect(state.view?.shownPanel).toBe('transcript');
       expect(panel()).toBeNull();
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    });
+  });
+
+  describe('holds thread moves for inline edits', () => {
+    it.each([
+      ['Swap sides', 'kept'],
+      ['Swap sides', 'main'],
+      ['Expand', 'kept'],
+      ['Expand', 'main'],
+      ['Keep', 'main'],
+    ] as const)('blocks room %s while editing in the %s thread', async (action, editing) => {
+      const store = getDefaultStore();
+      const pin = action === 'Keep' ? null : JSON.stringify(storedPick('$b'));
+      if (pin) localStorage.setItem(storageKey, pin);
+      if (editing === 'kept') state.inSecond = <UnsavedEdit />;
+      else state.inView = <UnsavedEdit />;
+      state.pathname = '/home/!other';
+      await renderRoom('$a');
+
+      const exit = vi.fn();
+      const attempt = () =>
+        act(async () => {
+          if (action === 'Keep') {
+            expect(state.view?.onKeepThread).toBeTypeOf('function');
+            state.view?.onKeepThread?.(exit, { roomId: otherRoom.roomId });
+          } else screen.getByRole('button', { name: action }).click();
+        });
+      const editor = screen.getByRole('textbox', { name: 'Unsaved inline edit' });
+      fireEvent.change(editor, { target: { value: 'Changed inline reply' } });
+      await attempt();
+      expect(state.navigateRoomThread).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+      expect(localStorage.getItem(storageKey)).toBe(pin);
+      expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+      expect(screen.getByRole('textbox', { name: 'Unsaved inline edit' })).toHaveProperty(
+        'value',
+        'Changed inline reply'
+      );
+
+      state.inSecond = undefined;
+      state.inView = undefined;
+      await rerenderRoom?.();
+      const preserveNotice = action === 'Swap sides' && editing === 'main';
+      if (preserveNotice) store.set(destinationNoticeAtom, 'unavailable');
+      await attempt();
+      if (action === 'Keep') expect(exit).toHaveBeenCalledOnce();
+      else expect(state.navigateRoomThread).toHaveBeenCalledOnce();
+      expect(localStorage.getItem(storageKey)).toBe(
+        action === 'Expand' ? pin : JSON.stringify(storedPick('$a', otherRoom.roomId))
+      );
+      expect(store.get(destinationNoticeAtom)).toBe(preserveNotice ? 'unavailable' : undefined);
+    });
+
+    it('blocks overview Expand while editing in the kept thread', async () => {
+      const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+      const store = getDefaultStore();
+      const pin = JSON.stringify(storedPick('$b'));
+      localStorage.setItem(storageKey, pin);
+      state.pathname = '/threads/';
+      state.thread = undefined;
+      state.inSecond = <UnsavedEdit />;
+      const ui = () => (
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <DestinationTestProvider>
+            <SecondThreadOverviewHost>All Threads</SecondThreadOverviewHost>
+          </DestinationTestProvider>
+        </ScreenSizeProvider>
+      );
+      const { rerender } = await act(async () => render(ui()));
+      const expand = () => act(async () => screen.getByRole('button', { name: 'Expand' }).click());
+      const editor = screen.getByRole('textbox', { name: 'Unsaved inline edit' });
+      fireEvent.change(editor, { target: { value: 'Changed inline reply' } });
+      await expand();
+      expect(state.navigateRoomThread).not.toHaveBeenCalled();
+      expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+      expect(screen.getByRole('textbox', { name: 'Unsaved inline edit' })).toHaveProperty(
+        'value',
+        'Changed inline reply'
+      );
+
+      state.inSecond = undefined;
+      await act(async () => rerender(ui()));
+      await expand();
+      expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
+        room.roomId,
+        '$b',
+        undefined,
+        {
+          returnToOrigin: true,
+        }
+      );
+      expect(localStorage.getItem(storageKey)).toBe(pin);
       expect(store.get(destinationNoticeAtom)).toBeUndefined();
     });
   });

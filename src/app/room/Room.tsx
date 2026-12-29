@@ -1,4 +1,5 @@
 import {
+  blockTransientDeparture,
   destinationNoticeAtom,
   openLocalRoomAction,
   useLocalRoomActionHandoff,
@@ -1014,8 +1015,10 @@ function RoomContent() {
   }
   const secondThread = useSecondThreadControl(second, roomId, requestSecond);
   const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
+  const blockThreadMove = () =>
+    blockTransientDeparture(store, unsavedWork, { clearStaleNotice: true });
   const promoteKept = (swapFrom?: typeof liveMain) => {
-    if (!kept || !second.allows(kept)) return;
+    if (!kept || !second.allows(kept) || blockThreadMove()) return;
     if (swapFrom) {
       if (!second.move(swapFrom, { roomId: kept.roomId, threadId: kept.rootId })) return;
     } else saveThreadReadingPlace(client, store, kept);
@@ -1031,7 +1034,8 @@ function RoomContent() {
   const keepMain: RoomViewProps['onKeepThread'] =
     liveMain && !second.occupied
       ? (exit, target) => {
-          if (!second.move(liveMain, target.roomId ? target : undefined)) return;
+          if (blockThreadMove() || !second.move(liveMain, target.roomId ? target : undefined))
+            return;
           exit();
         }
       : undefined;
@@ -1350,11 +1354,10 @@ function RoomContent() {
     },
     [navigateRoom, navigateRoomThread, roomId]
   );
-  const blockDeparture = useCallback(() => {
-    if (!hasTransientWork(store.get(unsavedWork))) return false;
-    store.set(destinationNoticeAtom, 'unfinishedWork');
-    return true;
-  }, [store, unsavedWork]);
+  const blockDeparture = useCallback(
+    () => blockTransientDeparture(store, unsavedWork),
+    [store, unsavedWork]
+  );
 
   // With canvases off, a canvas asks for a text version in its thread's draft, never over work.
   const textRequest = useMemo(() => {

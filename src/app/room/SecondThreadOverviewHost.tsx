@@ -6,7 +6,7 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PanelRow } from '../members/PanelRow';
-import { destinationNoticeAtom } from '../navigation/destinationContext';
+import { blockTransientDeparture, destinationNoticeAtom } from '../navigation/destinationContext';
 import { KeptOverviewLinksContext, SecondThreadContext } from '../navigation/secondThread';
 import {
   hasTransientWork,
@@ -81,10 +81,10 @@ function OverviewContent({ children }: { children: ReactNode }) {
   });
 
   const expand = () => {
-    if (thread && second.allows(thread)) {
-      saveThreadReadingPlace(mx, store, thread);
-      navigateRoomThread(thread.roomId, thread.rootId, undefined, { returnToOrigin: true });
-    }
+    if (!thread || !second.allows(thread)) return;
+    if (blockTransientDeparture(store, unsavedWork, { clearStaleNotice: true })) return;
+    saveThreadReadingPlace(mx, store, thread);
+    navigateRoomThread(thread.roomId, thread.rootId, undefined, { returnToOrigin: true });
   };
   const panel = usePanelSlot(
     thread && room && fits ? (

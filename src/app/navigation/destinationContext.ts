@@ -2,7 +2,7 @@ import { atom, type createStore, useStore } from 'jotai';
 import { createContext, useContext } from 'react';
 import type { PanelMode } from '../ui/panels/roomPanels';
 import { openRoomDestinationDialog } from './roomDestinationDialogs';
-import { hasTransientWork, useUnsavedAnswers } from './unsavedMessageAnswers';
+import { hasTransientWork, type UnsavedAnswers, useUnsavedAnswers } from './unsavedMessageAnswers';
 import { randomUuid } from '../lib/randomUuid';
 import type { useRoomNavigate } from './useRoomNavigate';
 import { destinationVisitState, readDestinationVisit } from '../routes/historyStack';
@@ -24,6 +24,20 @@ export type PendingRoomDestination = { roomId: string; visitId?: string } & (
 );
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
 export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
+
+export function blockTransientDeparture(
+  store: ReturnType<typeof createStore>,
+  unsaved: UnsavedAnswers,
+  { clearStaleNotice = false } = {}
+) {
+  if (hasTransientWork(store.get(unsaved))) {
+    store.set(destinationNoticeAtom, 'unfinishedWork');
+    return true;
+  }
+  if (clearStaleNotice && store.get(destinationNoticeAtom) === 'unfinishedWork')
+    store.set(destinationNoticeAtom, undefined);
+  return false;
+}
 
 type JobPanelId = 'subagents' | 'workflow';
 
