@@ -40,9 +40,9 @@ case "$2" in
   env) echo 'export E2E_LIVEKIT_SERVICE_URL=http://127.0.0.1:29501' ;;
   preflight)
     if [ "${{LIVEKIT:-}}" = 1 ] || [ -s "$RTC_STATE/auth.pid" ]; then echo 'RTC fixture busy' >&2; exit 2; fi ;;
-  up|down)
-    echo "rtc-$2" >> "$EVENTS"
-    if [ "$2:${{BLOCK:-}}" = up:rtc ]; then touch "$READY"; {WAIT_FOR_RELEASE}; fi
+  create|down)
+    echo "rtc-${{2/create/up}}" >> "$EVENTS"
+    if [ "$2:${{BLOCK:-}}" = create:rtc ]; then touch "$READY"; {WAIT_FOR_RELEASE}; fi
     if [ "$2:${{STOP_FAIL:-}}" = down:rtc ]; then exit 7; fi
     ;;
 esac
@@ -287,6 +287,76 @@ fi
                                                       LIVEKIT=livekit), 2))
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_rtc_explicit_up_reuses_components_but_auto_run_never_adopts_them(self) -> None:
+        rtc = "scripts/e2e-rtc.sh"
+        state = Path(self.env["RTC_STATE"])
+        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
+            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
+        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        (self.tmp / "bin/docker").write_text('''#!/bin/sh
+case "$1" in
+    ps)
+        if [ "${LATE_KIT:-}" = 1 ] && [ ! -e "$READY.probed" ]; then touch "$READY.probed"; exit 0; fi
+        if [ -f "$READY" ]; then
+            case "$*" in
+                *label=*) [ "${*##*label=}" = "$(cat "$READY")" ] || exit 0 ;;
+            esac
+            echo fixture-kit
+        fi ;;
+    run)
+        echo kit-start >> "$EVENTS"
+        case "$*" in
+            *--label*) label=${*##*--label }; printf '%s' "${label%% *}" > "$READY" ;;
+            *) touch "$READY" ;;
+        esac
+        if [ "${LATE_AUTH:-}" = 1 ]; then cp "$RTC_STATE/auth.saved" "$RTC_STATE/auth.pid"; fi ;;
+    rm) echo kit-stop >> "$EVENTS"; unlink "$READY" ;;
+    *) echo "unexpected-docker-$1" >> "$EVENTS"; exit 99 ;;
+esac
+''')
+        state.mkdir(mode=0o700)
+        script = self.repo / "e2e/rtc/authorization-service.mjs"
+        script.parent.mkdir(parents=True)
+        script.write_text('import { createServer } from "node:http";\n'
+                          'createServer((_, res) => res.end("ok")).listen(0, "127.0.0.1", function () { console.log(this.address().port); });\n')
+        (self.tmp / "bin/python3").unlink()
+        with (state / "auth.log").open("w") as out, subprocess.Popen(
+            ["node", str(script), f"--e2e-rtc-auth={state}"], cwd=self.repo, stdout=out,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 5
+                while not (state / "auth.log").stat().st_size and time.monotonic() < deadline:
+                    time.sleep(.02)
+                port = int((state / "auth.log").read_text())
+                (state / "auth.pid").write_text(str(process.pid))
+                self.done(self.start(rtc, "1", "up", FIXTURE_AUTH_PORT=str(port)))  # Fill in only LiveKit.
+                self.done(self.start(rtc, "1", "up", FIXTURE_AUTH_PORT=str(port)))  # Reuse both.
+                self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=str(port)), 2)
+                self.assertEqual(self.journal(), ["kit-start"])
+                # A container found only after the runner armed cleanup still belongs to somebody else.
+                pid_file = state / "auth.pid"
+                pid_file.rename(state / "auth.saved")
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    free_port = str(probe.getsockname()[1])
+                    self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=free_port, LATE_KIT="1"), 2)
+                self.assertTrue(self.ready.exists())
+                self.assertEqual(self.journal(), ["kit-start"])
+                # If auth appears during create, remove only the container that this invocation started.
+                self.ready.unlink()
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=str(probe.getsockname()[1]),
+                                         LATE_AUTH="1"), 1)
+                self.assertEqual(self.journal(), ["kit-start", "kit-start", "kit-stop"])
+                self.assertFalse(self.ready.exists())
+                self.assertEqual(int((state / "auth.pid").read_text()), process.pid)
+                self.assertIsNone(process.poll())
+                self.assertFalse(list(self.slots.iterdir()))
+            finally:
+                process.terminate()
 
     def test_rtc_down_distinguishes_absence_from_a_failed_probe_or_removal(self) -> None:
         rtc = self.repo / "scripts/e2e-rtc.sh"

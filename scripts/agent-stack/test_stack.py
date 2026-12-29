@@ -853,6 +853,53 @@ class CommandLineTests(unittest.TestCase):
         with self.starting():
             self.assertEqual(self.main("7", "up"), 0, self.stderr.getvalue())
 
+    def test_missing_executable_does_not_erase_previous_pids_or_strand_the_slot(self) -> None:
+        real_start = stack.start_process
+        for after_stub in (False, True):
+            with self.subTest(after_stub=after_stub), self.starting():
+                stub = mock.Mock(pid=123, **{"poll.return_value": 0})
+
+                def start(command, **kwargs):
+                    return stub if "--tag" in command else real_start(command, **kwargs)
+
+                self.start_process.side_effect = start if after_stub else real_start
+                # The fixture venv has no executable: Popen itself fails, no child handle is returned.
+                self.assertEqual(self.main("7", "up"), 1)
+                self.assertIn("No such file or directory", self.stderr.getvalue())
+                state = stack.read_state(self.slot_dir)
+                if after_stub:
+                    self.assertEqual(state["pids"], {"stub": 123})
+                else:
+                    self.assertEqual(state, {"startup": "preparing"})
+                self.assertNotEqual(state.get("startup"), "launching")
+                with mock.patch.object(stack, "stop_process") as stop:
+                    if after_stub:
+                        self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
+                        self.assertIn(mock.call(123, str(self.slot_dir)), stop.call_args_list)
+                        self.assertFalse(self.slot_dir.exists())
+                    else:
+                        with self.starting():
+                            self.assertEqual(self.main("7", "up"), 0, self.stderr.getvalue())
+                        self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
+
+        with self.starting():
+            self.start_process.side_effect = real_start
+            real_open, popen = Path.open, stack.subprocess.Popen
+            output = mock.MagicMock()
+            output.__exit__.side_effect = OSError("could not close log after spawn")
+
+            def open_log(path, *args, **kwargs):
+                return output if path == self.slot_dir / "stub.log" else real_open(path, *args, **kwargs)
+
+            def spawn(*args, **kwargs):
+                return mock.Mock() if kwargs.get("stdout") is output else popen(*args, **kwargs)
+
+            with mock.patch.object(Path, "open", open_log), mock.patch.object(stack.subprocess, "Popen", spawn):
+                with self.assertRaisesRegex(OSError, "could not close log"):
+                    self.main("7", "up")
+            self.assertEqual(stack.read_state(self.slot_dir)["startup"], "launching")
+            self.assertEqual(self.main("7", "down"), 1)
+
     def test_down_keeps_unrecorded_spawn_and_legacy_missing_state(self) -> None:
         self.slot_dir.mkdir()
         (self.slot_dir / "backend.log").touch()

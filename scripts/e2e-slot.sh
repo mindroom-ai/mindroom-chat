@@ -156,7 +156,7 @@ main() {
     rtc_service preflight
     require_slot
     cleanup_rtc=1
-    run_child rtc_service up
+    run_child rtc_service create "${claim##*/}"
   fi
   if [ "$fresh" = 1 ]; then
     fresh_preflight
@@ -283,9 +283,9 @@ stop_slot() {
     [[ "$mode" = operator ]] || owns_slot || return 1
     without_token "$@"
   }
-  # An interrupted up may have left its container or authorization process behind.
+  # A refused or interrupted create must not stop RTC outside this claim.
   if [[ "$cleanup_rtc" = 1 ]]; then
-    stop_owned rtc_service down || failed=1
+    stop_owned rtc_service down "${claim##*/}" || failed=1
   fi
   if [[ "$mode" = operator || "$cleanup_matrix" = 1 ]]; then
     if [[ "$mode" != operator && "$fresh" = 0 ]]; then
@@ -315,7 +315,7 @@ cleanup_slot() {
       printf '  E2E_AGENT_STACK_ROOT=%q E2E_CHECKOUT=%q bash %q %q down\n' \
         "$agent_root" "$PWD" "$helpers/e2e-slot.sh" "$slot" >&2
     elif [[ "$cleanup_rtc" = 1 ]]; then
-      printf '  bash %q %q down\n' "$helpers/e2e-rtc.sh" "$slot" >&2
+      printf '  bash %q %q down %q\n' "$helpers/e2e-rtc.sh" "$slot" "${claim##*/}" >&2
       if [[ "$cleanup_matrix" = 1 ]]; then
         printf "  E2E_LIVEKIT_SERVICE_URL='' E2E_MATRIX_PORT=%q COMPOSE_PROJECT_NAME=%q docker compose -f %q up -d --wait\n" \
           "$E2E_MATRIX_PORT" "$COMPOSE_PROJECT_NAME" "$compose_file" >&2

@@ -599,17 +599,31 @@ def stop_process(
     raise StackError(f"PID {pid} did not confirm exit; leaving slot state in place")
 
 
+class SpawnError(StackError):
+    """The launch failed before a child could run."""
+
+
 def start_process(command: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> subprocess.Popen[bytes]:
-    with log_path.open("ab") as output:
-        return subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+    try:
+        output = log_path.open("ab")
+    except OSError as error:
+        raise SpawnError(str(error)) from error
+    with output:
+        try:
+            return subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as error:
+            # Only reported exec/chdir failures prove the child never ran the command.
+            if error.filename in (command[0], str(cwd)):
+                raise SpawnError(str(error)) from error
+            raise
 
 
 def exit_status(process: subprocess.Popen[bytes]) -> str:
@@ -1668,7 +1682,11 @@ def start(
     def launch(name: str, command: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
         # A hard interruption between spawning and writing the PID is not proof of absence.
         state_path.write_text(json.dumps({**state, "startup": "launching"}, indent=1))
-        process = processes[name] = start_process(command, cwd=cwd, env=env, log_path=slot_dir / f"{name}.log")
+        try:
+            process = processes[name] = start_process(command, cwd=cwd, env=env, log_path=slot_dir / f"{name}.log")
+        except SpawnError:
+            state_path.write_text(json.dumps(state if processes else PREPARING, indent=1))
+            raise
         state["pids"][name] = process.pid
         state_path.write_text(json.dumps(state, indent=1))
         return process
