@@ -20,6 +20,7 @@ import {
   createLegacyMediaClient,
   persistAttachmentEvents,
 } from '../../event-store/cache/__tests__/attachmentFixtures';
+import * as cacheDb from '../../event-store/cache/db';
 import { resetCacheStoreForTesting } from '../../event-store/cache/db';
 import {
   clearLongTextHydrationCache,
@@ -323,6 +324,50 @@ describe('createThreadFirstPaintGate', () => {
       parsed: getCachedLongTextContent(tail, mx),
       saved: await repository.getCachedAttachmentCacheMetadata(mx, tail.mxcUri),
     }).toEqual({ aborted: !shared, parsed: undefined, saved: undefined });
+  });
+
+  it('does not start saving a long text after closing during blob validation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const validationStarted = deferred<void>();
+    const resumeValidation = deferred<void>();
+    const readText = Blob.prototype.text;
+    const text = vi.spyOn(Blob.prototype, 'text').mockImplementationOnce(function (this: Blob) {
+      validationStarted.resolve();
+      return resumeValidation.promise.then(() => readText.call(this));
+    });
+    const put = vi.spyOn(cacheDb, 'putCachedAttachment');
+    onTestFinished(() => {
+      text.mockRestore();
+      put.mockRestore();
+      clearAttachmentRepositoryMemory();
+      resetCacheStoreForTesting();
+      vi.unstubAllGlobals();
+    });
+    const repository = await vi.importActual<
+      typeof import('../../event-store/cache/attachmentRepository')
+    >('../../event-store/cache/attachmentRepository');
+    const hydrate = vi
+      .mocked(hydrateCachedLongText)
+      .mockImplementationOnce(repository.hydrateCachedLongText);
+    const mx = createLegacyMediaClient({
+      baseUrl: 'https://example.org',
+      userId: '@test:example.org',
+    });
+    const rows = [reply(1, true)];
+    await persistAttachmentEvents(mx, rows);
+    const tail = getTailLongTextSources(rows, undefined)[0]!;
+    vi.stubGlobal('fetch', async () => new Response('{"body":"Full reply"}'));
+    const onRelease = vi.fn();
+    const gate = createThreadFirstPaintGate({ held: true, mx, readTail: () => [tail], onRelease });
+    gate.ready();
+    await validationStarted.promise;
+    gate.cancel();
+    resumeValidation.resolve();
+
+    await expect(hydrate.mock.results[0]!.value).resolves.toEqual(tail.previewContent);
+    expect(put).not.toHaveBeenCalled();
+    expect(onRelease).not.toHaveBeenCalled();
   });
 
   it('releases at the cap from the open while a sidecar hangs, and never once cancelled or not held', () => {

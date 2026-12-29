@@ -259,15 +259,14 @@ export const readCheckpointWindow = async (
 export const storeWindow = (
   visit: CheckpointWindow,
   events: Map<string, AllThreadsLocalEvents>,
-  pending?: ReadonlyMap<string, RoomSnapshot>
+  owns?: (snapshot: RoomSnapshot, key: string) => boolean
 ) => {
-  const visible = pending && new Set(visit.viewport?.anchors.map(keyOf));
   let changed = false;
   events.forEach((local, key) => {
     const id = parseCrossRoomThreadIndexKey(key);
     if (!id) return;
     const held = visit.rooms.get(id.roomId);
-    if (!held || (pending && (held !== pending.get(key) || !visible?.has(key)))) return;
+    if (!held || (owns && !owns(held, key))) return;
     if (held.hydrate(id.threadRootId, local)) changed = true;
   });
   return changed;
@@ -388,7 +387,12 @@ export const reportCheckpointViewport = async (
       includeOffscreenSignals: false,
       reads,
     });
-    return storeWindow(visit, events, requested);
+    const visible = new Set(visit.viewport?.anchors.map(keyOf));
+    return storeWindow(
+      visit,
+      events,
+      (held, key) => held === requested.get(key) && visible.has(key)
+    );
   } finally {
     for (const anchor of missing) requested.get(keyOf(anchor))?.pending.delete(anchor.rootId);
   }
