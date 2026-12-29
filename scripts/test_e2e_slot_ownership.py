@@ -25,6 +25,9 @@ GATE = "scripts/push-gate.sh"
 MATRIX = "scripts/perf/real-work/matrix.sh"
 WAIT_FOR_RELEASE = 'while [ ! -f "$READY.finish" ]; do sleep .02; done'
 requires_flock = unittest.skipUnless(shutil.which("flock"), "flock is not installed")
+AGENT_HELPER = """import { fileURLToPath } from 'node:url';
+export const STACK_SCRIPT = fileURLToPath(new URL('../../scripts/agent-stack/stack.py', import.meta.url));
+"""
 
 
 def free_loopback_port() -> str:
@@ -41,7 +44,7 @@ class SlotOwnershipTests(PluginDirTestCase):
         self.repo, self.sha = self.repository({
             **dict.fromkeys((SLOT, SUITE, GATE, MATRIX, "scripts/private-dir.sh", "scripts/e2e-results-tsv.mjs",
                              "scripts/matrix_http.py", "e2e/perf/real-work.live.spec.ts"), ""),
-            "e2e/helpers/agentStack.ts": "new URL('../../scripts/agent-stack/stack.py', import.meta.url)\n",
+            "e2e/helpers/agentStack.ts": AGENT_HELPER,
             "scripts/agent-stack/stub_model.py": "# fixture\n",
             **dict.fromkeys(re.findall(r"^  (e2e/\S+\.spec\.ts) +#", gate, re.M), "// scripts/e2e-rtc.sh\n"),
             "scripts/e2e-rtc.sh": f'''#!/bin/bash
@@ -58,7 +61,7 @@ esac
 ''',
             "scripts/agent-stack/stack.py": '''import os, shutil, sys
 from pathlib import Path
-if sys.argv[2] == "down":
+if __name__ == "__main__" and sys.argv[2] == "down":
     print("agent-down", file=open(os.environ["EVENTS"], "a"))
     if os.environ.get("MATRIX_STOP_FAIL"):
         sys.exit(7)
@@ -295,6 +298,33 @@ fi
         self.assertEqual(list(self.snapshots.glob("suite-*")), [run])
         row, = (run / "results.tsv").read_text().splitlines()[1:]
         self.assertEqual(row.split("\t")[1:3], ["1", "0"])
+
+        # A passing report with teardown failure is retryable, but a completed failing test is not.
+        manifest = run / "manifest.tsv"
+        line, = manifest.read_text().splitlines()
+        cells = line.split("\t")
+        cells[4] = "1"
+        failed = run / "json/failed.json"
+        failed.write_text(Path(cells[1]).read_text().replace('"expected"', '"unexpected"'))
+        immutable = ["e2e/completed.spec.ts", str(failed), cells[2], "preview", "1", "0"]
+        manifest.write_text("\t".join(cells) + "\n" + "\t".join(immutable) + "\n")
+        self.done(self.start(SUITE, "--resume", str(run), "--slots", "1"), 1)
+        self.assertFalse(Path(cells[1]).exists(), "the retried spec must not reuse its previous report")
+        self.assertIn("\t".join(immutable), manifest.read_text())
+        self.done(self.start(SUITE, "--resume", str(run), "--slots", "1", WRITE_REPORT="1"), 1)
+        rows = {row.split("\t")[0]: row.split("\t")[1:3] for row in (run / "results.tsv").read_text().splitlines()[1:]}
+        self.assertEqual(rows, {spec.removeprefix("e2e/"): ["1", "0"], "completed.spec.ts": ["0", "1"]})
+
+    def test_ordinary_snapshot_preserves_the_agent_stack_module(self) -> None:
+        self.done(self.start(SLOT, "1", "--snapshot", "python3", "-B", "-c",
+                             "import sys; sys.path.insert(0, 'scripts/agent-stack'); import stack"))
+        stack = "scripts/agent-stack/stack.py"
+        self.assertEqual((self.snapshots / "slot-1" / stack).read_bytes(), (self.repo / stack).read_bytes())
+
+    def test_checkout_runner_passes_its_claim_to_agent_commands(self) -> None:
+        self.done(self.start(SLOT, "1", "bash", "-ec",
+                             'test "$E2E_SLOT_CLAIM" -ef "$E2E_LIVE_SLOTS_DIR/1.live.json"',
+                             E2E_SLOT_CLAIM="not-the-current-claim"))
 
     def test_fresh_refuses_existing_rtc(self) -> None:
         rtc = Path(self.env["RTC_STATE"])
@@ -635,7 +665,7 @@ fi
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
         for relative, content in {
             "e2e/perf/real-work.live.spec.ts": "pinned benchmark, including an old afterAll\n",
-            "e2e/helpers/agentStack.ts": "new URL('../../scripts/agent-stack/stack.py', import.meta.url)\n",
+            "e2e/helpers/agentStack.ts": AGENT_HELPER,
             "scripts/agent-stack/stub_model.py": "pinned workload model\n",
             "scripts/matrix_http.py": "# fixture\n",
         }.items():
@@ -684,14 +714,16 @@ test "$MINDROOM_BUILD_VERSION" = "$PINNED"
 grep -q 'pinned workload model' scripts/agent-stack/stub_model.py
 if [ "$1" = playwright ]; then
     grep -q 'pinned benchmark' "$3"
+    grep -Fxq 'raise SystemExit("historical stack invoked")' scripts/agent-stack/stack.py
+    entry=$(node --input-type=module -e 'import {STACK_SCRIPT} from "./e2e/helpers/agentStack.ts"; console.log(STACK_SCRIPT)')
     if [ "${REASSIGN:-}" = 1 ]; then
         live="$E2E_LIVE_SLOTS_DIR/1.live.json"
         unlink "$live"
         printf replacement > "$live"
     else
-        python3 scripts/agent-stack/stack.py 1 up --agents 2
+        python3 "$entry" 1 up --agents 2
     fi
-    python3 scripts/agent-stack/stack.py 1 down || echo historical-afterAll-failed >> "$EVENTS"
+    python3 "$entry" 1 down || echo historical-afterAll-failed >> "$EVENTS"
     printf 'benchmark-ended\\n' >> "$EVENTS"
     mkdir -p test-results/perf/real-work
     printf '{}' >test-results/perf/real-work/score.json
@@ -726,10 +758,17 @@ fi
         agent.write_text(guarded[1])
         events = self.journal()
         out = self.done(self.start(SLOT, "1", "--snapshot", "false"), 2)
-        self.assertIn("incompatible real-work fixture", out)
+        self.assertIn("incompatible agent fixture", out)
         self.assertEqual(self.journal(), events)
         self.assertEqual(original.read_text(), "never write through a snapshot symlink\n")
         self.assertFalse(list(self.slots.iterdir()))
+
+        helper = self.repo / "e2e/helpers/agentStack.ts"
+        helper.write_text("// stack.py with a nonstandard fixture entry\n")
+        subprocess.run([*git, "commit", "-qam", "unsupported historical helper"], cwd=self.repo, check=True, timeout=10)
+        out = self.done(self.start(SLOT, "1", "--snapshot", "false"), 2)
+        self.assertIn("incompatible agent fixture", out)
+        self.assertEqual(self.journal(), events)
 
     def test_backend_vacancy_is_checked_by_stack_owner(self) -> None:
         for script in ("agent-stack/stack.py", "matrix_http.py"):

@@ -1478,6 +1478,22 @@ def backend_bin(checkout: Path, sha: str, args: argparse.Namespace) -> Path:
     return prepare_source(checkout, sha, extras).resolve() / ".venv" / "bin"
 
 
+def require_slot_claim(slot: int) -> None:
+    """The E2E runner shares its hard-link claim; a direct operator command has none."""
+    if not (claim_path := os.environ.get("E2E_SLOT_CLAIM")):
+        return
+    claim = Path(claim_path)
+    if claim.is_absolute() and claim.name.startswith(f".e2e-{slot}."):
+        live = claim.with_name(f"{slot}.live.json")
+        try:
+            left, right = claim.lstat(), live.lstat()
+            if stat.S_ISREG(left.st_mode) and stat.S_ISREG(right.st_mode) and os.path.samestat(left, right):
+                return
+        except OSError:
+            pass
+    raise StackError(f"lost the slot claim ({claim})", 2)
+
+
 def up(slot: int, args: argparse.Namespace) -> dict:
     checkout = resolve_checkout(args.checkout)
     port = ports(slot)
@@ -1506,6 +1522,7 @@ def up(slot: int, args: argparse.Namespace) -> dict:
         and token_is_valid(homeserver, (state.get("tester") or {}).get("accessToken"))
         and token_is_valid(homeserver, state.get("routerToken"))
     ):
+        require_slot_claim(slot)
         return state
     if state:
         log(
@@ -1535,6 +1552,7 @@ def up(slot: int, args: argparse.Namespace) -> dict:
             f"{needs} needs {' and '.join(missing)} in the environment; source the key file into the command",
             EXIT_NO_KEYS,
         )
+    require_slot_claim(slot)
     stop(slot_dir)
     processes: dict[str, subprocess.Popen[bytes]] = {}
     try:
@@ -1574,6 +1592,7 @@ def start(
     computers = computers_setting(args, sha)
     if computers and not args.computer_image:
         build_worker_image(checkout, sha, computers["image"])
+    require_slot_claim(slot)
     # Only the stub mode runs the stub model.
     real = args.model in ("real", "live")
     agents = {**AGENTS[args.model], **worker_names(args.agents)}
@@ -1703,6 +1722,7 @@ def start(
     }
 
     def launch(name: str, command: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
+        require_slot_claim(slot)
         # A hard interruption between spawning and writing the PID is not proof of absence.
         state_path.write_text(json.dumps({**state, "startup": "launching"}, indent=1))
         try:
@@ -1800,6 +1820,7 @@ def start(
         return "\n--- backend.log ---\n" + tail
 
     def backend_alive() -> None:
+        require_slot_claim(slot)
         if not alive(backend.pid, str(slot_dir), process=backend):
             raise StackError(f"MindRoom exited while starting{exit_status(backend)}{backend_log_tail()}")
 
@@ -1875,6 +1896,7 @@ def start(
 
     wait_until("the agents to join the lobby", agents_in_lobby, 120, 1, backend_log_tail)
 
+    require_slot_claim(slot)
     state.update(
         {
             "tester": {
@@ -2028,6 +2050,7 @@ def main() -> int:
                 if not available:
                     raise StackError(f"slot is busy or has unknown state ({root}/slot-{args.slot}); stop it or pick another slot", 2)
                 return 0
+            require_slot_claim(args.slot)
             slot_dir = slot_path(root, args.slot)
             # Also a slot that an earlier version of this script left readable to others.
             if slot_dir.is_dir():

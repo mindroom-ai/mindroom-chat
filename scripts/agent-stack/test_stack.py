@@ -420,6 +420,7 @@ class CommandLineTests(unittest.TestCase):
         # A real model or plugin directories that the shell running the tests sets stay out of them.
         environment = {
             "E2E_AGENT_STACK_ROOT": directory.name,
+            "E2E_SLOT_CLAIM": "",
             "E2E_AGENT_MODEL": "",
             "E2E_AGENT_TRANSCRIPTION": "",
             "E2E_AGENT_CLIENT_SESSIONS": "",
@@ -901,6 +902,57 @@ class CommandLineTests(unittest.TestCase):
                     self.main("7", "up")
             self.assertEqual(stack.read_state(self.slot_dir)["startup"], "launching")
             self.assertEqual(self.main("7", "down"), 1)
+
+    def test_managed_up_rechecks_claim_before_restarting_the_stack(self) -> None:
+        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
+        claim.touch()
+        os.link(claim, live)
+        with self.starting():
+            self.assertEqual(self.main("7", "up"), 0)
+        state = (self.slot_dir / "state.json").read_bytes()
+
+        def reassign(*_args):
+            live.unlink()
+            live.write_text("replacement")
+
+        def changed_commit(*_args):
+            reassign()
+            return "b" * 40
+
+        with self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}), mock.patch.object(
+            stack, "resolve_commit", side_effect=changed_commit,
+        ):
+            self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
+            self.start_process.assert_not_called()
+        self.assertEqual((self.slot_dir / "state.json").read_bytes(), state)
+
+        # An old worker might see an otherwise reusable replacement; do not return its tokens.
+        live.unlink()
+        os.link(claim, live)
+        with (
+            self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}),
+            mock.patch.object(stack, "running", return_value=True),
+            mock.patch.object(stack, "token_is_valid") as valid,
+        ):
+            def validate(*_args):
+                if valid.call_count == 2:
+                    reassign()
+                return True
+
+            valid.side_effect = validate
+            self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
+            self.start_process.assert_not_called()
+        self.assertEqual((self.slot_dir / "state.json").read_bytes(), state)
+
+    def test_managed_up_does_not_launch_after_registration_loses_the_claim(self) -> None:
+        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
+        claim.touch()
+        os.link(claim, live)
+        with self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}):
+            self.register.side_effect = lambda *_: live.unlink() or self.register.return_value
+            self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
+            self.start_process.assert_not_called()
+        self.assertEqual(stack.read_state(self.slot_dir), stack.PREPARING)
 
     def test_down_keeps_unrecorded_spawn_and_legacy_missing_state(self) -> None:
         self.slot_dir.mkdir()

@@ -21,8 +21,8 @@
 # specs with tests in its last one, `skipped (no service)`.
 # Each start deletes the output/ and json/ of runs untouched for two days (logs and results stay).
 # --resume finishes an interrupted run in its directory: the same commit and spec list, every spec
-# it has no result for yet, including runs that left no report (pass the Playwright options again
-# if the run had its own).
+# it has no completed test result for yet, including runner-only failures (pass the Playwright
+# options again if the run had its own).
 set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # run is in progress (a shared checkout) cannot change what that run executes next.
@@ -122,10 +122,7 @@ main() {
     done
   if [ -n "$resume" ]; then
     run="$resume"
-    # A run that left no Playwright report (Docker or the app server failed first) has no result.
-    while IFS= read -r line; do
-      if [ -s "$(cut -f 2 <<<"$line")" ]; then printf '%s\n' "$line"; fi
-    done <"$run/manifest.tsv" >"$run/manifest.kept"
+    node "$helpers/e2e-results-tsv.mjs" --completed-manifest "$run/manifest.tsv" >"$run/manifest.kept"
     mv "$run/manifest.kept" "$run/manifest.tsv"
     mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -vxF -f <(cut -f 1 "$run/manifest.tsv") || true)
   else
@@ -160,13 +157,15 @@ main() {
   }
 
   work() {
-    local slot="$1" line server spec key started status load
+    local slot="$1" line server spec key report started status load
     trap stop_jobs INT TERM
     while line="$(next_spec)" && [ -n "$line" ]; do
       server="${line%%$'\t'*}"
       spec="${line#*$'\t'}"
       key="${spec#e2e/}"
       key="${key//\//__}"
+      report="$run/json/$key.json"
+      if [[ -e "$report" || -L "$report" ]]; then unlink "$report"; fi
       started=$SECONDS
       status=0
       # The machine's 1-minute load average when the spec starts, to tell load failures apart.
@@ -194,13 +193,13 @@ main() {
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
       # Keep SIGINT available to Playwright even though cancellation reaches the runner as TERM.
       set -m
-      PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
+      PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
         bash "$helpers/e2e-slot.sh" "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
         "${playwright_options[@]}" </dev/null >"$run/logs/$key.log" 2>&1 &
       set +m
       wait "$!" || status=$?
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$report" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
     done

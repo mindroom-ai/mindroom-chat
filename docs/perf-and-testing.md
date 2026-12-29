@@ -124,7 +124,8 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
   The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
-  The slot runner adapts the standard agent helper's stack entry point in the disposable real-work snapshot, including suite runs, so a historical multi-agent `afterAll` cannot stop the stack itself.
+  The slot runner redirects the standard agent helper's stack entry point in disposable snapshots without rewriting the archived Python module, so a historical multi-agent `afterAll` cannot stop the stack itself.
+  A fixture can only start or restart the backend while its slot claim still matches.
   If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
   Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
   Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic agent-stack teardown; a standalone run leaves its stack for the operator.
@@ -240,6 +241,7 @@ just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts>.<id> --slots 2
 - Records the 1-minute load average at each spec start via `node:os` `loadavg()` (note: `e2e-suite.sh` and `e2e-slot.sh` require `flock` and Bash 4.4+ for `mapfile -d`, standard on Linux).
 - `scripts/e2e-results-tsv.mjs` (`--manifest <manifest.tsv>` or `<report.json>...`) emits columns: `spec`, `passed`, `failed`, `skipped`, `first error`, `flaky`, `seconds`, `server`, `load`, `skipped (no service)`. Skips caused by a missing service, fixture, account, or setting are broken out into `skipped (no service)` rather than `skipped`.
 - The suite exits nonzero when the TSV contains failures, including a nonzero slot runner status even when Playwright wrote a passing report.
+- After recovering any retained slot, `--resume` retries specs with missing or invalid reports or runner-only failures, and keeps completed test failures.
 
 ### Homeserver and RTC helpers
 

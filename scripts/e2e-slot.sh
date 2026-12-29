@@ -110,6 +110,7 @@ main() {
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
+  unset E2E_SLOT_CLAIM
   case "$1" in
     preflight) refuse_reserved; check_ports; exit ;;
     down)
@@ -136,6 +137,7 @@ main() {
     claim=
     fail "cannot claim $live"
   fi
+  export E2E_SLOT_CLAIM="$claim"
   if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then fresh_preflight; fi
 
   if [ -n "$snapshot_rev" ]; then
@@ -193,9 +195,7 @@ snapshot() {
   mkdir -p "$tree"
   git archive "$sha" | tar -x -C "$tree"
   ln -s "$repo/node_modules" "$tree/node_modules"
-  if [[ "$slot" != build && ( -e "$tree/e2e/perf/real-work.live.spec.ts" || -L "$tree/e2e/perf/real-work.live.spec.ts" ) ]]; then
-    guard_real_work
-  fi
+  if [[ "$slot" != build ]]; then guard_agent_fixture; fi
   # The copy has no .git, so give the build the version the checkout would report.
   export MINDROOM_BUILD_VERSION="$sha"
   [ "$2" = 1 ] || return 0
@@ -214,29 +214,46 @@ snapshot() {
   fi
 }
 
-guard_real_work() {
+guard_agent_fixture() {
   local stack=scripts/agent-stack/stack.py spec=e2e/perf/real-work.live.spec.ts helper=e2e/helpers/agentStack.ts
+  if [[ ! -e "$tree/$helper" && ! -L "$tree/$helper" && ! -e "$tree/$spec" && ! -L "$tree/$spec" ]]; then return; fi
   require_slot
   (
     [[ ! -L "$tree" ]] && cd "$tree" && [[ ! . -ef "$repo" ]] || exit 2
     for path in scripts scripts/agent-stack "$stack" scripts/agent-stack/stub_model.py e2e e2e/perf "$spec" e2e/helpers "$helper"; do
       [[ ! -L "$path" ]] || exit 2
     done
-    [[ -f "$stack" && -f "$spec" && -f "$helper" && -f scripts/agent-stack/stub_model.py ]] || exit 2
-    grep -Fq '../../scripts/agent-stack/stack.py' "$helper" || exit 2
-    # Historical multi-agent afterAll calls this entry point directly. Only the slot owner may stop it.
+    [[ -f "$stack" && -f "$helper" && -f scripts/agent-stack/stub_model.py ]] || exit 2
+    # Redirect only the standard fixture entry; leave the archived Python module importable.
     require_slot
-    unlink "$stack" || exit 2
+    python3 - "$helper" <<'PY' || exit 2
+from pathlib import Path
+import re
+import sys
+helper = Path(sys.argv[1])
+entry = (rb"(?m)^((?:export )?const STACK_SCRIPT\s*=\s*fileURLToPath\(\s*new URL\(\s*['\"]"
+         rb"\.\./\.\./scripts/agent-stack/)stack\.py(['\"],\s*import\.meta\.url\s*\)\s*\))")
+source, count = re.subn(entry, rb"\1.slot-fixture.py\2", helper.read_bytes())
+if count != 1:
+    sys.exit(2)
+helper.unlink()
+with helper.open("xb") as output:
+    output.write(source)
+PY
     set -o noclobber
-    cat >"$stack" <<'PY' || exit 2
-import os, sys
+    [[ ! -L scripts/agent-stack/.slot-fixture.py ]] || exit 2
+    cat >scripts/agent-stack/.slot-fixture.py <<'PY' || exit 2
+import os
+import sys
 slot, action = sys.argv[1:3]
 if slot != os.environ["E2E_SLOT_NUMBER"] or action not in ("up", "down", "status", "usage"):
-    sys.exit("real-work: expected an agent command for this snapshot's slot")
+    sys.exit("agent fixture: expected an agent command for this snapshot's slot")
 if action != "down":
+    if not os.environ.get("E2E_SLOT_CLAIM"):
+        sys.exit("agent fixture: missing slot claim")
     os.execv(sys.executable, [sys.executable, os.environ["E2E_SLOT_AGENT_STACK"], *sys.argv[1:]])
 PY
-  ) || fail "incompatible real-work fixture in $sha; use a revision with the standard agentStack helper"
+  ) || fail "incompatible agent fixture in $sha; use a revision with the standard agentStack helper"
   export E2E_SLOT_NUMBER="$slot" E2E_SLOT_AGENT_STACK="$helpers/agent-stack/stack.py" E2E_AGENT_STACK_CHECKOUT="$tree"
 }
 
