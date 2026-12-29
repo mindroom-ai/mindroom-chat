@@ -49,14 +49,14 @@ export const addPackImages = (
   pack: PackContent,
   images: ReadonlyArray<{ shortcode: string; image: PackImage }>
 ): PackContent => {
-  const next: PackImages = { ...imagesOf(pack) };
-  const taken = new Set(Object.keys(next));
+  const entries = Object.entries(imagesOf(pack));
+  const taken = new Set(entries.map(([shortcode]) => shortcode));
   images.forEach(({ shortcode, image }) => {
     const free = freeShortcode(taken, shortcode);
     taken.add(free);
-    next[free] = image;
+    entries.push([free, image]);
   });
-  return { ...pack, images: next };
+  return { ...pack, images: Object.fromEntries(entries) };
 };
 
 /** What the edit form of one image changes. */
