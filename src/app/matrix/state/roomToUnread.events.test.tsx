@@ -650,6 +650,7 @@ describe('useBindRoomToUnreadAtom', () => {
     ['later quiet title', '$shown-finish', 3],
     ['shown quiet title', '$title', 3],
     ['retained finish behind approval', '$approval', 5],
+    ['redacted retained finish behind approval', '$approval', 3],
     ['missing thread', '$shown', 5],
   ])('reads Classic rows with %s', async (coverage, expectedTarget, expectedTotal) => {
     const previousSupport = Thread.hasServerSideSupport;
@@ -727,7 +728,7 @@ describe('useBindRoomToUnreadAtom', () => {
       const thread = room.createThread(THREAD_ID, root, [], false);
       await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(summary.getId()));
       const opaque = coverage.includes('opaque');
-      if (opaque) vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      // Isolate Chat's optimistic subtraction from the SDK's encrypted highlight recount.
       if (coverage.startsWith('merged unsigned')) {
         root.setUnsigned({
           'm.relations': { 'm.thread': { count: 3, latest_event: opaqueReply } },
@@ -813,7 +814,7 @@ describe('useBindRoomToUnreadAtom', () => {
         earlier.makeReplaced(finishOf(earlier, '$later-finish', 400));
         rows.unshift(earlier);
       }
-      if (coverage === 'retained finish behind approval') {
+      if (coverage.endsWith('retained finish behind approval')) {
         await vi.waitFor(() =>
           expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe('$other')
         );
@@ -828,6 +829,7 @@ describe('useBindRoomToUnreadAtom', () => {
         expect(getRetainedThreadSummaryReply(thread)?.replacingEvent()).toBe(unseenFinish);
         expect(thread.findEventById('$other')).toBeUndefined();
         expect(thread.findEventById('$retained-finish')).toBeUndefined();
+        if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$other');
         rows.splice(0, 1, approval);
       }
     }

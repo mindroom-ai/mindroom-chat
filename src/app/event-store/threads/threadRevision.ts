@@ -9,7 +9,8 @@ import {
   isKnownRedactedEventId,
   type ReplacementRevision,
 } from '../../matrix/eventRevision';
-import { collectMessageEdits, isReadableEdit, resolveMessageEdits } from '../../matrix/room';
+import { readThreadEditRevision } from '../../matrix/threadBundleEvent';
+import { collectMessageEdits, resolveMessageEdits } from '../../matrix/room';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { getEventPreviewContent } from './threadUtils';
 import { resolveThreadPreview, type ThreadPreviewLocalization } from './threadMessagePreview';
@@ -93,22 +94,10 @@ export const threadEditRevision = (
   edit: MatrixEvent,
   type = 'm.room.message',
   page?: ThreadRevisionPage
-) => {
-  const revision = getReplacementRevision(sender, edit.event);
-  const target = edit.getRelation();
-  if (
-    revision &&
-    target?.rel_type === 'm.replace' &&
-    target.event_id === id &&
-    edit.getType() === type &&
-    (!room.roomId || !edit.getRoomId() || edit.getRoomId() === room.roomId) &&
-    !edit.isRedacted() &&
-    !isThreadEventRemoved(room, revision.eventId, page) &&
-    isReadableEdit(edit)
-  )
-    return revision;
-  return undefined;
-};
+) =>
+  readThreadEditRevision(room, id, sender, edit, type, (eventId) =>
+    isThreadEventRemoved(room, eventId, page)
+  );
 
 export type ThreadRevision = {
   source: ThreadSource;

@@ -38,9 +38,8 @@ type SummarizedThread = {
   replayEvents?: MatrixEvent[] | null;
 };
 
-/** Whether `room` took a redaction of the edit `editId` (eventRevision.ts). */
-const isKnownRedactedEdit = (room: Room | undefined, editId: string | undefined): boolean =>
-  !!room && !!editId && isKnownRedactedEventId(room, editId);
+const isKnownRedacted = (room: Room | undefined, id: string | undefined): boolean =>
+  !!room && !!id && isKnownRedactedEventId(room, id);
 
 /** Any reply of a thread: not its root, nor its title notice. */
 const isThreadReply = (
@@ -65,12 +64,18 @@ export const getRetainedThreadSummaryReply = (
   thread: SummarizedThread | null | undefined
 ): MatrixEvent | undefined => {
   const retained = peekRetainedThreadSummaryReply(thread);
-  if (!retained || !thread) return undefined;
+  if (
+    !retained ||
+    !thread ||
+    retained.isRedacted() ||
+    isKnownRedacted(thread.room, retained.getId())
+  )
+    return undefined;
   // The SDK takes a redacted bundled edit off the copies it holds, from their bundle too; it does
   // not hold this one. The app hides an edit it cannot decrypt yet from replacingEvent(), not
   // from replacingEventId().
   const editId = retained.replacingEventId();
-  if (editId && isKnownRedactedEdit(thread.room, editId)) {
+  if (editId && isKnownRedacted(thread.room, editId)) {
     const { unsigned } = stripRedactedRelationsFromRawEvent(retained.event, new Set([editId]));
     retained.setUnsigned(unsigned ?? {});
     showNewestEdit(thread, retained);
@@ -140,7 +145,7 @@ const showNewestEdit = (thread: SummarizedThread, target: MatrixEvent): boolean 
   const waiting = waitingEditsFor(thread, targetId).filter((edit) => isValidEdit(target, edit));
   const candidates = [shown ?? undefined, ...waiting].filter(
     (edit): edit is MatrixEvent =>
-      !!edit && !edit.isRedacted() && !isKnownRedactedEdit(thread.room, edit.getId())
+      !!edit && !edit.isRedacted() && !isKnownRedacted(thread.room, edit.getId())
   );
   const newest = getLatestEdit(target, candidates);
   if (newest === shown || (!newest && !shown)) return false;

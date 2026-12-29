@@ -303,6 +303,31 @@ describe('relistThreadsAfterGaps', () => {
     page.resolve(false);
   });
 
+  it('repairs a held encrypted reply when only its bundled edit changed', async () => {
+    const original = { ...sdkReply('$loaded', '$held', 500), type: 'm.room.encrypted' };
+    const edit = {
+      ...original,
+      event_id: '$finish',
+      origin_server_ts: 700,
+      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$held' } },
+    };
+    const newest = { ...original, unsigned: { 'm.relations': { 'm.replace': edit } } };
+    const thread = fixtureThread(new MatrixEvent(original));
+    thread.pendingTimelineReset = true;
+    const { room, gap, paginate, stop } = setup(
+      [{ chunk: [listedRoot('$loaded', 500, { latest_event: newest })] }],
+      500
+    );
+    room.getThread.mockReturnValue(thread);
+    try {
+      gap();
+      await settle();
+      expect(paginate).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
+
   it('publishes a changed title on an unopened thread that keeps its shown reply', async () => {
     const root = listedRoot('$unopened', 500, {
       'io.mindroom.title': { event_id: '$new-title', origin_server_ts: 550 },

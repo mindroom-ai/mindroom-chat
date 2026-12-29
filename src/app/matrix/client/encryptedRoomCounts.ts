@@ -24,6 +24,8 @@ import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { hasUnheldThreadActivityAfter } from '../threadTailCoverage';
+import { watchRoomThreads } from '../watchRoomThreads';
 import { isClientClosed } from './closeClient';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 
@@ -277,7 +279,12 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
       threadId && recover(room, threadId, thread, unread, readTs < since && local.highlight === 0);
     // A room history page can make the total local without filling the thread's gap.
     if (recovered) local.highlight = Math.max(local.highlight, recovered);
-    if (readTs >= since || !fromServer) return local;
+    // Crossing the back-pagination boundary does not fill a newer gap known to the listing.
+    if (
+      !fromServer ||
+      (readTs >= since && !(thread && hasUnheldThreadActivityAfter(thread, readTs, events)))
+    )
+      return local;
     return {
       total: Math.max(local.total, fromServer.total - local.serverOnly),
       highlight: Math.max(local.highlight, fromServer.highlight),
@@ -354,9 +361,9 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     return thread && recovery?.highlight(room, thread, unread, hasGap);
   };
   const onSync = () => {
+    const rooms = mx.getRooms();
     // A count-only sync can clear a gap before the reader or thread exists.
     if (threadGaps.size) {
-      const rooms = mx.getRooms();
       for (const id of threadGaps)
         if (
           !rooms.some(
@@ -365,11 +372,30 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
         )
           threadGaps.delete(id);
     }
+    // The SDK may ignore a nonzero encrypted count without emitting an unread event.
+    for (const room of rooms) {
+      if (!room.hasEncryptionStateEvent()) continue;
+      for (const [id, count] of Object.entries(room.serverThreadUnreadNotifications ?? {})) {
+        if (
+          count.notification_count &&
+          room.getThread(id)?.serverThreadSummary &&
+          room.getThreadUnreadNotificationCount(id) !== count.notification_count
+        ) {
+          schedule(room.roomId);
+          break;
+        }
+      }
+    }
     loadRecovery();
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
   const unsubscribeProof = onReceiptProofHydrated(mx, schedule);
+  const stopWatchingThreads = watchRoomThreads(mx, {
+    onThread: (room, thread) => {
+      if (thread.serverThreadSummary && room.hasEncryptionStateEvent()) schedule(room.roomId);
+    },
+  });
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {
     if (roomId !== undefined) schedule(roomId);
     else {
@@ -389,6 +415,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   return () => {
     stopped = true;
     recovery?.stop();
+    stopWatchingThreads();
     unsubscribeProof();
     unsubscribeTrust();
     queued.clear();

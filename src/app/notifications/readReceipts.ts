@@ -1,7 +1,6 @@
 import {
   Direction,
   EventStatus,
-  EventType,
   type IEvent,
   type MatrixClient,
   MatrixEvent,
@@ -14,39 +13,25 @@ import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
-import { isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
-import {
-  getBundledThreadPreviews,
-  getRootThreadBundle,
-} from '../event-store/threads/threadBundledPreviews';
+import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { abortDeadline } from '../lib/combineAbortSignals';
-import { isRecord } from '../lib/isRecord';
-import { matchesEnum } from '../lib/matchesEnum';
 import { untilAborted } from '../lib/mindroomRequestError';
 import { isClientClosed } from '../matrix/client/closeClient';
-import { getRetainedThreadSummaryReply } from '../matrix/client/unopenedThreadEdits';
-import { getShallowSerializedReplacementEvent } from '../matrix/editEvent';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
-import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
-import {
-  isSilentScheduledEvent,
-  isSilentScheduledRawEvent,
-} from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
-import { isThreadSummaryContent, isUndecrypted } from '../matrix/protocol/threadSummary';
 import { exactThreadReceiptState, setThreadReceiptFailed } from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
-import { threadReplyKeys, threadReplyWire } from '../matrix/threadReplyWire';
+import { hasUnheldThreadActivityAfter, isThreadTailReply } from '../matrix/threadTailCoverage';
 
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
@@ -73,9 +58,6 @@ const newer = (
 
 const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
   isConfirmed(event) && isVisibleThreadReplyEvent(event, room);
-
-const isConfirmedUnreadReply: typeof isConfirmedReply = (event, room) =>
-  isConfirmed(event) && isUnreadWorthyReply(event, room);
 
 /**
  * The edit that finished a reply streamed in a thread. The server counts the finished reply as
@@ -374,83 +356,26 @@ const receiptReachesKnownTail = (
   thread: Thread,
   target: MatrixEvent,
   loadedTail?: readonly MatrixEvent[],
-  source?: 'classic'
+  classic = false
 ): boolean => {
   const { room } = thread;
-  const classic = source === 'classic';
-  const isReply = classic ? isConfirmedUnreadReply : isConfirmedReply;
+  const isReply = (event: MatrixEvent) =>
+    isConfirmed(event) &&
+    (classic ? isThreadTailReply(event, thread) : isVisibleThreadReplyEvent(event, room));
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
-  const follows = (event: MatrixEvent | null | undefined, bundled = false) => {
-    if (!event) return false;
-    if (!isReply(event, room)) return isConfirmedFinishingEdit(event) && isLater(event);
-    const id = event.getId();
-    if (id !== target.relationEventId && isLater(event)) return true;
-    const finish = finishingEditOf(event, thread);
-    return (
-      !!finish &&
-      isLater(finish) &&
-      (!bundled ||
-        (!!id && !!threadEditRevision(room, id, event.getSender(), finish, event.getType())))
-    );
-  };
-  if (
-    !loadedTail ||
-    loadedTail.some((event) => follows(event)) ||
-    thread.events?.some((event) => follows(event)) ||
-    follows(thread.replyToEvent)
-  )
-    return false;
-  if (!classic) return true;
-  if (follows(getRetainedThreadSummaryReply(thread))) return false;
-  // A fresh listing can know replies before repair puts them in an already initialized thread.
-  const root = resolveThreadRootRevision(room, thread.id)?.event;
-  const rootBundle = getRootThreadBundle(root);
-  const listing = thread.serverThreadSummary;
-  const followsBundledReply = (bundle: unknown, serverListing: boolean) =>
-    isRecord(bundle) &&
-    threadReplyKeys.some((key) => {
-      const wire = threadReplyWire(room, thread, bundle[key]);
-      if (!wire) return false;
-      const { raw, copies } = wire;
-      if (matchesEnum(raw.type, EventType.RoomMessageEncrypted)) {
-        // The opaque standard slot proves only an unseen reply, never an edit or a target.
-        return (
-          serverListing &&
-          key === 'latest_event' &&
-          raw.event_id !== target.getId() &&
-          raw.event_id !== target.relationEventId &&
-          !loadedTail.some((row) => row.getId() === raw.event_id) &&
-          raw.origin_server_ts > target.getTs() &&
-          !isSilentScheduledRawEvent(raw, room) &&
-          !copies.some(
-            (copy) =>
-              copy &&
-              (isSilentScheduledEvent(copy, room) ||
-                (!isUndecrypted(copy) &&
-                  (isThreadLinkMarker(copy) ||
-                    !isUnreadWorthyReply(copy, room) ||
-                    isFoldedSecretRequestEvent(copy, room.myUserId, room))))
-          )
-        );
-      }
-      if (isThreadSummaryContent(raw.content)) return false;
-      const reply = new MatrixEvent({ ...raw, room_id: room.roomId });
-      const edit = getShallowSerializedReplacementEvent(reply);
-      if (edit) {
-        if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
-          reply.makeReplaced(edit);
-        else {
-          const relations = { ...reply.getUnsigned()['m.relations'] };
-          delete relations['m.replace'];
-          reply.setUnsigned({ ...reply.getUnsigned(), 'm.relations': relations });
-        }
-      }
-      return !isFoldedSecretRequestEvent(reply, room.myUserId, room) && follows(reply, true);
-    });
-  return !(
-    followsBundledReply(listing, true) ||
-    (rootBundle !== listing && followsBundledReply(rootBundle, false))
+  const followsTarget = (event: MatrixEvent) =>
+    isReply(event)
+      ? (event.getId() !== target.relationEventId && isLater(event)) ||
+        isLater(finishingEditOf(event, thread))
+      : isConfirmedFinishingEdit(event) && isLater(event);
+  return (
+    loadedTail !== undefined &&
+    !loadedTail.some(followsTarget) &&
+    !thread.events?.some(followsTarget) &&
+    (classic
+      ? !hasUnheldThreadActivityAfter(thread, target.getTs(), loadedTail, target)
+      : !(thread.replyToEvent && followsTarget(thread.replyToEvent)))
   );
 };
 
@@ -600,19 +525,19 @@ const readShownThreadReplies = async (
 ): Promise<void> => {
   const room = mx.getRoom(roomId);
   if (!room) return;
-  const byThread = new Map<string, { rows: MatrixEvent[]; seen: MatrixEvent }>();
+  const byThread = new Map<string, MatrixEvent[]>();
   shown.forEach((event) => {
     const rootId = event.threadRootId;
     if (!rootId || !isConfirmedMatrixEventId(rootId)) return;
     if (!isConfirmedReply(event, room) && !isConfirmedFinishingEdit(event)) return;
-    const group = byThread.get(rootId) ?? { rows: [], seen: event };
-    byThread.set(rootId, group);
-    group.rows.push(event);
-    group.seen = newer(group.seen, event) ?? event;
+    const rows = byThread.get(rootId);
+    if (rows) rows.push(event);
+    else byThread.set(rootId, [event]);
   });
   const userId = mx.getUserId();
   await Promise.all(
-    [...byThread].map(async ([rootId, { rows, seen }]) => {
+    [...byThread].map(async ([rootId, rows]) => {
+      const seen = rows.reduce((latest, row) => newer(latest, row) ?? row);
       const thread = room.getThread(rootId);
       const target =
         thread && !seen.isRelation(RelationType.Replace)
@@ -621,7 +546,7 @@ const readShownThreadReplies = async (
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
       const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
-      const reachesTail = thread && receiptReachesKnownTail(thread, target, rows, 'classic');
+      const reachesTail = thread && receiptReachesKnownTail(thread, target, rows, true);
       await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );

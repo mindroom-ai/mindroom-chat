@@ -1,39 +1,16 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
-import { resolveThreadRevision, threadEditRevision } from './threadRevision';
-import { getSameSenderBundledEdit } from '../../matrix/editEvent';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { resolveThreadRevision } from './threadRevision';
+import { isRecord as object } from '../../lib/isRecord';
 import {
-  getNoticeTitle,
-  isThreadSummaryContent,
-  isThreadSummaryEvent,
-  pickLatestThreadSummaryInfo,
-} from '../../matrix/protocol/threadSummary';
+  getRootThreadBundle,
+  readPlaintextThreadBundleEvent,
+  type BundleKey,
+} from '../../matrix/threadBundleEvent';
+import { getSameSenderBundledEdit } from '../../matrix/editEvent';
+import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
+import { getNoticeTitle, pickLatestThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 
-const object = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-
-type CachedBundledEvent = {
-  roomId: string;
-  rootId: string;
-  title: boolean;
-  content: unknown;
-  unsigned: unknown;
-  redactedBecause: unknown;
-  replacement: unknown;
-  replacementContent: unknown;
-  redactedEdit: boolean;
-  event: MatrixEvent | undefined;
-};
-
-// Reuse detached preview MatrixEvents across overview rebuilds for unchanged raw bundle entries;
-// redaction, room encryption, and viewer-scoped folding are still checked live on every read.
-const bundledEventCache = new WeakMap<object, CachedBundledEvent>();
-
-export const getRootThreadBundle = (root?: MatrixEvent) => {
-  const relations: unknown = root?.getUnsigned?.()?.['m.relations'];
-  return object(relations) ? relations['m.thread'] : undefined;
-};
+export { getRootThreadBundle } from '../../matrix/threadBundleEvent';
 
 /** Detached summaries must not outlive a lower, confirmed reply boundary. */
 export type ThreadBundleEvidence = {
@@ -63,90 +40,8 @@ export const getBundledThreadPreviews = (
   const bundle = evidence ? evidence.bundle : getRootThreadBundle(root);
   if (!rootId) return source;
 
-  const read = (
-    from: unknown,
-    key: 'io.mindroom.title' | 'io.mindroom.latest_reply' | 'latest_event'
-  ): MatrixEvent | undefined => {
-    const title = key === 'io.mindroom.title';
-    const raw = object(from) ? from[key] : undefined;
-    if (
-      !object(raw) ||
-      !object(raw.content) ||
-      typeof raw.event_id !== 'string' ||
-      typeof raw.sender !== 'string' ||
-      typeof raw.type !== 'string' ||
-      raw.type === 'm.room.encrypted' ||
-      (raw.room_id !== undefined && raw.room_id !== room.roomId) ||
-      typeof raw.origin_server_ts !== 'number' ||
-      !Number.isFinite(raw.origin_server_ts) ||
-      raw.state_key !== undefined
-    )
-      return undefined;
-    const relation = raw.content['m.relates_to'];
-    if (!object(relation) || relation.rel_type !== 'm.thread' || relation.event_id !== rootId)
-      return undefined;
-    // As the server sorts them: any sender's m.notice whose own content has a truthy marker is a
-    // title, every other thread event a reply. A marker added only by an edit makes no title.
-    if (isThreadSummaryContent(raw.content) !== title) return undefined;
-    const known = room.getThread?.(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted() || isKnownRedactedEventId(room, raw.event_id)) return undefined;
-    const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
-    const rawRelations =
-      rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
-    const replacement: unknown = rawRelations?.['m.replace'];
-    const replacementContent = object(replacement) ? replacement.content : undefined;
-    const redactedEdit =
-      object(replacement) &&
-      typeof replacement.event_id === 'string' &&
-      isKnownRedactedEventId(room, replacement.event_id);
-    const redactedBecause = rawUnsigned?.redacted_because;
-    const cached = bundledEventCache.get(raw);
-    if (
-      cached &&
-      cached.roomId === room.roomId &&
-      cached.rootId === rootId &&
-      cached.title === title &&
-      cached.content === raw.content &&
-      cached.unsigned === raw.unsigned &&
-      cached.redactedBecause === redactedBecause &&
-      cached.replacement === replacement &&
-      cached.replacementContent === replacementContent &&
-      cached.redactedEdit === redactedEdit
-    )
-      return cached.event;
-
-    let event: MatrixEvent | undefined;
-    const built = new MatrixEvent({ ...raw, room_id: room.roomId });
-    if (!built.isRedacted()) {
-      if (redactedEdit) {
-        // The SDK's revision accessors read the bundled edit even if it was never applied.
-        const relations = { ...rawRelations };
-        delete relations['m.replace'];
-        built.setUnsigned({ ...built.getUnsigned(), 'm.relations': relations });
-      } else if (object(replacement) && object(replacementContent)) {
-        const edit = new MatrixEvent({ room_id: room.roomId, ...replacement });
-        if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
-          built.makeReplaced(edit);
-      }
-      // The client's own title rule reads the edited content, as it does for loaded events.
-      if (isThreadSummaryEvent(built) === title) {
-        event = built;
-      }
-    }
-    bundledEventCache.set(raw, {
-      roomId: room.roomId,
-      rootId,
-      title,
-      content: raw.content,
-      unsigned: raw.unsigned,
-      redactedBecause,
-      replacement,
-      replacementContent,
-      redactedEdit,
-      event,
-    });
-    return event;
-  };
+  const read = (from: unknown, key: BundleKey) =>
+    readPlaintextThreadBundleEvent(room, rootId, from, key);
   let title = read(bundle, 'io.mindroom.title');
   let fallbackTitle: MatrixEvent | undefined;
   if (!evidence) {

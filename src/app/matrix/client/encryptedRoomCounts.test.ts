@@ -10,6 +10,7 @@ import {
   NotificationCountType,
   RoomEvent,
   SyncState,
+  ThreadEvent,
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -26,7 +27,11 @@ import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receipt
 import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
-import { markMainTimelineAsRead } from '../../notifications/readReceipts';
+import {
+  markMainTimelineAsRead,
+  markShownThreadRepliesAsRead,
+} from '../../notifications/readReceipts';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
 import * as recoveryModule from './threadMentionRecovery';
 import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
@@ -204,6 +209,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
   const relations = vi.fn(() => json({ chunk: [] }));
+  const receipt = vi.fn<() => Response | Promise<Response>>(() => json({}));
   let batch = 0;
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -218,6 +224,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
       if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
       if (path.endsWith('/capabilities')) return json({ capabilities: {} });
       if (path.includes('/relations/')) return relations();
+      if (path.includes('/receipt/')) return receipt();
       if (path.endsWith('/sync')) {
         const next = pendingSyncs.shift();
         if (next) return json(next);
@@ -363,6 +370,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     threadCount,
     totalCount,
     relations,
+    receipt,
   };
 };
 
@@ -982,6 +990,84 @@ describe('unread counts of an encrypted room', () => {
     await f.deliver([], [readMain('$msg-25', 200)]);
     expect(f.totalCount()).toBe(0);
   });
+
+  it.each(['later reply', 'later edit', 'earlier reply', 'redacted reply'])(
+    'recounts a Classic receipt against a listed %s across a gap',
+    async (kind) => {
+      const f = await fixture(true);
+      const shown = encrypted(REPLY, AGENT, 20, inThread);
+      const finish = encrypted('$shown-finish', AGENT, 30, editsReply);
+      const newer = encrypted('$later', AGENT, kind === 'earlier reply' ? 25 : 40, inThread);
+      const held = encrypted('$prior', AGENT, 10, inThread);
+      const laterEdit = encrypted('$later-edit', AGENT, 40, {
+        rel_type: 'm.replace',
+        event_id: '$prior',
+      });
+      const missing = kind === 'later edit' ? laterEdit : newer;
+      const latest =
+        kind === 'later edit'
+          ? { ...held, unsigned: { 'm.relations': { 'm.replace': laterEdit } } }
+          : newer;
+      const root = encrypted(ROOT, ME, 2);
+      await f.deliver([root], [], { counts: { room: 0 } });
+      const counts = { room: 0, threads: { [ROOT]: 2 } };
+      await f.deliver([held, shown, finish], [], { limited: true, counts });
+      await f.decrypt(f.find(REPLY), clear[REPLY]);
+      await f.decrypt(f.find('$shown-finish'), editContent('completed'));
+      const room = f.room();
+      const thread = room.getThread(ROOT)!;
+      // The held segment starts before the shown finish, as in the Classic gap repro.
+      thread.liveTimeline.setPaginationToken(null, Direction.Backward);
+      room.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+      thread.setServerThreadSummary({
+        unsigned: { 'm.relations': { 'm.thread': { count: 3, latest_event: latest } } },
+      });
+      if (kind === 'redacted reply') room.redactedBundledEdits.add(newer.event_id);
+      expect(room.findEventById(newer.event_id)).toBeUndefined();
+      expect(room.findEventById(laterEdit.event_id)).toBeUndefined();
+      expect(f.threadCount()).toBe(2);
+      const post = deferred<Response>();
+      f.receipt.mockReturnValue(post.promise);
+      const send = vi.spyOn(f.mx.http, 'authedRequest');
+      const read = markShownThreadRepliesAsRead(f.mx, ROOM, [f.find(REPLY)], false);
+      const partial = kind.startsWith('later');
+      try {
+        await vi.waitFor(() =>
+          expect(send).toHaveBeenCalledWith(
+            'POST',
+            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/%24shown-finish`,
+            undefined,
+            { thread_id: ROOT }
+          )
+        );
+        await settle();
+        expect(f.threadCount()).toBe(partial ? 2 : 0);
+      } finally {
+        post.resolve(json({}));
+        await read;
+        send.mockRestore();
+      }
+      if (!partial) return;
+      await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 1 } } });
+      expect(f.threadCount()).toBe(1);
+      // Repair puts the unheld activity into the thread without a room sync.
+      const repaired = f.mx.getEventMapper()(missing);
+      if (kind === 'later edit') {
+        await f.decrypt(f.find(held.event_id), clear[REPLY]);
+        await f.decrypt(repaired, finishedContent(held.event_id));
+        f.find(held.event_id).makeReplaced(repaired);
+      } else await f.decrypt(repaired, regularReply);
+      thread.addEvents([repaired], false);
+      thread.emit(ThreadEvent.Update, thread);
+      await settle();
+      expect(f.threadCount()).toBe(1);
+      await f.deliver([], [threadReceipt(missing.event_id)], {
+        state: false,
+        counts: { room: 0, threads: { [ROOT]: 0 } },
+      });
+      expect(f.threadCount()).toBe(0);
+    }
+  );
 
   it('count a thread the server counts whose events the device does not hold', async () => {
     const f = await fixture(true);
