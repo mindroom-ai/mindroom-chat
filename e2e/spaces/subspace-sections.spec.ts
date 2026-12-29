@@ -6,6 +6,7 @@ import {
   type BrowserContextOptions,
   type Locator,
   type Page,
+  type Request,
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -693,13 +694,12 @@ test('reorders only sibling subspaces by keyboard and drag, and reloads the pers
     list(page)
       .locator(`[role="heading"] [data-category-id^="${seeded.parent}|"]`)
       .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-category-id')));
-  const writes: unknown[] = [];
+  const writes: Request[] = [];
   const stateWrites: string[] = [];
   page.on('request', (request) => {
     if (request.method() !== 'PUT') return;
     const { pathname } = new URL(request.url());
-    if (pathname.endsWith('/account_data/io.mindroom.room_order'))
-      writes.push(request.postDataJSON());
+    if (pathname.endsWith('/account_data/io.mindroom.room_order')) writes.push(request);
     if (pathname.includes('/state/')) stateWrites.push(pathname);
   });
 
@@ -719,11 +719,6 @@ test('reorders only sibling subspaces by keyboard and drag, and reloads the pers
     await expect(list(page).locator('[data-drop-at]')).toHaveCount(0);
   });
   await expect.poll(order).toEqual([root, design, organizer, research, archive]);
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'PUT' &&
-      response.url().endsWith('/account_data/io.mindroom.room_order')
-  );
   await dragToSection(page, designName, sectionName(page, organizer), async () => {
     await expect(sectionContainer(page, organizer)).toHaveAttribute('data-drop-at', 'below');
   });
@@ -732,7 +727,7 @@ test('reorders only sibling subspaces by keyboard and drag, and reloads the pers
   await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
   await expect(page).toHaveURL(lobbyPath(seeded.parent));
   await expect
-    .poll(() => writes)
+    .poll(() => writes.map((request) => request.postDataJSON()))
     .toEqual([
       { lists: { [`subspaces:${seeded.organizer}`]: [seeded.research, seeded.readonlyOrganizer] } },
       {
@@ -742,7 +737,7 @@ test('reorders only sibling subspaces by keyboard and drag, and reloads the pers
         },
       },
     ]);
-  expect((await saved).ok()).toBe(true);
+  expect((await writes[1]?.response())?.ok()).toBe(true);
   await page.reload();
   await expect.poll(order).toEqual(reordered);
   await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
