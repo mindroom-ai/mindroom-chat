@@ -558,6 +558,72 @@ esac
                     if process.poll() is None:
                         process.terminate()
 
+    def test_rtc_docker_failure_still_stops_only_owned_authorization(self) -> None:
+        rtc = "scripts/e2e-rtc.sh"
+        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
+            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
+        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        (self.tmp / "bin/docker").write_text('''#!/bin/sh
+case "$1" in
+    ps) case "$RTC_DOCKER" in
+            probe|foreign|absent) exit 7 ;;
+            lost) if [ -e "$READY" ]; then
+                      live="$E2E_LIVE_SLOTS_DIR/1.live.json"
+                      unlink "$live" && printf replacement > "$live"
+                      exit 7
+                  fi ;;
+        esac
+        echo container-id ;;
+    rm) test "$*" = "rm -f container-id" || exit 99
+        touch "$READY"
+        exit 8 ;;
+    *) exit 99 ;;
+esac
+''')
+        state = Path(self.env["RTC_STATE"])
+        claim, live = self.slots / ".e2e-1.fixture", self.slots / "1.live.json"
+        claim.touch()
+        code = ('import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(); '
+                'print(s.getsockname()[1],flush=True); time.sleep(25)')
+        for mode in ("probe", "remove", "lost", "foreign"):
+            with self.subTest(mode=mode):
+                live.unlink(missing_ok=True)
+                self.ready.unlink(missing_ok=True)
+                os.link(claim, live)
+                state.mkdir(exist_ok=True)
+                (state / "auth.owner").write_text(claim.name)
+                owner = ".e2e-1.foreign" if mode == "foreign" else claim.name
+                log = state / "auth.log"
+                with log.open("w") as out, subprocess.Popen(
+                    [sys.executable, "-c", code, f"--e2e-rtc-auth={state}/{owner}"], stdout=out, stderr=out,
+                ) as process:
+                    try:
+                        deadline = time.monotonic() + 4
+                        while not log.stat().st_size and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        port = str(int(log.read_text()))
+                        pid_file = state / "auth.pid"
+                        pid_file.write_text(str(process.pid))
+                        out = self.done(self.start(rtc, "1", "down", claim.name, E2E_SLOT_CLAIM=str(claim),
+                                                   RTC_DOCKER=mode, FIXTURE_AUTH_PORT=port), 2 if mode == "lost" else 1)
+                        self.assertEqual(pid_file.read_text(), str(process.pid))
+                        if mode in ("lost", "foreign"):
+                            self.assertIsNone(process.poll())
+                        else:
+                            self.assertEqual(process.wait(timeout=2), -signal.SIGTERM)
+                            self.assertIn("LiveKit", out)
+                        if mode == "lost":
+                            self.assertEqual(live.read_text(), "replacement")
+                        else:
+                            self.assertTrue(live.samefile(claim))
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+        shutil.rmtree(state)
+        self.done(self.start(rtc, "1", "down", claim.name, E2E_SLOT_CLAIM=str(claim),
+                             RTC_DOCKER="absent", FIXTURE_AUTH_PORT=free_loopback_port()), 1)
+
     def test_terminal_reads_input_and_ctrl_c_releases_the_slot(self) -> None:
         pid, terminal = pty.fork()
         if pid == 0:

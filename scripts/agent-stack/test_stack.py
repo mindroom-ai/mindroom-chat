@@ -687,10 +687,31 @@ class CommandLineTests(unittest.TestCase):
         with mock.patch.object(stack, "stop_process") as stop_process:
             self.assertEqual(self.main("7", "down"), 0)
         self.assertEqual(
-            sorted(call.args for call in stop_process.call_args_list),
+            [call.args for call in stop_process.call_args_list],
             [(pid, str(self.slot_dir)) for pid in (11, 12, 13)],
         )
         self.assertFalse(self.slot_dir.exists())
+
+    def test_lobby_interrupt_stops_backend_before_its_dependencies(self) -> None:
+        stub, runner, backend = [mock.Mock(pid=pid, **{"poll.return_value": None}) for pid in (11, 12, 13)]
+        with (
+            self.starting(),
+            mock.patch.object(stack, "commit_has", return_value=True),
+            mock.patch.object(stack, "stop_process") as stop_process,
+        ):
+            self.start_process.side_effect = [stub, runner, backend]
+            backend_state = stack.wait_until.return_value
+
+            def interrupt_lobby(description, *_args):
+                if description == "the agents to join the lobby":
+                    raise KeyboardInterrupt
+                return backend_state
+
+            stack.wait_until.side_effect = interrupt_lobby
+            with self.assertRaises(KeyboardInterrupt):
+                self.main("7", "up", "--terminals")
+        self.assertEqual(stop_process.call_args_list, [mock.call(p.pid, process=p) for p in (backend, stub, runner)])
+        self.assertEqual(stack.read_state(self.slot_dir)["startup"], "stopped")
 
     def test_down_matches_verified_legacy_path_but_not_a_foreign_dir(self) -> None:
         self.slot_dir.mkdir()

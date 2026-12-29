@@ -138,20 +138,27 @@ case "$action" in
     exit 1
     ;;
   down)
-    id=$(livekit_id ${owner:+--filter "label=$owner_label"}) || fail "cannot inspect LiveKit container $container"
+    failed=0
+    record_failure() { echo "e2e-rtc $slot: $*" >&2; failed=1; }
+    id=$(livekit_id ${owner:+--filter "label=$owner_label"}) || record_failure "cannot inspect LiveKit container $container"
     require_claim
-    if [ -n "$id" ] && ! docker rm -f "$id" >/dev/null; then
-      id=$(livekit_id ${owner:+--filter "label=$owner_label"}) || fail "cannot confirm that LiveKit stopped ($container)"
-      [ -z "$id" ] || fail "could not stop LiveKit container $container"
+    if [[ "$failed" = 0 && -n "$id" ]] && ! docker rm -f "$id" >/dev/null; then
+      if ! id=$(livekit_id ${owner:+--filter "label=$owner_label"}); then
+        record_failure "cannot confirm that LiveKit stopped ($container)"
+      elif [ -n "$id" ]; then
+        record_failure "could not stop LiveKit container $container"
+      fi
     fi
+    require_claim
     if [ -n "$owner" ]; then
-      [[ -d "$state" || -L "$state" ]] || exit 0
+      [[ -d "$state" || -L "$state" ]] || exit "$failed"
       private_dir "$state"
-      [[ ! -L "$state/auth.owner" && -f "$state/auth.owner" && $(cat "$state/auth.owner") = "$owner" ]] || exit 0
+      [[ ! -L "$state/auth.owner" && -f "$state/auth.owner" && $(cat "$state/auth.owner") = "$owner" ]] || exit "$failed"
     fi
     require_claim
     authorization down "$owner"
     require_claim
+    [ "$failed" = 0 ] || exit "$failed"
     rm -rf "$state"
     ;;
   *)

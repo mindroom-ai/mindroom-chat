@@ -1252,6 +1252,9 @@ def remove_workers(slot: int, scope: str | None) -> None:
         raise StackError(f"removing the worker containers of slot {slot} failed: {removed.stderr.strip()[-3000:]}")
 
 
+STOP_ORDER = ("backend", "stub", "runner")
+
+
 def stop(slot_dir: Path) -> None:
     slot = int(slot_dir.name.removeprefix("slot-"))
     state = read_state(slot_dir)
@@ -1261,7 +1264,7 @@ def stop(slot_dir: Path) -> None:
         raise StackError(f"process launch was not recorded in {slot_dir}; leaving slot state in place")
     if state:
         markers = slot_markers(slot_dir, state)
-        for name in ("backend", "stub", "runner"):
+        for name in STOP_ORDER:
             require_slot_claim(slot)
             stop_process((state.get("pids") or {}).get(name), *markers)
     if state and state.get("computers"):
@@ -1570,8 +1573,9 @@ def up(slot: int, args: argparse.Namespace) -> dict:
         return start(slot, args, checkout, sha, homeserver, port, slot_dir, keys, plugin_dirs, transcription, processes)
     except BaseException:
         # Whatever this start launched stops; its logs stay in the slot directory until the next start.
-        for process in processes.values():
-            stop_process(process.pid, process=process)
+        for name in STOP_ORDER:
+            if (process := processes.get(name)) is not None:
+                stop_process(process.pid, process=process)
         if processes:
             with contextlib.suppress(OSError, UnicodeError):
                 state = read_state(slot_dir)
