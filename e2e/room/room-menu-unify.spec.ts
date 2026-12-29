@@ -411,7 +411,7 @@ const checkSame = (room: Case, { seen, problems }: Read, tag: string) => {
 };
 
 /** A keyboard reaches the disabled Invite, hears why, and cannot start it. */
-const checkKeyboard = async (page: Page, room: Case) => {
+const checkKeyboard = async (page: Page, room: Case, engine: Engine) => {
   await page.goto(room.room);
   const link = sidebarLink(page, room.roomId);
   // Focus in the row shows its button; Tab reaches it, except in WebKit on macOS, where Tab
@@ -443,12 +443,42 @@ const checkKeyboard = async (page: Page, room: Case) => {
   await expect(roomMenu(page)).toHaveCount(0);
   await expect(button).toBeFocused();
 
+  const heading = page.getByRole('heading', { name: 'Vendor Updates', exact: true });
+  if (engine === 'chromium') {
+    await expect(heading).toBeVisible();
+    const word = await heading.evaluate((element) => {
+      const range = new Range();
+      range.setStart(element.firstChild!, 0);
+      range.setEnd(element.firstChild!, 'Vendor'.length);
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
+    await page.mouse.dblclick(word.x, word.y);
+    await expect(heading).toBeFocused();
+    const selection = () => page.evaluate(() => document.getSelection()?.toString());
+    expect(await selection()).toBe('Vendor');
+    await page.keyboard.press('Shift+F10');
+    await expect(roomMenu(page)).toHaveCount(0);
+    expect(await selection()).toBe('Vendor');
+    await page.keyboard.press('ContextMenu');
+    await expect(roomMenu(page)).toHaveCount(0);
+    expect(await selection()).toBe('Vendor');
+  }
+
   const more = roomMoreOptions(page);
   await more.press('Shift+F10');
   await expect(roomMenu(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(roomMenu(page)).toHaveCount(0);
   await expect(more).toBeFocused();
+
+  if (engine === 'chromium') {
+    await page.evaluate(() => document.getSelection()?.removeAllRanges());
+    await heading.press('Shift+F10');
+    await expect(roomMenu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(roomMenu(page)).toHaveCount(0);
+  }
 };
 
 /** Entries that the header offered before work from the sidebar row too. */
@@ -524,7 +554,7 @@ for (const engine of ENGINES) {
         if (!phone) {
           const member = data.cases.find((room) => room.key === 'member-encrypted');
           const admin = data.cases.find((room) => room.key === 'admin');
-          if (member) await checkKeyboard(page, member);
+          if (member) await checkKeyboard(page, member, engine);
           if (admin) await checkSidebarActions(page, admin);
         }
       } finally {

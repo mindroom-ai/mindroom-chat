@@ -66,7 +66,8 @@ export function useObjectMenuTrigger(
       open(at(event.clientX, event.clientY, surface), surface);
     },
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
-      if (!isContextMenuKey(event) || !accepts(event)) return;
+      if (!isContextMenuKey(event) || !accepts(event) || selectionIn(event.target as HTMLElement))
+        return;
       event.preventDefault();
       event.stopPropagation();
       open(event.currentTarget.getBoundingClientRect(), event.target as HTMLElement);

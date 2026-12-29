@@ -5,7 +5,12 @@ import { useObjectMenuTrigger } from './useObjectMenuTrigger';
 
 function Surface({ open }: { open: () => void }) {
   const trigger = useObjectMenuTrigger(open);
-  return <div {...trigger}>Selectable title</div>;
+  return (
+    <div {...trigger}>
+      <span>Selectable title</span>
+      <span>Another target</span>
+    </div>
+  );
 }
 
 const selectTitle = (title: HTMLElement) => {
@@ -47,3 +52,18 @@ it('leaves a selection made before the context press to the browser', () => {
   expect(open).not.toHaveBeenCalled();
   expect(document.getSelection()?.toString()).toBe('Selectable title');
 });
+
+it.each([{ key: 'F10', shiftKey: true }, { key: 'ContextMenu' }])(
+  'only lets a selection on the keyboard target keep its context key (%o)',
+  (key) => {
+    const open = vi.fn();
+    render(<Surface open={open} />);
+    const title = screen.getByText('Selectable title');
+    selectTitle(title);
+    expect(fireEvent.keyDown(title, key)).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    expect(document.getSelection()?.toString()).toBe('Selectable title');
+    expect(fireEvent.keyDown(screen.getByText('Another target'), key)).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
+  }
+);
