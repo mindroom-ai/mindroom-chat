@@ -450,24 +450,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
-  const [openingAlignment, setOpeningAlignment] = useViewScopedState<'Start' | 'End' | undefined>(
-    visit,
-    () => undefined
-  );
-  const justifyContent =
-    openingAlignment ??
-    (opensAtLatest &&
-    ownReplies.length > 0 &&
-    !threadState.canPaginateThreadFront &&
-    showThreadLoadOlder
-      ? 'End'
-      : 'Start');
-  useLayoutEffect(() => {
-    // Held or empty renders cannot choose the origin. When history fills above a fitting tail,
-    // keep the chosen origin even after the evidence of the gap is gone.
-    if (openingAlignment === undefined && threadEvents.length > 0)
-      setOpeningAlignment(justifyContent);
-  }, [justifyContent, openingAlignment, setOpeningAlignment, threadEvents.length]);
+  const openingAlignment = useRef<{ visit: string; startAligned?: boolean }>(undefined);
+  const committedAlignment =
+    openingAlignment.current?.visit === visit ? openingAlignment.current.startAligned : undefined;
+  const startAligned =
+    committedAlignment ??
+    !(
+      opensAtLatest &&
+      ownReplies.length > 0 &&
+      !threadState.canPaginateThreadFront &&
+      showThreadLoadOlder &&
+      !matchesServerThreadSummary(threadState.thread, ownThreadEvents)
+    );
   const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
     const trace = isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
@@ -476,6 +470,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
+    if (openingAlignment.current?.visit !== visit) openingAlignment.current = { visit };
   }, [bottomFollow, visit, visitOpensAtLatest]);
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
 
@@ -1330,7 +1325,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
-    startAligned: justifyContent === 'Start',
+    startAligned,
     forceRender: forceLayoutRender,
     readerScrolledRef,
   });
@@ -1466,6 +1461,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
     trace: openingTrace,
   });
+  useLayoutEffect(() => {
+    // An empty or hidden opening is not the layout the reader sees. Keep the first revealed
+    // reply layout even after the evidence of an older gap disappears.
+    const alignment = openingAlignment.current;
+    if (
+      alignment?.visit === visit &&
+      alignment.startAligned === undefined &&
+      opensAtLatest &&
+      !hideOpeningThreadRows &&
+      ownReplies.length > 0
+    )
+      alignment.startAligned = startAligned;
+  }, [hideOpeningThreadRows, opensAtLatest, ownReplies.length, startAligned, visit]);
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
@@ -1850,7 +1858,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       env={env}
       room={room}
       containerStyle={threadViewStyle}
-      justifyContent={justifyContent}
+      justifyContent={startAligned ? 'Start' : 'End'}
       stickyTop={
         props.threadHeader && (
           <ThreadTimelineHeader
