@@ -24,9 +24,24 @@ function openPack(kind: string, content: PackContent) {
     client.store.storeRoom(room);
     room.currentState.setStateEvents([
       new MatrixEvent({
-        type: StateEvent.RoomPowerLevels,
+        type: StateEvent.RoomCreate,
+        room_id: room.roomId,
         state_key: '',
-        content: { users: { [userId]: 100 } },
+        sender: '@moderator:example.org',
+        content: { creator: '@moderator:example.org', room_version: '10' },
+      }),
+      new MatrixEvent({
+        type: StateEvent.RoomPowerLevels,
+        room_id: room.roomId,
+        state_key: '',
+        content: { state_default: 50, users: { [userId]: 100 } },
+      }),
+      new MatrixEvent({
+        type: StateEvent.RoomMember,
+        room_id: room.roomId,
+        state_key: userId,
+        sender: userId,
+        content: { membership: 'join' },
       }),
     ]);
   }
@@ -82,7 +97,7 @@ const editBody = (body: string, shortcode = 'cat') => {
   fireEvent.click(formField('Body:', body).getByRole('button', { name: 'Save' }));
 };
 const expectBlocked = async (write: { mock: { calls: unknown[] } }, recovery: string) => {
-  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
   await apply();
   expect(write.mock.calls).toHaveLength(0);
   expect(screen.getByRole('alert').textContent).toContain(recovery);
@@ -207,7 +222,7 @@ it('refreshes the stale warning from a room timeline reset alone', () => {
   act(() => room.resetLiveTimeline('sync-back', null));
   expect(room.getLiveTimeline()).not.toBe(oldTimeline);
   expect(screen.queryByRole('alert')?.textContent ?? '').toMatch(/changed elsewhere.*Reset/);
-  expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
 });
 
 it('checks the client store even before a sync update renders', async () => {
@@ -305,6 +320,24 @@ it('keeps applied metadata before sync and accepts a draft across its echo', asy
   act(() => sync(echo));
   await apply();
   expectWrite({ ...echo, images: { cat: { ...cat, body: 'Second edit' } } });
+});
+
+it('accepts a personal echo before the setter resolves and yields to later sync', async () => {
+  const { set, sync, expectWrite } = openPack('personal', base);
+  const pending = deferred<Record<string, never>>();
+  set.mockReturnValueOnce(pending.promise);
+  editBody('First label');
+  await apply();
+  const echo = { ...base, images: { cat: { body: 'First label', url: cat.url } } };
+  act(() => sync(echo));
+  await act(async () => pending.finish({}));
+  expect(screen.getByText('First label')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+  const remote = { ...echo, pack: { display_name: 'Remote pack' } };
+  act(() => sync(remote));
+  editBody('Second label');
+  await apply();
+  expectWrite({ ...remote, images: { cat: { ...cat, body: 'Second label' } } });
 });
 
 it.each([
@@ -439,7 +472,7 @@ it.each(['personal', 'room'])(
       click('Apply Changes');
     });
     expect(write).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
     await act(async () => picker.finish([birdFile()]));
     expect(client.uploadContent).toHaveBeenCalledTimes(1);
     editBody('Final label');
@@ -484,11 +517,11 @@ it.each(['personal', 'room'])('blocks %s picker and open forms during Apply', as
   expect(write).toHaveBeenCalledTimes(1);
   expectWrite(first);
   expect(select).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Keep :bird:' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('button', { name: 'Remove :dog:' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('button', { name: 'Both' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Keep :bird:' }).matches(':disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Remove :dog:' }).matches(':disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Both' }).matches(':disabled')).toBe(true);
   for (const form of [nameForm, rowForm]) {
-    expect(within(form).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    expect(within(form).getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(true);
     fireEvent.submit(form);
   }
   expect(screen.getByLabelText('Name')).toHaveProperty('value', 'New name');
@@ -554,6 +587,66 @@ it('serializes an avatar upload without closing the metadata editor', async () =
   });
 });
 
+it.each(['Cancel', 'Reset'])(
+  'releases an abandoned avatar on %s without unlocking newer Apply',
+  async (action) => {
+    const { client, set, expectWrite } = openPack('personal', base);
+    const pending = deferred<Record<string, never>>();
+    set.mockReturnValueOnce(pending.promise);
+    const select = vi.spyOn(dom, 'selectFile').mockResolvedValueOnce(birdFile());
+    const media = mockMedia(client);
+    editBody('Draft label');
+    click('Edit');
+    await act(async () => click('Upload'));
+    expect(client.uploadContent).toHaveBeenCalledTimes(1);
+    click(action);
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Select' }).matches(':disabled')).toBe(false);
+    if (action === 'Reset') {
+      expect(screen.getByText('Original label')).toBeTruthy();
+      editBody('Draft label');
+    }
+    await apply();
+    expect(set).toHaveBeenCalledTimes(1);
+    await act(async () => media.finish({ content_uri: bird.url }));
+    await act(async () => {
+      click('Apply Changes');
+      click('Select');
+    });
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
+    await act(async () => pending.finish({}));
+    expectWrite({ ...base, images: { cat: { ...cat, body: 'Draft label' } } });
+    expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+  }
+);
+
+it('allows Cancel after a room permission downgrade while the row stays open', () => {
+  const { room, sync, send } = openPack('room', base);
+  if (!room) throw new Error('Expected a room');
+  click('Edit :cat:');
+  const form = formField('Body:', 'Draft label');
+  act(() => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomPowerLevels,
+        room_id: room.roomId,
+        state_key: '',
+        content: { state_default: 50, users: { '@viewer:example.org': 0 } },
+      }),
+    ]);
+    sync({ ...base, pack: { display_name: 'Remote name' } });
+  });
+  expect(screen.getByLabelText('Body:')).toHaveProperty('value', 'Draft label');
+  expect(form.getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
+  fireEvent.click(form.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByLabelText('Body:')).toBeNull();
+  expect(screen.getByText('Remote name')).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.each([false, true])(
   'unlocks a failed Apply and rereads on retry (new sync=%s)',
   async (remote) => {
@@ -569,7 +662,7 @@ it.each([false, true])(
     await act(async () => pending.fail(new Error('write rejected')));
     expect(screen.getByText('Draft label')).toBeTruthy();
     expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
-    expect(within(form).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+    expect(within(form).getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(false);
     fireEvent.submit(form);
     await act(async () => {
       if (remote) sync({ ...added, images: { ...added.images, bird } });

@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { Avatar, AvatarFallback, AvatarImage, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
-import { useAlive } from '../../lib/hooks/useAlive';
 import { useAvatarImage } from '../../avatars/useAvatarImage';
 import { mxcUrlToHttp } from '../../matrix/matrix';
 import { selectFile } from '../../lib/dom';
@@ -44,11 +43,10 @@ export function PackAvatar({
 
 type PackMetaEditorProps = {
   meta: PackMetaChanges;
-  disabled: boolean;
   isSaving: () => boolean;
   avatarUploading: boolean;
   uploadDisabled: boolean;
-  runUpload: (work: () => Promise<void>) => Promise<void>;
+  runUpload: (work: (isCurrent: () => boolean) => Promise<void>) => Promise<void>;
   onSave: (changes: PackMetaChanges) => void;
   onCancel: () => void;
 };
@@ -59,7 +57,6 @@ type PackMetaEditorProps = {
  */
 export function PackMetaEditor({
   meta,
-  disabled,
   isSaving,
   avatarUploading,
   uploadDisabled,
@@ -69,25 +66,24 @@ export function PackMetaEditor({
 }: PackMetaEditorProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
-  const alive = useAlive();
   const [name, setName] = useState(meta.display_name ?? '');
   const [attribution, setAttribution] = useState(meta.attribution ?? '');
   const [avatarUrl, setAvatarUrl] = useState(meta.avatar_url);
   const [failed, setFailed] = useState(false);
 
   const uploadAvatar = () =>
-    runUpload(async () => {
+    runUpload(async (isCurrent) => {
       setFailed(false);
       try {
         const file = await selectFile('image/*');
-        if (!file || !alive()) return;
+        if (!file || !isCurrent()) return;
         const { content_uri: mxc } = await client.uploadContent(file, {
           name: file.name,
           type: file.type,
         });
-        if (alive()) setAvatarUrl(mxc);
+        if (isCurrent()) setAvatarUrl(mxc);
       } catch {
-        if (alive()) setFailed(true);
+        if (isCurrent()) setFailed(true);
       }
     });
 
@@ -118,12 +114,7 @@ export function PackMetaEditor({
               </Text>
             </KitButton>
             {avatarUrl !== meta.avatar_url && (
-              <KitButton
-                type="button"
-                fill="None"
-                disabled={disabled}
-                onClick={() => changeAvatar(meta.avatar_url)}
-              >
+              <KitButton type="button" fill="None" onClick={() => changeAvatar(meta.avatar_url)}>
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.reset')}
                 </Text>
@@ -134,7 +125,6 @@ export function PackMetaEditor({
                 type="button"
                 tone="critical"
                 fill="None"
-                disabled={disabled}
                 onClick={() => changeAvatar(undefined)}
               >
                 <Text as="span" size="B300">
@@ -157,7 +147,6 @@ export function PackMetaEditor({
         <TextField
           id="image-pack-name"
           value={name}
-          disabled={disabled}
           onChange={(evt) => setName(evt.currentTarget.value)}
           autoFocus
         />
@@ -169,17 +158,16 @@ export function PackMetaEditor({
         <TextField
           id="image-pack-attribution"
           value={attribution}
-          disabled={disabled}
           onChange={(evt) => setAttribution(evt.currentTarget.value)}
         />
       </Box>
       <Box gap="200" justifyContent="End">
-        <KitButton type="button" disabled={disabled} onClick={onCancel}>
+        <KitButton type="button" onClick={onCancel}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.cancel')}
           </Text>
         </KitButton>
-        <KitButton fill="Solid" type="submit" tone="success" disabled={disabled || avatarUploading}>
+        <KitButton fill="Solid" type="submit" tone="success" disabled={avatarUploading}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.save')}
           </Text>

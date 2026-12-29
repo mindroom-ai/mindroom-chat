@@ -15,13 +15,13 @@ import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize'
 import { isMobileTouchPlatform } from '../../native/nativeSso';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { useEdgeSwipe } from '../../navigation/useEdgeSwipe';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { readImagePackUpload } from './imagePackUpload';
 import {
   addPackImages,
   changePackImage,
   changePackMeta,
   optionToUsage,
-  packContentEqual,
   packMetaFields,
   removePackImages,
   type UsageOption,
@@ -54,10 +54,11 @@ type PendingEdits = OpenForms & { draft?: PackEdit };
 type Operation = 'apply' | 'images' | 'avatar';
 
 const formConflict = ({ image, meta }: OpenForms, pack: PackContent): boolean => {
-  if (image && !packContentEqual(image.occupant, ownImage(pack, image.shortcode))) return true;
+  if (image && !arePlainValuesEqual(image.occupant, ownImage(pack, image.shortcode))) return true;
   return (
     !!meta &&
-    ((meta.liveRoom && isDeletedPack(pack)) || !packContentEqual(meta.fields, packMetaFields(pack)))
+    ((meta.liveRoom && isDeletedPack(pack)) ||
+      !arePlainValuesEqual(meta.fields, packMetaFields(pack)))
   );
 };
 
@@ -73,7 +74,7 @@ const resolvePack = (event: MatrixEvent | undefined, applied: AppliedPack | unde
     applied &&
     (saved.id !== applied.base.id ||
       (saved.content !== applied.base.content &&
-        (!saved.id || !packContentEqual(saved.content, applied.base.content))))
+        (!saved.id || !arePlainValuesEqual(saved.content, applied.base.content))))
   ) {
     // An earlier room echo acknowledges only the writes up to that echo.
     const index = applied.roomWrites.findIndex((id) => id === saved.id);
@@ -148,11 +149,35 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   // An applied pack shows until sync brings the saved one back, so the view never reverts.
   const [applied, setApplied] = useState<AppliedPack>();
   const [operation, setOperation] = useState<Operation>();
-  const active = useRef<Operation>(undefined);
+  const active = useRef<{ kind: Operation }>(undefined);
   const saving = operation === 'apply';
-  const isSaving = () => saving || active.current === 'apply';
+  const isSaving = () => saving || active.current?.kind === 'apply';
   const uploading = operation === 'images';
   const [error, setError] = useState<string>();
+
+  const release = (token: NonNullable<typeof active.current>) => {
+    if (active.current !== token) return;
+    active.current = undefined;
+    if (alive()) setOperation(undefined);
+  };
+  const abandonAvatar = () => {
+    if (active.current?.kind === 'avatar') release(active.current);
+  };
+  const runExclusive = async (
+    kind: Operation,
+    work: (isCurrent: () => boolean) => Promise<void>
+  ) => {
+    // Claim before the picker or write starts, without waiting for the disabled controls to paint.
+    if (active.current || operation) return;
+    const token = { kind };
+    active.current = token;
+    setOperation(kind);
+    try {
+      await work(() => active.current === token && alive());
+    } finally {
+      release(token);
+    }
+  };
 
   const appliedRef = useLatestRef(applied);
   // The subscriptions prompt a render; Apply and upload completion read the SDK directly.
@@ -168,12 +193,12 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   if (snapshot.applied !== applied) setApplied(snapshot.applied);
   const base = snapshot.content;
   const conflicts = (latest: PackContent) => {
-    if (draft && !packContentEqual(draft.base, latest)) return true;
+    if (draft && !arePlainValuesEqual(draft.base, latest)) return true;
     const images = (draft?.content ?? latest).images;
     for (const [shortcode, image] of removed) {
       if (!images || !Object.hasOwn(images, shortcode)) continue;
       const occupant = images[shortcode];
-      if (!occupant || !packContentEqual(occupant, image)) return true;
+      if (!occupant || !arePlainValuesEqual(occupant, image)) return true;
     }
     return false;
   };
@@ -198,7 +223,11 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const openForm = (form: OpenForms) => {
     if (!isSaving()) setPending((previous) => ({ ...previous, ...form }));
   };
-  const cancelForm = (form: keyof OpenForms) => openForm({ [form]: undefined });
+  const cancelForm = (form: keyof OpenForms) => {
+    if (isSaving()) return;
+    if (form === 'meta') abandonAvatar();
+    openForm({ [form]: undefined });
+  };
 
   const edit = (
     change: (pack: PackContent) => PackContent,
@@ -220,7 +249,10 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     form: keyof OpenForms,
     change: (pack: PackContent) => PackContent | undefined
   ) => {
-    if (isSaving() || (form === 'meta' && (active.current === 'avatar' || operation === 'avatar')))
+    if (
+      isSaving() ||
+      (form === 'meta' && (active.current?.kind === 'avatar' || operation === 'avatar'))
+    )
       return;
     const latest = readLatest().content;
     refresh();
@@ -237,6 +269,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
 
   const reset = () => {
     if (isSaving()) return;
+    abandonAvatar();
     setPending({});
     setRemoved(new Map());
   };
@@ -257,97 +290,76 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const isTaken = (shortcode: string) =>
     Object.prototype.hasOwnProperty.call(current.images ?? {}, shortcode);
 
-  // Claim the operation before React paints disabled controls, including while the picker is open.
-  const beginOperation = (next: Operation) => {
-    if (active.current || operation) return false;
-    active.current = next;
-    setOperation(next);
-    return true;
-  };
-  const endOperation = () => {
-    active.current = undefined;
-    if (alive()) setOperation(undefined);
-  };
-
-  const uploadAvatar = async (work: () => Promise<void>) => {
-    if (!beginOperation('avatar')) return;
-    try {
-      await work();
-    } finally {
-      endOperation();
-    }
-  };
-
-  const handleUpload = async () => {
-    if (!beginOperation('images')) return;
-    setError(undefined);
-    try {
-      const start = readLatest().content;
-      const files = await selectFile('image/*', true);
-      if (files.length === 0 || !alive()) return;
-      const uploaded = await Promise.all(
-        files.map(async (file) => {
-          const { content_uri: mxc } = await client.uploadContent(file, {
-            name: file.name,
-            type: file.type,
-          });
-          return readImagePackUpload({ file, mxc, status: UploadStatus.Success });
-        })
-      );
-      if (!alive()) return;
-      const entries = uploaded.flatMap((image) => {
-        if (!image) return [];
-        const { shortcode, ...content } = image;
-        return [{ shortcode, image: content }];
-      });
-      const latest = readLatest().content;
-      // Keep the upload as a stale edit rather than recreating a deleted room pack.
-      const beforeDeletion =
-        address && !isDeletedPack(start) && isDeletedPack(latest) ? start : undefined;
-      edit((pack) => addPackImages(pack, entries), latest, beforeDeletion);
-    } catch {
-      if (alive()) setError(t('sharedUi.imagePackContent.uploadFailed'));
-    } finally {
-      endOperation();
-    }
-  };
-
-  const handleApply = async () => {
-    if (!changed || !beginOperation('apply')) return;
-    try {
-      const latest = readLatest();
-      if (conflicts(latest.content) || formConflict(openForms, draft?.content ?? latest.content)) {
-        refresh();
-        return;
-      }
-      const content = removePackImages(draft?.content ?? latest.content, removed.keys());
-      if (!draft && content === latest.content) {
-        setRemoved(new Map());
-        return;
-      }
+  const handleUpload = () =>
+    runExclusive('images', async () => {
       setError(undefined);
-      const roomWrites = [...(latest.applied?.roomWrites ?? [])];
-      if (address) {
-        const { event_id } = await client.sendStateEvent(
-          address.roomId,
-          StateEvent.PoniesRoomEmotes as never,
-          content as never,
-          address.stateKey
+      try {
+        const start = readLatest().content;
+        const files = await selectFile('image/*', true);
+        if (files.length === 0 || !alive()) return;
+        const uploaded = await Promise.all(
+          files.map(async (file) => {
+            const { content_uri: mxc } = await client.uploadContent(file, {
+              name: file.name,
+              type: file.type,
+            });
+            return readImagePackUpload({ file, mxc, status: UploadStatus.Success });
+          })
         );
-        roomWrites.push(event_id);
-      } else {
-        await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, content as never);
+        if (!alive()) return;
+        const entries = uploaded.flatMap((image) => {
+          if (!image) return [];
+          const { shortcode, ...content } = image;
+          return [{ shortcode, image: content }];
+        });
+        const latest = readLatest().content;
+        // Keep the upload as a stale edit rather than recreating a deleted room pack.
+        const beforeDeletion =
+          address && !isDeletedPack(start) && isDeletedPack(latest) ? start : undefined;
+        edit((pack) => addPackImages(pack, entries), latest, beforeDeletion);
+      } catch {
+        if (alive()) setError(t('sharedUi.imagePackContent.uploadFailed'));
       }
-      if (!alive()) return;
-      setApplied({ base: latest.saved, content, roomWrites });
-      setPending((previous) => ({ ...previous, draft: undefined }));
-      setRemoved(new Map());
-    } catch {
-      if (alive()) setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
-    } finally {
-      endOperation();
-    }
-  };
+    });
+
+  const handleApply = () =>
+    runExclusive('apply', async () => {
+      if (!changed) return;
+      try {
+        const latest = readLatest();
+        if (
+          conflicts(latest.content) ||
+          formConflict(openForms, draft?.content ?? latest.content)
+        ) {
+          refresh();
+          return;
+        }
+        const content = removePackImages(draft?.content ?? latest.content, removed.keys());
+        if (!draft && content === latest.content) {
+          setRemoved(new Map());
+          return;
+        }
+        setError(undefined);
+        const roomWrites = [...(latest.applied?.roomWrites ?? [])];
+        if (address) {
+          const { event_id } = await client.sendStateEvent(
+            address.roomId,
+            StateEvent.PoniesRoomEmotes as never,
+            content as never,
+            address.stateKey
+          );
+          roomWrites.push(event_id);
+        } else {
+          await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, content as never);
+        }
+        if (!alive()) return;
+        setApplied({ base: latest.saved, content, roomWrites });
+        setPending((previous) => ({ ...previous, draft: undefined }));
+        setRemoved(new Map());
+      } catch {
+        if (alive()) setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
+      }
+    });
 
   // Back leads to the settings page the pack opened from; phones use their pages' chevron.
   const backLabel = t('sharedUi.imagePackView.back');
@@ -371,7 +383,13 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     <Page ref={rootRef}>
       <PageScroll header={header}>
         <PageContent style={CONTENT_INSET}>
-          <Box direction="Column" gap="500">
+          <Box
+            as="fieldset"
+            disabled={saving}
+            direction="Column"
+            gap="500"
+            style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
+          >
             {(changed || editorStale) && (
               <div style={PENDING_BAR_STYLE}>
                 <Box alignItems="Center" gap="200" wrap="Wrap">
@@ -385,7 +403,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                     </Text>
                   </Box>
                   <Box gap="200">
-                    <KitButton type="button" tone="warning" disabled={saving} onClick={reset}>
+                    <KitButton type="button" tone="warning" onClick={reset}>
                       <Text as="span" size="B300">
                         {t('sharedUi.imagePackContent.reset')}
                       </Text>
@@ -394,7 +412,9 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       fill="Solid"
                       type="button"
                       tone="success"
-                      disabled={!!operation || !changed || stale || editorStale}
+                      disabled={
+                        uploading || operation === 'avatar' || !changed || stale || editorStale
+                      }
                       onClick={() => void handleApply()}
                       before={
                         saving ? <Spinner size="100" variant="Success" fill="Solid" /> : undefined
@@ -421,11 +441,10 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                 {metaForm ? (
                   <PackMetaEditor
                     meta={metaForm.fields}
-                    disabled={saving}
                     isSaving={isSaving}
                     avatarUploading={operation === 'avatar'}
                     uploadDisabled={!!operation}
-                    runUpload={uploadAvatar}
+                    runUpload={(work) => runExclusive('avatar', work)}
                     onCancel={() => cancelForm('meta')}
                     onSave={(changes) => saveForm('meta', (pack) => changePackMeta(pack, changes))}
                   />
@@ -445,7 +464,6 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                     {canEdit && (
                       <KitButton
                         type="button"
-                        disabled={saving}
                         onClick={() =>
                           openForm({
                             meta: {
@@ -514,7 +532,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                     shortcode={shortcode}
                     image={imageForm?.shortcode === shortcode ? imageForm.occupant : image}
                     canEdit={canEdit}
-                    disabled={saving}
+                    saving={saving}
                     isSaving={isSaving}
                     removed={removed.has(shortcode)}
                     editing={imageForm?.shortcode === shortcode}

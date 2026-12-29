@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import {
   addPackImages,
   changePackImage,
@@ -6,7 +7,6 @@ import {
   freeShortcode,
   isValidShortcode,
   optionToUsage,
-  packContentEqual,
   packMetaFields,
   removePackImages,
   usageToOption,
@@ -21,10 +21,16 @@ const pack = {
   },
 };
 
-it('compares all pack JSON, ignoring object key order but not array order', () => {
+it('compares all pack fields, ignoring key order and omitted optional fields', () => {
   const a = { ...pack, extra: { one: true, two: [1, 2] } };
-  expect(packContentEqual(a, { extra: { two: [1, 2], one: true }, ...pack })).toBe(true);
-  expect(packContentEqual(a, { ...pack, extra: { one: true, two: [2, 1] } })).toBe(false);
+  expect(arePlainValuesEqual(a, { extra: { two: [1, 2], one: true }, ...pack })).toBe(true);
+  expect(arePlainValuesEqual(a, { ...a, pack: { ...pack.pack, avatar_url: undefined } })).toBe(
+    true
+  );
+  expect(arePlainValuesEqual(a, { ...pack, extra: { one: true, two: [2, 1] } })).toBe(false);
+  const inherited: unknown = Object.assign(Object.create({ one: true }), { two: [1, 2], x: 0 });
+  expect(arePlainValuesEqual(a.extra, inherited)).toBe(false);
+  expect(arePlainValuesEqual(inherited, a.extra)).toBe(false);
 });
 
 describe('usage options', () => {
