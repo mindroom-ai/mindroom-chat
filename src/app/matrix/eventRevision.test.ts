@@ -1,5 +1,5 @@
 import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
@@ -299,6 +299,26 @@ describe('event aggregation revisions', () => {
     expect(describeMatrixEventRevision(target)).toMatchObject({
       replacement: { eventId: '$edit-2', ts: 10 },
     });
+  });
+
+  it('describes a winning bundled edit without cloning its content', () => {
+    const bundle = {
+      ...baseEvent(),
+      event_id: '$edit-2',
+      origin_server_ts: 10,
+      content: { 'm.new_content': { body: 'replacement', data: { values: ['kept'] } } },
+    };
+    const target = new MatrixEvent(baseEvent({ 'm.relations': { 'm.replace': bundle } }));
+    target.makeReplaced(new MatrixEvent({ ...bundle, event_id: '$edit-1' }));
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      expect(describeMatrixEventRevision(target)).toMatchObject({
+        replacement: { eventId: '$edit-2', ts: 10 },
+      });
+      expect(clone).not.toHaveBeenCalled();
+    } finally {
+      clone.mockRestore();
+    }
   });
 
   it('removes redacted edit references without discarding unrelated thread metadata', () => {

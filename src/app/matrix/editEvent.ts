@@ -19,16 +19,17 @@ type StructuredCloneGlobal = typeof globalThis & {
   structuredClone?: <T>(value: T) => T;
 };
 
-export const cloneRawEvent = <TRawEvent extends Partial<IEvent>>(
-  rawEvent: TRawEvent
-): TRawEvent => {
+export const cloneEventData = <T>(value: T): T => {
   const g = globalThis as StructuredCloneGlobal;
   if (typeof g.structuredClone === 'function') {
-    return g.structuredClone(rawEvent);
+    return g.structuredClone(value);
   }
 
-  return JSON.parse(JSON.stringify(rawEvent)) as TRawEvent;
+  return JSON.parse(JSON.stringify(value)) as T;
 };
+
+export const cloneRawEvent = <T extends Partial<IEvent>>(rawEvent: T): T =>
+  cloneEventData(rawEvent);
 
 const isValidSerializedRelationEvent = (
   relationEvent: unknown
@@ -79,8 +80,8 @@ export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent 
 /**
  * The bundled replacement with only its event, content and `m.new_content`
  * copied, the objects getEditedEvent fills with fallback metadata. Far cheaper
- * than getSerializedReplacementEvent's deep copy of a large streamed edit, for
- * callers that only pass it to getEditedEvent; nested values stay shared.
+ * than getSerializedReplacementEvent's deep copy of a large streamed edit.
+ * Nested values stay shared, so callers must not mutate or retain them.
  */
 export const getShallowSerializedReplacementEvent = (
   mEvent: MatrixEvent
