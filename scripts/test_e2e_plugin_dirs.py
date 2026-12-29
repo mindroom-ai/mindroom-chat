@@ -130,6 +130,7 @@ class SlotPreviewTests(PluginDirTestCase):
         copy = self.copies / "plugin"
         self.assertEqual((plugins, plugin_dirs), (str(copy), ""))
         build = self.snapshots / "builds/slot-98"
+        self.assertIn(" vite preview ", server)  # Not an incidental match on the permit's filename.
         self.assertIn(f"--outDir {build}", server)
         self.assertEqual((build / "plugins").read_text(), f"{copy}\n")
         self.assertFalse((self.snapshots / "builds" / self.sha).exists())

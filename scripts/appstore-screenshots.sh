@@ -32,6 +32,11 @@ if [ -z "${E2E_PORT:-}" ]; then
 fi
 export E2E_PORT
 export E2E_REUSE_EXISTING_SERVER="${E2E_REUSE_EXISTING_SERVER:-0}"
+# Retarget only the slot's unchanged dev default, retaining its Vite lifetime guard.
+if [[ -n "${E2E_SLOT_VITE_COMMAND:-}" && -n "${E2E_SLOT_DEV_SERVER_COMMAND:-}" &&
+    "${E2E_SERVER_COMMAND:-}" = "$E2E_SLOT_DEV_SERVER_COMMAND" ]]; then
+  printf -v E2E_SERVER_COMMAND '%s--host 127.0.0.1 --port %q --strictPort --force' "$E2E_SLOT_VITE_COMMAND" "$E2E_PORT"
+fi
 export E2E_SERVER_COMMAND="${E2E_SERVER_COMMAND:-npm run start -- --host 127.0.0.1 --port ${E2E_PORT} --strictPort --force}"
 
 SCREENSHOT_DIR="${ROOT_DIR}/ios/App/fastlane/screenshots/en-US"

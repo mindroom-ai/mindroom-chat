@@ -37,12 +37,14 @@ def main(action: str, slot: str, claim: str, permit_name: str, *args: str) -> No
                 time.sleep(0.05)
         if stopping:
             return
+        if action != "run" or args[:1] != ("vite",):
+            raise RuntimeError("expected a managed vite command")
         if not permit.is_file() or not owns_slot(int(slot), claim):
             raise RuntimeError("managed Vite launch refused: slot claim or launch permission is gone")
         # Exec the listener itself: npm, a wrapper or Playwright must not hold its lifetime lock.
         os.set_inheritable(lock.fileno(), True)
         os.environ["E2E_VITE_PERMIT"] = permit_name
-        os.execvp("node", ["node", "--import", "data:text/javascript," + quote(GUARD), "node_modules/vite/bin/vite.js", *args])
+        os.execvp("node", ["node", "--import", "data:text/javascript," + quote(GUARD), "node_modules/vite/bin/vite.js", *args[1:]])
 
 
 if __name__ == "__main__":

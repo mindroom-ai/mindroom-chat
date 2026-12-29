@@ -111,6 +111,7 @@ main() {
   compose() { docker compose -f "$compose_file" "$@"; }
 
   unset E2E_SLOT_CLAIM E2E_SLOT_AGENT_STACK E2E_SLOT_TEARDOWN_AGENT
+  unset E2E_SLOT_DEV_SERVER_COMMAND E2E_SLOT_VITE_COMMAND
   case "$1" in
     preflight) refuse_reserved; check_ports; exit ;;
     down)
@@ -179,12 +180,18 @@ main() {
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
   if [[ "$preview" = 1 || ! -v E2E_SERVER_COMMAND ]]; then
+    local launcher args
     local -a server=(--port "${E2E_PORT-$E2E_APP_PORT}" --strictPort)
     if [[ "$preview" = 1 ]]; then server=(preview --host 127.0.0.1 --port "$E2E_APP_PORT" --strictPort --outDir "$build"); fi
     vite_permit="$snapshots/${claim##*/}.vite"
     : >"$vite_permit"
-    printf -v E2E_SERVER_COMMAND '%q ' python3 -B "$helpers/e2e-vite.py" vite "$slot" "$claim" "$vite_permit" "${server[@]}"
-    export E2E_SERVER_COMMAND
+    # Archived spec fixtures still detect the literal command words `vite preview`.
+    printf -v launcher '%q ' python3 -B "$helpers/e2e-vite.py" run "$slot" "$claim" "$vite_permit" vite
+    printf -v args '%q ' "${server[@]}"
+    export E2E_SERVER_COMMAND="$launcher$args"
+    if [[ "$preview" = 0 ]]; then
+      export E2E_SLOT_DEV_SERVER_COMMAND="$E2E_SERVER_COMMAND" E2E_SLOT_VITE_COMMAND="$launcher"
+    fi
   fi
   # Keep foreground input and terminal Ctrl-C without putting the command in a separate job.
   if [[ -t 0 || -t 1 || -t 2 ]]; then without_token "$@"; else run_child "$@"; fi

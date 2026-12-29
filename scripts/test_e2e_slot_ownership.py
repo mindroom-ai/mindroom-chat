@@ -8,6 +8,7 @@ import json
 import os
 import pty
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -703,7 +704,8 @@ time.sleep(20)
 
         for mode in ("normal", "forced", "stalled"):
             with self.subTest(mode=mode):
-                opts = ("--fresh",) if mode == "normal" else ("--preview",)
+                preview = mode != "normal" and shutil.which("flock") is not None
+                opts = ("--preview",) if preview else ("--fresh",)
                 run = self.start(SLOT, "1", *opts, sys.executable, str(playwright), mode)
                 self.started(run)
                 pid, port = json.loads(self.ready.read_text())
@@ -737,7 +739,8 @@ time.sleep(20)
                         time.sleep(.02)
                     self.assertFalse(listening(port))
                     late = subprocess.run(Path(f"{self.ready}.command").read_text(), shell=True, timeout=2,
-                                          cwd=self.snapshots / "slot-1", env=self.env, capture_output=True, text=True)
+                                          cwd=self.snapshots / "slot-1" if preview else self.repo,
+                                          env=self.env, capture_output=True, text=True)
                     self.assertNotEqual(late.returncode, 0)
                     self.assertIn("managed Vite launch refused", late.stderr)
                     self.assertTrue(live.samefile(claim))
@@ -755,6 +758,47 @@ time.sleep(20)
     def test_slot_preserves_a_caller_supplied_dev_server_command(self) -> None:
         self.done(self.start(SLOT, "1", "--fresh", "bash", "-c", 'test "$E2E_SERVER_COMMAND" = "caller server"',
                              E2E_SERVER_COMMAND="caller server"))
+
+    def test_screenshot_wrapper_selects_its_own_dev_port_and_flags(self) -> None:
+        script = "scripts/appstore-screenshots.sh"
+        shutil.copy(REPOSITORY / script, self.repo / script)
+        fixture = self.repo / "scripts/appstore-fixture-up.sh"
+        fixture.write_text('#!/bin/sh\ntest "$1" = --print-env\n')
+        fixture.chmod(0o755)
+        commands = self.tmp / "capture-bin"
+        commands.mkdir()
+        for name, body in {
+            "node": 'test "$1" = -e && printf "47123\\n"',
+            "mkdir": 'test "$*" = "-p $PWD/ios/App/fastlane/screenshots/en-US"',
+            "find": 'test "$1" = "$PWD/ios/App/fastlane/screenshots/en-US"',
+            "npx": 'test "$*" = "playwright test e2e/diagnostics/app-store-screenshots.spec.ts --project=chromium" || exit 8\n'
+                   'printf "%s\\n" "$E2E_PORT" "$E2E_SERVER_COMMAND" "$E2E_REUSE_EXISTING_SERVER" > "$READY"',
+        }.items():
+            command = commands / name
+            command.write_text(f"#!/bin/sh\n{body}\n")
+            command.chmod(0o755)
+        for managed, inherited, later, fixed_port in ((False, "", "", ""), (True, "", "", ""),
+                                                      (True, "caller server", "", ""),
+                                                      (True, "", "nested server", ""), (True, "", "", "47234")):
+            with self.subTest(managed=managed, inherited=inherited, later=later, fixed_port=fixed_port):
+                runner = (SLOT, "1", "--fresh") if managed else ("-c", 'exec "$@"', "capture")
+                invoke = ["env", f"PATH={commands}{os.pathsep}{self.env['PATH']}"]
+                if later:
+                    invoke.append(f"E2E_SERVER_COMMAND={later}")
+                supplied = {k: v for k, v in {"E2E_SERVER_COMMAND": inherited, "E2E_PORT": fixed_port}.items() if v}
+                self.done(self.start(*runner, *invoke, "bash", script, **supplied))
+                port, server, reuse = self.ready.read_text().splitlines()
+                self.assertEqual((port, reuse), (fixed_port or "47123", "0"))
+                flags = ["--host", "127.0.0.1", "--port", port, "--strictPort", "--force"]
+                if inherited or later:
+                    self.assertEqual(server, inherited or later)
+                elif managed:
+                    self.assertEqual(shlex.split(server)[-6:], flags)
+                    self.assertIn("e2e-vite.py", server)
+                else:
+                    self.assertEqual(shlex.split(server), ["npm", "run", "start", "--", *flags])
+                self.assertFalse((self.repo / "ios").exists())
+                self.assertEqual(list(self.slots.iterdir()), [])
 
     @requires_flock
     def test_duplicate_real_work_launch_cannot_teardown_the_winner(self) -> None:
@@ -853,6 +897,7 @@ fi
         for relative, content in {
             "e2e/perf/real-work.live.spec.ts": "pinned benchmark, including an old afterAll\n",
             "e2e/helpers/agentStack.ts": LEGACY_AGENT_HELPER,
+            "e2e/sidebar/phone-nav-drawer.spec.ts": (REPOSITORY / "e2e/sidebar/phone-nav-drawer.spec.ts").read_text(),
             "scripts/agent-stack/stub_model.py": "pinned workload model\n",
             "scripts/matrix_http.py": "# fixture\n",
         }.items():
@@ -909,6 +954,13 @@ if [ "$1" = playwright ]; then
         unlink "$live"
         printf replacement > "$live"
     else
+        node - <<'JS'
+const source = require('node:fs').readFileSync('e2e/sidebar/phone-nav-drawer.spec.ts', 'utf8');
+const skip = source.match(/E2E_SERVER_COMMAND\\?\\.includes\\('(vite preview)'\\)/);
+if (!skip || !process.env.E2E_SERVER_COMMAND.includes(` ${skip[1]} `)) {
+  throw new Error('Archived source-module preview skip must not depend on the permit filename');
+}
+JS
         sh -c "$E2E_SERVER_COMMAND"
         python3 "$entry" 1 up --agents 2
     fi

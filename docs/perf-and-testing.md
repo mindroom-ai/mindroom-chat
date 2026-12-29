@@ -222,6 +222,7 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   `--rtc` refuses an existing call service rather than adopting and stopping it.
   On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
   The slot runner confirms its Vite dev or preview server has exited before releasing the claim, even if Playwright had to be killed.
+  The App Store capture wrapper keeps this guard when it replaces the slot's default dev port and flags with its own.
   A caller-supplied dev server command or a reused server remains the caller's responsibility.
   Direct terminal commands stay in the foreground for input and Ctrl-C; sending TERM only to the runner PID may not interrupt its foreground command.
 - **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
