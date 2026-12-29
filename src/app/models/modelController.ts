@@ -28,6 +28,7 @@ import {
   ModelCatalogResponse,
   ModelInheritedEntry,
   ModelSelectionResult,
+  MODEL_CONFIRMATION_TIMEOUT,
   MODEL_RESPONSE,
   MODEL_RESULT,
   MODEL_SELECTION,
@@ -1104,7 +1105,7 @@ export class ModelController {
           command.outcome === 'applied' && scope.mutation === mutation && this.active(),
       },
       settleConfirmation,
-      timer: setTimeout(() => this.uncertain(command), MODEL_TIMEOUT),
+      timer: setTimeout(() => this.uncertain(command), MODEL_CONFIRMATION_TIMEOUT),
     };
     scope.command = command;
     this.publish(scope, { pending: true, loading: false, error: undefined });
