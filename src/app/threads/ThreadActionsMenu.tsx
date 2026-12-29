@@ -50,7 +50,6 @@ import {
   buildThreadActionMenuGroups,
   ThreadActionsMenuContent,
   type ThreadActionMenuItem,
-  type ThreadSidebarPinAction,
 } from './ThreadActionsMenuContent';
 import { KitButton } from '../ui/kit/Button';
 import { SheetActions } from '../ui/kit/PropertyList';
@@ -78,6 +77,7 @@ import { canWriteThreadLink } from './links/threadLinkActions';
 import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
+import { useThreadSidebarPinAction } from './useThreadSidebarPinAction';
 
 export type ThreadActionsMenuProps = ThreadMoveActions & {
   room: Room;
@@ -106,8 +106,6 @@ export type ThreadActionsMenuProps = ThreadMoveActions & {
   tagsAtTop?: boolean;
   /** Opens directly on this dialog instead of the actions menu. */
   initialDialog?: 'snooze';
-  /** Personal Live dock pin, offered in All threads regardless of room pin permissions. */
-  sidebarPin?: ThreadSidebarPinAction;
 };
 
 type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom' | 'threadLink';
@@ -134,7 +132,6 @@ export function ThreadActionsMenu({
   shortcutless = false,
   tagsAtTop = false,
   initialDialog,
-  sidebarPin,
   plugins = registeredPlugins,
 }: ThreadActionsMenuProps) {
   const { t } = useTranslation();
@@ -157,6 +154,11 @@ export function ThreadActionsMenu({
     record: threadRecord,
   });
   const toggleIgnore = useToggleThreadIgnore(room, rootId, threadRecord);
+  const sidebarPin = useThreadSidebarPinAction(room, rootId, threadRecord?.status, {
+    isResolved: tags.isResolved,
+    snoozedUntilTs: tags.snoozedUntilTs,
+    ignored,
+  });
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;

@@ -137,7 +137,7 @@ export function buildThreadActionMenuGroups({
       onSelect: onPin ?? noop,
     });
   }
-  if (sidebarPin && (sidebarPin.pinned || !ignored)) {
+  if (sidebarPin) {
     triageItems.push({
       action: 'sidebarPin',
       label: t(

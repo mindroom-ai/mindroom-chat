@@ -232,3 +232,49 @@ test('startup finds Live and resolved threads without opening their room', async
   );
   await expect(roomPin).toBeVisible();
 });
+
+test('resolving from the Live menu prevents new pins but allows unpinning', async ({ page }) => {
+  test.setTimeout(180_000);
+  test.skip(
+    !(await disposableHomeserverIsUp()),
+    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
+  );
+  const username = `sidebar_pin_${Date.now().toString(36)}`;
+  const { accessToken } = await registerDisposableUser(username, PASSWORD);
+  const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Live pin eligibility' });
+  const title = 'Review the maintenance plan';
+  await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+    rootBody: title,
+    replyBody: 'Make the thread appear in Live.',
+  });
+  await signIn(page, username);
+  await page.goto('/home/');
+  await openThreadsCategory(page);
+
+  const row = page.getByTestId('live-threads-dock').getByRole('button', {
+    name: `Open thread: ${title}`,
+  });
+  await expect(row).toBeVisible({ timeout: 60_000 });
+  await row.press('Shift+F10');
+  const menu = page.getByRole('menu', { name: 'Thread options' });
+  const pin = menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true });
+  const unpin = menu.getByRole('menuitem', { name: 'Unpin from my sidebar', exact: true });
+  const resolve = menu.getByRole('menuitem', { name: 'Resolve', exact: true });
+  const reopen = menu.getByRole('menuitem', { name: 'Reopen thread', exact: true });
+  await expect(pin).toBeVisible();
+  await resolve.click();
+  await expect(row).toHaveCount(0);
+  await expect(reopen).toBeVisible();
+  await expect(pin).toHaveCount(0);
+
+  await reopen.click();
+  await expect(row).toBeVisible();
+  await pin.click();
+  await expect(unpin).toBeVisible();
+  await resolve.click();
+  await expect(row).toHaveCount(0);
+  await unpin.click();
+  await expect(unpin).toHaveCount(0);
+  await expect(pin).toHaveCount(0);
+  await expect(reopen).toBeVisible();
+});

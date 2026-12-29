@@ -10,13 +10,20 @@ import { SecondThreadContext, type SecondThreadControl } from '../navigation/sec
 import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
 import { ForkIcon } from '../messages/ForkIcon';
 import * as threadLinkActions from './links/threadLinkActions';
-import { getDefaultStore } from 'jotai';
+import { createStore, getDefaultStore, Provider } from 'jotai';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetail } from '../plugins/threadDetails';
 import { clearToolCallOverrides } from '../messages/toolCallVisibility';
 import { menuSurface } from '../ui/glass/Surface.css';
+import {
+  crossRoomThreadIndexAtom,
+  emptyCrossRoomThreadIndexSnapshot,
+} from './cross-room/crossRoomThreadIndex';
+import { makeThreadSidebarPreferencesAtom } from './cross-room/threadSidebarPreferences';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { makeSpaceThreadEntry } from './all/allThreads.test.shared';
 
 // Exercise the real menu's arrow-key behavior rather than the setup's Folds double.
 vi.unmock('../ui/glass/GlassPrimitives');
@@ -145,7 +152,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const renderMenu = (props: Partial<ThreadActionsMenuProps> = {}, second?: SecondThreadControl) => {
+const renderMenu = (
+  props: Partial<ThreadActionsMenuProps> = {},
+  second?: SecondThreadControl,
+  store = getDefaultStore()
+) => {
   const menu = (
     <ThreadActionsMenu
       room={room}
@@ -156,7 +167,11 @@ const renderMenu = (props: Partial<ThreadActionsMenuProps> = {}, second?: Second
     />
   );
   act(() =>
-    root.render(second ? <SecondThreadContext value={second}>{menu}</SecondThreadContext> : menu)
+    root.render(
+      <Provider store={store}>
+        {second ? <SecondThreadContext value={second}>{menu}</SecondThreadContext> : menu}
+      </Provider>
+    )
   );
   return [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 };
@@ -297,29 +312,53 @@ describe('ThreadActionsMenu rows', () => {
     });
   });
 
-  it('offers the personal sidebar action on a resolved thread without room pin permissions', () => {
-    state.resolved = true;
-    state.canPin = false;
-    const onToggle = vi.fn();
-    const items = renderMenu({ sidebarPin: { pinned: true, onToggle } });
+  const menuWithSidebar = (pinned: boolean) => {
+    const store = createStore();
+    const entry = makeSpaceThreadEntry({ roomId: room.roomId, threadRootId: '$root' });
+    const index = emptyCrossRoomThreadIndexSnapshot();
+    index.entries.set(entry.key, entry);
+    store.set(crossRoomThreadIndexAtom, index);
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    const preferences = makeThreadSidebarPreferencesAtom(room.myUserId);
+    if (pinned) {
+      store.set(preferences, { type: 'TOGGLE_PIN', threadKey: entry.key });
+      onTestFinished(() => localStorage.clear());
+    }
+    return {
+      store,
+      render: () => renderMenu({ threadRecord: entry.threadRecord }, undefined, store),
+    };
+  };
 
-    expect(rowOf(items, 'pin')).toBeUndefined();
-    const personalPin = rowOf(items, 'sidebarPin');
-    expect(personalPin?.textContent).toBe('Unpin from my sidebar');
-    act(() => personalPin?.click());
-    expect(onToggle).toHaveBeenCalledOnce();
-  });
+  it.each([false, true])(
+    'updates the personal sidebar action as the open menu sees a resolve (pinned: %s)',
+    (pinned) => {
+      state.canPin = false;
+      const menu = menuWithSidebar(pinned);
+      expect(rowOf(menu.render(), 'sidebarPin')?.textContent).toBe(
+        pinned ? 'Unpin from my sidebar' : 'Pin to my sidebar'
+      );
+      state.resolved = true;
+      const items = menu.render();
+      expect(rowOf(items, 'pin')).toBeUndefined();
+      const personalPin = rowOf(items, 'sidebarPin');
+      expect(personalPin?.textContent).toBe(pinned ? 'Unpin from my sidebar' : undefined);
+      if (pinned) {
+        act(() => personalPin?.click());
+        expect(rowOf(menu.render(), 'sidebarPin')).toBeUndefined();
+      }
+    }
+  );
 
   it.each([false, true])(
     'only offers a stale sidebar unpin for an ignored thread (pinned: %s)',
     (pinned) => {
-      const store = getDefaultStore();
-      store.set(ignoredThreadsAccountAtom, {
+      const menu = menuWithSidebar(pinned);
+      menu.store.set(ignoredThreadsAccountAtom, {
         userId: room.myUserId,
         rooms: { [room.roomId]: { $root: { ignored_at: 2, watermark_ts: 1 } } },
       });
-      onTestFinished(() => store.set(ignoredThreadsAccountAtom, undefined));
-      const items = renderMenu({ sidebarPin: { pinned, onToggle: vi.fn() } });
+      const items = menu.render();
       expect(rowOf(items, 'ignore')?.textContent).toBe('Stop ignoring');
       expect(rowOf(items, 'sidebarPin')?.textContent).toBe(
         pinned ? 'Unpin from my sidebar' : undefined

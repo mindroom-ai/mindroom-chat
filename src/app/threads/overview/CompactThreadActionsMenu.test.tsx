@@ -1,26 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import type { ThreadStatusSnapshot } from '../../event-store/threads/types';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
 import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
 } from '../cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
-import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
-
-vi.mock('../ThreadActionsMenu', () => ({
-  ThreadActionsMenu: ({ sidebarPin }: ThreadActionsMenuProps) => (
-    <div data-testid="sidebar-pin">
-      {sidebarPin ? (sidebarPin.pinned ? 'unpin' : 'pin') : 'none'}
-    </div>
-  ),
-}));
+import { useThreadSidebarPinAction } from '../useThreadSidebarPinAction';
 
 afterEach(() => {
   cleanup();
@@ -30,17 +21,28 @@ afterEach(() => {
 it.each<{
   label: string;
   indexed?: boolean;
-  ownPower?: boolean;
   status?: Partial<ThreadStatusSnapshot>;
+  isResolved?: boolean;
+  snoozedUntilTs?: number;
+  ignored?: boolean;
   pinned?: boolean;
   expected: string;
 }>([
   { label: 'a standalone post', indexed: false, expected: 'none' },
-  { label: 'a resolved thread', status: { isResolved: true }, expected: 'none' },
+  { label: 'a newly resolved thread', isResolved: true, expected: 'none' },
+  { label: 'a newly reopened thread', status: { isResolved: true }, expected: 'pin' },
+  { label: 'a resolved thread with an old pin', isResolved: true, pinned: true, expected: 'unpin' },
+  { label: 'an ignored thread', ignored: true, expected: 'none' },
+  { label: 'an ignored thread with an old pin', ignored: true, pinned: true, expected: 'unpin' },
   {
     label: 'a snoozed thread',
-    status: { snoozedUntilTs: Number.MAX_SAFE_INTEGER },
+    snoozedUntilTs: Number.MAX_SAFE_INTEGER,
     expected: 'none',
+  },
+  {
+    label: 'a newly unsnoozed thread',
+    status: { snoozedUntilTs: Number.MAX_SAFE_INTEGER },
+    expected: 'pin',
   },
   { label: 'a resting scheduled thread', status: { activeTriggerCount: 1 }, expected: 'none' },
   {
@@ -49,11 +51,18 @@ it.each<{
     expected: 'pin',
   },
   { label: 'a quiet thread', expected: 'pin' },
-  { label: 'an indexed Compact row', ownPower: false, expected: 'pin' },
   { label: 'an old pin without an index entry', indexed: false, pinned: true, expected: 'unpin' },
 ])(
   'offers $expected for $label in a visible ordinary room',
-  async ({ indexed = true, ownPower = true, status, pinned, expected }) => {
+  ({
+    indexed = true,
+    status,
+    isResolved = false,
+    snoozedUntilTs,
+    ignored = false,
+    pinned,
+    expected,
+  }) => {
     const userId = '@me:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room('!work:example.org', mx, userId);
@@ -72,21 +81,27 @@ it.each<{
         type: 'TOGGLE_PIN',
         threadKey: entry.key,
       });
-    render(
-      <Provider store={store}>
-        <LazyThreadActionsMenu
-          ownPower={ownPower}
-          room={room}
-          rootId={entry.threadRootId}
-          threadRecord={{
-            ...entry.threadRecord,
-            status: { ...entry.threadRecord.status, ...status },
-          }}
-          anchor={{ x: 0, y: 0, width: 0, height: 0 }}
-          onClose={vi.fn()}
-        />
-      </Provider>
+    const { result } = renderHook(
+      () =>
+        useThreadSidebarPinAction(
+          room,
+          entry.threadRootId,
+          { ...entry.threadRecord.status, ...status },
+          {
+            isResolved,
+            snoozedUntilTs,
+            ignored,
+          }
+        ),
+      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> }
     );
-    expect((await screen.findByTestId('sidebar-pin')).textContent).toBe(expected);
+    const action = result.current;
+    expect(action ? (action.pinned ? 'unpin' : 'pin') : 'none').toBe(expected);
+    if (action) {
+      act(() => action.onToggle());
+      expect(store.get(makeThreadSidebarPreferencesAtom(userId)).pinnedThreadKeys).toEqual(
+        action.pinned ? [] : [entry.key]
+      );
+    }
   }
 );
