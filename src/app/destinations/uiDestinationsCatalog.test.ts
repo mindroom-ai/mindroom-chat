@@ -145,6 +145,14 @@ it('publishes a feature map that assigns each guide to exactly one group', () =>
   });
 });
 
+it.each([
+  ['messages', 'Activity → Reminders'],
+  ['rooms-and-spaces', 'Notifications → Mute'],
+])('includes the control path in the %s summary without needing a ranked guide', (id, path) => {
+  const { guide_groups } = buildDestinationsCatalog();
+  expect(guide_groups.find((group) => group.id === id)?.summary).toContain(path);
+});
+
 it('uses only translations still referenced by the app', { timeout: 16_000 }, () => {
   const guideKeys = new Set<string>();
   const recordKey = (key: string) => {

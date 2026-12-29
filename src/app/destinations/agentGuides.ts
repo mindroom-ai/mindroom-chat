@@ -20,17 +20,17 @@ export const agentGuideGroups = (t: Translate) =>
     {
       id: 'threads',
       title: 'Threads',
-      summary: `“${t('thread.resolve')}” marks done; “${t('thread.snooze')}” sets aside until later; “${t('threadActions.ignore')}” hides for you until you reply or are mentioned. “${t('threadFork.forkThread')}” branches; “${t('threadNav.pin')}” keeps it atop the list; “${t('thread.keepOnSide')}” keeps it open beside another.`,
+      summary: `“${t('thread.resolve')}” marks a thread done for the room; “${t('threadActions.ignore')}” hides it only for you until you reply or are mentioned. “${t('thread.snooze')}” defers only unpinned, unresolved threads. “${t('threadFork.forkThread')}” branches; “${t('threadNav.pin')}” keeps it atop the list and pins its first message; “${t('thread.keepOnSide')}” keeps it open beside another.`,
     },
     {
       id: 'messages',
       title: 'Messages',
-      summary: `“${t('mindroomUi.messages.messageModerationActions.pinMessage')}” adds to room pins; “${t('featureUi.savedMessages.save')}” bookmarks privately; “${t('featureUi.reminders.create')}” nudges you later.`,
+      summary: `“${t('mindroomUi.messages.messageModerationActions.pinMessage')}” adds to room pins; “${t('featureUi.savedMessages.save')}” bookmarks privately; “${t('featureUi.reminders.create')}” nudges you later; manage it in ${t('activity.title')} → ${t('featureUi.reminders.tab')}.`,
     },
     {
       id: 'rooms-and-spaces',
       title: 'Rooms & spaces',
-      summary: `Spaces group rooms. “${t('archivedRooms.archive')}” hides a room without leaving; “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” ends membership; “${t('sharedUi.roomNotificationSwitcher.option3')}” silences notifications.`,
+      summary: `Spaces group rooms. “${t('archivedRooms.archive')}” hides a room without leaving; “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” ends membership. In the room menu, ${t('mindroomUi.threads.mindroomRoomViewHeader.notifications')} → ${t('sharedUi.roomNotificationSwitcher.option3')} silences alerts.`,
     },
     {
       id: 'agent-replies',
@@ -51,7 +51,7 @@ export const agentGuideGroups = (t: Translate) =>
       id: 'connections',
       title: t('settings.general.connections.sectionTitle'),
       summary:
-        'Model accounts: Codex sign-in. Agent Keys: credentials for agent commands. Agents & tools: OAuth services for agents. External apps: share agent tools via MCP.',
+        'Model accounts: Codex sign-in. Agent Keys: API keys for agent command requests, not model access. Agents & tools: OAuth services for agents. External apps: share agent tools via MCP.',
     },
     {
       id: 'account-and-settings',
