@@ -8,20 +8,11 @@ import {
 } from 'react';
 import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
-import { atom, useAtom, useStore } from 'jotai';
-import {
-  NavigationType,
-  UNSAFE_DataRouterContext,
-  useLocation,
-  useNavigate,
-  useNavigationType,
-  type Location,
-} from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   EventType,
   JoinRule,
   Method,
-  type MatrixClient,
   type Room,
   RoomType,
   type RoomSummary,
@@ -38,7 +29,6 @@ import { useRoomAccess } from '../RoomAccessControl';
 import { JoinFailure } from '../JoinFailure';
 import * as roomCardCss from '../RoomCard.css';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { useSyncState } from '../../matrix/hooks/useSyncState';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
@@ -53,6 +43,7 @@ import { sectionPathOf, useForgetRoom, usePendingRoomExit } from '../../navigati
 import { routeSegment } from '../../navigation/useRoomRouteParams';
 import { RoomAliasVisitContext, useRoomAliasVisit } from '../../navigation/roomAliasVisit';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
+import { RoomJoinHandoffContext } from '../../navigation/RoomJoinHandoff';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { declineInvite } from '../../notifications/inbox/declineInvite';
@@ -516,61 +507,8 @@ type JoinPageProps = JoinBeforeNavigateProps & {
   /** The room ID from the link or the server's alias resolution. */
   roomId?: string;
   summary?: SummaryData;
-  landing: ReturnType<typeof useJoinLanding>;
+  awaitingSync: boolean;
 };
-
-// A replacement changes route components before /sync necessarily knows the joined room.
-// Mark just that landing so it cannot offer a second Join while waiting for sync.
-const joinedLandingAtom = atom<{
-  client: MatrixClient;
-  from: Location;
-  pathname: string;
-  roomId: string;
-}>();
-
-function useJoinLanding(address: string) {
-  const client = useMatrixClient();
-  const location = useLocation();
-  const action = useNavigationType();
-  const navigate = useNavigate();
-  const router = useContext(UNSAFE_DataRouterContext)?.router;
-  const store = useStore();
-  const [pending, setPending] = useAtom(joinedLandingAtom);
-  const landing =
-    pending?.client === client &&
-    pending.roomId === address &&
-    action === NavigationType.Replace &&
-    pending.from !== location &&
-    pending.pathname === location.pathname &&
-    pending.from.search === location.search &&
-    pending.from.hash === location.hash &&
-    pending.from.state === location.state;
-  const [arrival, setArrival] = useState<Location>();
-  useLayoutEffect(() => {
-    if (!pending || pending.from === location) return;
-    if (landing) setArrival(location);
-    setPending(undefined);
-  }, [landing, location, pending, setPending]);
-  const handoff = useCallback(
-    (roomId: string, pathname: string) => {
-      if (pathname === location.pathname || isClientDeactivated(client)) return;
-      if (
-        router &&
-        (router.state.location.key !== location.key || router.state.navigation.state !== 'idle')
-      )
-        return;
-      if (store.get(joinedLandingAtom)?.from === location) return;
-      setPending({ client, from: location, pathname, roomId });
-      void navigate(
-        { pathname, search: location.search, hash: location.hash },
-        { replace: true, state: location.state }
-      );
-    },
-    [client, location, navigate, router, setPending, store]
-  );
-  const clear = useCallback(() => setArrival(undefined), []);
-  return { handoff, awaitingSync: landing || arrival === location, clear };
-}
 
 function JoinPage({
   state,
@@ -580,12 +518,12 @@ function JoinPage({
   roomIdOrAlias,
   viaServers,
   joinedPath,
-  landing,
+  awaitingSync,
 }: JoinPageProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   // A summary that failed while the homeserver was out of reach is asked again once sync is back.
-  const failed = state.status === AsyncStatus.Error;
+  const failed = state.status === AsyncStatus.Error || state.status === 'paused';
   useSyncState(
     mx,
     useCallback(
@@ -613,16 +551,17 @@ function JoinPage({
   const joined = access?.succeeded;
   const isSpace = summary?.room_type === RoomType.Space || room?.isSpaceRoom?.() === true;
   const nextPath = joined && roomId ? joinedPath?.(roomId, isSpace) : undefined;
-  const { awaitingSync, handoff, clear } = landing;
+  const handoff = useContext(RoomJoinHandoffContext);
+  const { replace, clear } = handoff ?? {};
   const interrupted =
     membership === Membership.Ban ||
     observedMembership === Membership.Leave ||
     observedMembership === Membership.Knock;
   useEffect(() => {
-    if (nextPath && roomId) handoff(roomId, nextPath);
-  }, [handoff, nextPath, roomId]);
+    if (nextPath && roomId) replace?.(roomId, nextPath);
+  }, [replace, nextPath, roomId]);
   useLayoutEffect(() => {
-    if (interrupted && awaitingSync) clear();
+    if (interrupted && awaitingSync) clear?.();
   }, [awaitingSync, clear, interrupted]);
   const awaitingJoin = joined || (awaitingSync && !interrupted);
   const actions = useKnownRoomActions(
@@ -734,14 +673,14 @@ function JoinPage({
 export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
   const { roomIdOrAlias, viaServers } = props;
   const aliasVisit = useRoomAliasVisit();
-  const landing = useJoinLanding(roomIdOrAlias);
+  const awaitingSync = useContext(RoomJoinHandoffContext)?.waitingRoomId === roomIdOrAlias;
   const localId = useContext(RoomAliasVisitContext)?.local.get(roomIdOrAlias);
 
   return (
     <RoomSummaryLoader
       roomIdOrAlias={localId ?? roomIdOrAlias}
       aliasVisit={aliasVisit}
-      waitingForJoinedSync={landing.awaitingSync}
+      waitingForJoinedSync={awaitingSync}
       viaServers={viaServers}
     >
       {(state, retry, resolvedViaServers, directoryId) => {
@@ -754,7 +693,7 @@ export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
             {...props}
             viaServers={resolvedViaServers ?? viaServers}
             state={state}
-            landing={landing}
+            awaitingSync={awaitingSync}
             retry={retry}
             roomId={roomId}
             summary={summary?.room_id === roomId ? summary : undefined}

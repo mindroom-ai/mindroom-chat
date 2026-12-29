@@ -28,7 +28,7 @@ describe('RoomSummaryLoader', () => {
       .mockRejectedValueOnce(new Error('Summary unavailable'));
     const mx = { getRoomSummary } as unknown as MatrixClient;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const observedStatuses: AsyncStatus[] = [];
+    const observedStatuses: RoomSummaryState['status'][] = [];
     let retrySummary: (() => void) | undefined;
     let renderer: ReactTestRenderer;
 
@@ -122,7 +122,7 @@ describe('RoomSummaryLoader', () => {
     });
     const mx = { getRoomIdForAlias, getRoomSummary } as unknown as MatrixClient;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let observedStatus: AsyncStatus | undefined;
+    let observedStatus: RoomSummaryState['status'] | undefined;
     let observedRoomId: string | undefined;
     let observedServers: string[] | undefined;
     let renderer: ReactTestRenderer;
@@ -158,7 +158,7 @@ describe('RoomSummaryLoader', () => {
     /** Loads the summary and gives the servers the loader hands to its children. */
     const load = async (mx: MatrixClient, roomIdOrAlias: string, viaServers?: string[]) => {
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      let observedStatus: AsyncStatus | undefined;
+      let observedStatus: RoomSummaryState['status'] | undefined;
       let observedServers: string[] | undefined;
       let renderer: ReactTestRenderer;
 
@@ -254,7 +254,7 @@ describe('RoomSummaryLoader', () => {
     });
     const mx = { getRoomSummary } as unknown as MatrixClient;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let observedStatus: AsyncStatus | undefined;
+    let observedStatus: RoomSummaryState['status'] | undefined;
     let renderer: ReactTestRenderer;
 
     await act(async () => {

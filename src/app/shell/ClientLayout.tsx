@@ -6,6 +6,7 @@ import { matchPath, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'r
 import { useQueries } from '@tanstack/react-query';
 import { roomAliasDirectoryQuery } from '../matrix/hooks/useRoomAliasDirectory';
 import { RoomAliasVisitContext, roomAliasVisit } from '../navigation/roomAliasVisit';
+import { RoomJoinHandoff } from '../navigation/RoomJoinHandoff';
 import { resolveJoinedAlias } from '../navigation/useResolvedRoomIdOrAlias';
 import { canRenderRoutedRoom } from '../navigation/routeVisibility';
 import { allRoomsAtom } from '../matrix/state/roomList';
@@ -232,7 +233,9 @@ export function ClientLayout({
       {wrap(
         <Chrome>
           <ClientFrame {...frame}>
-            {renderPage ? renderPage(page, { waitingForAlias }) : page}
+            <RoomJoinHandoff>
+              {renderPage ? renderPage(page, { waitingForAlias }) : page}
+            </RoomJoinHandoff>
           </ClientFrame>
         </Chrome>
       )}

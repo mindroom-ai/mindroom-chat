@@ -13,7 +13,7 @@ import {
 import { createStore, Provider } from 'jotai';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
+import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeNavToActivePathAtom } from '../../routes/navToActivePath';
@@ -34,6 +34,7 @@ import {
 } from '../../routes/pathUtils';
 import { NavToActivePathProvider } from '../../routes/useNavToActivePath';
 import { pendingRoomExitAtom } from '../../navigation/useRoomExit';
+import { RoomJoinHandoff } from '../../navigation/RoomJoinHandoff';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from '../ForgetRoomNotice';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -219,35 +220,45 @@ it.each([
     function Landing() {
       return <output data-landed={useLocation()} />;
     }
+    const routes = [
+      {
+        path: direct ? DIRECT_ROOM_PATH : HOME_ROOM_PATH,
+        element: (
+          <RoomRoute>
+            <Landing />
+          </RoomRoute>
+        ),
+      },
+      {
+        path: ROOM_LINK_PATH,
+        element: (
+          <RoomRoute redirectToCanonical>
+            <Landing />
+          </RoomRoute>
+        ),
+      },
+      {
+        path: SPACE_PATH,
+        element: (
+          <SpaceRouteProvider>
+            <Landing />
+          </SpaceRouteProvider>
+        ),
+        children: [
+          { path: SPACE_THREADS_PATH, element: null },
+          { path: SPACE_ROOM_PATH, element: null },
+        ],
+      },
+    ];
     const router = createMemoryRouter(
       [
         {
-          path: direct ? DIRECT_ROOM_PATH : HOME_ROOM_PATH,
           element: (
-            <RoomRoute>
-              <Landing />
-            </RoomRoute>
+            <RoomJoinHandoff>
+              <Outlet />
+            </RoomJoinHandoff>
           ),
-        },
-        {
-          path: ROOM_LINK_PATH,
-          element: (
-            <RoomRoute redirectToCanonical>
-              <Landing />
-            </RoomRoute>
-          ),
-        },
-        {
-          path: SPACE_PATH,
-          element: (
-            <SpaceRouteProvider>
-              <Landing />
-            </SpaceRouteProvider>
-          ),
-          children: [
-            { path: SPACE_THREADS_PATH, element: null },
-            { path: SPACE_ROOM_PATH, element: null },
-          ],
+          children: routes,
         },
       ],
       { initialEntries: [entry] }
@@ -321,6 +332,7 @@ it.each([
       expect(handoff).toMatchObject({ ...entry, pathname: landing });
       if (beforeJoin.pathname !== landing) expect(router.state.historyAction).toBe('REPLACE');
       expect(findButton(view, 'Join')).toBeUndefined();
+      expect(findButton(view, 'Back')).toBeDefined();
       expect(view.root.findAll((node) => node.children.includes('Joining'))).toHaveLength(1);
       await act(async () => activate());
       const servers = viaSearch ? ['relay.example', 'backup.example'] : directoryServers;
@@ -356,6 +368,17 @@ it.each([
       expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
       expect(joinRoom).toHaveBeenCalledOnce();
       expect(knockRoom).not.toHaveBeenCalled();
+      if (label === 'canonical event') {
+        // A later removal in the same visit must not revive the completed handoff.
+        await act(async () => {
+          membership = 'leave';
+          events.emit(RoomEvent.MyMembership, room, 'leave');
+          store.set(allRoomsAtom, { type: 'DELETE', roomId: joinedId });
+        });
+        await waitForButton(view, 'Join');
+        expect(router.state.location).toBe(handoff);
+        expect(joinRoom).toHaveBeenCalledOnce();
+      }
     } finally {
       act(() => view.unmount());
       queryClient.clear();

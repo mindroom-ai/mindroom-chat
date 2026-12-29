@@ -49,7 +49,7 @@ function FeaturedCard({ roomIdOrAlias, space }: { roomIdOrAlias: string; space: 
             roomId={summary?.room_id ?? resolvedRoomId}
             allRooms={joinedRoomIds}
             joinRule={summary ? (summary.join_rule ?? JoinRule.Public) : undefined}
-            accessStatus={state.status}
+            accessStatus={state.status === 'paused' ? AsyncStatus.Error : state.status}
             onAccessRetry={retry}
             viaServers={viaServers}
             onView={space ? navigateSpace : navigateRoom}

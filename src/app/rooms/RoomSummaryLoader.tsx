@@ -15,7 +15,7 @@ import { type LocalRoomSummary, useLocalRoomSummary } from './useLocalRoomSummar
 import { isRoomAlias } from '../matrix/matrix';
 import { getDirectoryViaServers } from '../matrix/directoryViaServers';
 
-export type RoomSummaryState = AsyncState<RoomSummary, unknown>;
+export type RoomSummaryState = AsyncState<RoomSummary> | { status: 'paused' };
 
 type RoomSummaryLoaderProps = {
   roomIdOrAlias: string;
@@ -132,7 +132,7 @@ export function RoomSummaryLoader({
   } else if (summaryQuery.isSuccess) {
     state = { status: AsyncStatus.Success, data: summaryQuery.data };
   } else if (directory.isPaused || summaryQuery.isPaused) {
-    state = { status: AsyncStatus.Error, error: undefined };
+    state = { status: 'paused' };
   } else {
     state = { status: AsyncStatus.Loading };
   }

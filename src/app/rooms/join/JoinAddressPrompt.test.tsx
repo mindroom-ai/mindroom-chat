@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HTTPError, JoinRule, type MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
@@ -79,5 +79,61 @@ it.each(['re-paste', 'retry'] as const)(
     expect(joinRoom).not.toHaveBeenCalled();
     cleanup();
     queryClient.clear();
+  }
+);
+
+const offlineRoomId = '!offline:example.org';
+
+it.each([offlineRoomId, `https://matrix.to/#/${offlineRoomId}/$event`])(
+  'offers Retry, not Join, when a pasted %s has no summary offline',
+  async (address) => {
+    const getRoomSummary = vi.fn(async () => ({
+      room_id: offlineRoomId,
+      name: 'Knock only',
+      join_rule: JoinRule.Knock,
+    }));
+    const joinRoom = vi.fn();
+    const client = {
+      getRoomSummary,
+      joinRoom,
+      getUserId: () => '@viewer:example.org',
+      getDomain: () => 'example.org',
+      getRoom: () => null,
+      publicRooms: async () => ({ chunk: [] }),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as MatrixClient;
+    const queryClient = new QueryClient();
+    onlineManager.setOnline(false);
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={client}>
+            <MemoryRouter>
+              <JoinRoomPanel onOpen={vi.fn()} />
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </QueryClientProvider>
+      );
+      const search = screen.getByRole('searchbox');
+      fireEvent.change(search, { target: { value: address } });
+      fireEvent.keyDown(search, { key: 'Enter' });
+      await screen.findByText(offlineRoomId);
+      expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Retry room info' })).toBeDefined();
+      fireEvent.keyDown(search, { key: 'Enter' });
+      expect(getRoomSummary).not.toHaveBeenCalled();
+      expect(joinRoom).not.toHaveBeenCalled();
+
+      onlineManager.setOnline(true);
+      expect(await screen.findByRole('button', { name: 'Request to join' })).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+      expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(offlineRoomId, undefined);
+      expect(joinRoom).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      queryClient.clear();
+      onlineManager.setOnline(true);
+    }
   }
 );
