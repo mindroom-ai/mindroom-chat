@@ -30,7 +30,7 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClient, isClientDeactivated } from '../matrix/client/closeClient';
+import { closeClient, closeClientAndWait, isClientDeactivated } from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
@@ -488,19 +488,18 @@ function AccountProviders({ mx, engine, sync, children }: AccountProvidersProps)
 
 type ClientSessionProps = { session: StoredSession; children: ReactNode };
 
-type Opening = { client?: MatrixClient; published?: boolean };
+type Opening = { client?: MatrixClient; published?: boolean; settled?: Promise<void> };
 
 /** Clients whose account is being removed after the server ended its session. */
 const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 
-// A quick switch back (or a retry) must not open the outgoing client's crypto store while
-// it is still syncing to receive call-leave replies. Other accounts may start immediately.
+// A replacement must not open the same stores while a revoked opening or an outgoing live
+// client is still using them. Other accounts may start immediately.
 const closingSessions = new Map<string, Promise<void>>();
 
-const closeSessionClient = (sessionId: string, client: MatrixClient) => {
-  const closing = flushMindroomBeforeRevoke(client).finally(() => {
-    closingSessions.delete(sessionId);
-    closeClient(client);
+const waitBeforeReopening = (sessionId: string, work: Promise<void>) => {
+  const closing = work.finally(() => {
+    if (closingSessions.get(sessionId) === closing) closingSessions.delete(sessionId);
   });
   closingSessions.set(sessionId, closing);
   void closing.catch((error: unknown) => {
@@ -541,7 +540,9 @@ function ClientSession({ session, children }: ClientSessionProps) {
     const client = current.client;
     current.client = undefined;
     setStartup({ status: 'loading' });
-    if (client) closeClient(client);
+    // Recovery can proceed now; only a replacement waits for this attempt to close.
+    const closing = client ? closeClientAndWait(client) : current.settled;
+    if (closing) waitBeforeReopening(session.sessionId, closing);
     return undefined;
   };
   const resumeStartup = () => {
@@ -591,17 +592,15 @@ function ClientSession({ session, children }: ClientSessionProps) {
     const closing = closingSessions.get(session.sessionId);
     const open = () => initClient(latestSession.current, markStartup);
     const pending = closing ? closing.then(() => (isCurrent() ? open() : undefined)) : open();
-    pending.then(
+    current.settled = pending.then(
       (client) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
-        if (!client) return;
-        if (!isCurrent()) {
-          closeClient(client);
-          return;
-        }
+        if (!client) return undefined;
+        if (!isCurrent()) return closeClientAndWait(client);
         current.client = client;
         if (markStartup) clientStartupMarks.set(client, markStartup);
         setStartup({ status: 'loading', mx: client });
+        return undefined;
       },
       (error: unknown) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
@@ -629,7 +628,13 @@ function ClientSession({ session, children }: ClientSessionProps) {
       if (isCurrent()) opening.current = undefined;
       page?.removeEventListener('visibilitychange', noteVisibility);
       page?.removeEventListener('visibilitychange', retryWhenVisible);
-      if (current.client) closeSessionClient(session.sessionId, current.client);
+      const { client } = current;
+      if (client) {
+        waitBeforeReopening(
+          session.sessionId,
+          flushMindroomBeforeRevoke(client).finally(() => closeClient(client))
+        );
+      }
     };
   }, [session.sessionId, attempt]);
 

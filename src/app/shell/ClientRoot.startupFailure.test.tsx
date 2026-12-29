@@ -160,9 +160,9 @@ describe('ClientRoot when an account cannot start', () => {
     vi.clearAllMocks();
   });
 
-  const mount = async () => {
+  const mount = async (strict = false) => {
     await act(async () => {
-      renderer = create(
+      const tree = (
         <Provider store={createStore()}>
           <MemoryRouter>
             <ClientRoot>
@@ -171,6 +171,7 @@ describe('ClientRoot when an account cannot start', () => {
           </MemoryRouter>
         </Provider>
       );
+      renderer = create(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -549,6 +550,60 @@ describe('ClientRoot when an account cannot start', () => {
       expect(initClient).toHaveBeenCalledTimes(2);
       expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
       expect(renderer!.root.findAllByType('button').map(textOf)).toContain('Retry');
+    }
+  );
+
+  it.each([
+    { outcome: 'resolves', strict: false },
+    { outcome: 'rejects', strict: false },
+    { outcome: 'resolves', strict: true },
+  ])(
+    'unlocks recovery but waits when the revoked opening $outcome after Remove fails (StrictMode: $strict)',
+    async ({ outcome, strict }) => {
+      const opening = deferred<ReturnType<typeof createClient>>();
+      const cleanup = deferred<void>();
+      const disposal = deferred<void>();
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const replacement = createClient({ baseUrl: SESSION.baseUrl });
+      const stop = vi.spyOn(mx, 'stopClient');
+      const destroy = vi.spyOn(mx.store, 'destroy').mockReturnValue(disposal.promise);
+      const stale = createClient({ baseUrl: SESSION.baseUrl });
+      const stopStale = vi.spyOn(stale, 'stopClient');
+      if (strict) vi.mocked(initClient).mockResolvedValueOnce(stale);
+      vi.mocked(initClient).mockReturnValueOnce(opening.promise).mockResolvedValueOnce(replacement);
+      vi.mocked(removeSessionAndReload).mockReturnValueOnce(cleanup.promise);
+      await mount(strict);
+      const openingCount = strict ? 2 : 1;
+      expect(stopStale).toHaveBeenCalledTimes(strict ? 1 : 0);
+      await activateMenu();
+      await act(async () => menuItem('Remove Account').props.onClick());
+      expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, undefined);
+      expect(menuButton().props.disabled).toBe(true);
+
+      await act(async () => cleanup.reject(new Error('Session registry write failed')));
+      expect(menuButton().props.disabled).toBe(false);
+      await activateMenu();
+      expect(menuItem('Remove Account')).toBeDefined();
+      expect(initClient).toHaveBeenCalledTimes(openingCount);
+      expect(startClient).not.toHaveBeenCalled();
+
+      if (outcome === 'resolves') {
+        await act(async () => opening.resolve(mx));
+        expect(stop).toHaveBeenCalledOnce();
+        expect(destroy).toHaveBeenCalledOnce();
+        expect(initClient).toHaveBeenCalledTimes(openingCount);
+        expect(startClient).not.toHaveBeenCalled();
+        await act(async () => disposal.resolve());
+      } else {
+        await act(async () => opening.reject(new Error('Store unavailable')));
+        expect(stop).not.toHaveBeenCalled();
+      }
+      expect(initClient).toHaveBeenCalledTimes(openingCount + 1);
+      expect(startClient).toHaveBeenCalledExactlyOnceWith(
+        replacement,
+        expect.any(Function),
+        expect.any(Function)
+      );
     }
   );
 });
