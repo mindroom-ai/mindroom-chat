@@ -159,7 +159,7 @@ describe('relistThreadsAfterGaps', () => {
     { older: 500, newer: 800, stale: '$newer', requests: [null] },
     { older: 500, newer: 800, stale: '$older', requests: [null, 'p2'] },
     { older: 500, newer: 600, stale: '$older', requests: [null, 'p2'] },
-    { older: 500, newer: 600, stale: undefined, requests: [null] },
+    { older: 500, newer: 600, stale: undefined, requests: [null, 'p2'] },
   ])(
     'checks the stale boundary in an oldest-first SDK page ($stale, $older/$newer)',
     async ({ older, newer, stale, requests }) => {
@@ -233,10 +233,11 @@ describe('relistThreadsAfterGaps', () => {
   );
 
   it.each([
-    { name: 'stops on a mixed old page of unopened SDK threads', boundary: 'old' },
+    { name: 'stops on a clean older SDK page without ties', boundary: 'old' },
     { name: 'follows an unchanged page of tied SDK threads', boundary: 'equal' },
+    { name: 'follows an unchanged SDK tie on a mixed page', boundary: 'mixed' },
     { name: 'retries past a newly registered SDK tie after a 429', boundary: 'missing' },
-    { name: 'retries past a changed known SDK tie after a 429', boundary: 'changed' },
+    { name: 'retries past a changed SDK tie on a mixed page after a 429', boundary: 'changed' },
   ])('$name', async ({ boundary }) => {
     const retry = boundary === 'missing' || boundary === 'changed';
     const { hasServerSideListSupport, hasServerSideSupport } = Thread;
@@ -250,7 +251,8 @@ describe('relistThreadsAfterGaps', () => {
       ...listedRoot(id, ts, { latest_event: sdkReply(id, replyId, ts) }),
       room_id: ROOM,
     });
-    const chunk = [root('$a', 650), root('$b')];
+    const older = root('$a', 650);
+    const chunk = [older, root('$b')];
     const request = vi
       .spyOn(mx, 'createThreadListMessagesRequest')
       .mockImplementation(async () => ({
@@ -281,24 +283,25 @@ describe('relistThreadsAfterGaps', () => {
         boundary === 'missing'
           ? root('$missed')
           : root('$b', 700, boundary === 'changed' ? '$changed-reply' : '$b-reply');
-      const first = { start: 'recent', end: 'older', chunk: [head] };
+      const heads = boundary === 'old' ? [] : [head];
+      if (boundary === 'old' || boundary === 'mixed' || boundary === 'changed')
+        heads.unshift(older);
+      const first = { start: 'recent', end: 'older', chunk: heads };
       const last = {
         start: 'older',
         chunk: [root('$old', 650), root('$missed-next')],
       };
       const retried = deferred<typeof last>();
-      if (boundary !== 'old') {
-        request.mockResolvedValueOnce(structuredClone(first));
-        if (retry) {
-          request
-            .mockRejectedValueOnce(
-              new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, 429)
-            )
-            .mockResolvedValueOnce(structuredClone(first))
-            .mockReturnValueOnce(retried.promise);
-        } else {
-          request.mockResolvedValueOnce(last);
-        }
+      request.mockResolvedValueOnce(structuredClone(first));
+      if (retry) {
+        request
+          .mockRejectedValueOnce(
+            new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, 429)
+          )
+          .mockResolvedValueOnce(structuredClone(first))
+          .mockReturnValueOnce(retried.promise);
+      } else if (boundary !== 'old') {
+        request.mockResolvedValueOnce(last);
       }
       const process = vi.spyOn(room, 'processListedThreadRoots');
       const ready = threadListGapReadyAtom(room);
@@ -999,8 +1002,9 @@ describe('relistThreadsAfterGaps', () => {
   });
 
   it('retries an emptied timeline even when the retry stops on an unchanged first page', async () => {
+    const floor = 950;
     const prior = sdkReply('$newer', '$prior', 900);
-    // A reply with the same ordering timestamp changes A's summary without raising the floor.
+    // A changed summary below the floor opens page two on the first attempt only.
     const first = {
       chunk: [
         listedRoot('$old', 850),
@@ -1018,7 +1022,10 @@ describe('relistThreadsAfterGaps', () => {
       },
     };
     const second = { chunk: [listedRoot('$loaded', 500, { latest_event: edited })] };
-    const { room, gap, requests, sync, ready, paginate, stop } = setup([first, second, first], 900);
+    const { room, gap, requests, sync, ready, paginate, stop } = setup(
+      [first, second, first],
+      floor
+    );
     const newer = {
       initialEventsFetched: false,
       replyToEvent: new MatrixEvent(prior),
@@ -1036,7 +1043,8 @@ describe('relistThreadsAfterGaps', () => {
         live = empty;
       }),
     };
-    room.getThreads.mockReturnValue([newer, loaded]);
+    const newest = { replyToEvent: new MatrixEvent(sdkReply('$floor', '$floor-reply', floor)) };
+    room.getThreads.mockReturnValue([newest, newer, loaded]);
     room.getThread.mockImplementation((id) => {
       if (id === '$newer') return newer;
       return id === '$loaded' ? loaded : undefined;

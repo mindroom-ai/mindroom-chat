@@ -271,13 +271,13 @@ const relistSince = async (
     if (isStopped()) break;
     // eslint-disable-next-line no-await-in-loop
     await catchUpThreads(existing.filter(({ catchUp }) => catchUp).map(({ thread }) => thread));
-    // A page of ties can hide more roots at the same watermark on the next page.
+    // Server order can split ties across pages, even when a page has older roots.
     if (
       !page.end ||
       page.end === from ||
       (since > 0 &&
         entries.some(({ ts }) => ts < since) &&
-        !entries.some(({ ts, stale }) => ts <= since && stale))
+        !entries.some(({ ts, stale }) => ts === since || (ts < since && stale)))
     )
       break;
     from = page.end;
