@@ -450,6 +450,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
+  const [openingAlignment, setOpeningAlignment] = useViewScopedState<'Start' | 'End' | undefined>(
+    visit,
+    () => undefined
+  );
+  const justifyContent =
+    openingAlignment ??
+    (opensAtLatest &&
+    ownReplies.length > 0 &&
+    !threadState.canPaginateThreadFront &&
+    showThreadLoadOlder
+      ? 'End'
+      : 'Start');
+  useLayoutEffect(() => {
+    // Held or empty renders cannot choose the origin. When history fills above a fitting tail,
+    // keep the chosen origin even after the evidence of the gap is gone.
+    if (openingAlignment === undefined && threadEvents.length > 0)
+      setOpeningAlignment(justifyContent);
+  }, [justifyContent, openingAlignment, setOpeningAlignment, threadEvents.length]);
   const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
     const trace = isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
@@ -1312,7 +1330,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
-    startAligned: true,
+    startAligned: justifyContent === 'Start',
     forceRender: forceLayoutRender,
     readerScrolledRef,
   });
@@ -1832,7 +1850,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       env={env}
       room={room}
       containerStyle={threadViewStyle}
-      justifyContent="Start"
+      justifyContent={justifyContent}
       stickyTop={
         props.threadHeader && (
           <ThreadTimelineHeader
