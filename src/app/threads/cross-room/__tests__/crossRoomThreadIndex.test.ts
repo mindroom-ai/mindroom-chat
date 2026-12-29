@@ -47,6 +47,7 @@ import { filterThreadRecordRootIds } from '../../../event-store/threads/threadRe
 import { createDefaultThreadFilterState } from '../../../event-store/threads/roomThreadOverviewModel';
 import { matchesThreadPeopleFilter } from '../../../event-store/threads/threadPeopleFilter';
 import { entrySearchText } from '../../all/allThreads.test.shared';
+import { getMemberDisplayName } from '../../../matrix/room';
 import { createCrossRoomThreadMatcher } from '../../all/crossRoomThreadMatch';
 import { resolveThreadIndexSnapshot } from '../../overview/useThreadIndex';
 
@@ -740,7 +741,7 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(entry).toBeDefined();
-    const searchText = entrySearchText(entry!, (id) => room.getMember(id)?.rawDisplayName);
+    const searchText = entrySearchText(entry!, (id) => getMemberDisplayName(room, id));
     expect(searchText).toContain('root preview: ask alice.');
     expect(searchText).toContain('@unknown:other.example');
     expect(searchText).not.toMatch(/remote\.example|u123/);

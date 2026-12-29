@@ -111,7 +111,7 @@ export const createCrossRoomThreadMatcher = ({
           entry.rootSenderId
         );
         const text = threadRecordSearchText(entry.threadRecord, roomDisplayName);
-        const haystack = normalizeThreadSearchText(`${text} ${roomName} ${names.join(' ')}`);
+        const haystack = `${text} ${roomName} ${names.join(' ')}`.toLowerCase();
         if (!searchTokens.every((token) => haystack.includes(token))) return false;
       }
       if (filterRooms && !matchesRoom(entry, room)) return false;
