@@ -5,8 +5,10 @@ import {
   test,
   type Browser,
   type BrowserContextOptions,
+  type Locator,
   type Page,
 } from '@playwright/test';
+import type { Virtualizer } from '@tanstack/react-virtual';
 import {
   runId,
   workflowContent,
@@ -274,6 +276,26 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+type TimelineFiber = {
+  return?: TimelineFiber;
+  memoizedProps?: { list?: { virtualizer: Virtualizer<HTMLDivElement, Element> } };
+};
+
+const tileGeometry = (row: Locator) =>
+  row.evaluate((element) => {
+    const tile = element.closest<HTMLElement>('[data-index]');
+    const rows = tile?.closest<HTMLElement>('[data-timeline-rows][data-thread-count]');
+    const key = rows && Object.keys(rows).find((name) => name.startsWith('__reactFiber$'));
+    let fiber = key ? (rows as unknown as Record<string, TimelineFiber>)[key] : undefined;
+    while (fiber && !fiber.memoizedProps?.list?.virtualizer) fiber = fiber.return;
+    const virtualizer = fiber?.memoizedProps?.list?.virtualizer;
+    if (!tile || !virtualizer) throw new Error('Expected a mounted thread tile');
+    return {
+      estimate: virtualizer.options.estimateSize(Number(tile.dataset.index)),
+      height: tile.getBoundingClientRect().height,
+    };
+  });
+
 const check = async (
   browser: Browser,
   options: BrowserContextOptions,
@@ -326,7 +348,11 @@ const check = async (
     ]);
     expect(['normal', '0px']).toContain(geometry.columnGap);
     expect(geometry.targetHeight).toBeGreaterThan(geometry.capsuleHeight);
-    expect(geometry.targetHeight).toBeGreaterThanOrEqual(options.hasTouch ? 44 : 34);
+    const breakHeight = options.hasTouch ? 44 : 34;
+    expect(geometry.targetHeight).toBe(breakHeight);
+    await expect
+      .poll(() => tileGeometry(pill))
+      .toEqual({ estimate: breakHeight, height: breakHeight });
 
     await shot(page, `${name}-folded`);
 
@@ -348,6 +374,67 @@ const check = async (
     await expect(pill).toHaveAccessibleName('5 earlier messages');
     for (const id of progressIds) await expect(row(id)).toHaveCount(0);
     await expect(answer).toContainText(ANSWER);
+  } finally {
+    await context.close();
+  }
+};
+
+const checkScheduled = async (
+  browser: Browser,
+  options: BrowserContextOptions,
+  baseURL: string | undefined,
+  name: string
+) => {
+  const { reader, agent, roomId, send } = await seedRoom(`${name}_scheduled`);
+  const rootId = await send(reader, { msgtype: 'm.text', body: 'Run the daily check' });
+  const body = 'Check the nightly export and report the result.';
+  const schedule = (previous: string) =>
+    send(agent, {
+      msgtype: 'm.text',
+      body,
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'export-check',
+      ...inThread(rootId, previous),
+    });
+  await wait(5); // Matrix timestamp ties are ordered by event ID.
+  const first = await schedule(rootId);
+  await wait(5);
+  const second = await schedule(first);
+  await wait(5);
+  const after = await send(agent, { msgtype: 'm.text', body, ...inThread(rootId, second) });
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, after, rootId);
+  const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
+  try {
+    const page = await context.newPage();
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    const timeline = scrollBox(page);
+    const row = (id: string) => timeline.locator(`[data-message-id="${id}"]`);
+    const pill = timeline.locator('[data-scheduled-run-break]').getByRole('button');
+    await expect(pill).toHaveAccessibleName('2 scheduled tasks', { timeout: 60_000 });
+    await expect(pill).toHaveAttribute('aria-expanded', 'false');
+    const breakHeight = options.hasTouch ? 44 : 34;
+    await expect
+      .poll(() => tileGeometry(pill))
+      .toEqual({ estimate: breakHeight, height: breakHeight });
+    await expect(row(second)).toHaveCount(0);
+    await expect(row(after).locator('[data-message-sender-line]')).toBeVisible();
+    const followingClosed = await tileGeometry(row(after));
+
+    await pill.click();
+    for (const id of [first, second, after]) {
+      await expect(row(id).locator('[data-message-sender-line]')).toBeVisible();
+    }
+    const followingOpen = await tileGeometry(row(after));
+    const laterMember = await tileGeometry(row(second));
+    const firstMember = await tileGeometry(row(first));
+    // Same sender, text, and standalone author chrome, with just the disclosure on the first tile.
+    expect(followingOpen).toEqual(followingClosed);
+    expect(laterMember.estimate).toBe(followingOpen.estimate);
+    expect(Math.abs(laterMember.estimate - laterMember.height)).toBeLessThanOrEqual(24);
+    expect(firstMember.estimate - laterMember.estimate).toBe(breakHeight);
+    expect(firstMember.height - laterMember.height).toBeCloseTo(breakHeight, 0);
   } finally {
     await context.close();
   }
@@ -560,6 +647,13 @@ for (const [form, options] of [
     baseURL,
   }) => {
     await check(browser, options, baseURL, form);
+  });
+
+  test(`scheduled prompts keep standalone author geometry (Chromium, ${form})`, async ({
+    browser,
+    baseURL,
+  }) => {
+    await checkScheduled(browser, options, baseURL, form);
   });
 
   test(`a run's reply answers its turn, the attachments posted after it in view (Chromium, ${form})`, async ({

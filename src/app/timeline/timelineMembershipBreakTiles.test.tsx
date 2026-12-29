@@ -430,12 +430,12 @@ describe('roomTimelineRowSizing with membership folds', () => {
         (row, index) => estimateRoomRowHeight(row, rows[index - 1], { threadBadge: false }) + 0.5
       );
     // No row of the list is priced at nothing.
-    expect(closed.estimates).toEqual([plain(closed.rows)[0], 42.5, plain(closed.rows)[2]]);
+    expect(closed.estimates).toEqual([plain(closed.rows)[0], 34.5, plain(closed.rows)[2]]);
     const open = sizing(false, true);
     const openPlain = plain(open.rows);
     expect(open.estimates).toEqual([
       openPlain[0],
-      openPlain[1]! + 42,
+      openPlain[1]! + 34,
       openPlain[2],
       openPlain[3],
       openPlain[4],
@@ -446,8 +446,8 @@ describe('roomTimelineRowSizing with membership folds', () => {
   });
 
   it('prices them in the Compact layout', () => {
-    expect(sizing(true, false).estimates).toEqual([96, 42.5, 96]);
-    expect(sizing(true, true).estimates).toEqual([96, 96 + 42, 96, 96, 96]);
+    expect(sizing(true, false).estimates).toEqual([96, 34.5, 96]);
+    expect(sizing(true, true).estimates).toEqual([96, 96 + 34, 96, 96, 96]);
   });
 
   it('starts a fold at the height of the rows of the last render that it holds', () => {

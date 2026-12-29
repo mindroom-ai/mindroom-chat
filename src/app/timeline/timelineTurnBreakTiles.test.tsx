@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderTimelineTiles, threadTimelineRowSizing } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { viewThreadTurnFolds, type ThreadTurnFold } from './threadTurnFolds';
-import { estimateThreadRowHeight } from './timelineRowEstimate';
+import { estimateThreadRowHeight, resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
@@ -179,7 +179,8 @@ describe('the tiles of a folded turn', () => {
       threadLoadOlderAt: 2,
       threadUnreadId: '$a1',
     });
-    expect(sizing.estimateSize(2)).toBeGreaterThan(0);
+    expect(sizing.estimateSize(1)).toBe(34 + 34 + 34);
+    expect(sizing.estimateSize(2)).toBe(40);
     expect(
       mounted(
         false,
@@ -220,6 +221,65 @@ describe('the estimates of a folded turn', () => {
     return events.map((_, index) => estimateSize(index));
   };
 
+  it.each([
+    { width: 900, phone: false, disclosure: 34 },
+    { width: 552, phone: false, disclosure: 44 }, // The query measures inside the padded rails.
+    { width: 553, phone: false, disclosure: 34 },
+    { width: 900, phone: true, disclosure: 44 },
+  ])(
+    'prices the disclosure and inline history independently at $width px (phone=$phone)',
+    ({ width, phone, disclosure }) => {
+      const closed = threadTimelineRowSizing({
+        ...resolveTimelineLayoutMetrics(width, phone),
+        compactLayout: false,
+        threadEvents: events,
+        turnFolds: viewThreadTurnFolds([fold], () => false),
+      }).estimateSize;
+      const withControl = threadTimelineRowSizing({
+        ...resolveTimelineLayoutMetrics(width, phone),
+        compactLayout: false,
+        threadEvents: events,
+        threadLoadOlderAt: 1,
+        turnFolds: viewThreadTurnFolds([fold], () => false),
+      }).estimateSize;
+      expect.soft(closed(1)).toBe(disclosure);
+      expect(withControl(1)).toBe(disclosure + 40);
+    }
+  );
+
+  it.each([false, true])(
+    'prices both author boundaries of a scheduled run (compact=%s)',
+    (compact) => {
+      const threadEvents = [
+        event(ROOT, 0),
+        event('$a1', 0.25),
+        event('$a2', 0.5),
+        event('$a3', 0.75),
+      ];
+      const [, first, second, after] = threadEvents;
+      const scheduled = { firstTs: first!.getTs(), lastTs: second!.getTs() };
+      const sizing = {
+        compactLayout: compact,
+        threadEvents,
+        isScheduledPromptRow: (event: MatrixEvent) => event === first || event === second,
+      };
+      const sizes = (open: boolean) =>
+        threadTimelineRowSizing({
+          ...sizing,
+          turnFolds: viewThreadTurnFolds([{ ...fold, scheduled }], () => open),
+        }).estimateSize;
+      const standalone = (row: MatrixEvent) =>
+        estimateThreadRowHeight(row, undefined, { compact, compactRhythm: true });
+      const open = sizes(true);
+      const closed = sizes(false);
+      expect.soft(open(2)).toBe(standalone(second!));
+      expect.soft(open(3)).toBe(standalone(after!));
+      expect.soft(closed(3)).toBe(standalone(after!));
+      expect.soft(open(1)).toBe(standalone(first!) + 34);
+      expect(closed(1)).toBe(34);
+    }
+  );
+
   it('price the break alone while folded and above its row once open', () => {
     const [root, first, second, answer] = events;
     const options = { compact: false, compactRhythm: true };
@@ -228,8 +288,8 @@ describe('the estimates of a folded turn', () => {
     const secondOpenPx = estimateThreadRowHeight(second!, first, options);
     const answerOpenPx = estimateThreadRowHeight(answer!, second, options);
     const answerClosedPx = estimateThreadRowHeight(answer!, root, options);
-    expect(estimates(false)).toEqual([rootPx, 42, 0, answerClosedPx]);
-    expect(estimates(true)).toEqual([rootPx, firstPx + 42, secondOpenPx, answerOpenPx]);
+    expect(estimates(false)).toEqual([rootPx, 34, 0, answerClosedPx]);
+    expect(estimates(true)).toEqual([rootPx, firstPx + 34, secondOpenPx, answerOpenPx]);
   });
 });
 

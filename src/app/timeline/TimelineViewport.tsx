@@ -143,7 +143,7 @@ export const useTimelineEnvironment = () => {
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const zoomSetting = useSettingValue(settingsAtom, 'pageZoom');
   const pageZoom = Number.isFinite(zoomSetting) && zoomSetting > 0 ? zoomSetting : 100;
-  const foldedBodyPx = useMemo(() => {
+  const rootFontPx = useMemo(() => {
     const root = typeof document === 'undefined' ? undefined : document.documentElement;
     const computed = root && getComputedStyle(root).fontSize;
     const inlineSize = root?.style.fontSize;
@@ -151,7 +151,7 @@ export const useTimelineEnvironment = () => {
     // the previous setting until usePageZoom's effect runs.
     const appliedZoom = (inlineSize?.endsWith('%') && parseFloat(inlineSize)) || 100;
     const pxPerPercent = computed?.endsWith('px') ? parseFloat(computed) / appliedZoom : 16 / 100;
-    return MESSAGE_COLLAPSED_MAX_HEIGHT_EM * pxPerPercent * pageZoom;
+    return pxPerPercent * pageZoom;
   }, [pageZoom]);
   const settings = {
     hideActivity: !!useSettingValue(settingsAtom, 'hideActivity'),
@@ -179,7 +179,8 @@ export const useTimelineEnvironment = () => {
     navigateRoomThread,
     ignoredUsersSet,
     settings,
-    foldedBodyPx,
+    rootFontPx,
+    foldedBodyPx: MESSAGE_COLLAPSED_MAX_HEIGHT_EM * rootFontPx,
     compactLayout: settings.messageLayout === MessageLayout.Compact,
     filters,
   };

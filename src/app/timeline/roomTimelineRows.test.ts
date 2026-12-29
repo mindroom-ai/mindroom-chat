@@ -84,7 +84,7 @@ describe('timeline row sizing', () => {
   );
 
   it.each([false, true])(
-    'prices the first dated row in a sliced room (compact=%s)',
+    'prices the first date and author in a sliced room (compact=%s)',
     (compactLayout) => {
       const rows = [message('Notes', '$earlier'), message('Notes', '$shown')];
       const estimate = (hidden: boolean) =>
@@ -95,7 +95,7 @@ describe('timeline row sizing', () => {
           activeRangeRef: { current: { start: 1, end: 2 } },
           hiddenIds: hidden ? new Set(['$earlier']) : undefined,
         }).estimateSize(0);
-      expect(estimate(true)).toBe(estimate(false) + 26);
+      expect(estimate(true)).toBe(estimate(false) + 26 + (compactLayout ? 0 : 34));
     }
   );
 

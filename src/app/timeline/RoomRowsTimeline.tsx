@@ -705,10 +705,10 @@ export function RoomRowsTimeline({
   const showRoomFrontSentinel = activeTimelineRange.end < roomRows.length || canPaginateRoomFront;
   const [showToolCalls] = useToolCallsShown(room.roomId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
-  const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
+  const { coarsePointer, disclosureMinPx, wrapChars } = resolveTimelineLayoutMetrics(
     scrollElement?.clientWidth,
     phone,
-    { readingLayout }
+    { readingLayout, rootFontPx: env.rootFontPx }
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     // The estimates read live refs; a change to their inputs still invalidates cached estimates.
@@ -730,7 +730,9 @@ export function RoomRowsTimeline({
       threadRecordMapRef,
       membershipFoldsRef,
       hiddenIds: rowHiddenIds,
-      isHiddenForDate: (event) =>
+      disclosureMinPx,
+      hasContentAfter: hasContentAfterRoomRow,
+      isHiddenForContext: (event) =>
         isHiddenBeforeFolding(event) ||
         !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
       renderedRoomRowsRef,
@@ -761,6 +763,7 @@ export function RoomRowsTimeline({
     activeTimelineRange.start,
     chronologicalRoom,
     coarsePointer,
+    disclosureMinPx,
     env.compactLayout,
     env.foldedBodyPx,
     extraHeight,
@@ -768,6 +771,7 @@ export function RoomRowsTimeline({
     feature.matchMessageLink,
     feature.showUrlPreview,
     groupedTailIds,
+    hasContentAfterRoomRow,
     hasRoomLeadingTile,
     isHiddenBeforeFolding,
     membershipFolds.view,
