@@ -120,8 +120,8 @@ time.sleep(12)
 ''')
         playwright.chmod(0o755)
 
-    def start(self, *args: str, **overrides: str) -> subprocess.Popen[str]:
-        proc = subprocess.Popen(["bash", *args], cwd=self.repo, env=self.env | overrides, text=True,
+    def start(self, *args: str, shell: str = "bash", **overrides: str) -> subprocess.Popen[str]:
+        proc = subprocess.Popen([shell, *args], cwd=self.repo, env=self.env | overrides, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         def clean() -> None:
             if proc.poll() is None:
@@ -227,8 +227,10 @@ time.sleep(12)
         claim = self.reserve()
         # The external live wrapper still checks for this literal condition before calling up.
         self.assertTrue('"$1" = up' in (self.repo / SLOT).read_text(), "live.py cannot discover operator up")
+        # The live operator commands must still parse on macOS's system Bash.
+        shell = "/bin/bash" if sys.platform == "darwin" else "bash"
         for action in ("up", "down"):
-            self.done(self.start(SLOT, "1", action, PROJECT_STATE="error"))
+            self.done(self.start(SLOT, "1", action, shell=shell, PROJECT_STATE="error"))
             self.assertTrue(claim.exists())
         self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down", "rtc-down"])
 
@@ -822,8 +824,10 @@ time.sleep(20)
                     playwright_group.unlink()
 
     def test_slot_preserves_a_caller_supplied_dev_server_command(self) -> None:
-        self.done(self.start(SLOT, "1", "--fresh", "bash", "-c", 'test "$E2E_SERVER_COMMAND" = "caller server"',
-                             E2E_SERVER_COMMAND="caller server"))
+        for command in ("caller server", ""):
+            with self.subTest(command=command):
+                self.done(self.start(SLOT, "1", "--fresh", "bash", "-uc", 'test "$E2E_SERVER_COMMAND" = "$1"',
+                                     "bash", command, E2E_SERVER_COMMAND=command))
 
     def test_managed_vite_reads_child_port_at_launch(self) -> None:
         node = self.tmp / "bin/node"

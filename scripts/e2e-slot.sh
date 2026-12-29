@@ -179,7 +179,7 @@ main() {
   export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || true)}"
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
-  if [[ "$preview" = 1 || ! -v E2E_SERVER_COMMAND ]]; then
+  if [[ "$preview" = 1 || -z "${E2E_SERVER_COMMAND+x}" ]]; then
     # Expand the dev port in Playwright's webServer shell, after the child can set E2E_PORT.
     local launcher args='--port "${E2E_PORT-${E2E_APP_PORT}}" --strictPort'
     if [[ "$preview" = 1 ]]; then

@@ -80,7 +80,11 @@ just e2e e2e/account/password-login.spec.ts   # starts the dev server on port 42
 just hs-down
 ```
 
-Several runs can share a machine through slots. Slot `n` has its own homeserver on port 28100+n and its own app port 4300+n. Slot 0 is the `just hs-up` homeserver (ports 28008 and 4200), so `--snapshot` or `down` on slot 0 deletes that homeserver's data:
+Several runs can share a machine through slots.
+Slots 1–99 each have their own homeserver on port `28100+n` and app on port `4300+n`, where `n` is the slot number.
+Slot 0 is the `just hs-up` setup (homeserver port 28008 and app port 4200).
+A snapshot refuses an active slot-0 server rather than stopping it, but starting a snapshot on an inactive slot 0 deletes any stored homeserver data.
+An explicit `just e2e-slot 0 down` stops the homeserver and deletes its stored data.
 
 ```bash
 just e2e-slot 3 npx playwright test e2e/account/password-login.spec.ts             # dev server on the working tree
