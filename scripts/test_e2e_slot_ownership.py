@@ -26,6 +26,13 @@ WAIT_FOR_RELEASE = 'while [ ! -f "$READY.finish" ]; do sleep .02; done'
 requires_flock = unittest.skipUnless(shutil.which("flock"), "flock is not installed")
 
 
+def free_loopback_port() -> str:
+    # Release the socket before probing: macOS can return EAGAIN for a bound, non-listening port.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return str(probe.getsockname()[1])
+
+
 class SlotOwnershipTests(PluginDirTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -296,24 +303,29 @@ fi
             'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
         shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
-case "$1" in
+action=$1
+shift
+case "$action" in
     ps)
         if [ "${LATE_KIT:-}" = 1 ] && [ ! -e "$READY.probed" ]; then touch "$READY.probed"; exit 0; fi
         if [ -f "$READY" ]; then
-            case "$*" in
-                *label=*) [ "${*##*label=}" = "$(cat "$READY")" ] || exit 0 ;;
-            esac
+            for arg do
+                case "$arg" in
+                    label=*) [ "${arg#label=}" = "$(cat "$READY")" ] || exit 0 ;;
+                esac
+            done
             echo fixture-kit
         fi ;;
     run)
         echo kit-start >> "$EVENTS"
-        case "$*" in
-            *--label*) label=${*##*--label }; printf '%s' "${label%% *}" > "$READY" ;;
-            *) touch "$READY" ;;
-        esac
+        : > "$READY"
+        while [ "$#" -gt 0 ]; do
+            if [ "$1" = --label ]; then printf '%s' "$2" > "$READY"; break; fi
+            shift
+        done
         if [ "${LATE_AUTH:-}" = 1 ]; then cp "$RTC_STATE/auth.saved" "$RTC_STATE/auth.pid"; fi ;;
     rm) echo kit-stop >> "$EVENTS"; unlink "$READY" ;;
-    *) echo "unexpected-docker-$1" >> "$EVENTS"; exit 99 ;;
+    *) echo "unexpected-docker-$action" >> "$EVENTS"; exit 99 ;;
 esac
 ''')
         state.mkdir(mode=0o700)
@@ -338,18 +350,16 @@ esac
                 # A container found only after the runner armed cleanup still belongs to somebody else.
                 pid_file = state / "auth.pid"
                 pid_file.rename(state / "auth.saved")
-                with socket.socket() as probe:
-                    probe.bind(("127.0.0.1", 0))
-                    free_port = str(probe.getsockname()[1])
-                    self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=free_port, LATE_KIT="1"), 2)
+                out = self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=free_loopback_port(),
+                                           LATE_KIT="1"), 2)
+                self.assertIn("RTC service already exists", out)
                 self.assertTrue(self.ready.exists())
                 self.assertEqual(self.journal(), ["kit-start"])
                 # If auth appears during create, remove only the container that this invocation started.
                 self.ready.unlink()
-                with socket.socket() as probe:
-                    probe.bind(("127.0.0.1", 0))
-                    self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=str(probe.getsockname()[1]),
-                                         LATE_AUTH="1"), 1)
+                out = self.done(self.start(SLOT, "1", "--rtc", "true", FIXTURE_AUTH_PORT=free_loopback_port(),
+                                           LATE_AUTH="1"), 1)
+                self.assertIn("authorization started concurrently", out)
                 self.assertEqual(self.journal(), ["kit-start", "kit-start", "kit-stop"])
                 self.assertFalse(self.ready.exists())
                 self.assertEqual(int((state / "auth.pid").read_text()), process.pid)
@@ -373,9 +383,7 @@ case "$1" in
 esac
 ''')
         state = Path(self.env["RTC_STATE"])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.env["FIXTURE_AUTH_PORT"] = str(probe.getsockname()[1])
+        self.env["FIXTURE_AUTH_PORT"] = free_loopback_port()
         (self.tmp / "bin/python3").unlink()  # Run RTC authorization PID and port checks, not the slot's stub.
         for mode in ("probe-failed", "stop-failed", "absent"):
             with self.subTest(mode=mode):
