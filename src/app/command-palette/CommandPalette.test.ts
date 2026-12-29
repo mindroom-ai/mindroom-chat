@@ -2550,6 +2550,41 @@ it('fills vacated preview slots offline without retargeting Enter and keeps Show
   expect(selectedId(view)).toBe(ids[5]);
 });
 
+it('restores the pinned server match after a full offline backfill without opening it', async () => {
+  const hit = messageHit(1);
+  const server = {
+    ...hit,
+    recallRank: { key: hit.id, ts: hit.timestamp + 10, tier: 3, score: 0, start: 0 },
+  };
+  const rows = Array.from({ length: 5 }, (_, n) => downloadedHit(n + 2));
+  const backfilled = rows.map(({ id }) => id).reverse();
+  const requestClose = vi.fn();
+  const props = { useRecall: paletteHistory([], rows), requestClose };
+  setMessages({ status: 'done', items: [server] });
+  const view = renderPalette(props);
+  await type(view, 'walrus');
+  await chooseHistoryRow(view, server.id, 'arrow');
+
+  setMessages({ status: 'offline', items: [] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'messages')).toEqual(backfilled);
+  expect(selectedId(view)).toBeUndefined();
+  await press(view, 'Enter');
+
+  setMessages({ status: 'done', items: [server] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'messages')).toEqual([...backfilled, server.id, 'search-page']);
+  expect(selectedId(view)).toBe(server.id);
+  await press(view, 'Enter', { repeat: true });
+  expect(server.openRecall).not.toHaveBeenCalled();
+  for (const row of rows) expect(row.openRecall).not.toHaveBeenCalled();
+  expect(requestClose).not.toHaveBeenCalled();
+
+  await press(view, 'Enter');
+  expect(server.openRecall).toHaveBeenCalledOnce();
+  expect(requestClose).toHaveBeenCalledOnce();
+});
+
 it.each([
   ['server', 1],
   ['server', 5],

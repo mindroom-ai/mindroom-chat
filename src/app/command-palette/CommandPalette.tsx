@@ -380,12 +380,18 @@ export function CommandPalette({
     grow = true
   ) => {
     const shown = snapshot.orders[id] ?? [];
+    const pinned = id === 'messages' ? cursor.id : undefined;
+    // Let a returning match rejoin after the preview, without pulling it out of Related.
+    const retained =
+      pinned && !shown.includes(pinned) && !snapshot.orders.related?.includes(pinned)
+        ? [...shown, pinned]
+        : shown;
     // A single unquoted word has no phrase tier. Its exact hits can still lead prefixes.
     const exactWord =
       id === 'messages' && !parsed.whole && !parsed.strict && parsed.terms.length === 1;
     const minimumLeadTier = exactWord ? PHRASE_TIER - 1 : PHRASE_TIER;
     const rows = holdPaletteRows(
-      shown,
+      retained,
       ranked,
       limit,
       ({ recallRank }) => {
