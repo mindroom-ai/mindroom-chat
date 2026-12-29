@@ -2,9 +2,10 @@
 # Start or stop a LiveKit server and a MatrixRTC authorization service for one end-to-end slot,
 # so the call specs can place real calls.
 #
-# Usage: scripts/e2e-rtc.sh <slot 0-99> up|down|env
+# Usage: scripts/e2e-rtc.sh <slot 0-99> up|down|env|preflight
 #   up    start both (LiveKit in Docker, e2e/rtc/authorization-service.mjs in the background)
 #   down  stop both
+#   preflight  refuse an existing LiveKit container or authorization process
 #   env   print the variables the slot's homeserver and specs read
 #
 # Run the specs with the printed variables, after restarting the slot's homeserver so it
@@ -16,7 +17,7 @@
 # authorization service 29500+N. Media stays on 127.0.0.1.
 set -euo pipefail
 slot="${1:?slot number}"
-action="${2:?up, down or env}"
+action="${2:?up, down, env or preflight}"
 cd "$(dirname "$0")/.."
 . scripts/private-dir.sh
 
@@ -31,7 +32,15 @@ state="/tmp/mindroom-client-e2e-rtc-$slot"
 key=devkey
 secret=mindroom-client-e2e-livekit-secret-0123456789
 
+auth_running() { [ -s "$state/auth.pid" ] && kill -0 "$(cat "$state/auth.pid")" 2>/dev/null; }
+
 case "$action" in
+  preflight)
+    if docker inspect "$container" >/dev/null 2>&1 || auth_running; then
+      echo "e2e-rtc $slot: RTC service already exists; stop it or pick another slot" >&2
+      exit 2
+    fi
+    ;;
   env)
     echo "export E2E_LIVEKIT_SERVICE_URL=http://127.0.0.1:$auth_port"
     echo "export E2E_LIVEKIT_URL=ws://127.0.0.1:$livekit_port"
@@ -44,7 +53,7 @@ case "$action" in
         --rtc.tcp_port "$tcp_port" --rtc.udp_port.start "$udp_port" --rtc.udp_port.end "$udp_port" \
         --keys "$key: $secret" >/dev/null
     fi
-    if ! [ -s "$state/auth.pid" ] || ! kill -0 "$(cat "$state/auth.pid")" 2>/dev/null; then
+    if ! auth_running; then
       RTC_AUTH_PORT="$auth_port" RTC_HOMESERVER_URL="http://127.0.0.1:$matrix_port" \
         RTC_LIVEKIT_URL="ws://127.0.0.1:$livekit_port" RTC_LIVEKIT_KEY="$key" \
         RTC_LIVEKIT_SECRET="$secret" \

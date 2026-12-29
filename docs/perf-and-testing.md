@@ -206,7 +206,15 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 
 - **Ports (`slot 0-99`):** slot `n` (`1-99`) uses homeserver `28100+n` and app `4300+n`; slot `0` is `just hs-up` (`28008` / `4200`).
 - **Options (before `<command>`):** `--snapshot[=<rev>]` runs in a clean archive copy (`$E2E_SNAPSHOT_ROOT/slot-<n>`, default `/tmp/mindroom-client-e2e`, implies `--fresh`); `--preview` builds and serves via `vite preview` (implies `--snapshot`; specs importing `/src/` need the dev server); `--fresh` starts an empty homeserver and deletes it on exit; `--rtc` starts/stops `scripts/e2e-rtc.sh` around the homeserver.
-- **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up` and `down` take none). `/tmp/mindroom-slots/<n>.live.json` (fixed path regardless of `E2E_SNAPSHOT_ROOT`) reserves slot `n` for throwaway live deployments (`live.py` in `mindroom-ai/dev`): ordinary `e2e-slot.sh <n> <cmd>` runs refuse a reserved slot, whereas `up` and `down` run before that check (do not run `up` or `down` by hand on a slot reserved by a live deployment; `live.py` itself calls them).
+- **Concurrency:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up` and `down` take none).
+- **Slot ownership:** Command runs and throwaway live deployments (`live.py` in `mindroom-ai/dev`) claim `/tmp/mindroom-slots/<n>.live.json` exclusively, independently of the snapshot root.
+  `E2E_LIVE_SLOTS_DIR` overrides that directory for isolated tests; relative paths are relative to the checkout.
+  Suite preflight checks the claim and app and homeserver ports without acquiring the slot; each fresh runner claims and checks again before startup.
+  `--rtc` refuses an existing call service rather than adopting and stopping it.
+  On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
+- **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
+  Do not run either, or start or stop RTC by hand, on another active run or deployment.
+  Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 
@@ -245,7 +253,7 @@ scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
 
 Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a single slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24):
 
-- `build`: `e2e-slot --preview` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
+- `build`: `e2e-slot.sh build <rev>` caches the production preview and fixture pages without claiming or starting a slot, then the gate checks them with `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.
 - `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-raw-folds-elements.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
 - `vitest`: full unit suite with one automatic rerun of failed test files.

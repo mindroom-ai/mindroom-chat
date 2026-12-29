@@ -46,8 +46,8 @@
 # /tmp/mindroom-slots/<N>.live.json is the contract with a live deployment (the dev repo's
 # `scripts/live.py`, mindroom-ai/dev): the wrapper creates it to claim slot N, starts the slot's
 # homeserver with `up`, and deletes the file once `down` has stopped every part. A command run
-# links an empty file there so live.py cannot acquire the slot either. After a hard kill, clear
-# a stale empty reservation only after confirming that the run and its services are gone.
+# links an empty file there so live.py cannot acquire the slot either. Before manually recovering
+# a slot, wait for the old runner and its commands to stop, then stop any leftover services.
 # E2E_LIVE_SLOTS_DIR overrides the directory for isolated tests, independently of E2E_SNAPSHOT_ROOT.
 set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
@@ -60,12 +60,11 @@ main() {
   repo="$PWD"
   if [ "$slot" = build ]; then
     setup_snapshots
-    resolve_snapshot "${1:-HEAD}"
     tree="$(mktemp -d "$snapshots/build-source.XXXXXXXX")"
     trap 'rm -rf "$tree"' EXIT
     trap interrupt_slot INT TERM
     unset E2E_PLUGIN_DIRS MINDROOM_CLIENT_PLUGINS
-    archive_snapshot
+    archive_snapshot "${1:-HEAD}"
     build="$snapshots/builds/$sha"
     run_child build_preview
     exit
@@ -108,6 +107,7 @@ main() {
   if [ -n "$snapshot_rev" ]; then fresh=1; fi
 
   live_dir="${E2E_LIVE_SLOTS_DIR:-/tmp/mindroom-slots}"
+  [[ "$live_dir" = /* ]] || live_dir="$repo/$live_dir"
   live="$live_dir/$slot.live.json"
   if [ "$1" = preflight ]; then
     refuse_reserved
@@ -140,19 +140,17 @@ main() {
   private_dir "$live_dir"
   trap cleanup_slot EXIT
   trap interrupt_slot INT TERM
-  claim_dir="$(mktemp -d "$live_dir/.e2e-$slot.XXXXXXXX")"
-  claim="$claim_dir/$slot.live.json"
-  (umask 077; : >"$claim")
-  # live.py uses O_EXCL at the same path and skips empty files when listing deployments.
-  ln "$claim" "$live_dir/" || exit 2
+  claim="$(mktemp "$live_dir/.e2e-$slot.XXXXXXXX")"
+  # Link to the exact path live.py claims with O_EXCL; its deployment listing skips empty files.
+  if ! python3 -c 'import os, sys; os.link(*sys.argv[1:])' "$claim" "$live"; then
+    refuse_reserved
+    exit 2
+  fi
   if [ "$fresh" = 1 ]; then check_ports; fi
 
   if [ -n "$snapshot_rev" ]; then
-    resolve_snapshot "$snapshot_rev"
     tree="$snapshots/slot-$slot"
-    rm -rf "$tree"
-    mkdir -p "$tree"
-    archive_snapshot
+    archive_snapshot "$snapshot_rev"
     # A server already listening on the slot port serves other code: fail instead of reusing it.
     export E2E_REUSE_EXISTING_SERVER=0
     echo "e2e-slot $slot: snapshot of ${sha:0:12} in $tree" >&2
@@ -163,6 +161,7 @@ main() {
       # copied into the snapshot's e2e-plugins/, where the fixture page build finds the pages of
       # each copy (scripts/e2e-plugin-pages.mjs). No commit pins them, so such a build is this run's own.
       if [ -n "${E2E_PLUGIN_DIRS:-}${MINDROOM_CLIENT_PLUGINS:-}" ]; then
+        require_slot
         build="$snapshots/builds/slot-$slot"
         rm -rf "$build"
         mkdir -p "$tree/e2e-plugins"
@@ -170,6 +169,7 @@ main() {
         copy_plugin_dirs E2E_PLUGIN_DIRS :
         copy_plugin_dirs MINDROOM_CLIENT_PLUGINS ,
       fi
+      require_slot
       run_child build_preview
       export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
     fi
@@ -180,37 +180,44 @@ main() {
   # The imported scripts start their homeserver from E2E_MATRIX_COMPOSE_FILE (scripts/e2e-matrix-up.sh,
   # which scripts/appstore-fixture-up.sh calls); point them at this slot's server.
   export E2E_MATRIX_COMPOSE_FILE="${E2E_MATRIX_COMPOSE_FILE:-$compose_file}"
-  # The call service of the run's own tree; its variables (E2E_LIVEKIT_SERVICE_URL, read by
-  # e2e/docker-compose.yaml) must be set before the homeserver starts.
+  # The snapshot supplies the call service, but host RTC occupancy is checked by this checkout
+  # so snapshots of older commits also work.
   rtc_script="$PWD/scripts/e2e-rtc.sh"
-  if [ "$rtc" = 1 ]; then
-    [ -f "$rtc_script" ] || {
-      echo "e2e-slot: --rtc needs $rtc_script" >&2
-      exit 2
-    }
-    eval "$(bash "$rtc_script" "$slot" env)"
-  fi
   if [ "$fresh" = 1 ]; then check_ports; fi
-  owns_slot || exit 2
   if [ "$rtc" = 1 ]; then
+    rtc_vars="$(bash "$rtc_script" "$slot" env)"
+    eval "$rtc_vars"
+    bash "$repo/scripts/e2e-rtc.sh" "$slot" preflight
+    require_slot
     rtc_started=1
-    run_child without_token bash "$rtc_script" "$slot" up
+    run_child bash "$rtc_script" "$slot" up
+    require_slot
+    if [ "$fresh" = 1 ]; then check_ports; fi
   fi
   if [ "$fresh" = 1 ]; then
+    require_slot
     # Quiet, not silenced: a Docker failure here must say why the run stopped.
-    matrix_started=1
+    matrix_touched=1
     run_child compose --progress quiet down --volumes --remove-orphans
   fi
   # With --rtc, `up` also recreates a running homeserver that does not announce the call service yet.
   if [ "$rtc" = 1 ] ||
     ! curl -fsS -o /dev/null "http://127.0.0.1:$E2E_MATRIX_PORT/_matrix/client/versions" 2>/dev/null; then
+    require_slot
+    matrix_touched=1
     run_child compose --progress quiet up -d --wait
   fi
   # Dev servers started for this slot do not watch files (see vite.config.js); set E2E_NO_WATCH=0 to watch.
   export E2E_NO_WATCH="${E2E_NO_WATCH:-1}"
   export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || true)}"
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
-  run_child without_token "$@"
+  require_slot
+  if [[ -t 0 || -t 1 || -t 2 ]]; then
+    # Keep direct terminal commands in the terminal's foreground process group.
+    without_token "$@"
+  else
+    run_child "$@"
+  fi
 }
 
 setup_snapshots() {
@@ -220,14 +227,16 @@ setup_snapshots() {
   private_dir "$snapshots"
 }
 
-resolve_snapshot() {
+archive_snapshot() {
   sha="$(git rev-parse --verify --quiet "$1^{commit}")" || {
     echo "e2e-slot: $1 is not a commit" >&2
     exit 2
   }
-}
-
-archive_snapshot() {
+  if [ "$slot" != build ]; then
+    require_slot
+    rm -rf "$tree"
+  fi
+  mkdir -p "$tree"
   git archive "$sha" | tar -x -C "$tree"
   ln -s "$repo/node_modules" "$tree/node_modules"
   # The copy has no .git, so give the build the version the checkout would report.
@@ -285,29 +294,36 @@ PYTHON
 
 owns_slot() { [[ -n "${claim:-}" && ! -L "$live" && "$claim" -ef "$live" ]]; }
 
+require_slot() {
+  owns_slot || {
+    echo "e2e-slot $slot: lost the slot claim ($live)" >&2
+    exit 2
+  }
+}
+
 cleanup_slot() {
   trap '' INT TERM
   if [ "${rtc_started:-0}" = 1 ] && owns_slot; then
     bash "$rtc_script" "$slot" down || true
-    if [ "$fresh" = 0 ] && owns_slot; then
+  fi
+  if [ "${matrix_touched:-0}" = 1 ] && owns_slot; then
+    if [ "$fresh" = 1 ]; then
+      compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+      if owns_slot; then python3 "$repo/scripts/agent-stack/stack.py" "$slot" down || true; fi
+    elif [ "$rtc" = 1 ]; then
       # The homeserver outlives the run: it stops naming the call service that is gone.
       E2E_LIVEKIT_SERVICE_URL='' compose --progress quiet up -d --wait >/dev/null 2>&1 || true
     fi
   fi
-  if [ "${matrix_started:-0}" = 1 ] && owns_slot; then
-    compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-    if owns_slot; then python3 "$repo/scripts/agent-stack/stack.py" "$slot" down || true; fi
-  fi
   if owns_slot; then unlink "$live"; fi
-  if [ -e "${claim:-}" ]; then unlink "$claim"; fi
-  if [ -n "${claim_dir:-}" ]; then rmdir "$claim_dir"; fi
+  if [ -n "${claim:-}" ]; then unlink "$claim"; fi
 }
 
 # Give only this child tree its own process group, using Bash job control on Linux and macOS.
 run_child() {
   set -m
   # Keep the wrapper alive until the foreground child has handled SIGINT.
-  (set +m; trap : INT; "$@") &
+  (set +m; trap : INT; without_token "$@") &
   set +m
   wait "$!"
 }

@@ -336,14 +336,12 @@ check_e2e() {
     return 1
   fi
   # e2e-suite.sh writes one row per spec and exits 0 whatever the specs did, so the rows decide.
-  # Start the suite with SIGINT available to its descendants and forward signals after launch.
+  # The suite handles TERM and gives its own workers a usable SIGINT.
   local cancelled=0
   trap 'cancelled=1' INT TERM
-  set -m
   bash "$checkout/scripts/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
     "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 &
   e2e_pid=$!
-  set +m
   trap interrupted INT TERM
   if [ "$cancelled" = 1 ]; then interrupted; fi
   wait "$e2e_pid" || rc=$?

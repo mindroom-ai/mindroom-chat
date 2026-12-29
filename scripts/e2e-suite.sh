@@ -192,12 +192,12 @@ main() {
           ;;
       esac
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
-      # Do not let Bash give the background runner an ignored SIGINT.
+      # Keep SIGINT available to Playwright even though cancellation reaches the runner as TERM.
       set -m
       PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
         bash "$repo/scripts/e2e-slot.sh" "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
-        "${playwright_options[@]}" >"$run/logs/$key.log" 2>&1 &
+        "${playwright_options[@]}" </dev/null >"$run/logs/$key.log" 2>&1 &
       set +m
       wait "$!" || status=$?
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
@@ -206,13 +206,10 @@ main() {
     done
   }
 
-  # Job control prevents descendants from inheriting an ignored SIGINT.
   trap stop_jobs INT TERM
-  for slot in "${slots[@]}"; do
-    set -m
-    work "$slot" &
-    set +m
-  done
+  set -m
+  for slot in "${slots[@]}"; do work "$slot" & done
+  set +m
   wait
 
   node "$repo/scripts/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"

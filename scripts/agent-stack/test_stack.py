@@ -1029,9 +1029,13 @@ class SlotTeardownTests(unittest.TestCase):
             docker.chmod(0o755)
             (tmp / "elsewhere").mkdir()
             (tmp / "agents").symlink_to(tmp / "elsewhere")
+            # Pretend the app and homeserver ports are free without probing the developer's slot.
+            shell_setup = tmp / "bash-env"
+            shell_setup.write_text('python3() { [ "$1" = - ] || command python3 "$@"; }\n')
             env = {
                 **os.environ,
                 "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "BASH_ENV": str(shell_setup),
                 "E2E_SNAPSHOT_ROOT": str(tmp / "e2e"),
                 "E2E_LIVE_SLOTS_DIR": str(tmp / "slots"),
                 "E2E_AGENT_STACK_ROOT": str(tmp / "agents"),

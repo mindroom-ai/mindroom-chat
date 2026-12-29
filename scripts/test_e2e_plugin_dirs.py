@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
+import pty
 import re
 import shutil
 import signal
-import socket
 import subprocess
 import tempfile
 import time
@@ -46,6 +46,21 @@ class PluginDirTestCase(unittest.TestCase):
         for name, text in {"docker": "#!/bin/sh\nexit 0\n", "curl": "#!/bin/sh\nexit 0\n", "npx": FAKE_NPX}.items():
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
+        # Stand in for only the runner's loopback probe, never bind or connect to developer ports.
+        python = bin_dir / "python3"
+        python.write_text(f"""#!/bin/sh
+if [ "$#" = 4 ] && [ "$1" = - ]; then
+    printf '%s %s %s\\n' "$2" "$3" "$4" >> "$PORTS_LOG"
+    if [ "${{BUSY_PORT:-}}" = "$3" ] || [ "${{BUSY_PORT:-}}" = "$4" ]; then
+        echo "port $BUSY_PORT of slot $2 is in use" >&2
+        exit 2
+    fi
+    exit 0
+fi
+exec "{shutil.which('python3')}" "$@"
+""")
+        python.chmod(0o755)
+        self.ports_log = self.tmp / "ports.log"
         self.snapshots = self.tmp / "e2e"
         self.env = {
             **{
@@ -57,6 +72,7 @@ class PluginDirTestCase(unittest.TestCase):
             "E2E_SNAPSHOT_ROOT": str(self.snapshots),
             "E2E_LIVE_SLOTS_DIR": str(self.tmp / "slots"),
             "E2E_MAX_CONCURRENT": "0",
+            "PORTS_LOG": str(self.ports_log),
         }
 
     def repository(self, files: dict[str, str]) -> tuple[Path, str]:
@@ -254,6 +270,9 @@ class SuiteTests(PluginDirTestCase):
 class SlotOwnershipTests(PluginDirTestCase):
     def setUp(self) -> None:
         super().setUp()
+        rtc_preflight = (REPOSITORY / "scripts/e2e-rtc.sh").read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"'
+        )
         gate = (REPOSITORY / "scripts/push-gate.sh").read_text()
         self.repo, self.sha = self.repository({
             **dict.fromkeys(("scripts/e2e-slot.sh", "scripts/e2e-suite.sh", "scripts/push-gate.sh",
@@ -266,11 +285,27 @@ class SlotOwnershipTests(PluginDirTestCase):
                 'import os, sys\nwith open(os.environ["SERVICE_LOG"], "a") as log:\n'
                 '    print("agent", *sys.argv[1:], file=log)\n'
             ),
-            "scripts/e2e-rtc.sh": (
-                '[ "$2" = env ] || echo "rtc $*" >> "$SERVICE_LOG"\n'
-            ),
+            "scripts/e2e-rtc-preflight.sh": rtc_preflight,
+            "scripts/e2e-rtc.sh": """case "$2" in
+    env|preflight) exec bash "$(dirname "$0")/e2e-rtc-preflight.sh" "$@" ;;
+    up|down) echo "rtc $*" >> "$SERVICE_LOG" ;;
+esac
+if [ "$2" = up ] && [ "${BLOCK:-}" = rtc ]; then
+    touch "$READY"
+    for ((i = 0; i < 500; i++)); do
+        [ ! -e "$READY.finish" ] || exit 0
+        sleep 0.02
+    done
+    exit 1
+fi
+""",
         })
-        (self.repo / "node_modules").mkdir()
+        # Real npx runs this fixture executable instead of fetching Playwright.
+        local_bin = self.repo / "node_modules/.bin"
+        local_bin.mkdir(parents=True)
+        playwright = local_bin / "playwright"
+        playwright.write_text('#!/bin/sh\nexec python3 "$COMMAND"\n')
+        playwright.chmod(0o755)
         self.events = self.tmp / "events"
         self.ready = self.tmp / "ready"
         self.stopped = self.tmp / "stopped"
@@ -280,11 +315,17 @@ class SlotOwnershipTests(PluginDirTestCase):
         command.write_text("""import os, signal, subprocess, sys, time
 from pathlib import Path
 child = subprocess.Popen([sys.executable, '-c', 'import signal; signal.pause()'])
-def stop(*_):
+def stop(sig, _frame):
     try:
         child.wait(timeout=5)
     except subprocess.TimeoutExpired:
         return
+    if os.environ.get('BLOCK') == 'playwright':
+        assert sig == signal.SIGINT
+        assert child.returncode == -signal.SIGINT
+        time.sleep(0.2)
+        with open(os.environ['SERVICE_LOG'], 'a') as log:
+            print('playwright stopped', file=log)
     Path(os.environ['STOPPED']).touch()
     sys.exit(143)
 signal.signal(signal.SIGINT, stop)
@@ -302,16 +343,23 @@ finally:
 """)
         self.env.update(SERVICE_LOG=str(self.events), READY=str(self.ready), STOPPED=str(self.stopped),
                         COMMAND=str(command), PUSH_GATE_ROOT=str(self.tmp / "gate"),
-                        PUSH_GATE_KEY_FILE=str(self.tmp / "no-key-file"))
+                        PUSH_GATE_KEY_FILE=str(self.tmp / "no-key-file"), RTC_STATE=str(self.tmp / "rtc"),
+                        NPM_CONFIG_CACHE=str(self.tmp / "npm"), NPM_CONFIG_OFFLINE="true",
+                        NPM_CONFIG_USERCONFIG=str(self.tmp / "npmrc"))
         (self.tmp / "bin/docker").write_text("""#!/bin/sh
+if [ "$1" = inspect ]; then
+    [ "$2" = mindroom-client-e2e-rtc-1-livekit ] && [ "${RTC_EXISTING:-}" = 1 ]
+    exit
+fi
 for arg; do
     case "$arg" in up|down) echo "docker $COMPOSE_PROJECT_NAME $arg" >> "$SERVICE_LOG"; break ;; esac
 done
 """)
-        (self.tmp / "bin/npx").write_text("""#!/bin/sh
+        (self.tmp / "bin/npx").write_text(f"""#!/bin/sh
 case "$*" in
-    'playwright test '* | 'vite build '*)
-        [ "${BLOCK:-}" != "$1" ] || exec python3 "$COMMAND" ;;
+    'playwright test '*) exec "{shutil.which('npx')}" "$@" ;;
+    'vite build '*)
+        [ "${{BLOCK:-}}" != vite ] || exec python3 "$COMMAND" ;;
 esac
 [ "$1" = vite ] || exit 0
 """ + FAKE_NPX.partition("\n")[2])
@@ -364,29 +412,84 @@ esac
         self.assertFalse((self.snapshots / "slot-1").exists())
 
     def test_a_busy_port_blocks_fresh_startup_in_gate_and_runner(self) -> None:
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 28101))
-            listener.listen()
-            status, output = self.run_tool("push-gate", ".", "--base", "HEAD", "--slot", "1")
-            self.assertNotEqual(status, 0, output)
-            log, = Path(self.env["PUSH_GATE_ROOT"]).glob("*/logs/e2e.log")
-            self.assertIn("port 28101", log.read_text())
-            self.assertTrue((self.snapshots / "builds" / self.sha / ".complete").is_file())
-            self.assertFalse((self.snapshots / "slot-1").exists())
-            self.assertEqual(self.run_tool("e2e-slot", "1", "--fresh", "true")[0], 2)
-            self.assertFalse(self.events.exists())
-            self.assertEqual(self.run_tool("e2e-slot", "1", "true")[0], 0)
-            self.assertFalse(self.events.exists())
+        busy = {"BUSY_PORT": "28101"}
+        status, output = self.run_tool("push-gate", ".", "--base", "HEAD", "--slot", "1", **busy)
+        self.assertNotEqual(status, 0, output)
+        log, = Path(self.env["PUSH_GATE_ROOT"]).glob("*/logs/e2e.log")
+        self.assertIn("port 28101", log.read_text())
+        self.assertTrue((self.snapshots / "builds" / self.sha / ".complete").is_file())
+        self.assertFalse((self.snapshots / "slot-1").exists())
+        self.assertEqual(self.run_tool("e2e-slot", "1", "--fresh", "true", **busy)[0], 2)
+        self.assertEqual(self.run_tool("e2e-slot", "1", "true", **busy)[0], 0)
+        self.assertFalse(self.events.exists())
 
     def test_suite_checks_slot_zeros_actual_ports(self) -> None:
-        for port in (4200, 28008):
-            with self.subTest(port=port), socket.socket() as listener:
-                listener.bind(("127.0.0.1", port))
-                listener.listen()
-                status, output = self.run_tool("e2e-suite", "--slots", "0", "e2e/shell/smoke.live.spec.ts")
+        for port in ("4200", "28008"):
+            with self.subTest(port=port):
+                status, output = self.run_tool("e2e-suite", "--slots", "0", "e2e/shell/smoke.live.spec.ts", BUSY_PORT=port)
                 self.assertEqual(status, 2, output)
                 self.assertIn(f"port {port}", output)
                 self.assertFalse(self.events.exists())
+        self.assertEqual(self.ports_log.read_text().splitlines(), ["0 4200 28008"] * 2)
+
+    def test_existing_rtc_prevents_fresh_startup_and_cleanup(self) -> None:
+        rtc_state = Path(self.env["RTC_STATE"])
+        rtc_state.mkdir()
+        for service in ("livekit", "auth"):
+            with self.subTest(service=service):
+                if service == "auth":
+                    (rtc_state / "auth.pid").write_text(str(os.getpid()))
+                status, output = self.run_tool(
+                    "e2e-slot", "1", "--fresh", "--rtc", "true", RTC_EXISTING=str(int(service == "livekit")),
+                )
+                self.assertEqual(status, 2, output)
+                self.assertIn("RTC", output)
+                self.assertFalse(self.events.exists())
+                self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_direct_command_can_read_from_its_terminal(self) -> None:
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(self.repo)
+            code = "import os; assert os.tcgetpgrp(0) == os.getpgrp(); assert input() == 'hello'"
+            os.execvpe("bash", ["bash", "scripts/e2e-slot.sh", "1", "--fresh", "python3", "-c", code], self.env)
+        waited = 0
+        try:
+            os.write(terminal, b"hello\n")
+            for _ in range(500):
+                waited, status = os.waitpid(pid, os.WNOHANG)
+                if waited:
+                    self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+                    return
+                time.sleep(0.02)
+        finally:
+            os.close(terminal)
+            if not waited:
+                os.waitpid(pid, 0)  # Closing the terminal hangs up the child session.
+        self.fail("terminal command did not exit")
+
+    def test_relative_reservation_is_released_after_snapshot(self) -> None:
+        status, output = self.run_tool("e2e-slot", "1", "--snapshot", "true", E2E_LIVE_SLOTS_DIR="relative-slots")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(list((self.repo / "relative-slots").iterdir()), [])
+
+    def test_lost_claim_during_rtc_startup_cannot_reset_replacement_homeserver(self) -> None:
+        run = self.run_tool("e2e-slot", "1", "--fresh", "--rtc", "touch", str(self.stopped), wait=False, BLOCK="rtc")
+        self.await_ready(run)
+        claim = self.slots / "1.live.json"
+        claim.unlink()
+        claim.write_text('{"status":"ready"}')
+        self.assertEqual(self.run_tool("e2e-slot", "1", "up")[0], 0)
+        self.ready.with_suffix(".finish").touch()
+        status, output = self.finish(run)
+        self.assertEqual(status, 2, output)
+        self.assertIn("lost", output)
+        self.assertFalse(self.stopped.exists())
+        self.assertEqual(self.events.read_text().splitlines(), [
+            "rtc 1 up", "docker mindroom-client-e2e-1 down", "docker mindroom-client-e2e-1 up",
+        ])
+        self.assertEqual(list(self.slots.iterdir()), [claim])
+        self.assertEqual(claim.read_text(), '{"status":"ready"}')
 
     def test_reassigned_slot_is_not_stopped_by_old_run(self) -> None:
         run = self.run_tool("e2e-slot", "1", "--fresh", "python3", self.env["COMMAND"], wait=False)
@@ -418,7 +521,7 @@ esac
         self.assertTrue(self.stopped.exists(), "the interrupted command did not reap its child")
         self.assertEqual(self.events.read_text().splitlines(), [
             "rtc 1 up", "docker mindroom-client-e2e-1 down", "docker mindroom-client-e2e-1 up",
-            "rtc 1 down", "docker mindroom-client-e2e-1 down", "agent 1 down",
+            "playwright stopped", "rtc 1 down", "docker mindroom-client-e2e-1 down", "agent 1 down",
         ])
         self.assertEqual(list(self.slots.iterdir()), [live])
 
