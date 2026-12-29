@@ -2564,6 +2564,41 @@ it('updates the ranked quick title from newer server evidence before sync', asyn
   expect(JSON.stringify(view.toJSON())).not.toContain('draft');
 });
 
+it('reveals direction controls in a warm server title and marks its visible match', async () => {
+  const title = historyTitle(1, 'Roadmap draft');
+  const props = { source: { ...FIXTURE_SOURCE, threads: [title] } };
+  const view = renderPalette(props);
+  await type(view, 'roadmap');
+  setMessages({ status: 'done', titles: new Map([[title.id, '\u202e Roadmap']]) });
+  await act(async () => view.update(paletteElement(props)));
+  const row = view.root.findByProps({ role: 'option', 'data-item-id': title.id });
+  const shown = row.findByProps({ 'data-palette-title': true });
+  expect(shown.children).toContain('<U+202E> ');
+  expect(shown.findByType('mark').children).toEqual(['Roadmap']);
+});
+
+it('keeps the indexed label, rank and verified open together in Related', async () => {
+  const title = historyTitle(1, 'River sampling');
+  const recallRank = { key: title.id, start: 0, tier: 0, ts: 1, score: 0.81 };
+  const related = { ...title, related: true, recallRank };
+  const view = renderPalette({ initialTab: 'messages', useRecall: () => ({ items: [related] }) });
+  await type(view, 'water quality');
+  setMessages({ status: 'done', titles: new Map([[title.id, 'Payroll']]) });
+  await act(async () =>
+    view.update(paletteElement({ initialTab: 'messages', useRecall: () => ({ items: [related] }) }))
+  );
+  const sections: CommandPaletteListSection[] =
+    view.root.findByType(CommandPaletteList).props.sections;
+  expect(sections.find(({ id }) => id === 'related')?.items[0]).toMatchObject({
+    summaryText: 'River sampling',
+    recallRank,
+    openRecall: title.openRecall,
+  });
+  await chooseHistoryRow(view, title.id, 'arrow');
+  await press(view, 'Enter');
+  expect(title.openRecall).toHaveBeenCalledOnce();
+});
+
 it('shows the eligible one-word history title even below fifty messages and five weaker titles', async () => {
   const title = historyTitle(0, 'Photo lighting notes');
   const others = Array.from({ length: 5 }, (_, i) => historyTitle(i + 1, `Pho lunch ${i}`));

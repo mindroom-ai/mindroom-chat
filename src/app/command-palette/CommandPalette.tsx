@@ -43,6 +43,7 @@ import {
 } from './CommandPaletteList';
 import * as css from './CommandPalette.css';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
+import { revealDirectionControls } from '../ui/directional';
 import { InlineScrollFade } from '../ui/inlineScrollFade.css';
 import { TextField } from '../ui/kit/TextField';
 import { useInlineScrollFade } from '../ui/useInlineScrollFade';
@@ -344,8 +345,9 @@ export function CommandPalette({
     [pageId, source, tab, parsed]
   );
   const mergeTitle = (row: ExecutableCommandPaletteItem): ExecutableCommandPaletteItem => {
-    if (row.kind !== 'thread') return row;
-    const title = messages.titles?.get(row.id);
+    if (row.kind !== 'thread' || row.related) return row;
+    const serverTitle = messages.titles?.get(row.id);
+    const title = serverTitle && revealDirectionControls(serverTitle);
     return title && title !== row.summaryText
       ? { ...row, summaryText: title, isFallbackSummary: false }
       : row;
@@ -430,8 +432,7 @@ export function CommandPalette({
     const extra = (recall?.items ?? []).flatMap((row) => {
       if (listed.has(row.id)) return [];
       const updated = mergeTitle(row);
-      if (updated === row || updated.kind !== 'thread' || !row.recallRank || row.related)
-        return [updated];
+      if (updated === row || updated.kind !== 'thread' || !row.recallRank) return [updated];
       const tier = recallTextTier(parsed, updated.summaryText, true);
       return tier ? [{ ...updated, recallRank: { ...row.recallRank, tier } }] : [];
     });

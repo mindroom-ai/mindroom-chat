@@ -1,7 +1,6 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
 import { type RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState } from 'react';
-import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
@@ -26,12 +25,11 @@ import {
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { findFirstHighlight } from '../search/highlightRegex';
 import {
-  fetchSearchHitThread,
   getSearchResultOpenTarget,
   projectSearchHit,
   searchOriginals,
-  searchThreadTitles,
   type SearchHitAuthorization,
+  type SearchObservation,
   resolveSyncSearchHitThread,
 } from '../search/searchResultOpenTarget';
 import {
@@ -44,6 +42,7 @@ import {
   useSearchRemovalRevision,
 } from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
+import { useSearchOriginalQueries } from '../search/useSearchOriginalQueries';
 import { useOpenDestination } from '../navigation/destinationContext';
 import type { CommandPaletteMessageItem } from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
@@ -58,7 +57,6 @@ const PLAIN_SOURCE_CHARS = 2000;
 const PLAIN_TEXT_TYPES: readonly unknown[] = [MsgType.Text, MsgType.Notice, MsgType.Emote];
 
 const EMPTY_TITLES = new Map<string, string>();
-const collectQueryData = <T>(results: UseQueryResult<T>[]) => results.map((r) => r.data);
 
 const getRootPreview = (room: Room | null | undefined, rootId: string, fallback?: string) => {
   const root = room?.getThread?.(rootId)?.rootEvent ?? room?.findEventById?.(rootId);
@@ -143,7 +141,6 @@ export const hasEncryptedRooms = (
  */
 export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enabled) => {
   const client = useMatrixClient();
-  const userId = client.getUserId();
   const sessionId = useActiveSession()?.sessionId;
   const { t } = useTranslation();
   const openDestination = useOpenDestination();
@@ -173,9 +170,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     const seen = new Map<string, number>();
     const fetches: [string, string][] = [];
     if (!page) return { syncHits: [], editFetches: fetches };
-    const originalFor = searchOriginals(
-      page.groups.flatMap(({ items }) => items.map(({ event }) => event))
-    );
+    const originalFor = searchOriginals(page.groups.flatMap(({ items }) => items));
     const visible = (room: Room | null, roomId: string, event: IEventWithRoomId) =>
       room &&
       roomIds.includes(roomId) &&
@@ -209,29 +204,43 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     return { syncHits: hits, editFetches: fetches };
   })();
 
-  const editData = useQueries({
-    queries: editFetches.map(([roomId, eventId]) => ({
-      queryKey: ['search-edit-thread', userId, roomId, eventId] as const,
-      enabled: typeof client.fetchRoomEvent === 'function',
-      staleTime: Infinity,
-      retry: false,
-      queryFn: () => fetchSearchHitThread(client, roomId, eventId, sessionId),
-    })),
-    combine: collectQueryData,
-  });
+  const { originals: editData } = useSearchOriginalQueries(editFetches, true);
 
   const { items, titles } = (() => {
     const highlights = page?.highlights ?? [];
-    const hits = syncHits.flatMap(({ roomId, room, event, sync, fetchIdx, original }) => {
-      const place = (fetchIdx === undefined ? undefined : editData[fetchIdx]) ?? sync;
-      if (place === false) return [];
-      const hit = projectSearchHit(event, room, sessionId, place, original);
-      return hit ? [{ ...hit, roomId, room }] : [];
-    });
     const entryFor = (roomId: string, rootId: string) =>
       threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
-    const getSummary = searchThreadTitles(
-      hits,
+    const project = (observed?: SearchObservation) => [
+      syncHits.flatMap(({ roomId, room, event, sync, fetchIdx, original }) => {
+        const target = getSearchResultOpenTarget(event);
+        const fetched =
+          observed && observed.roomId === roomId && observed.id === target.mainEventId
+            ? observed.original
+            : fetchIdx === undefined
+              ? undefined
+              : editData[fetchIdx];
+        const evidence = original === false ? false : (fetched ?? original);
+        const placement = resolveSyncSearchHitThread(
+          event,
+          target,
+          room,
+          sync.threadRootId === target.mainEventId,
+          evidence
+        );
+        const hit = projectSearchHit(
+          event,
+          room,
+          sessionId,
+          placement.needsFetch ? sync : placement,
+          evidence
+        );
+        return hit ? [{ ...hit, roomId, room }] : [];
+      }),
+    ];
+    const { matches, hits, getSummary } = matchRankedSearchHits(
+      project,
+      query,
+      'palette',
       sessionId,
       (roomId) => client.getRoom(roomId),
       (roomId, rootId) => [entryFor(roomId, rootId)?.threadRecord.presentation.summaryInfo]
@@ -244,12 +253,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const title = getSummary(roomId, rootId)?.summaryText;
       if (title) titles.set(recallTargetKey('title', roomId, rootId), title);
     }
-    for (const { hit, title, tier, authorize: hitCurrent } of matchRankedSearchHits(
-      hits,
-      query,
-      'palette',
-      getSummary
-    )) {
+    for (const { hit, title, tier, authorize: hitCurrent } of matches.flat()) {
       const { roomId, room, event, target, content } = hit;
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
       const rowId =

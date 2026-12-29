@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   createClient,
@@ -351,7 +351,7 @@ it.each([
 it.each(['new title', 'new edit', 'loaded edit', 'removed', 'eligible', 'unavailable'] as const)(
   'checks an unresolved edit again at Open (%s)',
   async (outcome) => {
-    const { rooms, search, fetchRoomEvent } = mount();
+    const { rooms, scroll, search, fetchRoomEvent } = mount();
     const room = rooms[0]!;
     const roomId = room.roomId;
     const rootId = `$open-root-${outcome}`;
@@ -366,10 +366,25 @@ it.each(['new title', 'new edit', 'loaded edit', 'removed', 'eligible', 'unavail
     });
     const lookup = deferred<typeof original.result>();
     fetchRoomEvent.mockReturnValue(lookup.promise);
-    search.mockResolvedValueOnce(response([edit]));
+    const other = hit('$other-open', roomId, 'Blue spark ordinary', 1);
+    const next = outcome === 'new edit' ? deferred<ISearchResponse>() : undefined;
+    search.mockResolvedValueOnce(response([edit, other], next && 'next'));
+    if (next) {
+      search.mockReturnValueOnce(next.promise);
+      Object.defineProperties(scroll, {
+        clientHeight: { value: 400 },
+        scrollHeight: { value: 3200 },
+      });
+    }
     submit('"blue spark"');
-    const open = await screen.findByRole('button', { name: 'Open' });
+    const [open] = await screen.findAllByRole('button', { name: 'Open' });
+    expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
     expect(fetchRoomEvent).not.toHaveBeenCalled();
+    if (next) {
+      scroll.scrollTop = 2800;
+      fireEvent.scroll(scroll);
+      await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+    }
     if (outcome === 'loaded edit') {
       const notice = new MatrixEvent(original.result);
       notice.makeReplaced(
@@ -384,7 +399,7 @@ it.each(['new title', 'new edit', 'loaded edit', 'removed', 'eligible', 'unavail
         id === original.result.event_id ? notice : undefined
       );
     }
-    fireEvent.click(open);
+    fireEvent.click(open!);
     if (outcome === 'loaded edit') expect(fetchRoomEvent).not.toHaveBeenCalled();
     else expect(fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(roomId, original.result.event_id);
     await act(async () => {
@@ -433,6 +448,21 @@ it.each(['new title', 'new edit', 'loaded edit', 'removed', 'eligible', 'unavail
         expect.anything()
       );
     else expect(openRoom.room).not.toHaveBeenCalled();
+    if (outcome !== 'eligible' && outcome !== 'unavailable') {
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
+        expect(screen.getByRole('status').textContent).toMatch(/^1 result/);
+      });
+    } else expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(2);
+    if (next) {
+      await act(async () =>
+        next.resolve(response([hit('$page-two', roomId, 'Blue spark follow-up', 0)]))
+      );
+      await screen.findByText('Blue spark follow-up');
+      expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+      expect(screen.queryByText('Blue spark', { exact: true })).toBeNull();
+      expect(fetchRoomEvent).toHaveBeenCalledOnce();
+    }
   }
 );
 

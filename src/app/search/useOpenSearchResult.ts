@@ -3,7 +3,9 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import {
-  fetchSearchHitThread,
+  loadSearchHitOriginal,
+  resolveSearchOriginalThread,
+  type SearchHitOriginal,
   type SearchHitAuthorization,
   type SearchResultOpenTarget,
 } from './searchResultOpenTarget';
@@ -20,16 +22,22 @@ export const useOpenSearchResult = () => {
       options?: {
         knownTarget?: boolean;
         authorize?: SearchHitAuthorization;
+        readOriginal?: (roomId: string, id: string) => Promise<SearchHitOriginal | null>;
       }
     ) => {
       if (options?.authorize && !options.authorize()) return false;
       const { mainEventId: id } = target;
-      const fetched =
-        options?.knownTarget || target.threadRootId
-          ? undefined
-          : await fetchSearchHitThread(client, roomId, id).catch(() => null);
-      if (fetched === false || (options?.authorize && !options.authorize(fetched))) return false;
-      const resolved = fetched ?? target;
+      const needsLookup = !options?.knownTarget && !target.threadRootId;
+      const original = needsLookup
+        ? ((await (
+            options?.readOriginal?.(roomId, id) ?? loadSearchHitOriginal(client, roomId, id)
+          ).catch(() => undefined)) ?? undefined)
+        : undefined;
+      if (original === false || (needsLookup && options?.authorize && !options.authorize(original)))
+        return false;
+      const resolved = needsLookup
+        ? (resolveSearchOriginalThread(client.getRoom(roomId), id, original) ?? target)
+        : target;
       if (resolved?.threadRootId) {
         navigateRoomThread(
           roomId,

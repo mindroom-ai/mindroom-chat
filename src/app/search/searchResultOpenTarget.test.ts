@@ -5,7 +5,8 @@ import {
   getThreadSummaryStateSnapshot,
 } from '../event-store/threads/threadSummaryState';
 import {
-  fetchSearchHitThread,
+  loadSearchHitOriginal,
+  resolveSearchOriginalThread,
   getSearchResultOpenTarget,
   projectSearchHit,
   searchThreadTitles,
@@ -166,29 +167,30 @@ describe('search hit thread resolution', () => {
     expect(sync(edit('$missing'), room, true)).toEqual({ threadRootId: '$missing' });
   });
 
-  it('fetchSearchHitThread checks room first, stores bundled titles, and propagates errors', async () => {
+  it('reads raw originals from the room first, retains fetched bundles and distinguishes removal from failure', async () => {
     const fetchRoomEvent = vi.fn();
-    const room = mkRoom({ $loaded: new MatrixEvent(ev('$loaded', THREAD_REL)) });
+    const loaded = ev('$loaded', THREAD_REL);
+    const room = mkRoom({ $loaded: new MatrixEvent(loaded) });
     const client = { getRoom: () => room, fetchRoomEvent } as unknown as MatrixClient;
-    const run = (id: string, s?: string) => fetchSearchHitThread(client, ROOM, id, s);
-    expect(await run('$loaded')).toEqual({ threadRootId: ROOT });
+    const run = (id: string, s?: string) => loadSearchHitOriginal(client, ROOM, id, s);
+    expect(await run('$loaded')).toEqual(loaded);
     expect(fetchRoomEvent).not.toHaveBeenCalled();
 
-    fetchRoomEvent.mockResolvedValueOnce(ev('$reply', THREAD_REL));
-    expect(await run('$reply')).toEqual({ threadRootId: ROOT });
     const notice = ev('$title', titleOf('Plan'));
     fetchRoomEvent.mockResolvedValueOnce(notice);
-    expect(await run('$title')).toEqual({
+    const original = await run('$title');
+    expect(original).toEqual(notice);
+    expect(resolveSearchOriginalThread(room, '$title', original || undefined)).toEqual({
       threadRootId: ROOT,
       threadTitle: true,
       titleSender: BASE.sender,
-      notice: expect.objectContaining({ eventId: '$title', summaryText: 'Plan' }),
     });
-    fetchRoomEvent.mockResolvedValueOnce(ev(ROOT, {}, bundled('$t2', 'Bundled', 5000)));
-    expect(await run(ROOT, 's1')).toEqual({ threadRootId: ROOT });
+    const root = ev(ROOT, {}, bundled('$t2', 'Bundled', 5000));
+    fetchRoomEvent.mockResolvedValueOnce(root);
+    expect(await run(ROOT, 's1')).toEqual(root);
     expect(getThreadSummaryStateSnapshot('s1', ROOM).get(ROOT)?.summaryText).toBe('Bundled');
-    fetchRoomEvent.mockResolvedValueOnce(ev('$solo'));
-    expect(await run('$solo')).toBeNull();
+    fetchRoomEvent.mockResolvedValueOnce(ev('$removed', {}, { redacted_because: {} }));
+    expect(await run('$removed')).toBe(false);
     fetchRoomEvent.mockRejectedValueOnce(new Error('503'));
     await expect(run('$err')).rejects.toThrow('503');
   });

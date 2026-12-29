@@ -24,6 +24,8 @@ import {
   getSearchResultOpenTarget,
   projectSearchHit,
   type SearchHitAuthorization,
+  type SearchHitOriginal,
+  type SearchObservation,
   resolveSyncSearchHitThread,
   searchOriginals,
   searchThreadKey,
@@ -152,89 +154,110 @@ export const collapseThreadTitleHits = (
   query: RecallQuery,
   titles: ThreadSummaryStateMaps,
   getRoom: (roomId: string) => Room | null = () => null,
-  sessionId?: string
+  sessionId?: string,
+  cachedOriginals?: ReadonlyMap<string, SearchHitOriginal>
 ): MessageSearchPage[] => {
-  const itemsOn = (page: MessageSearchPage) => page.groups.flatMap(({ items }) => items);
-  const originalFor = searchOriginals(
-    pages.flatMap((page) => itemsOn(page).map(({ event }) => event))
+  const rawPages = pages.map(({ groups }) => groups.flatMap(({ items }) => items));
+  const project = (observed?: SearchObservation) => {
+    const originalFor = searchOriginals(rawPages.flat(), observed, cachedOriginals);
+    return rawPages.map((items) =>
+      items.flatMap((item) => {
+        const { event } = item;
+        const room = getRoom(event.room_id);
+        const target = getSearchResultOpenTarget(event);
+        const original = originalFor(event.room_id, target.mainEventId);
+        const placement = resolveSyncSearchHitThread(event, target, room, false, original);
+        const hit = projectSearchHit(event, room, sessionId, placement, original);
+        return hit ? [{ ...hit, item }] : [];
+      })
+    );
+  };
+  const { matches } = matchRankedSearchHits(
+    project,
+    query,
+    'page',
+    sessionId,
+    getRoom,
+    (roomId, rootId) => [sessionId ? undefined : titles.get(roomId)?.get(rootId)]
   );
-  const projected = pages.map((page) =>
-    itemsOn(page).flatMap((item) => {
-      const { event } = item;
-      const room = getRoom(event.room_id);
-      const target = getSearchResultOpenTarget(event);
-      const original = originalFor(event.room_id, target.mainEventId);
-      const placement = resolveSyncSearchHitThread(event, target, room, false, original);
-      const hit = projectSearchHit(event, room, sessionId, placement, original);
-      return hit ? [{ ...hit, item }] : [];
-    })
-  );
-  const getSummary = searchThreadTitles(projected.flat(), sessionId, getRoom, (roomId, rootId) => [
-    sessionId ? undefined : titles.get(roomId)?.get(rootId),
-  ]);
-  const listed = new Set<string>();
   return pages.map((page, index) => {
-    const kept = matchRankedSearchHits(
-      projected[index] ?? [],
-      query,
-      'page',
-      getSummary,
-      listed
-    ).map(({ hit: { item, event, target }, title, authorize }): ResultItem => ({
-      ...item,
-      event,
-      target,
-      threadSummary: title,
-      authorize,
-    }));
+    const kept = (matches[index] ?? []).map(
+      ({ hit: { item, event, target }, title, authorize }): ResultItem => ({
+        ...item,
+        event,
+        target,
+        threadSummary: title,
+        authorize,
+      })
+    );
     return {
       ...page,
       groups: groupByRoom(kept),
-      hidden: page.hidden + itemsOn(page).length - kept.length,
+      hidden: page.hidden + (rawPages[index]?.length ?? 0) - kept.length,
     };
   });
 };
 
 type PlacedHit = NonNullable<ReturnType<typeof projectSearchHit>>;
 
-/** Match and display the same title while retaining the ranked hit and its open guard. */
+/** Share the batch that supplies matching, display, and Open's final authorization. */
 export const matchRankedSearchHits = <T extends PlacedHit>(
-  hits: T[],
+  project: (observed?: SearchObservation) => T[][],
   query: RecallQuery,
   surface: 'page' | 'palette',
-  getSummary: ReturnType<typeof searchThreadTitles>,
-  listed = new Set<string>()
-) =>
-  deduplicateSearchHits(
-    hits,
-    (hit) => hit.event,
-    (hit) => !!hit.target.threadTitle
-  ).flatMap((hit) => {
-    const { event, target } = hit;
-    const root = target.threadTitle ? target.threadRootId : undefined;
-    const key = root && searchThreadKey(event.room_id, root);
-    if (key && listed.has(key)) return [];
-    const title = root ? getSummary(event.room_id, root) : undefined;
-    const tier = searchHitTier(query, hit, title, surface);
-    if (tier === undefined) return [];
-    if (key) listed.add(key);
-    const authorize: SearchHitAuthorization = (resolved) => {
-      if (!hit.authorize(title)) return false;
-      const current =
-        root || resolved?.threadTitle ? hit.withPlacement(resolved ?? undefined) : hit;
-      if (!current) return false;
-      const rootId = current.target.threadTitle && current.target.threadRootId;
-      if (!rootId) return true;
-      const winner = getSummary(event.room_id, rootId, [current.summary, current.notice]);
-      return searchHitTier(query, current, winner, surface) !== undefined;
-    };
-    return [{ hit, title, tier, authorize }];
-  });
+  sessionId: string | undefined,
+  getRoom: (roomId: string) => Room | null,
+  localTitles: (roomId: string, id: string) => (ThreadSummaryInfo | undefined)[]
+) => {
+  const pages = project();
+  const summaryFor = (batch: T[][]) =>
+    searchThreadTitles(batch.flat(), sessionId, getRoom, localTitles);
+  const getSummary = summaryFor(pages);
+  const titleOf = ({ event, target }: T, get: typeof getSummary) =>
+    target.threadTitle && target.threadRootId ? get(event.room_id, target.threadRootId) : undefined;
+  const listed = new Set<string>();
+  const matches = pages.map((hits, index) =>
+    deduplicateSearchHits(
+      hits,
+      (hit) => hit.event,
+      (hit) => !!hit.target.threadTitle
+    ).flatMap((hit) => {
+      const { event, target } = hit;
+      const root = target.threadTitle ? target.threadRootId : undefined;
+      const key = root && searchThreadKey(event.room_id, root);
+      if (key && listed.has(key)) return [];
+      const title = titleOf(hit, getSummary);
+      const tier = searchHitTier(query, hit, title, surface);
+      if (tier === undefined) return [];
+      if (key) listed.add(key);
+      const authorize: SearchHitAuthorization = (original) => {
+        if (!hit.authorize(title) || original === false) return false;
+        if (!root && original === undefined) return true;
+        const current = project(
+          original === undefined
+            ? undefined
+            : {
+                roomId: event.room_id,
+                id: target.mainEventId,
+                original,
+              }
+        );
+        const row = current[index]?.find(({ raw }) => raw === hit.raw);
+        return (
+          !!row &&
+          searchHitTier(query, row, titleOf(row, summaryFor(current)), surface) !== undefined
+        );
+      };
+      return [{ hit, title, tier, authorize }];
+    })
+  );
+  return { hits: pages.flat(), matches, getSummary };
+};
 
 /** Undefined hides the hit; zero is still a valid unquoted server result. */
 const searchHitTier = (
   query: RecallQuery,
-  { event, target, content, original, summary, stripped }: Omit<PlacedHit, 'withPlacement'>,
+  { event, target, content, original, summary, stripped }: PlacedHit,
   title: ThreadSummaryInfo | undefined,
   surface: 'page' | 'palette'
 ) => {
@@ -247,7 +270,8 @@ const searchHitTier = (
   const sameNoticeEdit = title?.eventId === target.mainEventId && title.replacingEventId;
   const revisedNotice =
     sameNoticeEdit &&
-    (title.replacingEventId !== summary?.replacingEventId || matches(bodyOf(original?.content)));
+    (title.replacingEventId !== summary?.replacingEventId ||
+      matches(bodyOf(original && original.content)));
   // Ordinary servers may find stems. Only re-match when there is contrary revision evidence.
   const editedAway =
     !editTarget(event) &&

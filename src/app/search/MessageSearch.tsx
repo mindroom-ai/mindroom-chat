@@ -40,6 +40,12 @@ import {
   useSearchRemovalRevision,
 } from './useMessageSearch';
 import { useOpenSearchResult } from './useOpenSearchResult';
+import { useSearchOriginalQueries } from './useSearchOriginalQueries';
+import {
+  getSearchResultOpenTarget,
+  searchThreadKey,
+  type SearchHitOriginal,
+} from './searchResultOpenTarget';
 import * as css from './MessageSearch.css';
 
 export type MessageSearchProps = {
@@ -134,16 +140,35 @@ export function MessageSearch({
   const sessionId = useActiveSession()?.sessionId;
   const titles = useThreadSummaryStateMaps(sessionId, roomIds);
   const removalRevision = useSearchRemovalRevision(sessionId, roomIds);
+  const editRefs = useMemo(() => {
+    const refs = new Map<string, [string, string]>();
+    for (const { groups } of found ?? []) {
+      for (const { roomId, items } of groups) {
+        for (const { event } of items) {
+          const { mainEventId: id } = getSearchResultOpenTarget(event);
+          if (id !== event.event_id) refs.set(searchThreadKey(roomId, id), [roomId, id]);
+        }
+      }
+    }
+    return [...refs.values()];
+  }, [found]);
+  const { originals: editOriginals, readOriginal } = useSearchOriginalQueries(editRefs, false);
   const pages = useMemo(() => {
     void removalRevision;
+    const originals = new Map<string, SearchHitOriginal>();
+    editRefs.forEach(([roomId, id], index) => {
+      const original = editOriginals[index];
+      if (original != null) originals.set(searchThreadKey(roomId, id), original);
+    });
     return collapseThreadTitleHits(
       found ?? [],
       parseRecallQuery(term),
       titles,
       (id) => client.getRoom(id),
-      sessionId
+      sessionId,
+      originals
     );
-  }, [client, found, term, titles, sessionId, removalRevision]);
+  }, [client, found, term, titles, sessionId, removalRevision, editRefs, editOriginals]);
   // Every loaded page contributes its room groups and the terms the server matched.
   const { groups, rows, highlights, highlightRegex, shownCount, hiddenCount } = useMemo(() => {
     const allGroups = pages.flatMap((page) => page.groups);
@@ -278,7 +303,13 @@ export function MessageSearch({
           item={row.item}
           highlights={highlights}
           highlightRegex={highlightRegex}
-          onOpen={(roomId, target, authorize) => void open(roomId, target, { authorize })}
+          onOpen={(roomId, target, authorize) =>
+            void open(roomId, target, {
+              authorize,
+              readOriginal:
+                target.mainEventId !== row.item.event.event_id ? readOriginal : undefined,
+            })
+          }
         />
       </Box>
     );
