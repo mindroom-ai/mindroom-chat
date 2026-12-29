@@ -301,15 +301,19 @@ describe('event aggregation revisions', () => {
     });
   });
 
-  it('describes a winning bundled edit without cloning its content', () => {
+  it('describes a winning bundled edit without deep cloning or mutating its relation', () => {
     const bundle = {
       ...baseEvent(),
       event_id: '$edit-2',
       origin_server_ts: 10,
-      content: { 'm.new_content': { body: 'replacement', data: { values: ['kept'] } } },
+      content: {
+        'm.new_content': { body: 'replacement', data: { values: ['kept'] } },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$event' },
+      },
     };
     const target = new MatrixEvent(baseEvent({ 'm.relations': { 'm.replace': bundle } }));
     target.makeReplaced(new MatrixEvent({ ...bundle, event_id: '$edit-1' }));
+    Object.freeze(bundle.content['m.relates_to']);
     const clone = vi.spyOn(globalThis, 'structuredClone');
     try {
       expect(describeMatrixEventRevision(target)).toMatchObject({
