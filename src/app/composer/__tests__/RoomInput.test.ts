@@ -634,7 +634,10 @@ vi.mock('../../models/ModelPicker', () => ({
   },
 }));
 
-vi.mock('../../models/modelController', () => ({
+vi.mock('../../models/modelController', async (importOriginal) => ({
+  isConfirmedModelSendTarget: (
+    await importOriginal<typeof import('../../models/modelController')>()
+  ).isConfirmedModelSendTarget,
   getPendingThreadModelChange: vi.fn(),
   getModelController: () => ({
     takeRootModelDraft: (...args: unknown[]) =>
@@ -9951,24 +9954,38 @@ describe('RoomInput main-room next-thread model pick', () => {
     renderer.unmount();
   });
 
-  it('does not consume or stamp the draft when voice is sent with a command caption', async () => {
-    threadModeState.mode = 'thread';
-    modelPickerState.takeRootModelDraft.mockReturnValueOnce(pick);
-    editorOutputState.emptyEditor = false;
-    editorOutputState.plainText = '  !help';
-    const { renderer } = await renderRoomInput(createStore());
-    await openVoiceRecorder(renderer);
+  it.each(['text', 'voice', 'file', 'voice and file'])(
+    'does not consume or stamp the draft for a command caption: %s',
+    async (delivery) => {
+      threadModeState.mode = 'thread';
+      modelPickerState.takeRootModelDraft.mockReturnValueOnce(pick);
+      const store = createStore();
+      const withFile = delivery.includes('file');
+      const withVoice = delivery.includes('voice');
+      if (withFile) {
+        const file = new File(['notes'], 'notes.txt');
+        stageUploadItems(store, [createUploadItem(file)], [file]);
+      }
+      const { renderer } = await renderRoomInput(store);
+      if (withVoice) {
+        await openVoiceRecorder(renderer);
+        const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
+        queuePrimaryVoiceSend(voice, 1200, [0, 512, 1024]);
+      }
+      stageComposerText('!help');
+      await submitComposer();
 
-    const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
-    queuePrimaryVoiceSend(voice, 1200, [0, 512, 1024]);
-    await submitComposer();
-
-    expect(modelPickerState.takeRootModelDraft).not.toHaveBeenCalled();
-    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
-    expect(mxState.sendMessage.mock.calls[0]![1]).not.toHaveProperty(THREAD_MODEL_KEY);
-    expect(mxState.sendMessage.mock.calls[1]![1]).not.toHaveProperty(THREAD_MODEL_KEY);
-    renderer.unmount();
-  });
+      expect(modelPickerState.takeRootModelDraft).not.toHaveBeenCalled();
+      expect(sentBodies()).toEqual([
+        ...(withFile ? ['notes.txt'] : []),
+        ...(withVoice ? ['voice.m4a'] : []),
+        '!help',
+      ]);
+      for (const [, content] of mxState.sendMessage.mock.calls)
+        expect(content).not.toHaveProperty(THREAD_MODEL_KEY);
+      renderer.unmount();
+    }
+  );
 
   it('scopes paste cleanup to the Home draft key, ignores root model draft, and skips acting slash commands in Home ask mode', async () => {
     const userId = '@me:example.org';

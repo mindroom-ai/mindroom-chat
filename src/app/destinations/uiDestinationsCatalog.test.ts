@@ -1,6 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { agentGuides } from './agentGuides';
 import { buildDestinationsCatalog, serializeDestinationsCatalog } from './catalogBuilder';
+import { DESTINATION_DEFINITIONS, TOUR_STEP_IDS } from './destinationDefinitions';
 import { resolveDestination } from './destinationRegistry';
 import { parseDestinationHref } from './destinationUrl';
 
@@ -88,4 +91,76 @@ it('only offers downgrades understood by the original Settings wire reader', () 
     'settings/notifications': 'notifications',
     'settings/privacy': 'devices',
   });
+});
+
+it('publishes a description for every surface', () => {
+  const { destinations, patterns } = buildDestinationsCatalog();
+  for (const { id, description } of [
+    ...destinations.filter((entry) => !entry.fixed_params),
+    ...patterns,
+  ]) {
+    expect(description.trim(), `Add a description for ${id} in agentGuides.ts`).not.toBe('');
+  }
+});
+
+it('publishes unique guides with public links and covers every tour step', () => {
+  const { guides } = buildDestinationsCatalog();
+  expect(new Set(guides.map(({ id }) => id)).size).toBe(guides.length);
+  const steps = new Set<string>();
+  for (const guide of guides) {
+    expect(JSON.stringify(guide), guide.id).not.toContain('{{');
+    for (const { destination, params } of guide.links) {
+      expect(Object.hasOwn(DESTINATION_DEFINITIONS, destination), guide.id).toBe(true);
+      expect(params, guide.id).not.toHaveProperty('room');
+      expect(params, guide.id).not.toHaveProperty('thread');
+      expect(resolveDestination(destination, params), guide.id).toMatchObject({ ok: true });
+      if (destination === 'dialog/tour' && params.level === 'full' && params.step)
+        steps.add(params.step);
+    }
+  }
+  for (const step of TOUR_STEP_IDS)
+    expect(steps, `Add a guide for tour step ${step}`).toContain(step);
+});
+
+it('uses only translations still referenced by the app', { timeout: 16_000 }, () => {
+  const guideKeys = new Set<string>();
+  agentGuides(
+    (key) => {
+      guideKeys.add(key);
+      return key;
+    },
+    (id) => id
+  );
+  const root = new URL('../', import.meta.url);
+  const source = globSync('**/*.{ts,tsx}', {
+    cwd: fileURLToPath(root),
+    exclude: [
+      'destinations/**',
+      '**/*.test.*',
+      '**/*.spec.*',
+      '**/__tests__/**',
+      '**/__fixtures__/**',
+    ],
+  })
+    .map((path) => readFileSync(new URL(path, root), 'utf8'))
+    .join('\n');
+  const used = (text: string) => ["'", '"', '`'].some((q) => source.includes(q + text + q));
+  for (const key of guideKeys) {
+    // The tour, shortcut and thread-state registries build these keys.
+    if (/^(tour\.steps|shortcuts|thread\.status)\./.test(key)) continue;
+    // Some components keep a prefix in a variable: `${KEY}.leave`.
+    // BlockControl chooses the suffix inside the template instead of appending a literal suffix.
+    if (/^sharedUi\.userChips\.(blockUser|unblockUser)$/.test(key)) {
+      expect(used('sharedUi.userChips') && used(key.slice('sharedUi.userChips.'.length)), key).toBe(
+        true
+      );
+      continue;
+    }
+    const segments = key.split('.');
+    const prefixed = segments.some((_, i) => i > 1 && used(segments.slice(0, i).join('.')));
+    expect(
+      used(key) || (prefixed && new RegExp(`\`\\$\\{\\w+\\}\\.${segments.at(-1)}\``).test(source)),
+      `Guide translation ${key} is no longer used in app code`
+    ).toBe(true);
+  }
 });

@@ -146,7 +146,7 @@ index 21f5e57..ddac792 100644
       * Update the push rules for the account. This should be called whenever
       * updated push rules are available.
 diff --git a/node_modules/matrix-js-sdk/lib/client.js b/node_modules/matrix-js-sdk/lib/client.js
-index b99360d..ef1805b 100644
+index b99360d..82d8517 100644
 --- a/node_modules/matrix-js-sdk/lib/client.js
 +++ b/node_modules/matrix-js-sdk/lib/client.js
 @@ -2,7 +2,8 @@ import _objectWithoutProperties from "@babel/runtime/helpers/objectWithoutProper
@@ -591,7 +591,7 @@ index b99360d..ef1805b 100644
 -          timelineSet.addEventsToTimeline([originalEvent], true, false, eventTimeline, null);
 +
 +        // MindRoom: a thread's first page replaces its events only now that it arrived.
-+        const timeline = thread.pageTimeline(eventTimeline);
++        const timeline = backwards ? thread.pageTimeline(eventTimeline, matrixEvents) : eventTimeline;
 +        const complete = timelineSet.addEventsToTimeline(matrixEvents, backwards, false, timeline, newToken ?? null);
 +        if (complete && !newToken && backwards) {
 +          if (!thread.rootEvent && thread.canFetchRootEvent) {
@@ -3741,7 +3741,7 @@ index 0a4c443..5de9cd5 100644
  
    /**
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.d.ts b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
-index 0701a60..b094abe 100644
+index 0701a60..f258b5c 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 @@ -1,5 +1,5 @@
@@ -3920,11 +3920,11 @@ index 0701a60..b094abe 100644
 +    adoptCachedRoot(rootEvent: MatrixEvent): void;
 +    /**
 +     * MindRoom: the timeline paginateEventTimeline adds a page for `timeline` to. The first page replaces the events
-+     * the thread held when it was requested; those that arrived meanwhile stay after it.
++     * the thread held when requested. Match arrivals to page slots by ID and keep each live object.
 +     *
 +     * @internal
 +     */
-+    pageTimeline(timeline: EventTimeline): EventTimeline;
++    pageTimeline(timeline: EventTimeline, pageEvents: MatrixEvent[]): EventTimeline;
 +    /**
 +     * MindRoom: adopt a missing root or refresh an unopened thread from the thread list. A newer reply already
 +     * shown keeps precedence.
@@ -3934,7 +3934,7 @@ index 0701a60..b094abe 100644
      setEventMetadata(event: MatrixEvent | null | undefined): void;
      clearEventMetadata(event: MatrixEvent | null | undefined): void;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 8b8e526e9e..b059d9929f 100644
+index 8b8e526e9e..3b942187f5 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
 @@ -51,32 +51,60 @@ export function determineFeatureSupport(stable, unstable) {
@@ -4508,7 +4508,7 @@ index 8b8e526e9e..b059d9929f 100644
    /**
     * Reset the live timeline of all timelineSets, and start new ones.
     *
-@@ -526,123 +711,299 @@ export class Thread extends ReadReceipt {
+@@ -526,123 +711,305 @@ export class Thread extends ReadReceipt {
     * timeline which would otherwise be unable to paginate forwards without this token).
     * Removing just the old live timeline whilst preserving previous ones is not supported.
     */
@@ -4818,17 +4818,23 @@ index 8b8e526e9e..b059d9929f 100644
 +
 +  /**
 +   * MindRoom: the timeline paginateEventTimeline adds a page for `timeline` to. The first page replaces the events
-+   * the thread held when it was requested; those that arrived meanwhile stay after it.
++   * the thread held when requested. Match arrivals to page slots by ID and keep each live object.
 +   *
 +   * @internal
 +   */
-+  pageTimeline(timeline) {
++  pageTimeline(timeline, pageEvents) {
 +    const page = this.firstPage;
 +    if (page?.timeline !== timeline || timeline !== this.liveTimeline) return timeline;
 +    this.firstPage = undefined;
 +    const arrived = timeline.getEvents().filter(event => !page.held.has(event));
++    const arrivedById = new Map(arrived.map(event => [event.getId(), event]));
++    const pageIds = new Set(pageEvents.map(event => event.getId()));
++    for (const [index, event] of pageEvents.entries()) {
++      pageEvents[index] = arrivedById.get(event.getId()) ?? event;
++    }
++    const tail = arrived.filter(event => !pageIds.has(event.getId()));
 +    this.timelineSet.resetLiveTimeline();
-+    this.timelineSet.addEventsToTimeline(arrived.reverse(), true, false, this.liveTimeline, null);
++    this.timelineSet.addEventsToTimeline(tail.reverse(), true, false, this.liveTimeline, null);
 +    return this.liveTimeline;
 +  }
 +
@@ -4884,7 +4890,7 @@ index 8b8e526e9e..b059d9929f 100644
          }
        }));
      }
-@@ -656,7 +1017,15 @@ export class Thread extends ReadReceipt {
+@@ -656,7 +1023,15 @@ export class Thread extends ReadReceipt {
    clearEventMetadata(event) {
      if (event) {
        event.setThread(undefined);
@@ -6743,7 +6749,7 @@ index aa04137..13772aa 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/src/client.ts b/node_modules/matrix-js-sdk/src/client.ts
-index 693c291..91846cf 100644
+index 693c291..92765aa 100644
 --- a/node_modules/matrix-js-sdk/src/client.ts
 +++ b/node_modules/matrix-js-sdk/src/client.ts
 @@ -75,6 +75,7 @@ import {
@@ -7229,7 +7235,7 @@ index 693c291..91846cf 100644
 -                            mapper(await this.fetchRoomEvent(eventTimeline.getRoomId() ?? "", thread.id));
 -                        timelineSet.addEventsToTimeline([originalEvent], true, false, eventTimeline, null);
 +                    // MindRoom: a thread's first page replaces its events only now that it arrived.
-+                    const timeline = thread.pageTimeline(eventTimeline);
++                    const timeline = backwards ? thread.pageTimeline(eventTimeline, matrixEvents) : eventTimeline;
 +                    const complete = timelineSet.addEventsToTimeline(matrixEvents, backwards, false, timeline, newToken ?? null);
 +                    if (complete && !newToken && backwards) {
 +                        if (!thread.rootEvent && thread.canFetchRootEvent) {
@@ -10073,7 +10079,7 @@ index 1e288a5..6b2af59 100644
  
      /**
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 664081edb9..943bda18b7 100644
+index 664081edb9..50e1c928ef 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
 @@ -17,7 +17,7 @@ limitations under the License.
@@ -10801,7 +10807,7 @@ index 664081edb9..943bda18b7 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -621,122 +889,292 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -621,122 +889,298 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * timeline which would otherwise be unable to paginate forwards without this token).
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
@@ -11122,17 +11128,23 @@ index 664081edb9..943bda18b7 100644
 +
 +    /**
 +     * MindRoom: the timeline paginateEventTimeline adds a page for `timeline` to. The first page replaces the events
-+     * the thread held when it was requested; those that arrived meanwhile stay after it.
++     * the thread held when requested. Match arrivals to page slots by ID and keep each live object.
 +     *
 +     * @internal
 +     */
-+    public pageTimeline(timeline: EventTimeline): EventTimeline {
++    public pageTimeline(timeline: EventTimeline, pageEvents: MatrixEvent[]): EventTimeline {
 +        const page = this.firstPage;
 +        if (page?.timeline !== timeline || timeline !== this.liveTimeline) return timeline;
 +        this.firstPage = undefined;
 +        const arrived = timeline.getEvents().filter((event) => !page.held.has(event));
++        const arrivedById = new Map(arrived.map((event) => [event.getId(), event]));
++        const pageIds = new Set(pageEvents.map((event) => event.getId()));
++        for (const [index, event] of pageEvents.entries()) {
++            pageEvents[index] = arrivedById.get(event.getId()) ?? event;
++        }
++        const tail = arrived.filter((event) => !pageIds.has(event.getId()));
 +        this.timelineSet.resetLiveTimeline();
-+        this.timelineSet.addEventsToTimeline(arrived.reverse(), true, false, this.liveTimeline, null);
++        this.timelineSet.addEventsToTimeline(tail.reverse(), true, false, this.liveTimeline, null);
 +        return this.liveTimeline;
 +    }
 +
@@ -11173,7 +11185,7 @@ index 664081edb9..943bda18b7 100644
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
          if (recursionSupport === ServerSupport.Unsupported) {
              return Promise.all(
-@@ -749,15 +1187,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -749,15 +1193,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                              event.getType(),
                              {
                                  limit: 1,
@@ -11192,7 +11204,7 @@ index 664081edb9..943bda18b7 100644
                      }
                  }),
              );
-@@ -774,7 +1213,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -774,7 +1219,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
      public clearEventMetadata(event: MatrixEvent | null | undefined): void {
          if (event) {
              event.setThread(undefined);

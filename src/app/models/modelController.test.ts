@@ -22,6 +22,7 @@ import {
   getModelController,
   getPassiveModelController,
   disposeModelController,
+  isConfirmedModelSendTarget,
 } from './modelController';
 import { THREAD_MODEL_KEY } from '../matrix/protocol/threadModel';
 import { AI_RUN_METADATA_KEY } from '../matrix/protocol/aiRun';
@@ -2653,6 +2654,28 @@ describe('shared model discovery', () => {
 });
 
 describe('model mutation acknowledgement', () => {
+  it('admits only the confirmed thread until the next selection', async () => {
+    const h = setup();
+    await h.discover();
+    const target = { roomId: h.room.roomId, threadId: '$root' };
+    const roomOnly = { roomId: target.roomId };
+    h.controller.selectModel(h.room, target.threadId, 'fast');
+    const change = h.controller.pendingThreadChange(target.roomId, target.threadId)!;
+    await flush();
+    h.ack();
+    await change.settled;
+    expect(isConfirmedModelSendTarget(change, target, target)).toBe(true);
+    expect(isConfirmedModelSendTarget(change, target, { ...target, roomId: '!other:test' })).toBe(
+      false
+    );
+    expect(isConfirmedModelSendTarget(change, target, { ...target, threadId: '$other' })).toBe(
+      false
+    );
+    expect(isConfirmedModelSendTarget(change, roomOnly, roomOnly)).toBe(false);
+    h.controller.resetToRoomDefault(h.room, target.threadId);
+    expect(isConfirmedModelSendTarget(change, target, target)).toBe(false);
+  });
+
   describe.each(['catalog', 'room offer'])('late picker acknowledgement (%s)', (source) => {
     it.each(['shown', 'away after recovery', 'away during recovery'])(
       'asks again after a timed-out command applies while %s',

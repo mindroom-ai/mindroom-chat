@@ -8,7 +8,6 @@ import {
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
-import { isEventOrderedAfter } from '../matrix/editEvent';
 import {
   getAiRunInfo,
   getStreamStatusFromContent,
@@ -50,6 +49,7 @@ import {
   parsePollResponseContent,
   parsePollStartContent,
 } from '../event-store/polls/pollProtocol';
+import { selectPollEvents } from '../event-store/polls/pollTally';
 import type { ParsedPollStart } from '../event-store/polls/pollTypes';
 import {
   getTimelineMessageKind,
@@ -370,31 +370,20 @@ const readPollState = (
   const pollId = rootEvent.getId?.();
   const rels = timelineSet?.relations;
   if (!pollId || !rels) return OPEN_POLL;
-  const mayClose = (sender: string | undefined) =>
-    !!sender &&
-    (sender === rootEvent.getSender() ||
-      !!timelineSet?.room?.currentState?.maySendRedactionForEvent?.(rootEvent, sender));
   const references = (name: string, altName: string) =>
     [name, altName].flatMap(
       (type) =>
         rels.getChildEventsForEvent(pollId, RelationType.Reference, type)?.getRelations() ?? []
     );
-  let end: MatrixEvent | undefined;
-  for (const event of references(M_POLL_END.name, M_POLL_END.altName)) {
-    if (event.isRedacted() || !mayClose(event.getSender())) continue;
-    if (!end || isEventOrderedAfter(end, event)) end = event;
-  }
-
-  const latest = new Map<string, MatrixEvent>();
-  for (const event of references(M_POLL_RESPONSE.name, M_POLL_RESPONSE.altName)) {
-    const sender = event.getSender();
-    if (!sender || event.isRedacted() || (end && event.getTs() > end.getTs())) continue;
-    const previous = latest.get(sender);
-    if (!previous || isEventOrderedAfter(event, previous)) latest.set(sender, event);
-  }
-  if (!latest.size && !end) return OPEN_POLL;
+  const { end, latestResponses } = selectPollEvents(
+    rootEvent,
+    timelineSet?.room,
+    references(M_POLL_END.name, M_POLL_END.altName),
+    references(M_POLL_RESPONSE.name, M_POLL_RESPONSE.altName)
+  );
+  if (!latestResponses.size && !end) return OPEN_POLL;
   const answerIds = new Set(answers.map(({ id }) => id));
-  for (const event of latest.values()) {
+  for (const event of latestResponses.values()) {
     const vote = parsePollResponseContent(event.getOriginalContent());
     if (!!vote?.length && vote.every((id) => answerIds.has(id)))
       return { pollEnded: !!end, pollHasVotes: true };
