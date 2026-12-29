@@ -11,6 +11,7 @@ final class MindRoomDiagnosticsRecorder {
         let date: Date
         let pid: Int?
         var overlapped = false
+        var evidenceCutoff: Date? = nil
     }
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
@@ -142,7 +143,13 @@ final class MindRoomDiagnosticsRecorder {
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
             pid = nil
         }
-        previousWebContentExit = WebContentExit(date: terminatedAt, pid: pid, overlapped: overlapped)
+        // Closing an unresolved overlap retires its entire capture window, even if the reader failed.
+        let closesUnresolvedOverlap = !overlapped && pid == nil && previousWebContentExit?.overlapped == true
+        let cutoff = terminatedAt.addingTimeInterval(closesUnresolvedOverlap ? Self.postTerminationWindow : 0)
+        previousWebContentExit = WebContentExit(
+            date: terminatedAt, pid: pid, overlapped: overlapped,
+            evidenceCutoff: max(cutoff, previousWebContentExit?.evidenceCutoff ?? .distantPast)
+        )
         store.update(sequence: sequence) { data in
             data.osLogStatus = details.osLogStatus
             data.webkitTerminationReason = details.webkitTerminationReason
@@ -249,7 +256,7 @@ final class MindRoomDiagnosticsRecorder {
         let prior: WebContentExit? = previousExit.flatMap {
             (0...MindRoomWebKitMemory.windowSeconds).contains(terminatedAt.timeIntervalSince($0.date)) ? $0 : nil
         }
-        let priorCallback = prior?.date ?? .distantPast
+        let evidenceCutoff = previousExit?.evidenceCutoff ?? prior?.date ?? .distantPast
         let requiresAnchor = overlapped || prior?.overlapped == true
 
         var markers: [TerminationMarker] = []
@@ -279,7 +286,7 @@ final class MindRoomDiagnosticsRecorder {
         let webContentPIDs = Set(firstWebKitExitByPID.keys).union(extensionExits.map(\.pid))
         let anchors = firstWebKitExitByPID.merging(firstSystemExitByPID.filter { webContentPIDs.contains($0.key) },
                                                   uniquingKeysWith: min)
-        var stalePIDs = Set(anchors.lazy.filter { $0.value <= priorCallback }.map(\.key))
+        var stalePIDs = Set(anchors.lazy.filter { $0.value <= evidenceCutoff }.map(\.key))
         if let pid = prior?.pid { stalePIDs.insert(pid) }
 
         // A report after an unresolved overlapping callback could still belong to that exit.
@@ -289,7 +296,7 @@ final class MindRoomDiagnosticsRecorder {
             if fresh.count == 1 { anchoredPID = fresh.first?.key }
         }
         var webKitExit: TerminationMarker?
-        for current in markers where current.date > priorCallback && current.pid.map(stalePIDs.contains) != true {
+        for current in markers where current.date > evidenceCutoff && current.pid.map(stalePIDs.contains) != true {
             let (date, marker, pageID, pid, reason) = current
             if requiresAnchor {
                 guard let anchoredPID, pid == nil || pid == anchoredPID else { continue }
@@ -311,7 +318,7 @@ final class MindRoomDiagnosticsRecorder {
         let memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt, terminatedPID.flatMap { anchors[$0] } ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
-                if date > priorCallback, let terminatedPID,
+                if date > evidenceCutoff, let terminatedPID,
                    let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
                     details.webContentExitDomain = status.domain
                     details.webContentExitCode = status.code
@@ -338,7 +345,7 @@ final class MindRoomDiagnosticsRecorder {
         // Without an owner, even the legacy scalars can belong to the wrong exit in an overlap.
         guard terminatedPID != nil || !requiresAnchor else { return (details, nil) }
         let evidence: MindRoomWebKitMemory.Evidence = terminatedPID.map { .attributed(pid: $0) }
-            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
+            ?? .legacy(after: evidenceCutoff, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
         let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, evidence: evidence)
         details.webContentMemory = memory.history
         if let summary = memory.summary {
