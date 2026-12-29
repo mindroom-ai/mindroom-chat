@@ -233,9 +233,18 @@ describe('relistThreadsAfterGaps', () => {
   );
 
   it.each([
-    { name: 'stops on an unchanged old page of unopened SDK threads', missed: false },
-    { name: 'recovers SDK threads tied with the pre-gap activity across pages', missed: true },
-  ])('$name', async ({ missed }) => {
+    { name: 'stops on an unchanged old page of unopened SDK threads', missed: false, retry: false },
+    {
+      name: 'recovers SDK threads tied with the pre-gap activity across pages',
+      missed: true,
+      retry: false,
+    },
+    {
+      name: 'recovers tied SDK threads after a page-two 429',
+      missed: true,
+      retry: true,
+    },
+  ])('$name', async ({ missed, retry }) => {
     const { hasServerSideListSupport, hasServerSideSupport } = Thread;
     Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
     const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
@@ -261,6 +270,7 @@ describe('relistThreadsAfterGaps', () => {
         .map((thread) => thread.id)
         .sort();
     const stop = relistThreadsAfterGaps(mx);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await room.createThreadsTimelineSets();
       await room.fetchRoomThreads();
@@ -273,24 +283,65 @@ describe('relistThreadsAfterGaps', () => {
         { addToState: false }
       );
       request.mockClear();
+      const first = { start: 'recent', end: 'older', chunk: [root('$missed')] };
+      const last = {
+        start: retry ? 'older' : 'oldest',
+        chunk: [root('$old', 650), ...structuredClone(chunk), root('$missed-next')],
+      };
+      const retried = deferred<typeof last>();
       if (missed) {
-        request
-          .mockResolvedValueOnce({ start: 'recent', end: 'older', chunk: [root('$missed')] })
-          .mockResolvedValueOnce({
-            start: 'older',
-            chunk: [root('$old', 650), ...structuredClone(chunk), root('$missed-next')],
-          });
+        request.mockResolvedValueOnce(structuredClone(first));
+        if (retry) {
+          request
+            .mockRejectedValueOnce(
+              new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, 429)
+            )
+            .mockResolvedValueOnce(structuredClone(first))
+            .mockReturnValueOnce(retried.promise);
+        } else {
+          request
+            .mockResolvedValueOnce({ start: 'older', end: 'oldest', chunk: structuredClone(chunk) })
+            .mockResolvedValueOnce(last);
+        }
       }
       const process = vi.spyOn(room, 'processListedThreadRoots');
+      const ready = threadListGapReadyAtom(room);
+      const cursors = () => request.mock.calls.map(([, from]) => from);
+      vi.useFakeTimers();
       room.resetLiveTimeline(null, null);
-      await settle();
+      await vi.advanceTimersByTimeAsync(0);
+      if (retry) {
+        expect(ids()).toEqual(['$a', '$b', '$missed']);
+        expect(warn).toHaveBeenCalledOnce();
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, null);
+        room.resetLiveTimeline(null, null);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(cursors()).toEqual([null, 'older']);
+        expect(appJotaiStore.get(ready)).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(cursors()).toEqual([null, 'older', null, 'older']);
+        expect(appJotaiStore.get(ready)).toBe(false);
+        retried.resolve(last);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(appJotaiStore.get(ready)).toBe(true);
+
+        // A new gap with an unchanged boundary should stop on page one again.
+        room.resetLiveTimeline(null, null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(cursors()).toEqual([null, 'older', null, 'older', null]);
+      } else {
+        expect(cursors()).toEqual(missed ? [null, 'older', 'oldest'] : [null]);
+      }
       expect(ids()).toEqual(missed ? ['$a', '$b', '$missed', '$missed-next'] : ['$a', '$b']);
-      expect(request.mock.calls.map(([, from]) => from)).toEqual(missed ? [null, 'older'] : [null]);
       expect(process.mock.calls.map(([events]) => events.map((event) => event.getId()))).toEqual(
         missed ? [['$missed'], ['$missed-next']] : []
       );
+      expect(appJotaiStore.get(ready)).toBe(true);
     } finally {
       stop();
+      vi.useRealTimers();
+      warn.mockRestore();
       Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
     }
   });

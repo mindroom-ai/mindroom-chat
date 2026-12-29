@@ -130,6 +130,8 @@ const hasUnbridgedPostGapTimeline = (thread: Thread, preGap: EventTimeline | und
   return target !== preGap && target.getNeighbouringTimeline?.(Direction.Backward) == null;
 };
 
+type ListFloor = { ts: number; scanTies?: boolean };
+
 const readiness = new WeakMap<Room, PrimitiveAtom<boolean>>();
 
 /** Cleanup needs the post-gap activity; ordinary cards can keep showing what they know. */
@@ -191,11 +193,12 @@ const catchUpLoadedThread = async (
 const relistSince = async (
   mx: MatrixClient,
   room: Room,
-  since: number,
+  floor: ListFloor,
   gaps: WeakMap<Thread, GapState>,
   getGapSeq: () => number,
   isStopped: () => boolean
 ): Promise<number> => {
+  const { ts: since } = floor;
   const mapper = mx.getEventMapper();
   const listingGap = getGapSeq();
   const catchUpThreads = async (threads: Thread[]) => {
@@ -235,7 +238,12 @@ const relistSince = async (
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
       // A missing root can share the watermark, with more ties on the next page.
-      if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
+      if (!thread) {
+        const missingTie = Boolean(raw.event_id) && since > 0 && ts === since;
+        // Keep scanning through ties even if a retry now sees them as known.
+        if (missingTie) floor.scanTies = true;
+        return { raw, ts, stale: missingTie };
+      }
       const previous: ThreadBundle | undefined = thread.serverThreadSummary;
       const previousBundle = previous ?? getRootBundle(thread);
       const state = gaps.get(thread);
@@ -276,7 +284,9 @@ const relistSince = async (
       page.end === from ||
       (since > 0 &&
         entries.some(({ ts }) => ts <= since) &&
-        !entries.some(({ ts, stale }) => ts <= since && stale))
+        !entries.some(
+          ({ ts, stale }) => ts <= since && (stale || (floor.scanTies && ts === since))
+        ))
     )
       break;
     from = page.end;
@@ -303,25 +313,33 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let gapSeq = 0;
       let lastListedTs = 0;
       // Preserve any queued or failed portion of the gap until a read covers it.
-      let pendingTs: number | undefined;
+      let pendingFloor: ListFloor | undefined;
       let reading = false;
       let stopped = false;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
+      const queueFloor = (floor: ListFloor) => {
+        if (
+          !pendingFloor ||
+          floor.ts < pendingFloor.ts ||
+          (floor.ts === pendingFloor.ts && floor.scanTies)
+        )
+          pendingFloor = floor;
+      };
       const read = async () => {
-        if (stopped || reading || retryTimer !== undefined || pendingTs === undefined) return;
+        if (stopped || reading || retryTimer !== undefined || !pendingFloor) return;
         mx.removeListener(ClientEvent.Sync, onSync);
         reading = true;
         const ready = threadListGapReadyAtom(room);
         appJotaiStore.set(ready, false);
-        while (!stopped && pendingTs !== undefined) {
-          const since = pendingTs;
-          pendingTs = undefined;
+        while (!stopped && pendingFloor) {
+          const floor: ListFloor = pendingFloor;
+          pendingFloor = undefined;
           try {
             // eslint-disable-next-line no-await-in-loop
             const listedTs = await relistSince(
               mx,
               room,
-              since,
+              floor,
               gaps,
               () => gapSeq,
               () => stopped
@@ -331,7 +349,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
             if (stopped) break;
             // eslint-disable-next-line no-console
             console.warn('[threadList] reading the thread list after a sync gap failed:', error);
-            pendingTs = Math.min(pendingTs ?? since, since);
+            queueFloor(floor);
             const delay = threadListRetryDelay(error, 0);
             if (delay === undefined) break;
             if (isRateLimited(error)) {
@@ -349,7 +367,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           }
         }
         reading = false;
-        if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
+        if (!stopped && !pendingFloor) appJotaiStore.set(ready, true);
       };
       const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
         if (state === SyncState.Syncing && data?.fromCache !== true && data?.catchingUp !== true) {
@@ -371,7 +389,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
         }
         const knownTs = Math.max(lastListedTs, confirmedThreadsTs(threads));
-        pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
+        queueFloor({ ts: knownTs });
         if (!mx.listeners(ClientEvent.Sync).includes(onSync)) void read();
       };
       room.on(RoomEvent.TimelineReset, onReset);
