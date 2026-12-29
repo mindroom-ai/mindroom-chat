@@ -251,6 +251,7 @@ for (const { mode, missed } of [
   { mode: 'overflows', missed: 12 },
 ]) {
   test(`short Latest stays in place as history ${mode}`, async ({ page }) => {
+    if (mode === 'still fits') await page.setViewportSize({ width: 390, height: 944 });
     const frames = await openAcrossGap(page, true, 2, missed);
     const first = frames[0]!;
     const last = frames.at(-1)!;
@@ -265,10 +266,11 @@ for (const { mode, missed } of [
     expect(first.shown.includes('line'), geometry).toBe(missed > 0);
     expect(last.shown, geometry).not.toContain('line');
     if (mode === 'overflows') expect(last.overflow, geometry).toBeGreaterThan(200);
-    else expect(last.overflow, geometry).toBeLessThanOrEqual(2);
+    else expect(last.overflow, geometry).toBe(0);
     expect(missing, geometry).toBe(0);
     expect(shift, geometry).toBeLessThanOrEqual(2);
     // The complete control should still start near the header, leaving slack below the rows.
-    expect(last.latestText!.below, geometry)[missed ? 'toBeLessThan' : 'toBeGreaterThan'](100);
+    if (missed) expect(last.latestText!.below, geometry).toBeLessThan(100);
+    else expect(last.latestText!.below, geometry).toBeGreaterThan(100);
   });
 }
