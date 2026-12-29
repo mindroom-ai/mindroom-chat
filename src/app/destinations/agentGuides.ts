@@ -209,6 +209,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('room/settings/general', t('featureUi.roomSettings.navigation.general'))
     ),
     guide(
+      'room-encryption',
+      'How do I turn on encryption in a room, and can I turn it off again?',
+      `Open the ${roomMenu} and choose ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.general')}. Beside “${t('featureUi.commonSettings.general.roomEncryption.roomEncryption')}”, press “${t('featureUi.commonSettings.general.roomEncryption.enable')}” and confirm with “${t('featureUi.commonSettings.general.roomEncryption.enableE2eEncryption')}”; this needs permission in the room. Encryption can never be turned off again in that room.`,
+      ['encrypted', 'e2ee', 'secure', 'private', 'disable'],
+      link('room/settings/general', t('featureUi.roomSettings.navigation.general'))
+    ),
+    guide(
       'answer-when-mentioned',
       'How do I make agents answer only when mentioned instead of replying automatically?',
       `Open the ${roomMenu} and choose ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.mindroom')}. Set “${t('featureUi.roomSettings.mindroom.replyMode.label')}” to “${t('featureUi.roomSettings.mindroom.replyMode.mentions')}”, or to “${t('featureUi.roomSettings.mindroom.replyMode.auto')}” to turn automatic answers back on, if you can edit room settings. Agents can still answer follow-ups in a thread they already replied in.`,
@@ -231,6 +238,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'Where can I see what a reply cost, its model, and its tokens?',
       `Open “${t('mindroomUi.messages.mindroomMessageControls.replyDetails')}” in the reply’s toolbar or its “${t('mindroomUi.messages.mindroomMessage.moreOptions')}” (⋯) menu. This appears when the reply has run details; costs and token counts are only shown when available.`,
       ['price', 'spend', 'usage', 'billing', 'answered']
+    ),
+    guide(
+      'ai-spending',
+      'How much have I spent on AI this week or month, and what is left of my plan?',
+      `Open “${t('nav.usage')}” in the sidebar; if you hid that button, use “${t('featureUi.homeNav.options')}” (⋮) in “${t('nav.home')}”. The page shows the last 7 days for everyone using that MindRoom, not a monthly total or only your share: “${t('mindroomUi.usage.kpiSpend7d')}”, “${t('mindroomUi.usage.subscriptionQuotas')}”, and “${t('mindroomUi.usage.whereUsageGoes')}”. The button appears only when a connected MindRoom reports usage, and spending only when it has cost estimates.`,
+      ['cost', 'money', 'budget', 'bill', 'usage', 'limits', 'quota', 'tokens'],
+      link('page/usage', t('nav.usage'))
     ),
     guide(
       'show-tool-calls',
