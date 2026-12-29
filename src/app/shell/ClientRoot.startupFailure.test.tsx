@@ -14,6 +14,7 @@ import {
 } from '../matrix/client/cryptoStoreContinuity';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { reloadForNewVersion } from '../config/appUpdate';
 import { leavePage } from '../../boot/inviteFragment';
 
 // The screen shown when an account cannot start says why in the app's language.
@@ -78,6 +79,7 @@ vi.mock('../matrix/session/useSessionStore', () => ({
   useStoredSessions: vi.fn(),
 }));
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
+vi.mock('../config/appUpdate', () => ({ reloadForNewVersion: vi.fn() }));
 vi.mock('../../boot/inviteFragment', () => ({ leavePage: vi.fn() }));
 
 const OTHER: StoredSession = {
@@ -183,15 +185,24 @@ describe('ClientRoot when an account cannot start', () => {
     expect(initClient).toHaveBeenCalledTimes(1);
   });
 
-  it('reloads the page when the startup chunk cannot be loaded', async () => {
+  it('recovers the startup chunk through the update loader and allows retry after rejection', async () => {
     vi.mocked(initClient).mockResolvedValueOnce(createClient({ baseUrl: SESSION.baseUrl }));
     vi.mocked(startClient).mockRejectedValueOnce(
       new TypeError('Failed to fetch dynamically imported module')
     );
 
+    vi.mocked(reloadForNewVersion).mockRejectedValueOnce(new Error('Navigation cancelled'));
+    vi.mocked(reloadForNewVersion).mockResolvedValueOnce(undefined);
     await mount();
     await clickButton('Reload page');
-    expect(leavePage).toHaveBeenCalledExactlyOnceWith();
+    expect(reloadForNewVersion).toHaveBeenCalledOnce();
+    const button = renderer?.root
+      .findAllByType('button')
+      .find((node) => textOf(node) === 'Reload page');
+    expect(button?.props.disabled).toBe(false);
+    await clickButton('Reload page');
+    expect(reloadForNewVersion).toHaveBeenCalledTimes(2);
+    expect(leavePage).not.toHaveBeenCalled();
     expect(startClient).toHaveBeenCalledOnce();
   });
 

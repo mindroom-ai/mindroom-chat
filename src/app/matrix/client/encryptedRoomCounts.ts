@@ -24,7 +24,7 @@ import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
-import { hasUnheldThreadActivityAfter } from '../threadTailCoverage';
+import { hasThreadActivity, threadActivityOrder } from '../threadTailCoverage';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { isClientClosed } from './closeClient';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
@@ -149,7 +149,8 @@ const countContext = (
   readTs: number,
   userId: string,
   state?: ThreadReceiptState,
-  finishFor: (event: MatrixEvent) => MatrixEvent | undefined = getFinishingEdit
+  finishFor: (event: MatrixEvent) => MatrixEvent | undefined = getFinishingEdit,
+  coverage?: { after: ReturnType<typeof threadActivityOrder>; accounted: Set<string> | undefined }
 ): Counts & { serverOnly: number } => {
   const counts = { total: 0, highlight: 0, serverOnly: 0 };
   let pastRead = false;
@@ -160,7 +161,16 @@ const countContext = (
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = finishFor(event);
-      if (edit && (state ? isAfterThreadReceipt(state, event, edit) : edit.getTs() > readTs)) {
+      const editId = edit?.getId();
+      const after =
+        edit &&
+        (coverage && editId
+          ? coverage.after(editId, edit.getTs(), event.getId()) === true
+          : state
+            ? isAfterThreadReceipt(state, event, edit)
+            : edit.getTs() > readTs);
+      if (edit && after) {
+        if (editId) coverage?.accounted?.add(editId);
         if (silent || isSilentScheduledEvent(edit, room)) {
           // The server counts the finishing edit, not the streaming original or other edits.
           if (isCountedEvent(event, userId) && edit.isEncrypted() && !edit.isRedacted())
@@ -171,11 +181,14 @@ const countContext = (
     // A reply started before readTs can finish after a later event (such as a provisional thread
     // summary notice or follow-up) was read, so keep scanning for streamed replies while stopping
     // non-streamed counting once we reach readTs.
-    if (event.getTs() <= readTs) {
-      pastRead = true;
-      continue;
-    }
-    if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
+    const ts = event.getTs();
+    if (ts < readTs || (!coverage && ts === readTs)) pastRead = true;
+    if (pastRead || streamed) continue;
+    const id = event.getId();
+    if (ts === readTs && (!id || coverage?.after(id, ts) !== true)) continue;
+    // A standalone edit has not been accounted for unless its streamed parent used it above.
+    if (id && !event.isRelation(RelationType.Replace)) coverage?.accounted?.add(id);
+    if (!isCountedEvent(event, userId)) continue;
     if (silent) {
       // The wire marker can identify a silent event even without its decryption key.
       if (event.isEncrypted()) counts.serverOnly += 1;
@@ -262,6 +275,15 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
     const ownTs = Math.max(ownJoinTs, ownLastTsIn(room, events, userId, threadId));
     const receiptTs = state ? (state.readUpToTs ?? -Infinity) : getMainTimelineReadTs(room, userId);
     const readTs = Math.max(ownTs, receiptTs);
+    const fromServer = serverCountsOf(
+      threadId ? room.serverThreadUnreadNotifications?.[threadId] : room.serverUnreadNotifications
+    );
+    const unread = (fromServer?.total ?? 0) > 0;
+    const receiptState = ownTs <= receiptTs ? state : undefined;
+    const coverage = thread && {
+      after: threadActivityOrder(thread, readTs, receiptState?.readPositions),
+      accounted: unread && readTs >= since ? new Set<string>() : undefined,
+    };
     const local = countContext(
       mx,
       room,
@@ -269,12 +291,10 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
       threadId,
       readTs,
       userId,
-      ownTs <= receiptTs ? state : undefined
+      receiptState,
+      undefined,
+      coverage
     );
-    const fromServer = serverCountsOf(
-      threadId ? room.serverThreadUnreadNotifications?.[threadId] : room.serverUnreadNotifications
-    );
-    const unread = (fromServer?.total ?? 0) > 0;
     const recovered =
       threadId && recover(room, threadId, thread, unread, readTs < since && local.highlight === 0);
     // A room history page can make the total local without filling the thread's gap.
@@ -285,7 +305,13 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
       (readTs >= since &&
         !(
           thread &&
-          hasUnheldThreadActivityAfter(thread, readTs, events, undefined, state?.readPositions)
+          coverage?.accounted &&
+          (local.total < fromServer.total || local.highlight < fromServer.highlight) &&
+          hasThreadActivity(
+            thread,
+            (id, ts, parent) =>
+              !coverage.accounted?.has(id) && coverage.after(id, ts, parent) !== false
+          )
         ))
     )
       return local;
@@ -364,6 +390,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     }
     return thread && recovery?.highlight(room, thread, unread, hasGap);
   };
+  const previousCounts = new WeakMap<Room, Room['serverThreadUnreadNotifications']>();
   const onSync = () => {
     const rooms = mx.getRooms();
     // A count-only sync can clear a gap before the reader or thread exists.
@@ -379,11 +406,15 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     // The SDK may ignore a nonzero encrypted count without emitting an unread event.
     for (const room of rooms) {
       if (!room.hasEncryptionStateEvent()) continue;
-      for (const [id, count] of Object.entries(room.serverThreadUnreadNotifications ?? {})) {
+      const next = room.serverThreadUnreadNotifications;
+      const previous = previousCounts.get(room);
+      if (next === previous) continue;
+      previousCounts.set(room, next);
+      const ids = new Set([...Object.keys(next ?? {}), ...Object.keys(previous ?? {})]);
+      for (const id of ids) {
         if (
-          count.notification_count &&
-          room.getThread(id)?.serverThreadSummary &&
-          room.getThreadUnreadNotificationCount(id) !== count.notification_count
+          (next?.[id]?.notification_count ?? 0) !== (previous?.[id]?.notification_count ?? 0) ||
+          (next?.[id]?.highlight_count ?? 0) !== (previous?.[id]?.highlight_count ?? 0)
         ) {
           schedule(room.roomId);
           break;
@@ -397,7 +428,8 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const unsubscribeProof = onReceiptProofHydrated(mx, schedule);
   const stopWatchingThreads = watchRoomThreads(mx, {
     onThread: (room, thread) => {
-      if (thread.serverThreadSummary && room.hasEncryptionStateEvent()) schedule(room.roomId);
+      if ((thread.replyToEvent || thread.serverThreadSummary) && room.hasEncryptionStateEvent())
+        schedule(room.roomId);
     },
   });
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {

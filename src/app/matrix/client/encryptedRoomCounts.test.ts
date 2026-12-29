@@ -996,6 +996,7 @@ describe('unread counts of an encrypted room', () => {
     { kind: 'tied reply', partial: true },
     { kind: 'markerless finish', edit: true, partial: true },
     { kind: 'terminal edit', edit: true, status: 'completed', partial: true },
+    { kind: 'terminal edit without its parent', edit: true, status: 'completed', partial: true },
     { kind: 'streaming reply', status: 'pending', partial: false },
     { kind: 'quiet reply', suppress: true, partial: false },
     { kind: 'checkpoint edit', edit: true, status: 'streaming', partial: false },
@@ -1007,7 +1008,8 @@ describe('unread counts of an encrypted room', () => {
     'recounts a Classic receipt against a listed $kind across a gap',
     async ({ kind, edit, status, suppress, partial }) => {
       const f = await fixture(true);
-      const shown = encrypted(REPLY, AGENT, 20, inThread);
+      const tied = kind === 'tied reply';
+      const shown = encrypted(REPLY, AGENT, tied ? 30 : 20, inThread);
       const finish = encrypted('$shown-finish', AGENT, 30, editsReply);
       const newer = encrypted(
         '$later',
@@ -1029,9 +1031,18 @@ describe('unread counts of an encrypted room', () => {
       const root = encrypted(ROOT, ME, 2);
       await f.deliver([root], [], { counts: { room: 0 } });
       const counts = { room: 0, threads: { [ROOT]: 2 } };
-      await f.deliver([held, shown, finish], [], { limited: true, counts });
-      await f.decrypt(f.find(REPLY), clear[REPLY]);
-      await f.decrypt(f.find('$shown-finish'), editContent('completed'));
+      const missingParent = kind === 'terminal edit without its parent';
+      const heldEvents = missingParent
+        ? [shown, finish]
+        : tied
+          ? [held, shown]
+          : [held, shown, finish];
+      await f.deliver(heldEvents, [], {
+        limited: true,
+        counts,
+      });
+      await f.decrypt(f.find(REPLY), tied ? regularReply : clear[REPLY]);
+      if (!tied) await f.decrypt(f.find('$shown-finish'), editContent('completed'));
       const room = f.room();
       const thread = room.getThread(ROOT)!;
       // The held segment starts before the shown finish, as in the Classic gap repro.
@@ -1052,7 +1063,7 @@ describe('unread counts of an encrypted room', () => {
         await vi.waitFor(() =>
           expect(send).toHaveBeenCalledWith(
             'POST',
-            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/%24shown-finish`,
+            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/${encodeURIComponent(tied ? REPLY : '$shown-finish')}`,
             undefined,
             { thread_id: ROOT }
           )
@@ -1069,30 +1080,34 @@ describe('unread counts of an encrypted room', () => {
         await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 1 } } });
         expect(f.threadCount()).toBe(1);
       }
-      // With equal server timestamps and neither order nor a receipt on the missing event,
-      // the listing alone cannot distinguish earlier from later. Follow the server count.
-      if (kind === 'tied reply') {
-        await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 0 } } });
-        expect(f.threadCount()).toBe(0);
-        return;
-      }
       // Repair puts the unheld activity into the thread without a room sync.
       const repaired = f.mx.getEventMapper()(missing);
       const stillUnread = partial && kind !== 'markerless correction';
       if (edit) {
-        await f.decrypt(f.find(held.event_id), clear[REPLY]);
+        if (!missingParent) await f.decrypt(f.find(held.event_id), clear[REPLY]);
         await f.decrypt(
           repaired,
           stillUnread
             ? finishedContent(held.event_id)
             : { ...ordinaryEdit(false), 'm.relates_to': laterEdit.content['m.relates_to'] }
         );
-        f.find(held.event_id).makeReplaced(repaired);
+        if (!missingParent) f.find(held.event_id).makeReplaced(repaired);
       } else await f.decrypt(repaired, regularReply);
-      thread.addEvents([repaired], false);
+      if (missingParent) {
+        // Place the replacement in the live SDK segment without aggregating it onto a parent.
+        thread.liveTimeline.addEvent(repaired, { toStartOfTimeline: false, addToState: false });
+        expect(thread.events).toContain(repaired);
+        expect(thread.findEventById(held.event_id)).toBeUndefined();
+      } else thread.addEvents([repaired], false);
+      if (tied) {
+        const placed = thread.events.map((event) => event.getId());
+        expect(placed.indexOf(REPLY)).toBeGreaterThanOrEqual(0);
+        expect(placed.indexOf(missing.event_id)).toBeGreaterThan(placed.indexOf(REPLY));
+      }
       thread.emit(ThreadEvent.Update, thread);
       await settle();
       expect(f.threadCount()).toBe(stillUnread ? 1 : 0);
+      if (missingParent) thread.addEvents([f.mx.getEventMapper()(held)], false);
       await f.deliver([], [threadReceipt(missing.event_id)], {
         state: false,
         counts: { room: 0, threads: { [ROOT]: 0 } },

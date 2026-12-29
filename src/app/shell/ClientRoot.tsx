@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { ServerConfigsLoader } from '../matrix/ServerConfigsLoader';
+import { reloadForNewVersion } from '../config/appUpdate';
 import { useClientConfig } from '../config/useClientConfig';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -344,8 +345,17 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
   const { busy } = recovery;
   const { reason, showDetail } = startupFailureReason(t, error);
   // A browser can remember a failed dynamic import for the lifetime of this page.
-  const needsReload = isWasmTrap(error) || isBuildFileLoadError(error);
-  const retryOrReload = needsReload ? () => leavePage() : onRetry;
+  const failedChunk = isBuildFileLoadError(error);
+  const needsReload = isWasmTrap(error) || failedChunk;
+  const [reloading, setReloading] = useState(false);
+  const reload = () => {
+    if (!failedChunk) {
+      leavePage();
+      return;
+    }
+    setReloading(true);
+    reloadForNewVersion().catch(() => setReloading(false));
+  };
 
   return (
     <SplashScreen>
@@ -369,7 +379,13 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               })}
               {showDetail && <ErrorDetail error={error} />}
             </Text>
-            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={retryOrReload}>
+            <KitButton
+              size="lg"
+              fullWidth
+              tone="primary"
+              disabled={busy || reloading}
+              onClick={needsReload ? reload : onRetry}
+            >
               <Text as="span" size="B400">
                 {needsReload
                   ? t('sharedUi.partUnavailable.reload')

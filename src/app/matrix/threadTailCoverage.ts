@@ -1,133 +1,173 @@
-import { EventStatus, EventType, type IEvent, type MatrixEvent, type Thread } from 'matrix-js-sdk';
-import { getFinishingEdit } from './threadFinishingEdit';
-import { getRootThreadBundle, readPlaintextThreadBundleEvent } from './threadBundleEvent';
-import { isVisibleThreadReplyEvent } from './threadReplyVisibility';
-import { isRecord } from '../lib/isRecord';
+import {
+  EventStatus,
+  EventType,
+  RelationType,
+  type IEvent,
+  type MatrixEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { isEventId } from '../lib/matrixIds';
+import { isRecord } from '../lib/isRecord';
 import { isFinishingEdit, isNonCountingWireActivity } from './client/syncedEdits';
 import { getRetainedThreadSummaryReply } from './client/unopenedThreadEdits';
 import { getSameSenderBundledEdit } from './editEvent';
 import { isKnownRedactedEventId } from './eventRevision';
 import { isFoldedSecretRequestEvent } from './protocol/secretRequestPreview';
 import { isSilentScheduledEvent, isSilentScheduledRawEvent } from './protocol/silentScheduleRun';
+import { isThreadLinkMarker } from './protocol/threadLinks';
 import { isThreadSummaryEvent, isUndecrypted } from './protocol/threadSummary';
+import { getRootThreadBundle, readPlaintextThreadBundleEvent } from './threadBundleEvent';
+import { getFinishingEdit } from './threadFinishingEdit';
+import { isVisibleThreadReplyEvent } from './threadReplyVisibility';
 
-export const isThreadTailReply = (event: MatrixEvent, { room }: Thread) =>
-  isVisibleThreadReplyEvent(event, room) &&
-  !isThreadSummaryEvent(event) &&
-  !isFoldedSecretRequestEvent(event, room.myUserId, room);
+type ActivityOrder = (id: string, ts: number, parent?: string) => boolean | undefined;
 
-/** A listed tail can outpace the SDK's held timeline. Evidence vetoes clearing, never picks a target. */
-export const hasUnheldThreadActivityAfter = (
+/** Unknown order at a tie can preserve server counts, but is not a local unread event. */
+export const threadActivityOrder =
+  (
+    thread: Thread,
+    boundary: number,
+    receipts?: ReadonlyMap<string | undefined, number>
+  ): ActivityOrder =>
+  (id, ts, parent) => {
+    if (receipts?.has(id)) return false;
+    if (ts !== boundary) return ts > boundary;
+    if (!receipts) return false;
+    let resolved: boolean | undefined;
+    for (const [readId, time] of receipts) {
+      if (!readId || time !== boundary) continue;
+      if (parent === readId) {
+        resolved = true;
+        continue;
+      }
+      const order = thread.timelineSet?.compareEventOrdering(id, readId);
+      if (order != null) {
+        if (order <= 0) return false;
+        resolved = true;
+      }
+    }
+    return resolved;
+  };
+
+/** Activity may veto clearing but never supplies a receipt target or readable content. */
+export const hasThreadActivity = (
   thread: Thread,
-  ts: number,
-  held: readonly MatrixEvent[],
-  target?: MatrixEvent,
-  readPositions?: ReadonlyMap<string | undefined, number>
+  needsCoverage: ActivityOrder,
+  shown: readonly MatrixEvent[] = []
 ): boolean => {
-  const { room, serverThreadSummary: listing } = thread;
-  const covers = (id: string | undefined) =>
-    id === target?.getId() || readPositions?.has(id) || held.some((event) => event.getId() === id);
-  const follows = (event: MatrixEvent | undefined) =>
-    event &&
-    isEventId(event.getId()) &&
-    (!event.status || event.status === EventStatus.SENT) &&
-    !isSilentScheduledEvent(event, room) &&
-    !covers(event.getId()) &&
-    (event.getTs() > ts || (!!target && event.getTs() === ts));
-  const replyFollows = (reply: MatrixEvent | null | undefined) =>
-    reply &&
-    !isUndecrypted(reply) &&
-    isThreadTailReply(reply, thread) &&
-    ((reply.getId() !== target?.relationEventId && follows(reply)) ||
-      follows(getFinishingEdit(reply, thread)));
+  const { room, replyToEvent: summary, serverThreadSummary: listing } = thread;
   const retained = getRetainedThreadSummaryReply(thread);
-  if (replyFollows(thread.replyToEvent) || replyFollows(retained)) return true;
-
-  // Only the standard slot on the actual listing can vouch for an opaque reply or edit.
-  const latest = listing?.latest_event;
-  const isOpaqueRelation = (event: Partial<IEvent>, relation: string, id: string) => {
-    const {
-      event_id,
-      sender,
-      origin_server_ts: time,
-      room_id,
-      state_key,
-      unsigned,
-      content,
-    } = event;
-    const link: unknown = content?.['m.relates_to'];
+  const root = getRootThreadBundle(thread.rootEvent ?? room.findEventById?.(thread.id));
+  const follows = (raw: Partial<IEvent>, parent?: string) =>
+    isEventId(raw.event_id) &&
+    typeof raw.origin_server_ts === 'number' &&
+    Number.isFinite(raw.origin_server_ts) &&
+    !isNonCountingWireActivity(raw.content ?? {}) &&
+    needsCoverage(raw.event_id, raw.origin_server_ts, parent) !== false;
+  const visibleReply = (reply: MatrixEvent) =>
+    isVisibleThreadReplyEvent(reply, room) &&
+    !isThreadSummaryEvent(reply) &&
+    !isFoldedSecretRequestEvent(reply, room.myUserId, room);
+  const confirmed = (event: MatrixEvent) =>
+    (!event.status || event.status === EventStatus.SENT) &&
+    !event.isRedacted() &&
+    !isThreadLinkMarker(event) &&
+    !isSilentScheduledEvent(event, room);
+  const placedActivity = (event: MatrixEvent) => {
+    if (!confirmed(event)) return false;
+    if (visibleReply(event)) {
+      if (follows(event.event)) return true;
+      const finish = getFinishingEdit(event, thread);
+      return !!finish && confirmed(finish) && follows(finish.event, event.getId());
+    }
     return (
-      event.type === EventType.RoomMessageEncrypted &&
-      isEventId(event_id) &&
-      event_id !== id &&
-      typeof sender === 'string' &&
-      !!sender &&
-      typeof time === 'number' &&
-      Number.isFinite(time) &&
-      (room_id === undefined || room_id === room.roomId) &&
-      state_key === undefined &&
-      !unsigned?.redacted_because &&
-      !isKnownRedactedEventId(room, event_id) &&
-      isRecord(link) &&
-      link.rel_type === relation &&
-      link.event_id === id &&
-      !isSilentScheduledRawEvent(event, room)
+      event.threadRootId === thread.id &&
+      event.isRelation(RelationType.Replace) &&
+      event.relationEventId !== thread.id &&
+      isFinishingEdit(event) &&
+      follows(event.event, event.relationEventId)
     );
   };
-  const sameOpaqueRelation = (
-    copy: MatrixEvent,
+  if (shown.some(placedActivity) || thread.events?.some(placedActivity)) return true;
+
+  const isOpaque = (
     raw: Partial<IEvent>,
     relation: string,
-    id: string
-  ) =>
+    parent: string
+  ): raw is Partial<IEvent> & { event_id: string; origin_server_ts: number } => {
+    const link: unknown = raw.content?.['m.relates_to'];
+    return (
+      raw.type === EventType.RoomMessageEncrypted &&
+      isEventId(raw.event_id) &&
+      raw.event_id !== parent &&
+      typeof raw.origin_server_ts === 'number' &&
+      Number.isFinite(raw.origin_server_ts) &&
+      typeof raw.sender === 'string' &&
+      !!raw.sender &&
+      (raw.room_id === undefined || raw.room_id === room.roomId) &&
+      raw.state_key === undefined &&
+      !raw.unsigned?.redacted_because &&
+      !isKnownRedactedEventId(room, raw.event_id) &&
+      isRecord(link) &&
+      link.rel_type === relation &&
+      link.event_id === parent &&
+      !isSilentScheduledRawEvent(raw, room)
+    );
+  };
+  const agrees = (copy: MatrixEvent, raw: Partial<IEvent>, relation: string, parent: string) =>
+    copy.getId() === raw.event_id &&
     copy.getSender() === raw.sender &&
     copy.getTs() === raw.origin_server_ts &&
-    isOpaqueRelation(copy.event, relation, id);
-  // A distinct listed event at the same timestamp has no proven order relative to the read.
-  const opaqueFollows = (event: Partial<IEvent>) =>
-    (event.origin_server_ts ?? -Infinity) >= ts &&
-    !covers(event.event_id) &&
-    !isNonCountingWireActivity(event.content ?? {});
-  if (latest && isOpaqueRelation(latest, 'm.thread', thread.id)) {
-    const id = latest.event_id;
-    const copies = [
-      thread.findEventById?.(id),
-      room.findEventById?.(id),
-      thread.replyToEvent,
-      retained,
-    ];
-    const contradicts = (copy: MatrixEvent | null | undefined) =>
-      copy?.getId() === id &&
-      (!sameOpaqueRelation(copy, latest, 'm.thread', thread.id) ||
-        (!isUndecrypted(copy) && !isThreadTailReply(copy, thread)));
-    if (!copies.some(contradicts)) {
-      if (id !== target?.relationEventId && opaqueFollows(latest)) return true;
-      const edit = getSameSenderBundledEdit(latest);
-      // Markerless ciphertext can be either a finish or a correction. Keep the fallback until
-      // the edit is held or can be classified; an opaque edit is never a readable finish.
-      const copy =
-        edit?.event_id &&
-        (thread.findEventById?.(edit.event_id) ?? room.findEventById?.(edit.event_id));
-      if (
-        edit &&
-        isOpaqueRelation(edit, 'm.replace', id) &&
-        opaqueFollows(edit) &&
-        (!copy ||
-          (sameOpaqueRelation(copy, edit, 'm.replace', id) &&
-            !isNonCountingWireActivity(copy.getWireContent()) &&
-            (isUndecrypted(copy) || isFinishingEdit(copy)))) &&
-        !held.some(
-          (event) => event.getId() === id && event.replacingEvent()?.getId() === edit.event_id
-        )
+    isOpaque(copy.event, relation, parent);
+  const opaqueTail = (raw: Partial<IEvent> | undefined) => {
+    if (!raw || !isOpaque(raw, 'm.thread', thread.id)) return false;
+    const id = raw.event_id;
+    const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
+    if (
+      copies.some(
+        (copy) =>
+          copy?.getId() === id &&
+          (!agrees(copy, raw, 'm.thread', thread.id) ||
+            (!isUndecrypted(copy) && !visibleReply(copy)))
       )
-        return true;
-    }
-  }
-  const root = getRootThreadBundle(thread.rootEvent ?? room.findEventById?.(thread.id));
-  return [listing, root].some((bundle) =>
-    (['latest_event', 'io.mindroom.latest_reply'] as const).some((key) =>
-      replyFollows(readPlaintextThreadBundleEvent(room, thread.id, bundle, key))
+    )
+      return false;
+    if (follows(raw)) return true;
+    const edit = getSameSenderBundledEdit(raw);
+    if (!edit || !isOpaque(edit, 'm.replace', id) || !follows(edit, id)) return false;
+    const copy =
+      thread.findEventById?.(edit.event_id) ??
+      room.findEventById?.(edit.event_id) ??
+      copies
+        .map((reply) => reply?.replacingEvent())
+        .find((replacement) => replacement?.getId() === edit.event_id);
+    // Until an opaque edit can be classified, it could be either a finish or a correction.
+    return (
+      !copy ||
+      (agrees(copy, edit, 'm.replace', id) &&
+        !isNonCountingWireActivity(copy.getWireContent()) &&
+        (isUndecrypted(copy) || isFinishingEdit(copy)))
+    );
+  };
+  // Only a standard listing or the root's standard entry already accepted by the SDK can
+  // vouch for an opaque tail. A raw merged unsigned entry or extension alone cannot do so.
+  const rootLatest = isRecord(root) && isRecord(root.latest_event) ? root.latest_event : undefined;
+  if (
+    opaqueTail(listing?.latest_event) ||
+    (summary &&
+      rootLatest &&
+      agrees(summary, rootLatest, 'm.thread', thread.id) &&
+      opaqueTail(rootLatest))
+  )
+    return true;
+  return (
+    (!!summary && !isUndecrypted(summary) && placedActivity(summary)) ||
+    (!!retained && !isUndecrypted(retained) && placedActivity(retained)) ||
+    [listing, root].some((bundle) =>
+      (['latest_event', 'io.mindroom.latest_reply'] as const).some((key) => {
+        const reply = readPlaintextThreadBundleEvent(room, thread.id, bundle, key);
+        return !!reply && placedActivity(reply);
+      })
     )
   );
 };

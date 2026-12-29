@@ -31,7 +31,7 @@ import { getThreadRootReadAction } from '../matrix/room';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
-import { hasUnheldThreadActivityAfter, isThreadTailReply } from '../matrix/threadTailCoverage';
+import { hasThreadActivity, threadActivityOrder } from '../matrix/threadTailCoverage';
 
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
@@ -358,24 +358,28 @@ const receiptReachesKnownTail = (
   loadedTail?: readonly MatrixEvent[],
   classic = false
 ): boolean => {
+  if (!loadedTail) return false;
+  if (classic) {
+    const ts = target.getTs();
+    const after = threadActivityOrder(thread, ts, new Map([[target.getId(), ts]]));
+    return !hasThreadActivity(
+      thread,
+      (id, time, parent) => id !== target.relationEventId && after(id, time, parent),
+      loadedTail
+    );
+  }
   const { room } = thread;
-  const isReply = (event: MatrixEvent) =>
-    isConfirmed(event) &&
-    (classic ? isThreadTailReply(event, thread) : isVisibleThreadReplyEvent(event, room));
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
   const followsTarget = (event: MatrixEvent) =>
-    isReply(event)
+    isConfirmedReply(event, room)
       ? (event.getId() !== target.relationEventId && isLater(event)) ||
         isLater(finishingEditOf(event, thread))
       : isConfirmedFinishingEdit(event) && isLater(event);
   return (
-    loadedTail !== undefined &&
     !loadedTail.some(followsTarget) &&
     !thread.events?.some(followsTarget) &&
-    (classic
-      ? !hasUnheldThreadActivityAfter(thread, target.getTs(), loadedTail, target)
-      : !(thread.replyToEvent && followsTarget(thread.replyToEvent)))
+    !(thread.replyToEvent && followsTarget(thread.replyToEvent))
   );
 };
 

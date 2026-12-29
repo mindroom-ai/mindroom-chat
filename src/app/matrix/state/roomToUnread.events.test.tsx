@@ -634,6 +634,8 @@ describe('useBindRoomToUnreadAtom', () => {
     ['full', '$shown-finish', 3],
     ['SDK timeline', '$shown-finish', 5],
     ['SDK summary', '$shown-finish', 5],
+    ['SDK summary with an opaque reply', '$shown-finish', 5],
+    ['SDK timeline with an opaque pending reply', '$shown-finish', 3],
     ['listing ahead of repair', '$shown-finish', 5],
     ['listing with an opaque reply', '$shown-finish', 5],
     ['listing with an opaque older reply', '$shown-finish', 3],
@@ -689,6 +691,7 @@ describe('useBindRoomToUnreadAtom', () => {
           event_id: coverage.includes('wrong-root') ? '$wrong-root' : THREAD_ID,
         },
         ciphertext: 'opaque',
+        ...(coverage.includes('pending') && { 'io.mindroom.stream_status': 'pending' }),
       },
     };
     const rawTitle = reply('$title', coverage.endsWith('quiet title') ? 300 : 225);
@@ -710,7 +713,7 @@ describe('useBindRoomToUnreadAtom', () => {
     const summary =
       withBundle || coverage === 'shown quiet title'
         ? title
-        : coverage === 'SDK summary'
+        : coverage.startsWith('SDK summary')
           ? later
           : detached;
     const root = message(THREAD_ID, room.roomId);
@@ -718,7 +721,7 @@ describe('useBindRoomToUnreadAtom', () => {
       'm.relations': {
         'm.thread': {
           count: 2,
-          latest_event: summary.event,
+          latest_event: coverage.startsWith('SDK summary with') ? opaqueReply : summary.event,
           ...(withBundle && { 'io.mindroom.latest_reply': detached.event }),
         },
       },
@@ -727,6 +730,11 @@ describe('useBindRoomToUnreadAtom', () => {
     if (coverage !== 'missing thread') {
       const thread = room.createThread(THREAD_ID, root, [], false);
       await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(summary.getId()));
+      if (coverage.startsWith('SDK summary with')) {
+        expect(thread.serverThreadSummary).toBeUndefined();
+        expect(thread.replyToEvent?.isEncrypted()).toBe(true);
+        expect(thread.findEventById('$later')).toBeUndefined();
+      }
       const opaque = coverage.includes('opaque');
       // Isolate Chat's optimistic subtraction from the SDK's encrypted highlight recount.
       if (coverage.startsWith('merged unsigned')) {
@@ -809,6 +817,8 @@ describe('useBindRoomToUnreadAtom', () => {
         );
       }
       if (coverage === 'SDK timeline') thread.addEvents([later], false);
+      if (coverage.startsWith('SDK timeline with'))
+        thread.addEvents([new MatrixEvent(opaqueReply)], false);
       if (coverage === 'shown quiet title') rows.push(title);
       if (coverage === 'earlier shown reply finishes later') {
         earlier.makeReplaced(finishOf(earlier, '$later-finish', 400));
