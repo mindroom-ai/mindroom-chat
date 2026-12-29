@@ -6,6 +6,7 @@ import { createStore, Provider } from 'jotai';
 import { createClient, MatrixError } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
+import { specVersions, type SpecVersions as ServerVersions } from '../matrix/cs-api';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import type { StoredSession } from '../matrix/session/sessions';
 import {
@@ -87,8 +88,9 @@ vi.mock('../matrix/ServerConfigsLoader', () => ({
   ServerConfigsLoader: ({ children }: { children: (configs: object) => React.ReactNode }) =>
     children({}),
 }));
-vi.mock('./SpecVersions', () => ({
-  SpecVersions: ({ children }: { children: React.ReactNode }) => children,
+vi.mock('../matrix/cs-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/cs-api')>()),
+  specVersions: vi.fn(),
 }));
 vi.mock('./SyncStatus', () => ({ SyncStatus: () => null }));
 vi.mock('../event-store/engine', () => ({
@@ -99,7 +101,10 @@ vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: vi.fn(),
   useStoredSessions: vi.fn(),
 }));
-vi.mock('../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
+vi.mock('../config/useClientConfig', () => ({
+  useClientConfig: () => ({}),
+  useOptionalClientConfig: () => ({}),
+}));
 vi.mock('../config/appUpdate', () => ({ reloadForNewVersion: vi.fn() }));
 vi.mock('../../boot/inviteFragment', () => ({ leavePage: vi.fn() }));
 
@@ -125,6 +130,7 @@ describe('ClientRoot when an account cannot start', () => {
   let renderer: ReactTestRenderer | undefined;
 
   beforeEach(() => {
+    vi.mocked(specVersions).mockResolvedValue({ versions: ['v1.11'] });
     vi.mocked(useActiveSession).mockReturnValue(SESSION);
     vi.mocked(useStoredSessions).mockReturnValue([SESSION]);
   });
@@ -234,41 +240,53 @@ describe('ClientRoot when an account cannot start', () => {
     expect(startClient).toHaveBeenCalledOnce();
   });
 
-  it('keeps recovery locked when the splash fails during deferred cache cleanup', async () => {
-    const mx = createClient({ baseUrl: SESSION.baseUrl });
-    const startup = deferred<void>();
-    const cleanup = deferred<void>();
-    vi.mocked(initClient).mockResolvedValueOnce(mx);
-    vi.mocked(startClient).mockReturnValueOnce(startup.promise);
-    vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
-    await mount();
+  it.each(['splash', 'connection error'])(
+    'keeps recovery locked when %s is replaced during cache cleanup',
+    async (screen) => {
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const startup = deferred<void>();
+      const cleanup = deferred<void>();
+      vi.mocked(initClient).mockResolvedValueOnce(mx);
+      vi.mocked(startClient).mockReturnValueOnce(startup.promise);
+      vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(cleanup.promise);
+      const probe = deferred<ServerVersions>();
+      if (screen === 'connection error') vi.mocked(specVersions).mockReturnValueOnce(probe.promise);
+      await mount();
 
-    const menu = renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
-    await act(async () =>
-      menu.props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
-    );
-    const clearCache = renderer!.root
-      .findAllByType('div')
-      .find((item) => item.props.onClick && textOf(item) === 'Clear Cache and Reload');
-    if (!clearCache) throw new Error('Clear Cache and Reload was not shown');
-    await act(async () => clearCache.props.onClick());
-    expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(mx);
+      if (screen === 'connection error') {
+        await act(async () => probe.reject(new Error('Offline')));
+        await clickButton('Clear Cache and Reload');
+        await clickButton('Clearing...');
+        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith();
+      } else {
+        const menu = renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
+        await act(async () =>
+          menu.props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
+        );
+        const clearCache = renderer!.root
+          .findAllByType('div')
+          .find((item) => item.props.onClick && textOf(item) === 'Clear Cache and Reload');
+        if (!clearCache) throw new Error('Clear Cache and Reload was not shown');
+        await act(async () => clearCache.props.onClick());
+        expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(mx);
+      }
 
-    await act(async () =>
-      startup.reject(new TypeError('Failed to fetch dynamically imported module'))
-    );
-    const controls = renderer!.root.findAllByType('button');
-    expect(controls.map(textOf)).toContain('Reload page');
-    expect(actionsDisabled()).toEqual([true, true, true]);
-    await act(async () => {
-      controls[0]?.props.onClick();
-      controls[2]?.props.onClick();
-    });
-    expect(reloadForNewVersion).not.toHaveBeenCalled();
-    expect(removeSessionAndReload).not.toHaveBeenCalled();
-    await act(async () => cleanup.reject(new Error('Cleanup failed')));
-    expect(actionsDisabled()).toEqual([false, false, false]);
-  });
+      await act(async () =>
+        startup.reject(new TypeError('Failed to fetch dynamically imported module'))
+      );
+      const controls = renderer!.root.findAllByType('button');
+      expect(controls.map(textOf)).toContain('Reload page');
+      expect(actionsDisabled()).toEqual([true, true, true]);
+      await act(async () => {
+        controls[0]?.props.onClick();
+        controls[2]?.props.onClick();
+      });
+      expect(reloadForNewVersion).not.toHaveBeenCalled();
+      expect(removeSessionAndReload).not.toHaveBeenCalled();
+      await act(async () => cleanup.reject(new Error('Cleanup failed')));
+      expect(actionsDisabled()).toEqual([false, false, false]);
+    }
+  );
 
   it('retries an ordinary failure in-page both on return to the tab and on Retry', async () => {
     const showPage = hidePage();

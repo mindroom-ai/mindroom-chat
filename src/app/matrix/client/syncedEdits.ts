@@ -232,8 +232,8 @@ export const getFinishingEdit = (
   }, undefined);
 };
 
-/** A separately synced opaque finish can affect counts, not readable rows or receipt targets. */
-export const getOpaqueSyncedFinish = (room: Room, reply: MatrixEvent): MatrixEvent | undefined => {
+/** A separately synced wire finish can affect counts before or after it decrypts. */
+export const getSyncedWireFinish = (room: Room, reply: MatrixEvent): MatrixEvent | undefined => {
   const id = reply.getId();
   if (!id || room.client !== client) return undefined;
   const valid = (edit: MatrixEvent) =>
@@ -245,7 +245,6 @@ export const getOpaqueSyncedFinish = (room: Room, reply: MatrixEvent): MatrixEve
   const finish = finishingEdits.get(id);
   if (
     !finish?.isEncrypted() ||
-    isReadable(finish) ||
     !valid(finish) ||
     readOwnReplyPhase(finish.getWireContent()) !== 'ended'
   )

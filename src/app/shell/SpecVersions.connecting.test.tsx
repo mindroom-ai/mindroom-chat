@@ -40,7 +40,14 @@ describe('SpecVersions while connecting', () => {
   it('shows one spinner over the connecting line, then the way back to sign in', () => {
     let renderer: ReactTestRenderer | undefined;
     act(() => {
-      renderer = create(<SpecVersions baseUrl="https://matrix.example.org">app</SpecVersions>);
+      renderer = create(
+        <SpecVersions
+          baseUrl="https://matrix.example.org"
+          cacheRecovery={{ busy: false, clearing: false, clearCache: vi.fn() }}
+        >
+          app
+        </SpecVersions>
+      );
     });
     if (!renderer) throw new Error('not rendered');
 

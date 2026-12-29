@@ -7,6 +7,7 @@ import {
   ClientEvent,
   createClient,
   MatrixEvent,
+  MatrixEventEvent,
   type MatrixClient,
   NotificationCountType,
   ReceiptType,
@@ -637,6 +638,11 @@ describe('useBindRoomToUnreadAtom', () => {
     ['SDK summary', '$shown-finish', 5],
     ['SDK summary with an opaque reply', '$shown-finish', 5],
     ['SDK summary with an opaque pending parent finish', '$shown-finish', 5],
+    [
+      'SDK summary with a decrypted finish before its opaque pending parent finish',
+      '$shown-finish',
+      5,
+    ],
     ['SDK timeline with an opaque pending reply', '$shown-finish', 3],
     ['listing ahead of repair', '$shown-finish', 5],
     ['listing with an opaque reply', '$shown-finish', 5],
@@ -652,6 +658,8 @@ describe('useBindRoomToUnreadAtom', () => {
     ['later bundled finish', '$shown-finish', 5],
     ['earlier bundled finish', '$shown-finish', 3],
     ['later quiet title', '$shown-finish', 3],
+    ['retained opaque reply behind title', '$shown-finish', 5],
+    ['redacted retained opaque reply behind title', '$shown-finish', 3],
     ['shown quiet title', '$title', 3],
     ['retained finish behind approval', '$approval', 5],
     ['opaque retained finish behind approval', '$approval', 5],
@@ -685,21 +693,24 @@ describe('useBindRoomToUnreadAtom', () => {
       threadReply(id, room.roomId, '@writer:example.org', ts);
     const shown = reply('$shown', 200);
     if (coverage !== 'missing thread') shown.makeReplaced(finishOf(shown, '$shown-finish', 250));
-    const plainDetached = reply('$other', 210);
+    const behindTitle = coverage.endsWith('retained opaque reply behind title');
+    const plainDetached = reply('$other', behindTitle ? 300 : 210);
     const opaqueParent = coverage.includes('opaque parent');
-    const detached = opaqueParent
-      ? new MatrixEvent({
-          ...plainDetached.event,
-          type: 'm.room.encrypted',
-          content: {
-            'm.relates_to': plainDetached.getWireContent()['m.relates_to'],
-            'io.mindroom.stream_status': 'pending',
-            ciphertext: 'opaque',
-          },
-        })
-      : plainDetached;
+    const detached =
+      opaqueParent || behindTitle
+        ? new MatrixEvent({
+            ...plainDetached.event,
+            type: 'm.room.encrypted',
+            content: {
+              'm.relates_to': plainDetached.getWireContent()['m.relates_to'],
+              ...(opaqueParent && { 'io.mindroom.stream_status': 'pending' }),
+              ciphertext: 'opaque',
+            },
+          })
+        : plainDetached;
     const earlier = reply('$earlier', 180);
-    const later = reply('$later', 300);
+    const laterId = coverage.includes('decrypted finish') ? '$decrypt-later' : '$later';
+    const later = reply(laterId, 300);
     const opaqueReply = {
       ...later.event,
       type: 'm.room.encrypted',
@@ -713,7 +724,10 @@ describe('useBindRoomToUnreadAtom', () => {
         ...(coverage.includes('pending') && { 'io.mindroom.stream_status': 'pending' }),
       },
     };
-    const rawTitle = reply('$title', coverage.endsWith('quiet title') ? 300 : 225);
+    const rawTitle = reply(
+      '$title',
+      behindTitle ? 350 : coverage.endsWith('quiet title') ? 300 : 225
+    );
     const title = new MatrixEvent({
       ...rawTitle.event,
       content: {
@@ -770,9 +784,24 @@ describe('useBindRoomToUnreadAtom', () => {
       if (coverage.startsWith('SDK summary with')) {
         expect(thread.serverThreadSummary).toBeUndefined();
         expect(thread.replyToEvent?.isEncrypted()).toBe(true);
-        expect(thread.findEventById('$later')).toBeUndefined();
+        expect(thread.findEventById(laterId)).toBeUndefined();
         if (coverage.endsWith('parent finish')) {
-          syncOpaqueFinish(later);
+          const finish = syncOpaqueFinish(later);
+          if (coverage.includes('decrypted finish')) {
+            mx.reEmitter.reEmit(finish, [MatrixEventEvent.Decrypted]);
+            await finish.attemptDecryption({
+              decryptEvent: async () => ({
+                clearEvent: {
+                  type: 'm.room.message',
+                  content: finishOf(later, '$retained-finish', 400).getContent(),
+                },
+              }),
+            } as never);
+            expect(finish.getClearContent()).not.toBeNull();
+            expect(getSyncedFinish(later)).toBe(finish);
+            expect(thread.replyToEvent?.getClearContent()).toBeNull();
+            expect(thread.replyToEvent?.replacingEvent()).toBeNull();
+          }
           expect(thread.findEventById('$retained-finish')).toBeUndefined();
         }
       }
@@ -861,6 +890,18 @@ describe('useBindRoomToUnreadAtom', () => {
       if (coverage === 'SDK timeline') thread.addEvents([later], false);
       if (coverage.startsWith('SDK timeline with'))
         thread.addEvents([new MatrixEvent(opaqueReply)], false);
+      if (behindTitle) {
+        await vi.waitFor(() =>
+          expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe('$other')
+        );
+        thread.addEvents([title], false);
+        await vi.waitFor(() => expect(thread.replyToEvent).toBe(title));
+        const retained = getRetainedThreadSummaryReply(thread);
+        expect(retained?.getId()).toBe('$other');
+        expect(retained?.getClearContent()).toBeNull();
+        expect(thread.findEventById('$other')).toBeUndefined();
+        if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$other');
+      }
       if (coverage === 'shown quiet title') rows.push(title);
       if (coverage === 'earlier shown reply finishes later') {
         earlier.makeReplaced(finishOf(earlier, '$later-finish', 400));

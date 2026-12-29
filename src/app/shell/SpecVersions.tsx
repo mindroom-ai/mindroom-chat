@@ -23,7 +23,6 @@ import { useOptionalClientConfig } from '../config/useClientConfig';
 import { getLoginPath, getOriginBaseUrl } from '../routes/pathUtils';
 import { withAddAccountSearchIf } from '../navigation/addAccount';
 import { cancelConnectingSession } from '../account/lifecycle/initMatrix';
-import { clearAllCacheAndReload } from '../account/lifecycle/sessionLifecycle';
 
 const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
 
@@ -32,6 +31,8 @@ type ProbeAttempt = { request: typeof fetch; cachedContentAtStart: boolean };
 type ProbeOutcome =
   | { status: 'ready'; versions: ServerSpecVersions }
   | ({ status: 'failed'; continued: boolean } & ProbeAttempt);
+
+type CacheRecovery = { busy: boolean; clearing: boolean; clearCache: () => void };
 
 type SpecVersionsProps = {
   baseUrl: string;
@@ -42,6 +43,7 @@ type SpecVersionsProps = {
   allowCachedContent?: boolean;
   mx?: MatrixClient;
   onCancellingChange?: (cancelling: boolean) => void;
+  cacheRecovery: CacheRecovery;
   children?: ReactNode;
 };
 
@@ -65,16 +67,18 @@ const useSessionRequest = (accessToken: string | undefined): typeof fetch =>
 function ConnectingSplash({
   onCancel,
   cancelling = false,
+  recoveryBusy = false,
 }: {
   onCancel?: () => void;
   cancelling?: boolean;
+  recoveryBusy?: boolean;
 }) {
   const { t } = useTranslation();
   return (
     <MindRoomSplashScreen message={t('sharedUi.specVersions.connectingToServer')}>
       {onCancel && (
         <KitButton
-          disabled={cancelling}
+          disabled={cancelling || recoveryBusy}
           before={cancelling ? <Spinner size="100" variant="Secondary" /> : undefined}
           onClick={onCancel}
         >
@@ -98,18 +102,13 @@ type ConnectionErrorProps = {
   baseUrl: string;
   onRetry: () => void;
   onContinue: () => void;
+  cacheRecovery: CacheRecovery;
 };
 
 /** The homeserver did not answer `/versions`: retry, go on without it, or start from scratch. */
-function ConnectionError({ baseUrl, onRetry, onContinue }: ConnectionErrorProps) {
+function ConnectionError({ baseUrl, onRetry, onContinue, cacheRecovery }: ConnectionErrorProps) {
   const { t } = useTranslation();
-  const [clearing, setClearing] = useState(false);
-
-  const clearCacheOnce = () => {
-    if (clearing) return;
-    setClearing(true);
-    clearAllCacheAndReload().catch(() => setClearing(false));
-  };
+  const { busy, clearing, clearCache } = cacheRecovery;
   const clearLabel = clearing
     ? t('sharedUi.specVersions.clearing')
     : t('sharedUi.specVersions.clearCacheAndReload');
@@ -133,9 +132,9 @@ function ConnectionError({ baseUrl, onRetry, onContinue }: ConnectionErrorProps)
             <KitButton
               size="lg"
               fullWidth
-              disabled={clearing}
+              disabled={busy}
               before={clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
-              onClick={clearCacheOnce}
+              onClick={clearCache}
             >
               <RecoveryLabel>{clearLabel}</RecoveryLabel>
             </KitButton>
@@ -158,6 +157,7 @@ export function SpecVersions({
   allowCachedContent = false,
   mx,
   onCancellingChange,
+  cacheRecovery,
   children,
 }: SpecVersionsProps) {
   const session = useActiveSession();
@@ -235,7 +235,7 @@ export function SpecVersions({
 
   const handleCancel = session
     ? () => {
-        if (cancellingRef.current) return;
+        if (cancellingRef.current || cacheRecovery.busy) return;
         cancellingRef.current = true;
         setCancelling(true);
         onCancellingChange?.(true);
@@ -259,11 +259,13 @@ export function SpecVersions({
   }
 
   if (!showWithoutProbe) {
-    if (!outcome || retryAfterCredentials) return <ConnectingSplash onCancel={handleCancel} />;
+    if (!outcome || retryAfterCredentials)
+      return <ConnectingSplash onCancel={handleCancel} recoveryBusy={cacheRecovery.busy} />;
     if (outcome.status === 'failed') {
       return (
         <ConnectionError
           baseUrl={baseUrl}
+          cacheRecovery={cacheRecovery}
           onRetry={() => setProbe(undefined)}
           onContinue={() => setProbe({ baseUrl, userId, outcome: { ...outcome, continued: true } })}
         />

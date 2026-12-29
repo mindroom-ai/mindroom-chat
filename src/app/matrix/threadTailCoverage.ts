@@ -9,7 +9,7 @@ import {
 import { isEventId } from '../lib/matrixIds';
 import { isRecord } from '../lib/isRecord';
 import {
-  getOpaqueSyncedFinish,
+  getSyncedWireFinish,
   isFinishingEdit,
   isNonCountingWireActivity,
 } from './client/syncedEdits';
@@ -78,7 +78,7 @@ export const hasThreadActivity = (
     !isThreadLinkMarker(event) &&
     !isSilentScheduledEvent(event, room);
   const syncedFinishCovers = (parent: MatrixEvent) => {
-    const finish = getOpaqueSyncedFinish(room, parent);
+    const finish = getSyncedWireFinish(room, parent);
     const id = finish?.getId();
     return (
       !!finish &&
@@ -135,35 +135,20 @@ export const hasThreadActivity = (
     copy.getSender() === raw.sender &&
     copy.getTs() === raw.origin_server_ts &&
     isOpaque(copy.event, relation, parent);
-  const opaqueReplyCopies = (raw: Partial<IEvent> & { event_id: string }) => {
-    const id = raw.event_id;
-    const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
-    return copies.some(
-      (copy) =>
-        copy?.getId() === id &&
-        (!agrees(copy, raw, 'm.thread', thread.id) || (!isUndecrypted(copy) && !visibleReply(copy)))
-    )
-      ? undefined
-      : copies;
-  };
-  const summaryActivity = (reply: MatrixEvent | null | undefined) => {
-    if (!reply) return false;
-    if (!isUndecrypted(reply)) return placedActivity(reply);
-    // The SDK accepted this parent, but it cannot contribute a readable reply or target.
-    return (
-      reply.getRoomId() === room.roomId &&
-      confirmed(reply) &&
-      isOpaque(reply.event, 'm.thread', thread.id) &&
-      !!opaqueReplyCopies(reply.event) &&
-      syncedFinishCovers(reply)
-    );
-  };
-  const opaqueTail = (raw: Partial<IEvent> | undefined) => {
+  const opaqueTail = (raw: Partial<IEvent> | undefined, sdkReply?: MatrixEvent) => {
     if (!raw || !isOpaque(raw, 'm.thread', thread.id)) return false;
     const id = raw.event_id;
-    const copies = opaqueReplyCopies(raw);
-    if (!copies) return false;
-    if (follows(raw)) return true;
+    const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
+    if (
+      copies.some(
+        (copy) =>
+          copy?.getId() === id &&
+          (!agrees(copy, raw, 'm.thread', thread.id) ||
+            (!isUndecrypted(copy) && !visibleReply(copy)))
+      )
+    )
+      return false;
+    if (follows(raw) || (sdkReply && syncedFinishCovers(sdkReply))) return true;
     const edit = getSameSenderBundledEdit(raw);
     if (!edit || !isOpaque(edit, 'm.replace', id) || !follows(edit, id)) return false;
     const copy =
@@ -180,8 +165,13 @@ export const hasThreadActivity = (
         (isUndecrypted(copy) || isFinishingEdit(copy)))
     );
   };
-  // Only a standard listing or the root's standard entry already accepted by the SDK can
-  // vouch for an opaque tail. A raw merged unsigned entry or extension alone cannot do so.
+  const summaryActivity = (reply: MatrixEvent | null | undefined) =>
+    !!reply &&
+    (isUndecrypted(reply)
+      ? reply.getRoomId() === room.roomId && confirmed(reply) && opaqueTail(reply.event, reply)
+      : placedActivity(reply));
+  // Only a standard listing or an SDK-accepted reply can vouch for an opaque tail. A raw
+  // merged unsigned entry or extension alone cannot do so.
   const rootLatest = isRecord(root) && isRecord(root.latest_event) ? root.latest_event : undefined;
   if (
     opaqueTail(listing?.latest_event) ||

@@ -2,10 +2,9 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { clearAllCacheAndReload } from '../account/lifecycle/sessionLifecycle';
 import { cancelConnectingSession } from '../account/lifecycle/initMatrix';
 import { ClientConfigProvider } from '../config/useClientConfig';
-import { SpecVersions } from './SpecVersions';
+import { SpecVersions as SpecVersionsView } from './SpecVersions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { putSession } from '../matrix/session/sessions';
 import { specVersions } from '../matrix/cs-api';
@@ -37,10 +36,6 @@ vi.mock('../matrix/cs-api', () => ({
   specVersions: vi.fn(),
 }));
 
-vi.mock('../account/lifecycle/sessionLifecycle', () => ({
-  clearAllCacheAndReload: vi.fn(() => Promise.resolve()),
-}));
-
 vi.mock('../account/lifecycle/initMatrix', () => ({
   cancelConnectingSession: vi.fn(() => Promise.resolve()),
 }));
@@ -48,6 +43,16 @@ vi.mock('../account/lifecycle/initMatrix', () => ({
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: vi.fn(),
 }));
+
+type ViewProps = React.ComponentProps<typeof SpecVersionsView>;
+const idleRecovery = { busy: false, clearing: false, clearCache: vi.fn() };
+const SpecVersions = (
+  props: Omit<ViewProps, 'cacheRecovery'> & Partial<Pick<ViewProps, 'cacheRecovery'>>
+) =>
+  React.createElement(SpecVersionsView, {
+    ...props,
+    cacheRecovery: props.cacheRecovery ?? idleRecovery,
+  });
 
 describe('SpecVersions', () => {
   const originalWindow = globalThis.window;
@@ -937,94 +942,35 @@ describe('SpecVersions', () => {
     expect(renderer.root.findByProps({ 'data-mindroom-splash': true })).toBeDefined();
   });
 
-  it('shows clear-cache recovery on connection error', async () => {
+  it('routes connection cleanup to the session and shows its progress', async () => {
     vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
     vi.mocked(useActiveSession).mockReturnValue(undefined);
-
+    const clearCache = vi.fn();
+    const view = (busy: boolean, clearing: boolean) =>
+      React.createElement(SpecVersions, {
+        baseUrl: 'https://example.com',
+        cacheRecovery: { busy, clearing, clearCache },
+      });
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(
-        React.createElement(
-          SpecVersions,
-          {
-            baseUrl: 'https://example.com',
-          },
-          React.createElement('div', null, 'child')
-        )
-      );
+      renderer = create(view(false, false));
     });
-
-    const clearCacheButton = renderer.root
-      .findAllByType('button')
-      .find((node) =>
-        node
-          .findAllByType('span')
-          .some((textNode) => textNode.children.join('') === 'Clear Cache and Reload')
-      );
-
-    expect(clearCacheButton).toBeDefined();
-
-    await act(async () => {
-      clearCacheButton?.props.onClick();
-    });
-
-    expect(vi.mocked(clearAllCacheAndReload)).toHaveBeenCalledTimes(1);
-  });
-
-  it('disables the clear-cache action and shows progress while clearing', async () => {
-    vi.mocked(specVersions).mockRejectedValue(new Error('offline'));
-    vi.mocked(useActiveSession).mockReturnValue(undefined);
-
-    let resolveClear: (() => void) | undefined;
-    vi.mocked(clearAllCacheAndReload).mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveClear = resolve;
-        })
-    );
-
-    let renderer!: ReturnType<typeof create>;
-    await act(async () => {
-      renderer = create(
-        React.createElement(
-          SpecVersions,
-          {
-            baseUrl: 'https://example.com',
-          },
-          React.createElement('div', null, 'child')
-        )
-      );
-    });
-
-    const getButtonByLabel = (label: string) =>
+    const button = (label: string) =>
       renderer.root
         .findAllByType('button')
         .find((node) =>
-          node.findAllByType('span').some((textNode) => textNode.children.join('') === label)
+          node.findAllByType('span').some((span) => span.children.join('') === label)
         );
-
-    const initialButton = getButtonByLabel('Clear Cache and Reload');
-
-    expect(initialButton?.props.disabled).toBeFalsy();
-
+    const clear = button('Clear Cache and Reload');
+    expect(clear?.props.disabled).toBe(false);
     act(() => {
-      initialButton?.props.onClick();
+      clear?.props.onClick();
     });
+    expect(clearCache).toHaveBeenCalledOnce();
 
-    const clearingButton = getButtonByLabel('Clearing...');
-
-    expect(vi.mocked(clearAllCacheAndReload)).toHaveBeenCalledTimes(1);
-    expect(clearingButton).toBeDefined();
-    expect(clearingButton?.props.disabled).toBe(true);
-
-    act(() => {
-      clearingButton?.props.onClick();
-    });
-
-    expect(vi.mocked(clearAllCacheAndReload)).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      resolveClear?.();
-    });
+    act(() => renderer.update(view(true, true)));
+    expect(button('Clearing...')?.props.disabled).toBe(true);
+    expect(button('Retry')?.props.disabled).toBeFalsy();
+    expect(button('Continue')?.props.disabled).toBeFalsy();
   });
 });

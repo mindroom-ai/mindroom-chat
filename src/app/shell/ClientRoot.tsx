@@ -156,6 +156,7 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
       }),
     logout: mx && (() => run('logout', () => logoutClient(mx))),
     clearCache: () => run('clear-cache', () => clearAllCacheAndReload(mx)),
+    clearConnectionCache: () => run('clear-cache', clearAllCacheAndReload),
     removeAccount: () => run('remove-account', () => removeSessionAndReload(session, mx)),
     signInAgain: (loginHref: string) =>
       run('sign-in-again', () => logoutSessionWithoutStores(session, loginHref)),
@@ -673,6 +674,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
         allowCachedContent={sync.restoredRooms}
         mx={mx}
         onCancellingChange={setCancelling}
+        cacheRecovery={{
+          busy: recovery.busy,
+          clearing: recovery.clearing,
+          clearCache: recovery.clearConnectionCache,
+        }}
       >
         {mx && shellEngine && shellReady ? (
           // The signed-in pages load as their own chunk (Router.tsx); the splash stays until then.
