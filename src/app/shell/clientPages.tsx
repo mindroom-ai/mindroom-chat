@@ -67,7 +67,7 @@ export { InvitePage } from '../invites/InvitePage';
 
 export function AllThreadsPage() {
   return (
-    <SecondThreadOverviewHost scope={ALL_THREADS_SCOPE}>
+    <SecondThreadOverviewHost>
       <AllThreadsView scope={ALL_THREADS_SCOPE} />
     </SecondThreadOverviewHost>
   );
@@ -139,7 +139,8 @@ export function SectionPage({
   const { collapsed } = useDesktopPageNav();
   const location = useLocation();
   const returning = useDestinationReturnActive();
-  const listIndex = indexPath === HOME_PATH || indexPath === DIRECT_PATH || indexPath === ACTIVITY_PATH;
+  const listIndex =
+    indexPath === HOME_PATH || indexPath === DIRECT_PATH || indexPath === ACTIVITY_PATH;
   const inline =
     matchesIndexPath(location.pathname, indexPath) &&
     (phone || (listIndex && collapsed)) &&

@@ -227,13 +227,18 @@ test('returns keyboard focus to Add Reaction after confirming a reaction', async
   await expect(opener).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(search).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('button', { name: 'Add custom emoji', exact: true })).toBeFocused();
-  const fileChooser = page.waitForEvent('filechooser');
-  await page.keyboard.press('Enter');
-  await (
-    await fileChooser
-  ).setFiles({ name: 'party parrot.png', mimeType: 'image/png', buffer: EMOJI_PNG });
+  async function openFileChooser() {
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByRole('button', { name: 'Add custom emoji', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
+  // Chromium enables interception asynchronously, so listen before moving focus.
+  const [fileChooser] = await Promise.all([page.waitForEvent('filechooser'), openFileChooser()]);
+  await fileChooser.setFiles({
+    name: 'party parrot.png',
+    mimeType: 'image/png',
+    buffer: EMOJI_PNG,
+  });
   const shortcode = page.locator('input[name="shortcodeInput"]');
   await expect(shortcode).toBeFocused();
   await page.keyboard.press('Enter');

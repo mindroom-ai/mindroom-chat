@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Arbeitsbereich-Design",
+        "glassBlur": "Glasunschärfe",
+        "resetGlassBlur": "Zurücksetzen",
         "conversations": "Unterhaltungen",
         "applyThemeToConversations": "Design auf Unterhaltungen anwenden",
         "applyThemeDescription": "Die Farben des Arbeitsbereichs in der ganzen App verwenden, auch in Unterhaltungen.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "Dunkelmodus, Hellmodus, Nachtmodus, Farben, dark mode",
         "zoom": "Textgröße, Schriftgröße, Skalierung, größer, kleiner",
+        "glassBlur": "Weichzeichnung, Milchglas, Transparenz, Hintergrund, Menüs",
         "layout": "Blasen, kompakt, modern, Dichte",
         "language": "Übersetzung, Gebietsschema",
         "time": "Uhr, AM, PM, Datum, Uhrzeit",

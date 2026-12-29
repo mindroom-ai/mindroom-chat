@@ -41,10 +41,10 @@ export const workflowRunWidthStorageKey = (userId: string): string =>
 export const attachmentsWidthStorageKey = (userId: string): string =>
   `mindroom.attachments.width:${userId}`;
 
-/** The second thread shown beside the open one, by room (`{ [roomId]: threadId }`), and its width. */
+/** The account’s second thread (`{ roomId, rootId }`), and its width. */
 export const secondThreadStorageKey = (userId: string): string => `mindroom.secondThread:${userId}`;
-/** The kept thread's room and root, by All Threads overview. */
-export const overviewSecondThreadStorageKey = (userId: string): string =>
+/** The old overview map is ignored, but still removed on sign-out. */
+const overviewSecondThreadStorageKey = (userId: string): string =>
   `mindroom.secondThread.overview:${userId}`;
 export const secondThreadWidthStorageKey = (userId: string): string =>
   `mindroom.secondThread.width:${userId}`;

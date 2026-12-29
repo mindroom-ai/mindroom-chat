@@ -1,9 +1,16 @@
+import { useRef } from 'react';
 import { Switch } from '../../ui/kit/Switch';
+import { Slider } from '../../ui/kit/Slider';
+import { KitButton } from '../../ui/kit/Button';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useSetting } from '../../preferences/useSetting';
 import {
+  GLASS_BLUR_MIN,
+  GLASS_BLUR_DEFAULT,
+  GLASS_BLUR_MAX,
+  GLASS_BLUR_STEP,
   MessageLayout,
   type MessageSpacing,
   PAGE_ZOOM_DEFAULT,
@@ -21,8 +28,15 @@ import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { AdvancedFold } from '../../ui/settings/AdvancedFold';
 import { ChoiceButton, type Choice } from '../../ui/settings/ChoiceButton';
 import { SettingScopeLabel } from '../../ui/settings/SettingScopeLabel';
+import { toSupportedLanguageCode } from '../../i18n/i18nLanguages';
 import type { ConversationAppearance } from '../../lib/conversationAppearance';
-import { AppearanceChoice } from './Appearance.css';
+import {
+  AppearanceChoice,
+  BlurControls,
+  BlurPercentage,
+  BlurReset,
+  BlurTrack,
+} from './Appearance.css';
 
 export const LAYOUT_CHOICES = [
   [MessageLayout.Modern, 'options.messageLayout.modern'],
@@ -218,6 +232,57 @@ function PageZoomTile() {
   );
 }
 
+function GlassBlurTile() {
+  const { t, i18n } = useTranslation();
+  const [glassBlur, setGlassBlur] = useSetting(settingsAtom, 'glassBlur');
+  const slider = useRef<HTMLInputElement>(null);
+  const label = t('featureUi.settings.appearance.glassBlur');
+  const percent = new Intl.NumberFormat(toSupportedLanguageCode(i18n?.language), {
+    style: 'percent',
+  }).format(glassBlur / GLASS_BLUR_DEFAULT);
+  return (
+    <SettingTile
+      focusId="glassBlur"
+      showScope={false}
+      wrapAfter
+      title={label}
+      after={
+        <div className={BlurControls}>
+          <div className={BlurTrack}>
+            <Slider
+              ref={slider}
+              min={GLASS_BLUR_MIN}
+              max={GLASS_BLUR_MAX}
+              step={GLASS_BLUR_STEP}
+              detent={GLASS_BLUR_DEFAULT}
+              value={glassBlur}
+              onValueChange={setGlassBlur}
+              aria-label={label}
+              aria-valuetext={percent}
+            />
+            <bdi className={BlurPercentage} aria-hidden="true">
+              {percent}
+            </bdi>
+          </div>
+          <KitButton
+            className={BlurReset}
+            size="sm"
+            fill="None"
+            disabled={glassBlur === GLASS_BLUR_DEFAULT}
+            aria-description={label}
+            onClick={() => {
+              slider.current?.focus();
+              setGlassBlur(GLASS_BLUR_DEFAULT);
+            }}
+          >
+            {t('featureUi.settings.appearance.resetGlassBlur')}
+          </KitButton>
+        </div>
+      }
+    />
+  );
+}
+
 function MessageLayoutTile() {
   const { t } = useTranslation();
   const [layout, setLayout] = useSetting(settingsAtom, 'messageLayout');
@@ -248,7 +313,7 @@ function MessageSpacingTile() {
   );
 }
 
-/** Theme, zoom and how the timeline lays out messages, all stored on this device. */
+/** Theme, display and how the timeline lays out messages, all stored on this device. */
 export function Appearance({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
 
@@ -262,6 +327,7 @@ export function Appearance({ requestClose }: SettingsPageProps) {
       <ConversationSection />
       <SettingsSection title={t('featureUi.settings.sections.display')}>
         <PageZoomTile />
+        <GlassBlurTile />
         <MessageLayoutTile />
       </SettingsSection>
       <AdvancedFold>

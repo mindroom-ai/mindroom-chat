@@ -7794,11 +7794,226 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
+  it.each(['edited text', 'acting command', 'pressed again'] as const)(
+    'requires a matching Send press for a pending reply (%s)',
+    async (change) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const run = vi.fn(async () => undefined);
+      vi.mocked(useCommands).mockReturnValue({
+        leave: { name: 'leave', source: 'app', description: 'Leave room', run },
+      });
+      const editor = createEditor();
+      const confirmedDraft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey(USER_ID, ROOM_ID, '$root')
+      );
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      stageComposerText('Original reply');
+      await submitComposer();
+      expect(sentBodies()).toEqual([]);
+
+      const replacement = change === 'acting command' ? '/leave' : 'Revised reply';
+      stageComposerText(replacement);
+      if (change === 'pressed again') await submitComposer();
+      root.confirm('$root');
+      await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+
+      expect(run).not.toHaveBeenCalled();
+      if (change !== 'pressed again') {
+        expect(sentBodies()).toEqual([]);
+        expect(store.get(confirmedDraft)).toEqual([
+          { type: 'paragraph', children: [{ text: replacement }] },
+        ]);
+        await submitComposer();
+      }
+      expect(run).toHaveBeenCalledTimes(change === 'acting command' ? 1 : 0);
+      expect(sentBodies()).toEqual(change === 'acting command' ? [] : [replacement]);
+      await act(async () => renderer.unmount());
+    }
+  );
+
+  it('sends an unchanged file when its empty heading is restored as a paragraph', async () => {
+    const { resetEditor, isEmptyEditor } =
+      await vi.importActual<typeof import('../../editor/utils')>('../../editor/utils');
+    editorMocks.resetEditor.mockImplementation(resetEditor);
+    const store = createStore();
+    const localId = `~${ROOM_ID}:txn-root`;
+    const root = pendingRoot(localId);
+    const editor = withInlineElements(createSlateEditor());
+    const { renderer } = await renderRoomInput(store, {
+      editor: editor as never,
+      threadId: localId,
+    });
+    const file = new File(['Agenda'], 'agenda.txt', { type: 'text/plain' });
+    await act(async () => {
+      editor.children = [{ type: 'heading', level: 1, children: [{ text: '' }] }];
+      editorOutputState.emptyEditor = isEmptyEditor(editor);
+      customEditorState.props!.onChange?.();
+      stageUploadItems(store, [createUploadItem(file)], [file]);
+    });
+    expect(editor.children[0]).toHaveProperty('type', 'heading');
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    expect(sentBodies()).toEqual([]);
+
+    root.confirm('$root');
+    await updateRoomInput(renderer, store, { editor: editor as never, threadId: '$root' });
+    expect(editor.children).toEqual([{ type: 'paragraph', children: [{ text: '' }] }]);
+    expect(sentBodies()).toEqual([file.name]);
+    expect(mxState.sendMessage.mock.calls[0]?.[1]).toHaveProperty(
+      ['m.relates_to', 'event_id'],
+      '$root'
+    );
+    await act(async () => renderer.unmount());
+  });
+
+  it.each(['add', 'remove', 'replace', 'reorder', 'spoiler'] as const)(
+    'requires another Send press when an attachment changes under a pending root (%s)',
+    async (change) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const first = createUploadItem(new File(['first'], 'notes.txt'));
+      const second = createUploadItem(new File(['second'], 'outline.txt'));
+      const replacement = createUploadItem(new File(['replacement'], first.file.name));
+      const editor = createEditor();
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
+      stageComposerText('Review these notes');
+      await submitComposer();
+      expect(sentBodies()).toEqual([]);
+
+      const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      await act(async () => {
+        if (change === 'spoiler') {
+          store.set(board, {
+            type: 'REPLACE',
+            item: first,
+            replacement: { ...first, metadata: { markedAsSpoiler: true } },
+          });
+        } else {
+          const items = {
+            add: [first, second, replacement],
+            remove: [second],
+            replace: [replacement, second],
+            reorder: [second, first],
+          }[change];
+          store.set(board, { type: 'RESET' });
+          stageUploadItems(
+            store,
+            items,
+            items.map(({ file }) => file)
+          );
+        }
+      });
+      root.confirm('$root');
+      await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+      expect(sentBodies()).toEqual([]);
+      expect(store.get(board)).toHaveLength(change === 'add' ? 3 : change === 'remove' ? 1 : 2);
+      await act(async () => renderer.unmount());
+    }
+  );
+
+  it.each(['paste then file', 'pastes in reverse order'] as const)(
+    'replays the unchanged caption and files after paste restoration (%s)',
+    async (layout) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const editor = createEditor();
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      onTestFinished(async () => {
+        await act(() => renderer.unmount());
+      });
+      const board = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      const text = 'Invented review notes for a sample project.\n'.repeat(4_000);
+      const paste = (content: string) =>
+        act(async () => customEditorState.props!.onPaste?.(createTextPasteEvent(content)));
+      await paste(`First ${text}`);
+      if (layout === 'pastes in reverse order') {
+        await paste(`Second ${text}`);
+        customEditorState.editor!.children[0]!.children.reverse();
+      } else {
+        const file = new File(['Agenda'], 'agenda.txt', { type: 'text/plain' });
+        await act(async () => stageUploadItems(store, [createUploadItem(file)], [file]));
+      }
+      const items = store.get(board);
+      const names = items.map(({ file }) => file.name);
+      const kept = new Map(
+        await Promise.all(
+          items
+            .filter(({ metadata }) => metadata.mindroomPasteAttachment)
+            .map(async ({ file }) => [file.name, await file.text()] as const)
+        )
+      );
+      const read = vi.spyOn(keptPastes, 'readKeptPasteTexts').mockImplementation(
+        async (_user, wanted) =>
+          new Map(
+            wanted.flatMap((name) => {
+              const text = kept.get(name);
+              return text === undefined ? [] : [[name, text]];
+            })
+          )
+      );
+      onTestFinished(() => read.mockRestore());
+      const caption = `Review: ${customEditorState.editor!.children[0]!.children.map((node: { marker: string }) => node.marker).join(' ')}`;
+      editorOutputState.plainText = caption;
+      await submitComposer();
+      expect(sentBodies()).toEqual([]);
+      root.confirm('$root');
+      await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+      await vi.waitFor(() => expect(sentBodies()).toHaveLength(3));
+      expect(sentBodies()).toEqual([...names.reverse(), caption]);
+      for (const [, content] of mxState.sendMessage.mock.calls)
+        expect(content).toHaveProperty(['m.relates_to', 'event_id'], '$root');
+    }
+  );
+
+  it.each(['unchanged', 'before confirmation', 'after confirmation'] as const)(
+    'checks edits made during paste settlement of a pending reply (%s)',
+    async (edit) => {
+      const store = createStore();
+      const localId = `~${ROOM_ID}:txn-root`;
+      const root = pendingRoot(localId);
+      const editor = createEditor();
+      const { renderer } = await renderRoomInput(store, { editor, threadId: localId });
+      const pasteText = 'Synthetic project notes';
+      const { file, raw, item } = createPasteFixture(pasteText);
+      const reading = createDeferred<Map<string, string>>();
+      const read = vi.spyOn(keptPastes, 'readKeptPasteTexts').mockReturnValue(reading.promise);
+      stageComposerText(`Paste: ${raw}`);
+      setEditorText('Paste: ');
+      customEditorState.editor!.children[0]!.children.push(
+        createRoomInputPasteMarkerElement({ ...item.metadata.mindroomPasteAttachment!, raw })
+      );
+      const editCaption = () => {
+        customEditorState.editor!.children[0]!.children[0]!.text = 'Edited caption ';
+        editorOutputState.plainText = `Edited caption ${raw}`;
+      };
+      try {
+        await submitComposer();
+        expect(read).toHaveBeenCalled();
+        if (edit === 'before confirmation') editCaption();
+        root.confirm('$root');
+        await updateRoomInput(renderer, store, { editor, threadId: '$root' });
+        expect(sentBodies()).toEqual([]);
+        if (edit === 'after confirmation') editCaption();
+      } finally {
+        await act(async () => reading.resolve(new Map([[file.name, pasteText]])));
+        read.mockRestore();
+      }
+      expect(sentBodies()).toEqual(edit === 'unchanged' ? [file.name, `Paste: ${raw}`] : []);
+      if (edit !== 'unchanged') expect(getEditorText()).toBe('Edited caption ');
+      await act(async () => renderer.unmount());
+    }
+  );
+
   it('sends a text Send that waited for its thread root without a recording started since', async () => {
     const store = createStore();
     const localRootId = `~${ROOM_ID}:txn-root`;
     const root = pendingRoot(localRootId);
-    const { renderer } = await renderRoomInput(store, { threadId: localRootId });
+    const editor = createEditor();
+    const { renderer } = await renderRoomInput(store, { editor, threadId: localRootId });
     stageComposerText('Typed before any recording');
     await submitComposer();
     expect(mxState.sendMessage).not.toHaveBeenCalled();
@@ -7814,7 +8029,7 @@ describe('RoomInput', () => {
     await act(async () => store.set(liveCaptureAtom, recording));
 
     root.confirm('$root');
-    await updateRoomInput(renderer, store, { threadId: '$root' });
+    await updateRoomInput(renderer, store, { editor, threadId: '$root' });
     await act(async () => {
       await Promise.resolve();
     });
@@ -7841,7 +8056,8 @@ describe('RoomInput', () => {
     const store = createStore();
     const localRootId = `~${ROOM_ID}:txn-root`;
     const root = pendingRoot(localRootId);
-    const { renderer } = await renderRoomInput(store, { threadId: localRootId });
+    const editor = createEditor();
+    const { renderer } = await renderRoomInput(store, { editor, threadId: localRootId });
     stageComposerText('Typed under the unsent root');
     await openVoiceRecorder(renderer);
     const recording = store.get(liveCaptureAtom);
@@ -7856,7 +8072,7 @@ describe('RoomInput', () => {
     expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     root.confirm('$root');
-    await updateRoomInput(renderer, store, { threadId: '$root' });
+    await updateRoomInput(renderer, store, { editor, threadId: '$root' });
     await act(async () => {
       await Promise.resolve();
     });

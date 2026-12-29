@@ -91,7 +91,7 @@ test('a thread switches to another model from the picker, and the choice survive
   await expect(secondRow).toContainText(second.displayName);
 
   // After a reload the chip discovers the thread's model again. The picker collects
-  // answers for its whole discovery window (MODEL_TIMEOUT, 12 s) before it shows one.
+  // answers for its whole discovery window (MODEL_DISCOVERY_TIMEOUT, 12 s) before it shows one.
   await openThread(page, stack, rootId);
   await expect(chip).toHaveText(second.displayName, { timeout: 45_000 });
 });
