@@ -111,8 +111,7 @@ function WorkspaceEditor({ view }: { view: 'contacts' | 'keys' }) {
   );
 }
 
-vi.mock('@mindroom/connections-ui/style.css', () => ({}));
-vi.mock('@mindroom/connections-ui', () => ({
+const workspaceModule = () => ({
   ConnectionsWorkspace: ({
     identity,
     backendOrigin,
@@ -163,7 +162,9 @@ vi.mock('@mindroom/connections-ui', () => ({
       ))}
     </section>
   ),
-}));
+});
+vi.mock('@mindroom/connections-ui/style.css', () => ({}));
+vi.mock('@mindroom/connections-ui', () => workspaceModule());
 
 function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey = 1) {
   const readMe = vi.fn(readIdentity);
@@ -236,17 +237,7 @@ function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage
           path="/settings/agents"
           element={<ConnectionsShortcutTile onOpen={() => undefined} />}
         />
-        <Route
-          path="/home/"
-          element={
-            <>
-              <p>Chat home</p>
-              <button type="button" onClick={() => openConnections()}>
-                Open overview
-              </button>
-            </>
-          }
-        />
+        <Route path="/home/" element={<p>Chat home</p>} />
         <Route path="/usage/" element={<h1>Usage</h1>} />
       </Routes>
     </>
@@ -331,24 +322,32 @@ it.each([
   }
 );
 
-it('starts loading the workspace stylesheet alongside identity and keeps Back and Retry on failure', async () => {
+it('waits for confirmed identity before loading workspace assets and can retry a stylesheet failure', async () => {
   origins = [first];
   transports = {};
   const identity = deferred<unknown>();
   const stylesheet = deferred<Record<string, never>>();
   const readMe = fixture(first, () => identity.promise);
-  const loadStylesheet = vi.fn(() => stylesheet.promise);
+  const loadStylesheet = vi.fn(() => Promise.resolve({}));
+  const loadModule = vi.fn(workspaceModule);
   vi.resetModules(); // The shared lazy component may already have loaded in another test.
+  vi.doMock('@mindroom/connections-ui', loadModule);
   vi.doMock('@mindroom/connections-ui/style.css', loadStylesheet);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
     const { ConnectionsHost } = await import('./ConnectionsHost');
-    expect(loadStylesheet).not.toHaveBeenCalled();
     visit('/manage-connections/', <ConnectionsHost />);
     expect(readMe).toHaveBeenCalledOnce();
-    await waitFor(() => expect(loadStylesheet).toHaveBeenCalledOnce());
+    await act(async () => vi.dynamicImportSettled());
+    expect(loadModule).not.toHaveBeenCalled();
+    expect(loadStylesheet).not.toHaveBeenCalled();
     expectLoading();
+    loadStylesheet.mockReturnValue(stylesheet.promise);
     await act(async () => identity.resolve(me));
+    await waitFor(() => {
+      expect(loadModule).toHaveBeenCalledOnce();
+      expect(loadStylesheet).toHaveBeenCalledOnce();
+    });
     expectLoading();
     await act(async () => stylesheet.reject(new Error('Workspace stylesheet failed to load')));
     expect(await screen.findByText('sharedUi.partUnavailable.failed')).toBeTruthy();
@@ -359,37 +358,7 @@ it('starts loading the workspace stylesheet alongside identity and keeps Back an
     expect(readMe).toHaveBeenCalledOnce();
   } finally {
     warn.mockRestore();
-    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
-  }
-});
-
-it('loads recovered workspace assets on return after leaving before identity', async () => {
-  origins = [first];
-  transports = {};
-  const identity = deferred<unknown>();
-  const stylesheet = deferred<Record<string, never>>();
-  const readMe = fixture(first, async () => me).mockReturnValueOnce(identity.promise);
-  const loadStylesheet = vi.fn(() => stylesheet.promise);
-  vi.resetModules();
-  vi.doMock('@mindroom/connections-ui/style.css', loadStylesheet);
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  try {
-    const { ConnectionsHost } = await import('./ConnectionsHost');
-    visit('/manage-connections/', <ConnectionsHost />);
-    await waitFor(() => expect(loadStylesheet).toHaveBeenCalledOnce());
-    await act(async () => stylesheet.reject(new Error('Workspace stylesheet failed to load')));
-    expectLoading();
-    fireEvent.click(backToChat());
-    expect(screen.getByText('Chat home')).toBeTruthy();
-
-    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
-    fireEvent.click(screen.getByRole('button', { name: 'Open overview' }));
-    expect(readMe).toHaveBeenCalledTimes(2);
-    expect(await screen.findByRole('region', { name: 'Workspace' })).toBeTruthy();
-    expect(screen.queryByText('sharedUi.partUnavailable.failed')).toBeNull();
-    await act(async () => identity.resolve(me));
-  } finally {
-    warn.mockRestore();
+    vi.doMock('@mindroom/connections-ui', workspaceModule);
     vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
   }
 });

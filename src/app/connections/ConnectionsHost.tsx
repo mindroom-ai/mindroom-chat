@@ -43,14 +43,14 @@ import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { useConnectionsServerOrigins, useConnectionsTransport } from './useConnectionsTransport';
 import * as css from './ConnectionsRoute.css';
 
-const loadWorkspace = () =>
-  Promise.all([
-    import('@mindroom/connections-ui'),
-    import('@mindroom/connections-ui/style.css'),
-  ]).then(([{ ConnectionsWorkspace: Workspace }]) => ({ default: Workspace }));
-
 const ConnectionsWorkspace = lazyPart<ConnectionsWorkspaceProps>(
-  loadWorkspace,
+  async () => {
+    const [{ ConnectionsWorkspace: Workspace }] = await Promise.all([
+      import('@mindroom/connections-ui'),
+      import('@mindroom/connections-ui/style.css'),
+    ]);
+    return { default: Workspace };
+  },
   ({ onBack, serverPicker, retryLoad }) => (
     <HostStatus {...{ onBack, serverPicker }}>
       <PartUnavailable retryLoad={retryLoad} />
@@ -269,8 +269,6 @@ function ScopedConnections({ transport, serverPicker, serverLabel, ...props }: S
   const [attempt, setAttempt] = useState(0);
   const [browserFailed, setBrowserFailed] = useState(false);
   useEffect(() => {
-    // Warm the imports without keeping a failed preload for the next visit or Retry.
-    void loadWorkspace().catch(() => undefined);
     const controller = new AbortController();
     const { signal } = controller;
     void transport
