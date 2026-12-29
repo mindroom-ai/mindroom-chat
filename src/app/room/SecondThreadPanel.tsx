@@ -6,9 +6,13 @@ import { useAtomValue } from 'jotai';
 import { RoomProvider, IsDirectRoomProvider } from '../matrix/hooks/useRoom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import { JobPanelNavigationContext } from '../navigation/destinationContext';
+import {
+  LocalRoomActionContext,
+  useLocalRoomAction,
+  useLocalRoomActionHandoff,
+  type LocalRoomAction,
+} from '../navigation/destinationContext';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
-import { destinationVisitState } from '../routes/historyStack';
 import { SecondThreadContext } from '../navigation/secondThread';
 import { RoomMessageAnnouncer } from '../timeline/RoomMessageAnnouncer';
 import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
@@ -101,7 +105,8 @@ export function SecondThreadPanel({
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const handoff = useLocalRoomActionHandoff(useRoomNavigate());
+  const openHere = useLocalRoomAction();
   const direct = useAtomValue(mDirectAtom).has(room.roomId);
   const columnRef = useRef<HTMLDivElement>(null);
   const focusComposer = useRef<() => void>(undefined);
@@ -129,11 +134,14 @@ export function SecondThreadPanel({
     focusComposer.current?.();
   };
 
-  const navigateToJob = (roomId: string, target: string | null) => {
-    if (roomId !== room.roomId) return;
-    const options = { state: destinationVisitState('room', 'return') };
-    if (target === null) navigateRoom(roomId, undefined, options);
-    else navigateRoomThread(roomId, target, undefined, options);
+  const openSource = (action: LocalRoomAction) => {
+    if (action.roomId !== room.roomId) return;
+    if (hostRoomId === room.roomId) openHere(action);
+    else
+      handoff(
+        { ...action, threadId: action.id === 'triggers' ? threadId : action.threadId },
+        'return'
+      );
   };
 
   const panel = (
@@ -195,9 +203,5 @@ export function SecondThreadPanel({
       </div>
     </ResizablePanel>
   );
-  return (
-    <JobPanelNavigationContext value={hostRoomId === room.roomId ? undefined : navigateToJob}>
-      {panel}
-    </JobPanelNavigationContext>
-  );
+  return <LocalRoomActionContext value={openSource}>{panel}</LocalRoomActionContext>;
 }

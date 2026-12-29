@@ -1,7 +1,11 @@
 import { atom, type createStore, useStore } from 'jotai';
 import { createContext, useContext } from 'react';
 import type { PanelMode } from '../ui/panels/roomPanels';
-import { readDestinationVisit } from '../routes/historyStack';
+import { openRoomDestinationDialog } from './roomDestinationDialogs';
+import { hasTransientWork, useUnsavedAnswers } from './unsavedMessageAnswers';
+import { randomUuid } from '../lib/randomUuid';
+import type { useRoomNavigate } from './useRoomNavigate';
+import { destinationVisitState, readDestinationVisit } from '../routes/historyStack';
 import type {
   DestinationError,
   DestinationRequest,
@@ -9,7 +13,7 @@ import type {
 } from '../destinations/destinationRegistry';
 
 /** There is only one pending room handoff, including existing SDK panel payloads. */
-export type PendingRoomDestination = { roomId: string } & (
+export type PendingRoomDestination = { roomId: string; visitId?: string } & (
   | {
       threadId?: string;
       visitId: string;
@@ -32,17 +36,67 @@ export const openJobPanel = (
   mode?: PanelMode
 ) => store.set(pendingRoomDestinationAtom, { roomId, id, threadId, request, mode });
 
-// Only a visible job action in a retained thread needs to bring its room on screen.
-export const JobPanelNavigationContext = createContext<
-  ((roomId: string, threadId: string | null) => void) | undefined
+export type LocalRoomAction = {
+  roomId: string;
+  id: JobPanelId | 'triggers';
+  threadId?: string | null;
+  request?: string;
+  opener?: HTMLButtonElement;
+};
+
+export const LocalRoomActionContext = createContext<
+  ((action: LocalRoomAction) => void) | undefined
 >(undefined);
 
-export function useOpenJobPanel() {
+export function openLocalRoomAction(
+  store: ReturnType<typeof createStore>,
+  { id, roomId, threadId, request, opener }: LocalRoomAction
+) {
+  if (id !== 'triggers') openJobPanel(store, id, roomId, threadId, request);
+  else
+    openRoomDestinationDialog(
+      store,
+      roomId,
+      {
+        id: 'room/dialog/triggers',
+        params: request === undefined ? {} : { triggerId: request },
+      },
+      opener
+    );
+}
+
+export function useLocalRoomAction() {
   const store = useStore();
-  const navigateToJob = useContext(JobPanelNavigationContext);
-  return (id: JobPanelId, roomId: string, threadId: string | null, run: string) => {
-    openJobPanel(store, id, roomId, threadId, run);
-    navigateToJob?.(roomId, threadId);
+  return (
+    useContext(LocalRoomActionContext) ??
+    ((action: LocalRoomAction) => openLocalRoomAction(store, action))
+  );
+}
+
+export function useOpenJobPanel() {
+  const open = useLocalRoomAction();
+  return (id: JobPanelId, roomId: string, threadId: string | null, request?: string) =>
+    open({ id, roomId, threadId, request });
+}
+
+/** Only an explicit local action can leave its current surface and take its exact target along. */
+export function useLocalRoomActionHandoff({
+  navigateRoom,
+  navigateRoomThread,
+}: ReturnType<typeof useRoomNavigate>) {
+  const store = useStore();
+  const unsaved = useUnsavedAnswers();
+  return (action: LocalRoomAction, entry: 'return' | 'in-place') => {
+    if (hasTransientWork(store.get(unsaved))) {
+      store.set(destinationNoticeAtom, 'unfinishedWork');
+      return;
+    }
+    const { roomId, threadId, id, request } = action;
+    const visitId = randomUuid();
+    store.set(pendingRoomDestinationAtom, { roomId, threadId, id, request, visitId });
+    const options = { state: destinationVisitState('room', entry, visitId) };
+    if (threadId == null) navigateRoom(roomId, undefined, options);
+    else navigateRoomThread(roomId, threadId, undefined, options);
   };
 }
 

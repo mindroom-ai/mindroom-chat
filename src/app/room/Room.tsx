@@ -1,5 +1,9 @@
 import {
   destinationNoticeAtom,
+  LocalRoomActionContext,
+  openLocalRoomAction,
+  useLocalRoomActionHandoff,
+  type LocalRoomAction,
   pendingRoomDestinationAtom,
   type PendingRoomDestination,
   useDestinationNavigator,
@@ -266,7 +270,7 @@ const useRoomRoute = () => {
     focusEventInRoom: search.get('focusEvent') === '1',
     search,
     entryKey: location.key,
-    entryPushed: useNavigationType() === NavigationType.Push,
+    navigationType: useNavigationType(),
     entryReturned: isReturnToRoom(location.state),
     entryRoomDestination: visit?.kind === 'room',
     visitId: visit?.visitId,
@@ -300,7 +304,7 @@ function RoomContent() {
     focusEventInRoom,
     search,
     entryKey,
-    entryPushed,
+    navigationType,
     entryReturned,
     entryRoomDestination,
     visitId,
@@ -374,9 +378,9 @@ function RoomContent() {
   }, [entryRoomDestination, setViewMode, threadLinkInFullView]);
   // The URL may name a reply; panels and agent requests belong to the thread's root.
   const threadId = useThreadRootEvent(room, routedThreadId);
-  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate({
-    currentThreadId: threadId,
-  });
+  const roomNavigation = useRoomNavigate({ currentThreadId: threadId });
+  const { navigatePath, navigateRoom, navigateRoomThread } = roomNavigation;
+  const handoffLocalAction = useLocalRoomActionHandoff(roomNavigation);
   const handleExitCrossRoomFork = useCallback(() => {
     const exitTarget = getRoomThreadExitTargetFromHistoryState(window.history.state);
     if (exitTarget && exitTarget.roomId === roomId && exitTarget.exitPath && navigatePath) {
@@ -570,8 +574,11 @@ function RoomContent() {
     now.current.pluginPanel = undefined;
     closePluginPanel();
   };
+  const ownsPanelVisit = (pending: PendingRoomDestination) =>
+    !pending.visitId || (pending.visitId === visitId && navigationType !== NavigationType.Pop);
   const matchPanelRequest = (pending: PendingRoomDestination | undefined) => {
     if (pending?.roomId !== roomId || !('id' in pending)) return undefined;
+    if (!ownsPanelVisit(pending)) return undefined;
     const { id, threadId: target } = pending;
     const run = typeof pending.request === 'string' ? pending.request : undefined;
     const job = id === 'subagents' || (id === 'workflow' && !!run);
@@ -585,6 +592,12 @@ function RoomContent() {
         (job || pluginPanels.some((candidate) => candidate.id === id)) &&
         (atTarget || (job && viewMode === 'classic')),
     };
+  };
+  const openLocalAction = (action: LocalRoomAction) => {
+    if (action.roomId !== roomId || !isHere()) return;
+    if (action.id === 'triggers' || matchPanelRequest(action)?.showHere)
+      openLocalRoomAction(store, action);
+    else handoffLocalAction(action, 'in-place');
   };
   const panelHandoff = matchPanelRequest(store.get(pendingRoomDestinationAtom))?.showHere;
 
@@ -1101,10 +1114,13 @@ function RoomContent() {
   const takePanelRequest = useLatestRef((arrival: boolean) => {
     if (!isHere()) return;
     const pending = store.get(pendingRoomDestinationAtom);
-    if (!pending || !('id' in pending)) return;
+    if (!pending || !('id' in pending) || !ownsPanelVisit(pending)) return;
     const match = matchPanelRequest(pending);
     const { id, mode, request: payload, threadId: target } = pending;
-    if (match?.showHere) {
+    if (pending.visitId && id === 'triggers' && match?.atTarget) {
+      store.set(pendingRoomDestinationAtom, undefined);
+      openLocalRoomAction(store, { id, roomId, request: match.run });
+    } else if (match?.showHere) {
       store.set(pendingRoomDestinationAtom, undefined);
       const { run } = match;
       if (id === 'workflow' && run)
@@ -1127,7 +1143,7 @@ function RoomContent() {
       }
     } else if (arrival || match?.atTarget) store.set(pendingRoomDestinationAtom, undefined);
     // SDK navigation already moved the route; only job requests need navigation here.
-    else if (match?.job && target !== undefined) {
+    else if (!pending.visitId && match?.job && target !== undefined) {
       if (target === null) navigateRoom(roomId);
       else navigateRoomThread(roomId, target);
     }
@@ -1674,7 +1690,7 @@ function RoomContent() {
           inlineSize: `min(${visibleWidthRef.current}px, 100%)`,
         };
 
-  return (
+  const roomView = (
     <PowerLevelsContextProvider value={powerLevels}>
       {destinationDialog}
       <ChatUiActionContext value={timelineUiActions}>
@@ -1710,7 +1726,7 @@ function RoomContent() {
                     onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
                     focusEventInRoom={focusEventInRoom}
                     entryKey={entryKey}
-                    entryPushed={entryPushed}
+                    entryPushed={navigationType === NavigationType.Push}
                     entryReturned={entryReturned}
                     hasMindroomAgents={hasMindroomAgents}
                     isAgentDm={isAgentDm}
@@ -1772,4 +1788,5 @@ function RoomContent() {
       </ChatUiActionContext>
     </PowerLevelsContextProvider>
   );
+  return <LocalRoomActionContext value={openLocalAction}>{roomView}</LocalRoomActionContext>;
 }

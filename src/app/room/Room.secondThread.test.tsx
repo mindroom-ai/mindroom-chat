@@ -38,10 +38,13 @@ import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
 import {
+  destinationNoticeAtom,
   openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
@@ -64,6 +67,8 @@ const { mx, room, state } = vi.hoisted(() => {
       members,
       pathname: '/home/!r',
       entryKey: undefined as string | undefined,
+      action: 'POP',
+      viewMode: 'threaded',
       config: {},
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
@@ -122,8 +127,8 @@ vi.mock('../navigation/useRoomRouteParams', () => ({
 
 vi.mock('react-router-dom', async (original) => ({
   ...(await original<typeof import('react-router-dom')>()),
-  NavigationType: { Push: 'PUSH' },
-  useNavigationType: () => 'POP',
+  NavigationType: { Push: 'PUSH', Pop: 'POP' },
+  useNavigationType: () => state.action,
   useLocation: () => ({
     key: state.entryKey ?? state.pathname,
     pathname: state.pathname.split('?')[0],
@@ -334,7 +339,7 @@ vi.mock('../computer/useAgentServers', () => ({
   useBindsOpenIdTokens: () => false,
 }));
 vi.mock('../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
+  useRoomViewMode: () => ({ viewMode: state.viewMode, setViewMode: () => undefined }),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({
@@ -382,6 +387,11 @@ importBeforeTests(() => import('./Room'));
 const storageKey = secondThreadStorageKey('@alice:example.org');
 const storedPick = (rootId: string, roomId = room.roomId) => ({ roomId, rootId });
 const panel = () => screen.queryByTestId('second-thread-panel');
+
+function UnsavedEdit() {
+  useReportUnsavedAnswer(true);
+  return <textarea aria-label="Unsaved inline edit" defaultValue="Do not discard" />;
+}
 
 function SideDraftProbe({ threadId }: { threadId: string }) {
   const draft = useAppThreadDraft(
@@ -480,6 +490,8 @@ beforeEach(() => {
   state.origin = undefined;
   state.pathname = '/home/!r';
   state.entryKey = undefined;
+  state.action = 'POP';
+  state.viewMode = 'threaded';
   state.second = undefined;
   state.readOnly = false;
   state.focusComposer.mockClear();
@@ -491,6 +503,8 @@ afterEach(() => {
   store.set(callPanelRoomAtom, undefined);
   store.set(subagentsPanelAtom, undefined);
   store.set(pendingRoomDestinationAtom, undefined);
+  store.set(destinationNoticeAtom, undefined);
+  store.set(roomTriggersDialogAtom, undefined);
   store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
@@ -1298,50 +1312,145 @@ describe('the second thread beside the open one', () => {
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
 
-  it.each(['/home/!other', '/threads/', '/!workshop:example.org/threads/?needsYouOutside=1'])(
-    'opens a kept workflow from %s in its original thread and restores the pin on Back',
+  it.each([
+    { source: '/home/!other' },
+    { source: '/home/!r' },
+    { source: '/home/!r', classic: true },
+    { source: '/threads/' },
+    { source: '/!workshop:example.org/threads/?needsYouOutside=1' },
+  ])('opens a kept workflow from $source (Classic: $classic)', async ({ source, classic }) => {
+    const { Room } = await import('./Room');
+    const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+    const { WorkflowRunCard } = await import('../messages/workflow-run/WorkflowRunCard');
+    const card: WorkflowRunCardData = {
+      run: 'wf-kept',
+      title: 'Kept workflow',
+      status: 'completed',
+      attempt: 1,
+      counts: {
+        queued: 0,
+        running: 0,
+        waiting: 0,
+        completed: 1,
+        failed: 0,
+        indeterminate: 0,
+        cached: 0,
+      },
+      usage: { inputTokens: 0, outputTokens: 0, toolCalls: 0, costUnknown: false },
+      phases: [],
+      startedAt: null,
+      endedAt: null,
+      large: false,
+      jobId: null,
+      requester: null,
+      error: null,
+      graph: parseWorkflowRunGraph({ phases: ['Audit'] })!,
+    };
+    state.inSecond = <WorkflowRunCard card={card} roomId={room.roomId} threadId="$b" readOnly />;
+    const pin = JSON.stringify(storedPick('$b'));
+    localStorage.setItem(storageKey, pin);
+    const overview = !source.startsWith('/home/');
+    const showSource = () => {
+      state.pathname = source;
+      state.thread = overview || classic ? undefined : '$a';
+      state.origin = undefined;
+    };
+    showSource();
+    if (classic) state.viewMode = 'classic';
+    const entry = source === '/home/!r' ? 'in-place' : 'return';
+    let editing = true;
+    const ui = () => (
+      <ScreenSizeProvider value={ScreenSize.Desktop}>
+        <DestinationTestProvider>
+          {editing && <UnsavedEdit />}
+          {overview && state.pathname === source ? (
+            <SecondThreadOverviewHost>Threads overview</SecondThreadOverviewHost>
+          ) : (
+            <Room />
+          )}
+        </DestinationTestProvider>
+      </ScreenSizeProvider>
+    );
+    const { rerender } = await act(async () => render(ui()));
+    const store = getDefaultStore();
+    // Even a matching payload does not navigate unless it came from an explicit side action.
+    if (source !== '/home/!r')
+      await act(async () => openJobPanel(store, 'subagents', room.roomId, '$b', 'unrelated'));
+    expect(state.navigateRoomThread).not.toHaveBeenCalled();
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+
+    const previous = store.get(pendingRoomDestinationAtom);
+    fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+    expect(state.navigateRoomThread).not.toHaveBeenCalled();
+    expect(store.get(pendingRoomDestinationAtom)).toBe(previous);
+    if (classic) {
+      expect(state.view?.shownPanel).toBe('workflow');
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+      return;
+    }
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(screen.getByRole('textbox', { name: 'Unsaved inline edit' })).toHaveProperty(
+      'value',
+      'Do not discard'
+    );
+    editing = false;
+    await act(async () => rerender(ui()));
+    fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+    const pending = store.get(pendingRoomDestinationAtom);
+    const visitId = pending && 'visitId' in pending ? pending.visitId : undefined;
+    expect(visitId).toBeTruthy();
+    expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(room.roomId, '$b', undefined, {
+      state: destinationVisitState('room', entry, visitId),
+    });
+    expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
+      id: 'workflow',
+      roomId: room.roomId,
+      threadId: '$b',
+      request: card.run,
+    });
+    state.origin = destinationVisitState('room', entry, visitId);
+    state.pathname = '/home/!r';
+    state.thread = '$b';
+    state.action = 'PUSH';
+    await act(async () => rerender(ui()));
+    expect(state.view?.shownPanel).toBe('workflow');
+    expect(screen.getByTestId('workflow-panel').dataset).toMatchObject({
+      run: card.run,
+      thread: '$b',
+    });
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+    expect(panel()).toBeNull();
+
+    showSource();
+    state.action = 'POP';
+    await act(async () => rerender(ui()));
+    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    expect(localStorage.getItem(storageKey)).toBe(pin);
+  });
+
+  it.each(['/home/!other', '/threads/', '/home/!r'])(
+    'hands off an exact historical trigger from %s without leaking its dialog',
     async (source) => {
       const { Room } = await import('./Room');
       const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
-      const { WorkflowRunCard } = await import('../messages/workflow-run/WorkflowRunCard');
-      const card: WorkflowRunCardData = {
-        run: 'wf-kept',
-        title: 'Kept workflow',
-        status: 'completed',
-        attempt: 1,
-        counts: {
-          queued: 0,
-          running: 0,
-          waiting: 0,
-          completed: 1,
-          failed: 0,
-          indeterminate: 0,
-          cached: 0,
-        },
-        usage: { inputTokens: 0, outputTokens: 0, toolCalls: 0, costUnknown: false },
-        phases: [],
-        startedAt: null,
-        endedAt: null,
-        large: false,
-        jobId: null,
-        requester: null,
-        error: null,
-        graph: parseWorkflowRunGraph({ phases: ['Audit'] })!,
-      };
-      state.inSecond = <WorkflowRunCard card={card} roomId={room.roomId} threadId="$b" readOnly />;
-      const pin = JSON.stringify(storedPick('$b'));
-      localStorage.setItem(storageKey, pin);
-      const overview = source !== '/home/!other';
-      const showSource = () => {
-        state.pathname = source;
-        state.thread = overview ? undefined : '$a';
-        state.origin = undefined;
-      };
-      showSource();
+      const { TriggerHealthNotice } = await import('../messages/TriggerHealthNotice');
+      const store = getDefaultStore();
+      const triggerId = 'deleted-trigger';
+      state.inSecond = (
+        <TriggerHealthNotice
+          health={{ triggerId, status: 'failed', rawBody: '' }}
+          roomId={room.roomId}
+        />
+      );
+      localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
+      state.pathname = source;
+      state.thread = '$a';
+      let editing = true;
       const ui = () => (
         <ScreenSizeProvider value={ScreenSize.Desktop}>
           <DestinationTestProvider>
-            {overview && state.pathname === source ? (
+            {editing && <UnsavedEdit />}
+            {state.pathname === '/threads/' ? (
               <SecondThreadOverviewHost>Threads overview</SecondThreadOverviewHost>
             ) : (
               <Room />
@@ -1350,43 +1459,44 @@ describe('the second thread beside the open one', () => {
         </ScreenSizeProvider>
       );
       const { rerender } = await act(async () => render(ui()));
-      const store = getDefaultStore();
-      // Even a matching payload does not navigate unless it came from an explicit side action.
-      await act(async () => openJobPanel(store, 'subagents', room.roomId, '$b', 'unrelated'));
+      const opener = screen.getByRole('button', { name: `View trigger ${triggerId}` });
+      fireEvent.click(opener);
+      if (source === '/home/!r') {
+        expect(state.navigateRoomThread).not.toHaveBeenCalled();
+        expect(store.get(roomTriggersDialogAtom)).toEqual({
+          roomId: room.roomId,
+          triggerId,
+          opener,
+        });
+        return;
+      }
+      expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
+      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+      expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
       expect(state.navigateRoomThread).not.toHaveBeenCalled();
-      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
-
-      fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+      editing = false;
+      await act(async () => rerender(ui()));
+      fireEvent.click(opener);
+      expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
+      const pending = store.get(pendingRoomDestinationAtom);
+      expect(pending).toMatchObject({ roomId: room.roomId, threadId: '$b', request: triggerId });
+      const visitId = pending && 'visitId' in pending ? pending.visitId : undefined;
+      expect(visitId).toBeTruthy();
       expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
         room.roomId,
         '$b',
         undefined,
         {
-          state: destinationVisitState('room', 'return'),
+          state: destinationVisitState('room', 'return', visitId),
         }
       );
-      expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
-        id: 'workflow',
-        roomId: room.roomId,
-        threadId: '$b',
-        request: card.run,
-      });
-      state.origin = destinationVisitState('room', 'return');
       state.pathname = '/home/!r';
       state.thread = '$b';
+      state.action = 'PUSH';
+      state.origin = destinationVisitState('room', 'return', visitId);
       await act(async () => rerender(ui()));
-      expect(state.view?.shownPanel).toBe('workflow');
-      expect(screen.getByTestId('workflow-panel').dataset).toMatchObject({
-        run: card.run,
-        thread: '$b',
-      });
       expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
-      expect(panel()).toBeNull();
-
-      showSource();
-      await act(async () => rerender(ui()));
-      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
-      expect(localStorage.getItem(storageKey)).toBe(pin);
+      expect(store.get(roomTriggersDialogAtom)).toMatchObject({ roomId: room.roomId, triggerId });
     }
   );
 
