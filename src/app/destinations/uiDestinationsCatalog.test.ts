@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { agentGuides } from './agentGuides';
+import { agentGuideGroups, agentGuides } from './agentGuides';
 import { buildDestinationsCatalog, serializeDestinationsCatalog } from './catalogBuilder';
 import { DESTINATION_DEFINITIONS, TOUR_STEP_IDS } from './destinationDefinitions';
 import { resolveDestination } from './destinationRegistry';
@@ -122,15 +122,55 @@ it('publishes unique guides with public links and covers every tour step', () =>
     expect(steps, `Add a guide for tour step ${step}`).toContain(step);
 });
 
+it('publishes a feature map that assigns each guide to exactly one group', () => {
+  const catalog = buildDestinationsCatalog();
+  expect(catalog).toHaveProperty('guide_groups', expect.any(Array));
+  const { guide_groups: groups, guides } = catalog;
+  const groupIds = groups.map(({ id }) => id);
+  expect(groupIds).toEqual(agentGuideGroups((key) => key).map(({ id }) => id));
+  expect(new Set(groupIds).size).toBe(groupIds.length);
+  expect(new Set(guides.map(({ group }) => group))).toEqual(new Set(groupIds));
+  for (const { id, title, summary } of groups) {
+    expect(id).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
+    for (const text of [title, summary]) {
+      expect(text.trim(), id).not.toBe('');
+      expect(text, id).not.toContain('{{');
+    }
+  }
+  expect(Object.fromEntries(guides.map(({ id, group }) => [id, group]))).toMatchObject({
+    'resolve-thread': 'threads',
+    'pin-message': 'messages',
+    'shortcuts-general': 'navigation',
+    'glass-blur': 'account-and-settings',
+  });
+});
+
+it.each([
+  ['messages', 'Activity → Reminders'],
+  ['rooms-and-spaces', 'Notifications → Mute'],
+])('includes the control path in the %s summary without needing a ranked guide', (id, path) => {
+  const { guide_groups } = buildDestinationsCatalog();
+  expect(guide_groups.find((group) => group.id === id)?.summary).toContain(path);
+});
+
+it('distinguishes stopping a reply from stopping its already running jobs', () => {
+  const { guide_groups, guides } = buildDestinationsCatalog();
+  const summary = guide_groups.find(({ id }) => id === 'agent-replies')?.summary;
+  const answer = guides.find(({ id }) => id === 'background-jobs')?.answer;
+  for (const text of [summary, answer]) {
+    expect(text).toContain('can leave jobs running');
+    expect(text).toContain('denies their pending and future approvals');
+  }
+});
+
 it('uses only translations still referenced by the app', { timeout: 16_000 }, () => {
   const guideKeys = new Set<string>();
-  agentGuides(
-    (key) => {
-      guideKeys.add(key);
-      return key;
-    },
-    (id) => id
-  );
+  const recordKey = (key: string) => {
+    guideKeys.add(key);
+    return key;
+  };
+  agentGuideGroups(recordKey);
+  agentGuides(recordKey, (id) => id);
   const root = new URL('../', import.meta.url);
   const source = globSync('**/*.{ts,tsx}', {
     cwd: fileURLToPath(root),

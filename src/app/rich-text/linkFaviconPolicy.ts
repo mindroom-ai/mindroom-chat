@@ -1,8 +1,7 @@
 import { isTag, type ChildNode } from 'domhandler';
 import type { Settings } from '../preferences/settings';
 
-// Each icon is a request to a third party that names the linked site, so encrypted rooms never
-// show icons; the deployment also has to allow them (RenderBody's LinkFaviconContext).
+// Unlike preview cards, inline icons never ask the homeserver about links from encrypted rooms.
 export const shouldShowLinkFavicons = (
   {
     mediaAutoLoad = false,

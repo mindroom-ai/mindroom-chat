@@ -58,8 +58,10 @@ const expectBackendParity = (backendPath: string, chatPath: string) => {
   );
 };
 
-type Catalog = Omit<ReturnType<typeof buildDestinationsCatalog>, 'guides'> &
-  Partial<Pick<ReturnType<typeof buildDestinationsCatalog>, 'guides'>>;
+type ChatCatalog = ReturnType<typeof buildDestinationsCatalog>;
+type Catalog = Omit<ChatCatalog, 'guide_groups' | 'guides'> & {
+  guides?: Omit<ChatCatalog['guides'][number], 'group'>[];
+};
 type Entry = Catalog['destinations'][number];
 type Pattern = Catalog['patterns'][number];
 
@@ -278,13 +280,13 @@ describe('catalog compatibility gate', () => {
     expectCatalogCompatibility(backend);
   });
 
-  it('accepts catalogs without guides and older guide text, but rejects a broken guide link', () => {
-    const { guides: currentGuides, ...backend } = buildDestinationsCatalog();
+  it('accepts older catalogs without a feature map, but rejects a broken guide link', () => {
+    const { guides: currentGuides, guide_groups: _groups, ...backend } = buildDestinationsCatalog();
     expectCatalogCompatibility(backend);
     const params = { level: 'full', step: 'resolve' };
     const guides = currentGuides
       .filter(({ id }) => id === 'resolve-thread')
-      .map((guide) => ({
+      .map(({ group: _group, ...guide }) => ({
         ...guide,
         answer: 'An earlier answer.',
         links: [{ title: 'Show how', destination: 'dialog/tour', params }],

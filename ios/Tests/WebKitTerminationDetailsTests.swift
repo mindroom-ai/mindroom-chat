@@ -245,7 +245,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testUncorrelatedMemoryUsesOnlyFreshNonVetoedReadings() {
-        let prior: MindRoomDiagnosticsRecorder.WebContentExit = (terminatedAt.addingTimeInterval(-4), 123)
+        let prior = MindRoomDiagnosticsRecorder.WebContentExit(date: terminatedAt.addingTimeInterval(-4), pid: 123)
         let logs = [
             log("WebContent[789] phys_footprint_mb: 16", at: -4, category: "PerformanceLogging"),
             log("[PID=456] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash", at: -2),
@@ -284,7 +284,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ))
 
         let second = MindRoomDiagnosticsRecorder.parseTerminationDetails(
-            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: (terminatedAt, first.pid)
+            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: .init(date: terminatedAt, pid: first.pid)
         )
         XCTAssertEqual(second.pid, 456)
         XCTAssertEqual(second.details, MindRoomDiagnosticState(
@@ -296,6 +296,145 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
             ], omittedCount: 0)
         ))
+    }
+
+    @MainActor
+    func testOverlappingCallbacksDoNotClaimLaterOnlyWebContentExits() async {
+        let secondMarker = log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2)
+        let competingMarker = log("WebPageProxy::processDidTerminate: (pid 789), reason=Crash", at: 1.1)
+        let replacementExit = extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        let repeatedReplacementExit = extensionExit(456, "domain:runningboard(15) code:0", at: 1.3)
+        let firstExtensionExit = extensionExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.9)
+        let firstAnchor = runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: -0.1)
+        let earlyExtensionExit = extensionExit(123, "domain:signal(2) code:SIGABRT(6)", at: -0.1)
+        let secondAnchor = runningboardExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.1)
+        let firstMarker = log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.01)
+        let lateFirstMarker = log("WebPageProxy::processDidTerminate: (pid 123)", at: 0.1)
+        let firstExit = runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8)
+        let freshExit = extensionExit(789, "domain:signal(2) code:SIGKILL(9)", at: 4.1)
+        let freshMemory = log("WebContent[789] phys_footprint_mb: 54", at: 2, category: "PerformanceLogging")
+        let cutoffMarker = log("WebPageProxy::processDidTerminate: reason=Unresponsive", at: 3.25)
+        let cutoffMemory = log("WebContent[789] phys_footprint_mb: 74", at: 3.25, category: "PerformanceLogging")
+        let samples = [
+            log("WebContent[123] phys_footprint_mb: 42", at: -1, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 48", at: -0.25, category: "PerformanceLogging"),
+            log("WebContent[123] phys_footprint_mb: 99", at: 0.5, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 64", at: 1, category: "PerformanceLogging")
+        ]
+        enum FollowUp { case stale, fresh, preserveCutoff }
+        struct Scenario {
+            var firstReason: MindRoomWebKitTerminationReason? = nil
+            var secondReason: MindRoomWebKitTerminationReason? = nil
+            var firstOwned = false
+            var secondOwned = false
+            var firstScanFails = false
+            var secondScanFails = false
+            var followUp: FollowUp? = nil
+        }
+        let ambiguous: [(String, [MindRoomDiagnosticsRecorder.WebKitLogEntry])] = [
+            ("unowned WebKit marker", [secondMarker, replacementExit]),
+            ("unowned RunningBoard and ExtensionKit reports", [firstExit, firstExtensionExit])
+        ]
+        typealias ScenarioCase = (String, [MindRoomDiagnosticsRecorder.WebKitLogEntry], Scenario)
+        let ambiguousCases: [ScenarioCase] = ambiguous.flatMap { label, entries in
+            [(label, entries, .init()), ("\(label) after scan failure", entries, .init(firstScanFails: true))]
+        }
+        let cases: [ScenarioCase] = [
+            ("later ExtensionKit only", [replacementExit], .init()),
+            ("repeated ExtensionKit PID", [repeatedReplacementExit, replacementExit], .init()),
+            ("two later ExtensionKit PIDs", [firstExtensionExit, replacementExit], .init()),
+            ("prior RunningBoard exit with late ExtensionKit corroboration", [firstAnchor, firstExtensionExit],
+             .init(firstOwned: true)),
+            ("prior RunningBoard exit when first scan fails", [firstAnchor, firstExtensionExit], .init(firstScanFails: true)),
+            ("prior RunningBoard exit with late WebKit corroboration", [firstAnchor, lateFirstMarker], .init(firstOwned: true)),
+            ("same-page PID-less reason cannot label overlapping exits", [
+                firstAnchor, replacementExit,
+                log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 123)", at: 0.1),
+                log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 456)", at: 1.2),
+                log("[pageProxyID=1] WebPageProxy::dispatchProcessDidTerminate: reason=ExceededMemoryLimit", at: 1.21)
+            ], .init(firstOwned: true, secondOwned: true)),
+            ("earliest report can be ExtensionKit", [earlyExtensionExit, firstExit, secondAnchor, replacementExit],
+             .init(firstOwned: true, secondOwned: true)),
+            ("unanchored replacement after an identified exit", [firstMarker, firstExit, replacementExit],
+             .init(firstReason: .crash, firstOwned: true)),
+            ("RunningBoard alone does not identify WebContent", [firstAnchor, secondAnchor], .init()),
+            ("competing fresh anchors", [firstMarker, firstExit, secondMarker, competingMarker, replacementExit],
+             .init(firstReason: .crash, firstOwned: true)),
+            ("stale and fresh markers after first scan failure", [firstMarker, firstExit, secondMarker, replacementExit],
+             .init(firstScanFails: true)),
+            ("isolated callback cannot borrow overlap's late exit", [replacementExit],
+             .init(firstScanFails: true, followUp: .stale)),
+            ("isolated callback can use its own late exit", [replacementExit, freshExit, freshMemory],
+             .init(firstScanFails: true, followUp: .fresh)),
+            ("failed final capture still excludes the inclusive overlap window", [cutoffMarker, cutoffMemory],
+             .init(firstScanFails: true, secondScanFails: true, followUp: .preserveCutoff)),
+            ("earlier WebKit marker", [firstMarker, firstExit, secondMarker, replacementExit],
+             .init(firstReason: .crash, secondReason: .exceededMemoryLimit, firstOwned: true, secondOwned: true))
+        ]
+        let webView = WKWebView(frame: .zero)
+        for (label, exits, scenario) in ambiguousCases + cases {
+            let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
+            let entries = samples + exits
+            let readerEntered = DispatchSemaphore(value: 0)
+            let releaseReader = DispatchSemaphore(value: 0)
+            var scans = 0 // Only accessed on the serial OSLog queue.
+            var clock = terminatedAt
+            let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
+                scans += 1
+                if scans == 1 {
+                    readerEntered.signal()
+                    guard releaseReader.wait(timeout: .now() + 6) == .success, !scenario.firstScanFails else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                if scans == 2 && scenario.secondScanFails { throw CocoaError(.fileReadUnknown) }
+                return entries
+            }, now: { clock }, enrichmentDelay: 0)
+            defer { withExtendedLifetime(recorder) {} }
+            recorder.recordTerminationReason(3, webView: webView)
+            let firstRead = readerEntered.wait(timeout: .now() + 2)
+            clock = terminatedAt.addingTimeInterval(1.25)
+            recorder.recordTerminationReason(0, webView: webView)
+            XCTAssertEqual(store.read().events.map { $0.data?.osLogStatus }, [.pending, .pending], label)
+            releaseReader.signal()
+            XCTAssertEqual(firstRead, .success, label)
+
+            let snapshot = await readAfterEnrichment(recorder)
+            XCTAssertEqual(snapshot.events.map { $0.data?.terminationReason }, ["crash", "memory"], label)
+            XCTAssertEqual(snapshot.events.map { $0.data?.osLogStatus }, [scenario.firstScanFails ? .unavailable : .available,
+                                                                        scenario.secondScanFails ? .unavailable : .available], label)
+            let first = snapshot.events.first?.data
+            XCTAssertEqual(first?.webkitTerminationReason, scenario.firstReason, label)
+            XCTAssertEqual(first?.webContentExitDomain, scenario.firstOwned ? "signal" : nil, label)
+            XCTAssertEqual(first?.webContentExitCode, scenario.firstOwned ? 11 : nil, label)
+            XCTAssertEqual(first?.webContentFootprintMb, scenario.firstOwned ? 42 : nil, label)
+            XCTAssertEqual(first?.webContentMemory?.readings.map(\.footprint), scenario.firstOwned ? [42] : nil, label)
+            let second = snapshot.events.last?.data
+            XCTAssertEqual(second?.webkitTerminationReason, scenario.secondReason, label)
+            XCTAssertEqual(second?.webContentExitDomain, scenario.secondOwned ? "jetsam" : nil, label)
+            XCTAssertEqual(second?.webContentExitCode, scenario.secondOwned ? 7 : nil, label)
+            XCTAssertEqual(second?.webContentFootprintMb, scenario.secondOwned ? 64 : nil, label)
+            XCTAssertEqual(second?.webContentMemory, scenario.secondOwned ? .init(readings: [
+                .init(ageMs: 1_500, source: .performance, metrics: ["phys_footprint_mb": 48]),
+                .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
+            ], omittedCount: 0) : nil, label)
+
+            if let followUp = scenario.followUp {
+                // The extra callback at +3 does not move the +3.25 cutoff backward.
+                for offset in followUp == .preserveCutoff ? [3.0, 4.0] : [4.0] {
+                    clock = terminatedAt.addingTimeInterval(offset)
+                    recorder.recordTerminationReason(3, webView: webView)
+                    let isolated = await readAfterEnrichment(recorder).events.last?.data
+                    XCTAssertEqual(isolated?.terminationReason, "crash", label)
+                    XCTAssertEqual(isolated?.osLogStatus, .available, label)
+                    XCTAssertNil(isolated?.webkitTerminationReason, label)
+                    XCTAssertEqual(isolated?.webContentExitDomain, followUp == .fresh ? "signal" : nil, label)
+                    XCTAssertEqual(isolated?.webContentExitCode, followUp == .fresh ? 9 : nil, label)
+                    XCTAssertEqual(isolated?.webContentFootprintMb, followUp == .fresh ? 54 : nil, label)
+                    XCTAssertEqual(isolated?.webContentMemory?.readings.map(\.footprint), followUp == .fresh ? [54] : nil, label)
+                }
+            }
+        }
     }
 
     func testExtensionKitFallbackSelectsOnlyWebContentAndCorrelatesEarlierRunningBoardExit() {
@@ -828,7 +967,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     func testDefaultEnrichmentDelayCapturesLateRunningBoardExit() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
         let termination = terminatedAt
-        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive"),
+        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive", at: 0.1),
                        runningboardExit(123, "domain:signal(2) code:SIGKILL(9)", at: 2)]
         var startedAt = DispatchTime.now()
         let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
@@ -841,10 +980,11 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         }, readWaitTimeout: 8)
         recorder.recordTerminationReason(3, webView: WKWebView(frame: .zero))
 
-        let read = expectation(description: "Read includes the RunningBoard exit that arrives at +2 s")
+        let read = expectation(description: "Read includes the late WebKit marker and the RunningBoard exit at +2 s")
         recorder.read { snapshot in
             let data = snapshot.events.last?.data
             XCTAssertEqual(data?.osLogStatus, .available)
+            XCTAssertEqual(data?.webkitTerminationReason, .unresponsive)
             XCTAssertEqual(data?.webContentExitDomain, "signal")
             XCTAssertEqual(data?.webContentExitCode, 9)
             read.fulfill()
@@ -968,6 +1108,39 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         withExtendedLifetime(recorder) {}
     }
 
+    private func readAfterEnrichment(_ recorder: MindRoomDiagnosticsRecorder) async -> MindRoomDiagnosticsSnapshot {
+        await withCheckedContinuation { continuation in
+            recorder.read { continuation.resume(returning: $0) }
+        }
+    }
+
+    @MainActor
+    func testBackwardClockStepDoesNotKeepFutureEvidenceCutoff() async {
+        let callbacks = [(offset: 30.0, pid: 123, footprint: 32), (0, 456, 64), (4, 789, 96)]
+        let entries = callbacks.flatMap { offset, pid, footprint in
+            [
+                log("WebContent[\(pid)] phys_footprint_mb: \(footprint)", at: offset - 1, category: "PerformanceLogging"),
+                log("WebPageProxy::processDidTerminate: (pid \(pid)), reason=Crash", at: offset - 0.1),
+                runningboardExit(pid, "domain:signal(2) code:SIGSEGV(11)", at: offset + 0.1)
+            ]
+        }
+        var clock = terminatedAt
+        let recorder = MindRoomDiagnosticsRecorder(store: MindRoomDiagnosticsStore(directoryURL: temporaryDirectory()),
+                                                   webKitLogReader: { _ in entries }, now: { clock }, enrichmentDelay: 0)
+        let webView = WKWebView(frame: .zero)
+        var states: [MindRoomDiagnosticState] = []
+        for (offset, _, _) in callbacks {
+            clock = terminatedAt.addingTimeInterval(offset)
+            recorder.recordTerminationReason(3, webView: webView)
+            states = await readAfterEnrichment(recorder).events.compactMap(\.data)
+        }
+
+        XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, .crash, .crash])
+        XCTAssertEqual(states.map(\.webContentExitCode), [11, 11, 11])
+        XCTAssertEqual(states.map(\.webContentFootprintMb), [32, 64, 96])
+        XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, 64, 96])
+    }
+
     @MainActor
     func testConsecutiveExitDoesNotReuseThePreviousProcessLogs() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
@@ -988,23 +1161,18 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             return scans < 3 ? oldLogs : oldLogs + newLogs
         }, now: { clock }, enrichmentDelay: 0)
         let webView = WKWebView(frame: .zero)
+        var states: [MindRoomDiagnosticState] = []
         for offset in [0.0, 4.0, 7.0] {
             clock = terminatedAt.addingTimeInterval(offset)
             recorder.recordTerminationReason(3, webView: webView)
+            states = await readAfterEnrichment(recorder).events.compactMap(\.data)
         }
 
-        let read = expectation(description: "Read includes all three enrichments")
-        recorder.read { snapshot in
-            let states = snapshot.events.compactMap(\.data)
-            XCTAssertEqual(states.map(\.webContentFootprintMb), [32, nil, 64])
-            XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, nil, 64])
-            XCTAssertNil(states.dropFirst().first?.webContentMemory, "The unidentified exit must not have a memory series")
-            XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, nil, .crash])
-            XCTAssertEqual(states.map(\.webContentExitCode), [11, nil, nil])
-            read.fulfill()
-        }
-        await fulfillment(of: [read], timeout: 6)
-        withExtendedLifetime(recorder) {}
+        XCTAssertEqual(states.map(\.webContentFootprintMb), [32, nil, 64])
+        XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, nil, 64])
+        XCTAssertNil(states.dropFirst().first?.webContentMemory, "The unidentified exit must not have a memory series")
+        XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, nil, .crash])
+        XCTAssertEqual(states.map(\.webContentExitCode), [11, nil, nil])
     }
 
     @MainActor
@@ -1026,6 +1194,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         let webView = WKWebView(frame: .zero)
         clock = terminatedAt
         recorder.recordTerminationReason(3, webView: webView)
+        _ = await readAfterEnrichment(recorder)
         clock = terminatedAt.addingTimeInterval(4)
         recorder.recordTerminationReason(0, webView: webView)
 

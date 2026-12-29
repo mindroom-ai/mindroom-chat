@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { MatrixEvent, Room, createClient } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
@@ -94,6 +95,46 @@ it('bounds even unbroken passages and preserves the original range', () => {
   ]);
 });
 
+it('finishes a sliced projection when MessagePort wakeups are lost', async () => {
+  const { createRecallProjection, projectRecallBatch } = await import('./recallProjection');
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  vi.stubGlobal('scheduler', undefined);
+  vi.stubGlobal(
+    'MessageChannel',
+    class {
+      port1 = { onmessage: null };
+      port2 = { postMessage: () => undefined };
+    }
+  );
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 20));
+  try {
+    const steps: string[] = [];
+    const events = new Map([
+      ['$first', event('$first', 'First message')],
+      ['$second', event('$second', 'Second message')],
+    ]);
+    window.setTimeout(() => steps.push('Foreground'), 0);
+    void projectRecallBatch(
+      createRecallProjection(),
+      room,
+      [...events.keys()],
+      events,
+      new Map(),
+      new Set(),
+      client,
+      async () => new Map(),
+      () => true
+    ).then(({ candidates }) => steps.push(...(candidates ?? []).map(({ text }) => text)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steps).toEqual(['Foreground', 'First message', 'Second message']);
+  } finally {
+    clock.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it('finds an independent reply before the root arrives and only titles readable roots', async () => {
   const { createRecallProjection, projectRecallBatch } = await import('./recallProjection');
   const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
@@ -138,9 +179,10 @@ it('finds an independent reply before the root arrives and only titles readable 
         winners,
         new Set(),
         client,
-        async (needed) => read(needed)
+        async (needed) => read(needed),
+        () => true
       )
-    ).candidates;
+    ).candidates!;
   [reply, notice].forEach((item) => durable.set(item.getId()!, item));
   const beforeRoot = await apply('$reply', '$title');
   expect(beforeRoot).toEqual([

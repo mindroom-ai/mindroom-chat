@@ -21,6 +21,8 @@ See [remembered panels](client-plugins.md#remembered-panels) for how destination
 
 Add a one-line description for each new page or surface and a guide for each new everyday feature in `src/app/destinations/agentGuides.ts`.
 Use `t(...)` for button names and other UI labels so they match the app.
+Assign each guide to one group from `agentGuideGroups`, which lists the groups in editorial order.
+Keep group summaries short and use them to distinguish actions that sound alike.
 The menu coverage test requires a guide or an explicit reason in `menuGuideExclusions.ts` for each menu action it finds.
 It checks labels on `MenuEntry`, `MenuSwitchEntry`, `MenuDialogItem`, `ComposerRadioMenuEntry`, `MenuRadioItem`, and `CollapsibleMenuChoices`, plus known action producers and built-in slash commands.
 For raw `MenuItem` and `ChipMenuItem` rows, it checks direct `t('literal')` calls in attributes and children, not text passed through a variable.

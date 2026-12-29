@@ -18,6 +18,10 @@ declare global {
 
 const MATRIX_TO_ORIGIN = 'https://matrix.to';
 
+/** Whether this hostname belongs to the Matrix permalink service. */
+export const isMatrixToHostname = (hostname: string): boolean =>
+  hostname === 'matrix.to' || hostname === 'www.matrix.to';
+
 /** An ID as a path segment: only characters that would end the segment are escaped. */
 const encodeId = (id: string): string =>
   encodeURI(id).replace(/[/?#]/g, (character) => encodeURIComponent(character));

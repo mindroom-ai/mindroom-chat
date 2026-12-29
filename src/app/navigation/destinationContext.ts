@@ -1,14 +1,18 @@
-import { atom, type createStore } from 'jotai';
+import { atom, type createStore, useStore } from 'jotai';
+import { createContext, useContext } from 'react';
 import type { PanelMode } from '../ui/panels/roomPanels';
-import { readDestinationVisit } from '../routes/historyStack';
-import type {
-  DestinationError,
-  DestinationRequest,
-  ResolvedDestination,
-} from '../destinations/destinationRegistry';
+import { destinationNoticeAtom } from './destinationNotice';
+import { openRoomDestinationDialog } from './roomDestinationDialogs';
+import { hasTransientWork, useUnsavedAnswers } from './unsavedMessageAnswers';
+import { randomUuid } from '../lib/randomUuid';
+import type { useRoomNavigate } from './useRoomNavigate';
+import { destinationVisitState, readDestinationVisit } from '../routes/historyStack';
+import type { DestinationRequest, ResolvedDestination } from '../destinations/destinationRegistry';
+
+export { destinationNoticeAtom } from './destinationNotice';
 
 /** There is only one pending room handoff, including existing SDK panel payloads. */
-export type PendingRoomDestination = { roomId: string } & (
+export type PendingRoomDestination = { roomId: string; visitId?: string } & (
   | {
       threadId?: string;
       visitId: string;
@@ -18,16 +22,96 @@ export type PendingRoomDestination = { roomId: string } & (
   | { threadId?: string | null; id: string; request?: unknown; mode?: PanelMode }
 );
 export const pendingRoomDestinationAtom = atom<PendingRoomDestination | undefined>(undefined);
-export const destinationNoticeAtom = atom<DestinationError | undefined>(undefined);
+
+export function blockTransientDeparture(
+  store: ReturnType<typeof createStore>,
+  unsaved: ReturnType<typeof useUnsavedAnswers>,
+  { clearStaleNotice = false } = {}
+) {
+  if (hasTransientWork(store.get(unsaved))) {
+    store.set(destinationNoticeAtom, 'unfinishedWork');
+    return true;
+  }
+  if (clearStaleNotice && store.get(destinationNoticeAtom) === 'unfinishedWork')
+    store.set(destinationNoticeAtom, undefined);
+  return false;
+}
+
+type JobPanelId = 'subagents' | 'workflow';
 
 export const openJobPanel = (
   store: ReturnType<typeof createStore>,
-  id: 'subagents' | 'workflow',
+  id: JobPanelId,
   roomId: string,
   threadId?: string | null,
   request?: string,
   mode?: PanelMode
 ) => store.set(pendingRoomDestinationAtom, { roomId, id, threadId, request, mode });
+
+export type LocalRoomAction = {
+  roomId: string;
+  id: JobPanelId | 'triggers';
+  threadId?: string | null;
+  request?: string;
+  opener?: HTMLButtonElement;
+};
+
+export const LocalRoomActionContext = createContext<
+  ((action: LocalRoomAction) => void) | undefined
+>(undefined);
+
+export function openLocalRoomAction(
+  store: ReturnType<typeof createStore>,
+  { id, roomId, threadId, request, opener }: LocalRoomAction
+) {
+  if (id !== 'triggers') openJobPanel(store, id, roomId, threadId, request);
+  else
+    openRoomDestinationDialog(
+      store,
+      roomId,
+      {
+        id: 'room/dialog/triggers',
+        params: request === undefined ? {} : { triggerId: request },
+      },
+      opener
+    );
+}
+
+export function useLocalRoomAction() {
+  const store = useStore();
+  return (
+    useContext(LocalRoomActionContext) ??
+    ((action: LocalRoomAction) => openLocalRoomAction(store, action))
+  );
+}
+
+export function useOpenJobPanel() {
+  const open = useLocalRoomAction();
+  return (id: JobPanelId, roomId: string, threadId: string | null, request?: string) =>
+    open({ id, roomId, threadId, request });
+}
+
+/** Only an explicit local action can leave its current surface and take its exact target along. */
+export function useLocalRoomActionHandoff({
+  navigateRoom,
+  navigateRoomThread,
+}: ReturnType<typeof useRoomNavigate>) {
+  const store = useStore();
+  const unsaved = useUnsavedAnswers();
+  return (action: LocalRoomAction, entry: 'return' | 'in-place') => {
+    if (hasTransientWork(store.get(unsaved))) {
+      store.set(destinationNoticeAtom, 'unfinishedWork');
+      return;
+    }
+    store.set(destinationNoticeAtom, undefined);
+    const { roomId, threadId, id, request } = action;
+    const visitId = randomUuid();
+    store.set(pendingRoomDestinationAtom, { roomId, threadId, id, request, visitId });
+    const options = { state: destinationVisitState('room', entry, visitId) };
+    if (threadId == null) navigateRoom(roomId, undefined, options);
+    else navigateRoomThread(roomId, threadId, undefined, options);
+  };
+}
 
 export function bindRoomDestinationAlias(
   store: ReturnType<typeof createStore>,

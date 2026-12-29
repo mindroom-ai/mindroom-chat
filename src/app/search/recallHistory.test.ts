@@ -16,6 +16,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
+import * as attachments from '../event-store/cache/attachmentRepository';
 import {
   __setCacheStoreByteBudgetForTests,
   runCacheEvictionIfOverBudget,
@@ -37,6 +38,7 @@ import {
   storeThreadSummaryInState,
 } from '../event-store/threads/threadSummaryState';
 import { openCachedRoomPermalink } from '../timeline/roomCachedPermalink';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { startRecallHistory } from './recallHistory';
 import { createRecallMeaning } from './recallMeaning';
@@ -284,6 +286,81 @@ it('reports warming during the first fill, not while applying a live change to a
     expect(history.coverage().warming).toBe(false);
   } finally {
     history.stop();
+  }
+});
+
+it('abandons a paused batch for a committed edit without publishing a partial batch', async () => {
+  const session = 'projection-yield';
+  const roomId = '!projection:example.test';
+  const { mx } = coldRoom(roomId);
+  const seed = raw(roomId, '$seed', 'Already searchable');
+  const first = raw(roomId, '$first', 'New message');
+  const tail = {
+    ...raw(roomId, '$tail', 'Old preview'),
+    origin_server_ts: 2,
+    content: {
+      body: 'Old preview',
+      msgtype: 'm.file',
+      url: 'mxc://example.test/old',
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    },
+  };
+  const next = raw(roomId, '$edit', 'Current message');
+  const turn = deferred<void>();
+  const nextWork = deferred<string>();
+  const oldDownload = deferred<undefined>();
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => (now += 20));
+  vi.stubGlobal('scheduler', {
+    yield: () => {
+      nextWork.resolve('foreground turn');
+      return turn.promise;
+    },
+  });
+  vi.spyOn(attachments, 'readDownloadedLongText').mockImplementation(() => {
+    nextWork.resolve('obsolete attachment read');
+    return oldDownload.promise;
+  });
+  const save = (...events: Parameters<typeof saveRoomEventsToCacheCommitted>[2]) =>
+    expect(saveRoomEventsToCacheCommitted(session, roomId, events)).resolves.toBe(true);
+  await save(seed);
+  const published: string[] = [];
+  const history = startRecallHistory(
+    mx,
+    session,
+    vi.fn(),
+    ({ text }) => published.push(text),
+    vi.fn()
+  );
+  try {
+    // The single message must be published without opening the foreground gate.
+    await vi.waitFor(() => expect(published).toEqual(['Already searchable']));
+    await save(first, tail);
+    await expect(nextWork.promise).resolves.toBe('foreground turn');
+    expect(published).toEqual(['Already searchable']);
+    await save({
+      ...next,
+      origin_server_ts: 3,
+      content: {
+        ...next.content,
+        'm.new_content': next.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: tail.event_id },
+      },
+    });
+    turn.resolve();
+    // Completion cannot be held up by the superseded attachment, which stays unresolved.
+    await vi.waitFor(() =>
+      expect(published.toSorted()).toEqual(['Already searchable', 'Current message', 'New message'])
+    );
+    const entries = [...history.entries.values()];
+    expect(entries).toContainEqual(
+      expect.objectContaining({ eventId: '$tail', revision: '$edit', text: 'Current message' })
+    );
+    expect(entries.every(history.current)).toBe(true);
+  } finally {
+    history.stop();
+    turn.resolve();
+    oldDownload.resolve(undefined);
   }
 });
 
