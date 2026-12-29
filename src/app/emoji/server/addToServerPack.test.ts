@@ -34,12 +34,21 @@ const roomWith = (...events: MatrixEvent[]): Room =>
   }) as unknown as Room;
 
 /** The room's synced packs, one per state key. */
+const roomReady = (...events: MatrixEvent[]) =>
+  roomWith(
+    stateEvent('m.room.create', '', { room_version: '10' }),
+    stateEvent('m.room.power_levels', '', { events: { [EMOTES]: 0 } }),
+    ...events
+  );
+
 const roomWithPacks = (packs: Record<string, PackContent>): Room =>
-  roomWith(...Object.entries(packs).map(([key, content]) => stateEvent(EMOTES, key, content)));
+  roomReady(...Object.entries(packs).map(([key, content]) => stateEvent(EMOTES, key, content)));
 
 /** A client whose pack reads return what the server holds; a pack it lacks is a 404. */
 const clientHolding = (serverPacks: Record<string, PackContent>) => {
   const mx = {
+    on: vi.fn(),
+    off: vi.fn(),
     getStateEvent: vi.fn(async (_roomId: string, _type: string, stateKey: string) => {
       if (!(stateKey in serverPacks)) {
         throw new MatrixError({ errcode: 'M_NOT_FOUND', error: 'Not found' }, 404);
@@ -52,6 +61,7 @@ const clientHolding = (serverPacks: Record<string, PackContent>) => {
       })
     ),
     getSafeUserId: vi.fn(() => '@alice:example.org'),
+    getRoom: vi.fn(() => roomReady()),
   };
   return { mx, client: mx as unknown as MatrixClient };
 };
@@ -89,10 +99,22 @@ describe('addToServerPack', () => {
     );
   });
 
+  it('refuses to write if the selected key changes after the room scan', async () => {
+    const first = { images: {} };
+    const newer = { images: { other: { url: 'mxc://example.org/other' } } };
+    const { mx, client } = clientHolding({ '': newer });
+    mx.getStateEvent.mockResolvedValueOnce(first);
+    await expect(
+      addToServerPack(client, roomWithPacks({ '': first }), 'party-parrot', image)
+    ).rejects.toThrow('Server emoji pack changed');
+    expect(mx.getStateEvent).toHaveBeenCalledTimes(2);
+    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+  });
+
   it('starts the first pack when the room has none yet', async () => {
     const { mx, client } = clientHolding({});
 
-    await addToServerPack(client, roomWith(), 'party-parrot', image);
+    await addToServerPack(client, roomReady(), 'party-parrot', image);
 
     expect(mx.sendStateEvent).toHaveBeenCalledTimes(1);
     const [roomId, type, content, stateKey] = mx.sendStateEvent.mock.calls[0]!;

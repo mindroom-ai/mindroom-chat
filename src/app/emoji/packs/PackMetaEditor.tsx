@@ -43,6 +43,7 @@ export function PackAvatar({
 
 type PackMetaEditorProps = {
   meta: PackMetaChanges;
+  canEdit: boolean;
   isSaving: () => boolean;
   avatarUploading: boolean;
   uploadDisabled: boolean;
@@ -58,6 +59,7 @@ type PackMetaEditorProps = {
  */
 export function PackMetaEditor({
   meta,
+  canEdit,
   isSaving,
   avatarUploading,
   uploadDisabled,
@@ -90,7 +92,7 @@ export function PackMetaEditor({
     });
 
   const changeAvatar = (mxc: string | undefined) => {
-    if (isSaving()) return;
+    if (isSaving() || !canEdit) return;
     abandonUpload();
     setFailed(false);
     setAvatarUrl(mxc);
@@ -110,7 +112,7 @@ export function PackMetaEditor({
           <Box gap="200" wrap="Wrap">
             <KitButton
               type="button"
-              disabled={uploadDisabled}
+              disabled={!canEdit || uploadDisabled}
               before={avatarUploading ? <Spinner size="100" variant="Secondary" /> : undefined}
               onClick={() => void uploadAvatar()}
             >
@@ -118,14 +120,14 @@ export function PackMetaEditor({
                 {t('sharedUi.packMeta.upload')}
               </Text>
             </KitButton>
-            {avatarUrl !== meta.avatar_url && (
+            {canEdit && avatarUrl !== meta.avatar_url && (
               <KitButton type="button" fill="None" onClick={() => changeAvatar(meta.avatar_url)}>
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.reset')}
                 </Text>
               </KitButton>
             )}
-            {avatarUrl && (
+            {canEdit && avatarUrl && (
               <KitButton
                 type="button"
                 tone="critical"
@@ -152,6 +154,7 @@ export function PackMetaEditor({
         <TextField
           id="image-pack-name"
           value={name}
+          readOnly={!canEdit}
           onChange={(evt) => setName(evt.currentTarget.value)}
           autoFocus
         />
@@ -163,6 +166,7 @@ export function PackMetaEditor({
         <TextField
           id="image-pack-attribution"
           value={attribution}
+          readOnly={!canEdit}
           onChange={(evt) => setAttribution(evt.currentTarget.value)}
         />
       </Box>
@@ -172,7 +176,7 @@ export function PackMetaEditor({
             {t('sharedUi.packMeta.cancel')}
           </Text>
         </KitButton>
-        <KitButton fill="Solid" type="submit" tone="success" disabled={avatarUploading}>
+        <KitButton fill="Solid" type="submit" tone="success" disabled={!canEdit || avatarUploading}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.save')}
           </Text>

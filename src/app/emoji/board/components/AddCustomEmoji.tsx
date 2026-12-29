@@ -14,7 +14,7 @@ import {
   EmojiImageTooLargeError,
   prepareEmojiImage,
 } from '../../custom/prepareEmojiImage';
-import { readFreshPersonalPack } from '../../custom/readFreshPersonalPack';
+import { getPackSubmission } from '../../custom/packSubmission';
 import {
   addEmoticonToPackContent,
   ShortcodeTakenError,
@@ -22,7 +22,6 @@ import {
   getUserImagePack,
   packsHaveShortcode,
 } from '../../custom/utils';
-import { AccountDataEvent } from '../../../matrix/types/accountData';
 import { loadImageElement } from '../../../lib/dom';
 import { getFileNameWithoutExt } from '../../../lib/mimeTypes';
 import { getMxIdServer } from '../../../matrix/matrix';
@@ -116,14 +115,19 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
       if (target) {
         await addToServerPack(client, target, shortcode, image);
       } else {
-        if (isShortcodeTaken(client, undefined, shortcode))
-          throw new ShortcodeTakenError(shortcode);
-        const fresh = await readFreshPersonalPack(client);
-        // Sync may have brought in a claim while the GET was in flight.
-        if (isShortcodeTaken(client, undefined, shortcode))
-          throw new ShortcodeTakenError(shortcode);
-        const pack = addEmoticonToPackContent(fresh, shortcode, image);
-        await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, pack as never);
+        const assertNameAvailable = () => {
+          if (isShortcodeTaken(client, undefined, shortcode))
+            throw new ShortcodeTakenError(shortcode);
+        };
+        assertNameAvailable();
+        const added = await getPackSubmission(client).submit(
+          () => true,
+          (fresh) => {
+            assertNameAvailable();
+            return addEmoticonToPackContent(fresh, shortcode, image);
+          }
+        );
+        if (!added) throw new Error('Personal pack changed');
       }
       if (!alive()) return;
       setBusy(false);

@@ -7,10 +7,12 @@ import { AddCustomEmoji } from './AddCustomEmoji';
 
 const mx = vi.hoisted(() => ({
   getAccountData: vi.fn(),
+  on: vi.fn(),
+  off: vi.fn(),
   getSafeUserId: vi.fn(() => '@alice:example.org'),
   getUserId: vi.fn(() => '@alice:example.org'),
   http: { authedRequest: vi.fn() },
-  setAccountData: vi.fn(),
+  setAccountDataRaw: vi.fn(),
   uploadContent: vi.fn(),
 }));
 const server = vi.hoisted(() => ({
@@ -115,7 +117,7 @@ describe('AddCustomEmoji', () => {
     mx.getAccountData.mockReturnValue(personalPack({ old: { url: 'mxc://example.org/deleted' } }));
     mx.http.authedRequest.mockResolvedValue({ pack, images: { sticker } });
     mx.uploadContent.mockResolvedValue({ content_uri: 'mxc://example.org/new' });
-    mx.setAccountData.mockResolvedValue({});
+    mx.setAccountDataRaw.mockResolvedValue({});
     const { file, onAdd, submit } = renderForm();
 
     expect(renderer!.root.findByType('input').props.value).toBe('party-parrot');
@@ -129,7 +131,7 @@ describe('AddCustomEmoji', () => {
       Method.Get,
       '/user/%40alice%3Aexample.org/account_data/im.ponies.user_emotes'
     );
-    expect(mx.setAccountData).toHaveBeenCalledWith('im.ponies.user_emotes', {
+    expect(mx.setAccountDataRaw).toHaveBeenCalledWith('im.ponies.user_emotes', {
       pack,
       images: {
         sticker,
@@ -154,7 +156,7 @@ describe('AddCustomEmoji', () => {
 
       await submit();
 
-      expect(mx.setAccountData).not.toHaveBeenCalled();
+      expect(mx.setAccountDataRaw).not.toHaveBeenCalled();
       expect(onAdd).not.toHaveBeenCalled();
       expect(textNodes("Couldn't add the emoji. Try again.")).not.toHaveLength(0);
     }
@@ -177,7 +179,7 @@ describe('AddCustomEmoji', () => {
       info: { w: 32, h: 24, mimetype: 'image/gif', size: 3 },
     });
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
-    expect(mx.setAccountData).not.toHaveBeenCalled();
+    expect(mx.setAccountDataRaw).not.toHaveBeenCalled();
     expect(onAdd).toHaveBeenCalledWith('mxc://example.org/new', 'party-parrot');
   });
 
@@ -206,7 +208,7 @@ describe('AddCustomEmoji', () => {
     server.canAddServerEmoji.mockReturnValue(false);
     mx.http.authedRequest.mockResolvedValue({ images: { old: existing } });
     mx.uploadContent.mockResolvedValue({ content_uri: 'mxc://example.org/new' });
-    mx.setAccountData.mockResolvedValue({});
+    mx.setAccountDataRaw.mockResolvedValue({});
     const { onAdd, submit } = renderForm();
 
     expect(textNodes(personalDescription)).not.toHaveLength(0);
@@ -214,7 +216,7 @@ describe('AddCustomEmoji', () => {
     await submit();
 
     expect(server.addToServerPack).not.toHaveBeenCalled();
-    expect(mx.setAccountData).toHaveBeenCalledWith('im.ponies.user_emotes', {
+    expect(mx.setAccountDataRaw).toHaveBeenCalledWith('im.ponies.user_emotes', {
       images: {
         old: existing,
         'party-parrot': {
@@ -242,7 +244,7 @@ describe('AddCustomEmoji', () => {
     await submit();
 
     expect(server.addToServerPack).toHaveBeenCalledTimes(1);
-    expect(mx.setAccountData).not.toHaveBeenCalled();
+    expect(mx.setAccountDataRaw).not.toHaveBeenCalled();
   });
 
   it('refuses a GIF over 256 KB as soon as it is picked, without uploading it', async () => {
@@ -264,7 +266,7 @@ describe('AddCustomEmoji', () => {
     dom.loadImageElement.mockResolvedValue({ width: 512, height: 256 });
     dom.getThumbnail.mockResolvedValue(resized);
     mx.uploadContent.mockResolvedValue({ content_uri: 'mxc://example.org/new' });
-    mx.setAccountData.mockResolvedValue({});
+    mx.setAccountDataRaw.mockResolvedValue({});
     const { onAdd, submit } = renderForm(
       new File(['jpeg'], 'party parrot.jpg', { type: 'image/jpeg' })
     );
@@ -278,7 +280,7 @@ describe('AddCustomEmoji', () => {
       resized.size,
     ]);
     expect(options).toEqual({ name: 'party parrot.png', type: 'image/png' });
-    expect(mx.setAccountData).toHaveBeenCalledWith('im.ponies.user_emotes', {
+    expect(mx.setAccountDataRaw).toHaveBeenCalledWith('im.ponies.user_emotes', {
       images: {
         'party-parrot': {
           url: 'mxc://example.org/new',
@@ -348,7 +350,7 @@ describe('AddCustomEmoji', () => {
       await typeName(':party parrot:');
       await submit();
 
-      expect(mx.setAccountData).not.toHaveBeenCalled();
+      expect(mx.setAccountDataRaw).not.toHaveBeenCalled();
       expect(onAdd).not.toHaveBeenCalled();
       expect(textNodes(nameTaken)).not.toHaveLength(0);
       expect(addButton().props.disabled).toBe(true);

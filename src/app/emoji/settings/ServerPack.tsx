@@ -20,7 +20,7 @@ const SERVER_PACK_KEY = 'featureUi.settings.emojisStickers.serverPack';
 
 type ServerPackSectionProps = {
   room: Room;
-  onViewPack: (pack: ImagePack) => void;
+  onViewPack: (pack: ImagePack, createIfMissing?: true) => void;
 };
 
 function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
@@ -65,7 +65,7 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
       key={pack.address?.stateKey ?? pack.id}
       title={pack.meta.name ?? sectionTitle}
       after={
-        <KitButton onClick={() => onViewPack(pack)}>
+        <KitButton onClick={() => (livePacks.length ? onViewPack(pack) : onViewPack(pack, true))}>
           <Text as="span" size="B300">
             {viewLabel}
           </Text>
@@ -100,7 +100,7 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
 }
 
 type ServerPackProps = {
-  onViewPack: (pack: ImagePack) => void;
+  onViewPack: (pack: ImagePack, createIfMissing?: true) => void;
 };
 
 /** The homeserver's shared emoji packs, when it has a server emoji room. */

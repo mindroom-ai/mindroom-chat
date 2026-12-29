@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { PackAvatar } from '../../emoji/packs/PackMetaEditor';
-import { submitPack } from '../../emoji/packs/usePackSubmission';
+import { getPackSubmission } from '../../emoji/custom/packSubmission';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
@@ -59,9 +59,13 @@ function NewPackForm({
     setCreating(true);
     setFailed(false);
     const address = { roomId: room.roomId, stateKey };
-    submitPack(client, address, alive, (fresh) =>
-      isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined
-    )
+    const submission = getPackSubmission(client, address);
+    submission
+      .submit(
+        () => alive() && submission.mayEdit(),
+        (fresh) =>
+          isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined
+      )
       .then(
         (applied) => {
           if (!alive()) return;
@@ -269,11 +273,13 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
     setDeleting(true);
     setDeleteFailed(false);
     Promise.all(
-      markedPacks.map((pack) =>
-        submitPack(client, pack.address, alive, (fresh) =>
-          arePlainValuesEqual(fresh, pack.content) ? {} : undefined
-        )
-      )
+      markedPacks.map((pack) => {
+        const submission = getPackSubmission(client, pack.address);
+        return submission.submit(
+          () => alive() && submission.mayEdit(),
+          (fresh) => (arePlainValuesEqual(fresh, pack.content) ? {} : undefined)
+        );
+      })
     )
       .then(
         (applied) => {

@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { ClientEvent, createClient, MatrixEvent, Method, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixError,
+  MatrixEvent,
+  Method,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as dom from '../../lib/dom';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -10,20 +19,31 @@ import { StateEvent } from '../../matrix/types/room';
 import type { PackAddress, PackContent } from '../custom/types';
 import { ImagePackView } from './ImagePackView';
 import { RoomPacksPage } from '../../rooms/settings/RoomPacksPage';
+import { Chats } from '../../settings/pages/Chats';
+import { useServerEmojiRoom } from '../server/useServerEmojiRoom';
+import { addToServerPack } from '../server/addToServerPack';
+import { AddCustomEmoji } from '../board/components/AddCustomEmoji';
 import * as imagePackUpload from './imagePackUpload';
+
+vi.mock('../server/useServerEmojiRoom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/useServerEmojiRoom')>()),
+  useServerEmojiRoom: vi.fn(),
+}));
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.mocked(useServerEmojiRoom).mockReset();
 });
 
-function openPack(kind: string, content: PackContent) {
+function openPack(kind: string, content?: PackContent, roomKey = 'party') {
   const userId = '@viewer:example.org';
   const client = createClient({ baseUrl: 'https://example.org', userId });
-  const address = kind === 'room' ? { roomId: '!room:example.org', stateKey: 'party' } : undefined;
+  const address = kind === 'room' ? { roomId: '!room:example.org', stateKey: roomKey } : undefined;
   const room = address && new Room(address.roomId, client, userId);
   if (room) {
     client.store.storeRoom(room);
+    client.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomEvent.TimelineReset]);
     room.currentState.setStateEvents([
       new MatrixEvent({
         type: StateEvent.RoomCreate,
@@ -66,7 +86,7 @@ function openPack(kind: string, content: PackContent) {
       client.emit(ClientEvent.AccountData, event);
     }
   };
-  sync(content);
+  if (content) sync(content);
   const send = vi.spyOn(client, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
   const set = vi.spyOn(client, 'setAccountDataRaw').mockResolvedValue({});
   vi.spyOn(client, 'getStateEvent').mockImplementation(
@@ -107,6 +127,24 @@ function openPack(kind: string, content: PackContent) {
     expectWrite,
     close,
     reopen,
+    showBoard: (onAdd: (mxc: string, shortcode: string) => void) =>
+      rerender(
+        <MatrixClientProvider value={client}>
+          <AddCustomEmoji
+            file={new File(['gif'], 'new.gif', { type: 'image/gif' })}
+            onAdd={onAdd}
+            onCancel={() => undefined}
+          />
+        </MatrixClientProvider>
+      ),
+    showChats: () => {
+      vi.mocked(useServerEmojiRoom).mockReturnValue(room);
+      rerender(
+        <MatrixClientProvider value={client}>
+          <Chats requestClose={() => undefined} />
+        </MatrixClientProvider>
+      );
+    },
     showRoomPacks: () => {
       if (!room) throw new Error('Expected a room pack');
       rerender(
@@ -228,6 +266,10 @@ it('does not recreate a deleted room pack from a metadata editor with empty open
   click('Save');
   await expectBlocked(write, 'Cancel');
   expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
+  expect(screen.getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(true);
+  expect(screen.getByText('No Packs')).toBeTruthy();
+  click('Cancel');
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
 });
 
 it('keeps an open image form if the image is deleted, then shows the latest pack on Cancel', () => {
@@ -310,6 +352,126 @@ it('skips a removal when the target is already absent', async () => {
   expect(screen.getByText(':dog:')).toBeTruthy();
 });
 
+it('creates the first server emoji from the Chats placeholder', async () => {
+  const { client, send, showChats, sync } = openPack('room', undefined, '');
+  vi.mocked(client.getStateEvent).mockRejectedValueOnce(
+    new MatrixError({ errcode: 'M_NOT_FOUND' }, 404)
+  );
+  showChats();
+  const server = screen.getAllByText('Server Emoji').at(-1)!.closest('[data-focus-id]');
+  const buttons = server
+    ? within(server as HTMLElement).getAllByRole('button', { name: 'View' })
+    : screen.getAllByRole('button', { name: 'View' });
+  fireEvent.click(buttons.at(-1)!);
+  const finish = await beginUpload(client);
+  await finish();
+  await apply();
+  expect(send).toHaveBeenCalledWith(
+    '!room:example.org',
+    StateEvent.PoniesRoomEmotes,
+    { images: { bird } },
+    ''
+  );
+  await act(async () => sync({}));
+  expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+});
+
+it('makes an open live pack read-only on a tombstone or power-only sync', async () => {
+  const { client, room, sync, send, showChats } = openPack('room', added);
+  showChats();
+  fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
+  click('Remove :dog:');
+  act(() =>
+    room!.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomPowerLevels,
+        room_id: room!.roomId,
+        state_key: '',
+        content: { state_default: 50, users: { '@viewer:example.org': 0 } },
+      }),
+    ])
+  );
+  expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
+  await apply();
+  expect(client.getStateEvent).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  click('Reset');
+  act(() =>
+    room!.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomPowerLevels,
+        room_id: room!.roomId,
+        state_key: '',
+        content: { state_default: 50, users: { '@viewer:example.org': 100 } },
+      }),
+    ])
+  );
+  act(() => sync({}));
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('No Packs');
+});
+
+it.each([
+  ['personal', true],
+  ['personal', false],
+  ['room', true],
+  ['room', false],
+] as const)(
+  'shows a coalesced %s pack without manual retry (before ACK=%s)',
+  async (kind, early) => {
+    const { close, reopen, sync, send, set } = openPack(kind, added);
+    const pending = deferred<{ event_id: string }>();
+    send.mockReturnValueOnce(pending.promise);
+    set.mockReturnValueOnce(pending.promise.then(() => ({})));
+    const combined = {
+      pack: { display_name: 'Combined name' },
+      images: { ...added.images, cat: { ...cat, body: 'First label' } },
+    };
+    editBody('First label');
+    await apply();
+    close();
+    if (early) act(() => sync(combined));
+    await act(async () => pending.finish({ event_id: '$accepted' }));
+    if (!early) await act(async () => sync(combined));
+    reopen();
+    expect(screen.getByText('Combined name')).toBeTruthy();
+    expect(screen.getByText('First label')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  }
+);
+
+it('does not let the board replace a room pack whose edit PUT is outstanding', async () => {
+  const { client, room, send, close } = openPack('room', added);
+  const pending = deferred<{ event_id: string }>();
+  send.mockReturnValueOnce(pending.promise);
+  editBody('First label');
+  await apply();
+  close();
+  await expect(addToServerPack(client, room!, 'bird', bird)).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => pending.finish({ event_id: '$saved' }));
+});
+
+it('does not let the personal board replace an outstanding editor PUT', async () => {
+  const { client, set, showBoard } = openPack('personal', added);
+  const pending = deferred<Record<string, never>>();
+  set.mockReturnValueOnce(pending.promise);
+  editBody('First label');
+  await apply();
+  const onAdd = vi.fn();
+  vi.spyOn(dom, 'loadImageElement').mockResolvedValue(new Image(32, 32));
+  vi.spyOn(client, 'uploadContent').mockResolvedValue({ content_uri: bird.url });
+  showBoard(onAdd);
+  const input = screen.getByRole('textbox');
+  await act(async () => fireEvent.submit(input.closest('form')!));
+  expect(client.uploadContent).toHaveBeenCalledOnce();
+  expect(client.http.authedRequest).toHaveBeenCalledOnce();
+  expect(set).toHaveBeenCalledOnce();
+  expect(onAdd).not.toHaveBeenCalled();
+  await act(async () => pending.finish({}));
+});
+
 it.each([
   ['room', true],
   ['room', false],
@@ -336,12 +498,15 @@ it.each([
     await act(async () => response.finish({ event_id: '$first' }));
     click('Reset');
   }
-  act(() => sync({ ...added, pack: { display_name: 'Queued name' } }));
+  await act(async () => sync({ ...added, pack: { display_name: 'Queued name' } }));
   expect(screen.getByText('First label')).toBeTruthy();
   click('Remove :dog:');
   await apply();
-  act(() => sync(accepted, '$first'));
-  expect(fresh).toHaveBeenCalledTimes(2);
+  const second = { ...accepted, images: { cat: accepted.images.cat } };
+  fresh.mockResolvedValueOnce(second);
+  await act(async () => sync(accepted, '$first'));
+  expect(screen.queryByText(':dog:')).toBeNull();
+  expect(fresh).toHaveBeenCalledTimes(4);
   expect(write).toHaveBeenCalledTimes(2);
   expectWrite({ ...accepted, images: { cat: accepted.images.cat } });
 });
@@ -438,10 +603,10 @@ it.each(['room', 'personal'])(
     const remote = { ...first, pack: { display_name: 'Newer name' } };
     editBody('Accepted label');
     await apply();
-    act(() => sync({ ...added, pack: { display_name: 'Queued name' } }));
     const read =
       kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
-    read.mockResolvedValueOnce(remote);
+    read.mockResolvedValueOnce(remote).mockResolvedValueOnce(remote);
+    await act(async () => sync({ ...added, pack: { display_name: 'Queued name' } }));
     editBody('Later draft', 'dog');
     await apply();
     expect(write).toHaveBeenCalledTimes(1);
@@ -474,10 +639,8 @@ it('confirms coalesced personal sync without an exact echo or a draft', async ()
     pack: { display_name: 'Combined name' },
     images: { ...added.images, cat: { ...cat, body: 'First label' } },
   };
-  act(() => sync(combined));
-  expect(screen.queryByText('Combined name')).toBeNull();
   vi.mocked(client.http.authedRequest).mockRejectedValueOnce(new Error('Offline'));
-  await act(async () => click('Retry'));
+  await act(async () => sync(combined));
   expect(screen.queryByText('Combined name')).toBeNull();
   await act(async () => click('Retry'));
   expect(screen.getByText('Combined name')).toBeTruthy();
@@ -631,8 +794,8 @@ it.each(['personal', 'room'])('adds uploads to the latest live %s pack', async (
 it.each([true, false])('keeps an upload stale after room deletion (form=%s)', async (form) => {
   const { client, sync, write } = openPack('room', base);
   const finish = await beginUpload(client);
-  act(() => sync({}));
   if (form) click('Edit');
+  act(() => sync({}));
   await finish();
   await expectBlocked(write, 'Reset');
   expect(screen.getByText(':bird:')).toBeTruthy();
