@@ -2550,6 +2550,24 @@ it('fills vacated preview slots offline without retargeting Enter and keeps Show
   expect(selectedId(view)).toBe(ids[5]);
 });
 
+it('restores server order when the pinned match fits after reconnect', async () => {
+  const items = Array.from({ length: 5 }, (_, n) => messageHit(n + 1));
+  const pinned = items[2]!;
+  setMessages({ status: 'done', items });
+  const view = renderPalette();
+  await type(view, 'walrus');
+  await chooseHistoryRow(view, pinned.id, 'arrow');
+
+  setMessages({ status: 'offline', items: [] });
+  await act(async () => view.update(paletteElement()));
+  expect(optionIds(view)).toEqual([]);
+
+  setMessages({ status: 'done', items });
+  await act(async () => view.update(paletteElement()));
+  expect(optionIds(view)).toEqual([...items.map(({ id }) => id), 'search-page']);
+  expect(selectedId(view)).toBe(pinned.id);
+});
+
 it('restores the pinned server match after a full offline backfill without opening it', async () => {
   const hit = messageHit(1);
   const server = {

@@ -380,18 +380,12 @@ export function CommandPalette({
     grow = true
   ) => {
     const shown = snapshot.orders[id] ?? [];
-    const pinned = id === 'messages' ? cursor.id : undefined;
-    // Let a returning match rejoin after the preview, without pulling it out of Related.
-    const retained =
-      pinned && !shown.includes(pinned) && !snapshot.orders.related?.includes(pinned)
-        ? [...shown, pinned]
-        : shown;
     // A single unquoted word has no phrase tier. Its exact hits can still lead prefixes.
     const exactWord =
       id === 'messages' && !parsed.whole && !parsed.strict && parsed.terms.length === 1;
     const minimumLeadTier = exactWord ? PHRASE_TIER - 1 : PHRASE_TIER;
     const rows = holdPaletteRows(
-      retained,
+      shown,
       ranked,
       limit,
       ({ recallRank }) => {
@@ -400,6 +394,16 @@ export function CommandPalette({
       },
       grow
     );
+    const pinned = id === 'messages' ? cursor.id : undefined;
+    // Append only if the normal order left out the returning match, and keep Related in place.
+    if (
+      pinned &&
+      !rows.some((row) => row.id === pinned) &&
+      !snapshot.orders.related?.includes(pinned)
+    ) {
+      const row = ranked.find((candidate) => candidate.id === pinned);
+      if (row) rows.push(row);
+    }
     const ids = rows.map((row) => row.id);
     orders[id] = ids;
     ordersChanged ||= ids.length !== shown.length || ids.some((key, i) => key !== shown[i]);
