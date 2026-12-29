@@ -29,7 +29,8 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
   const messageMenu = `“${t('mindroomUi.messages.mindroomMessage.moreOptions')}” (⋮)`;
   // Dots lie flat on a thread card and stand upright in an open thread.
   const threadMenu = `“${t('threadActions.more')}” (⋯ or ⋮)`;
-  const hiddenThreads = `in Compact view, use the filter icon in the room header or ${roomMenu} if the filter bar is hidden, then go to “${t('thread.filters.open')}” → “${t('threadFilter.visibility')}”`;
+  const hiddenThreads = `open “${t('home.recent.allThreads')}” in ${t('nav.home')}, or use Compact view in the room (with the filter icon in its header or ${roomMenu} if the filter bar is hidden). Then go to “${t('thread.filters.open')}” → “${t('threadFilter.visibility')}”`;
+  const openConnections = `Open “${t('settings.general.connections.sectionTitle')}” from the sidebar or “${t('featureUi.homeNav.options')}” (⋮) in ${t('nav.home')}, or choose “${t('settings.general.connections.open')}” in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.agentsServers')}`;
   const guide = (
     id: string,
     question: string,
@@ -51,7 +52,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     start: [
       'start-thread',
       'How do I start a new thread?',
-      `If the composer at the bottom of the room says it will start a new thread, write your first message there and send it. In Compact view that opens the new thread right away. Otherwise, choose “${t('mindroomUi.messages.mindroomMessage.replyInThread')}” in the menu of a room message to start one from it.`,
+      `If the composer at the bottom of the room says it will start a new thread, write your first message there and send it. In Compact view that opens the new thread right away. Otherwise, choose “${t('mindroomUi.messages.mindroomMessage.replyInThread')}” in the menu of a room message, then write your reply and send it.`,
       ['compose', 'create', 'topic'],
     ],
     reply: [
@@ -63,7 +64,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     title: [
       'thread-titles',
       'How do thread titles work?',
-      `A thread uses the start of its first message as the title until it has a summary. To name it yourself, choose “${t('threadActions.editSummary')}” in ${threadMenu} when offered. To ask an agent for a new title, choose “${t('threadActions.regenerate')}” in that menu when offered, select an agent, and choose “${t('threadActions.sendRequest')}”. The agent needs the thread summary tool.`,
+      `A thread uses the start of its first message as the title until it has a summary. To name it yourself, choose “${t('threadActions.editSummary')}” in ${threadMenu} when offered, enter it, and press “${t('threadActions.save')}”. To ask an agent for a new title, choose “${t('threadActions.regenerate')}” in that menu when offered, select an agent, and choose “${t('threadActions.sendRequest')}”. The agent needs the thread summary tool.`,
       ['regenerate title', 'rename', 'heading'],
     ],
     order: [
@@ -76,7 +77,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'thread-states',
       'What do the marks on a thread card mean?',
       'A moving dot means an agent is replying, and a colored edge and time mark an unread thread. A check marks a resolved thread, and a clock can mark a snoozed thread. What stays visible depends on your filters.',
-      ['badge', 'indicator'],
+      ['badge', 'indicator', 'finished', 'status'],
     ],
     resolve: [
       'resolve-thread',
@@ -87,7 +88,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     filters: [
       'filter-threads',
       'How do I filter or sort threads in a room?',
-      `If the filter bar is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. Use “${t('threadFilter.time')}” to narrow by recent activity or “${t('thread.filters.open')}” to choose what to show. In the list layout, click the sort button (“${t('mindroomUi.threads.roomThreadOverview.natural')}” or “${t('mindroomUi.threads.roomThreadOverview.lastReply')}”) to change the order.`,
+      `The filter bar is there in Compact view, and in rooms with agents in the other view too. If it is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. Use “${t('threadFilter.time')}” to narrow by recent activity or “${t('thread.filters.open')}” to choose what to show. In the list layout, click the sort button (“${t('mindroomUi.threads.roomThreadOverview.natural')}” or “${t('mindroomUi.threads.roomThreadOverview.lastReply')}”) to change the order. “${t('home.recent.allThreads')}” in ${t('nav.home')} filters threads from all your rooms.`,
       ['narrow', 'recent', 'older'],
     ],
     snooze: [
@@ -112,7 +113,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'activity',
       'What does Activity show?',
       t('tour.steps.activity.text'),
-      ['notifications', 'updates', 'inbox'],
+      ['notifications', 'updates', 'inbox', 'completed'],
     ],
   };
   const tourGuides = TOUR_STEP_IDS.map((step) => {
@@ -181,7 +182,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'share-link',
       'How do I share a link to a room, thread, message, or person?',
-      `For a room, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.copyLink')}” in the ${roomMenu}. For a thread, use “${t('threadActions.copy')}” in ${threadMenu}; for a sent message, choose “${t('mindroomUi.messages.messageCopyActions.copyLink')}” in its ${messageMenu} menu. For a space, use “${t('sharedUi.space.copyLink')}” in the space’s menu. For a person, open their profile card, press “${t('sharedUi.userChips.share')}”, and choose “${t('sharedUi.userChips.copyUserLink')}” or “${t('sharedUi.userChips.copyUserId')}”. Paste the copied link where you want to share it. To connect two threads without copying messages, use “${t('threadLinks.choose')}” in the thread menu when offered and pick a different thread or paste its link, then choose “${t('threadLinks.link')}”.`,
+      `For a room, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.copyLink')}” in the ${roomMenu}. For a thread, use “${t('threadActions.copy')}” in ${threadMenu}; for a sent message, choose “${t('mindroomUi.messages.messageCopyActions.copyLink')}” in its ${messageMenu} menu. For a space, use “${t('sharedUi.space.copyLink')}” in the space’s menu. For a person, open their profile card (then “${t('sharedUi.agentCard.more')}” if it’s an agent), press “${t('sharedUi.userChips.share')}”, and choose “${t('sharedUi.userChips.copyUserLink')}”; “${t('sharedUi.userChips.copyUserId')}” copies their Matrix ID instead. Paste the copied link where you want to share it. To connect threads without copying messages, use “${t('threadLinks.choose')}” in the thread menu when offered and pick a different thread or paste its link, then choose “${t('threadLinks.link')}”.`,
       ['permalink', 'clipboard', 'url']
     ),
     guide(
@@ -200,7 +201,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'create-or-configure-agent',
       'Can I create or configure an agent in Chat?',
-      `If you have invite permission, use “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” in the ${roomMenu}, find the agent, and press “${t('featureUi.room.membersDrawer.invite')}” beside it to add an existing agent. If you can edit room settings, use that same menu’s “${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')}” → “${t('featureUi.roomSettings.navigation.mindroom')}” to change room-wide agent instructions, the default model, and reply behavior. Create agents and change their underlying configuration in MindRoom itself, not in those room settings.`,
+      `If you have invite permission, use “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” in the ${roomMenu}, find the agent, and press “${t('featureUi.room.membersDrawer.invite')}” beside it to add an existing agent. If you can edit room settings, use that same menu’s “${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')}” → “${t('featureUi.roomSettings.navigation.mindroom')}” to change room-wide agent instructions (press “${t('featureUi.roomSettings.mindroom.save')}” after editing them), the default model, and reply behavior. Create agents and change their underlying configuration in MindRoom itself, not in those room settings.`,
       ['bot', 'persona', 'system prompt', 'new', 'make'],
       link('room/settings/mindroom', t('featureUi.roomSettings.navigation.mindroom'))
     ),
@@ -299,14 +300,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'tool-approvals',
       'How do I approve a tool call, auto-approve for a time, or stop auto-approval?',
-      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”. In the thread, “${t('mindroomUi.messages.approvalDecisionControls.deny')}” asks for an optional reason before you confirm; in ${t('activity.title')} it denies right away. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration. To end it early, open “1 active permission” (or more) at the top of the thread and choose “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}”. If the thread shows “${t('mindroomUi.autoApprove.label')}” there instead, send “/auto_approve off” in the thread.`,
+      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”. In the thread, “${t('mindroomUi.messages.approvalDecisionControls.deny')}” asks for an optional reason before you confirm; in ${t('activity.title')} it denies right away. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration. To end it early, open “1 active permission” (or more) at the top of the thread and choose “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}”. An “${t('mindroomUi.autoApprove.label')}” label there is a separate permission you started with a command; send “/auto_approve off” in the thread to end that one.`,
       ['permission', 'consent', 'revoke'],
       link('page/activity', t('activity.title'))
     ),
     guide(
       'save-or-remind-message',
       'How do I save a message for later or set a reminder?',
-      `On a sent message, open ${messageMenu} and choose “${t('featureUi.savedMessages.save')}” or, if reminders are available, “${t('featureUi.reminders.create')}”, pick a time, and press “${t('featureUi.reminders.save')}”. Use “${t('featureUi.savedMessages.unsave')}” on a saved message to remove it from the list. Find them in ${t('activity.title')} under ${t('featureUi.savedMessages.tab')} or ${t('featureUi.reminders.tab')}.`,
+      `On a sent message, open ${messageMenu} and choose “${t('featureUi.savedMessages.save')}”, which saves it right away. If reminders are available, choose “${t('featureUi.reminders.create')}” instead, pick a time, and press “${t('featureUi.reminders.save')}”. Use “${t('featureUi.savedMessages.unsave')}” on a saved message to remove it from the list. Find them in ${t('activity.title')} under ${t('featureUi.savedMessages.tab')} or ${t('featureUi.reminders.tab')}.`,
       ['bookmark', 'nudge', 'remember'],
       link('page/activity', t('featureUi.savedMessages.tab'), { tab: 'saved' }),
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
@@ -364,7 +365,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'room-notifications',
       'How do I mute a room or change notifications and keywords?',
-      `Open the ${roomMenu}, choose ${t('mindroomUi.threads.mindroomRoomViewHeader.notifications')}, and pick “${t('sharedUi.roomNotificationSwitcher.option3')}” or another mode. To get notifications for specific words, go to ${t('settings.title')} → ${t('settings.nav.notifications')} → “${t('featureUi.settings.notifications.keywordMessages.keywordMessages')}”, type a word that should notify you, and press “${t('featureUi.settings.notifications.keywordMessages.save')}”. To notify everyone, type “@room” in the composer and pick the suggestion labeled “${t('sharedUi.userMentionAutocomplete.notifyRoom')}” if you have permission.`,
+      `Open the ${roomMenu}, choose ${t('mindroomUi.threads.mindroomRoomViewHeader.notifications')}, and pick “${t('sharedUi.roomNotificationSwitcher.option3')}” or another mode. To get notifications for specific words, go to ${t('settings.title')} → ${t('settings.nav.notifications')} → “${t('featureUi.settings.notifications.keywordMessages.keywordMessages')}”, type a word that should notify you, and press “${t('featureUi.settings.notifications.keywordMessages.save')}”. To notify everyone, type “@room” in the composer and pick the suggestion labeled “${t('sharedUi.userMentionAutocomplete.notifyRoom')}” if you have permission, then send your message.`,
       ['silence', 'bell', 'alerts', 'push', 'disable'],
       link('settings/notifications', t('settings.nav.notifications'), { setting: 'notifyKeywords' })
     ),
@@ -384,7 +385,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'voice-call',
       'How do I start a voice call?',
-      `Use the phone icon in the room header, shown when calls are available. If it says “${t('featureUi.calls.header.startCall')}” or “Join the call”, it opens the call panel; press “${t('featureUi.call.prescreenControls.join')}” there to enter. During a call it says “${t('featureUi.calls.header.showCall')}” or “${t('featureUi.calls.header.hideCall')}”, and “${t('featureUi.call.callControls.end')}” in the panel leaves the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; confirm the recording in the Mac prompt. In a regular call, use “${t('featureUi.call.controls.startScreenshare')}” to share your screen when offered, or the gear (“${t('featureUi.call.callControls.settings')}”) to choose a microphone or camera when available.`,
+      `Use the phone icon in the room header, shown when calls are available. If it says “${t('featureUi.calls.header.startCall')}” or “Join the call”, it opens the call panel; press “${t('featureUi.call.prescreenControls.join')}” there to enter. During a call it says “${t('featureUi.calls.header.showCall')}” or “${t('featureUi.calls.header.hideCall')}”, and “${t('featureUi.call.callControls.end')}” in the panel leaves the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “${t('featureUi.call.controls.startScreenshare')}” to share your screen when offered, or the gear (“${t('featureUi.call.callControls.settings')}”) to choose a microphone or camera when available.`,
       ['talk', 'ring', 'join', 'meeting', 'phone', 'agent']
     ),
     guide(
@@ -394,26 +395,43 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['add', 'upload', 'image', 'photo', 'picture', 'pdf', 'document', 'attachment']
     ),
     guide(
-      'connect-model-key-app',
-      'How do I connect a model account, an API key, or an external app?',
-      `Choose “${t('settings.general.connections.open')}” in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.agentsServers')}, or “${t('settings.general.connections.sectionTitle')}” in the sidebar or “${t('featureUi.homeNav.options')}” (⋮). You see only the sections your server offers. For a service such as Google or GitHub, open “Agents & tools” and press “Connect” beside it. For a model account, open “Model accounts” and press “Connect Codex”. For an API key, open “Agent Keys”, expand the agent, press “Set key” beside a service (or “Add service” for a new one), paste the key, and save. “External apps” is the reverse: it lets other apps use your agents’ tools.`,
+      'connect-service',
+      'How do I connect a service such as GitHub or Google to an agent?',
+      `${openConnections}. Under “Agents & tools”, expand the agent and press “Connect” beside the service. Choose “Continue in browser”, sign in, and approve the access. If Chat doesn’t finish by itself, paste the code from the browser into “Return code” there and press “Submit code”; never paste it into a conversation. You see only the services your server offers.`,
+      ['link', 'login', 'sign in', 'oauth', 'integration', 'tool', 'outside', 'account'],
+      link('connections/agents', 'Agents & tools')
+    ),
+    guide(
+      'connect-model-account',
+      'How do I connect a model account such as Codex?',
+      `${openConnections}. Under “Model accounts”, press “Connect Codex” (or “Reconnect”). Copy the code it shows, choose “Open OpenAI sign-in”, and enter the code there to finish. Codex is the only model account you can sign in to there; for another provider, such as Claude, ask your server’s admin. If the section is missing, your server doesn’t offer it.`,
       [
+        'ai',
         'add',
         'link',
         'login',
         'provider',
-        'credential',
-        'oauth',
-        'integration',
         'openai',
-        'claude',
-        'google',
-        'github',
-        'codex',
+        'chatgpt',
+        'gpt',
         'sign in',
         'subscription',
       ],
-      link('connections/overview', t('settings.general.connections.sectionTitle'))
+      link('connections/models', 'Model accounts')
+    ),
+    guide(
+      'add-api-key',
+      'How do I add or replace an API key?',
+      `${openConnections}. Under “Agent Keys”, expand the agent. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Use an API key instead” or “Replace key”; paste the key and press “Save”. For a new service, choose “Add service”, pick a preset or fill in the details, enter the key, and press “Save service”. You need permission to manage that agent’s keys. MindRoom adds them to requests the agent’s commands make; they don’t change which model it uses.`,
+      ['connect', 'credential', 'provider', 'token', 'secret', 'openai'],
+      link('connections/keys', 'Agent Keys')
+    ),
+    guide(
+      'connect-external-app',
+      'How do I let an external app such as Claude Code use my agents’ tools?',
+      `${openConnections}. If “External apps” is offered, expand an agent under “Tool access” there and tick the tools to share. Then run the command shown for your app in a terminal and sign in, with “/mcp” in Claude Code or “codex mcp login mindroom” in Codex. The tools you tick are available to every app you connect this way.`,
+      ['connect', 'mcp', 'gateway', 'integration'],
+      link('connections/apps', 'External apps')
     ),
     guide(
       'open-canvas',
@@ -439,14 +457,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'give-mac-access',
       'How do I give an agent access to my Mac?',
-      `With a supported Mac and an eligible agent, use “${t('featureUi.desktopAccess.roomHeader.giveAccess')}” in the room header or ${roomMenu}, or “${t('featureUi.desktopAccess.roomHeader.manageAccess')}” if access is already active. In the native app, “/desktop” by itself also opens the dialog when access is available. In the Mac app, choose the agent, then “${t('featureUi.desktopAccess.actions.allowFullAccess')}” to allow everything, or “${t('featureUi.desktopAccess.actions.chooseLimits')}” to pick apps, folders, and commands and confirm with “${t('featureUi.desktopAccess.limits.save')}”. Screen control also needs macOS Accessibility and Screen Recording permission for MindRoom.`,
+      `With a supported Mac and an eligible agent, use “${t('featureUi.desktopAccess.roomHeader.giveAccess')}” in the room header or ${roomMenu}, or “${t('featureUi.desktopAccess.roomHeader.manageAccess')}” if access is already active. In the native app, “/desktop” by itself also opens the dialog when access is available. In the Mac app, choose the agent, then “${t('featureUi.desktopAccess.actions.allowFullAccess')}” to allow everything, or “${t('featureUi.desktopAccess.actions.chooseLimits')}” to set limits and confirm with “${t('featureUi.desktopAccess.limits.save')}”. Screen control and shell approval are set per agent, but the allowed apps, folders, and shell switch are shared by all agents paired with your account. If this agent already has access, choose “${t('featureUi.desktopAccess.actions.editLimits')}” and “${t('featureUi.desktopAccess.limits.saveChanges')}” to change it, or “${t('featureUi.desktopAccess.actions.disconnect')}” to end it. Screen control also needs macOS Accessibility and Screen Recording permission for MindRoom.`,
       ['pair', 'control', 'permissions', 'local computer'],
       link('dialog/desktop-access', t('featureUi.desktopAccess.roomHeader.giveAccess'))
     ),
     guide(
       'create-room-or-space',
       'How do I create a room, a sub-room, or a space?',
-      `Open the command palette with ${keys('palette')} or “${t('commandPalette.findAnything')}”, then choose “${t('commandPalette.actions.createRoom')}” or “${t('commandPalette.actions.createSpace')}” if offered, enter a name, and press “${t('featureUi.createRoom.create')}”. On Home, the plus by “${t('featureUi.homeNav.outsideSpaces')}” can also offer “${t('featureUi.createSpace.createSpaceModal.newSpace')}”. In a room that supports sub-rooms, open the ${roomMenu} and choose “${t('featureUi.subRooms.newSubRoom')}” if you have permission.`,
+      `Open the command palette with ${keys('palette')} or “${t('commandPalette.findAnything')}”, then choose “${t('commandPalette.actions.createRoom')}” or “${t('commandPalette.actions.createSpace')}” if offered, enter a name, and press “${t('featureUi.createRoom.create')}”. On Home, the plus by “${t('featureUi.homeNav.outsideSpaces')}” can also offer “${t('featureUi.createSpace.createSpaceModal.newSpace')}”. In a room that supports sub-rooms, open the ${roomMenu} and choose “${t('featureUi.subRooms.newSubRoom')}” if you have permission, enter a name, and press “${t('featureUi.createRoom.create')}”.`,
       ['add', 'make', 'start', 'new chat', 'group', 'organization', 'nested'],
       link('dialog/create-room', t('nav.createRoom')),
       link('dialog/create-space', t('nav.createSpace')),
@@ -462,7 +480,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'change-password',
       'How do I change or reset my password?',
-      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password, choose “${t('sharedUi.passwordResetForm.resetPassword')}”, open the link in the email you get, then return to that page and choose “${t('sharedUi.emailStage.continue')}”. That sets the new password and logs out your other sessions. It only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”. Enter the current password or key, press “${t('sharedUi.deviceVerificationSetup.continue')}”, then enter the new password twice and press “${t('sharedUi.recoveryPassword.change')}”.`,
+      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password, choose “${t('sharedUi.passwordResetForm.resetPassword')}”, open the link in the email you get, then return to that page and choose “${t('sharedUi.emailStage.continue')}”. That sets the new password and logs out your other sessions. It only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”. Enter the current password or key, press “${t('sharedUi.deviceVerificationSetup.continue')}”, enter the new password twice, and press “${t('sharedUi.recoveryPassword.change')}”. Then tick “${t('sharedUi.recoveryPassword.savedCheckbox')}” and press “${t('sharedUi.recoveryPassword.done')}”.`,
       ['forgot', 'login', 'recovery password'],
       link('settings/privacy', t('sharedUi.recoveryPassword.title'), {
         setting: 'recoveryPassword',
@@ -471,7 +489,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'back-up-encryption-keys',
       'How do I back up my encryption keys?',
-      `Go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → ${t('sharedUi.backupRestore.encryptionBackup')} to check the server backup. If your verified session offers “${t('sharedUi.recoveryPassword.turnOnBackup')}”, choose it, enter your recovery password or key, and press “${t('sharedUi.recoveryPassword.turnOnBackup')}” again. For a password-protected file, open “${t('featureUi.settings.advanced')}” on that same page and choose “${t('featureUi.settings.devices.localBackup.expand')}” beside “${t('featureUi.settings.devices.localBackup.exportMessagesData')}”. Enter a new password of at least 12 characters twice and press “${t('featureUi.settings.devices.localBackup.export')}”.`,
+      `Go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → ${t('sharedUi.backupRestore.encryptionBackup')} to check the server backup. If your verified session offers “${t('sharedUi.recoveryPassword.turnOnBackup')}”, choose it, enter your recovery password or key, and press “${t('sharedUi.recoveryPassword.turnOnBackup')}” again. For a password-protected file, open “${t('featureUi.settings.advanced')}” on that same page and choose “${t('featureUi.settings.devices.localBackup.expand')}” beside “${t('featureUi.settings.devices.localBackup.exportMessagesData')}”. Enter a new password of at least 12 characters, not counting spaces, twice and press “${t('featureUi.settings.devices.localBackup.export')}”.`,
       ['recovery', 'restore', 'device', 'encrypted history'],
       link('settings/privacy', t('sharedUi.backupRestore.encryptionBackup'), {
         setting: 'keyBackup',
@@ -483,8 +501,8 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'report-a-bug',
       'How do I report a problem with a message or a reply?',
-      `In the message’s ${messageMenu}, choose “${t('mindroomUi.messages.bugReport.report')}” if your server accepts bug reports, then press “${t('mindroomUi.messages.bugReport.send')}”. In an encrypted room the text is left out unless you tick “${t('mindroomUi.messages.bugReport.includeText')}”. Otherwise, when developer tools are on, “${t('mindroomUi.messages.bugReport.download')}” saves a local report instead.`,
-      ['broken', 'feedback', 'error', 'diagnostics']
+      `In the message’s ${messageMenu}, choose “${t('mindroomUi.messages.bugReport.report')}” if your server accepts bug reports, then press “${t('mindroomUi.messages.bugReport.send')}”. In an encrypted room the text is left out unless you tick “${t('mindroomUi.messages.bugReport.includeText')}”. Otherwise, when developer tools are on, “${t('mindroomUi.messages.bugReport.download')}” saves a local file instead, which can contain message text.`,
+      ['broken', 'feedback', 'error', 'diagnostics', 'issue', 'wrong answer']
     ),
     guide(
       'create-poll',
@@ -513,13 +531,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'copy-or-forward-message',
       'How do I copy a message without its link or forward it?',
-      `Open the message’s ${messageMenu} menu and choose “${t('mindroomUi.messages.messageCopyActions.copyText')}” to copy the text, not a link. This is for text messages, not pictures or file attachments. For replies with tool calls, “${t('mindroomUi.messages.messageCopyActions.copyTextWithToolCalls')}” may be a terminal icon beside it instead of a separate row. To forward a message that offers “${t('featureUi.forwardMessage.action')}”, choose that, pick a destination, tick “${t('featureUi.forwardMessage.allowAgentTrigger')}” if you want agents there to answer, and press “${t('featureUi.forwardMessage.send')}”. Text from an encrypted room can’t be forwarded, and its attachments can only go to another encrypted room.`,
+      `Open the message’s ${messageMenu} menu and choose “${t('mindroomUi.messages.messageCopyActions.copyText')}” to copy the text, not a link. This is for text messages, not pictures or file attachments. For replies with tool calls, “${t('mindroomUi.messages.messageCopyActions.copyTextWithToolCalls')}” may be a terminal icon beside it instead of a separate row. To forward a message that offers “${t('featureUi.forwardMessage.action')}”, choose that, pick a destination, tick “${t('featureUi.forwardMessage.allowAgentTrigger')}” if it appears (you can’t send there without it), and press “${t('featureUi.forwardMessage.send')}”. Text from an encrypted room can’t be forwarded, and its attachments can only go to another encrypted room.`,
       ['copy contents', 'forwarded']
     ),
     guide(
       'join-room-or-space',
       'How do I join a public space or a room someone sent me?',
-      `On the “${t('nav.rooms')}” tab in ${t('nav.home')}, choose “${t('sharedUi.joinAddressPrompt.joinARoom')}” directly if Home is empty, or from the plus menu by “${t('featureUi.homeNav.outsideSpaces')}” otherwise. Search or paste a Matrix address or link, then press “${t('sharedUi.roomCard.join')}” or “${t('sharedUi.roomCard.requestToJoin')}” beside the result. To browse public rooms and spaces, choose “${t('sharedUi.joinAddressPrompt.browseExplore')}” there, or “${t('nav.exploreCommunity')}” in the sidebar or “${t('featureUi.homeNav.options')}” (⋮). For an invite, press “${t('activity.actions.join')}” on it in ${t('activity.title')}, or “${t('sharedUi.invites.accept')}” in the list of invites.`,
+      `On the “${t('nav.rooms')}” tab in ${t('nav.home')}, choose “${t('sharedUi.joinAddressPrompt.joinARoom')}” directly if Home is empty, or from the plus menu by “${t('featureUi.homeNav.outsideSpaces')}” otherwise. Search or paste a Matrix address or link, then press “${t('sharedUi.roomCard.join')}” beside the result. If it says “${t('sharedUi.roomCard.requestToJoin')}”, choose that, add a message if you want, and press “${t('sharedUi.roomAccessControl.sendRequest')}”; an admin has to let you in. To browse public rooms and spaces, choose “${t('sharedUi.joinAddressPrompt.browseExplore')}” there, or “${t('nav.exploreCommunity')}” in the sidebar or “${t('featureUi.homeNav.options')}” (⋮). For an invite, press “${t('activity.actions.join')}” on it in ${t('activity.title')}, or “${t('sharedUi.invites.accept')}” in the list of invites.`,
       ['room address', 'space invite'],
       link('page/join-room', t('sharedUi.joinAddressPrompt.joinARoom')),
       link('page/explore', t('nav.exploreCommunity')),
@@ -528,7 +546,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'space-contents',
       'How do I add an existing room or create a subspace inside a space?',
-      `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace in the overview. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have: tick it and press “${t('featureUi.addExisting.applyChanges')}”. Choose “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there. If you can edit the space, “${t('featureUi.lobby.hierarchyItemMenu.remove')}” in a room’s overview row menu only unlinks it; it does not make you leave the room. To take a sub-room off its parent room, open the sub-room’s ${roomMenu}, select the removal entry that names the parent, when offered, then confirm with “${t('featureUi.subRooms.removeListing')}”; this removes the listing without deleting the room. If you can edit the space, use “${t('featureUi.lobby.hierarchyItemMenu.setSuggested')}” in a room’s overview row menu to show a “${t('featureUi.lobby.roomItem.suggested')}” badge, or “${t('featureUi.lobby.hierarchyItemMenu.unsetSuggested')}” to take it off.`,
+      `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace in the overview. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have: tick it and press “${t('featureUi.addExisting.applyChanges')}”. Choose “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there, enter a name, and press “${t('featureUi.createRoom.create')}”. If you can edit the space, “${t('featureUi.lobby.hierarchyItemMenu.remove')}” in a room’s overview row menu only unlinks it; it does not make you leave the room. To take a sub-room off its parent room, open the sub-room’s ${roomMenu}, select the removal entry that names the parent, when offered, then confirm with “${t('featureUi.subRooms.removeListing')}”; this removes the listing without deleting the room. If you can edit the space, use “${t('featureUi.lobby.hierarchyItemMenu.setSuggested')}” in a room’s overview row menu to show a “${t('featureUi.lobby.roomItem.suggested')}” badge, or “${t('featureUi.lobby.hierarchyItemMenu.unsetSuggested')}” to take it off.`,
       ['space hierarchy', 'nest subspace', 'put', 'move', 'remove']
     ),
     guide(
@@ -549,7 +567,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'switch-accounts',
       'How do I add or switch accounts?',
-      `Open the account menu from your avatar in the sidebar or the phone’s top bar and choose “${t('accountsRail.addAccount')}” to sign into another account. Choose a listed account to switch to it. To take an account off this device, choose “${t('accountsRail.manageAccounts')}” in the same menu when offered, then “${t('accountSwitcher.removeFromDevice')}” beside that account, and confirm.`,
+      `Open the account menu from your avatar in the sidebar or the phone’s top bar and choose “${t('accountsRail.addAccount')}” to sign into another account. Choose a listed account to switch to it. To take the account you’re using off this device, choose “${t('featureUi.accountMenu.logOut')}” in that menu. For another account, choose “${t('accountsRail.manageAccounts')}” there, then “${t('accountSwitcher.removeFromDevice')}” beside it. Confirm either with “${t('sharedUi.logoutDialog.logout')}”.`,
       ['account switcher', 'multiple accounts', 'two', 'second', 'logged in']
     ),
     guide(
