@@ -454,7 +454,7 @@ it('keeps the sender searchable after a silent audit break without indexing the 
   const entries = timelineFindEntries({
     events: [message('$a', { body: 'One' }), audit, message('$b', { body: 'Two' })],
     isSkipped: (event) => event === audit,
-    isFoldBreak: (event) => event === audit,
+    getFoldRow: (event) => (event === audit ? { dated: true } : undefined),
     roomFor: () => room,
     timelineSetFor: () => undefined,
     voiceEchoes: new Map(),

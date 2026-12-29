@@ -14,6 +14,7 @@ import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils'
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { viewThreadTurnFolds } from './threadTurnFolds';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
@@ -50,7 +51,6 @@ const finish = (id: string, ts: number) =>
   });
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
-const isClosedTurnRow = () => false;
 type Rows = {
   rows: MatrixEvent[];
   hasOlder: boolean;
@@ -95,7 +95,7 @@ const fixture = (withThread = true) => {
       hasOlder,
       revision,
     });
-    return projectThreadUnreadAtOpen(evidence, isHidden, isClosedTurnRow);
+    return projectThreadUnreadAtOpen(evidence, isHidden);
   };
   const render = (rows: MatrixEvent[], hasOlder = true) =>
     renderHook<ReturnType<typeof useOpening>, Rows>(useOpening, {
@@ -103,6 +103,22 @@ const fixture = (withThread = true) => {
     });
   return { client, room, thread, read, render, useOpening };
 };
+
+it('hands opening unread past a closed ordinary turn to a later arrival', () => {
+  const evidence = {
+    candidates: new Map([
+      ['$closed', { row: message('$closed', 20), atOpen: true }],
+      ['$arrived', { row: message('$arrived', 30), atOpen: false }],
+    ]),
+    covered: true,
+    splitGroupBefore: () => false,
+  };
+  const folds = viewThreadTurnFolds([{ hiddenIds: ['$break', '$closed'], count: 2 }], () => false);
+  expect(projectThreadUnreadAtOpen(evidence, isHidden, folds)).toEqual({
+    candidateId: '$arrived',
+    covered: true,
+  });
+});
 
 it('shows unread at the closed schedule but jumps to its actual unread member', async () => {
   const firstUnread = message('$unread-member', 20);
@@ -113,8 +129,16 @@ it('shows unread at the closed schedule but jumps to its actual unread member', 
       splitGroupBefore: () => false,
     },
     () => false,
-    () => true,
-    new Map([['$unread-member', '$break']])
+    viewThreadTurnFolds(
+      [
+        {
+          hiddenIds: ['$break', '$unread-member'],
+          count: 2,
+          scheduled: { firstTs: 10, lastTs: 20 },
+        },
+      ],
+      () => false
+    )
   );
   const scrollElement = document.createElement('div');
   document.body.append(scrollElement);

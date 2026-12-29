@@ -1100,10 +1100,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scheduled: scheduledTurns,
     revealTarget: focusToken.current ?? routeFoldTarget,
   });
-  const closedBreakKeys = useMemo(
-    () => new Set([...turnFolds.view.breaks].flatMap(([key, { open }]) => (open ? [] : [key]))),
-    [turnFolds.view.breaks]
-  );
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -1205,10 +1201,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [threadHiddenIds, hiddenCanvasIds]
   );
 
-  const isClosedTurnRow = useCallback(
-    (id: string) => closedBreakKeys.has(id) || turnFolds.view.hiddenIds.has(id),
-    [closedBreakKeys, turnFolds.view.hiddenIds]
-  );
   const isHiddenOutsideTurn = useCallback(
     (event: MatrixEvent, id: string) =>
       nonTurnHiddenIds.has(id) ||
@@ -1218,16 +1210,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  const { scheduledAnchorById } = turnFolds.view;
   const unreadAtOpen = useMemo(
-    () =>
-      projectThreadUnreadAtOpen(
-        openingUnread,
-        isHiddenOutsideTurn,
-        isClosedTurnRow,
-        scheduledAnchorById
-      ),
-    [openingUnread, isHiddenOutsideTurn, isClosedTurnRow, scheduledAnchorById]
+    () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, turnFolds.view),
+    [openingUnread, isHiddenOutsideTurn, turnFolds.view]
   );
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const threadUnreadId = unreadAtOpen?.covered
@@ -1354,7 +1339,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       : feature.editingEventId,
     suspendThreadHistoryAnchor: !!focusItem?.scrollTo || !!session.targets.getPending(),
     foldedRowKeys: rowHiddenIds,
-    closedBreakKeys,
+    closedBreakKeys: turnFolds.view.closedBreakKeys,
     explicitFoldIntent: turnFolds.foldIntent,
     inlineBoundaryKey:
       threadLoadOlderAt === undefined ? undefined : threadEvents[threadLoadOlderAt]?.getId(),
@@ -1483,7 +1468,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        (event, id) => isClosedTurnRow(id) || isHiddenOutsideTurn(event, id)
+        (event, id) => turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id)
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
@@ -1642,7 +1627,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       events: threadEvents,
       isSkipped: isReplyAboveRowHidden,
       continuesAfterMetadata,
-      isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
+      getFoldRow: (event) => silentRuns?.breaks.get(event.getId() ?? '')?.row,
       isQuietMarker: isTurnQuietMarker,
       breaksAuthorGroup: isScheduledPromptRow,
       roomFor: (event) =>

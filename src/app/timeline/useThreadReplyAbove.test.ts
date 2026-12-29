@@ -569,6 +569,15 @@ describe('a reply above newer rows', () => {
       const reply = replies[finishedAt]!;
       edit(reply, '$finish', 120, 'completed');
       const folds = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => false);
+      const reopened = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => true);
+      for (const [view, anchorId, index] of [
+        [folds, '$a', 1],
+        [reopened, reply.getId(), finishedAt + 1],
+      ] as const) {
+        expect(
+          threadReplyAboveCandidates({ ...options, events: replies, folds: view })
+        ).toMatchObject([{ replyId: reply.getId(), anchorId, index }]);
+      }
       const { result, onVisibleFinish, unmount } = renderViewport(viewport, replies, { folds });
       try {
         expect(result.current.shown).toBeUndefined();

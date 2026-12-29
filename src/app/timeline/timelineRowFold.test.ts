@@ -247,7 +247,7 @@ describe('foldTimelineRowContexts', () => {
         isSkipped: () => false,
         getAbsoluteIndex: (index) => places[index],
         readUptoAbsoluteIndex,
-        isFoldBreak: (index) => index === 1,
+        getFoldRow: (event) => (event === events[1] ? { unread: true } : undefined),
       });
       return rows
         .slice(firstIndex)
@@ -281,6 +281,23 @@ describe('foldTimelineRowContexts', () => {
         expect(contextsFrom(firstIndex, readUpto)).toEqual(whole.slice(firstIndex));
       }
     }
+  });
+
+  it('lets a dated audit own the day but not the unread position at a window edge', () => {
+    const event = (id: string, minute: number) =>
+      toEvent({ id, minute, sender: '@maya:x', type: 'm.room.message' });
+    const events = [event('$read', 0), event('$audit', 1440), event('$unread', 1441)];
+    const contexts = (indexes: number[]) =>
+      foldTimelineRowContexts({
+        indexes,
+        getEvent: (index) => events[index],
+        isSkipped: () => false,
+        getFoldRow: (row) => (row === events[1] ? { dated: true } : undefined),
+        getAbsoluteIndex: (index) => index,
+        readUptoAbsoluteIndex: 0,
+      });
+    expect(contexts([0, 1, 2]).get(1)).toMatchObject({ dayDivider: true, unreadDivider: false });
+    expect(contexts([2]).get(2)).toMatchObject({ dayDivider: false, unreadDivider: true });
   });
 
   it('gives each row the same context wherever the window starts', () => {
@@ -350,7 +367,7 @@ describe('foldTimelineRowContexts', () => {
         getEvent: (index) => events[index],
         isSkipped: () => false,
         isQuietMarker: (event) => quiet.has(event.getId() ?? ''),
-        isFoldBreak: (index) => foldBreakId !== undefined && rows[index]?.id === foldBreakId,
+        getFoldRow: (event) => (event.getId() === foldBreakId ? { unread: true } : undefined),
       });
       return indexes.flatMap((index) => {
         const event = events[index];

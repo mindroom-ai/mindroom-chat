@@ -12,7 +12,11 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts, type ThreadAuthorContinuation } from '../timelineRowFold';
+import {
+  foldTimelineRowContexts,
+  type FoldBreakRow,
+  type ThreadAuthorContinuation,
+} from '../timelineRowFold';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
 type Options = {
@@ -23,7 +27,7 @@ type Options = {
   hasContentAfter?: (event: MatrixEvent) => boolean;
   readHistoricalActivity?: HistoricalActivityReader;
   isQuietMarker?: (event: MatrixEvent) => boolean;
-  isFoldBreak?: (event: MatrixEvent) => boolean;
+  getFoldRow?: (event: MatrixEvent) => FoldBreakRow | undefined;
   roomFor: (event: MatrixEvent) => Room;
   timelineSetFor: (event: MatrixEvent) => TimelineFindEntry['timelineSet'];
   voiceEchoes: ReadonlyMap<string, MatrixEvent>;
@@ -45,7 +49,7 @@ export function timelineFindEntries({
   hasContentAfter,
   readHistoricalActivity,
   isQuietMarker,
-  isFoldBreak,
+  getFoldRow,
   roomFor,
   timelineSetFor,
   voiceEchoes,
@@ -57,31 +61,21 @@ export function timelineFindEntries({
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
-  // A silent audit is not searchable, but its dated break ends the preceding author group.
-  const isSilentFold = (event: MatrixEvent) =>
-    !!isFoldBreak?.(event) && isSilentScheduledEvent(event, roomFor(event));
-  const isDatedFold = (index: number) => {
-    const event = events[index];
-    return !!event && isSilentFold(event);
-  };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    // A silent audit is not searchable, but its break ends the preceding author group.
+    isSkipped: (event) =>
+      isSkipped(event) && !(getFoldRow?.(event) && isSilentScheduledEvent(event, roomFor(event))),
     continuesAfterMetadata,
     hasContentAfter,
     breaksAuthorGroup:
       breaksAuthorGroup ??
       (readHistoricalActivity && ((event) => readHistoricalActivity(event) !== undefined)),
     isQuietMarker,
-    isFoldBreak: (index) => {
-      const event = events[index];
-      return !!event && !!isFoldBreak?.(event);
-    },
-    isDatedFold,
+    getFoldRow,
     groupStartIndex,
-    getAbsoluteIndex:
-      getAbsoluteIndex && ((index) => (isDatedFold(index) ? undefined : getAbsoluteIndex(index))),
+    getAbsoluteIndex,
     readUptoAbsoluteIndex,
   });
   return events.flatMap<TimelineFindEntry>((event, index) => {

@@ -62,13 +62,12 @@ import {
   startsTimelineDay,
   type ThreadAuthorContinuation,
 } from './timelineRowFold';
-import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
+import { closedTurnRow, type ThreadTurnFold, type ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
   type RenderedRoomRows,
   type MembershipFold,
-  type MembershipFoldState,
   type MembershipFoldView,
   type SilentRunFold,
 } from './membershipFolds';
@@ -127,10 +126,6 @@ const estimateDayDivider = (
   startsTimelineDay(event, above, chronologicalRoom)
     ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
     : 0;
-const isDatedFold = (state: MembershipFoldState | undefined) => !!state && 'runs' in state.fold;
-const isUndatedBreak = (state: MembershipFoldState | undefined) =>
-  state?.open === false && !isDatedFold(state);
-
 const previousVisible = (
   get: (index: number) => MatrixEvent | undefined,
   index: number,
@@ -261,9 +256,9 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const id = row.getId() ?? '';
     const fold = o.membershipFoldsRef?.current.breaks.get(id);
     return (
-      !rowOwnsDate(row, isUndatedBreak(fold)) ||
+      !rowOwnsDate(row, fold?.row) ||
       (!!o.chronologicalRoom &&
-        !isDatedFold(fold) &&
+        !fold?.row?.dated &&
         !!(o.hiddenIds?.has(id) || o.isHiddenForDate?.(row)))
     );
   };
@@ -292,7 +287,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      if (!isDatedFold(membershipFold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+      if (!membershipFold.row?.dated) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
       return SILENT_BREAK_ESTIMATE_PX + dayPx();
     }
     if (o.hiddenIds?.has(id)) return 0;
@@ -348,7 +343,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     const open = turnBreak?.open;
     const scheduled = turnBreak?.fold.scheduled;
     const unreadDivider = id === o.threadUnreadId;
-    if (open === false && !scheduled) return TURN_BREAK_ESTIMATE_PX;
+    if (turnBreak?.open === false && !turnBreak.row?.dated) return TURN_BREAK_ESTIMATE_PX;
     if (!silentFold && isRowlessTimelineEvent(event)) return boundaryPx;
     const above = previousVisible(
       (i) => o.threadEvents[i],
@@ -358,7 +353,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         const otherBreak = o.turnFolds?.breaks.get(candidateId);
         return (
           !!o.hiddenIds?.has(candidateId) ||
-          (otherBreak?.open === false && !otherBreak.fold.scheduled) ||
+          (otherBreak?.open === false && !otherBreak.row?.dated) ||
           (!!silentFold && isRowlessTimelineEvent(candidate))
         );
       }
@@ -777,19 +772,14 @@ export const renderTimelineTiles = (p: {
     }
     return undefined;
   };
-  const scheduledAnchorById = turnFolds?.view.scheduledAnchorById;
   const turnBreakAt = (event: MatrixEvent | undefined) =>
     turnFolds?.view.breaks.get(event?.getId() ?? '');
-  const closedScheduledBreakAt = (index: number) => {
-    const state = turnBreakAt(getRowEvent(index));
-    return state?.open === false && state.fold.scheduled ? state.fold : undefined;
-  };
   const isRowHidden = (event: MatrixEvent): boolean => {
     const audit = foldAt(event)?.fold;
     if (audit && 'runs' in audit) return false;
     const id = event.getId() ?? '';
     const turnBreak = turnBreakAt(event);
-    if (turnBreak?.open === false && turnBreak.fold.scheduled) return false;
+    if (turnBreak?.row) return false;
     return (
       !!turnFolds?.view.hiddenIds.has(id) ||
       turnBreak?.open === false ||
@@ -826,18 +816,14 @@ export const renderTimelineTiles = (p: {
         messageData.pasteAttachments
       ),
     resolveReplyTarget: anchorByTail?.size ? (id) => anchorByTail.get(id) ?? id : undefined,
-    isFoldBreak: (index) =>
-      !!closedScheduledBreakAt(index) || foldAt(getRowEvent(index))?.open === false,
-    isDatedFold: (index) =>
-      !!closedScheduledBreakAt(index) || isDatedFold(foldAt(getRowEvent(index))),
-    foldReplyAnchor: (index) => closedScheduledBreakAt(index)?.hiddenIds.at(-1),
+    getFoldRow: (event) => turnBreakAt(event)?.row ?? foldAt(event)?.row,
     getDatedRowBeforeWindow: threadId
       ? undefined
       : () =>
           previousVisible(
             (i) => p.roomRowEntries?.[i]?.event,
             p.windowStart ?? 0,
-            (event) => isRowHidden(event) || !rowOwnsDate(event, isUndatedBreak(foldAt(event)))
+            (event) => isRowHidden(event) || !rowOwnsDate(event, foldAt(event)?.row)
           ),
     getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
@@ -894,7 +880,7 @@ export const renderTimelineTiles = (p: {
           messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
           captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId) ||
           (!!target &&
-            !scheduledAnchorById?.has(replyId) &&
+            !closedTurnRow(turnFolds?.view, replyId)?.replyAnchorId &&
             messageData.isScheduledPromptRow?.(target) === true &&
             isRowHidden(target))
         );
