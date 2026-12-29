@@ -8,9 +8,10 @@ import '../../src/index.css';
 import '../../src/app/i18n/i18n';
 import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
+import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
+import { MText } from '../../src/app/messages/content/MsgTypeRenderers';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { RenderBody } from '../../src/app/messages/content/RenderBody';
-import { MessageTextBody } from '../../src/app/messages/layout/layout.css';
 import {
   factoryRenderLinkifyWithMention,
   getReactCustomHtmlParser,
@@ -24,6 +25,7 @@ applyThemeToDom(new URLSearchParams(window.location.search).has('dark') ? DarkTh
 const client = createClient({
   baseUrl: window.location.origin,
   userId: '@fixture:localhost',
+  accessToken: 'fixture-token',
   store: new MemoryStore(),
 });
 
@@ -42,7 +44,7 @@ const roomSamples = (edited: boolean): Sample[] => [
   {
     id: 'spoilers',
     body: 'Spoilers',
-    html: '<p>Hidden: <span data-mx-spoiler="">the <a href="https://github.com/example/answer">answer page</a></span> and <a href="https://github.com/example/nested"><span data-mx-spoiler="">Nested secret</span></a>.</p>',
+    html: '<p>Hidden: <span data-mx-spoiler="">the <a href="https://hidden-docs.com/example/answer">answer page</a></span> and <a href="https://hidden-label.com/example/nested"><span data-mx-spoiler="">Nested secret</span></a>.</p>',
   },
   { id: 'edited', body: 'The Updated link moved.', html: edited ? fixedLink : brokenLink },
 ];
@@ -54,29 +56,39 @@ const threadSample: Sample = {
 };
 
 function Messages({ samples, favicons }: { samples: Sample[]; favicons: boolean }) {
-  const parserOptions = useMemo(
-    () =>
-      getReactCustomHtmlParser(client, '!fixture:localhost', {
-        linkifyOpts: LINKIFY_OPTS,
-        showLinkFavicons: favicons,
-      }),
-    [favicons]
-  );
   const linkifyOpts = useMemo(
     () => ({ ...LINKIFY_OPTS, render: factoryRenderLinkifyWithMention(() => undefined, favicons) }),
     [favicons]
   );
+  const parserOptions = useMemo(
+    () =>
+      getReactCustomHtmlParser(client, '!fixture:localhost', {
+        linkifyOpts,
+        showLinkFavicons: favicons,
+      }),
+    [favicons, linkifyOpts]
+  );
   return (
     <>
       {samples.map(({ id, body, html }) => (
-        <div key={id} className={MessageTextBody({ preWrap: !html })}>
-          <RenderBody
-            body={body}
-            customBody={html}
-            htmlReactParserOptions={parserOptions}
-            linkifyOpts={linkifyOpts}
-          />
-        </div>
+        <MText
+          key={id}
+          content={{
+            msgtype: 'm.text',
+            body,
+            formatted_body: html,
+            format: 'org.matrix.custom.html',
+          }}
+          style={{ fontSize: 'inherit', lineHeight: 'inherit' }}
+          renderUrlsPreview={favicons ? () => null : undefined}
+          renderBody={(props) => (
+            <RenderBody
+              {...props}
+              htmlReactParserOptions={parserOptions}
+              linkifyOpts={linkifyOpts}
+            />
+          )}
+        />
       ))}
     </>
   );
@@ -125,8 +137,11 @@ function Fixture() {
   );
 }
 
+const configOverride = {};
 createRoot(document.getElementById('root')!).render(
-  <ClientConfigProvider value={{ messageRendering: { linkFavicons: true } }}>
-    <Fixture />
+  <ClientConfigProvider value={configOverride} authority={configOverride}>
+    <MatrixClientProvider value={client}>
+      <Fixture />
+    </MatrixClientProvider>
   </ClientConfigProvider>
 );

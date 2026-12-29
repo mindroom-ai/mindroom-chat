@@ -4,6 +4,7 @@ import { Icons } from 'folds';
 import { IconPlug } from '@tabler/icons-react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { useOpenConnections } from '../../destinations/useOpenConnections';
 import {
@@ -125,7 +126,7 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
       )}
       {canvases && (
         <HiddenPageEntry
-          icon={Icons.Category}
+          icon={CanvasIcon}
           label={t('nav.canvases')}
           onSelect={closeThen(() => openDestination({ destination: 'page/canvases' }))}
         />

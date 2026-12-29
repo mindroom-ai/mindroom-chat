@@ -26,6 +26,7 @@ import {
   useAppTheme,
 } from '../theme/useTheme';
 import { usePageZoom } from '../theme/usePageZoom';
+import { useGlassBlur } from '../theme/useGlassBlur';
 import { useMobileKeyboardViewportFix } from '../native/useMobileKeyboardViewportFix';
 import { isNativeAndroid, isNativeApp } from '../native/nativeSso';
 import { installStatusBarTapScroll } from '../native/statusBarTapScroll';
@@ -123,6 +124,7 @@ export function AppTheme({ children, router }: { children: ReactNode; router?: R
   const session = useActiveSession();
   const theme = useAppTheme(!!session && !brandedRoute);
   usePageZoom();
+  useGlassBlur();
 
   useLayoutEffect(() => {
     applyAppTheme(theme);

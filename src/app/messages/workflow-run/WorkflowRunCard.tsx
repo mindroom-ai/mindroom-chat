@@ -1,7 +1,6 @@
-import { openJobPanel } from '../../navigation/destinationContext';
+import { useOpenJobPanel } from '../../navigation/destinationContext';
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -97,7 +96,7 @@ export function WorkflowRunCard({
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
-  const jotaiStore = useStore();
+  const openPanel = useOpenJobPanel();
   const displayedRoom = useRoomOptionally();
   const room = mx.getRoom(roomId);
   const stored = useWorkflowRun(roomId, card.run);
@@ -136,7 +135,7 @@ export function WorkflowRunCard({
         className={css.GraphAction}
         onClick={() => {
           publishCard();
-          openJobPanel(jotaiStore, 'workflow', roomId, threadId, card.run);
+          openPanel('workflow', roomId, threadId, card.run);
         }}
       >
         <Text as="span" size="B300">

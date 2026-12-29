@@ -234,7 +234,8 @@ const relistSince = async (
       }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
-      if (!thread) return { raw, ts, stale: false };
+      // A missing root can share the watermark, with more ties on the next page.
+      if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
       const previous: ThreadBundle | undefined = thread.serverThreadSummary;
       const previousBundle = previous ?? getRootBundle(thread);
       const state = gaps.get(thread);
@@ -270,12 +271,13 @@ const relistSince = async (
     if (isStopped()) break;
     // eslint-disable-next-line no-await-in-loop
     await catchUpThreads(existing.filter(({ catchUp }) => catchUp).map(({ thread }) => thread));
+    // Server order can split ties across pages, even when a page has older roots.
     if (
       !page.end ||
       page.end === from ||
       (since > 0 &&
-        entries.some(({ ts }) => ts <= since) &&
-        !entries.some(({ ts, stale }) => ts <= since && stale))
+        entries.some(({ ts }) => ts < since) &&
+        !entries.some(({ ts, stale }) => ts === since || (ts < since && stale)))
     )
       break;
     from = page.end;

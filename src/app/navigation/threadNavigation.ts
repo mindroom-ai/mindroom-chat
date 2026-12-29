@@ -56,6 +56,7 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
   preserveRoomOrigin?: boolean;
+  promoteKeptThread?: boolean;
   resolvingRoomEventRoute?: boolean;
   overviewCard?: RoomThreadExitTarget['overviewCard'];
   /** Card order at open; passing the active order with replace steps within that visit. */
@@ -356,6 +357,7 @@ export const navigateToRoomThread = ({
     returnToOrigin,
     preserveOverviewOrigin,
     preserveRoomOrigin,
+    promoteKeptThread,
     resolvingRoomEventRoute,
     overviewCard,
     listOrder,
@@ -384,6 +386,10 @@ export const navigateToRoomThread = ({
   const inherited =
     listOrigin ??
     inheritedOverview ??
+    // Promotion replaces the overview's thread visit, even when the pin lives outside its list.
+    (promoteKeptThread && routerOpts?.replace && overviewRoute && !overviewRoute.nativePhone
+      ? resolveRecordedOverviewOrigin(overviewRoute, getSessionId())?.target
+      : undefined) ??
     (preserveRoomOrigin && overviewRoute && routerOpts?.replace
       ? resolveSameRoomOrigin(overviewRoute, roomId, getSessionId())
       : undefined);

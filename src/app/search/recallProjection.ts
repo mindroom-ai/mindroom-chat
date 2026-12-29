@@ -12,6 +12,20 @@ import {
   type RecallSidecarReader,
 } from './recallSources';
 
+// Leave about half of a 60 Hz frame for input and rendering.
+const SLICE_MS = 8;
+
+function yieldProjection() {
+  const { scheduler } = globalThis as typeof globalThis & {
+    scheduler?: { yield?: () => Promise<void> };
+  };
+  if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  // WebKit can stop delivering wakeups even on newly created MessagePorts.
+  return new Promise<void>((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
 export const editTarget = (event: MatrixEvent) => {
   const relation = event.getRelation();
   return relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
@@ -39,6 +53,7 @@ export async function projectRecallBatch(
   ignored: Set<string>,
   mx: MatrixClient | undefined,
   load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
+  current: () => boolean,
   readSidecar?: RecallSidecarReader,
   bundledEdits?: ReadonlyMap<string, MatrixEvent>
 ) {
@@ -95,6 +110,7 @@ export async function projectRecallBatch(
     const id = edit.getId();
     if (id) projection.editOwners.set(id, owner);
   });
+  if (!current()) return { dirty };
   const candidates: RecallDocument[] = [];
   const editsFor = (id: string) => {
     const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
@@ -103,7 +119,17 @@ export async function projectRecallBatch(
     const bundled = bundledEdits?.get(id);
     return bundled ? [...standalone, bundled] : standalone;
   };
+  let sliceStarted: number | undefined;
   for (const id of dirty) {
+    // Budget yields happen only between complete IDs, never before the first or after the last.
+    const now = performance.now();
+    if (sliceStarted === undefined) sliceStarted = now;
+    else if (now - sliceStarted >= SLICE_MS) {
+      // eslint-disable-next-line no-await-in-loop
+      await yieldProjection();
+      if (!current()) return { dirty };
+      sliceStarted = performance.now();
+    }
     const event = events.get(id);
     const message =
       event && projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar);

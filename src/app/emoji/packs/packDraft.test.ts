@@ -63,6 +63,19 @@ describe('changePackImage', () => {
     expect(next?.images?.deux).toEqual({ url: 'mxc://x/2', body: 'Two', info: { w: 64, h: 64 } });
   });
 
+  it('keeps the __proto__ shortcode in JSON when another description changes', () => {
+    const images = { ...pack.images, ['__proto__']: pack.images.three };
+    const next = changePackImage({ ...pack, images }, 'one', {
+      shortcode: 'one',
+      body: 'Edited',
+      usage: undefined,
+    });
+    expect(JSON.stringify(next?.images)).toBe(
+      JSON.stringify({ ...images, one: { ...images.one, body: 'Edited' } })
+    );
+    expect(Object.getPrototypeOf(next?.images ?? {})).toBe(Object.prototype);
+  });
+
   it('sets an image of its own usage and drops an empty body', () => {
     const next = changePackImage(pack, 'one', { shortcode: 'one', body: ' ', usage: 'sticker' });
     expect(next?.images?.one).toEqual({ url: 'mxc://x/1', usage: ['sticker'] });

@@ -4,6 +4,7 @@ import type { Room } from 'matrix-js-sdk';
 import { Badge, Icon, Icons, Text } from 'folds';
 import { IconTooltip } from '../ui/IconTooltip';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useAllowKeptThreadReplacement } from '../navigation/unsavedMessageAnswers';
 import { isActiveCallShownIn, useActiveCall, useCallPanel, useRoomCallMembers } from './callStore';
 import { callUserIds } from './callMemberships';
 import {
@@ -35,8 +36,11 @@ export function RoomCallButton({ room }: { room: Room }) {
   const floats = useCallViewFloats();
   const minimized = useCallWindowMinimized() && floats;
   const expand = useExpandCallWindow();
+  const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const shown = open && !minimized;
   const toggle = () => {
+    // Always let the person get back to the controls of an active call.
+    if (!open && !floats && !inCall && !allowKeptThreadReplacement()) return;
     if (open && minimized) expand();
     else setOpen(!open);
   };

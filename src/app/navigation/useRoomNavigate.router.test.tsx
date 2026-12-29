@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
+import { createStore, Provider } from 'jotai';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, Room, type MatrixClient } from 'matrix-js-sdk';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import * as sessions from '../matrix/session/sessions';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { BrowserRouter, HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -14,7 +16,12 @@ import {
   getRoomThreadExitTargetFromHistoryState,
 } from '../routes/roomNavigateState';
 import { useHistoryStackRecorder } from '../routes/historyStack';
-import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
+import {
+  getHomeRoomPath,
+  getSpaceRoomPath,
+  getSpaceThreadsPath,
+  withSearchParam,
+} from '../routes/pathUtils';
 import { HOME_ROOM_PATH } from '../routes/paths';
 import { useRoomEventRouteOpenController } from '../timeline/roomEventOpenController';
 import { resolvePreviousThread } from './threadNavigation';
@@ -34,7 +41,7 @@ afterEach(cleanup);
  * Goes to a plugin's page, opens the thread from there, and leaves it for the address it recorded
  * as the page it was opened from, which a thread's Back reads after a reload.
  */
-function Thread() {
+function Thread({ promotionRoomId = ROOM }: { promotionRoomId?: string }) {
   // As in the app, whose signed-in pages all sit inside the recorder.
   useHistoryStackRecorder(undefined);
   const { pathname, search } = useLocation();
@@ -78,10 +85,11 @@ function Thread() {
       <button
         type="button"
         onClick={() =>
-          navigateRoomThread(ROOM, '$kept', undefined, {
+          navigateRoomThread(promotionRoomId, '$kept', undefined, {
             replace: true,
             preserveOverviewOrigin: true,
             preserveRoomOrigin: true,
+            promoteKeptThread: true,
           })
         }
       >
@@ -227,6 +235,58 @@ describe("a thread's recorded return address", () => {
     expect(address()).toBe(withSearchParam(getHomeRoomPath(ROOM), { threadId: '$kept' }));
     expect(window.history.state).toMatchObject({ idx: 1 });
     expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      threadId: '$kept',
+      exitPath: overview,
+      overviewCard: 'opening-card',
+      overviewHistoryIndex: 0,
+      returnToOrigin: true,
+    });
+    click('Back');
+    expect(address()).toBe(overview);
+  });
+
+  it('replaces the main thread on cross-Space promotion and returns to the filtered source list', () => {
+    const sourceSpace = '!source:example.org';
+    const keptSpace = '!kept-space:example.org';
+    const overview = `${getSpaceThreadsPath(sourceSpace)}?search=paper&needsYou=1`;
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+    for (const id of [sourceSpace, keptSpace, ROOM, OTHER_ROOM]) {
+      const room = new Room(id, mx, '@reader:example.org');
+      vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+      vi.spyOn(room, 'isSpaceRoom').mockReturnValue(id === sourceSpace || id === keptSpace);
+      mx.store.storeRoom(room);
+    }
+    const store = createStore();
+    store.set(roomToParentsAtom, {
+      type: 'INITIALIZE',
+      roomToParents: new Map([
+        [ROOM, new Set([sourceSpace])],
+        [OTHER_ROOM, new Set([keptSpace])],
+      ]),
+    });
+    window.history.replaceState({ key: 'cross-space-overview', idx: 0 }, '', overview);
+    render(
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <BrowserRouter>
+              <Thread promotionRoomId={OTHER_ROOM} />
+            </BrowserRouter>
+          </ScreenSizeProvider>
+        </MatrixClientProvider>
+      </Provider>
+    );
+    click('Open from overview');
+    expect(address()).toBe(
+      withSearchParam(getSpaceRoomPath(sourceSpace, ROOM), { threadId: THREAD })
+    );
+    click('Promote kept thread');
+    expect(address()).toBe(
+      withSearchParam(getSpaceRoomPath(keptSpace, OTHER_ROOM), { threadId: '$kept' })
+    );
+    expect(window.history.state).toMatchObject({ idx: 1 });
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      roomId: OTHER_ROOM,
       threadId: '$kept',
       exitPath: overview,
       overviewCard: 'opening-card',

@@ -178,7 +178,7 @@ export function SpaceSectionPage() {
               <PassivePeekContext.Provider value={stage.parked}>
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
-                    <SecondThreadOverviewHost scope={{ kind: 'space', spaceId: space.roomId }}>
+                    <SecondThreadOverviewHost>
                       <SpaceThreadsPage />
                     </SecondThreadOverviewHost>
                   </Activity>

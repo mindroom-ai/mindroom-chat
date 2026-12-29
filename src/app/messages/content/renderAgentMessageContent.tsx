@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
-import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
+import { Box, Icon, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
 import { domToReact, type HTMLReactParserOptions } from 'html-react-parser';
 import { isEventId } from '../../lib/matrixIds';
@@ -105,6 +105,7 @@ import { readCallTranscript } from '../../matrix/protocol/callTranscript';
 import { CallTranscriptCard } from './CallTranscriptCard';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { ownDirectionLine } from '../../ui/directional';
 import { matchesEnum } from '../../lib/matchesEnum';
 
@@ -885,7 +886,7 @@ export const renderAgentMessageContent = (
             canvasTitle
               ? () => (
                   <Box as="span" alignItems="Center" gap="200" data-canvas-notice-title>
-                    <Icon size="100" src={Icons.Category} />
+                    <Icon size="100" src={CanvasIcon} />
                     <span {...ownDirectionLine}>{canvasTitle}</span>
                   </Box>
                 )
