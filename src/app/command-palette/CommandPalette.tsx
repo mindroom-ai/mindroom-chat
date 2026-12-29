@@ -345,9 +345,17 @@ export function CommandPalette({
     !page && !chatStart && (tab === 'messages' || (tab === 'all' && !!searchText)),
     () => inputRef.current?.focus()
   );
-  const people = usePeople(query, !page && !parsed.strict && (tab === 'all' || tab === 'users'));
+  const directoryAnswer = usePeople(
+    query,
+    !page && !parsed.strict && (tab === 'all' || tab === 'users')
+  );
   const waited = useSettledText(query, 600) === query;
   const offline = messages.status === 'offline';
+  // All can show downloaded matches without waiting for a paused directory query.
+  const people: CommandPalettePeople =
+    offline && tab === 'all' && directoryAnswer.status === 'loading'
+      ? { ...directoryAnswer, status: 'idle' }
+      : directoryAnswer;
   const settled = offline || messages.status === 'done' || messages.status === 'error';
   const ready = waited || (settled && recall?.ready !== false);
   const complete = settled && ready;

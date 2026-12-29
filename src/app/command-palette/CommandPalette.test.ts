@@ -2284,6 +2284,16 @@ it('shows a meaning-only thread title in Related after Messages', async () => {
   expect(optionIds(view)).toEqual([reply.id, 'search-page', title.id]);
 });
 
+it('shows Related without a spinner when the directory is paused on offline All', async () => {
+  const related = { ...downloadedHit(1), related: true };
+  setMessages({ status: 'offline' });
+  setPeople({ status: 'loading' });
+  const view = renderPalette({ useRecall: () => ({ items: [related] }) });
+  await type(view, 'walrus');
+  expect(view.root.findAllByProps({ 'data-spinner': true })).toHaveLength(0);
+  expect(sectionOptionIds(view, 'related')).toEqual([related.id]);
+});
+
 it.each(['directory', 'messages'])(
   'keeps Related last when %s answers first on All',
   async (first) => {
