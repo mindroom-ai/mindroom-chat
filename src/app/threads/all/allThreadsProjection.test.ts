@@ -159,3 +159,32 @@ it('rereads a retained row when its listed root appears in an existing timeline 
   expect(after.local?.root?.event).toBe(listed);
   expect(pass()).toBe(after);
 });
+
+it('validates a retained listed root using the first match in the SDK-indexed timeline', () => {
+  const room = setup();
+  const list = new EventTimelineSet(room, { timelineSupport: true });
+  const sets: EventTimelineSet[] = room.threadsTimelineSets;
+  sets.push(list);
+  const older = list.addTimeline();
+  const listed = root();
+  list.addEventsToTimeline([listed], true, false, older);
+  // Duplicate copies must not supersede the first hit in the SDK-indexed timeline.
+  list.getLiveTimeline().getEvents().push(root());
+  older.getEvents().push(root());
+  const snapshot = createAllThreadsRoomSnapshot(
+    room,
+    captureAllThreadsWriteLease('projection-test', ROOM),
+    new Set(),
+    [saved]
+  );
+  const projections = createCheckpointProjections();
+  const now = Date.now();
+  const pass = () => projections.forRoom(snapshot, ME, now).read(saved.id, saved);
+  const before = pass();
+  expect(before.local?.root?.event).toBe(listed);
+  const timelineForEvent = vi.spyOn(list, 'getTimelineForEvent');
+  const findEventById = vi.spyOn(list, 'findEventById');
+  expect(pass()).toBe(before);
+  expect(timelineForEvent).toHaveBeenCalledExactlyOnceWith(saved.id);
+  expect(findEventById).not.toHaveBeenCalled();
+});

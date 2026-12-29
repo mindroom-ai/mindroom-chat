@@ -1,4 +1,4 @@
-import { Direction } from 'matrix-js-sdk';
+import { Direction, type MatrixEvent } from 'matrix-js-sdk';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
@@ -58,14 +58,31 @@ const roomInputs = (snapshot: RoomSnapshot, userId: string) => {
 // The probe is reused during the pass. Only cache misses keep a copy.
 const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) => {
   const probe: unknown[] = [];
-  return (id: string) => {
+  // This pass is synchronous; an earlier event cannot acquire an already indexed ID mid-pass.
+  let timelines: WeakMap<MatrixEvent[], Map<string, number>> | undefined;
+  const indexedListedRoot = (id: string) => {
+    const events = room.threadsTimelineSets?.[0]?.getTimelineForEvent(id)?.getEvents();
+    if (!events) return;
+    let index = timelines?.get(events);
+    if (!index) {
+      index = new Map();
+      for (let i = 0; i < events.length; i++) {
+        const key = events[i]?.getId();
+        if (key !== undefined && !index.has(key)) index.set(key, i);
+      }
+      (timelines ??= new WeakMap()).set(events, index);
+    }
+    const event = events[index.get(id) ?? -1];
+    return event?.getId() === id ? event : getThreadListRoot(room, id);
+  };
+  return (id: string, validate = false) => {
     const thread = room.getThread(id);
     const timeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
     const knownRoot = room.findEventById(id);
     probe[0] = thread?.rootEvent;
     probe[1] = knownRoot;
     probe[2] = knownRoot?.isRedacted();
-    probe[3] = getThreadListRoot(room, id);
+    probe[3] = validate ? indexedListedRoot(id) : getThreadListRoot(room, id);
     probe[4] = thread?.serverThreadSummary;
     probe[5] = timeline;
     probe[6] = timeline?.getPaginationToken(Direction.Backward);
@@ -198,7 +215,7 @@ export const createCheckpointProjections = () => {
             cached &&
             sameRow &&
             cached.row.live === live &&
-            (!validate || sameItems(cached.inputs, (inputs = readInputs(id)))) &&
+            (!validate || sameItems(cached.inputs, (inputs = readInputs(id, true)))) &&
             sameDetached &&
             sameThreadMetadata(cached.metadata, currentMetadata, id) &&
             arePlainValuesEqual(cached.schedule, schedule) &&
