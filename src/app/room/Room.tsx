@@ -957,11 +957,16 @@ function RoomContent() {
   });
   const unsavedWork = useUnsavedAnswers();
   // A panel asked for here takes the second thread's place, so an edit in progress there holds it.
-  const request = useCallback<typeof requestPanel>(
-    (...asked) => {
-      if (hasTransientWork(store.get(unsavedWork), (owner) => owner.panel === 'thread'))
+  const request = useCallback(
+    (...asked: Parameters<typeof requestPanel>) => {
+      if (hasTransientWork(store.get(unsavedWork), (owner) => owner.panel === 'thread')) {
         store.set(destinationNoticeAtom, 'unfinishedWork');
-      else requestPanel(...asked);
+        return false;
+      }
+      requestPanel(...asked);
+      if (store.get(destinationNoticeAtom) === 'unfinishedWork')
+        store.set(destinationNoticeAtom, undefined);
+      return true;
     },
     [requestPanel, store, unsavedWork]
   );
@@ -1074,8 +1079,8 @@ function RoomContent() {
         owner.redacted ||
         !isJoinedRoom(room)
       )
-        return;
-      request('attachments', (layout) => dock(descriptor, mode, layout));
+        return false;
+      return request('attachments', (layout) => dock(descriptor, mode, layout));
     },
     [dock, isHere, now, request, room, roomId]
   );

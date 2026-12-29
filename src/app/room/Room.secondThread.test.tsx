@@ -67,6 +67,7 @@ const { mx, room, state } = vi.hoisted(() => {
       pathname: '/home/!r',
       config: {},
       thread: undefined as string | undefined,
+      classic: false,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
@@ -329,7 +330,10 @@ vi.mock('../computer/useAgentServers', () => ({
   useBindsOpenIdTokens: () => false,
 }));
 vi.mock('../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
+  useRoomViewMode: () => ({
+    viewMode: state.classic ? 'classic' : 'threaded',
+    setViewMode: () => undefined,
+  }),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({
@@ -471,6 +475,7 @@ beforeEach(() => {
   activeClient = makeClient();
   state.origin = undefined;
   state.pathname = '/home/!r';
+  state.classic = false;
   state.second = undefined;
   state.readOnly = false;
   state.focusComposer.mockClear();
@@ -1144,9 +1149,12 @@ describe('the second thread beside the open one', () => {
     await renderRoom('$a');
     await openBeside('$b');
     expect(panel()).not.toBeNull();
+    const store = getDefaultStore();
+    store.set(destinationNoticeAtom, 'unavailable');
     await act(async () => state.view?.onPanelToggle?.('members'));
     expect(panel()).toBeNull();
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+    expect(store.get(destinationNoticeAtom)).toBe('unavailable');
   });
 
   describe('with an inline edit in progress in B', () => {
@@ -1167,43 +1175,56 @@ describe('the second thread beside the open one', () => {
     const shownThread = (rootId: string) =>
       panel()?.querySelector(`[data-thread-view="${rootId}"]`) ?? null;
 
-    it('holds B against Members, a workflow graph and another thread until the edit ends', async () => {
-      state.inView = <InlineEdit cancel="Cancel main edit" />;
-      state.inSecond = <InlineEdit cancel="Cancel side edit" />;
-      await renderRoom('$a');
-      await openBeside('$b');
-      const control = state.second;
-      const panels = store.get(conversationPanelsAtom);
-      const requests = [
-        () => state.view?.onPanelToggle?.('members'),
-        () => openJobPanel(store, 'workflow', room.roomId, '$a', 'wf-run', 'presentation'),
-        () => control?.open('!r', '$c'),
-      ];
-      for (const ask of requests) {
-        store.set(destinationNoticeAtom, undefined);
-        await act(async () => ask());
+    it.each(['members', 'workflow', 'thread'] as const)(
+      'denies %s in Classic until the kept edit ends, then accepts a retry',
+      async (target) => {
+        state.classic = true;
+        state.inView = <InlineEdit cancel="Cancel main edit" />;
+        state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+        await renderRoom();
+        await openBeside('$b');
+        const control = state.second;
+        const panels = store.get(conversationPanelsAtom);
+        const ask = () =>
+          act(async () => {
+            if (target === 'members') state.view?.onPanelToggle?.('members');
+            // A different message's Graph button requests the kept thread's run locally.
+            else if (target === 'workflow')
+              openJobPanel(store, 'workflow', room.roomId, '$b', 'wf-run');
+            else control?.open(room.roomId, '$c');
+          });
+        expect(state.view?.viewOverride?.viewMode).toBe('classic');
+        expect(state.view?.threadId).toBeUndefined();
+        await ask();
         expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
         expect(state.view?.shownPanel).toBe('thread');
         expect(shownThread('$b')).not.toBeNull();
         expect(editing()).not.toBeNull();
-      }
-      // Nothing was saved, closed or left waiting for the edit to end.
-      expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
-      expect(store.get(settingsAtom).isPeopleDrawer).toBe(false);
-      expect(store.get(conversationPanelsAtom)).toBe(panels);
-      expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
-      await rerenderRoom?.();
-      expect(state.second).toBe(control);
+        expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
+        expect(store.get(settingsAtom).isPeopleDrawer).toBe(false);
+        expect(store.get(conversationPanelsAtom)).toBe(panels);
+        expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+        await rerenderRoom?.();
+        expect(state.second).toBe(control);
 
-      store.set(destinationNoticeAtom, undefined);
-      await act(async () => editing()?.click());
-      expect(shownThread('$b')).not.toBeNull();
-      // The edit still open in the main column holds nothing in the second.
-      await openBeside('$c');
-      expect(shownThread('$c')).not.toBeNull();
-      expect(store.get(destinationNoticeAtom)).toBeUndefined();
-      expect(screen.queryByRole('button', { name: 'Cancel main edit' })).not.toBeNull();
-    });
+        await act(async () => editing()?.click());
+        expect(shownThread('$b')).not.toBeNull();
+        await ask();
+        expect(state.view?.shownPanel).toBe(target);
+        expect(shownThread('$b')).toBeNull();
+        if (target === 'thread') expect(shownThread('$c')).not.toBeNull();
+        if (target === 'workflow') {
+          expect(store.get(conversationPanelsAtom)[conversationKey(room.roomId)]).toMatchObject({
+            kind: 'workflow',
+            run: 'wf-run',
+            threadId: '$b',
+          });
+          expect(state.navigateRoomThread).not.toHaveBeenCalled();
+        }
+        expect(store.get(destinationNoticeAtom)).toBeUndefined();
+        expect(screen.queryByRole('button', { name: 'Cancel main edit' })).not.toBeNull();
+      }
+    );
 
     it('still lets its Close button and a transcript opened elsewhere take its place', async () => {
       state.inSecond = <InlineEdit cancel="Cancel side edit" />;
