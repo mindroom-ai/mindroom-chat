@@ -536,7 +536,7 @@ function RoomContent() {
     if (!membersOverPage && !isPhoneMembersViewport()) {
       setMembersOverride(open ? (mode ?? 'local') : mode === 'presentation' ? false : undefined);
       if (mode === 'presentation') return;
-    } else if (mode !== 'presentation') setMembersOverride(undefined);
+    } else if (mode !== 'presentation' || membersOverride) setMembersOverride(undefined);
     setMembersOpen(open);
   };
   const dismissMembers = () =>

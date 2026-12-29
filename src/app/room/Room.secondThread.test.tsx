@@ -950,37 +950,41 @@ describe('the second thread beside the open one', () => {
     });
   });
 
-  it('does not restore wide linked Members after opening and closing the overlay locally', async () => {
-    setMembersPreferences(true);
-    state.inView = <PanelDestinationLink panel="members" />;
-    const store = getDefaultStore();
-    const width = vi.spyOn(document.body, 'clientWidth', 'get');
-    await renderRoom('$a');
-    await openBeside('$b');
-    fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
-    expect(state.view?.shownPanel).toBe('members');
-    expect(panel()).toBeNull();
+  it.each(['local', 'link'] as const)(
+    'does not restore wide linked Members after closing the overlay opened via %s',
+    async (source) => {
+      setMembersPreferences(true);
+      state.inView = <PanelDestinationLink panel="members" />;
+      const store = getDefaultStore();
+      const width = vi.spyOn(document.body, 'clientWidth', 'get');
+      await renderRoom('$a');
+      await openBeside('$b');
+      fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+      expect(state.view?.shownPanel).toBe('members');
+      expect(panel()).toBeNull();
 
-    await act(async () => store.set(phoneSheetSlotAtom, document.body));
-    width.mockReturnValue(390);
-    size = ScreenSize.Mobile;
-    await rerenderRoom?.();
-    expect(state.view?.shownPanel).toBeUndefined();
-    await act(async () => state.view?.onPanelToggle?.('members'));
-    expect(screen.getByRole('dialog', { name: 'Members' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
-    expect(state.view?.shownPanel).toBeUndefined();
+      await act(async () => store.set(phoneSheetSlotAtom, document.body));
+      width.mockReturnValue(390);
+      size = ScreenSize.Mobile;
+      await rerenderRoom?.();
+      expect(state.view?.shownPanel).toBeUndefined();
+      if (source === 'link') fireEvent.click(screen.getByRole('link', { name: 'Open side panel' }));
+      else await act(async () => state.view?.onPanelToggle?.('members'));
+      expect(screen.getByRole('dialog', { name: 'Members' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
+      expect(state.view?.shownPanel).toBeUndefined();
 
-    width.mockReturnValue(1440);
-    size = ScreenSize.Desktop;
-    await rerenderRoom?.();
-    expect(state.view?.shownPanel).toBe('thread');
-    expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
-    expect(store.get(settingsAtom)).toMatchObject({
-      isPeopleDrawer: true,
-      membersBesideNarrowRoom: true,
-    });
-  });
+      width.mockReturnValue(1440);
+      size = ScreenSize.Desktop;
+      await rerenderRoom?.();
+      expect(state.view?.shownPanel).toBe('thread');
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+      expect(store.get(settingsAtom)).toMatchObject({
+        isPeopleDrawer: true,
+        membersBesideNarrowRoom: true,
+      });
+    }
+  );
 
   it('opens a new second thread over linked Members without closing saved Members', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
