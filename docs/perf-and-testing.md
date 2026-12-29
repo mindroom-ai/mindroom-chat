@@ -229,6 +229,8 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   Do not run either, or start or stop RTC or an agent stack by hand, on another active run or deployment.
   Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
   If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
+  If the runner died before printing recovery commands, the managed Vite permit path is `<snapshot-root>/<private-claim-basename>.vite` (default snapshot root `/tmp/mindroom-client-e2e`).
+  Verify that the listener belongs to that run and that both claim paths are non-symlinks to the same inode before running `python3 -B scripts/e2e-vite.py stop <slot> <private-claim> <permit>` from the checkout.
   Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
   Managed cleanup removes only worker containers labelled for the recorded backend start.
   An older stack without scoped worker labels is reusable only after Docker confirms no workers remain for its slot.

@@ -778,6 +778,8 @@ printf '%s\\n' "$@" > "$READY"
                 self.assertEqual(list(self.slots.iterdir()), [])
 
     def test_screenshot_wrapper_selects_its_own_dev_port_and_flags(self) -> None:
+        self.env.pop("E2E_PORT", None)
+        self.env.pop("E2E_REUSE_EXISTING_SERVER", None)
         script = "scripts/appstore-screenshots.sh"
         shutil.copy(REPOSITORY / script, self.repo / script)
         fixture = self.repo / "scripts/appstore-fixture-up.sh"
