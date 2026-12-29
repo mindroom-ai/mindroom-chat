@@ -4,10 +4,12 @@ import { ClientEvent, createClient, MatrixEvent, Method, Room } from 'matrix-js-
 import { afterEach, expect, it, vi } from 'vitest';
 import * as dom from '../../lib/dom';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import type { PackAddress, PackContent } from '../custom/types';
 import { ImagePackView } from './ImagePackView';
+import { RoomPacksPage } from '../../rooms/settings/RoomPacksPage';
 import * as imagePackUpload from './imagePackUpload';
 
 afterEach(() => {
@@ -66,13 +68,25 @@ function openPack(kind: string, content: PackContent) {
   };
   sync(content);
   const send = vi.spyOn(client, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
-  const set = vi.spyOn(client, 'setAccountData').mockResolvedValue({});
+  const set = vi.spyOn(client, 'setAccountDataRaw').mockResolvedValue({});
+  vi.spyOn(client, 'getStateEvent').mockImplementation(
+    async (_roomId, type, key) =>
+      room?.currentState.getStateEvents(type, key ?? '')?.getContent<PackContent>() ?? {}
+  );
+  vi.spyOn(client.http, 'authedRequest').mockImplementation(
+    async () =>
+      client
+        .getAccountData(AccountDataEvent.PoniesUserEmotes as never)
+        ?.getContent<PackContent>() ?? {}
+  );
   const editor = (selected: PackAddress | undefined) => (
     <MatrixClientProvider value={client}>
       <ImagePackView address={selected} requestClose={() => undefined} />
     </MatrixClientProvider>
   );
   const { rerender } = render(editor(address));
+  const close = () => rerender(<div />);
+  const reopen = () => rerender(editor(address));
   const expectWrite = (next: PackContent) => {
     if (address)
       expect(send).toHaveBeenLastCalledWith(
@@ -91,7 +105,16 @@ function openPack(kind: string, content: PackContent) {
     set,
     write: address ? send : set,
     expectWrite,
-    select: (selected: PackAddress | undefined) => rerender(editor(selected)),
+    close,
+    reopen,
+    showRoomPacks: () => {
+      if (!room) throw new Error('Expected a room pack');
+      rerender(
+        <MatrixClientProvider value={client}>
+          <RoomPacksPage room={room} requestClose={() => undefined} />
+        </MatrixClientProvider>
+      );
+    },
   };
 }
 
@@ -287,269 +310,225 @@ it('skips a removal when the target is already absent', async () => {
   expect(screen.getByText(':dog:')).toBeTruthy();
 });
 
-it.each([true, false])('defers a second room write until the echo (early=%s)', async (early) => {
-  const { client, sync, send, expectWrite } = openPack('room', added);
-  const pending = deferred<{ event_id: string }>();
-  send.mockReturnValueOnce(pending.promise);
-  const read = vi.spyOn(client, 'getStateEvent');
-  const first = { ...added, images: { ...added.images, cat: { ...cat, body: 'First save' } } };
-  editBody('First save');
-  await apply();
-  if (early) act(() => sync(first, '$first'));
-  await act(async () => pending.finish({ event_id: '$first' }));
-  editBody('Second save', 'dog');
-  if (!early) {
-    await apply();
-    expect(send).toHaveBeenCalledTimes(1);
-    act(() => sync(first, '$first'));
-  }
-  await apply();
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(read).not.toHaveBeenCalled();
-  expectWrite({ ...first, images: { ...first.images, dog: { ...dog, body: 'Second save' } } });
-});
-
-it('keeps applied metadata before sync and accepts a draft across its echo', async () => {
-  const { sync, expectWrite } = openPack('personal', base);
-  click('Edit');
-  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed pack' } });
-  click('Save');
-  await apply();
-  expect(screen.getByText('Renamed pack')).toBeTruthy();
-  editBody('Second edit');
-  const echo = {
-    images: { cat: { body: cat.body, url: cat.url } },
-    pack: { display_name: 'Renamed pack' },
-  };
-  act(() => sync(echo));
-  await apply();
-  expectWrite({ ...echo, images: { cat: { ...cat, body: 'Second edit' } } });
-});
-
-it('accepts a personal echo before the setter resolves and yields to later sync', async () => {
-  const { set, sync, expectWrite } = openPack('personal', base);
-  const pending = deferred<Record<string, never>>();
-  set.mockReturnValueOnce(pending.promise);
+it.each([
+  ['room', true],
+  ['room', false],
+  ['personal', true],
+  ['personal', false],
+] as const)('keeps a %s write through Back before its echo (acked=%s)', async (kind, acked) => {
+  const { client, close, reopen, sync, send, set, write, expectWrite } = openPack(kind, added);
+  const response = deferred<{ event_id: string }>();
+  send.mockReturnValueOnce(response.promise);
+  set.mockReturnValueOnce(response.promise.then(() => ({})));
+  const accepted = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
+  const fresh =
+    kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+  fresh.mockResolvedValueOnce(added).mockResolvedValue(accepted);
   editBody('First label');
   await apply();
-  const echo = { ...base, images: { cat: { body: 'First label', url: cat.url } } };
-  act(() => sync(echo));
-  await act(async () => pending.finish({}));
+  if (acked) await act(async () => response.finish({ event_id: '$first' }));
+  close();
+  reopen();
+  if (!acked) {
+    editBody('Before ACK', 'dog');
+    await apply();
+    expect(write).toHaveBeenCalledTimes(1);
+    await act(async () => response.finish({ event_id: '$first' }));
+    click('Reset');
+  }
+  act(() => sync({ ...added, pack: { display_name: 'Queued name' } }));
   expect(screen.getByText('First label')).toBeTruthy();
-  expect(screen.queryByRole('alert')).toBeNull();
-  const remote = { ...echo, pack: { display_name: 'Remote pack' } };
-  act(() => sync(remote));
-  editBody('Second label');
+  click('Remove :dog:');
   await apply();
-  expectWrite({ ...remote, images: { cat: { ...cat, body: 'Second label' } } });
+  act(() => sync(accepted, '$first'));
+  expect(fresh).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(2);
+  expectWrite({ ...accepted, images: { cat: accepted.images.cat } });
 });
 
-it('keeps an accepted room edit when Reset clears a later draft before its echo', async () => {
-  const { send, sync, expectWrite } = openPack('room', added);
+it('edits a created room pack before Create reaches sync', async () => {
+  const { client, send, showRoomPacks } = openPack('room', added);
+  showRoomPacks();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+    target: { value: 'New pack' },
+  });
+  await act(async () => click('Create'));
+  const created = { pack: { display_name: 'New pack' }, images: {} };
+  expect(send).toHaveBeenLastCalledWith(
+    '!room:example.org',
+    StateEvent.PoniesRoomEmotes,
+    created,
+    ''
+  );
+  expect(screen.getByText('New pack')).toBeTruthy();
+  vi.mocked(client.getStateEvent).mockResolvedValueOnce(created);
+  const finish = await beginUpload(client);
+  await finish();
+  await apply();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenLastCalledWith(
+    '!room:example.org',
+    StateEvent.PoniesRoomEmotes,
+    { ...created, images: { bird } },
+    ''
+  );
+});
+
+it('refuses to create over a room pack that has not synced', async () => {
+  const { client, send, showRoomPacks } = openPack('room', added);
+  showRoomPacks();
+  vi.mocked(client.getStateEvent).mockResolvedValueOnce(added);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+    target: { value: 'New pack' },
+  });
+  await act(async () => click('Create'));
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'New pack');
+});
+
+it('does not offer a no-op Reset when only an accepted write is waiting', async () => {
+  openPack('room', added);
+  editBody('First label');
+  await apply();
+  expect(screen.getByText('First label')).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
+  expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
+});
+
+it.each(['Remove', 'Reset'])('honors avatar %s while an upload is pending', async (action) => {
+  const original = { ...base, pack: { ...base.pack, avatar_url: 'mxc://example.org/original' } };
+  const { client, expectWrite } = openPack('personal', original);
+  const next = deferred<{ content_uri: string }>();
+  vi.spyOn(dom, 'selectFile').mockResolvedValue(birdFile());
+  vi.spyOn(client, 'uploadContent')
+    .mockResolvedValueOnce({ content_uri: 'mxc://example.org/first' })
+    .mockReturnValueOnce(next.promise);
+  click('Edit');
+  await act(async () => click('Upload'));
+  await act(async () => click('Upload'));
+  click(action);
+  await act(async () => next.finish({ content_uri: bird.url }));
+  click('Save');
+  await apply();
+  expectWrite({ ...original, pack: action === 'Reset' ? original.pack : base.pack });
+});
+
+it('clears an exact room echo while closed before showing the next update', async () => {
+  const { close, reopen, sync } = openPack('room', added);
   const accepted = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
   editBody('First label');
   await apply();
-  editBody('Discard me', 'dog');
-  click('Reset');
-  expect(screen.queryByText('Discard me')).toBeNull();
-  editBody('Keep me', 'dog');
-  await apply();
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('First label')).toBeTruthy();
+  close();
   act(() => sync(accepted, '$saved'));
-  await apply();
-  expect(send).toHaveBeenCalledTimes(2);
-  expectWrite({
-    ...accepted,
-    images: { ...accepted.images, dog: { ...dog, body: 'Keep me' } },
-  });
-});
-
-it('keeps the accepted room payload when a different queued event arrives before its echo', async () => {
-  const { client, sync, send, expectWrite } = openPack('room', added);
-  const submitted = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
-  const remote = { ...added, pack: { display_name: 'Queued name' } };
-  const read = vi.spyOn(client, 'getStateEvent').mockResolvedValue(submitted);
-  editBody('First label');
-  await apply();
-  await act(async () => sync(remote));
-  editBody('Second label', 'dog');
-  await apply();
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(read).toHaveBeenCalledTimes(1);
+  act(() => sync({ ...accepted, pack: { display_name: 'Newest name' } }));
+  reopen();
+  expect(screen.getByText('Newest name')).toBeTruthy();
   expect(screen.getByText('First label')).toBeTruthy();
-  act(() => sync(submitted, '$saved'));
-  await apply();
-  expect(send).toHaveBeenCalledTimes(2);
-  expectWrite({
-    ...submitted,
-    images: { ...submitted.images, dog: { ...dog, body: 'Second label' } },
-  });
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it.each(['personal', 'room'])(
-  'accepts a confirmed %s update without the exact echo or discarding a later draft',
+it.each(['room', 'personal'])(
+  'keeps a %s draft when a fresh read differs from sync',
   async (kind) => {
-    const { client, send, set, sync, write } = openPack(kind, added);
-    const pending = deferred<{ event_id: string }>();
-    send.mockReturnValueOnce(pending.promise);
-    set.mockReturnValueOnce(pending.promise.then(() => ({})));
-    const checked = deferred<PackContent>();
-    const read =
-      kind === 'room'
-        ? vi.spyOn(client, 'getStateEvent').mockReturnValue(checked.promise)
-        : vi.spyOn(client.http, 'authedRequest').mockReturnValue(checked.promise);
-    editBody('First label');
-    await apply();
-    const remote = {
-      pack: { display_name: 'Newer name' },
-      images: { ...added.images, cat: { ...cat, body: 'First label' } },
+    const { client, sync, write, expectWrite } = openPack(kind, added);
+    const first = {
+      ...added,
+      images: { ...added.images, cat: { ...cat, body: 'Accepted label' } },
     };
+    const remote = { ...first, pack: { display_name: 'Newer name' } };
+    editBody('Accepted label');
+    await apply();
+    act(() => sync({ ...added, pack: { display_name: 'Queued name' } }));
+    const read =
+      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+    read.mockResolvedValueOnce(remote);
+    editBody('Later draft', 'dog');
+    await apply();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Later draft')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Reset');
     act(() => sync(remote));
-    await act(async () => pending.finish({ event_id: '$first' }));
-    editBody('New draft', 'dog');
-    await act(async () => checked.finish(remote));
-    expect(read).toHaveBeenCalledTimes(1);
+    click('Reset');
+    expect(screen.getByText('Newer name')).toBeTruthy();
+    expect(screen.getByText('Accepted label')).toBeTruthy();
+    editBody('After confirmation', 'dog');
+    await apply();
+    expect(write).toHaveBeenCalledTimes(2);
+    expectWrite({
+      ...remote,
+      images: { ...remote.images, dog: { ...dog, body: 'After confirmation' } },
+    });
     if (kind === 'personal')
-      expect(read).toHaveBeenCalledWith(
+      expect(read).toHaveBeenLastCalledWith(
         Method.Get,
         '/user/%40viewer%3Aexample.org/account_data/im.ponies.user_emotes'
       );
-    else
-      expect(read).toHaveBeenCalledWith('!room:example.org', StateEvent.PoniesRoomEmotes, 'party');
-    expect(screen.getByText('New draft')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('Reset');
-    await apply();
-    expect(write).toHaveBeenCalledTimes(1);
-    click('Reset');
-    expect(screen.getByText('Newer name')).toBeTruthy();
-    expect(screen.getByText('First label')).toBeTruthy();
   }
 );
 
-it('ignores a lookup for an older personal event and applies from the confirmed coalesced update', async () => {
-  const { client, sync, set, expectWrite } = openPack('personal', added);
-  const older = deferred<PackContent>();
-  const newer = deferred<PackContent>();
-  const read = vi
-    .spyOn(client.http, 'authedRequest')
-    .mockReturnValueOnce(older.promise)
-    .mockReturnValueOnce(newer.promise);
+it('confirms coalesced personal sync without an exact echo or a draft', async () => {
+  const { client, sync, write, expectWrite } = openPack('personal', added);
   editBody('First label');
   await apply();
-  const queued = { ...added, pack: { display_name: 'Queued name' } };
   const combined = {
     pack: { display_name: 'Combined name' },
     images: { ...added.images, cat: { ...cat, body: 'First label' } },
   };
-  act(() => sync(queued));
   act(() => sync(combined));
-  await act(async () => older.finish(queued));
-  expect(screen.getByText('Animals')).toBeTruthy();
   expect(screen.queryByText('Combined name')).toBeNull();
-  expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
-  await act(async () => newer.finish(combined));
-  expect(read).toHaveBeenCalledTimes(2);
+  vi.mocked(client.http.authedRequest).mockRejectedValueOnce(new Error('Offline'));
+  await act(async () => click('Retry'));
+  expect(screen.queryByText('Combined name')).toBeNull();
+  await act(async () => click('Retry'));
   expect(screen.getByText('Combined name')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
-  editBody('Second label', 'dog');
+  editBody('Next label', 'dog');
   await apply();
-  expect(set).toHaveBeenCalledTimes(2);
-  expectWrite({
-    ...combined,
-    images: { ...combined.images, dog: { ...dog, body: 'Second label' } },
-  });
+  expect(write).toHaveBeenCalledTimes(2);
+  expectWrite({ ...combined, images: { ...combined.images, dog: { ...dog, body: 'Next label' } } });
 });
 
-it('ignores a room confirmation that finishes after selecting another pack', async () => {
-  const { client, sync, select, set } = openPack('room', added);
-  const checked = deferred<PackContent>();
-  vi.spyOn(client, 'getStateEvent').mockReturnValue(checked.promise);
-  editBody('Room label');
-  await apply();
-  const remote = { ...added, pack: { display_name: 'Other room name' } };
-  act(() => sync(remote));
-
-  const personal = { pack: { display_name: 'My emojis' }, images: { cat } };
-  client.store.storeAccountDataEvents([
-    new MatrixEvent({ type: AccountDataEvent.PoniesUserEmotes, content: personal }),
-  ]);
-  select(undefined);
-  editBody('Personal label');
-  await apply();
-  editBody('Later personal draft');
-  await act(async () => checked.finish(remote));
-  expect(screen.getByText('My emojis')).toBeTruthy();
-  expect(screen.getByText('Later personal draft')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-  await apply();
-  expect(set).toHaveBeenCalledTimes(1);
-});
-
-it('guards a personal write after a mismatching sync until its echo', async () => {
-  const { client, set, sync, expectWrite } = openPack('personal', added);
-  vi.spyOn(client.http, 'authedRequest').mockRejectedValue(new Error('Not available'));
-  const pending = deferred<Record<string, never>>();
-  set.mockReturnValueOnce(pending.promise);
-  const submitted = {
-    ...added,
-    images: { ...added.images, cat: { ...cat, body: 'First label' } },
-  };
-  editBody('First label');
-  await apply();
-  expectWrite(submitted);
-  // The SDK setter can resolve after another device's queued event, not our own echo.
-  act(() => sync({ ...added, pack: { display_name: 'Remote pack' } }));
-  await act(async () => pending.finish({}));
-  editBody('Dog label', 'dog');
-  await apply();
-  expect(set).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('First label')).toBeTruthy();
-  expect(screen.getByText('Dog label')).toBeTruthy();
-  expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
-
-  act(() => sync(submitted));
-  expect(screen.queryByRole('alert')).toBeNull();
-  await apply();
-  expect(set).toHaveBeenCalledTimes(2);
-  expectWrite({
-    ...submitted,
-    images: { ...submitted.images, dog: { ...dog, body: 'Dog label' } },
-  });
-});
-
-it.each(['room', 'personal'])(
-  'retries a failed %s confirmation without discarding edits',
-  async (kind) => {
-    const { client, sync, write } = openPack(kind, added);
+it.each(['Back', 'deactivate', 'sync'])(
+  'rechecks after validation if %s occurs',
+  async (outcome) => {
+    const { client, close, reopen, sync, send } = openPack('room', added);
     const checked = deferred<PackContent>();
-    const read =
-      kind === 'room' ? vi.spyOn(client, 'getStateEvent') : vi.spyOn(client.http, 'authedRequest');
-    read.mockRejectedValueOnce(new Error('Not available')).mockReturnValueOnce(checked.promise);
-    editBody('First label');
+    vi.mocked(client.getStateEvent).mockReturnValueOnce(checked.promise);
+    editBody('Unsent label');
     await apply();
-    const combined = {
-      pack: { display_name: 'Combined name' },
-      images: { ...added.images, cat: { ...cat, body: 'First label' } },
-    };
-    await act(async () => sync(combined));
-    editBody('Later draft', 'dog');
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('First label')).toBeTruthy();
-    await act(async () => click('Retry'));
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    expect(screen.getByText('Later draft')).toBeTruthy();
-    await act(async () => checked.finish(combined));
-    expect(screen.getByText('Later draft')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('Reset');
-    await apply();
-    expect(write).toHaveBeenCalledTimes(1);
-    click('Reset');
-    expect(screen.getByText('Combined name')).toBeTruthy();
-    expect(screen.getByText('First label')).toBeTruthy();
+    if (outcome === 'Back') {
+      close();
+      reopen();
+      editBody('Later label');
+      await apply();
+    } else if (outcome === 'sync') {
+      act(() => sync({ ...added, pack: { display_name: 'Remote name' } }));
+    } else act(() => markClientDeactivated(client));
+    await act(async () => checked.finish(added));
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByText(outcome === 'Back' ? 'Later label' : 'Unsent label')).toBeTruthy();
+    if (outcome === 'Back') {
+      await apply();
+      expect(send).toHaveBeenCalledTimes(1);
+    }
   }
 );
+
+it('ignores a late accepted write after client deactivation', async () => {
+  const { client, close, reopen, send } = openPack('room', added);
+  const response = deferred<{ event_id: string }>();
+  send.mockReturnValueOnce(response.promise);
+  editBody('First label');
+  await apply();
+  close();
+  act(() => markClientDeactivated(client));
+  await act(async () => response.finish({ event_id: '$first' }));
+  reopen();
+  expect(screen.getByText('Original label')).toBeTruthy();
+  editBody('Later label');
+  await apply();
+  expect(send).toHaveBeenCalledTimes(1);
+});
 
 it.each([
   ['room', false],
@@ -663,11 +642,12 @@ it.each([true, false])('keeps an upload stale after room deletion (form=%s)', as
 });
 
 it.each(['personal', 'room'])('can upload the first image in an empty %s pack', async (kind) => {
-  const { client, expectWrite } = openPack(kind, {});
+  const empty = kind === 'room' ? { pack: { display_name: 'Empty' }, images: {} } : {};
+  const { client, expectWrite } = openPack(kind, empty);
   const finish = await beginUpload(client);
   await finish();
   await apply();
-  expectWrite({ images: { bird } });
+  expectWrite({ ...empty, images: { bird } });
 });
 
 it.each(['personal', 'room'])(

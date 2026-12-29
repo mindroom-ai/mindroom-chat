@@ -1,7 +1,13 @@
-import { useEffect, useEffectEvent, useReducer, useState } from 'react';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { useSyncExternalStore } from 'react';
+import {
+  ClientEvent,
+  MatrixError,
+  RoomEvent,
+  RoomStateEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/closeClient';
 import { getAccountData, getStateEvent } from '../../matrix/room';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
@@ -9,72 +15,151 @@ import { readFreshPersonalPack } from '../custom/readFreshPersonalPack';
 import type { PackAddress, PackContent } from '../custom/types';
 
 const EMPTY_PACK: PackContent = {};
-type Submission = { before?: MatrixEvent; content: PackContent; eventId?: string };
+const packKey = (address?: PackAddress) =>
+  address ? JSON.stringify([address.roomId, address.stateKey]) : '';
+const readEvent = (client: MatrixClient, address?: PackAddress) => {
+  if (!address) return getAccountData(client, AccountDataEvent.PoniesUserEmotes);
+  const room = client.getRoom(address.roomId);
+  return room ? getStateEvent(room, StateEvent.PoniesRoomEmotes, address.stateKey) : undefined;
+};
+const readSynced = (client: MatrixClient, address?: PackAddress) =>
+  readEvent(client, address)?.getContent<PackContent>() ?? EMPTY_PACK;
 
-/** Keeps the accepted payload authoritative in the editor until sync is confirmed. */
-export function usePackSubmission(client: MatrixClient, address: PackAddress | undefined) {
-  const [submitted, setSubmitted] = useState<Submission>();
-  const [unconfirmed, setUnconfirmed] = useState<{ event: MatrixEvent; write: Submission }>();
-  const [attempt, nextAttempt] = useReducer((count: number) => count + 1, 0);
-  const submittedRef = useLatestRef(submitted);
-  const roomId = address?.roomId;
-  const stateKey = address?.stateKey ?? '';
+const readFresh = async (client: MatrixClient, address?: PackAddress): Promise<PackContent> => {
+  if (!address) return (await readFreshPersonalPack(client)) ?? EMPTY_PACK;
+  try {
+    return await client.getStateEvent(
+      address.roomId,
+      StateEvent.PoniesRoomEmotes,
+      address.stateKey
+    );
+  } catch (error) {
+    if (error instanceof MatrixError && error.errcode === 'M_NOT_FOUND') return EMPTY_PACK;
+    throw error;
+  }
+};
 
-  // Subscriptions render the view; Apply and upload completion read the SDK directly.
-  const readLatest = () => {
-    const room = roomId && client.getRoom(roomId);
-    const event = roomId
-      ? room
-        ? getStateEvent(room, StateEvent.PoniesRoomEmotes, stateKey)
-        : undefined
-      : getAccountData(client, AccountDataEvent.PoniesUserEmotes);
-    const saved = event?.getContent<PackContent>() ?? EMPTY_PACK;
-    const write = submittedRef.current;
-    const matched =
-      write &&
-      (roomId
-        ? !!write.eventId && write.eventId === event?.getId()
-        : arePlainValuesEqual(write.content, saved));
-    const waiting = matched ? undefined : write;
-    return { event, saved, waiting, content: waiting?.content ?? saved };
+type Preview = { content: PackContent; stop: () => void };
+type Write = { claim?: object; preview?: Preview };
+
+function writeStore() {
+  const writes = new Map<string, Write>();
+  const listeners = new Set<() => void>();
+  return {
+    read: (key: string) => writes.get(key),
+    set(key: string, write?: Write) {
+      if (write) writes.set(key, write);
+      else writes.delete(key);
+      listeners.forEach((notify) => notify());
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
   };
-  const snapshot = readLatest();
-  if (submitted && !snapshot.waiting) setSubmitted(undefined);
+}
+const clientWrites = new WeakMap<MatrixClient, ReturnType<typeof writeStore>>();
+const getWrites = (client: MatrixClient) => {
+  const writes = clientWrites.get(client) ?? writeStore();
+  clientWrites.set(client, writes);
+  return writes;
+};
 
-  // A different sync event can be older than the PUT or can replace its echo.
-  const candidate =
-    snapshot.waiting && snapshot.event !== snapshot.waiting.before ? snapshot.event : undefined;
-  const readCurrent = useEffectEvent(readLatest);
-  useEffect(() => {
-    if (!candidate || !submitted) return undefined;
-    let discarded = false;
-    const confirm = async () => {
-      let fresh: PackContent | undefined;
-      try {
-        fresh = roomId
-          ? await client.getStateEvent(roomId, StateEvent.PoniesRoomEmotes, stateKey)
-          : await readFreshPersonalPack(client);
-      } catch {
-        // Leave the accepted pack visible and allow a manual retry.
-      }
-      if (discarded) return;
-      const latest = readCurrent();
-      if (latest.waiting !== submitted || latest.event !== candidate) return;
-      if (arePlainValuesEqual(fresh, latest.saved)) setSubmitted(undefined);
-      else setUnconfirmed({ event: candidate, write: submitted });
+/** One validation/PUT at a time, independent of the editor's lifetime. */
+export async function submitPack(
+  client: MatrixClient,
+  address: PackAddress | undefined,
+  current: () => boolean,
+  next?: (fresh: PackContent) => PackContent | undefined
+): Promise<boolean> {
+  const store = getWrites(client);
+  const key = packKey(address);
+  if (store.read(key)?.claim || isClientDeactivated(client)) return false;
+  const claim = {};
+  store.set(key, { claim, preview: store.read(key)?.preview });
+  const unbind = onClientDeactivate(client, () => {
+    store.read(key)?.preview?.stop();
+    store.set(key);
+  });
+  const ownsWrite = () => store.read(key)?.claim === claim;
+  const show = (content: PackContent, eventId?: string) => {
+    store.read(key)?.preview?.stop();
+    const matches = () => {
+      const event = readEvent(client, address);
+      return eventId
+        ? event?.getId() === eventId
+        : arePlainValuesEqual(content, event?.getContent<PackContent>() ?? EMPTY_PACK);
     };
-    void confirm();
-    return () => {
-      discarded = true;
+    if (matches()) {
+      store.set(key, { claim });
+      return;
+    }
+    const room = address && client.getRoom(address.roomId);
+    const clear = () => {
+      const state = store.read(key);
+      if (state?.preview !== preview) return;
+      stop();
+      store.set(
+        key,
+        state.claim && !isClientDeactivated(client) ? { claim: state.claim } : undefined
+      );
     };
-  }, [attempt, candidate, client, roomId, stateKey, submitted]);
+    const checkEcho = () => {
+      if (matches()) clear();
+    };
+    const stop = () => {
+      offDeactivate();
+      if (room) {
+        room.off(RoomStateEvent.Events, checkEcho);
+        room.off(RoomEvent.TimelineReset, checkEcho);
+      } else client.off(ClientEvent.AccountData, checkEcho);
+    };
+    const preview = { content, stop };
+    const offDeactivate = onClientDeactivate(client, clear);
+    if (room) {
+      room.on(RoomStateEvent.Events, checkEcho);
+      room.on(RoomEvent.TimelineReset, checkEcho);
+    } else client.on(ClientEvent.AccountData, checkEcho);
+    store.set(key, { claim, preview });
+  };
+  try {
+    const before = readSynced(client, address);
+    const fresh = await readFresh(client, address);
+    if (!ownsWrite() || !current()) return false;
+    const synced = readSynced(client, address);
+    // Do not use a GET that disagrees with a change we observed while it was in flight.
+    if (!arePlainValuesEqual(before, synced) && !arePlainValuesEqual(fresh, synced)) return false;
+    const content = next?.(fresh);
+    if (!content) {
+      show(fresh);
+      return false;
+    }
+    if (address) {
+      const { event_id } = await client.sendStateEvent(
+        address.roomId,
+        StateEvent.PoniesRoomEmotes as never,
+        content as never,
+        address.stateKey
+      );
+      if (ownsWrite()) show(content, event_id);
+    } else {
+      await client.setAccountDataRaw(AccountDataEvent.PoniesUserEmotes as never, content as never);
+      if (ownsWrite()) show(content);
+    }
+    return ownsWrite();
+  } finally {
+    unbind();
+    if (ownsWrite()) {
+      const preview = store.read(key)?.preview;
+      store.set(key, preview ? { preview } : undefined);
+    }
+  }
+}
 
-  const retry =
-    unconfirmed && candidate === unconfirmed.event && submitted === unconfirmed.write
-      ? () => {
-          setUnconfirmed(undefined);
-          nextAttempt();
-        }
-      : undefined;
-  return { snapshot, readLatest, setSubmitted, retry };
+export function usePackSubmission(client: MatrixClient, address: PackAddress | undefined) {
+  const store = getWrites(client);
+  const key = packKey(address);
+  const state = useSyncExternalStore(store.subscribe, () => store.read(key));
+  const readLatest = () => store.read(key)?.preview?.content ?? readSynced(client, address);
+  return { base: readLatest(), readLatest, busy: !!state?.claim, waiting: !!state?.preview };
 }

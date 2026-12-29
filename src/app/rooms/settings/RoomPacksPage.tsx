@@ -9,15 +9,17 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { PackAvatar } from '../../emoji/packs/PackMetaEditor';
+import { submitPack } from '../../emoji/packs/usePackSubmission';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAlive } from '../../lib/hooks/useAlive';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomImagePacks } from '../../emoji/useImagePacks';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { ImageUsage, type PackAddress } from '../../emoji/custom/types';
-import { type ImagePack } from '../../emoji/custom/ImagePack';
+import { isDeletedPack, type ImagePack } from '../../emoji/custom/ImagePack';
 import { nextPackStateKey } from '../../emoji/custom/utils';
 import { StateEvent } from '../../matrix/types/room';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
@@ -56,18 +58,19 @@ function NewPackForm({
     const stateKey = newPackStateKey(liveKeys);
     setCreating(true);
     setFailed(false);
-    client
-      .sendStateEvent(
-        room.roomId,
-        StateEvent.PoniesRoomEmotes as never,
-        { pack: { display_name: trimmed }, images: {} } as never,
-        stateKey
-      )
+    const address = { roomId: room.roomId, stateKey };
+    submitPack(client, address, alive, (fresh) =>
+      isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined
+    )
       .then(
-        () => {
+        (applied) => {
           if (!alive()) return;
+          if (!applied) {
+            setFailed(true);
+            return;
+          }
           setName('');
-          onCreated({ roomId: room.roomId, stateKey });
+          onCreated(address);
         },
         () => alive() && setFailed(true)
       )
@@ -248,7 +251,7 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
   const liveKeys = useMemo(() => live.map((pack) => pack.address?.stateKey ?? ''), [live]);
   const title = t('featureUi.roomSettings.navigation.emojisStickers');
   // Marks of packs that are gone (deleted elsewhere) no longer count.
-  const markedKeys = liveKeys.filter((key) => marked.has(key));
+  const markedPacks = live.filter((pack) => pack.address && marked.has(pack.address.stateKey));
 
   if (viewing) {
     return <ImagePackView address={viewing} requestClose={() => setViewing(undefined)} />;
@@ -266,17 +269,18 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
     setDeleting(true);
     setDeleteFailed(false);
     Promise.all(
-      markedKeys.map((stateKey) =>
-        client.sendStateEvent(
-          room.roomId,
-          StateEvent.PoniesRoomEmotes as never,
-          {} as never,
-          stateKey
+      markedPacks.map((pack) =>
+        submitPack(client, pack.address, alive, (fresh) =>
+          arePlainValuesEqual(fresh, pack.content) ? {} : undefined
         )
       )
     )
       .then(
-        () => alive() && setMarked(new Set()),
+        (applied) => {
+          if (!alive()) return;
+          if (applied.every(Boolean)) setMarked(new Set());
+          else setDeleteFailed(true);
+        },
         () => alive() && setDeleteFailed(true)
       )
       .finally(() => alive() && setDeleting(false));
@@ -294,9 +298,9 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
           {t(`${PACKS}.packs`)}
         </Text>
         <Box direction="Column" gap="200">
-          {markedKeys.length > 0 && (
+          {markedPacks.length > 0 && (
             <DeletePacksBar
-              count={markedKeys.length}
+              count={markedPacks.length}
               deleting={deleting}
               failed={deleteFailed}
               onCancel={() => setMarked(new Set())}

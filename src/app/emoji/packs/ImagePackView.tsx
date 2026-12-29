@@ -38,9 +38,10 @@ import { isDeletedPack, PackMetaReader } from '../custom/ImagePack';
 import type { PackAddress, PackContent, PackImage } from '../custom/types';
 import { UploadStatus } from '../../matrix/state/upload';
 import { AccountDataEvent } from '../../matrix/types/accountData';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { StateEvent } from '../../matrix/types/room';
 import { selectFile } from '../../lib/dom';
-import { usePackSubmission } from './usePackSubmission';
+import { submitPack, usePackSubmission } from './usePackSubmission';
 
 type PackEdit = { base: PackContent; content: PackContent };
 type OpenForms = {
@@ -117,19 +118,21 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
     onSwipe: requestClose,
   });
   const room = address ? (client.getRoom(address.roomId) ?? undefined) : undefined;
-  const canEdit =
+  const mayEdit = () =>
     !address ||
-    !!room
+    !!client
+      .getRoom(address.roomId)
       ?.getLiveTimeline()
       .getState(EventTimeline.FORWARDS)
       ?.maySendStateEvent(StateEvent.PoniesRoomEmotes, client.getSafeUserId());
+  const canEdit = mayEdit();
   useAccountData(AccountDataEvent.PoniesUserEmotes);
   useStateEvents(room, StateEvent.PoniesRoomEmotes);
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const alive = useAlive();
   const [{ draft, image: imageForm, meta: metaForm }, setPending] = useState<PendingEdits>({});
   const [removed, setRemoved] = useState<ReadonlyMap<string, PackImage>>(() => new Map());
-  const { snapshot, readLatest, setSubmitted, retry } = usePackSubmission(client, address);
+  const { base, readLatest, busy, waiting } = usePackSubmission(client, address);
   const [operation, setOperation] = useState<Operation>();
   const active = useRef<{ kind: Operation }>(undefined);
   const saving = operation === 'apply';
@@ -155,13 +158,12 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
     active.current = token;
     setOperation(kind);
     try {
-      await work(() => active.current === token && alive());
+      await work(() => active.current === token && alive() && !isClientDeactivated(client));
     } finally {
       release(token);
     }
   };
 
-  const base = snapshot.content;
   const conflicts = (latest: PackContent) => {
     if (draft && !arePlainValuesEqual(draft.base, latest)) return true;
     const images = (draft?.content ?? latest).images;
@@ -173,10 +175,12 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
     return false;
   };
   const stale = conflicts(base);
-  const waiting = !!snapshot.waiting;
   const current = draft?.content ?? base;
   const openForms = { image: imageForm, meta: metaForm };
   const editorStale = formConflict(openForms, current);
+  const conflict = stale ? packText('staleDraft') : editorStale ? packText('staleForm') : undefined;
+  const status =
+    conflict ?? (busy || waiting ? t('featureUi.settings.storage.waitingForSync') : undefined);
   const images = Object.entries(current.images ?? {});
   const rows =
     imageForm && !ownImage(current, imageForm.shortcode)
@@ -225,7 +229,7 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
       (form === 'meta' && (active.current?.kind === 'avatar' || operation === 'avatar'))
     )
       return;
-    const latest = readLatest().content;
+    const latest = readLatest();
     refresh();
     setPending((previous) => {
       const pending = previous.draft;
@@ -243,6 +247,7 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
     if (active.current) release(active.current);
     setPending({});
     setRemoved(new Map());
+    setError(undefined);
   };
 
   const setPackUsage = (option: UsageOption) =>
@@ -265,7 +270,7 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
     runExclusive('images', async (isCurrent) => {
       setError(undefined);
       try {
-        const start = readLatest().content;
+        const start = readLatest();
         const files = await selectFile('image/*', true);
         if (files.length === 0 || !isCurrent()) return;
         const uploaded = await Promise.all(
@@ -283,7 +288,7 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
           const { shortcode, ...content } = image;
           return [{ shortcode, image: content }];
         });
-        const latest = readLatest().content;
+        const latest = readLatest();
         // Keep the upload as a stale edit rather than recreating a deleted room pack.
         const beforeDeletion =
           address && !isDeletedPack(start) && isDeletedPack(latest) ? start : undefined;
@@ -293,39 +298,35 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
       }
     });
 
-  const handleApply = () =>
+  const handleApply = (checkOnly = false) =>
     runExclusive('apply', async (isCurrent) => {
-      if (!changed) return;
+      if (!checkOnly && (!changed || !mayEdit())) return;
+      const latest = readLatest();
+      if (!checkOnly && (conflicts(latest) || formConflict(openForms, draft?.content ?? latest))) {
+        refresh();
+        return;
+      }
+      const content = removePackImages(draft?.content ?? latest, removed.keys());
+      if (!checkOnly && !draft && content === latest) {
+        setRemoved(new Map());
+        return;
+      }
+      setError(undefined);
       try {
-        const latest = readLatest();
-        if (
-          latest.waiting ||
-          conflicts(latest.content) ||
-          formConflict(openForms, draft?.content ?? latest.content)
-        ) {
-          refresh();
-          return;
-        }
-        const content = removePackImages(draft?.content ?? latest.content, removed.keys());
-        if (!draft && content === latest.content) {
-          setRemoved(new Map());
-          return;
-        }
-        setError(undefined);
-        let eventId: string | undefined;
-        if (address) {
-          const response = await client.sendStateEvent(
-            address.roomId,
-            StateEvent.PoniesRoomEmotes as never,
-            content as never,
-            address.stateKey
-          );
-          eventId = response.event_id;
-        } else {
-          await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, content as never);
-        }
-        if (!isCurrent()) return;
-        setSubmitted({ before: latest.event, content, eventId });
+        const applied = await submitPack(
+          client,
+          address,
+          isCurrent,
+          checkOnly
+            ? undefined
+            : (fresh) =>
+                mayEdit() &&
+                arePlainValuesEqual(fresh, latest) &&
+                (!address || !isDeletedPack(fresh))
+                  ? content
+                  : undefined
+        );
+        if (!applied || !isCurrent()) return;
         setPending((previous) => ({ ...previous, draft: undefined }));
         setRemoved(new Map());
       } catch {
@@ -362,33 +363,33 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
             gap="500"
             style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
           >
-            {(changed || waiting || editorStale) && (
+            {(changed || busy || waiting || editorStale) && (
               <div style={PENDING_BAR_STYLE}>
                 <Box alignItems="Center" gap="200" wrap="Wrap">
                   <Box grow="Yes">
-                    <Text size="T300" role={waiting || stale || editorStale ? 'alert' : undefined}>
-                      {waiting
-                        ? t('featureUi.settings.storage.waitingForSync')
-                        : stale
-                          ? packText('staleDraft')
-                          : editorStale
-                            ? packText('staleForm')
-                            : packText('changesSavedApplyWhenReady')}
+                    <Text size="T300" role={status && (!error || conflict) ? 'alert' : undefined}>
+                      {status ?? packText('changesSavedApplyWhenReady')}
                     </Text>
                   </Box>
                   <Box gap="200">
-                    {retry && (
-                      <KitButton type="button" onClick={retry}>
+                    {waiting && (
+                      <KitButton
+                        type="button"
+                        disabled={busy || !!operation}
+                        onClick={() => void handleApply(true)}
+                      >
                         <Text as="span" size="B300">
                           {t('sharedUi.partUnavailable.retry')}
                         </Text>
                       </KitButton>
                     )}
-                    <KitButton type="button" tone="warning" onClick={reset}>
-                      <Text as="span" size="B300">
-                        {packText('reset')}
-                      </Text>
-                    </KitButton>
+                    {(changed || imageForm || metaForm || uploading) && (
+                      <KitButton type="button" tone="warning" onClick={reset}>
+                        <Text as="span" size="B300">
+                          {packText('reset')}
+                        </Text>
+                      </KitButton>
+                    )}
                     <KitButton
                       fill="Solid"
                       type="button"
@@ -397,7 +398,8 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
                         uploading ||
                         operation === 'avatar' ||
                         !changed ||
-                        waiting ||
+                        busy ||
+                        !canEdit ||
                         stale ||
                         editorStale
                       }
@@ -414,7 +416,7 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
                 </Box>
               </div>
             )}
-            {error && (
+            {error && !conflict && (
               <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
                 {error}
               </Text>
@@ -431,6 +433,7 @@ function PackEditor({ address, requestClose }: ImagePackViewProps) {
                     avatarUploading={operation === 'avatar'}
                     uploadDisabled={!!operation}
                     runUpload={(work) => runExclusive('avatar', work)}
+                    abandonUpload={abandonAvatar}
                     onCancel={() => cancelForm('meta')}
                     onSave={(changes) => saveForm('meta', (pack) => changePackMeta(pack, changes))}
                   />

@@ -47,6 +47,7 @@ type PackMetaEditorProps = {
   avatarUploading: boolean;
   uploadDisabled: boolean;
   runUpload: (work: (isCurrent: () => boolean) => Promise<void>) => Promise<void>;
+  abandonUpload: () => void;
   onSave: (changes: PackMetaChanges) => void;
   onCancel: () => void;
 };
@@ -61,6 +62,7 @@ export function PackMetaEditor({
   avatarUploading,
   uploadDisabled,
   runUpload,
+  abandonUpload,
   onSave,
   onCancel,
 }: PackMetaEditorProps) {
@@ -88,7 +90,10 @@ export function PackMetaEditor({
     });
 
   const changeAvatar = (mxc: string | undefined) => {
-    if (!isSaving()) setAvatarUrl(mxc);
+    if (isSaving()) return;
+    abandonUpload();
+    setFailed(false);
+    setAvatarUrl(mxc);
   };
 
   const submit = (evt: FormEvent<HTMLFormElement>) => {
