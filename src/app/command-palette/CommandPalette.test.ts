@@ -1058,7 +1058,6 @@ describe('CommandPalette', () => {
     ['recall.partial', 'Some older messages are searchable only after a room download.', false],
     ['recall.missingKeys', 'Some messages are waiting for encryption keys.', false],
     ['recall.limited', 'History search limited on this device.', false],
-    ['recall.offline', 'Showing downloaded history', true],
     ['recall.messageUnavailable', 'Message unavailable.', true],
   ] as const)(
     'shows %s with two hits and checks whether it stays with three',
@@ -1101,6 +1100,23 @@ describe('CommandPalette', () => {
       );
     }
   );
+
+  it('reports offline coverage once and keeps the distinct unavailable message', async () => {
+    setMessages({ status: 'offline' });
+    const renderer = renderPalette({
+      initialTab: 'messages',
+      useRecall: () => ({ items: [], note: 'recall.messageUnavailable' }),
+    });
+    await type(renderer, 'walrus');
+    expect(textOf(renderer.root.findByProps({ role: 'status' }))).toBe(
+      'Showing downloaded history'
+    );
+    expect(
+      renderer.root
+        .findAll((node) => typeof node.type === 'string' && node.props['data-note'])
+        .map(textOf)
+    ).toEqual(['Message unavailable.']);
+  });
 
   it('reports offline without loading, full search or false empty results when downloaded search is off', async () => {
     setMessages({ status: 'offline' });

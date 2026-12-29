@@ -132,8 +132,7 @@ const messageNotes = (
         : t('mindroomUi.message-search.messageSearch.noResultsFor', { term: query.text })
     );
   const note = recall?.note;
-  if (note && (count < 3 || note === 'recall.offline' || note === 'recall.messageUnavailable'))
-    notes.push(t(note));
+  if (note && (count < 3 || note === 'recall.messageUnavailable')) notes.push(t(note));
   else if (messages.encryptedRooms) notes.push(t('commandPalette.messageSearch.encrypted'));
   return notes;
 };
