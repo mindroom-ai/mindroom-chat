@@ -113,7 +113,11 @@ main() {
   unset E2E_SLOT_CLAIM E2E_SLOT_AGENT_STACK
   unset E2E_SLOT_DEV_SERVER_COMMAND E2E_SLOT_VITE_COMMAND
   case "$1" in
-    preflight) refuse_reserved; check_ports; exit ;;
+    preflight)
+      refuse_reserved
+      check_ports "$E2E_APP_PORT" "$E2E_MATRIX_PORT" "${E2E_PORT-$E2E_APP_PORT}"
+      exit
+      ;;
     down)
       stop_slot operator
       exit
@@ -126,6 +130,10 @@ main() {
     exit
   fi
 
+  app_port="$E2E_APP_PORT"
+  if [[ -n "$snapshot_rev" || "${E2E_REUSE_EXISTING_SERVER:-}" = 0 ]]; then
+    app_port="${E2E_PORT-$E2E_APP_PORT}"
+  fi
   refuse_reserved
   setup_snapshots
   take_run_token "$@"
@@ -139,7 +147,11 @@ main() {
     fail "cannot claim $live"
   fi
   export E2E_SLOT_CLAIM="$claim" E2E_SLOT_AGENT_STACK="$helpers/agent-stack/stack.py"
-  if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then fresh_preflight; fi
+  if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then
+    fresh_preflight
+  elif [[ "$fresh" = 0 && "${E2E_REUSE_EXISTING_SERVER:-}" = 0 ]]; then
+    check_ports "$app_port"
+  fi
 
   if [ -n "$snapshot_rev" ]; then
     tree="$snapshots/slot-$slot"
@@ -179,10 +191,10 @@ main() {
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
   if [[ "$preview" = 1 || -z "${E2E_SERVER_COMMAND+x}" ]]; then
-    # Expand the dev port in Playwright's webServer shell, after the child can set E2E_PORT.
+    # Expand the port in Playwright's webServer shell, after the child can set E2E_PORT.
     local launcher args='--port "${E2E_PORT-${E2E_APP_PORT}}" --strictPort'
     if [[ "$preview" = 1 ]]; then
-      printf -v args '%q ' preview --host 127.0.0.1 --port "$E2E_APP_PORT" --strictPort --outDir "$build"
+      printf -v args 'preview --host 127.0.0.1 %s --outDir %q' "$args" "$build"
     fi
     vite_permit="$snapshots/${claim##*/}.vite"
     : >"$vite_permit"
@@ -299,15 +311,22 @@ refuse_reserved() {
 }
 
 check_ports() {
-  python3 - "$slot" "$E2E_APP_PORT" "$E2E_MATRIX_PORT" <<'PYTHON'
+  python3 - "$slot" "$@" <<'PYTHON'
+import errno
 import socket
 import sys
 
-for port in map(int, sys.argv[2:]):
+for value in dict.fromkeys(sys.argv[2:]):
+    digits = value.lstrip("0")
+    if not (digits.isascii() and digits.isdecimal() and len(digits) <= 5 and int(digits) <= 65535):
+        print(f"e2e-slot: invalid TCP port {value!r} for slot {sys.argv[1]}", file=sys.stderr)
+        sys.exit(2)
+    port = int(digits)
     with socket.socket() as probe:
         probe.settimeout(0.2)
-        if probe.connect_ex(("127.0.0.1", port)) == 0:
-            print(f"e2e-slot: port {port} of slot {sys.argv[1]} is in use; stop it or pick another slot", file=sys.stderr)
+        if probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
+            print(f"e2e-slot: port {port} of slot {sys.argv[1]} is busy or unknown; stop it or pick another slot",
+                  file=sys.stderr)
             sys.exit(2)
 PYTHON
 }
@@ -315,7 +334,7 @@ PYTHON
 fresh_preflight() {
   local states
   require_slot
-  check_ports
+  check_ports "$E2E_APP_PORT" "$E2E_MATRIX_PORT" "$app_port"
   states=$(docker ps --all --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format 'state={{.State}}') ||
     fail "cannot inspect Compose project $COMPOSE_PROJECT_NAME"
   [[ -z "$states" || "$states" =~ ^state=exited($'\n'state=exited)*$ ]] ||

@@ -46,12 +46,17 @@ class PluginDirTestCase(unittest.TestCase):
         # Stand in for only the runner's loopback probe, never bind or connect to developer ports.
         python = bin_dir / "python3"
         python.write_text(f"""#!/bin/sh
-if [ "$#" = 4 ] && [ "$1" = - ]; then
-    printf '%s %s %s\\n' "$2" "$3" "$4" >> "$PORTS_LOG"
-    if [ "${{BUSY_PORT:-}}" = "$3" ] || [ "${{BUSY_PORT:-}}" = "$4" ]; then
-        echo "port $BUSY_PORT of slot $2 is in use" >&2
-        exit 2
-    fi
+if [ "$#" -ge 3 ] && [ "$1" = - ]; then
+    shift
+    printf '%s\\n' "$*" >> "$PORTS_LOG"
+    slot=$1
+    shift
+    for port; do
+        if [ "${{BUSY_PORT:-}}" = "$port" ]; then
+            echo "port $port of slot $slot is in use" >&2
+            exit 2
+        fi
+    done
     exit 0
 fi
 exec "{shutil.which('python3')}" "$@"
@@ -63,7 +68,8 @@ exec "{shutil.which('python3')}" "$@"
             **{
                 name: value
                 for name, value in os.environ.items()
-                if name not in ("E2E_PLUGIN_DIRS", "E2E_SERVER_COMMAND", "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
+                if name not in ("E2E_PLUGIN_DIRS", "E2E_SERVER_COMMAND", "E2E_PORT", "E2E_REUSE_EXISTING_SERVER",
+                                "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
             },
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "E2E_SNAPSHOT_ROOT": str(self.snapshots),

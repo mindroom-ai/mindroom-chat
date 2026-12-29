@@ -113,6 +113,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -120,6 +121,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -2065,6 +2067,14 @@ def main() -> int:
                     available = False
                 if not available:
                     raise StackError(f"slot is busy or has unknown state ({root}/slot-{args.slot}); stop it or pick another slot", 2)
+                # A different stack root can still have services on this slot's fixed ports.
+                for name, port in ports(args.slot).items():
+                    if name in ("matrix", "app"):
+                        continue
+                    with socket.socket() as probe:
+                        probe.settimeout(0.2)
+                        if probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
+                            raise StackError(f"{name} port {port} of slot {args.slot} is busy or unknown; stop it or pick another slot", 2)
                 return 0
             require_slot_claim(args.slot)
             slot_dir = slot_path(root, args.slot)

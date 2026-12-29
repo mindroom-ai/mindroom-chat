@@ -180,7 +180,7 @@ time.sleep(12)
                         SUITE, "--slots", n, "e2e/shell/smoke.live.spec.ts", BUSY_PORT=port), 2))
                 self.done(self.start(SLOT, n, "--fresh", "true", BUSY_PORT=port), 2)
         calls = 2 if has_flock else 1
-        self.assertEqual(self.ports_log.read_text().splitlines(), ["1 4301 28101"] * calls + ["0 4200 28008"] * (2 * calls))
+        self.assertEqual(self.ports_log.read_text().splitlines(), ["1 4301 28101 4301"] * calls + ["0 4200 28008 4200"] * (2 * calls))
         if has_flock:
             gate = self.start(GATE, ".", "--base", "HEAD", "--slot", "1", BUSY_PORT="28101")
             self.done(gate, 1)
@@ -190,6 +190,47 @@ time.sleep(12)
         self.done(self.start(SLOT, "1", "true", BUSY_PORT="28101"))  # Non-fresh reuse still works.
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_new_listener_refuses_busy_inherited_app_port_before_reset(self) -> None:
+        # The Python shim intercepts canonical and inherited app probes without opening any host socket.
+        for flags, reuse in (((), "0"), (("--fresh",), "0"), (("--snapshot",), "1")):
+            with self.subTest(flags=flags, reuse=reuse):
+                out = self.done(self.start(SLOT, "1", *flags, "true", E2E_PORT="47123",
+                                           E2E_REUSE_EXISTING_SERVER=reuse, BUSY_PORT="47123"), 2)
+                self.assertIn("port 47123", out)
+                self.assertEqual(self.journal(), [])
+                self.assertFalse((self.snapshots / "slot-1").exists())
+                self.assertEqual(list(self.slots.iterdir()), [])
+        self.assertIn("port 47123", self.done(self.start(SLOT, "1", "preflight", E2E_PORT="47123",
+                                                       BUSY_PORT="47123"), 2))
+        self.done(self.start(SLOT, "1", "true", E2E_PORT="47123", E2E_REUSE_EXISTING_SERVER="1",
+                             BUSY_PORT="47123"))
+        self.assertEqual(self.journal(), [])
+
+    def test_snapshot_refuses_listener_in_another_agent_root_before_reset(self) -> None:
+        other = self.tmp / "other-agents/slot-1"
+        other.mkdir(parents=True)
+        old_snapshot = self.snapshots / "slot-1"
+        old_snapshot.mkdir(parents=True, mode=0o700)
+        sentinel = old_snapshot / "keep"
+        sentinel.touch()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            state = other / "state.json"
+            state.write_text(json.dumps({"api": port}))
+            source = (REPOSITORY / "scripts/agent-stack/stack.py").read_text()
+            # Test the real agent preflight but map all its service ports to the fixture-owned socket.
+            source, replaced = re.subn(r'("(?:api|stub|origin|runner)": )29[6-9]00 \+ slot', rf'\g<1>{port}', source)
+            self.assertEqual(replaced, 4)
+            (self.repo / "scripts/agent-stack/stack.py").write_text(source)
+            out = self.done(self.start(SLOT, "1", "--snapshot", "true", PROJECT_STATE="exited"), 2)
+            self.assertIn(f"port {port}", out)
+            self.assertEqual(self.journal(), [])
+            self.assertTrue(sentinel.is_file())
+            self.assertEqual(json.loads(state.read_text()), {"api": port})
+            self.assertEqual(list(self.slots.iterdir()), [])
 
     def test_fresh_refuses_active_compose_project_even_when_default_ports_are_free(self) -> None:
         for state in ("running", "created", "paused", "restarting", "exited\nstate=running", "unknown", "error"):
@@ -842,13 +883,20 @@ printf '%s\\n' "$@" > "$READY"
         node.chmod(0o755)
         self.env.pop("E2E_PORT", None)
         payload = f"47123; touch {self.ready}.unexpected"
-        for port in (None, "47123", payload):
-            with self.subTest(port=port):
-                child = ("env", f"E2E_PORT={port}") if port is not None else ()
-                self.done(self.start(SLOT, "1", "--fresh", *child, "sh", "-c", 'exec sh -c "$E2E_SERVER_COMMAND"'))
-                self.assertEqual(self.ready.read_text().splitlines(), ["--port", port or "4301", "--strictPort"])
-                self.assertFalse(Path(f"{self.ready}.unexpected").exists())
-                self.assertEqual(list(self.slots.iterdir()), [])
+        for mode in (("--fresh", "--preview") if shutil.which("flock") else ("--fresh",)):
+            for inherited, port in ((None, None), ("47123", None), ("47123", "47124"), (None, payload)):
+                with self.subTest(mode=mode, inherited=inherited, port=port):
+                    child = ("env", f"E2E_PORT={port}") if port is not None else ()
+                    overrides = {"E2E_PORT": inherited} if inherited is not None else {}
+                    self.done(self.start(SLOT, "1", mode, *child, "sh", "-c", 'exec sh -c "$E2E_SERVER_COMMAND"',
+                                         **overrides))
+                    args = ["--port", port or inherited or "4301", "--strictPort"]
+                    if mode == "--preview":
+                        args = ["preview", "--host", "127.0.0.1", *args,
+                                "--outDir", str(self.snapshots / "builds" / self.sha)]
+                    self.assertEqual(self.ready.read_text().splitlines(), args)
+                    self.assertFalse(Path(f"{self.ready}.unexpected").exists())
+                    self.assertEqual(list(self.slots.iterdir()), [])
 
     def test_screenshot_wrapper_selects_its_own_dev_port_and_flags(self) -> None:
         self.env.pop("E2E_PORT", None)

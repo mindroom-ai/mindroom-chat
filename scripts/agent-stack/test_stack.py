@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import errno
 import io
 import json
 import os
@@ -432,6 +433,9 @@ class CommandLineTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.root = Path(directory.name).resolve()
         self.slot_dir = self.root / "slot-7"
+        # Never probe the host's fixed service ports in CLI unit tests.
+        self.port_probe = self.enterContext(mock.patch.object(stack.socket, "socket"))
+        self.port_probe.return_value.__enter__.return_value.connect_ex.return_value = errno.ECONNREFUSED
         # The usual umask, which lets other users read what a process writes; the tests after these get theirs back.
         self.addCleanup(os.umask, os.umask(0o022))
 
@@ -446,6 +450,12 @@ class CommandLineTests(unittest.TestCase):
                 return stack.main()
             except SystemExit as exit_:
                 return exit_.code
+
+    def test_preflight_probes_only_the_fixed_agent_service_ports(self) -> None:
+        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
+        connect = self.port_probe.return_value.__enter__.return_value.connect_ex
+        self.assertEqual(connect.call_args_list,
+                         [mock.call(("127.0.0.1", port)) for port in (29607, 29707, 29807, 29907)])
 
     def test_slots_up_to_99_are_accepted(self) -> None:
         # 1: no stack runs on the slot; 2: the slot is refused.
