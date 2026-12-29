@@ -224,7 +224,7 @@ const checkIcons = async (
     await page.locator('[data-editable-name="RoomInput"]').click();
     const sealedUrl = 'https://www.iana.org/sealed';
     await page.keyboard.type(`Sealed: ${sealedUrl}`);
-    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
     const sealed = linkIn(page, 'Sealed');
     await expect(sealed).toHaveText(sealedUrl, { timeout: 30_000 });
     await expect(

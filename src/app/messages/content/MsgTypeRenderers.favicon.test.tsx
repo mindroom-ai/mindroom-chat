@@ -369,14 +369,17 @@ it.each([
 it('drops a pending old link after an edit and revokes displayed icons when the account changes', async () => {
   const first = client();
   const next = client();
-  const pending = Promise.withResolvers<Response>();
-  fetch.mockReturnValueOnce(pending.promise);
+  let resolvePreview!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    resolvePreview = resolve;
+  });
+  fetch.mockReturnValueOnce(pending);
   const { container, rerender, unmount } = render(message(first));
   intersects(screen.getByRole('link'));
   rerender(message(first, { body: 'https://www.python.org/another' }));
   intersects(screen.getByRole('link'));
   await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
-  await act(async () => pending.resolve(Response.json(icon)));
+  await act(async () => resolvePreview(Response.json(icon)));
   expect(createObjectURL).toHaveBeenCalledOnce();
   rerender(message(next, { body: 'https://www.python.org/another' }));
   expect(container.querySelector('a img')).toBeNull();
