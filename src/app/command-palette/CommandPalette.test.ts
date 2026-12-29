@@ -2581,6 +2581,42 @@ it('reveals direction controls in a warm server title and marks its visible matc
   expect(shown.findByType('mark').children).toEqual(['Roadmap']);
 });
 
+it('keeps and marks a warm quoted title with a direction mark between words', async () => {
+  const title = {
+    ...historyTitle(1, 'Blue spark draft'),
+    openRecall: undefined,
+    onSelect: vi.fn(),
+  };
+  const props = {
+    source: { ...FIXTURE_SOURCE, threads: [title] },
+    useRecall: () => ({ items: [], ready: false, busy: true }),
+  };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, '"blue spark"');
+  expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
+  await chooseHistoryRow(view, title.id, 'arrow');
+
+  setMessages({
+    status: 'done',
+    items: [{ ...messageHit(1), snippet: 'Blue spark launch checklist' }],
+    titles: new Map([[title.id, { summaryText: 'Blue \u200f spark approved', eventTs: 5 }]]),
+  });
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
+  expect(selectedId(view)).toBe(title.id);
+  const row = view.root.findByProps({ role: 'option', 'data-item-id': title.id });
+  const shown = row.findByProps({ 'data-palette-title': true });
+  expect(getInput(view).props['aria-activedescendant']).toBe(row.props.id);
+  expect(
+    shown.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('')
+  ).toBe('Blue <U+200F> spark approved');
+  expect(shown.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
+  expect(JSON.stringify(view.toJSON())).not.toContain('\u200f');
+  await press(view, 'Enter');
+  expect(title.onSelect).toHaveBeenCalledOnce();
+});
+
 it('keeps a fresher downloaded title and its verified open when server search is behind', async () => {
   const title = historyTitle(1, 'Blue spark approved');
   const newer = {

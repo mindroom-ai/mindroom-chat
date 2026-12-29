@@ -45,7 +45,6 @@ import {
 } from './CommandPaletteList';
 import * as css from './CommandPalette.css';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
-import { revealDirectionControls } from '../ui/directional';
 import { InlineScrollFade } from '../ui/inlineScrollFade.css';
 import { TextField } from '../ui/kit/TextField';
 import { useInlineScrollFade } from '../ui/useInlineScrollFade';
@@ -349,9 +348,9 @@ export function CommandPalette({
   const mergeTitle = (row: ExecutableCommandPaletteItem): ExecutableCommandPaletteItem => {
     if (row.kind !== 'thread' || row.openRecall) return row;
     const summary = messages.titles?.get(row.id);
-    const title = summary?.summaryText && revealDirectionControls(summary.summaryText);
+    const title = summary?.summaryText;
     return title && title !== row.summaryText
-      ? { ...row, summaryText: title, isFallbackSummary: false }
+      ? { ...row, titleInfo: summary, summaryText: title, isFallbackSummary: false }
       : row;
   };
   const orders: Snapshot['orders'] = {};
@@ -446,7 +445,7 @@ export function CommandPalette({
         {
           ...row,
           titleInfo: server,
-          summaryText: revealDirectionControls(text),
+          summaryText: text,
           recallRank: { ...rank, ...match, ts: server.eventTs ?? rank.ts, start: 0, score: 0 },
           openRecall: openTitle,
         },
