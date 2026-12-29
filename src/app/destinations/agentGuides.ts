@@ -279,7 +279,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'tool-approvals',
       'How do I approve a tool call, auto-approve for a time, or stop auto-approval?',
-      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”, which asks for an optional reason before you confirm. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration; use “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}” on your active approval to end it early.`,
+      `Open the request in the thread or in ${t('activity.title')} to review the call and choose “${t('mindroomUi.messages.approvalDecisionControls.approve')}” (some requests say “${t('mindroomUi.messages.approvalDecisionControls.approveOnce')}” or “${t('mindroomUi.messages.approvalDecisionControls.approveExactCall')}” instead) or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”. In the thread, “${t('mindroomUi.messages.approvalDecisionControls.deny')}” asks for an optional reason before you confirm; in ${t('activity.title')} it denies right away. If “${t('mindroomUi.messages.threadApprovalControls.autoApproveFor')}” is offered, choose a duration; use “${t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}” on your active approval to end it early.`,
       ['permission', 'consent', 'revoke'],
       link('page/activity', t('activity.title'))
     ),
