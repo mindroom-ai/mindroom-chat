@@ -5,7 +5,7 @@ import { ImageUsage, type PackImages } from '../../custom/types';
 import { ShortcodeTakenError } from '../../custom/utils';
 import { AddCustomEmoji } from './AddCustomEmoji';
 
-const mx = vi.hoisted(() => ({
+const mockClient = () => ({
   getAccountData: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),
@@ -14,7 +14,8 @@ const mx = vi.hoisted(() => ({
   http: { authedRequest: vi.fn() },
   setAccountDataRaw: vi.fn(),
   uploadContent: vi.fn(),
-}));
+});
+let mx: ReturnType<typeof mockClient>;
 const server = vi.hoisted(() => ({
   addToServerPack: vi.fn(),
   canAddServerEmoji: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('./styles.css', () => ({ AddCustomEmoji: 'form', AddCustomEmojiPreview: 
 let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
+  mx = mockClient();
   // Without a server emoji room the form adds to the personal pack, as before.
   server.useServerEmojiRoom.mockReturnValue(undefined);
   server.canAddServerEmoji.mockReturnValue(false);

@@ -1,4 +1,4 @@
-import { CSSProperties, useRef, useState, useSyncExternalStore } from 'react';
+import { CSSProperties, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { useImagePackTranslation } from './useImagePackTranslation';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { KitButton } from '../../ui/kit/Button';
@@ -32,19 +32,20 @@ import { PACK_USAGE_OPTIONS, UsageSelector } from './UsageSelector';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { isDeletedPack, PackMetaReader } from '../custom/ImagePack';
-import type { PackAddress, PackContent, PackImage } from '../custom/types';
+import { roomPackKey, type PackAddress, type PackContent, type PackImage } from '../custom/types';
 import { UploadStatus } from '../../matrix/state/upload';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { selectFile } from '../../lib/dom';
-import { getPackSubmission, packKey } from '../custom/packSubmission';
+import { getPackSubmission } from '../custom/packSubmission';
 
 type PackEdit = { base: PackContent; content: PackContent };
 type OpenForms = {
   image?: { shortcode: string; occupant: PackImage };
   meta?: ReturnType<typeof packMetaFields>;
 };
-type PendingEdits = OpenForms & { draft?: PackEdit };
+type PendingEdits = OpenForms & { draft?: PackEdit; removed?: ReadonlyMap<string, PackImage> };
 type Operation = 'apply' | 'images' | 'avatar';
+const NO_REMOVALS: ReadonlyMap<string, PackImage> = new Map();
 
 const formConflict = ({ image, meta }: OpenForms, pack: PackContent): boolean => {
   if (image && !arePlainValuesEqual(image.occupant, ownImage(pack, image.shortcode))) return true;
@@ -89,7 +90,7 @@ const CARD_STYLE = { padding: config.space.S300 };
  */
 export function ImagePackView(props: ImagePackViewProps) {
   const { address } = props;
-  return <PackEditor key={packKey(address)} {...props} />;
+  return <PackEditor key={address && roomPackKey(address)} {...props} />;
 }
 
 function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewProps) {
@@ -108,11 +109,11 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     onSwipe: requestClose,
   });
   const alive = useAlive();
-  const [{ draft, image: imageForm, meta: metaForm }, setPending] = useState<PendingEdits>({});
-  const [removed, setRemoved] = useState<ReadonlyMap<string, PackImage>>(() => new Map());
+  const [{ draft, image: imageForm, meta: metaForm, removed = NO_REMOVALS }, setPending] =
+    useState<PendingEdits>({});
   const submission = getPackSubmission(client, address);
   useSyncExternalStore(submission.subscribe, submission.version);
-  const { read: readLatest, mayEdit } = submission;
+  const { content: readLatest, mayEdit } = submission;
   const base = readLatest();
   const [placeholder, setPlaceholder] = useState(() =>
     createIfMissing ? { event: submission.event() } : undefined
@@ -125,34 +126,34 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const canEdit = mayEdit() && !missing;
   const busy = submission.busy();
   const waiting = submission.waiting();
-  const [operation, setOperation] = useState<Operation>();
   const active = useRef<{ kind: Operation }>(undefined);
+  const [, refresh] = useReducer((version: number) => version + 1, 0);
+  const operation = active.current?.kind;
   const saving = operation === 'apply';
-  const isSaving = () => saving || active.current?.kind === 'apply';
+  const isSaving = () => active.current?.kind === 'apply';
   const uploading = operation === 'images';
-  const [error, setError] = useState<string>();
-
-  const release = (token: NonNullable<typeof active.current>) => {
-    if (active.current !== token) return;
+  const [error, setError] = useState<Operation>();
+  const release = () => {
     active.current = undefined;
-    if (alive()) setOperation(undefined);
+    if (alive()) refresh();
   };
   const abandonAvatar = () => {
-    if (active.current?.kind === 'avatar') release(active.current);
+    if (active.current?.kind === 'avatar') release();
+    setError((previous) => (previous === 'avatar' ? undefined : previous));
   };
-  const runExclusive = async (
-    kind: Operation,
-    work: (isCurrent: () => boolean) => Promise<void>
-  ) => {
-    // Claim before the picker or write starts, without waiting for the disabled controls to paint.
-    if (active.current || operation) return;
+  const run = async (kind: Operation, work: (isCurrent: () => boolean) => Promise<void>) => {
+    if (active.current || isClientDeactivated(client)) return;
     const token = { kind };
     active.current = token;
-    setOperation(kind);
+    refresh();
+    const current = () => active.current === token && alive() && !isClientDeactivated(client);
+    setError(undefined);
     try {
-      await work(() => active.current === token && alive() && !isClientDeactivated(client));
+      await work(current);
+    } catch {
+      if (current()) setError(kind);
     } finally {
-      release(token);
+      if (active.current === token) release();
     }
   };
 
@@ -201,11 +202,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     form?: keyof OpenForms,
     uploadStart?: PackContent
   ) => {
-    if (
-      isSaving() ||
-      (form === 'meta' && (active.current?.kind === 'avatar' || operation === 'avatar'))
-    )
-      return;
+    if (isSaving() || (form === 'meta' && active.current?.kind === 'avatar')) return;
     const latest = readLatest();
     // Preserve an in-flight upload as a stale draft if its room pack was deleted.
     const from = deleted(latest) ? uploadStart : latest;
@@ -224,9 +221,8 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
 
   const reset = () => {
     if (isSaving()) return;
-    if (active.current) release(active.current);
+    if (active.current) release();
     setPending({});
-    setRemoved(new Map());
     setError(undefined);
   };
 
@@ -235,57 +231,49 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
 
   const markRemoved = (shortcode: string, image?: PackImage) => {
     if (isSaving()) return;
-    setRemoved((previous) => {
-      const next = new Map(previous);
+    setPending((previous) => {
+      const next = new Map(previous.removed);
       if (image) next.set(shortcode, image);
       else next.delete(shortcode);
-      return next;
+      return { ...previous, removed: next };
     });
   };
 
-  const isTaken = (shortcode: string) =>
-    Object.prototype.hasOwnProperty.call(current.images ?? {}, shortcode);
+  const isTaken = (shortcode: string) => Object.hasOwn(current.images ?? {}, shortcode);
 
   const handleUpload = () =>
-    runExclusive('images', async (isCurrent) => {
-      if (!mayEdit() || deleted(readLatest())) return;
-      setError(undefined);
-      try {
-        const start = readLatest();
-        const files = await selectFile('image/*', true);
-        if (files.length === 0 || !isCurrent()) return;
-        const uploaded = await Promise.all(
-          files.map(async (file) => {
-            const { content_uri: mxc } = await client.uploadContent(file, {
-              name: file.name,
-              type: file.type,
-            });
-            return readImagePackUpload({ file, mxc, status: UploadStatus.Success });
-          })
+    run('images', async (isCurrent) => {
+      const start = readLatest();
+      if (!mayEdit() || deleted(start)) return;
+      const files = await selectFile('image/*', true);
+      if (!files.length || !isCurrent()) return;
+      const uploaded = await Promise.all(
+        files.map(async (file) => {
+          const { content_uri: mxc } = await client.uploadContent(file, {
+            name: file.name,
+            type: file.type,
+          });
+          return readImagePackUpload({ file, mxc, status: UploadStatus.Success });
+        })
+      );
+      if (isCurrent())
+        stage(
+          (pack) =>
+            addPackImages(
+              pack,
+              uploaded.flatMap((image) => {
+                if (!image) return [];
+                const { shortcode, ...content } = image;
+                return [{ shortcode, image: content }];
+              })
+            ),
+          undefined,
+          start
         );
-        if (!isCurrent()) return;
-        const entries = uploaded.flatMap((image) => {
-          if (!image) return [];
-          const { shortcode, ...content } = image;
-          return [{ shortcode, image: content }];
-        });
-        stage((pack) => addPackImages(pack, entries), undefined, start);
-      } catch {
-        if (isCurrent()) setError(packText('uploadFailed'));
-      }
     });
 
-  const runApply = (work: (isCurrent: () => boolean) => Promise<void>) =>
-    runExclusive('apply', async (isCurrent) => {
-      setError(undefined);
-      try {
-        await work(isCurrent);
-      } catch {
-        if (isCurrent()) setError(packText('failedToApplyChangesPleaseTryAgain'));
-      }
-    });
   const handleApply = () =>
-    runApply(async (isCurrent) => {
+    run('apply', async (isCurrent) => {
       const latest = readLatest();
       if (
         !changed ||
@@ -297,14 +285,13 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
         return;
       const content = removePackImages(draft?.content ?? latest, removed.keys());
       if (draft || content !== latest) {
-        const applied = await submission.submit(
-          () => isCurrent() && mayEdit(),
-          (fresh) => (arePlainValuesEqual(fresh, latest) && !deleted(fresh) ? content : false)
+        // Back releases the editor, not the validated write intent.
+        const applied = await submission.submit((fresh) =>
+          arePlainValuesEqual(fresh, latest) && !deleted(fresh) ? content : false
         );
         if (!applied || !isCurrent()) return;
-        setPending((previous) => ({ ...previous, draft: undefined }));
       }
-      setRemoved(new Map());
+      setPending((previous) => ({ ...previous, draft: undefined, removed: undefined }));
     });
 
   // Back leads to the settings page the pack opened from; phones use their pages' chevron.
@@ -349,7 +336,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
                       <KitButton
                         type="button"
                         disabled={busy || !!operation}
-                        onClick={() => void runApply(submission.confirm)}
+                        onClick={() => void run('apply', submission.confirm)}
                       >
                         <Text as="span" size="B300">
                           {t('sharedUi.partUnavailable.retry')}
@@ -367,15 +354,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
                       fill="Solid"
                       type="button"
                       tone="success"
-                      disabled={
-                        uploading ||
-                        operation === 'avatar' ||
-                        !changed ||
-                        busy ||
-                        !canEdit ||
-                        stale ||
-                        editorStale
-                      }
+                      disabled={!!operation || !changed || busy || !canEdit || stale || editorStale}
                       onClick={() => void handleApply()}
                       before={
                         saving ? <Spinner size="100" variant="Success" fill="Solid" /> : undefined
@@ -396,7 +375,9 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
             )}
             {error && !conflict && (
               <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
-                {error}
+                {packText(
+                  error === 'apply' ? 'failedToApplyChangesPleaseTryAgain' : 'uploadFailed'
+                )}
               </Text>
             )}
             <Box direction="Column" gap="100">
@@ -411,7 +392,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
                     isSaving={isSaving}
                     avatarUploading={operation === 'avatar'}
                     uploadDisabled={!!operation}
-                    runUpload={(work) => runExclusive('avatar', work)}
+                    runUpload={(work) => run('avatar', work)}
                     abandonUpload={abandonAvatar}
                     onCancel={() => cancelForm('meta')}
                     onSave={(changes) => stage((pack) => changePackMeta(pack, changes), 'meta')}
@@ -489,7 +470,6 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
                     shortcode={shortcode}
                     image={imageForm?.shortcode === shortcode ? imageForm.occupant : image}
                     canEdit={canEdit}
-                    saving={saving}
                     isSaving={isSaving}
                     removed={removed.has(shortcode)}
                     editing={imageForm?.shortcode === shortcode}

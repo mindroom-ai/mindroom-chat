@@ -59,12 +59,11 @@ function NewPackForm({
     setCreating(true);
     setFailed(false);
     const address = { roomId: room.roomId, stateKey };
-    const submission = getPackSubmission(client, address);
-    submission
+    getPackSubmission(client, address)
       .submit(
-        () => alive() && submission.mayEdit(),
         (fresh) =>
-          isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined
+          isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined,
+        alive
       )
       .then(
         (applied) => {
@@ -273,13 +272,12 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
     setDeleting(true);
     setDeleteFailed(false);
     Promise.all(
-      markedPacks.map((pack) => {
-        const submission = getPackSubmission(client, pack.address);
-        return submission.submit(
-          () => alive() && submission.mayEdit(),
-          (fresh) => (arePlainValuesEqual(fresh, pack.content) ? {} : undefined)
-        );
-      })
+      markedPacks.map((pack) =>
+        getPackSubmission(client, pack.address).submit(
+          (fresh) => (arePlainValuesEqual(fresh, pack.content) ? {} : undefined),
+          alive
+        )
+      )
     )
       .then(
         (applied) => {

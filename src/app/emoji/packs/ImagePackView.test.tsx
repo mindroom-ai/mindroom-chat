@@ -36,22 +36,27 @@ afterEach(() => {
   vi.mocked(useServerEmojiRoom).mockReset();
 });
 
-function openPack(kind: string, content?: PackContent, roomKey = 'party') {
+function openPack(kind: string, content?: PackContent, roomKey = 'party', roomReady = true) {
   const userId = '@viewer:example.org';
   const client = createClient({ baseUrl: 'https://example.org', userId });
   const address = kind === 'room' ? { roomId: '!room:example.org', stateKey: roomKey } : undefined;
   const room = address && new Room(address.roomId, client, userId);
   if (room) {
+    room.updateMyMembership('join');
     client.store.storeRoom(room);
     client.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomEvent.TimelineReset]);
     room.currentState.setStateEvents([
-      new MatrixEvent({
-        type: StateEvent.RoomCreate,
-        room_id: room.roomId,
-        state_key: '',
-        sender: '@moderator:example.org',
-        content: { creator: '@moderator:example.org', room_version: '10' },
-      }),
+      ...(roomReady
+        ? [
+            new MatrixEvent({
+              type: StateEvent.RoomCreate,
+              room_id: room.roomId,
+              state_key: '',
+              sender: '@moderator:example.org',
+              content: { creator: '@moderator:example.org', room_version: '10' },
+            }),
+          ]
+        : []),
       new MatrixEvent({
         type: StateEvent.RoomPowerLevels,
         room_id: room.roomId,
@@ -352,26 +357,27 @@ it('skips a removal when the target is already absent', async () => {
   expect(screen.getByText(':dog:')).toBeTruthy();
 });
 
-it('creates the first server emoji from the Chats placeholder', async () => {
+it('creates the first server emoji from the Chats placeholder after Back during validation', async () => {
   const { client, send, showChats, sync } = openPack('room', undefined, '');
-  vi.mocked(client.getStateEvent).mockRejectedValueOnce(
-    new MatrixError({ errcode: 'M_NOT_FOUND' }, 404)
-  );
+  const firstRead = deferred<PackContent>();
+  vi.mocked(client.getStateEvent).mockReturnValueOnce(firstRead.promise);
   showChats();
-  const server = screen.getAllByText('Server Emoji').at(-1)!.closest('[data-focus-id]');
-  const buttons = server
-    ? within(server as HTMLElement).getAllByRole('button', { name: 'View' })
-    : screen.getAllByRole('button', { name: 'View' });
-  fireEvent.click(buttons.at(-1)!);
+  const view = () => fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
+  view();
   const finish = await beginUpload(client);
   await finish();
   await apply();
+  expect(send).not.toHaveBeenCalled();
+  click('Back');
+  await act(async () => firstRead.fail(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404)));
   expect(send).toHaveBeenCalledWith(
     '!room:example.org',
     StateEvent.PoniesRoomEmotes,
     { images: { bird } },
     ''
   );
+  view();
+  expect(screen.getByText(':bird:')).toBeTruthy();
   await act(async () => sync({}));
   expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
 });
@@ -651,29 +657,130 @@ it('confirms coalesced personal sync without an exact echo or a draft', async ()
   expectWrite({ ...combined, images: { ...combined.images, dog: { ...dog, body: 'Next label' } } });
 });
 
-it.each(['Back', 'deactivate', 'sync'])(
+it.each([
+  ['room', 'Room Packs'],
+  ['room', 'Chats'],
+  ['personal', 'Chats'],
+] as const)('finishes the %s Apply after Back during validation from %s', async (kind, host) => {
+  const { client, showChats, showRoomPacks, write, expectWrite } = openPack(kind, added);
+  const checked = deferred<PackContent>();
+  const read =
+    kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+  read.mockReturnValueOnce(checked.promise);
+  if (host === 'Chats') showChats();
+  else showRoomPacks();
+  const view = () => fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
+  view();
+  editBody('First label');
+  await apply();
+  expect(read).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  click('Back');
+  view();
+  editBody('Later label', 'dog');
+  await apply();
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => checked.finish(added));
+  expect(write).toHaveBeenCalledOnce();
+  expectWrite({ ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } });
+  expect(screen.getByText('Later label')).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Reset');
+  click('Reset');
+  expect(screen.getByText('First label')).toBeTruthy();
+  expect(screen.queryByText('Later label')).toBeNull();
+});
+
+it.each([
+  ['room', 'Apply Changes'],
+  ['room', 'Retry'],
+  ['personal', 'Apply Changes'],
+  ['personal', 'Retry'],
+])('confirms %s sync when %s follows a failed automatic read', async (kind, action) => {
+  const { client, sync, write } = openPack(kind, added);
+  editBody('First label');
+  await apply();
+  const newer = {
+    ...added,
+    pack: { display_name: 'Combined name' },
+    images: { ...added.images, cat: { ...cat, body: 'First label' } },
+  };
+  const read =
+    kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+  read.mockRejectedValueOnce(new Error('Offline'));
+  await act(async () => sync(newer));
+  expect(screen.queryByText('Combined name')).toBeNull();
+  editBody('Later label', 'dog');
+  await act(async () => click(action));
+  expect(write).toHaveBeenCalledOnce();
+  expect(screen.getByText('Later label')).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Reset');
+  click('Reset');
+  expect(screen.getByText('Combined name')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it.each(['room', 'personal'])(
+  'refuses a %s Apply superseded by confirmation during its read',
+  async (kind) => {
+    const { client, sync, write } = openPack(kind, added);
+    editBody('Accepted label');
+    await apply();
+    const accepted = {
+      ...added,
+      images: { ...added.images, cat: { ...cat, body: 'Accepted label' } },
+    };
+    const newer = { ...accepted, pack: { display_name: 'Combined name' } };
+    const confirmation = deferred<PackContent>();
+    const validation = deferred<PackContent>();
+    const read =
+      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
+    read.mockReturnValueOnce(confirmation.promise).mockReturnValueOnce(validation.promise);
+    await act(async () => sync(newer));
+    editBody('Later label', 'dog');
+    await apply();
+    await act(async () => confirmation.finish(newer));
+    await act(async () => validation.finish(accepted));
+    expect(write).toHaveBeenCalledOnce();
+    expect(screen.getByText('Later label')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Reset');
+    click('Reset');
+    expect(screen.getByText('Combined name')).toBeTruthy();
+  }
+);
+
+it('keeps settings read-only until the room create event is available', () => {
+  openPack('room', added, 'party', false);
+  expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+});
+
+it.each(['deactivate', 'sync', 'permission', 'membership'])(
   'rechecks after validation if %s occurs',
   async (outcome) => {
-    const { client, close, reopen, sync, send } = openPack('room', added);
+    const { client, close, reopen, room, sync, send } = openPack('room', added);
     const checked = deferred<PackContent>();
     vi.mocked(client.getStateEvent).mockReturnValueOnce(checked.promise);
     editBody('Unsent label');
     await apply();
-    if (outcome === 'Back') {
-      close();
-      reopen();
-      editBody('Later label');
-      await apply();
-    } else if (outcome === 'sync') {
+    close();
+    if (outcome === 'sync') {
       act(() => sync({ ...added, pack: { display_name: 'Remote name' } }));
-    } else act(() => markClientDeactivated(client));
+    } else if (outcome === 'permission') {
+      act(() =>
+        room!.currentState.setStateEvents([
+          new MatrixEvent({
+            type: StateEvent.RoomPowerLevels,
+            room_id: room!.roomId,
+            state_key: '',
+            content: { state_default: 50, users: { '@viewer:example.org': 0 } },
+          }),
+        ])
+      );
+    } else if (outcome === 'membership') room!.updateMyMembership('leave');
+    else act(() => markClientDeactivated(client));
+    reopen();
     await act(async () => checked.finish(added));
     expect(send).not.toHaveBeenCalled();
-    expect(screen.getByText(outcome === 'Back' ? 'Later label' : 'Unsent label')).toBeTruthy();
-    if (outcome === 'Back') {
-      await apply();
-      expect(send).toHaveBeenCalledTimes(1);
-    }
+    expect(screen.getByText('Original label')).toBeTruthy();
   }
 );
 
@@ -688,8 +795,8 @@ it('ignores a late accepted write after client deactivation', async () => {
   await act(async () => response.finish({ event_id: '$first' }));
   reopen();
   expect(screen.getByText('Original label')).toBeTruthy();
-  editBody('Later label');
-  await apply();
+  expect(screen.queryByRole('button', { name: 'Edit :cat:' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
 });
 
@@ -939,6 +1046,20 @@ it('serializes an avatar upload without closing the metadata editor', async () =
     pack: { display_name: 'Draft name', avatar_url: bird.url },
     images: { cat: { ...cat, body: 'Draft label' } },
   });
+});
+
+it('releases the avatar token and reports a failed upload without losing the name form', async () => {
+  const { client } = openPack('personal', base);
+  vi.spyOn(dom, 'selectFile').mockResolvedValue(birdFile());
+  vi.spyOn(client, 'uploadContent').mockRejectedValue(new Error('upload rejected'));
+  click('Edit');
+  formField('Name', 'Draft name');
+  await act(async () => click('Upload'));
+  expect(screen.getByRole('alert').textContent).toBe("Couldn't upload the images. Try again.");
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
+  expect(screen.getByRole('button', { name: 'Upload' }).matches(':disabled')).toBe(false);
+  click('Cancel');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it.each([

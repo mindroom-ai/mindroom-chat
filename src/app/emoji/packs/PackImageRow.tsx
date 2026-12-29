@@ -45,7 +45,6 @@ type ImageEditFormProps = {
   shortcode: string;
   image: PackImage;
   canEdit: boolean;
-  saving: boolean;
   isSaving: () => boolean;
   /** Whether another image already has the shortcode. */
   isTaken: (shortcode: string) => boolean;
@@ -58,7 +57,6 @@ function ImageEditForm({
   shortcode,
   image,
   canEdit,
-  saving,
   isSaving,
   isTaken,
   onSave,
@@ -134,7 +132,7 @@ function ImageEditForm({
             <UsageSelector
               value={usage}
               options={IMAGE_USAGE_OPTIONS}
-              disabled={saving || !canEdit}
+              disabled={isSaving() || !canEdit}
               onChange={(value) => {
                 if (!isSaving()) setUsage(value);
               }}
@@ -158,18 +156,11 @@ function ImageEditForm({
   );
 }
 
-type PackImageRowProps = {
-  shortcode: string;
-  image: PackImage;
-  canEdit: boolean;
-  saving: boolean;
-  isSaving: () => boolean;
+type PackImageRowProps = Omit<ImageEditFormProps, 'onCancel'> & {
   /** Marked for removal: shown faded with Undo until the changes are applied or reset. */
   removed: boolean;
   editing: boolean;
-  isTaken: (shortcode: string) => boolean;
   onEdit: () => void;
-  onSave: (changes: PackImageChanges) => void;
   onCancelEdit: () => void;
   onRemove: () => void;
   onUndo: () => void;
@@ -177,22 +168,9 @@ type PackImageRowProps = {
 
 /** One image of the pack: its picture, `:shortcode:` and description, with Edit and Remove. */
 export function PackImageRow(props: PackImageRowProps) {
-  const { shortcode, image, canEdit, saving, removed, editing, isTaken } = props;
+  const { shortcode, image, canEdit, removed, editing } = props;
   const { t } = useTranslation();
-  if (editing) {
-    return (
-      <ImageEditForm
-        shortcode={shortcode}
-        image={image}
-        canEdit={canEdit}
-        saving={saving}
-        isSaving={props.isSaving}
-        isTaken={isTaken}
-        onSave={props.onSave}
-        onCancel={props.onCancelEdit}
-      />
-    );
-  }
+  if (editing) return <ImageEditForm {...props} onCancel={props.onCancelEdit} />;
 
   const ownUsage = image.usage ? usageToOption(image.usage) : undefined;
   const usageLabels: Record<UsageOption, string> = {

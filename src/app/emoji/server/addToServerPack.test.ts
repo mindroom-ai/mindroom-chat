@@ -22,6 +22,7 @@ const stateEvent = (type: string, stateKey: string, content: object, sender = '@
 const roomWith = (...events: MatrixEvent[]): Room =>
   ({
     roomId: '!emoji',
+    getMyMembership: () => 'join',
     getLiveTimeline: () => ({
       getState: () => ({
         getStateEvents: (type: string, stateKey?: string) => {
@@ -110,6 +111,29 @@ describe('addToServerPack', () => {
     expect(mx.getStateEvent).toHaveBeenCalledTimes(2);
     expect(mx.sendStateEvent).not.toHaveBeenCalled();
   });
+
+  it.each([1, 2])(
+    'refuses the same board destination when permission drops on read %s',
+    async (read) => {
+      const first = { images: {} };
+      const room = roomWithPacks({ '': first });
+      const denied = roomWith(
+        stateEvent('m.room.create', '', { room_version: '10' }),
+        stateEvent('m.room.power_levels', '', { state_default: 50 })
+      );
+      const { mx, client } = clientHolding({ '': first });
+      mx.getRoom.mockReturnValue(room);
+      if (read === 2) mx.getStateEvent.mockResolvedValueOnce(first);
+      mx.getStateEvent.mockImplementationOnce(async () => {
+        mx.getRoom.mockReturnValue(denied);
+        return first;
+      });
+
+      await expect(addToServerPack(client, room, 'party-parrot', image)).rejects.toThrow();
+      expect(mx.getStateEvent).toHaveBeenCalledTimes(read);
+      expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    }
+  );
 
   it('starts the first pack when the room has none yet', async () => {
     const { mx, client } = clientHolding({});
@@ -356,6 +380,21 @@ describe('canAddServerEmoji', () => {
       '@alice:example.org'
     );
     expect(alice(roomWith(createdByAlice, powerLevels(50)))).toBe(true);
+  });
+
+  it.each(['10', '12'])('uses version %s rules for an additional creator', (room_version) => {
+    const created = stateEvent('m.room.create', '', {
+      room_version,
+      additional_creators: ['@alice:example.org'],
+    });
+    expect(alice(roomWith(created, powerLevels(50)))).toBe(room_version === '12');
+  });
+
+  it('preserves the state default with and without the power event', () => {
+    expect(alice(roomWith(createdByOperator()))).toBe(true);
+    expect(alice(roomWith(createdByOperator(), stateEvent('m.room.power_levels', '', {})))).toBe(
+      false
+    );
   });
 
   it('is false without the create event', () => {

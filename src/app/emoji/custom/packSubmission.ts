@@ -6,135 +6,120 @@ import {
   RoomStateEvent,
   type MatrixClient,
   type MatrixEvent,
-  type RoomEventHandlerMap,
+  type Room,
 } from 'matrix-js-sdk';
 import { arePlainValuesEqual as equal } from '../../lib/arePlainValuesEqual';
 import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/closeClient';
-import { getAccountData, getStateEvent } from '../../matrix/room';
+import { getAccountData, getRoomStatePermissions, getStateEvent } from '../../matrix/room';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import type { PackAddress, PackContent } from './types';
 
-const ROOM_PACK = StateEvent.PoniesRoomEmotes;
-const USER_PACK = AccountDataEvent.PoniesUserEmotes;
+const ROOM = StateEvent.PoniesRoomEmotes;
+const USER = AccountDataEvent.PoniesUserEmotes;
 const EMPTY: PackContent = {};
 const contentOf = (event?: MatrixEvent) => event?.getContent<PackContent>() ?? EMPTY;
-export const packKey = (address?: PackAddress) =>
-  address ? JSON.stringify([address.roomId, address.stateKey]) : '';
+
+export const canEditRoomPack = (client: MatrixClient, room?: Room | null) =>
+  !isClientDeactivated(client) &&
+  room?.getMyMembership() === 'join' &&
+  !!getStateEvent(room, StateEvent.RoomCreate) &&
+  getRoomStatePermissions(room).stateEvent(ROOM, client.getSafeUserId());
 
 export async function readFreshPack(
   client: MatrixClient,
   address?: PackAddress
-): Promise<PackContent | undefined> {
+): Promise<PackContent> {
   try {
-    if (address) return await client.getStateEvent(address.roomId, ROOM_PACK, address.stateKey);
+    if (address) return await client.getStateEvent(address.roomId, ROOM, address.stateKey);
     // The SDK's getAccountDataFromServer can return cached sync data.
     return await client.http.authedRequest<PackContent>(
       Method.Get,
-      `/user/${encodeURIComponent(client.getSafeUserId())}/account_data/${USER_PACK}`
+      `/user/${encodeURIComponent(client.getSafeUserId())}/account_data/${USER}`
     );
   } catch (error) {
     if (!(error instanceof MatrixError) || error.errcode !== 'M_NOT_FOUND') throw error;
-    return undefined;
+    return EMPTY;
   }
 }
 
-function packSubmission(client: MatrixClient, address?: PackAddress) {
+function packSubmission(client: MatrixClient, watch: () => void, address?: PackAddress) {
   const room = () => address && client.getRoom(address.roomId);
-  const read = () => {
-    if (!address) return getAccountData(client, USER_PACK);
-    const current = room();
-    return current ? getStateEvent(current, ROOM_PACK, address.stateKey) : undefined;
+  const event = () => {
+    if (!address) return getAccountData(client, USER);
+    const live = room();
+    return live ? getStateEvent(live, ROOM, address.stateKey) : undefined;
   };
+  const mayEdit = () => (address ? canEditRoomPack(client, room()) : !isClientDeactivated(client));
   let busy = false;
-  let preview: { content: PackContent; checked?: MatrixEvent; eventId?: string } | undefined;
+  let preview:
+    { content: PackContent; since?: MatrixEvent; checked?: MatrixEvent; id?: string } | undefined;
+  const content = () => preview?.content ?? contentOf(event());
   let version = 0;
   const listeners = new Set<() => void>();
-  let stop: (() => void) | undefined;
-
-  // The server must confirm the same sync snapshot; a different event ID isn't ordering evidence.
-  const confirm = async () => {
-    const shown = preview;
-    const event = read();
-    if (!shown) return;
-    shown.checked = event;
-    const latest = (await readFreshPack(client, address)) ?? EMPTY;
-    if (preview === shown && read() === event && equal(latest, contentOf(event))) {
-      preview = undefined;
-      refresh();
-    }
-  };
-  const idle = () => !busy && !preview && !listeners.size;
-  const refresh = () => {
-    const event = read();
-    if (preview) {
-      const exact = preview.eventId
-        ? preview.eventId === event?.getId()
-        : equal(preview.content, contentOf(event));
-      if (exact) preview = undefined;
-      else if (!busy && preview.checked !== event) void confirm().catch(() => undefined);
-    }
+  const publish = () => {
     version += 1;
     listeners.forEach((notify) => notify());
-    if (idle()) stop?.();
-  };
-  const observe = () => {
-    if (stop || isClientDeactivated(client)) return;
-    const source = address ? RoomStateEvent.Events : ClientEvent.AccountData;
-    const changed = (event: MatrixEvent) => {
-      if (address ? event.getRoomId() === address.roomId : event.getType() === String(USER_PACK))
-        refresh();
-    };
-    const reset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (resetRoom, timeline) => {
-      if (resetRoom?.roomId === address?.roomId && !timeline.thread) refresh();
-    };
-    const detach = onClientDeactivate(client, () => {
-      stop?.();
-      busy = false;
-      preview = undefined;
-      refresh();
-    });
-    client.on(source, changed);
-    if (address) client.on(RoomEvent.TimelineReset, reset);
-    stop = () => {
-      detach();
-      client.off(source, changed);
-      if (address) client.off(RoomEvent.TimelineReset, reset);
-      stop = undefined;
-    };
   };
 
+  async function read() {
+    const shown = preview;
+    const before = event();
+    const syncedBefore = contentOf(before);
+    if (shown) shown.checked = before;
+    const fresh = await readFreshPack(client, address);
+    const after = event();
+    const synced = contentOf(after);
+    const matchesSync = equal(fresh, synced);
+    // Only the current, post-write sync snapshot can confirm a different echo.
+    if (shown && preview === shown && before === after && after !== shown.since && matchesSync) {
+      preview = undefined;
+      publish();
+    }
+    return { fresh, after, matchesSync, stale: !matchesSync && !equal(syncedBefore, synced) };
+  }
+  function refresh() {
+    if (!listeners.size && !preview) return;
+    const synced = event();
+    if (preview) {
+      const exact = preview.id
+        ? preview.id === synced?.getId()
+        : equal(preview.content, contentOf(synced));
+      if (exact) preview = undefined;
+      else if (!busy && preview.checked !== synced) void read().catch(() => undefined);
+    }
+    publish();
+  }
   async function submit(
-    current: () => boolean,
-    next: (base: PackContent) => PackContent | false | undefined
+    build: (fresh: PackContent) => PackContent | false | undefined,
+    current = () => true
   ) {
-    if (busy || isClientDeactivated(client) || !current()) return false;
+    const allowed = () => mayEdit() && current();
+    if (busy || !allowed()) return false;
+    const base = content();
     busy = true;
-    observe();
-    refresh();
+    watch();
+    publish();
     try {
-      const before = read();
-      const base = (await readFreshPack(client, address)) ?? EMPTY;
-      if (!busy || !current()) return false;
-      const checked = read();
-      const synced = contentOf(checked);
-      const content = next(base);
-      // A GET that disagrees with a sync change in flight is not safe to write.
-      if (!equal(contentOf(before), synced) && !equal(base, synced)) return false;
-      if (content === false) {
-        // Show a changed server base without discarding our ACK for known older content.
-        if (!preview || !equal(base, contentOf(before))) preview = { content: base, checked };
+      const { fresh, after, matchesSync, stale } = await read();
+      if (!allowed() || stale) return false;
+      // A GET must not replace a newer confirmed base or fall behind our own ACK.
+      const visible = content();
+      if (
+        (!equal(base, visible) || (matchesSync && preview?.since === after)) &&
+        !equal(fresh, visible)
+      )
         return false;
-      }
-      if (!content) return false;
-      const eventId = address
+      const next = build(fresh);
+      if (next === false && !matchesSync)
+        preview = { content: fresh, since: after, checked: after };
+      if (!next) return false;
+      const id = address
         ? await client
-            .sendStateEvent(address.roomId, ROOM_PACK as never, content as never, address.stateKey)
+            .sendStateEvent(address.roomId, ROOM as never, next as never, address.stateKey)
             .then(({ event_id }) => event_id)
-        : await client
-            .setAccountDataRaw(USER_PACK as never, content as never)
-            .then(() => undefined);
-      if (busy) preview = { content, checked: before, eventId };
+        : await client.setAccountDataRaw(USER as never, next as never).then(() => undefined);
+      if (busy) preview = { content: next, since: after, checked: after, id };
       return busy;
     } finally {
       busy = false;
@@ -142,34 +127,79 @@ function packSubmission(client: MatrixClient, address?: PackAddress) {
     }
   }
   return {
-    event: read,
-    version: () => version,
     subscribe(notify: () => void) {
       listeners.add(notify);
-      observe();
+      watch();
       refresh();
       return () => {
         listeners.delete(notify);
-        if (idle()) stop?.();
       };
     },
-    read: () => preview?.content ?? contentOf(read()),
+    version: () => version,
+    event,
+    content,
     busy: () => busy,
     waiting: () => !!preview,
-    mayEdit: () =>
-      !address || !!room()?.currentState.maySendStateEvent(ROOM_PACK, client.getSafeUserId()),
-    confirm,
+    mayEdit,
+    async confirm() {
+      if (preview) await read();
+    },
     submit,
+    refresh,
+    close() {
+      busy = false;
+      preview = undefined;
+      publish();
+    },
   };
 }
 
-const submissions = new WeakMap<MatrixClient, Map<string, ReturnType<typeof packSubmission>>>();
-/** One writer and sync observer per client/pack, independent of editor mounts. */
+function clientPacks(client: MatrixClient) {
+  type Packs = Map<string, ReturnType<typeof packSubmission>>;
+  const rooms = new Map<string | undefined, Packs>();
+  const refresh = (id?: string) => rooms.get(id)?.forEach((pack) => pack.refresh());
+  let watching = false;
+  const watch = () => {
+    if (watching || isClientDeactivated(client)) return;
+    watching = true;
+    const state = (event: MatrixEvent) => {
+      const id = event.getRoomId();
+      if (id) refresh(id);
+    };
+    const account = (event: MatrixEvent) => {
+      if (event.getType() === String(USER)) refresh();
+    };
+    const reset = (room: Room | undefined, timeline: { thread?: unknown }) => {
+      if (room && !timeline.thread) refresh(room.roomId);
+    };
+    const membership = (room: Room) => refresh(room.roomId);
+    client.on(RoomStateEvent.Events, state);
+    client.on(ClientEvent.AccountData, account);
+    client.on(RoomEvent.TimelineReset, reset);
+    client.on(RoomEvent.MyMembership, membership);
+    onClientDeactivate(client, () => {
+      client.off(RoomStateEvent.Events, state);
+      client.off(ClientEvent.AccountData, account);
+      client.off(RoomEvent.TimelineReset, reset);
+      client.off(RoomEvent.MyMembership, membership);
+      rooms.forEach((room) => room.forEach((pack) => pack.close()));
+    });
+  };
+  return (address?: PackAddress) => {
+    const id = address?.roomId;
+    const packs: Packs = rooms.get(id) ?? new Map();
+    const key = address?.stateKey ?? '';
+    const pack = packs.get(key) ?? packSubmission(client, watch, address);
+    packs.set(key, pack);
+    rooms.set(id, packs);
+    return pack;
+  };
+}
+
+const submissions = new WeakMap<MatrixClient, ReturnType<typeof clientPacks>>();
+/** The write claim belongs to the client and pack, not to an open editor. */
 export function getPackSubmission(client: MatrixClient, address?: PackAddress) {
-  const packs = submissions.get(client) ?? new Map<string, ReturnType<typeof packSubmission>>();
-  const key = packKey(address);
-  const submission = packs.get(key) ?? packSubmission(client, address);
-  packs.set(key, submission);
+  const packs = submissions.get(client) ?? clientPacks(client);
   submissions.set(client, packs);
-  return submission;
+  return packs(address);
 }

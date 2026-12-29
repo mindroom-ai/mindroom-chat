@@ -120,13 +120,10 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
             throw new ShortcodeTakenError(shortcode);
         };
         assertNameAvailable();
-        const added = await getPackSubmission(client).submit(
-          () => true,
-          (fresh) => {
-            assertNameAvailable();
-            return addEmoticonToPackContent(fresh, shortcode, image);
-          }
-        );
+        const added = await getPackSubmission(client).submit((fresh) => {
+          assertNameAvailable();
+          return addEmoticonToPackContent(fresh, shortcode, image);
+        });
         if (!added) throw new Error('Personal pack changed');
       }
       if (!alive()) return;

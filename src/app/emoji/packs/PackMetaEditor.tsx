@@ -1,7 +1,7 @@
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
-import { useImagePackTranslation } from './useImagePackTranslation';
+import { useTranslation } from 'react-i18next';
 import { Avatar, AvatarFallback, AvatarImage, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -68,33 +68,26 @@ export function PackMetaEditor({
   onSave,
   onCancel,
 }: PackMetaEditorProps) {
-  const { t, packText } = useImagePackTranslation();
+  const { t } = useTranslation();
   const client = useMatrixClient();
   const [name, setName] = useState(meta.display_name ?? '');
   const [attribution, setAttribution] = useState(meta.attribution ?? '');
   const [avatarUrl, setAvatarUrl] = useState(meta.avatar_url);
-  const [failed, setFailed] = useState(false);
 
   const uploadAvatar = () =>
     runUpload(async (isCurrent) => {
-      setFailed(false);
-      try {
-        const file = await selectFile('image/*');
-        if (!file || !isCurrent()) return;
-        const { content_uri: mxc } = await client.uploadContent(file, {
-          name: file.name,
-          type: file.type,
-        });
-        if (isCurrent()) setAvatarUrl(mxc);
-      } catch {
-        if (isCurrent()) setFailed(true);
-      }
+      const file = await selectFile('image/*');
+      if (!file || !isCurrent()) return;
+      const { content_uri: mxc } = await client.uploadContent(file, {
+        name: file.name,
+        type: file.type,
+      });
+      if (isCurrent()) setAvatarUrl(mxc);
     });
 
   const changeAvatar = (mxc: string | undefined) => {
     if (isSaving() || !canEdit) return;
     abandonUpload();
-    setFailed(false);
     setAvatarUrl(mxc);
   };
 
@@ -142,11 +135,6 @@ export function PackMetaEditor({
           </Box>
         </Box>
       </Box>
-      {failed && (
-        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-          {packText('uploadFailed')}
-        </Text>
-      )}
       <Box direction="Column" gap="100">
         <Text as="label" size="L400" htmlFor="image-pack-name">
           {t('sharedUi.packMeta.name')}
