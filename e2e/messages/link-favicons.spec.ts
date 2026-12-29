@@ -1,7 +1,19 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { routeFaviconPreviews } from '../helpers/faviconRoutes';
 
 test.use({ serviceWorkers: 'block' });
+
+async function expectIconToScaleWithLink(link: Locator) {
+  const icon = link.locator('img');
+  await expect(icon).toHaveAttribute('src', /^blob:/);
+  // This fixture serves a real 16x16 ICO, not an image with an ICO filename.
+  await expect.poll(() => icon.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(16);
+  const fontSize = await link.evaluate((anchor) => parseFloat(getComputedStyle(anchor).fontSize));
+  await expect(icon).toHaveCSS('width', `${fontSize}px`);
+  await expect(icon).toHaveCSS('height', `${fontSize}px`);
+  await expect(icon).toHaveCSS('margin-inline-end', `${fontSize / 4}px`);
+  return fontSize;
+}
 
 test('inline icons preserve text, resize with messages, and recover after edits', async ({
   page,
@@ -9,7 +21,7 @@ test('inline icons preserve text, resize with messages, and recover after edits'
   baseURL,
 }) => {
   const homeserver = new URL(baseURL!).origin;
-  const { previews, downloads } = await routeFaviconPreviews(context, homeserver);
+  const { previews, downloads } = await routeFaviconPreviews(context, homeserver, 'ico');
   const external: string[] = [];
   await context.route('**/*', async (route) => {
     if (new URL(route.request().url()).origin === homeserver) await route.fallback();
@@ -24,20 +36,18 @@ test('inline icons preserve text, resize with messages, and recover after edits'
     const room = page.getByRole('region', { name: 'Room messages' });
     const thread = page.getByRole('region', { name: 'Thread messages' });
     const plainLink = room.getByRole('link', { name: 'https://github.com/example/chat/' });
-    await expect(plainLink.locator('img')).toHaveAttribute('src', /^blob:/);
-    await expect(plainLink.locator('img')).toHaveCSS('width', '16px');
-    await expect(plainLink.locator('img')).toHaveCSS('height', '16px');
-    await expect
-      .poll(() =>
-        plainLink.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)
-      )
-      .toBeGreaterThan(0);
+    const roomSize = await expectIconToScaleWithLink(plainLink);
+    const threadLink = thread.getByRole('link', {
+      name: 'https://github.com/example/thread',
+      exact: true,
+    });
+    const threadSize = await expectIconToScaleWithLink(threadLink);
+    expect(threadSize).toBeLessThan(roomSize);
+    await expect(threadLink.locator('img')).toHaveCSS('margin-left', `${threadSize / 4}px`);
     await expect(plainLink).toHaveAttribute('target', '_blank');
     await expect(room.getByRole('link', { name: 'the docs' }).locator('strong')).toHaveText(
       'the docs'
     );
-    await expect(thread.locator('img')).toHaveCSS('width', '14px');
-    await expect(thread.locator('img')).toHaveCSS('margin-left', '3.5px');
     for (const spoiler of await room.locator('[data-mx-spoiler]').all()) {
       await expect(spoiler.locator('img')).toHaveCount(0);
       // Keyboard disclosure also handles a spoiler nested inside a navigable link.

@@ -81,7 +81,7 @@ function Messages({ samples, favicons }: { samples: Sample[]; favicons: boolean 
             formatted_body: html,
             format: 'org.matrix.custom.html',
           }}
-          bodyProps={{ style: { fontSize: 'inherit', lineHeight: 'inherit' } }}
+          style={{ fontSize: 'inherit', lineHeight: 'inherit' }}
           renderUrlsPreview={favicons ? () => null : undefined}
           renderBody={(props) => (
             <RenderBody

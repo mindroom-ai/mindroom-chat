@@ -3,7 +3,7 @@ import { ClientPrefix, type MatrixClient } from 'matrix-js-sdk';
 import { useAuthoritativeClientConfig } from '../../config/useClientConfig';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { authenticatedMediaRequestInit, mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { withCloudflareAccessToken } from '../../matrix/client/matrixClientFactory';
+import { createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { observeElementVisibility } from '../../lib/hooks/usePauseWhenHidden';
 import { getBlobSafeMimeType, getMimeTypeBase } from '../../lib/mimeTypes';
@@ -18,16 +18,13 @@ const MAX_METADATA_BYTES = 16 * 1024;
 async function fetchIconResponse(mx: MatrixClient, url: URL, signal: AbortSignal) {
   const init = authenticatedMediaRequestInit(mx, url.href);
   if (!init) return undefined;
-  const response = await fetch(
-    url.href,
-    withCloudflareAccessToken(url, {
-      ...init,
-      redirect: 'error',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      signal,
-    })
-  );
+  const response = await createMatrixFetchFn()(url.href, {
+    ...init,
+    redirect: 'error',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    signal,
+  });
   if (response.ok && !response.redirected) return response;
   void response.body?.cancel().catch(() => undefined);
   return undefined;

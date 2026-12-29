@@ -161,8 +161,9 @@ const checkIcons = async (
     invite: reader.userId,
   });
   await joinRoom(HOMESERVER, reader.accessToken, plainRoom);
+  const plainUrl = 'https://example.org/plain?private=1#section';
   const links = [
-    { label: 'Plain', text: 'plain-link', url: 'https://example.org/plain?private=1#section' },
+    { label: 'Plain', text: 'plain-link', url: plainUrl },
     { label: 'Another', text: 'another-link', url: 'https://example.org/another' },
     { label: 'Elsewhere', text: 'elsewhere-link', url: 'https://example.net/somewhere' },
   ];
@@ -174,7 +175,7 @@ const checkIcons = async (
 
   const { context, page, external } = await openContext(browser, options, baseURL);
   try {
-    const { previews, downloads } = await routeFaviconPreviews(context, HOMESERVER);
+    const { previews, downloads } = await routeFaviconPreviews(context, HOMESERVER, 'png');
     await routeConfig(context, undefined);
     await seedSettings(page, { mediaAutoLoad: true, urlPreview: true, encUrlPreview: true });
     await loginWithPassword(page, {
@@ -184,6 +185,7 @@ const checkIcons = async (
     });
     await openRoom(page, plainRoom, reader.userId);
     const plain = linkIn(page, 'Plain');
+    const plainCard = page.getByRole('link', { name: 'Link preview: /plain', exact: true });
     const icons = () => previews.filter((url) => url.endsWith('/favicon.ico')).sort();
     // No click, scroll or reload between first positioning and observing all three icons.
     await Promise.all(
@@ -199,9 +201,8 @@ const checkIcons = async (
     );
     expect(downloads).toHaveLength(2);
     expect(icons()).toEqual(['https://example.net/favicon.ico', 'https://example.org/favicon.ico']);
-    await expect(
-      page.getByRole('link', { name: 'Link preview: /plain', exact: true })
-    ).toBeVisible();
+    await expect(plainCard).toBeVisible();
+    await expect(plainCard).toHaveAttribute('href', plainUrl);
     await expect.poll(() => previews).toContain('https://example.org/plain?private=1');
 
     // Fresh config disables icons even when the startup cache still says they are on.
@@ -209,9 +210,8 @@ const checkIcons = async (
     previews.length = 0;
     await page.reload();
     await expect(plain).toHaveText('plain-link', { timeout: 30_000 });
-    await expect(
-      page.getByRole('link', { name: 'Link preview: /plain', exact: true })
-    ).toBeVisible();
+    await expect(plainCard).toBeVisible();
+    await expect(plainCard).toHaveAttribute('href', plainUrl);
     await expect.poll(() => previews).toContain('https://example.org/plain?private=1');
     await expect(plain.locator('img')).toHaveCount(0);
     expect(icons()).toEqual([]);
@@ -222,11 +222,15 @@ const checkIcons = async (
     await expect(plain.locator('img')).toHaveCount(1);
     await openRoom(page, secretRoom, reader.userId);
     await page.locator('[data-editable-name="RoomInput"]').click();
-    await page.keyboard.type('Sealed: [sealed-link](https://www.iana.org/sealed)');
+    const sealedUrl = 'https://www.iana.org/sealed';
+    await page.keyboard.type(`Sealed: ${sealedUrl}`);
     await page.keyboard.press('Enter');
     const sealed = linkIn(page, 'Sealed');
-    await expect(sealed).toHaveText('sealed-link', { timeout: 30_000 });
-    await expect.poll(() => previews).toContain('https://www.iana.org/sealed');
+    await expect(sealed).toHaveText(sealedUrl, { timeout: 30_000 });
+    await expect(
+      page.getByRole('link', { name: 'Link preview: /sealed', exact: true })
+    ).toBeVisible();
+    await expect.poll(() => previews).toContain(sealedUrl);
     await expect(sealed.locator('img'), `${engine}: no icon in an encrypted room`).toHaveCount(0);
     expect(icons()).not.toContain('https://www.iana.org/favicon.ico');
     expect(external, `${engine}: no external requests for cards or icons`).toEqual([]);
@@ -270,7 +274,7 @@ const checkDestinations = async (
   );
 
   const { context, page, external } = await openContext(browser, options, baseURL);
-  await routeFaviconPreviews(context, HOMESERVER);
+  await routeFaviconPreviews(context, HOMESERVER, 'png');
   const press = options.hasTouch
     ? (locator: ReturnType<typeof linkIn>) => locator.tap()
     : (locator: ReturnType<typeof linkIn>) => locator.click();

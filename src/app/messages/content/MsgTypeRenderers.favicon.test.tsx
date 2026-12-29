@@ -41,8 +41,8 @@ const revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
 const decode = vi.fn<() => Promise<void>>();
 const observers = new Map<Element, IntersectionObserverCallback>();
 
-const client = (authenticated = true) =>
-  createClient({ baseUrl: homeserver, accessToken: authenticated ? 'test-token' : undefined });
+const client = (authenticated = true, baseUrl = homeserver) =>
+  createClient({ baseUrl, accessToken: authenticated ? 'test-token' : undefined });
 
 const previewCalls = () =>
   fetch.mock.calls.filter(([url]) => String(url).startsWith(previewEndpoint));
@@ -178,10 +178,33 @@ it('coalesces pending and resolved lookups for visible links with the same canon
     expect(init).toMatchObject({
       headers: { Authorization: 'Bearer test-token' },
       redirect: 'error',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
     });
   }
   expect(createObjectURL.mock.calls[0]?.[0]).toMatchObject({ size: 4, type: 'image/x-icon' });
   expect(container.querySelector('a img')?.getAttribute('alt')).toBe('');
+});
+
+it('keeps same-origin Matrix cookies on both icon requests without allowing redirects', async () => {
+  const origin = window.location.origin;
+  fetch.mockImplementation(async (url) =>
+    String(url).startsWith(`${origin}/_matrix/client/v1/media/preview_url`)
+      ? Response.json(icon)
+      : imageResponse()
+  );
+  const { container } = render(message(client(true, origin)));
+  intersects(screen.getByRole('link'));
+  await waitFor(() => expect(container.querySelector('a img')).not.toBeNull());
+  expect(fetch).toHaveBeenCalledTimes(2);
+  for (const [, init] of fetch.mock.calls) {
+    expect(init).toMatchObject({
+      headers: { Authorization: 'Bearer test-token' },
+      credentials: 'include',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+    });
+  }
 });
 
 it('starts fresh observation when positioned rows are revealed, not while initially hidden', async () => {
