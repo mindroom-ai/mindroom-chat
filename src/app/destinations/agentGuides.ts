@@ -202,6 +202,22 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('room/dialog/jump-to-time', t('featureUi.room.jumpToTime.jumpToTime'))
     ),
     guide(
+      'rename-room',
+      'How do I rename a room or change its topic or picture?',
+      `Open the ${roomMenu} and choose ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.general')}. Press “${t('featureUi.commonSettings.general.roomProfile.edit')}” to change the name or topic, then “${t('featureUi.commonSettings.general.roomProfile.save')}”; use “${t('featureUi.commonSettings.general.roomProfile.upload')}” for the picture. These buttons only appear if you are allowed to change them.`,
+      ['name', 'title', 'description', 'avatar', 'icon', 'edit'],
+      link('room/settings/general', t('featureUi.roomSettings.navigation.general'))
+    ),
+    guide(
+      'answer-when-mentioned',
+      'How do I make agents answer only when mentioned instead of replying automatically?',
+      `Open the ${roomMenu} and choose ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.mindroom')}. Set “${t('featureUi.roomSettings.mindroom.replyMode.label')}” to “${t('featureUi.roomSettings.mindroom.replyMode.mentions')}”, or to “${t('featureUi.roomSettings.mindroom.replyMode.auto')}” to turn automatic answers back on, if you can edit room settings. Agents can still answer follow-ups in a thread they already replied in.`,
+      ['auto', 'respond', 'every message', 'quiet'],
+      link('room/settings/mindroom', t('featureUi.roomSettings.mindroom.replyMode.label'), {
+        setting: 'reply_mode',
+      })
+    ),
+    guide(
       'thread-model',
       'How do I use another model in just one thread instead of changing the room default?',
       `In an agent thread that offers model selection, open “${t('mindroomUi.models.modelPicker.chooseModel')}”, the provider icon next to the composer, and pick a model there. To change the room default instead, use ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.mindroom')} → ${t('featureUi.roomSettings.mindroom.model.label')} if you can edit room settings.`,
@@ -317,8 +333,8 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'voice-call',
       'How do I start a voice call?',
-      `Use the phone icon in the room header when calling is supported: “${t('featureUi.calls.header.startCall')}” opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. If the header also has an agent call button, pressing it calls the agent, or lets you choose one if several can take calls.`,
-      ['talk', 'ring', 'meeting']
+      `Use the phone icon in the room header, shown when calls are available. If it is labeled “${t('featureUi.calls.header.startCall')}”, it opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. In a room with an agent that can take voice calls, the icon calls that agent instead, or lets you choose one if there are several (“${t('mindroomUi.calls.agentCallHeaderButton.call')}”).`,
+      ['talk', 'ring', 'meeting', 'phone', 'agent']
     ),
     guide(
       'attach-files',
