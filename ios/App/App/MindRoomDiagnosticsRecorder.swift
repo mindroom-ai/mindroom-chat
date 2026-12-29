@@ -251,21 +251,16 @@ final class MindRoomDiagnosticsRecorder {
         }
         let priorCallback = prior?.date ?? .distantPast
         let requiresAnchor = overlapped || prior?.overlapped == true
-        let identityCutoff = requiresAnchor ? terminatedAt : windowEnd
 
         var markers: [TerminationMarker] = []
         var firstWebKitExitByPID: [Int: Date] = [:]
-        var runningBoardExits: [Int: Date] = [:]
+        var firstSystemExitByPID: [Int: Date] = [:]
         var extensionExits: [(pid: Int, date: Date)] = []
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         for (date, subsystem, category, message) in window {
-            if subsystem == "com.apple.extensionkit", category == "launch",
-               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
-                extensionExits.append((pid, date))
-            } else if subsystem == "com.apple.runningboard", category == "process",
-                      let exit = message.firstMatch(of: #/Firing exit handlers for ([0-9]+) /#),
-                      let pid = Int(exit.1), pid > 0, runningBoardExits[pid] == nil {
-                runningBoardExits[pid] = date
+            if let exit = processExitReport(subsystem, category, message), let pid = Int(exit.1), pid > 0 {
+                if firstSystemExitByPID[pid] == nil { firstSystemExitByPID[pid] = date }
+                if subsystem == "com.apple.extensionkit" { extensionExits.append((pid, date)) }
             }
             guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline) {
@@ -280,50 +275,44 @@ final class MindRoomDiagnosticsRecorder {
                 markers.append((date, marker, pageID, pid, reason))
             }
         }
-        // RunningBoard dates an exit, but only WebKit or ExtensionKit can identify it as WebContent.
+        // Identify WebContent via WebKit or ExtensionKit, then date each exit by its earliest report.
         let webContentPIDs = Set(firstWebKitExitByPID.keys).union(extensionExits.map(\.pid))
-        let anchors = firstWebKitExitByPID.merging(runningBoardExits.filter { webContentPIDs.contains($0.key) },
+        let anchors = firstWebKitExitByPID.merging(firstSystemExitByPID.filter { webContentPIDs.contains($0.key) },
                                                   uniquingKeysWith: min)
-        // Veto the old PID even if the prior scan did not see its exit.
         var stalePIDs = Set(anchors.lazy.filter { $0.value <= priorCallback }.map(\.key))
-        stalePIDs.formUnion(extensionExits.lazy.filter { $0.date <= priorCallback }.map(\.pid))
         if let pid = prior?.pid { stalePIDs.insert(pid) }
 
+        // A report after an unresolved overlapping callback could still belong to that exit.
+        var anchoredPID: Int?
+        if requiresAnchor, prior?.overlapped != true || prior?.pid != nil {
+            let fresh = anchors.filter { $0.value <= terminatedAt && !stalePIDs.contains($0.key) }
+            if fresh.count == 1 { anchoredPID = fresh.first?.key }
+        }
         var webKitExit: TerminationMarker?
         for current in markers where current.date > priorCallback && current.pid.map(stalePIDs.contains) != true {
             let (date, marker, pageID, pid, reason) = current
-            // Dispatch can refine an anchored marker without introducing a late-only PID.
+            if requiresAnchor {
+                guard let anchoredPID, pid == nil || pid == anchoredPID else { continue }
+            }
             if let previous = webKitExit,
-               date <= identityCutoff || pid == nil || pid == previous.pid,
                continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
                 webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
-            } else if date <= identityCutoff && (date <= terminatedAt || webKitExit == nil) {
-                // Prefer the last marker before the callback, with a late fallback only when isolated.
+            } else if (!requiresAnchor || pid != nil || webKitExit?.pid == nil) && (date <= terminatedAt || webKitExit == nil) {
+                // Prefer a pre-callback marker, without replacing an anchored PID with a PID-less marker.
                 webKitExit = current
             }
         }
+        if requiresAnchor && webKitExit?.pid != anchoredPID { webKitExit = nil }
         details.webkitTerminationReason = webKitExit?.reason
-        let terminatedPID: Int?
-        if requiresAnchor {
-            let claimed = anchors.filter { $0.value <= terminatedAt && !stalePIDs.contains($0.key) }
-            terminatedPID = claimed.count == 1 ? claimed.first?.key : nil
-        } else {
-            // Do not borrow another WebKit marker's PID via ExtensionKit.
-            terminatedPID = webKitExit?.pid ?? extensionExits.lazy
-                .filter { !stalePIDs.contains($0.pid) && firstWebKitExitByPID[$0.pid] == nil }
-                .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
-        }
-
-        // Dispatch can refine the reason without moving the process exit boundary forward.
-        let processExitDate = terminatedPID.flatMap { anchors[$0] }
-        let extensionExitDate = terminatedPID.flatMap { pid in extensionExits.first { $0.pid == pid }?.date }
-        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt,
-                               processExitDate ?? terminatedAt, extensionExitDate ?? terminatedAt)
+        // Only an isolated callback can fall back to the closest otherwise unclaimed ExtensionKit report.
+        let terminatedPID = requiresAnchor ? anchoredPID : webKitExit?.pid ?? extensionExits.lazy
+            .filter { !stalePIDs.contains($0.pid) && firstWebKitExitByPID[$0.pid] == nil }
+            .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
+        let memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt, terminatedPID.flatMap { anchors[$0] } ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
                 if date > priorCallback, let terminatedPID,
                    let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
-                    memoryCutoff = min(memoryCutoff, date)
                     details.webContentExitDomain = status.domain
                     details.webContentExitCode = status.code
                 }
@@ -398,24 +387,22 @@ final class MindRoomDiagnosticsRecorder {
         return exit
     }
 
-    private static func webContentExtensionExit(in message: String) -> Regex<(Substring, Substring)>.Match? {
-        message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent(?![A-Za-z0-9])(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
+    private static func processExitReport(_ subsystem: String, _ category: String, _ message: String)
+        -> Regex<(Substring, Substring)>.Match? {
+        switch (subsystem, category) {
+        case ("com.apple.runningboard", "process"):
+            return message.firstMatch(of: #/Firing exit handlers for ([0-9]+) /#)
+        case ("com.apple.extensionkit", "launch"):
+            return message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent(?![A-Za-z0-9])(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
+        default:
+            return nil
+        }
     }
 
     private static func webContentExitStatus(_ subsystem: String, _ category: String, _ message: String, terminatedPID: Int)
         -> (domain: String?, code: Int?)? {
-        let start: String.Index
-        switch (subsystem, category) {
-        case ("com.apple.runningboard", "process"):
-            guard let match = message.range(of: "Firing exit handlers for \(terminatedPID) ") else { return nil }
-            start = match.upperBound
-        case ("com.apple.extensionkit", "launch"):
-            guard let match = webContentExtensionExit(in: message), Int(match.1) == terminatedPID else { return nil }
-            start = match.range.upperBound
-        default:
-            return nil
-        }
-        guard let status = message[start...].firstMatch(of: #/^[^\r\n]*?<RBSProcessExitStatus\|([^>\r\n]*)>/#)?.1 else {
+        guard let report = processExitReport(subsystem, category, message), Int(report.1) == terminatedPID,
+              let status = message[report.range.upperBound...].firstMatch(of: #/^[^\r\n]*?<RBSProcessExitStatus\|([^>\r\n]*)>/#)?.1 else {
             return nil
         }
         let domain = status.firstMatch(of: #/(?:^|[\s,;])domain:\s*([^\s,;]+)/#)?.1
